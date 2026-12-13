@@ -50,6 +50,16 @@ pub(crate) fn incident_report() -> culprit_core::IncidentReadReport {
     original.native_key =
         NativeRecordIdentity::Operational { source: DIAGNOSTICS_SOURCE.into(), key: entry.revision_id.clone() };
     entry.original = Some(original.clone());
+    let mut messages: culprit_core::DerivedIncidentMessages = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/incident-history.sample.messages.json"
+    )))
+    .unwrap();
+    messages.victim_summary = culprit_model::message!(
+        "view.incident_history.revision",
+        condition = "observed victim\n\u{1b}native label",
+        revision = culprit_model::i18n::MessageValue::Digits(entry.revision.clone()),
+    );
     let incident = DerivedIncident {
         analysis_id: digest(b"controlled formatter analysis"),
         database: Some(IncidentDatabaseSelector::from_key(&digest(b"controlled route")).unwrap()),
@@ -57,7 +67,7 @@ pub(crate) fn incident_report() -> culprit_core::IncidentReadReport {
         entry,
         original_interval: None,
         revision_reference: original,
-        victim_summary: "observed victim\n\u{1b}native label".into(),
+        victim_summary: messages.victim_summary.render(),
         affected_queries: vec![],
         culprit_queries: vec![],
         candidate_queries: vec![DerivedIncidentQuery {
@@ -72,10 +82,10 @@ pub(crate) fn incident_report() -> culprit_core::IncidentReadReport {
         }],
         attribution_status: DerivedAttributionStatus::CandidatesOnly,
         mechanism: None,
-        developer_action: "bounded action".into(),
-        verification: "verify the original native scope".into(),
+        developer_action: messages.developer_action.render(),
+        verification: messages.verification.render(),
         caller: None,
-        messages: culprit_core::DerivedIncidentMessages::default(),
+        messages,
     };
     IncidentReadReport {
         database: incident.database.clone().unwrap(),

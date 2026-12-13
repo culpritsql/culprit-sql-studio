@@ -1,5 +1,9 @@
 use culprit_model::cleanup_report::{CleanupExplanation, CleanupMechanism, CleanupReference};
 use culprit_model::{Metric, t};
+use culprit_model::{
+    i18n::{Message, ReportText},
+    message,
+};
 
 pub struct TransactionReading<'a> {
     pub snapshot_isolation: Option<bool>,
@@ -25,31 +29,31 @@ pub fn transactions(
     let mut mechanisms = Vec::new();
     let mut explanation = Vec::new();
     let mut metrics = Vec::new();
-    let mut investigation = vec![t!("view.cleanup.transaction.investigate")];
+    let mut investigation = vec![message!("view.cleanup.transaction.investigate")];
     if let Some(transaction) = confirmed {
         let transaction_context = DatabaseTransactionContext::classify(transaction);
         mechanisms.push(CleanupMechanism::ConfirmedDatabaseTransaction);
-        explanation.push(t!("view.cleanup.transaction.confirmed"));
+        explanation.push(message!("view.cleanup.transaction.confirmed"));
         explanation.push(transaction_context.explanation());
         investigation.push(transaction_context.investigation());
         context(transaction, TransactionRole::Confirmed, &mut metrics);
     }
     if let Some(transaction) = versioning {
         mechanisms.push(CleanupMechanism::UnattributedVersioning);
-        explanation.push(t!("view.cleanup.transaction.unattributed"));
+        explanation.push(message!("view.cleanup.transaction.unattributed"));
         context(transaction, TransactionRole::Unattributed, &mut metrics);
     }
     if mechanisms.is_empty() {
-        explanation.push(t!("view.cleanup.transaction.empty"));
+        explanation.push(message!("view.cleanup.transaction.empty"));
     }
     CleanupExplanation {
         reference,
         mechanisms,
-        title: t!("view.cleanup.transaction.title"),
-        explanation: explanation.join(" "),
+        title: ReportText::from(message!("view.cleanup.transaction.title")),
+        explanation: Message::paragraph(explanation).into(),
         metrics,
-        investigation: investigation.join(" "),
-        verify: t!("view.cleanup.transaction.verify"),
+        investigation: Message::paragraph(investigation).into(),
+        verify: ReportText::from(message!("view.cleanup.transaction.verify")),
     }
 }
 
@@ -78,24 +82,24 @@ impl DatabaseTransactionContext {
         }
     }
 
-    fn explanation(self) -> String {
+    fn explanation(self) -> Message {
         match self {
-            Self::SnapshotWithoutLoggedWork => t!("view.cleanup.transaction.context.snapshot_zero_log"),
-            Self::SnapshotWithLoggedWork => t!("view.cleanup.transaction.context.snapshot_logged"),
-            Self::SnapshotWithUnknownLoggedWork => t!("view.cleanup.transaction.context.snapshot_unknown_log"),
-            Self::LoggedVersioningParticipant => t!("view.cleanup.transaction.context.logged_versioning"),
-            Self::LoggedWork => t!("view.cleanup.transaction.context.logged"),
+            Self::SnapshotWithoutLoggedWork => message!("view.cleanup.transaction.context.snapshot_zero_log"),
+            Self::SnapshotWithLoggedWork => message!("view.cleanup.transaction.context.snapshot_logged"),
+            Self::SnapshotWithUnknownLoggedWork => message!("view.cleanup.transaction.context.snapshot_unknown_log"),
+            Self::LoggedVersioningParticipant => message!("view.cleanup.transaction.context.logged_versioning"),
+            Self::LoggedWork => message!("view.cleanup.transaction.context.logged"),
         }
     }
 
-    fn investigation(self) -> String {
+    fn investigation(self) -> Message {
         match self {
             Self::SnapshotWithoutLoggedWork | Self::SnapshotWithUnknownLoggedWork => {
-                t!("view.cleanup.transaction.investigate_snapshot")
+                message!("view.cleanup.transaction.investigate_snapshot")
             }
-            Self::SnapshotWithLoggedWork => t!("view.cleanup.transaction.investigate_snapshot_logged"),
+            Self::SnapshotWithLoggedWork => message!("view.cleanup.transaction.investigate_snapshot_logged"),
             Self::LoggedVersioningParticipant | Self::LoggedWork => {
-                t!("view.cleanup.transaction.investigate_logged")
+                message!("view.cleanup.transaction.investigate_logged")
             }
         }
     }

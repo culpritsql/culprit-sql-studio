@@ -1,13 +1,13 @@
 use super::{
     ActivityClient, ActivityKey, ActivityObservation, ActivitySessionContext, ActivityWaitOwner,
     CachedStatementContext, ChangeEvent, DefinitionPayload, DerivedAttributionStatus, DerivedCausalRole, DerivedCause,
-    DerivedDiagnosisDescription, DerivedDisplayContext, DerivedGuidance, DerivedQuery, Deserialize,
-    DiagnosticEvidenceRef, Finding, IncidentDatabaseSelector, IncidentHistoryEntry, NativeIdentity, NativePlanIdentity,
-    NativeQueryIdentity, NativeRecordIdentity, Result, Serialize, SharedResourceKind, TS, TelemetryInterval,
-    TelemetryRecord, invalid,
+    DerivedDiagnosisDescription, DerivedDisplayContext, DerivedGuidance, DerivedIncidentMessages, DerivedQuery,
+    Deserialize, DiagnosticEvidenceRef, Finding, IncidentDatabaseSelector, IncidentHistoryEntry, NativeIdentity,
+    NativePlanIdentity, NativeQueryIdentity, NativeRecordIdentity, Result, Serialize, SharedResourceKind, TS,
+    TelemetryInterval, TelemetryRecord, invalid,
 };
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, try_from = "DerivedIncidentWire")]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
 pub struct DerivedIncident {
@@ -26,37 +26,53 @@ pub struct DerivedIncident {
     pub developer_action: String,
     pub verification: String,
     pub caller: Option<DerivedCaller>,
-    /// Catalog messages whose render is the prose above. Absent on older rows; skipped when empty.
-    #[serde(default, skip_serializing_if = "DerivedIncidentMessages::is_empty")]
+    /// Every saved sentence is the rendering of a typed recipe, checked before replay.
     pub messages: DerivedIncidentMessages,
 }
 
-/// Recorded catalog messages for incident prose. Redaction masks arguments by kind, then the prose is re-rendered.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct DerivedIncidentMessages {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub victim_summary: Option<crate::i18n::Message>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub mechanism: Option<crate::i18n::Message>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub developer_action: Option<crate::i18n::Message>,
-    /// Empty when no reason is recorded, otherwise one slot per incident reason.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub reasons: Vec<Option<crate::i18n::Message>>,
+struct DerivedIncidentWire {
+    analysis_id: String,
+    database: Option<IncidentDatabaseSelector>,
+    display: DerivedDisplayContext,
+    entry: IncidentHistoryEntry,
+    original_interval: Option<TelemetryInterval>,
+    revision_reference: DiagnosticEvidenceRef,
+    victim_summary: String,
+    affected_queries: Vec<DerivedIncidentQuery>,
+    culprit_queries: Vec<DerivedIncidentQuery>,
+    candidate_queries: Vec<DerivedIncidentQuery>,
+    attribution_status: DerivedAttributionStatus,
+    mechanism: Option<String>,
+    developer_action: String,
+    verification: String,
+    caller: Option<DerivedCaller>,
+    messages: DerivedIncidentMessages,
 }
 
-impl DerivedIncidentMessages {
-    pub fn is_empty(&self) -> bool {
-        self.victim_summary.is_none()
-            && self.mechanism.is_none()
-            && self.developer_action.is_none()
-            && self.reasons.is_empty()
+impl TryFrom<DerivedIncidentWire> for DerivedIncident {
+    type Error = crate::Error;
+    fn try_from(wire: DerivedIncidentWire) -> Result<Self> {
+        let row = Self {
+            analysis_id: wire.analysis_id,
+            database: wire.database,
+            display: wire.display,
+            entry: wire.entry,
+            original_interval: wire.original_interval,
+            revision_reference: wire.revision_reference,
+            victim_summary: wire.victim_summary,
+            affected_queries: wire.affected_queries,
+            culprit_queries: wire.culprit_queries,
+            candidate_queries: wire.candidate_queries,
+            attribution_status: wire.attribution_status,
+            mechanism: wire.mechanism,
+            developer_action: wire.developer_action,
+            verification: wire.verification,
+            caller: wire.caller,
+            messages: wire.messages,
+        };
+        row.has_recorded_wording().then_some(row).ok_or_else(invalid)
     }
 }
 

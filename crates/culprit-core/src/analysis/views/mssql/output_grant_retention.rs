@@ -87,7 +87,7 @@ pub fn explain(
     };
     let observed_words = if outcome == RetentionOutcome::Observed {
         let entry = entry.ok_or_else(|| locate_error!(invalid()))?;
-        Some((entry.explanation.as_str(), entry.investigation.as_str(), entry.verify.as_str()))
+        Some((&entry.explanation, &entry.investigation, &entry.verify))
     } else {
         None
     };

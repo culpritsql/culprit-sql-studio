@@ -1,20 +1,28 @@
 //! Render one typed operator/task context. Endpoints are independent; no active-operator or skew detector.
 use super::{
     CurrentExecutionProfileReport, DefinitionPayload, ExecutionTaskWaitKind, ParallelOperatorContextGap,
-    ParallelOperatorObservation, digits, format, t,
+    ParallelOperatorObservation, digits,
 };
 use crate::i18n::Message;
+use culprit_model::format;
+use culprit_model::{
+    i18n::{MessageValue, ReportText},
+    message,
+};
 use std::collections::BTreeSet;
 pub(super) fn append(report: &mut CurrentExecutionProfileReport) -> Vec<Message> {
     let (kinds, messages) = append_observations(report);
     report.mechanisms.extend(messages.iter().map(Message::render));
     if !report.parallel_context.observations.is_empty() {
-        report.limitations.push(t!("view.execution_profile.operator_context.independent"));
-        report.limitations.push(t!("view.execution_profile.operator_context.not_skew"));
+        report.limitations.push(ReportText::from(message!("view.execution_profile.operator_context.independent")));
+        report.limitations.push(ReportText::from(message!("view.execution_profile.operator_context.not_skew")));
     }
     append_actions(report, kinds);
     for gap in &report.parallel_context.gaps {
-        report.limitations.push(t!("view.execution_profile.operator_context.gap", reason = gap_key(*gap)));
+        report.limitations.push(ReportText::from(message!(
+            "view.execution_profile.operator_context.gap",
+            reason = MessageValue::keyword(gap_key(*gap))
+        )));
     }
     messages
 }
@@ -57,19 +65,17 @@ fn append_actions(report: &mut CurrentExecutionProfileReport, kinds: BTreeSet<Ex
     for kind in kinds {
         let (action, verify) = match kind {
             ExecutionTaskWaitKind::BufferRead => (
-                t!("view.execution_profile.operator_context.read_action"),
-                t!("view.execution_profile.operator_context.read_verify"),
+                message!("view.execution_profile.operator_context.read_action"),
+                message!("view.execution_profile.operator_context.read_verify"),
             ),
             ExecutionTaskWaitKind::NativeLock => (
-                t!("view.execution_profile.operator_context.lock_action"),
-                t!("view.execution_profile.operator_context.lock_verify"),
+                message!("view.execution_profile.operator_context.lock_action"),
+                message!("view.execution_profile.operator_context.lock_verify"),
             ),
             ExecutionTaskWaitKind::ExchangeSynchronization => continue,
         };
-        report.investigation.push_str("\n\n");
-        report.investigation.push_str(&action);
-        report.verify.push_str("\n\n");
-        report.verify.push_str(&verify);
+        report.investigation = Message::sequence(vec![report.investigation.message(), action], "\n\n").into();
+        report.verify = Message::sequence(vec![report.verify.message(), verify], "\n\n").into();
     }
 }
 

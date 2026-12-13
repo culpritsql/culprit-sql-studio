@@ -1,8 +1,12 @@
 //! Render positive native mechanisms and conditional diagnostics once; shared work never becomes query blame.
 use super::{CommitPipelineCounterKind, CommitPipelineIntervalIssue, CommitPipelineReport};
 use crate::{CommitPipelineIntervalMechanism, CommitPipelineIntervalScope, CommitPipelineStage};
+use culprit_model::key;
 use culprit_model::native_counters::MeasurementValue;
-use culprit_model::{format, key, t};
+use culprit_model::{
+    i18n::{Message, MessageValue, ReportText},
+    message,
+};
 use std::collections::BTreeSet;
 
 pub(in crate::analysis::views::commit_pipeline) fn render(report: &mut CommitPipelineReport) {
@@ -12,7 +16,10 @@ pub(in crate::analysis::views::commit_pipeline) fn render(report: &mut CommitPip
             let kind = counter(*mechanism);
             let Some(value) = interval.values.iter().find(|value| value.kind == kind) else { continue };
             let MeasurementValue::Integer(value) = &value.value else { continue };
-            let text = crate::i18n::t(summary_key(*mechanism), &[("count", format::digits(value.clone()).into())]);
+            let text = ReportText::from(Message::catalog(
+                summary_key(*mechanism),
+                &[("count", MessageValue::Digits(value.clone()))],
+            ));
             super::super::words::append(&mut report.context_summaries, &mut report.facts_limited, text);
             mechanisms.insert(*mechanism);
         }
@@ -26,26 +33,26 @@ pub(in crate::analysis::views::commit_pipeline) fn render(report: &mut CommitPip
                 super::super::words::append(
                     &mut report.context_summaries,
                     &mut report.facts_limited,
-                    crate::i18n::t(key, &[("time", format::duration(milliseconds).into())]),
+                    ReportText::from(Message::catalog(key, &[("time", MessageValue::Duration(milliseconds))])),
                 );
             }
         }
     }
     if !report.intervals.is_empty() {
-        report.limitations.push(t!("view.commit_pipeline.interval.limit.bracket"));
-        report.limitations.push(t!("view.commit_pipeline.interval.limit.timing"));
+        report.limitations.push(ReportText::from(message!("view.commit_pipeline.interval.limit.bracket")));
+        report.limitations.push(ReportText::from(message!("view.commit_pipeline.interval.limit.timing")));
     }
     if report.intervals.iter().any(|interval| {
         matches!(interval.scope_basis, CommitPipelineIntervalScope::SharedServerIndependentOfDatabaseRole)
     }) {
-        report.limitations.push(t!("view.commit_pipeline.interval.limit.shared"));
+        report.limitations.push(ReportText::from(message!("view.commit_pipeline.interval.limit.shared")));
     }
     let mut gap_keys = BTreeSet::new();
     for gap in &report.interval_gaps {
         gap_keys.insert(gap_key(gap.reason));
     }
     for key in gap_keys {
-        report.limitations.push(crate::i18n::t(key, &[]));
+        report.limitations.push(ReportText::from(Message::catalog(key, &[])));
     }
     let action = match report.stage {
         Some(CommitPipelineStage::LocalLogSync)
@@ -94,15 +101,12 @@ pub(in crate::analysis::views::commit_pipeline) fn render(report: &mut CommitPip
     }
     if !actions.is_empty() {
         for key in actions {
-            report.investigation.push_str("\n\n");
-            report.investigation.push_str(&crate::i18n::t(key, &[]));
+            report.investigation.append_paragraph(Message::catalog(key, &[]));
         }
         if let Some(mechanism) = &mut report.mechanism {
-            mechanism.push_str("\n\n");
-            mechanism.push_str(&t!("view.commit_pipeline.interval.mechanism"));
+            mechanism.append_paragraph(message!("view.commit_pipeline.interval.mechanism"));
         }
-        report.verify.push_str("\n\n");
-        report.verify.push_str(&t!("view.commit_pipeline.interval.verify"));
+        report.verify.append_paragraph(message!("view.commit_pipeline.interval.verify"));
     }
 }
 fn counter(mechanism: CommitPipelineIntervalMechanism) -> CommitPipelineCounterKind {

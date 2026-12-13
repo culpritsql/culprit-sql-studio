@@ -7,24 +7,28 @@ use culprit_model::{
     resources::CleanupHolder,
     t,
 };
+use culprit_model::{
+    i18n::{Message, ReportText},
+    message,
+};
 
 pub fn explain(row: &RetentionObservation) -> Result<CleanupExplanation> {
     let detail = match row.holder {
-        CleanupHolder::Session => t!("view.cleanup.retainer.session"),
-        CleanupHolder::ReplicationSlot => t!("view.cleanup.retainer.slot"),
+        CleanupHolder::Session => message!("view.cleanup.retainer.session"),
+        CleanupHolder::ReplicationSlot => message!("view.cleanup.retainer.slot"),
         CleanupHolder::PreparedTransaction => {
-            t!("view.cleanup.retainer.prepared")
+            message!("view.cleanup.retainer.prepared")
         }
     };
     let mut explanation = vec![detail];
     if let Some(query) = &row.query {
         let current = query.relationship == RetentionQueryRelationship::ExecutingAtObservation;
         explanation.push(match current {
-            true => t!("view.cleanup.retainer.current_context"),
-            false => t!("view.cleanup.retainer.previous_context"),
+            true => message!("view.cleanup.retainer.current_context"),
+            false => message!("view.cleanup.retainer.previous_context"),
         });
     } else if row.unresolved_session_id.is_some() {
-        explanation.push(t!("view.cleanup.retainer.unresolved_session"));
+        explanation.push(message!("view.cleanup.retainer.unresolved_session"));
     }
     let mut metrics = vec![Metric::said_text(key!("view.cleanup.metric.observed"), &row.observed_at)];
     if let Some(age) = row.age_seconds {
@@ -55,11 +59,11 @@ pub fn explain(row: &RetentionObservation) -> Result<CleanupExplanation> {
     Ok(CleanupExplanation {
         reference: reference(row)?,
         mechanisms: vec![mechanism],
-        title: t!("view.cleanup.retainer.title", name = &row.name),
-        explanation: explanation.join(" "),
+        title: ReportText::from(message!("view.cleanup.retainer.title", name = &row.name)),
+        explanation: Message::paragraph(explanation).into(),
         metrics,
-        investigation: t!("view.cleanup.retainer.investigate"),
-        verify: t!("view.cleanup.retainer.verify"),
+        investigation: ReportText::from(message!("view.cleanup.retainer.investigate")),
+        verify: ReportText::from(message!("view.cleanup.retainer.verify")),
     })
 }
 

@@ -215,24 +215,28 @@ pub enum DerivedContextIssue {
 
 impl DerivedContextIssue {
     pub fn explanation(self) -> String {
+        self.message().render()
+    }
+
+    pub fn message(self) -> crate::i18n::Message {
         match self {
-            Self::MissingOriginal => crate::t!("view.synthesis.context.missing_original"),
-            Self::UnavailableOriginal => crate::t!("view.synthesis.context.unavailable_original"),
-            Self::ContextLimit => crate::t!("view.synthesis.context.limit"),
-            Self::UnqualifiedCatalogScope => crate::t!("view.synthesis.context.scope"),
-            Self::UnknownCatalogClock => crate::t!("view.synthesis.context.clock"),
-            Self::CatalogNotRetainedAsOf => crate::t!("view.synthesis.context.as_of"),
-            Self::PartialCatalog => crate::t!("view.synthesis.context.partial_catalog"),
-            Self::AmbiguousCatalog => crate::t!("view.synthesis.context.ambiguous_catalog"),
-            Self::ChangedCatalogSubject => crate::t!("view.synthesis.context.changed_subject"),
-            Self::AcquisitionCatalogOnly => crate::t!("view.synthesis.context.acquisition_only"),
-            Self::MaintenanceInactiveInRecovery => crate::t!("engine.collected_analysis.recovery_settings"),
-            Self::UnqualifiedPointScope => crate::t!("view.synthesis.context.point_scope"),
-            Self::UnknownPointClock => crate::t!("view.synthesis.context.point_clock"),
-            Self::PointNotRetainedNearObservation => crate::t!("view.synthesis.context.point_missing"),
-            Self::PointOutsideObservationWindow => crate::t!("view.synthesis.context.point_stale"),
-            Self::IndependentPointRole => crate::t!("view.synthesis.context.point_role"),
-            Self::AmbiguousPointContext => crate::t!("view.synthesis.context.point_ambiguous"),
+            Self::MissingOriginal => crate::message!("view.synthesis.context.missing_original"),
+            Self::UnavailableOriginal => crate::message!("view.synthesis.context.unavailable_original"),
+            Self::ContextLimit => crate::message!("view.synthesis.context.limit"),
+            Self::UnqualifiedCatalogScope => crate::message!("view.synthesis.context.scope"),
+            Self::UnknownCatalogClock => crate::message!("view.synthesis.context.clock"),
+            Self::CatalogNotRetainedAsOf => crate::message!("view.synthesis.context.as_of"),
+            Self::PartialCatalog => crate::message!("view.synthesis.context.partial_catalog"),
+            Self::AmbiguousCatalog => crate::message!("view.synthesis.context.ambiguous_catalog"),
+            Self::ChangedCatalogSubject => crate::message!("view.synthesis.context.changed_subject"),
+            Self::AcquisitionCatalogOnly => crate::message!("view.synthesis.context.acquisition_only"),
+            Self::MaintenanceInactiveInRecovery => crate::message!("engine.collected_analysis.recovery_settings"),
+            Self::UnqualifiedPointScope => crate::message!("view.synthesis.context.point_scope"),
+            Self::UnknownPointClock => crate::message!("view.synthesis.context.point_clock"),
+            Self::PointNotRetainedNearObservation => crate::message!("view.synthesis.context.point_missing"),
+            Self::PointOutsideObservationWindow => crate::message!("view.synthesis.context.point_stale"),
+            Self::IndependentPointRole => crate::message!("view.synthesis.context.point_role"),
+            Self::AmbiguousPointContext => crate::message!("view.synthesis.context.point_ambiguous"),
         }
     }
 }

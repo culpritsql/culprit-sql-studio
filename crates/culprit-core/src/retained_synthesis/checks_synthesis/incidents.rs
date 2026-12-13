@@ -7,7 +7,8 @@ use super::{
     TelemetryRange, TelemetryRecord, digest, explanations, incident_queries, invalid, queries,
 };
 use crate::evidence::NativeProjection;
-use crate::t;
+use culprit_model::{i18n::Message, message};
+
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::locate_error;
 use std::collections::BTreeSet;
@@ -129,12 +130,7 @@ pub(super) fn project(
     let mut output = Vec::with_capacity(history.entries.len());
     let explanations = explanations::IncidentExplanations::new(originals);
     for mut entry in history.entries {
-        for issue in &description.context_issues {
-            let reason = issue.explanation();
-            if !entry.reasons.contains(&reason) {
-                entry.reasons.push(reason);
-            }
-        }
+        append_reasons(&mut entry, description.context_issues.iter().map(|issue| issue.message()));
         let position=primary.records().iter().position(|row|matches!(&row.row().record,
             TelemetryRecord::Operational(crate::Observation { body:crate::ObservationBody::DiagnosticRevision(revision), .. }) if revision.id==entry.revision_id)).ok_or_else(|| locate_error!(invalid()))?;
         let TelemetryRecord::Operational(crate::Observation {
@@ -171,19 +167,8 @@ pub(super) fn project(
         )? {
             explanation.limitations.push(reason);
         }
-        for reason in &explanation.limitations {
-            if !entry.reasons.contains(reason) {
-                entry.reasons.push(reason.clone());
-            }
-        }
-        let mut reason_messages = Vec::new();
-        if !explanation.limitation_messages.is_empty() {
-            reason_messages.resize(entry.reasons.len(), None);
-            for message in &explanation.limitation_messages {
-                entry.reasons.push(message.render());
-                reason_messages.push(Some(message.clone()));
-            }
-        }
+        let attribution_status = explanation.attribution_status();
+        append_reasons(&mut entry, explanation.limitations);
         for evidence in &explanation.context_evidence {
             let reference = evidence.reference.as_ref().ok_or_else(|| locate_error!(invalid()))?;
             if !description.contains_capture_for(reference) {
@@ -193,37 +178,46 @@ pub(super) fn project(
                 entry.evidence.push(evidence.clone());
             }
         }
-        let attribution_status = explanation.attribution_status();
         let candidates = explanation.candidates;
         let culprits = explanation.culprits;
+        let messages = crate::DerivedIncidentMessages::for_entry(
+            &entry,
+            explanation.victim_summary,
+            explanation.mechanism,
+            explanation.action,
+            explanation.verify.unwrap_or_else(|| message!("view.synthesis.verify")),
+        );
         let mut incident = DerivedIncident {
             analysis_id: description.analysis_id.clone(),
             database: database.clone(),
             display: description.display.clone(),
             revision_reference: primary.reference(position)?,
-            victim_summary: explanation.victim_summary.unwrap_or_else(|| entry.title.clone()),
+            victim_summary: messages.victim_summary.render(),
             original_interval,
             affected_queries,
             culprit_queries: culprits,
             attribution_status,
             candidate_queries: candidates,
-            mechanism: explanation.mechanism,
-            developer_action: explanation.action.unwrap_or_else(|| entry.next_step.clone()),
-            verification: explanation.verify.unwrap_or_else(|| t!("view.synthesis.verify")),
+            mechanism: messages.mechanism.as_ref().map(Message::render),
+            developer_action: messages.developer_action.render(),
+            verification: messages.verification.render(),
             caller,
             entry,
-            messages: crate::DerivedIncidentMessages {
-                victim_summary: explanation.victim_message,
-                mechanism: explanation.mechanism_message,
-                developer_action: explanation.action_message,
-                reasons: reason_messages,
-            },
+            messages,
         };
-        incident.redact_for_grammar(engine.owner().grammar());
+        incident.redact_for_grammar(engine.owner().grammar())?;
         budget.admit(&incident)?;
         output.push(incident);
     }
     Ok(output)
+}
+
+fn append_reasons(entry: &mut crate::IncidentHistoryEntry, reasons: impl IntoIterator<Item = Message>) {
+    for reason in reasons {
+        if !entry.reasons.iter().any(|existing| existing.message() == reason) {
+            entry.reasons.push(reason.into());
+        }
+    }
 }
 
 fn affected(
@@ -309,7 +303,7 @@ mod redaction_tests {
         query.sql = DefinitionPayload::sql_with_grammar(&format!("SELECT $token${canary}$token$"), owner.grammar());
         assert!(!serde_json::to_string(&query.sql).unwrap().contains(canary));
         let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
-        incident.redact_for_grammar(roster.require(&crate::engine_ids::POSTGRES).unwrap().grammar());
+        incident.redact_for_grammar(roster.require(&crate::engine_ids::POSTGRES).unwrap().grammar()).unwrap();
         assert!(!serde_json::to_string(&incident.affected_queries[0].sql).unwrap().contains(canary));
     }
 }

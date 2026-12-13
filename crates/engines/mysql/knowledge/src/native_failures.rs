@@ -1,5 +1,6 @@
 //! Interpret the error buffer's recorded conditions without inferring the affected statement.
 
+use culprit_model::{i18n::ReportText, message};
 pub mod error_log;
 
 /// Both native MySQL/MariaDB log families belong to the same diagnostic history owner.
@@ -7,29 +8,31 @@ pub fn owns_failure_history(owner: &culprit_model::EngineId) -> bool {
     *owner == crate::ID
 }
 
-use culprit_model::t;
-
-pub fn explanation(code: Option<&str>, subsystem: Option<&str>, priority: &str) -> Option<(String, String, String)> {
+pub fn explanation(
+    code: Option<&str>,
+    subsystem: Option<&str>,
+    priority: &str,
+) -> Option<(ReportText, ReportText, ReportText)> {
     Some(match code {
         Some("MY-011809") if subsystem == Some("Server") && priority == "Warning" => (
-            t!("incident.mysql.purged_gtids.source_title"),
-            t!("incident.mysql.purged_gtids.source"),
-            t!("incident.mysql.purged_gtids.investigate"),
+            ReportText::from(message!("incident.mysql.purged_gtids.source_title")),
+            ReportText::from(message!("incident.mysql.purged_gtids.source")),
+            ReportText::from(message!("incident.mysql.purged_gtids.investigate")),
         ),
         Some("MY-010935") => (
-            t!("view.native_failures.cause.allocation.title"),
-            t!("view.native_failures.cause.allocation.explanation"),
-            t!("view.native_failures.cause.allocation.investigation"),
+            ReportText::from(message!("view.native_failures.cause.allocation.title")),
+            ReportText::from(message!("view.native_failures.cause.allocation.explanation")),
+            ReportText::from(message!("view.native_failures.cause.allocation.investigation")),
         ),
         Some("MY-010934") => (
-            t!("view.native_failures.cause.resources.title"),
-            t!("view.native_failures.cause.resources.explanation"),
-            t!("view.native_failures.cause.resources.investigation"),
+            ReportText::from(message!("view.native_failures.cause.resources.title")),
+            ReportText::from(message!("view.native_failures.cause.resources.explanation")),
+            ReportText::from(message!("view.native_failures.cause.resources.investigation")),
         ),
         Some("MY-013131") => (
-            t!("view.native_failures.cause.sort.title"),
-            t!("view.native_failures.cause.sort.explanation"),
-            t!("view.native_failures.cause.sort.investigation"),
+            ReportText::from(message!("view.native_failures.cause.sort.title")),
+            ReportText::from(message!("view.native_failures.cause.sort.explanation")),
+            ReportText::from(message!("view.native_failures.cause.sort.investigation")),
         ),
         _ => return None,
     })

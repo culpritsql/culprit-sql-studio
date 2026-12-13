@@ -7,25 +7,30 @@ use culprit_model::{
     coverage::source_outcome,
     i18n::{CatalogKey, Message},
 };
+use culprit_model::{i18n::ReportText, message};
 
 pub const JOBS_SECTION_ID: &str = "jobs";
 
-pub fn unclassified_failure_texts() -> (String, String, String) {
+pub fn unclassified_failure_texts() -> (ReportText, ReportText, ReportText) {
     (
-        culprit_model::t!("view.native_failures.cause.unknown.title"),
-        culprit_model::t!("view.native_failures.cause.unknown.explanation"),
-        culprit_model::t!("view.native_failures.cause.unknown.investigation"),
+        ReportText::from(message!("view.native_failures.cause.unknown.title")),
+        ReportText::from(message!("view.native_failures.cause.unknown.explanation")),
+        ReportText::from(message!("view.native_failures.cause.unknown.investigation")),
     )
 }
 
 /// Explain the recorded source coverage of a memory-participant report.
-pub fn memory_source_limitation(source: Option<&SourceOutcome>) -> Option<String> {
+pub fn memory_source_limitation(source: Option<&SourceOutcome>) -> Option<culprit_model::i18n::ReportText> {
     match source.map(|source| source.state) {
-        None => Some(culprit_model::t!("view.memory_participants.limit.source_unknown")),
-        Some(SourceState::Partial) => Some(culprit_model::t!("view.memory_participants.limit.source_partial")),
-        Some(SourceState::Unavailable | SourceState::NotApplicable) => {
-            Some(culprit_model::t!("view.memory_participants.limit.source_unavailable"))
-        }
+        None => Some(culprit_model::i18n::ReportText::from(culprit_model::message!(
+            "view.memory_participants.limit.source_unknown"
+        ))),
+        Some(SourceState::Partial) => Some(culprit_model::i18n::ReportText::from(culprit_model::message!(
+            "view.memory_participants.limit.source_partial"
+        ))),
+        Some(SourceState::Unavailable | SourceState::NotApplicable) => Some(culprit_model::i18n::ReportText::from(
+            culprit_model::message!("view.memory_participants.limit.source_unavailable"),
+        )),
         Some(SourceState::Collected | SourceState::Empty) => None,
     }
 }

@@ -95,14 +95,14 @@ impl ReplicationGauge {
             Self::RetainedWal => crate::message!(
                 "incident.trend.slot",
                 name = subject,
-                before = self.format_value(before),
-                after = self.format_value(after)
+                before = self.typed_value(before),
+                after = self.typed_value(after)
             ),
             Self::SenderReplayBytes => crate::message!(
                 "incident.trend.sender",
                 name = subject,
-                before = self.format_value(before),
-                after = self.format_value(after)
+                before = self.typed_value(before),
+                after = self.typed_value(after)
             ),
             Self::ChannelLag => mysql::Gauge::ChannelLag.change(subject, before, after),
             Self::CertificationQueue => mysql::Gauge::CertificationQueue.change(subject, before, after),
@@ -112,10 +112,10 @@ impl ReplicationGauge {
         }
     }
 
-    pub fn format_value(self, value: u64) -> String {
+    pub fn typed_value(self, value: u64) -> culprit_model::i18n::MessageValue {
         match self.mysql_gauge() {
-            Some(gauge) => gauge.format_value(value),
-            None => crate::format::bytes(value as f64),
+            Some(gauge) => gauge.typed_value(value),
+            None => culprit_model::i18n::MessageValue::Bytes(value as f64),
         }
     }
 }

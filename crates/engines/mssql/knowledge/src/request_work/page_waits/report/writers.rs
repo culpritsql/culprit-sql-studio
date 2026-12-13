@@ -1,5 +1,10 @@
 //! Pure wording and qualification helpers for SQL Server page-writer reports.
-use culprit_model::{ActivityKey, Error, SourceOutcome, SourceState, format, t};
+use culprit_model::i18n::ReportText;
+use culprit_model::{ActivityKey, Error, SourceOutcome, SourceState, t};
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
 
 use super::super::{
     PageWaitRequestState,
@@ -8,18 +13,18 @@ use super::super::{
 use super::insert_hotspot::EndOfLeafInsert;
 
 pub struct WriterWords {
-    pub title: String,
-    pub explanation: String,
-    pub investigation: String,
-    pub verify: String,
+    pub title: ReportText,
+    pub explanation: ReportText,
+    pub investigation: ReportText,
+    pub verify: ReportText,
 }
 
 pub fn invalid() -> Error {
     Error::invalid(t!("view.page_writers.invalid"))
 }
 
-pub fn title() -> String {
-    t!("view.page_writers.title")
+pub fn title() -> ReportText {
+    ReportText::from(message!("view.page_writers.title"))
 }
 
 pub fn source_state(has_observation: bool, source: Option<&SourceOutcome>) -> Option<SourceState> {
@@ -46,40 +51,41 @@ pub fn has_insert_target(
         })
 }
 
-pub fn limitations(has_observation: bool, source: Option<&SourceOutcome>) -> Vec<String> {
+pub fn limitations(has_observation: bool, source: Option<&SourceOutcome>) -> Vec<ReportText> {
     let mut limitations = vec![
-        t!("view.page_writers.limit.roster"),
-        t!("view.page_writers.limit.access"),
-        t!("view.page_writers.limit.ownership"),
-        t!("view.page_writers.limit.execution"),
-        t!("view.page_writers.limit.current"),
+        ReportText::from(message!("view.page_writers.limit.roster")),
+        ReportText::from(message!("view.page_writers.limit.access")),
+        ReportText::from(message!("view.page_writers.limit.ownership")),
+        ReportText::from(message!("view.page_writers.limit.execution")),
+        ReportText::from(message!("view.page_writers.limit.current")),
     ];
     if !has_observation {
-        limitations.push(t!("view.page_writers.limit.read"));
+        limitations.push(ReportText::from(message!("view.page_writers.limit.read")));
     }
     if source.is_none() {
-        limitations.push(t!("view.page_writers.limit.source"));
+        limitations.push(ReportText::from(message!("view.page_writers.limit.source")));
     } else if source.is_some_and(|source| source.state == SourceState::Partial) {
-        limitations.push(t!("view.page_writers.limit.partial"));
+        limitations.push(ReportText::from(message!("view.page_writers.limit.partial")));
     }
     limitations
 }
 
-pub fn summary(target: Option<PageWriterTargetState>, writers: usize, candidates: usize) -> String {
-    target.map_or_else(
-        || t!("view.page_writers.summary.unavailable"),
-        |state| {
-            format!(
-                "{} {}",
-                target_state(state),
-                t!(
-                    "view.page_writers.summary.observed",
-                    count = format::digits(writers.to_string()),
-                    candidates = format::digits(candidates.to_string())
-                )
-            )
-        },
-    )
+pub fn summary(target: Option<PageWriterTargetState>, writers: usize, candidates: usize) -> ReportText {
+    target
+        .map_or_else(
+            || message!("view.page_writers.summary.unavailable"),
+            |state| {
+                Message::paragraph(vec![
+                    target_state(state),
+                    message!(
+                        "view.page_writers.summary.observed",
+                        count = MessageValue::Digits(writers.to_string()),
+                        candidates = MessageValue::Digits(candidates.to_string())
+                    ),
+                ])
+            },
+        )
+        .into()
 }
 
 pub fn entry_words(
@@ -91,67 +97,70 @@ pub fn entry_words(
 ) -> WriterWords {
     let (explanation, mut investigation) = match request_state {
         PageWaitRequestState::Missing => {
-            (t!("view.page_writers.request.missing"), t!("view.page_writers.investigate.missing"))
+            (message!("view.page_writers.request.missing"), message!("view.page_writers.investigate.missing"))
         }
         PageWaitRequestState::Changed => {
-            (t!("view.page_writers.request.changed"), t!("view.page_writers.investigate.missing"))
+            (message!("view.page_writers.request.changed"), message!("view.page_writers.investigate.missing"))
         }
         PageWaitRequestState::Unverified => {
-            (t!("view.page_writers.request.unverified"), t!("view.page_writers.investigate.unavailable"))
+            (message!("view.page_writers.request.unverified"), message!("view.page_writers.investigate.unavailable"))
         }
         PageWaitRequestState::SameStatement => match relation {
             PageWriterRelation::TargetObjectWrite => {
-                (t!("view.page_writers.relation.target"), t!("view.page_writers.investigate.target"))
+                (message!("view.page_writers.relation.target"), message!("view.page_writers.investigate.target"))
             }
             PageWriterRelation::ReadOnlyPlan => {
-                (t!("view.page_writers.relation.read_only"), t!("view.page_writers.investigate.other"))
+                (message!("view.page_writers.relation.read_only"), message!("view.page_writers.investigate.other"))
             }
             PageWriterRelation::OtherTarget => {
-                (t!("view.page_writers.relation.other"), t!("view.page_writers.investigate.other"))
+                (message!("view.page_writers.relation.other"), message!("view.page_writers.investigate.other"))
             }
-            PageWriterRelation::Unsupported => {
-                (t!("view.page_writers.relation.unsupported"), t!("view.page_writers.investigate.unavailable"))
-            }
-            PageWriterRelation::Unavailable => {
-                (t!("view.page_writers.relation.unavailable"), t!("view.page_writers.investigate.unavailable"))
-            }
+            PageWriterRelation::Unsupported => (
+                message!("view.page_writers.relation.unsupported"),
+                message!("view.page_writers.investigate.unavailable"),
+            ),
+            PageWriterRelation::Unavailable => (
+                message!("view.page_writers.relation.unavailable"),
+                message!("view.page_writers.investigate.unavailable"),
+            ),
         },
     };
     let mut details = vec![explanation];
     if is_maintenance {
-        details.push(t!("view.page_writers.maintenance"));
+        details.push(message!("view.page_writers.maintenance"));
     }
-    let mut verify = t!("view.page_writers.verify");
+    let mut verify = message!("view.page_writers.verify");
     if let Some(hotspot) = hotspot {
-        details.push(t!("view.page_writers.insert_hotspot.candidate"));
+        details.push(message!("view.page_writers.insert_hotspot.candidate"));
         if hotspot.leading_key_is_identity() {
-            details.push(t!("view.page_writers.insert_hotspot.identity"));
+            details.push(message!("view.page_writers.insert_hotspot.identity"));
         }
         match hotspot.sequential_key_setting() {
-            Some(true) => details.push(t!("view.page_writers.insert_hotspot.pacing_on")),
-            Some(false) => details.push(t!("view.page_writers.insert_hotspot.pacing_off")),
+            Some(true) => details.push(message!("view.page_writers.insert_hotspot.pacing_on")),
+            Some(false) => details.push(message!("view.page_writers.insert_hotspot.pacing_off")),
             None => {}
         }
-        investigation = t!("view.page_writers.insert_hotspot.investigate");
-        verify = t!("view.page_writers.insert_hotspot.verify");
+        investigation = message!("view.page_writers.insert_hotspot.investigate");
+        verify = message!("view.page_writers.insert_hotspot.verify");
     }
     WriterWords {
-        title: t!(
+        title: message!(
             "view.page_writers.entry.title",
             session = key.session.id.as_str(),
             request = key.request.as_ref().map(|request| request.id.as_str()).unwrap_or_default()
-        ),
-        explanation: details.join(" "),
-        investigation,
-        verify,
+        )
+        .into(),
+        explanation: Message::paragraph(details).into(),
+        investigation: investigation.into(),
+        verify: verify.into(),
     }
 }
 
-fn target_state(state: PageWriterTargetState) -> String {
+fn target_state(state: PageWriterTargetState) -> Message {
     match state {
-        PageWriterTargetState::CurrentMapped => t!("view.page_writers.target.current"),
-        PageWriterTargetState::NoLongerObserved => t!("view.page_writers.target.gone"),
-        PageWriterTargetState::ChangedTarget => t!("view.page_writers.target.changed"),
-        PageWriterTargetState::Unavailable => t!("view.page_writers.target.unavailable"),
+        PageWriterTargetState::CurrentMapped => message!("view.page_writers.target.current"),
+        PageWriterTargetState::NoLongerObserved => message!("view.page_writers.target.gone"),
+        PageWriterTargetState::ChangedTarget => message!("view.page_writers.target.changed"),
+        PageWriterTargetState::Unavailable => message!("view.page_writers.target.unavailable"),
     }
 }

@@ -4,6 +4,7 @@ use culprit_model::{
     MeasurementScope, NativeIdentity, Result, StateSourceCoverage,
     native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
 };
+use culprit_model::{i18n::Message, message};
 
 pub const MARIADB_THREAD_POOL_GROUPS: &str = "information_schema.thread_pool_groups";
 pub const MAX_GROUPS: u32 = 128;
@@ -142,16 +143,16 @@ fn stalled(value: u64) -> Option<bool> {
     }
 }
 
-pub fn stalled_title(group: u32) -> String {
-    culprit_model::t!("incident.mariadb.thread_pool.stalled", group = group.to_string())
+pub fn stalled_title(group: u32) -> Message {
+    message!("incident.mariadb.thread_pool.stalled", group = group.to_string())
 }
 
-pub fn stalled_guidance() -> String {
-    culprit_model::t!("incident.mariadb.thread_pool.action")
+pub fn stalled_guidance() -> Message {
+    message!("incident.mariadb.thread_pool.action")
 }
 
-pub fn stalled_verification() -> String {
-    culprit_model::t!("incident.mariadb.thread_pool.verify")
+pub fn stalled_verification() -> Message {
+    message!("incident.mariadb.thread_pool.verify")
 }
 
 #[cfg(test)]

@@ -12,6 +12,7 @@ use crate::telemetry::{
     WaitMechanism,
 };
 use culprit_model::ObservationBounds;
+use culprit_model::i18n::ReportText;
 use culprit_mssql::request_work::memory::focus::GrantPoint;
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, TelemetryStream};
 use serde::{Deserialize, Serialize};
@@ -282,10 +283,10 @@ pub struct OutputGrantRetentionReport {
     pub status: OutputGrantRetentionStatus,
     pub subject_key: Option<String>,
     pub memory: crate::MemoryParticipantsReport,
-    pub summary: String,
-    pub investigation: String,
-    pub verify: String,
-    pub limitations: Vec<String>,
+    pub summary: ReportText,
+    pub investigation: ReportText,
+    pub verify: ReportText,
+    pub limitations: Vec<ReportText>,
 }
 
 #[cfg(test)]

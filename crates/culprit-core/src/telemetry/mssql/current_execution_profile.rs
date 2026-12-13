@@ -5,6 +5,7 @@ use crate::telemetry::{
     focused_request_original_scope_matches,
 };
 use crate::telemetry::{MssqlDataset, MssqlQuestion};
+use culprit_model::i18n::ReportText;
 use culprit_model::{ActivityKey, NativeIdentity};
 use culprit_protocol::DiagnosticEvidenceRef;
 use serde::{Deserialize, Serialize};
@@ -80,9 +81,9 @@ pub struct CurrentExecutionProfileReport {
     pub parallel_context: ParallelOperatorContext,
     pub summary: String,
     pub mechanisms: Vec<String>,
-    pub investigation: String,
-    pub verify: String,
-    pub limitations: Vec<String>,
+    pub investigation: ReportText,
+    pub verify: ReportText,
+    pub limitations: Vec<ReportText>,
 }
 
 #[cfg(test)]

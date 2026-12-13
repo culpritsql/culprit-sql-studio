@@ -891,7 +891,7 @@ mod tests {
                     scope: culprit_core::MeasurementScope::Server,
                     conditions: vec![culprit_core::ReplicationCondition::ReceiverStopped],
                     title: format!("Channel-{i}"),
-                    explanation: "Original native state.".into(),
+                    explanation: culprit_model::message!("view.replication.mysql.explanation").into(),
                     fields: vec![ReplicationField {
                         key: "received-source-log-position".into(),
                         label: "Received position".into(),
@@ -1033,7 +1033,9 @@ mod tests {
                 reason: Some(culprit_core::LocalizedText::raw("Original native visibility was incomplete.")),
             }],
             boundaries: vec![],
-            limitations: vec!["This observation has no qualified rate window.".into()],
+            limitations: vec![culprit_model::i18n::ReportText::display_only(
+                "This observation has no qualified rate window.",
+            )],
             entries: (0..8)
                 .map(|id| culprit_core::CleanupExplanation {
                     reference: culprit_core::CleanupReference {
@@ -1042,11 +1044,13 @@ mod tests {
                         identity: None,
                     },
                     mechanisms: vec![culprit_core::CleanupMechanism::LongSnapshotScan],
-                    title: format!("Native cleanup record {id}"),
-                    explanation: "Recorded snapshot-scan pages: 9007199254740993.".into(),
+                    title: culprit_model::i18n::ReportText::display_only(format!("Native cleanup record {id}")),
+                    explanation: culprit_model::i18n::ReportText::display_only(
+                        "Recorded snapshot-scan pages: 9007199254740993.",
+                    ),
                     metrics: vec![],
-                    investigation: String::new(),
-                    verify: String::new(),
+                    investigation: culprit_model::i18n::ReportText::display_only(String::new()),
+                    verify: culprit_model::i18n::ReportText::display_only(String::new()),
                 })
                 .collect(),
         };
@@ -1058,10 +1062,14 @@ mod tests {
         assert!(text.contains("This observation has no qualified rate window."));
         assert!(!text.contains("Native cleanup record 7"));
         // A title-sized cutoff would hide the mechanism behind the leading native qualification.
-        report.entries[0].explanation = format!("{} Recorded pages: 9007199254740993.", "qualification ".repeat(20));
+        report.entries[0].explanation = culprit_model::i18n::ReportText::display_only(format!(
+            "{} Recorded pages: 9007199254740993.",
+            "qualification ".repeat(20)
+        ));
         let detailed = cleanup(&report);
         assert!(detailed.contains("Recorded pages: 9007199254740993."));
-        report.entries[0].explanation = "é".repeat(OBSERVATION_DETAIL_CHARS * 2);
+        report.entries[0].explanation =
+            culprit_model::i18n::ReportText::display_only("é".repeat(OBSERVATION_DETAIL_CHARS * 2));
         let bounded = cleanup(&report);
         let first = bounded.lines().find(|line| line.starts_with('•')).unwrap();
         assert!(first.ends_with('…'));
@@ -1089,7 +1097,7 @@ mod tests {
                     plan: None,
                     limitations: vec![culprit_core::CachedPlanLimitation {
                         reason: culprit_core::CachedPlanLimit::UnusablePlan,
-                        explanation: "No unambiguous native statement was retained.".into(),
+                        explanation: culprit_model::message!("engine.cached_plans.limit.unusable").into(),
                     }],
                 })
                 .collect(),

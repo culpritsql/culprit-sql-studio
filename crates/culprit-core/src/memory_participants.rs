@@ -1,6 +1,7 @@
 //! Native reservations and tracked session allocations have different meanings. Their explanations reference
 //! captured facts without copying native data or declaring a current statement to be the allocating statement.
 use crate::SourceState;
+use culprit_model::i18n::ReportText;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -12,7 +13,7 @@ pub struct MemoryParticipantsReport {
     pub source_reason: Option<String>,
     pub title: String,
     pub summary: String,
-    pub limitations: Vec<String>,
+    pub limitations: Vec<ReportText>,
     pub entries: Vec<MemoryParticipantExplanation>,
     /// Each independently verified resource roster is retained once for this read, never once per waiter.
     pub admission_resources: Vec<MemoryGrantAdmission>,
@@ -33,10 +34,10 @@ pub struct MemoryParticipantExplanation {
     /// The same original request qualified by the shared interpretation over the entire supplied population.
     /// None withholds positive request/SQL context; this display reference grants no new source authority.
     pub qualified_request: Option<crate::telemetry::ActivityKey>,
-    pub title: String,
-    pub explanation: String,
-    pub investigation: String,
-    pub verify: String,
+    pub title: ReportText,
+    pub explanation: ReportText,
+    pub investigation: ReportText,
+    pub verify: ReportText,
     /// Same-read admission context only. It neither establishes a blocker nor complete shared-resource coverage.
     pub grant_admission: Option<crate::telemetry::NativeIdentity>,
 }

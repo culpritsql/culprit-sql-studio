@@ -3,7 +3,7 @@ use crate::{
     DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle,
     collector_fleet::DiagnosticAnalysisIssue,
 };
-use culprit_model::{MeasurementScope, SourceState};
+use culprit_model::{MeasurementScope, SourceState, i18n::ReportText};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -24,11 +24,11 @@ pub enum IncidentHistoryProvenance {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub struct IncidentHistoryEvidence {
-    pub label: String,
+    pub label: ReportText,
     pub capture: DiagnosticCaptureRef,
     pub reference: Option<DiagnosticEvidenceRef>,
     /// A reference is retained; its underlying payload was not reopened by this history read.
-    pub availability: String,
+    pub availability: ReportText,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
@@ -43,15 +43,15 @@ pub struct IncidentHistoryEntry {
     pub scope_id: String,
     pub source: String,
     pub scope: MeasurementScope,
-    pub scope_label: String,
+    pub scope_label: ReportText,
     /// Controller revision order remains an exact decimal; JavaScript numbers cannot replace it.
     pub revision: String,
     pub previous_revision: Option<String>,
     pub predecessor_selected: bool,
     pub lifecycle: DiagnosticLifecycle,
     pub analysis: DiagnosticAnalysisStatus,
-    pub title: String,
-    pub phase: String,
+    pub title: ReportText,
+    pub phase: ReportText,
     pub first_seen_at: String,
     pub last_seen_at: String,
     /// Collector analysis time, never an invented native recovery or event timestamp.
@@ -63,9 +63,9 @@ pub struct IncidentHistoryEntry {
     pub followup_recipe: Option<String>,
     pub followup_recipe_version: Option<u32>,
     pub issue: Option<DiagnosticAnalysisIssue>,
-    pub reasons: Vec<String>,
+    pub reasons: Vec<ReportText>,
     /// Historical guidance only; no executable session action or fresh-source authority is carried here.
-    pub next_step: String,
+    pub next_step: ReportText,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]

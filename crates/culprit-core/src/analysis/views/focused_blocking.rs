@@ -1,8 +1,12 @@
 //! Presentation of the existing native Activity/graph evidence, without another blocking classifier.
+use culprit_model::{
+    i18n::{MessageValue, ReportText},
+    message,
+};
 mod metadata_queue;
 mod output_retention;
 use crate::{BlockingReport, EngineAccess, SourceState, telemetry::*};
-use culprit_model::{EngineId, ResolvedEngine, Result, Roster, format, locate_error, t};
+use culprit_model::{EngineId, ResolvedEngine, Result, Roster, locate_error, t};
 
 pub fn explain_in(
     source: &CollectionDescription,
@@ -106,39 +110,42 @@ fn explain_with(
     let maintenance = super::maintenance::explain_in(source, rows, read_complete, owner)?;
     let metadata_queue = metadata_queue::explain(&frame)?;
     let output_retention = output_retention::explain(&frame)?;
-    let mut limitations =
-        vec![t!("view.blocking.limit.point"), t!("view.blocking.limit.session"), t!("view.blocking.limit.population")];
+    let mut limitations = vec![
+        ReportText::from(message!("view.blocking.limit.point")),
+        ReportText::from(message!("view.blocking.limit.session")),
+        ReportText::from(message!("view.blocking.limit.population")),
+    ];
     if result.binding == FocusedRequestBinding::UnverifiedOriginalScope {
-        limitations.push(t!("view.blocking.limit.original_scope"));
+        limitations.push(ReportText::from(message!("view.blocking.limit.original_scope")));
     }
     if !frame.context().has_qualified_local_owner() {
-        limitations.push(t!("view.blocking.limit.current_scope"));
+        limitations.push(ReportText::from(message!("view.blocking.limit.current_scope")));
     }
     if !read_complete {
-        limitations.push(t!("view.blocking.limit.read"));
+        limitations.push(ReportText::from(message!("view.blocking.limit.read")));
     }
     if snapshot.coverage.error_code == Some(crate::ErrorCode::PermissionDenied) {
-        limitations.push(t!("view.blocking.limit.visibility"));
+        limitations.push(ReportText::from(message!("view.blocking.limit.visibility")));
     }
     if result.closure.is_limited() {
-        limitations.push(t!(
+        limitations.push(ReportText::from(message!(
             "view.blocking.limit.bounds",
-            lookups = format::digits(result.closure.max_lookups.to_string()),
-            depth = format::digits(result.closure.max_depth.to_string()),
-            participants = format::digits(result.closure.max_participants.to_string())
-        ));
+            lookups = MessageValue::Digits(result.closure.max_lookups.to_string()),
+            depth = MessageValue::Digits(result.closure.max_depth.to_string()),
+            participants = MessageValue::Digits(result.closure.max_participants.to_string())
+        )));
     }
     if relationships.iter().any(|edge| !edge.owner_observed) {
-        limitations.push(t!("view.blocking.limit.owner_context"));
+        limitations.push(ReportText::from(message!("view.blocking.limit.owner_context")));
     }
     if relationships.iter().any(BlockingObservation::reports_waiter_session_id) {
-        limitations.push(t!("view.blocking.limit.self_session"));
+        limitations.push(ReportText::from(message!("view.blocking.limit.self_session")));
     }
     if relationships.iter().any(|edge| matches!(&edge.owner, ActivityWaitOwner::Transaction { owner: TransactionWaitOwner::Prepared, native_id } if native_id == "0")) {
-        limitations.push(t!("view.blocking.limit.prepared"));
+        limitations.push(ReportText::from(message!("view.blocking.limit.prepared")));
     }
     if matches!(result.request_end, BlockingRequestState::Changed | BlockingRequestState::Missing) {
-        limitations.push(t!("view.blocking.limit.request_end"));
+        limitations.push(ReportText::from(message!("view.blocking.limit.request_end")));
     }
     let maintenance_progress = if frame.row(&result.focus.original.key).is_some() {
         crate::analysis::views::maintenance_progress::blocking_entry(source)?.map(Box::new)
@@ -146,8 +153,8 @@ fn explain_with(
         None
     };
     if maintenance_progress.is_some() {
-        limitations.push(t!("view.maintenance_progress.limit.point"));
-        limitations.push(t!("view.maintenance_progress.limit.cause"));
+        limitations.push(ReportText::from(message!("view.maintenance_progress.limit.point")));
+        limitations.push(ReportText::from(message!("view.maintenance_progress.limit.cause")));
     }
     Ok(BlockingReport {
         source: source.source.clone(),
@@ -177,26 +184,30 @@ fn explain_with(
         maintenance: (maintenance.maintenance_observations > 0).then(|| Box::new(maintenance)),
         title: t!("view.blocking.title"),
         limitations,
-        investigation: t!("view.blocking.investigation"),
-        verify: t!("view.blocking.verify"),
+        investigation: ReportText::from(message!("view.blocking.investigation")),
+        verify: ReportText::from(message!("view.blocking.verify")),
     })
 }
 
-fn summary(result: &ActivityBlockingFocusResult, observed: usize, native: u32, edges: usize) -> String {
+fn summary(result: &ActivityBlockingFocusResult, observed: usize, native: u32, edges: usize) -> ReportText {
     match result.binding {
-        FocusedRequestBinding::ParticipantMissing => t!("view.blocking.summary.missing"),
-        FocusedRequestBinding::ParticipantChanged => t!("view.blocking.summary.changed"),
-        _ if observed != native as usize => t!("view.blocking.summary.read_gap"),
+        FocusedRequestBinding::ParticipantMissing => ReportText::from(message!("view.blocking.summary.missing")),
+        FocusedRequestBinding::ParticipantChanged => ReportText::from(message!("view.blocking.summary.changed")),
+        _ if observed != native as usize => ReportText::from(message!("view.blocking.summary.read_gap")),
         _ => match result.membership {
-            FocusedRequestMembership::Unavailable => t!("view.blocking.summary.unavailable"),
-            FocusedRequestMembership::NotObserved => t!("view.blocking.summary.not_observed"),
+            FocusedRequestMembership::Unavailable => ReportText::from(message!("view.blocking.summary.unavailable")),
+            FocusedRequestMembership::NotObserved => ReportText::from(message!("view.blocking.summary.not_observed")),
             FocusedRequestMembership::Observed if result.closure.status == BlockingClosureStatus::NotRead => {
-                t!("view.blocking.summary.not_read")
+                ReportText::from(message!("view.blocking.summary.not_read"))
             }
-            FocusedRequestMembership::Observed if edges == 0 => t!("view.blocking.summary.no_relationships"),
-            FocusedRequestMembership::Observed => {
-                t!("view.blocking.summary.observed", n = edges, count = format::digits(edges.to_string()))
+            FocusedRequestMembership::Observed if edges == 0 => {
+                ReportText::from(message!("view.blocking.summary.no_relationships"))
             }
+            FocusedRequestMembership::Observed => ReportText::from(message!(
+                "view.blocking.summary.observed",
+                n = edges,
+                count = MessageValue::Digits(edges.to_string())
+            )),
         },
     }
 }

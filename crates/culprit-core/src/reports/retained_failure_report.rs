@@ -5,6 +5,7 @@ use crate::{
     SourceState,
     telemetry::{CollectionDescription, DiagnosticInputQualification, diagnostic_original_input_qualification},
 };
+use culprit_model::i18n::ReportText;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -18,7 +19,7 @@ pub struct RetainedFailureReport {
     pub source_reason: Option<String>,
     pub title: String,
     pub summary: String,
-    pub limitations: Vec<String>,
+    pub limitations: Vec<ReportText>,
     /// One explanation per native row. Equal native observations retain distinct capture-local positions.
     pub entries: Vec<RetainedFailureExplanation>,
 }

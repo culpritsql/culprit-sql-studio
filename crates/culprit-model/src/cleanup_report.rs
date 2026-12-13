@@ -1,4 +1,5 @@
 //! Mechanisms describe native cleanup evidence without health grades, allocation ownership or inferred work rates.
+use crate::i18n::ReportText;
 use crate::{Metric, SourceOutcome, identity::NativeIdentity, resources::CleanupHorizon};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -45,11 +46,11 @@ pub struct CleanupBoundary {
 pub struct CleanupExplanation {
     pub reference: CleanupReference,
     pub mechanisms: Vec<CleanupMechanism>,
-    pub title: String,
-    pub explanation: String,
+    pub title: ReportText,
+    pub explanation: ReportText,
     pub metrics: Vec<Metric>,
-    pub investigation: String,
-    pub verify: String,
+    pub investigation: ReportText,
+    pub verify: ReportText,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
@@ -58,7 +59,7 @@ pub struct CleanupReport {
     pub sources: Vec<SourceOutcome>,
     pub title: String,
     pub summary: String,
-    pub limitations: Vec<String>,
+    pub limitations: Vec<ReportText>,
     pub boundaries: Vec<CleanupBoundary>,
     pub entries: Vec<CleanupExplanation>,
 }

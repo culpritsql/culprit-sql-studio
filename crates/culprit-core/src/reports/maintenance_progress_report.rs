@@ -1,5 +1,6 @@
 //! Native operation progress remains separate from incident causality, completion and resource ownership.
 use crate::{Metric, SourceState, telemetry::*};
+use culprit_model::i18n::ReportText;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -16,10 +17,10 @@ pub struct MaintenanceProgressEntry {
     pub phase: String,
     pub wait: Option<PostgresIndexBuildWait>,
     pub title: String,
-    pub explanation: String,
+    pub explanation: ReportText,
     pub metrics: Vec<Metric>,
-    pub investigation: String,
-    pub verify: String,
+    pub investigation: ReportText,
+    pub verify: ReportText,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]

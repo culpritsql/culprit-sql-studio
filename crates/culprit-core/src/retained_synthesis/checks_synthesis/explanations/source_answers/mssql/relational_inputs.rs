@@ -42,7 +42,7 @@ pub fn append(
         roster,
     )?;
     for limitation in entry.limitations {
-        push_once(&mut explanation.limitations, limitation.explanation);
+        explanation.add_limitation(limitation.explanation.into_message());
     }
     if let Some(proof) = input_proof
         && !crate::telemetry::retained_relational_inputs_match(proof, original.source(), native)
@@ -113,16 +113,9 @@ pub fn append(
     if let Some(action) = rendered.action {
         explanation.action = Some(action);
     }
-    explanation.action_message = rendered.action_message;
     if let Some(verify) = rendered.verify {
         explanation.verify = Some(verify);
     }
-    push_once(&mut explanation.limitations, rendered.execution_limit);
+    explanation.add_limitation(rendered.execution_limit);
     Ok(())
-}
-
-fn push_once(values: &mut Vec<String>, value: String) {
-    if !values.contains(&value) {
-        values.push(value);
-    }
 }

@@ -1,5 +1,9 @@
 use culprit_model::cleanup_report::{CleanupExplanation, CleanupMechanism, CleanupReference};
-use culprit_model::{Metric, format, t};
+use culprit_model::{Metric, t};
+use culprit_model::{
+    i18n::{Message, MessageValue, ReportText},
+    message,
+};
 
 pub struct VersionStoreReading<'a> {
     pub pages_skipped_for_secondaries: Option<&'a str>,
@@ -71,19 +75,18 @@ fn recorded_skips<'a>(store: &VersionStoreReading<'a>) -> impl Iterator<Item = R
 
 pub fn version_store(reference: CleanupReference, store: &VersionStoreReading<'_>) -> CleanupExplanation {
     let mut mechanisms = vec![CleanupMechanism::PersistentVersionStore];
-    let mut explanation = vec![t!("view.cleanup.pvs.off_row")];
+    let mut explanation = vec![message!("view.cleanup.pvs.off_row")];
     let mut investigation = Vec::new();
     for skip in recorded_skips(store) {
         mechanisms.push(skip.mechanism);
-        explanation
-            .push(culprit_model::i18n::t(skip.explanation, &[("pages", format::digits(skip.pages.to_owned()).into())]));
-        investigation.push(culprit_model::i18n::t(skip.investigation, &[]));
+        explanation.push(Message::catalog(skip.explanation, &[("pages", MessageValue::Digits(skip.pages.to_owned()))]));
+        investigation.push(Message::catalog(skip.investigation, &[]));
     }
     if mechanisms.len() == 1 {
-        explanation.push(t!("view.cleanup.pvs.no_recorded_cause"));
+        explanation.push(message!("view.cleanup.pvs.no_recorded_cause"));
     }
     if store.pages_skipped_for_aborted_transactions.is_some() {
-        explanation.push(t!("view.cleanup.pvs.threshold"));
+        explanation.push(message!("view.cleanup.pvs.threshold"));
     }
     let mut metrics = Vec::new();
     for (field, value) in [
@@ -113,14 +116,14 @@ pub fn version_store(reference: CleanupReference, store: &VersionStoreReading<'_
     CleanupExplanation {
         reference,
         mechanisms,
-        title: t!("view.cleanup.pvs.title"),
-        explanation: explanation.join(" "),
+        title: ReportText::from(message!("view.cleanup.pvs.title")),
+        explanation: Message::paragraph(explanation).into(),
         metrics,
         investigation: if investigation.is_empty() {
-            t!("view.cleanup.pvs.investigate")
+            ReportText::from(message!("view.cleanup.pvs.investigate"))
         } else {
-            investigation.join(" ")
+            Message::paragraph(investigation).into()
         },
-        verify: t!("view.cleanup.pvs.verify"),
+        verify: ReportText::from(message!("view.cleanup.pvs.verify")),
     }
 }

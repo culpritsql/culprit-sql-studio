@@ -38,7 +38,7 @@ impl Explanation {
         if report.metadata_queue.evidence != answer.evidence {
             return Err(locate_error!(invalid()));
         }
-        self.limitations.extend(report.metadata_queue.limitations);
+        self.add_limits(report.metadata_queue.limitations);
         for case in &report.metadata_queue.evidence.candidates {
             let words = report
                 .metadata_queue
@@ -46,10 +46,10 @@ impl Explanation {
                 .iter()
                 .find(|words| words.key == case.key)
                 .ok_or_else(|| locate_error!(invalid()))?;
-            append_paragraph(&mut self.victim_summary, Some(words.victim_summary.clone()));
-            append_paragraph(&mut self.mechanism, Some(words.mechanism.clone()));
-            append_paragraph(&mut self.action, Some(words.investigation.clone()));
-            append_paragraph(&mut self.verify, Some(words.verify.clone()));
+            append_paragraph(&mut self.victim_summary, Some(words.victim_summary.message()));
+            append_paragraph(&mut self.mechanism, Some(words.mechanism.message()));
+            append_paragraph(&mut self.action, Some(words.investigation.message()));
+            append_paragraph(&mut self.verify, Some(words.verify.message()));
             for (position, row) in original.records().iter().enumerate() {
                 let TelemetryRecord::Activity(actor) = &row.row().record else {
                     return Err(locate_error!(invalid()));

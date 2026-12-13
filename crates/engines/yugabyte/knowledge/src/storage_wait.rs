@@ -1,5 +1,6 @@
 //! Positive request-level evidence from original local active-session-history samples.
 use culprit_model::{MeasurementScope, NativeIdentity, ObservationBounds, native_counters::NativeCounterSet};
+use culprit_model::{i18n::Message, message};
 use culprit_protocol::{CollectionTarget, SourcePartition};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -70,13 +71,13 @@ impl YsqlStorageRequest {
             .qualified("storage-event", self.operation.event())
     }
 
-    pub fn title(&self) -> String {
+    pub fn title(&self) -> Message {
         match self.operation {
             YsqlStorageOperation::Read => {
-                culprit_model::t!("incident.ysql.storage.read", query = &self.query_id, node = &self.node)
+                message!("incident.ysql.storage.read", query = &self.query_id, node = &self.node)
             }
             YsqlStorageOperation::Write => {
-                culprit_model::t!("incident.ysql.storage.write", query = &self.query_id, node = &self.node)
+                message!("incident.ysql.storage.write", query = &self.query_id, node = &self.node)
             }
         }
     }
@@ -172,8 +173,8 @@ impl YsqlStorageWaitEvidence {
             (Ok(from), Ok(until), Ok(first), Ok(last)) if from <= first && last < until && until - from <= chrono::Duration::minutes(5))
     }
 
-    pub fn explanation(&self) -> String {
-        let observed = culprit_model::t!(
+    pub fn explanation(&self) -> Message {
+        let observed = message!(
             "incident.ysql.storage.samples",
             request = &self.request.request_id,
             first = &self.samples[0],
@@ -181,7 +182,7 @@ impl YsqlStorageWaitEvidence {
             last = &self.samples[2]
         );
         if self.transaction_conflict {
-            format!("{} {}", observed, culprit_model::t!("incident.ysql.storage.conflict"))
+            Message::paragraph(vec![observed, message!("incident.ysql.storage.conflict")])
         } else {
             observed
         }

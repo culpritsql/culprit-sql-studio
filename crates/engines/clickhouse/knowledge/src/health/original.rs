@@ -5,6 +5,7 @@ use crate::{
     },
     health::CHECK_ID,
 };
+use culprit_model::i18n::ReportText;
 use culprit_model::{
     CheckId, DatabaseIdentity, DatabaseLocation, EngineId, FindingId, MeasurementScope, NativeQueryIdentity,
     SharedResourceKind, StateSourceCoverage,
@@ -39,7 +40,7 @@ pub struct WindowClickHouseCapture {
 
 pub struct Context {
     pub position: usize,
-    pub label: String,
+    pub label: ReportText,
 }
 
 pub struct Representative<'a> {
@@ -49,10 +50,10 @@ pub struct Representative<'a> {
 }
 
 pub struct IncidentWords {
-    pub title: String,
+    pub title: Message,
     pub mechanism: Message,
-    pub action: String,
-    pub verify: String,
+    pub action: Message,
+    pub verify: Message,
 }
 
 /// One positive condition qualified from a sealed native operational record.
@@ -79,7 +80,7 @@ impl ClickHouseOriginalCondition {
         self.subject.is_some()
     }
 
-    pub fn investigation_label(&self) -> String {
+    pub fn investigation_label(&self) -> Message {
         self.incident.followup()
     }
 
@@ -163,7 +164,7 @@ fn words(point: &ClickHouseObservation, incident: ClickHouseIncident) -> Inciden
         title: incident.title(),
         mechanism: shared_message(point.summary_message()),
         action: incident.followup(),
-        verify: shared_message(verification(point)).render(),
+        verify: shared_message(verification(point)),
     }
 }
 
@@ -238,11 +239,11 @@ pub fn representative<'a>(
     })
 }
 
-fn context_label(point: &ClickHouseObservation, context: &ClickHouseObservation) -> Option<String> {
+fn context_label(point: &ClickHouseObservation, context: &ClickHouseObservation) -> Option<ReportText> {
     if let Some(summary) = point.resource_context(context) {
-        return Some(summary);
+        return Some(summary.into());
     }
-    Some(shared_message(context_message(point, context)?).render())
+    Some(shared_message(context_message(point, context)?).into())
 }
 
 fn context_message(point: &ClickHouseObservation, context: &ClickHouseObservation) -> Option<Message> {

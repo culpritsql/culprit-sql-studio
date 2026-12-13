@@ -1,5 +1,6 @@
 //! Portable cleanup report assembly: source outcome validation, entry ordering, limitations, and summary.
 
+use culprit_model::{i18n::ReportText, message};
 use std::collections::BTreeMap;
 
 use culprit_model::{
@@ -63,29 +64,32 @@ pub fn build_report(mut input: CleanupReportInput) -> CleanupReport {
         (&left.reference.source, &left.reference.observation_key)
             .cmp(&(&right.reference.source, &right.reference.observation_key))
     });
-    let mut limitations = vec![t!("view.cleanup.limit.point"), t!("view.cleanup.limit.ownership")];
+    let mut limitations = vec![
+        ReportText::from(message!("view.cleanup.limit.point")),
+        ReportText::from(message!("view.cleanup.limit.ownership")),
+    ];
     if input.has_points {
-        limitations.push(t!("view.cleanup.limit.native_clocks"));
-        limitations.push(t!("view.cleanup.limit.independent_reads"));
+        limitations.push(ReportText::from(message!("view.cleanup.limit.native_clocks")));
+        limitations.push(ReportText::from(message!("view.cleanup.limit.independent_reads")));
     }
     if input.has_retention {
-        limitations.push(t!("view.cleanup.limit.horizon_units"));
+        limitations.push(ReportText::from(message!("view.cleanup.limit.horizon_units")));
         if !input.has_population || !input.metadata_complete {
-            limitations.push(t!("view.cleanup.limit.coverage_unknown"));
+            limitations.push(ReportText::from(message!("view.cleanup.limit.coverage_unknown")));
         }
         if input.any_horizon_order_unknown {
-            limitations.push(t!("view.cleanup.limit.order_unknown"));
+            limitations.push(ReportText::from(message!("view.cleanup.limit.order_unknown")));
         }
     }
     if input.unknown_source {
-        limitations.push(t!("view.cleanup.limit.source_unknown"));
+        limitations.push(ReportText::from(message!("view.cleanup.limit.source_unknown")));
     }
     if input.sources.iter().any(|source| source.state == SourceState::Partial) {
-        limitations.push(t!("view.cleanup.limit.source_partial"));
+        limitations.push(ReportText::from(message!("view.cleanup.limit.source_partial")));
     }
     if input.sources.iter().any(|source| matches!(source.state, SourceState::Unavailable | SourceState::NotApplicable))
     {
-        limitations.push(t!("view.cleanup.limit.source_unavailable"));
+        limitations.push(ReportText::from(message!("view.cleanup.limit.source_unavailable")));
     }
     let summary = if input.entries.is_empty() {
         t!("view.cleanup.summary.empty")

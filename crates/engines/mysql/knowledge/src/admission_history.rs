@@ -5,6 +5,10 @@ use culprit_model::{
     native_counters::{MeasurementValue, NativeCounterSet},
     parse_utc_instant, valid_digest,
 };
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
 use culprit_protocol::{CounterEndpoint, DiagnosticEvidenceRef, NativeRecordIdentity, StateSnapshotDescription};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -68,12 +72,12 @@ pub struct MysqlConnectionRefusalInterval {
 }
 
 impl MysqlConnectionRefusalInterval {
-    pub fn guidance(&self) -> String {
-        culprit_model::t!("incident.mysql.connection_refusals.action")
+    pub fn guidance(&self) -> Message {
+        message!("incident.mysql.connection_refusals.action")
     }
 
-    pub fn verification(&self) -> String {
-        culprit_model::t!("incident.mysql.connection_refusals.verify")
+    pub fn verification(&self) -> Message {
+        message!("incident.mysql.connection_refusals.verify")
     }
 
     pub fn increase(&self) -> Option<u64> {
@@ -105,12 +109,12 @@ impl MysqlConnectionRefusalInterval {
                 .is_some_and(|(member, value)| member == self.member && value == self.after.value)
     }
 
-    pub fn title(&self) -> String {
-        let Some(n) = self.increase() else { return String::new() };
-        culprit_model::t!(
+    pub fn title(&self) -> Message {
+        let Some(n) = self.increase() else { return Message::paragraph(Vec::new()) };
+        message!(
             "incident.mysql.connection_refusals",
             n = n,
-            count = culprit_model::format::digits(n.to_string()),
+            count = MessageValue::Digits(n.to_string()),
             from = &self.observed_from,
             until = &self.observed_until
         )

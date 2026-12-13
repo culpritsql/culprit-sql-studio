@@ -15,7 +15,7 @@ pub fn append(
 ) -> Result<()> {
     let mut matching = originals.iter().copied().filter(|original| original.original() == &answer.result);
     let Some(original) = matching.next() else {
-        explanation.limitations.push(crate::t!("view.output_grant_retention.limit.read"));
+        explanation.limitations.push(crate::message!("view.output_grant_retention.limit.read"));
         return Ok(());
     };
     if matching.next().is_some() {
@@ -25,10 +25,10 @@ pub fn append(
     let coverage = source(&read, &read.description.source)?;
     let engine = EngineAccess::admitted(roster.require(&read.description.target.engine())?);
     let report = culprit_core::analysis::output_grant_retention::explain(answer, &read, Some(&coverage), engine)?;
-    explanation.mechanism = Some(report.summary);
-    explanation.action = Some(report.investigation);
-    explanation.verify = Some(report.verify);
-    explanation.limitations.extend(report.limitations);
+    explanation.mechanism = Some(report.summary.into_message());
+    explanation.action = Some(report.investigation.into_message());
+    explanation.verify = Some(report.verify.into_message());
+    explanation.add_limits(report.limitations);
     if report.status != OutputGrantRetentionStatus::Observed {
         return Ok(());
     }

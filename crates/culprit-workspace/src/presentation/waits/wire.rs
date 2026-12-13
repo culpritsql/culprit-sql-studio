@@ -643,7 +643,7 @@ pub fn cleanup_value_with(
             }
             let mut masked = entry.clone();
             masked.reference = mask_cleanup_reference(&entry.reference, policy, masker);
-            masked.title = policy.opaque(&entry.title).to_owned();
+            masked.title = culprit_model::i18n::ReportText::display_only(policy.opaque(&entry.title));
             masked
         })
         .collect();
@@ -1519,13 +1519,17 @@ mod tests {
             .map(|reference| CleanupExplanation {
                 reference: reference.clone(),
                 mechanisms: vec![CleanupMechanism::ReplicationSlotHorizon],
-                title: t!("view.cleanup.retainer.title", name = reference.identity.as_ref().unwrap().id.as_str()),
-                explanation: t!("view.cleanup.retainer.slot"),
+                title: culprit_model::message!(
+                    "view.cleanup.retainer.title",
+                    name = reference.identity.as_ref().unwrap().id.as_str()
+                )
+                .into(),
+                explanation: culprit_model::message!("view.cleanup.retainer.slot").into(),
                 metrics: vec![
                     Metric::text("Native transaction distance", "9007199254740993").keyed("native-distance:xmin"),
                 ],
-                investigation: t!("view.cleanup.retainer.investigate"),
-                verify: t!("view.cleanup.retainer.verify"),
+                investigation: culprit_model::message!("view.cleanup.retainer.investigate").into(),
+                verify: culprit_model::message!("view.cleanup.retainer.verify").into(),
             })
             .collect::<Vec<_>>();
         data.put_shared_fixture(culprit_core::SharedDetail::Cleanup(Box::new(CleanupReport {
@@ -1537,7 +1541,10 @@ mod tests {
             }],
             title: t!("view.cleanup.title"),
             summary: t!("view.cleanup.summary.entries", n = entries.len(), count = entries.len().to_string()),
-            limitations: vec![t!("view.cleanup.limit.ownership"), t!("view.cleanup.limit.horizon_units")],
+            limitations: vec![
+                culprit_model::message!("view.cleanup.limit.ownership").into(),
+                culprit_model::message!("view.cleanup.limit.horizon_units").into(),
+            ],
             boundaries: vec![CleanupBoundary {
                 horizon: CleanupHorizon::Data,
                 complete: false,
@@ -1639,7 +1646,7 @@ mod tests {
                 }],
                 title: t!("view.cleanup.title"),
                 summary: t!("view.cleanup.summary.empty"),
-                limitations: vec![t!("view.cleanup.limit.point")],
+                limitations: vec![culprit_model::message!("view.cleanup.limit.point").into()],
                 boundaries: vec![],
                 entries: vec![],
             })));
@@ -2021,7 +2028,7 @@ mod tests {
             }],
             title: t!("view.cleanup.title"),
             summary: t!("view.cleanup.summary.entries", n = 1, count = "1"),
-            limitations: vec![t!("view.cleanup.limit.ownership")],
+            limitations: vec![culprit_model::message!("view.cleanup.limit.ownership").into()],
             boundaries: vec![CleanupBoundary {
                 horizon: CleanupHorizon::Data,
                 complete: false,
@@ -2030,13 +2037,13 @@ mod tests {
             entries: vec![CleanupExplanation {
                 reference: cleanup_ref,
                 mechanisms: vec![CleanupMechanism::ReplicationSlotHorizon],
-                title: t!("view.cleanup.retainer.title", name = "canary-cleanup-holder"),
-                explanation: t!("view.cleanup.retainer.slot"),
+                title: culprit_model::message!("view.cleanup.retainer.title", name = "canary-cleanup-holder").into(),
+                explanation: culprit_model::message!("view.cleanup.retainer.slot").into(),
                 metrics: vec![
                     Metric::text("Native transaction distance", "9007199254740993").keyed("native-distance:xmin"),
                 ],
-                investigation: t!("view.cleanup.retainer.investigate"),
-                verify: t!("view.cleanup.retainer.verify"),
+                investigation: culprit_model::message!("view.cleanup.retainer.investigate").into(),
+                verify: culprit_model::message!("view.cleanup.retainer.verify").into(),
             }],
         })));
 

@@ -1,8 +1,13 @@
 //! Current execution reservations identify participants, never the statement that acquired them or a causal owner.
+use culprit_model::i18n::ReportText;
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_check_kit::sections::memory_source_limitation;
-use culprit_model::{ActivityKey, NativeIdentity, SourceOutcome, SourceState, format, i18n, key, t};
+use culprit_model::{ActivityKey, NativeIdentity, SourceOutcome, SourceState, key, t};
 use culprit_protocol::NativeReadContext;
 
 use super::{
@@ -16,7 +21,7 @@ pub struct RequestMemoryPresentation {
     pub source_reason: Option<String>,
     pub title: String,
     pub summary: String,
-    pub limitations: Vec<String>,
+    pub limitations: Vec<ReportText>,
     pub entries: Vec<RequestMemoryEntry>,
     pub admission_resources: Vec<RequestMemoryAdmission>,
 }
@@ -26,10 +31,10 @@ pub struct RequestMemoryEntry {
     pub observation_identity: NativeIdentity,
     pub mechanism: Option<ReservationMechanism>,
     pub qualified_request: Option<ActivityKey>,
-    pub title: String,
-    pub explanation: String,
-    pub investigation: String,
-    pub verify: String,
+    pub title: ReportText,
+    pub explanation: ReportText,
+    pub investigation: ReportText,
+    pub verify: ReportText,
     pub grant_admission: Option<NativeIdentity>,
 }
 
@@ -114,32 +119,32 @@ fn limitations<Request>(
     context: &NativeReadContext,
     observations: &[&ExecutionGrantObservation<Request>],
     source: Option<&SourceOutcome>,
-) -> Vec<String> {
+) -> Vec<ReportText> {
     let mut limits = vec![
-        t!("view.request_memory.limit.observation"),
-        t!("view.request_memory.limit.ownership"),
-        t!("view.request_memory.limit.clock"),
-        t!("view.request_memory.limit.measurements"),
-        t!("view.request_memory.limit.population"),
+        ReportText::from(message!("view.request_memory.limit.observation")),
+        ReportText::from(message!("view.request_memory.limit.ownership")),
+        ReportText::from(message!("view.request_memory.limit.clock")),
+        ReportText::from(message!("view.request_memory.limit.measurements")),
+        ReportText::from(message!("view.request_memory.limit.population")),
     ];
     if observations.iter().any(|observation| observation.scope.is_none()) {
-        limits.push(t!("view.request_memory.limit.unowned"));
+        limits.push(ReportText::from(message!("view.request_memory.limit.unowned")));
     }
     if observations.iter().any(|observation| observation.resource.is_none()) {
-        limits.push(t!("view.request_memory.limit.resource"));
+        limits.push(ReportText::from(message!("view.request_memory.limit.resource")));
     }
     if !context.has_qualified_local_owner() {
-        limits.push(t!("view.request_memory.limit.owner"));
+        limits.push(ReportText::from(message!("view.request_memory.limit.owner")));
     }
     if !has_shared_admission_scope(context)
         || observations.is_empty()
         || observations.iter().any(|observation| observation.resource_observation.is_none())
     {
-        limits.push(t!("view.request_memory.resource.unqualified"));
+        limits.push(ReportText::from(message!("view.request_memory.resource.unqualified")));
     }
     limits.extend(memory_source_limitation(source));
     if observations.iter().any(|observation| observation.workload_group_tempdb.is_some()) {
-        limits.push(t!("view.request_memory.tempdb.limit"));
+        limits.push(ReportText::from(message!("view.request_memory.tempdb.limit")));
     }
     limits
 }
@@ -152,10 +157,10 @@ fn order(state: ExecutionGrantState) -> u8 {
 }
 
 struct ParticipantWords {
-    title: String,
-    explanation: String,
-    investigation: String,
-    verify: String,
+    title: Message,
+    explanation: Message,
+    investigation: Message,
+    verify: Message,
 }
 
 fn participant_words<Request>(
@@ -166,54 +171,68 @@ fn participant_words<Request>(
     if let Some(ReservationMechanism::DuringClientOutputWait) = participant.mechanism() {
         return ParticipantWords {
             title: observation.granted_kibibytes.as_ref().map_or_else(
-                || t!("view.request_memory.output_wait.title"),
-                |value| t!("view.request_memory.output_wait.title.amount", granted = format::digits(value.clone())),
+                || message!("view.request_memory.output_wait.title"),
+                |value| {
+                    message!(
+                        "view.request_memory.output_wait.title.amount",
+                        granted = MessageValue::Digits(value.clone())
+                    )
+                },
             ),
-            explanation: t!("view.request_memory.output_wait.explanation"),
-            investigation: t!("view.request_memory.output_wait.investigation"),
-            verify: t!("view.request_memory.output_wait.verify"),
+            explanation: message!("view.request_memory.output_wait.explanation"),
+            investigation: message!("view.request_memory.output_wait.investigation"),
+            verify: message!("view.request_memory.output_wait.verify"),
         };
     }
     let (title, explanation, investigation) = match observation.state {
         ExecutionGrantState::Waiting => (
             observation.requested_kibibytes.as_ref().map_or_else(
-                || t!("view.request_memory.waiting.title"),
-                |value| t!("view.request_memory.waiting.title.amount", requested = format::digits(value.clone())),
+                || message!("view.request_memory.waiting.title"),
+                |value| {
+                    message!(
+                        "view.request_memory.waiting.title.amount",
+                        requested = MessageValue::Digits(value.clone())
+                    )
+                },
             ),
-            t!("view.request_memory.waiting.explanation"),
-            t!("view.request_memory.waiting.investigation"),
+            message!("view.request_memory.waiting.explanation"),
+            message!("view.request_memory.waiting.investigation"),
         ),
         ExecutionGrantState::Granted => (
             observation.granted_kibibytes.as_ref().map_or_else(
-                || t!("view.request_memory.granted.title"),
-                |value| t!("view.request_memory.granted.title.amount", granted = format::digits(value.clone())),
+                || message!("view.request_memory.granted.title"),
+                |value| {
+                    message!("view.request_memory.granted.title.amount", granted = MessageValue::Digits(value.clone()))
+                },
             ),
-            t!("view.request_memory.granted.explanation"),
-            t!("view.request_memory.granted.investigation"),
+            message!("view.request_memory.granted.explanation"),
+            message!("view.request_memory.granted.investigation"),
         ),
     };
-    let mut words = ParticipantWords { title, explanation, investigation, verify: t!("view.request_memory.verify") };
+    let mut words =
+        ParticipantWords { title, explanation, investigation, verify: message!("view.request_memory.verify") };
     if let Some(relation) = participant.admission_relation() {
         let detail = match relation.shortfall {
-            AdmissionShortfall::RequiredAndRequested => t!(
+            AdmissionShortfall::RequiredAndRequested => message!(
                 "view.request_memory.resource.below_required",
-                available = format::digits(relation.available.into()),
-                required = format::digits(relation.required.into()),
-                requested = format::digits(relation.requested.into())
+                available = MessageValue::Digits(relation.available.into()),
+                required = MessageValue::Digits(relation.required.into()),
+                requested = MessageValue::Digits(relation.requested.into())
             ),
-            AdmissionShortfall::Requested => t!(
+            AdmissionShortfall::Requested => message!(
                 "view.request_memory.resource.below_requested",
-                available = format::digits(relation.available.into()),
-                required = format::digits(relation.required.into()),
-                requested = format::digits(relation.requested.into())
+                available = MessageValue::Digits(relation.available.into()),
+                required = MessageValue::Digits(relation.required.into()),
+                requested = MessageValue::Digits(relation.requested.into())
             ),
         };
-        words.explanation = format!("{} {detail} {}", words.explanation, t!("view.request_memory.resource.limit"));
-        words.investigation = t!("view.request_memory.resource.investigation");
-        words.verify = t!("view.request_memory.resource.verify");
+        words.explanation =
+            Message::paragraph(vec![words.explanation, detail, message!("view.request_memory.resource.limit")]);
+        words.investigation = message!("view.request_memory.resource.investigation");
+        words.verify = message!("view.request_memory.resource.verify");
         if let Some(demand) = demand {
-            words.explanation = format!("{} {}", demand.explanation(), words.explanation);
-            words.investigation = format!("{} {}", demand.investigation(), words.investigation);
+            words.explanation = Message::append_paragraph(demand.explanation(), words.explanation);
+            words.investigation = Message::append_paragraph(demand.investigation(), words.investigation);
         }
     }
     words
@@ -238,12 +257,17 @@ fn render<Request: RequestObservation>(
     let mut details = vec![words.explanation, request_context(&participant)];
     if let Some(group) = explain_workload_group_tempdb(&participant) {
         details.push(group);
-        words.investigation = format!("{} {}", words.investigation, t!("view.request_memory.tempdb.investigation"));
-        words.verify = format!("{} {}", words.verify, t!("view.request_memory.tempdb.verify"));
+        words.investigation =
+            Message::append_paragraph(words.investigation, message!("view.request_memory.tempdb.investigation"));
+        words.verify = Message::append_paragraph(words.verify, message!("view.request_memory.tempdb.verify"));
     }
     if let Some(resource) = admission {
         let other = resource.admission.participants.len().saturating_sub(1);
-        details.push(t!("view.request_memory.admission.participants", n = other, count = format::count(other as f64)));
+        details.push(message!(
+            "view.request_memory.admission.participants",
+            n = other,
+            count = MessageValue::Count(other as f64)
+        ));
     }
     queue_details(observation, &mut details);
     for (value, metric_key) in [
@@ -253,7 +277,7 @@ fn render<Request: RequestObservation>(
         (&observation.wait_ms, key!("view.request_memory.metric.wait")),
     ] {
         if let Some(value) = value {
-            details.push(i18n::t(metric_key, &[("n", format::digits(value.clone()).into())]));
+            details.push(Message::catalog(metric_key, &[("n", MessageValue::Digits(value.clone()))]));
         }
     }
     RequestMemoryEntry {
@@ -261,51 +285,51 @@ fn render<Request: RequestObservation>(
         observation_identity: observation.identity.clone(),
         mechanism: participant.mechanism(),
         qualified_request: participant.qualified_request().cloned(),
-        title: words.title,
-        explanation: details.join(" "),
-        investigation: words.investigation,
-        verify: words.verify,
+        title: words.title.into(),
+        explanation: Message::paragraph(details).into(),
+        investigation: words.investigation.into(),
+        verify: words.verify.into(),
         grant_admission: admission.map(|resource| resource.admission.resource.clone()),
     }
 }
 
-fn queue_details<Request>(observation: &ExecutionGrantObservation<Request>, details: &mut Vec<String>) {
+fn queue_details<Request>(observation: &ExecutionGrantObservation<Request>, details: &mut Vec<Message>) {
     if observation.state != ExecutionGrantState::Waiting {
         return;
     }
     details.push(match observation.queue.next_candidate {
-        Some(true) => t!("view.request_memory.queue.next"),
-        Some(false) => t!("view.request_memory.queue.not_next"),
-        None => t!("view.request_memory.queue.unknown"),
+        Some(true) => message!("view.request_memory.queue.next"),
+        Some(false) => message!("view.request_memory.queue.not_next"),
+        None => message!("view.request_memory.queue.unknown"),
     });
     if let Some(position) = &observation.queue.position {
-        details.push(t!("view.request_memory.queue.position", position = format::digits(position.clone())));
+        details.push(message!("view.request_memory.queue.position", position = MessageValue::Digits(position.clone())));
     }
     if let Some(small) = observation.queue.small {
         details.push(if small {
-            t!("view.request_memory.queue.small")
+            message!("view.request_memory.queue.small")
         } else {
-            t!("view.request_memory.queue.regular")
+            message!("view.request_memory.queue.regular")
         });
     }
 }
 
-fn request_context<Request>(participant: &Participant<'_, Request>) -> String {
+fn request_context<Request>(participant: &Participant<'_, Request>) -> Message {
     let observation = participant.observation();
     match observation.request_association {
         RequestGrantAssociation::GenerationChecked if participant.qualified_request().is_none() => {
-            t!("view.request_memory.request.unqualified")
+            message!("view.request_memory.request.unqualified")
         }
         RequestGrantAssociation::GenerationChecked => {
             if observation.statement_relationship == GrantStatementRelationship::ObservedCurrentStatement {
-                t!("view.request_memory.request.observed_statement")
+                message!("view.request_memory.request.observed_statement")
             } else {
-                t!("view.request_memory.request.statement_unavailable")
+                message!("view.request_memory.request.statement_unavailable")
             }
         }
-        RequestGrantAssociation::MissingRequest => t!("view.request_memory.request.missing"),
-        RequestGrantAssociation::ChangedRequest => t!("view.request_memory.request.changed"),
-        RequestGrantAssociation::InsufficientEvidence => t!("view.request_memory.request.unqualified"),
+        RequestGrantAssociation::MissingRequest => message!("view.request_memory.request.missing"),
+        RequestGrantAssociation::ChangedRequest => message!("view.request_memory.request.changed"),
+        RequestGrantAssociation::InsufficientEvidence => message!("view.request_memory.request.unqualified"),
     }
 }
 
@@ -376,30 +400,30 @@ impl ReservationDemand {
         }
     }
 
-    fn explanation(&self) -> String {
+    fn explanation(&self) -> Message {
         match self {
-            Self::LargerReservation { native_count, native_reserved, largest } => t!(
+            Self::LargerReservation { native_count, native_reserved, largest } => message!(
                 "view.request_memory.demand.larger",
-                native_count = format::digits(native_count.to_string()),
-                native_reserved = format::digits(native_reserved.to_string()),
-                largest = format::digits(largest.to_string())
+                native_count = MessageValue::Digits(native_count.to_string()),
+                native_reserved = MessageValue::Digits(native_reserved.to_string()),
+                largest = MessageValue::Digits(largest.to_string())
             ),
-            Self::SeveralSmallerReservations { native_count, native_reserved, count, smallest, largest } => t!(
+            Self::SeveralSmallerReservations { native_count, native_reserved, count, smallest, largest } => message!(
                 "view.request_memory.demand.several",
-                native_count = format::digits(native_count.to_string()),
-                native_reserved = format::digits(native_reserved.to_string()),
+                native_count = MessageValue::Digits(native_count.to_string()),
+                native_reserved = MessageValue::Digits(native_reserved.to_string()),
                 n = *count,
-                count = format::count(*count as f64),
-                smallest = format::digits(smallest.to_string()),
-                largest = format::digits(largest.to_string())
+                count = MessageValue::Count(*count as f64),
+                smallest = MessageValue::Digits(smallest.to_string()),
+                largest = MessageValue::Digits(largest.to_string())
             ),
         }
     }
 
-    fn investigation(&self) -> String {
+    fn investigation(&self) -> Message {
         match self {
-            Self::LargerReservation { .. } => t!("view.request_memory.demand.larger_investigation"),
-            Self::SeveralSmallerReservations { .. } => t!("view.request_memory.demand.several_investigation"),
+            Self::LargerReservation { .. } => message!("view.request_memory.demand.larger_investigation"),
+            Self::SeveralSmallerReservations { .. } => message!("view.request_memory.demand.several_investigation"),
         }
     }
 }
@@ -462,10 +486,10 @@ impl MaintenanceRole {
         }
     }
 
-    fn explanation(self) -> String {
+    fn explanation(self) -> Message {
         match self {
-            Self::Reserved => t!("view.request_memory.maintenance.reserved"),
-            Self::Waiting => t!("view.request_memory.maintenance.waiting"),
+            Self::Reserved => message!("view.request_memory.maintenance.reserved"),
+            Self::Waiting => message!("view.request_memory.maintenance.waiting"),
         }
     }
 }
@@ -486,52 +510,55 @@ fn append_maintenance_context<Request: RequestObservation>(
         return;
     }
     if let Some(role) = role {
-        words.explanation = format!("{} {}", words.explanation, role.explanation());
+        words.explanation = Message::append_paragraph(words.explanation, role.explanation());
     }
     if other_reservation {
-        words.explanation = format!("{} {}", words.explanation, t!("view.request_memory.maintenance.same_resource"));
+        words.explanation =
+            Message::append_paragraph(words.explanation, message!("view.request_memory.maintenance.same_resource"));
     }
-    words.investigation = format!("{} {}", words.investigation, t!("view.request_memory.maintenance.investigate"));
-    words.verify = format!("{} {}", words.verify, t!("view.request_memory.maintenance.verify"));
+    words.investigation =
+        Message::append_paragraph(words.investigation, message!("view.request_memory.maintenance.investigate"));
+    words.verify = Message::append_paragraph(words.verify, message!("view.request_memory.maintenance.verify"));
 }
 
-fn explain_workload_group_tempdb<Request>(participant: &Participant<'_, Request>) -> Option<String> {
+fn explain_workload_group_tempdb<Request>(participant: &Participant<'_, Request>) -> Option<Message> {
     participant.qualified_request()?;
     participant.resource()?;
     if !participant.has_shared_admission_scope() {
         return None;
     }
     let group = participant.observation().workload_group_tempdb.as_ref()?;
-    let mut words = vec![t!("view.request_memory.tempdb.context", group = format::digits(group.group_id.clone()))];
+    let mut words =
+        vec![message!("view.request_memory.tempdb.context", group = MessageValue::Digits(group.group_id.clone()))];
     words.push(group.current_kibibytes.as_ref().map_or_else(
-        || t!("view.request_memory.tempdb.current_unknown"),
-        |value| t!("view.request_memory.tempdb.current", value = format::digits(value.clone())),
+        || message!("view.request_memory.tempdb.current_unknown"),
+        |value| message!("view.request_memory.tempdb.current", value = MessageValue::Digits(value.clone())),
     ));
     if let Some(value) = &group.peak_kibibytes {
-        words.push(t!("view.request_memory.tempdb.peak", value = format::digits(value.clone())));
+        words.push(message!("view.request_memory.tempdb.peak", value = MessageValue::Digits(value.clone())));
     }
     if let Some(count) = &group.limit_violations {
-        words.push(t!("view.request_memory.tempdb.violations", count = format::digits(count.clone())));
+        words.push(message!("view.request_memory.tempdb.violations", count = MessageValue::Digits(count.clone())));
     }
     words.push(group.statistics_started_without_offset.as_ref().map_or_else(
-        || t!("view.request_memory.tempdb.statistics_unknown"),
-        |at| t!("view.request_memory.tempdb.statistics", at = at),
+        || message!("view.request_memory.tempdb.statistics_unknown"),
+        |at| message!("view.request_memory.tempdb.statistics", at = at),
     ));
     match &group.stored_limits {
-        None => words.push(t!("view.request_memory.tempdb.limits_unavailable")),
+        None => words.push(message!("view.request_memory.tempdb.limits_unavailable")),
         Some(limits) => {
             if let Some(value) = &limits.fixed_mebibytes {
-                words.push(t!("view.request_memory.tempdb.fixed", value = format::digits(value.clone())));
+                words.push(message!("view.request_memory.tempdb.fixed", value = MessageValue::Digits(value.clone())));
             }
             if let Some(value) = &limits.percent {
-                words.push(t!("view.request_memory.tempdb.percent", value = format::digits(value.clone())));
+                words.push(message!("view.request_memory.tempdb.percent", value = MessageValue::Digits(value.clone())));
             }
             if limits.fixed_mebibytes.is_none() && limits.percent.is_none() {
-                words.push(t!("view.request_memory.tempdb.no_stored_limit"));
+                words.push(message!("view.request_memory.tempdb.no_stored_limit"));
             }
         }
     }
-    Some(words.join(" "))
+    Some(Message::paragraph(words))
 }
 
 #[cfg(test)]

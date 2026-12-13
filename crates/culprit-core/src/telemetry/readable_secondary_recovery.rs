@@ -6,6 +6,7 @@ use super::{
     SourceReadFocus, SourceReadQuestion, StateSnapshotDescription, StateSourceCoverage, TS, TelemetryRecord, digest,
     focused_request_original_scope_matches,
 };
+use culprit_model::i18n::ReportText;
 use std::collections::BTreeSet;
 mod postgres;
 pub use postgres::{
@@ -39,12 +40,12 @@ pub struct RecoveryReaderEvidence {
 #[ts(export)]
 pub struct ReadableSecondaryRecoveryReport {
     pub source_state: crate::SourceState,
-    pub summary: String,
-    pub investigation: String,
-    pub verify: String,
+    pub summary: ReportText,
+    pub investigation: ReportText,
+    pub verify: ReportText,
     pub readers: Vec<RecoveryReaderEvidence>,
     pub conflict_changes: Vec<RecoveryConflictChange>,
-    pub limitations: Vec<String>,
+    pub limitations: Vec<ReportText>,
 }
 
 pub(super) fn recovery_envelope_bounds(

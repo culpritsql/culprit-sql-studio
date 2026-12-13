@@ -159,7 +159,12 @@ pub(super) fn render(row: &ReplicationObservation) -> ReplicationEntry {
             ReplicationFact::Native(sample) => sample.measurements.scope,
             ReplicationFact::Engine(_) => crate::MeasurementScope::Database,
         };
-        support::entry(row, scope, t!("view.replication.unknown.title"), t!("view.replication.unknown.detail"))
+        support::entry(
+            row,
+            scope,
+            t!("view.replication.unknown.title"),
+            culprit_model::message!("view.replication.unknown.detail").into(),
+        )
     })
 }
 

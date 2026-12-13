@@ -7,7 +7,11 @@ use super::{
     DiagnosticScope, DiagnosticSignal, NativeIdentity, NativeRecordIdentity, ObservationBounds, Result, Serialize,
     SourcePartition, TS, TelemetryRecord, diagnostic_baseline_can_resolve, digest_value, invalid,
 };
-use crate::t;
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
+
 use crate::telemetry::valid_key;
 use crate::telemetry::{
     ActivityPopulation, CounterIncidentInterval, ReplicationPressureTrigger, SnapshotDataset, TelemetryCollection,
@@ -159,13 +163,13 @@ impl DiagnosticOriginalCondition {
         }
     }
 
-    pub fn investigation_label(&self) -> String {
+    pub fn investigation_label(&self) -> Message {
         match self {
             Self::Provider { incident } => incident.title(),
             Self::ClickHouse(condition) => condition.investigation_label(),
-            Self::MssqlWorkerQueue => crate::t!("view.worker_starvation.question"),
-            Self::MssqlCleanupBoundary { .. } => crate::t!("view.tempdb_question.question"),
-            _ => crate::t!("view.incident_history.condition", kind = "other"),
+            Self::MssqlWorkerQueue => message!("view.worker_starvation.question"),
+            Self::MssqlCleanupBoundary { .. } => message!("view.tempdb_question.question"),
+            _ => message!("view.incident_history.condition", kind = MessageValue::keyword("other")),
         }
     }
 

@@ -5,6 +5,7 @@ use super::{
     SourceReadQuestion, TS, invalid, mysql::MysqlQuestionReceipts, postgres::PostgresQuestionReceipts,
 };
 use crate::telemetry::{DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent};
+use culprit_model::i18n::Message;
 use culprit_protocol::DiagnosticCaptureRef;
 
 macro_rules! native_answers {
@@ -165,14 +166,14 @@ pub(super) struct SourceReadOriginals<'a> {
 }
 
 impl SourceReadAnswer {
-    pub(crate) fn history_next_step(&self) -> Option<String> {
+    pub(crate) fn history_next_step(&self) -> Option<Message> {
         match self {
             Self::Mssql(value) => value.history_next_step(),
             _ => None,
         }
     }
 
-    pub(crate) fn append_history(&self, reasons: &mut Vec<String>) {
+    pub(crate) fn append_history(&self, reasons: &mut Vec<Message>) {
         match self {
             Self::Mssql(value) => value.append_history(reasons),
             Self::Postgres(value) => reasons.extend(value.history_reasons()),

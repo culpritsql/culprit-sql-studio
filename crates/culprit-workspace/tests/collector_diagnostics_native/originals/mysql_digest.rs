@@ -32,8 +32,8 @@ async fn two_windows_open_one_regression_and_offline_replay_authenticates_all_th
             assert!(revision.inputs.contains(&point.reference));
         }
         assert_eq!(change.digest.query_id, DIGEST);
-        assert!(change.title().contains("40 ms"));
-        assert!(change.recorded_details().iter().any(|detail| detail.contains("24 disk temporary tables")));
+        assert!(change.title().render().contains("40 ms"));
+        assert!(change.recorded_details().iter().any(|detail| detail.render().contains("24 disk temporary tables")));
         assert_eq!(revision.episode.scope.measurement_scope, MeasurementScope::Database);
     }
 }

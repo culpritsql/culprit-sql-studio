@@ -5,6 +5,10 @@ use crate::{
     MAX_INCIDENT_HISTORY_REVISIONS, SourceState, telemetry::*,
 };
 use culprit_model::{Result, format, locate_error, t};
+use culprit_model::{
+    i18n::{Message, MessageValue, ReportText},
+    message,
+};
 use std::collections::BTreeMap;
 mod mssql;
 
@@ -111,9 +115,9 @@ fn entry(
         scope_id: episode.scope.key()?,
         source: episode.scope.source.clone(),
         scope: episode.scope.measurement_scope,
-        scope_label: t!(
+        scope_label: message!(
             "view.incident_history.native_scope",
-            scope = match episode.scope.measurement_scope {
+            scope = MessageValue::keyword(match episode.scope.measurement_scope {
                 crate::MeasurementScope::Database => "database",
                 crate::MeasurementScope::Pool => "pool",
                 crate::MeasurementScope::Node => "node",
@@ -122,24 +126,27 @@ fn entry(
                 crate::MeasurementScope::Session => "session",
                 crate::MeasurementScope::File => "file",
                 crate::MeasurementScope::Unknown => "unknown",
-            }
-        ),
+            })
+        )
+        .into(),
         revision: episode.revision.clone(),
         previous_revision: revision.previous_revision.clone(),
         predecessor_selected,
         lifecycle: episode.lifecycle,
         analysis: episode.analysis,
-        title: t!(
+        title: message!(
             "view.incident_history.revision",
             condition =
                 verdict.as_ref().map(|v| v.explanation.clone()).unwrap_or_else(|| question_label(&episode.signal)),
-            revision = format::digits(episode.revision.clone())
-        ),
-        phase: t!(
+            revision = MessageValue::Digits(episode.revision.clone())
+        )
+        .into(),
+        phase: message!(
             "view.incident_history.phase",
-            lifecycle = lifecycle(episode.lifecycle),
-            analysis = analysis(episode.analysis)
-        ),
+            lifecycle = MessageValue::keyword(lifecycle(episode.lifecycle)),
+            analysis = MessageValue::keyword(analysis(episode.analysis))
+        )
+        .into(),
         first_seen_at: episode.first_seen_at.clone(),
         last_seen_at: episode.last_seen_at.clone(),
         recorded_at: revision.analyzed_at.clone(),
@@ -149,7 +156,7 @@ fn entry(
         followup_recipe: revision.investigation.as_ref().map(|event| event.intent.recipe_id.clone()),
         followup_recipe_version: revision.investigation.as_ref().map(|event| event.intent.recipe_version),
         issue: episode.issue.clone(),
-        reasons,
+        reasons: reasons.into_iter().map(ReportText::from).collect(),
         next_step: if let DiagnosticSignal::OriginalObservation {
             condition: DiagnosticOriginalCondition::Provider { incident },
             ..
@@ -166,10 +173,11 @@ fn entry(
         }) {
             next
         } else if episode.analysis == DiagnosticAnalysisStatus::Analyzed {
-            t!("view.incident_history.next.analyzed")
+            message!("view.incident_history.next.analyzed")
         } else {
-            t!("view.incident_history.next.incomplete")
-        },
+            message!("view.incident_history.next.incomplete")
+        }
+        .into(),
     })
 }
 fn evidence_links(
@@ -178,29 +186,29 @@ fn evidence_links(
 ) -> Vec<IncidentHistoryEvidence> {
     let episode = &revision.episode;
     let availability = match provenance {
-        IncidentHistoryProvenance::AuthenticatedCapture => t!("view.incident_history.evidence.referenced"),
-        IncidentHistoryProvenance::ImportedArtifact => t!("view.incident_history.evidence.unverified"),
+        IncidentHistoryProvenance::AuthenticatedCapture => message!("view.incident_history.evidence.referenced"),
+        IncidentHistoryProvenance::ImportedArtifact => message!("view.incident_history.evidence.unverified"),
     };
     let mut evidence = vec![
-        link(t!("view.incident_history.evidence.first"), &episode.first, &availability),
-        link(t!("view.incident_history.evidence.latest"), &episode.latest, &availability),
+        link(message!("view.incident_history.evidence.first"), &episode.first, &availability),
+        link(message!("view.incident_history.evidence.latest"), &episode.latest, &availability),
     ];
     if let Some(interval) = episode.signal.counter_interval() {
-        evidence.push(link(t!("incident.trend.evidence.baseline"), interval.before(), &availability));
+        evidence.push(link(message!("incident.trend.evidence.baseline"), interval.before(), &availability));
     }
     if let Some(trigger) = episode.signal.replication_pressure() {
-        evidence.push(link(t!("incident.trend.evidence.baseline"), &trigger.baseline.reference, &availability));
-        evidence.push(link(t!("incident.trend.evidence.increase"), &trigger.increase.reference, &availability));
+        evidence.push(link(message!("incident.trend.evidence.baseline"), &trigger.baseline.reference, &availability));
+        evidence.push(link(message!("incident.trend.evidence.increase"), &trigger.increase.reference, &availability));
     }
     if let Some(peak) = &episode.peak {
-        evidence.push(link(t!("view.incident_history.evidence.peak"), peak, &availability));
+        evidence.push(link(message!("view.incident_history.evidence.peak"), peak, &availability));
     }
     if let Some(proof) = &episode.recovery {
         evidence.push(IncidentHistoryEvidence {
-            label: t!("view.incident_history.evidence.recovery"),
+            label: message!("view.incident_history.evidence.recovery").into(),
             capture: proof.capture().clone(),
             reference: proof.observation().cloned(),
-            availability: availability.clone(),
+            availability: availability.clone().into(),
         });
     }
     for stage in episode.source_reads.iter() {
@@ -212,43 +220,47 @@ fn evidence_links(
     }
     for capture in episode.source_read_captures() {
         evidence.push(IncidentHistoryEvidence {
-            label: t!("view.incident_history.evidence.followup"),
+            label: message!("view.incident_history.evidence.followup").into(),
             capture: capture.clone(),
             reference: None,
-            availability: availability.clone(),
+            availability: availability.clone().into(),
         });
     }
     if let Some(report) = &episode.report {
-        evidence.push(link(t!("view.incident_history.evidence.analysis"), report.evidence(), &availability));
+        evidence.push(link(message!("view.incident_history.evidence.analysis"), report.evidence(), &availability));
     }
     if let Some(event) = &revision.investigation
         && let DiagnosticInvestigationOutcome::Captured { capture } = &event.outcome
     {
         evidence.push(IncidentHistoryEvidence {
-            label: t!("view.incident_history.evidence.attempt"),
+            label: message!("view.incident_history.evidence.attempt").into(),
             capture: capture.clone(),
             reference: None,
-            availability: availability.clone(),
+            availability: availability.clone().into(),
         });
     }
     evidence
 }
-fn recorded_reasons(revision: &DiagnosticRevision, predecessor_selected: bool) -> Vec<String> {
+fn recorded_reasons(revision: &DiagnosticRevision, predecessor_selected: bool) -> Vec<Message> {
     let episode = &revision.episode;
     let mut reasons = episode.signal.recorded_details();
     if let Some(trigger) = episode.signal.replication_pressure() {
-        reasons.push(t!("incident.trend.sustained"));
+        reasons.push(message!("incident.trend.sustained"));
         if let Some(DiagnosticRecoveryProof::ReplicationGaugeReturned { observed_at, point, .. }) = &episode.recovery
             && let Ok(value) = point.value.parse()
         {
-            reasons.push(t!("incident.trend.recovered", at = observed_at, value = trigger.gauge.format_value(value)));
+            reasons.push(message!(
+                "incident.trend.recovered",
+                at = MessageValue::Timestamp(observed_at.clone()),
+                value = trigger.gauge.typed_value(value)
+            ));
         }
     }
     if let Some(issue) = &episode.issue {
         reasons.push(issue_message(issue));
     }
     if !predecessor_selected {
-        reasons.push(t!("view.incident_history.limit.predecessor"));
+        reasons.push(message!("view.incident_history.limit.predecessor"));
     }
     for stage in episode.source_reads.iter() {
         if let Some(reuse) = episode.source_read_context_reuse(&stage.focus)
@@ -257,9 +269,9 @@ fn recorded_reasons(revision: &DiagnosticRevision, predecessor_selected: bool) -
             reasons.extend(details);
             continue;
         }
-        reasons.push(t!(
+        reasons.push(message!(
             "view.incident_history.source_stage",
-            state = match &stage.state {
+            state = MessageValue::keyword(match &stage.state {
                 SourceReadStageState::Pending => "pending",
                 SourceReadStageState::Deferred { .. } => "deferred",
                 SourceReadStageState::Collecting => "collecting",
@@ -267,7 +279,7 @@ fn recorded_reasons(revision: &DiagnosticRevision, predecessor_selected: bool) -
                 SourceReadStageState::Answered { .. } => "answered",
                 SourceReadStageState::Recovered => "recovered",
                 SourceReadStageState::Stopped { .. } => "stopped",
-            }
+            })
         ));
         reasons.extend(stage.focus.question.recorded_prompt());
         stage.focus.question.append_history_prerequisite(&stage.focus.prerequisite, &mut reasons);
@@ -282,58 +294,58 @@ fn recorded_reasons(revision: &DiagnosticRevision, predecessor_selected: bool) -
         }
     }
     if revision.investigation.is_none() && episode.investigation_event.is_some() {
-        reasons.push(t!("view.incident_history.limit.prior_attempt"));
+        reasons.push(message!("view.incident_history.limit.prior_attempt"));
     }
     if let Some(event) = &revision.investigation {
-        reasons.push(t!(
+        reasons.push(message!(
             "view.incident_history.investigation",
-            outcome = match &event.outcome {
+            outcome = MessageValue::keyword(match &event.outcome {
                 DiagnosticInvestigationOutcome::Admitted => "admitted",
                 DiagnosticInvestigationOutcome::Stopped { .. } => "stopped",
                 DiagnosticInvestigationOutcome::Captured { .. } => "captured",
-            },
-            settlement = match event.source_work {
+            }),
+            settlement = MessageValue::keyword(match event.source_work {
                 SourceWorkState::NotStarted => "not-started",
                 SourceWorkState::Active => "active",
                 SourceWorkState::Quiescent => "quiescent",
                 SourceWorkState::Unconfirmed => "unconfirmed",
-            }
+            })
         ));
         if let DiagnosticInvestigationOutcome::Stopped { issue } = &event.outcome {
             reasons.push(issue_message(issue));
         }
     }
     if episode.report.is_some() {
-        reasons.push(t!("view.incident_history.analysis_retained"));
+        reasons.push(message!("view.incident_history.analysis_retained"));
     }
     reasons
 }
-fn link(label: String, reference: &DiagnosticEvidenceRef, availability: &str) -> IncidentHistoryEvidence {
+fn link(label: Message, reference: &DiagnosticEvidenceRef, availability: &Message) -> IncidentHistoryEvidence {
     IncidentHistoryEvidence {
-        label,
+        label: label.into(),
         capture: reference.capture_ref(),
         reference: Some(reference.clone()),
-        availability: availability.into(),
+        availability: availability.clone().into(),
     }
 }
 // Names the controller's existing typed question, without reinterpreting a native wait or attributing a cause.
-fn question_label(signal: &DiagnosticSignal) -> String {
+fn question_label(signal: &DiagnosticSignal) -> Message {
     let kind = match signal {
         DiagnosticSignal::OriginalObservation { condition, .. } => return condition.investigation_label(),
-        DiagnosticSignal::WorkerStarvation { .. } => return t!("view.worker_starvation.question"),
+        DiagnosticSignal::WorkerStarvation { .. } => return message!("view.worker_starvation.question"),
         DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. } => "long-running",
         DiagnosticSignal::Activity { condition: ActivityCondition::Blocked, .. } => "blocked",
         DiagnosticSignal::Activity { condition: ActivityCondition::IdleBlocker, .. } => "idle-blocker",
         DiagnosticSignal::LockWait { .. } => "lock",
         DiagnosticSignal::RequestMemory { .. } => "memory",
-        DiagnosticSignal::ClientResultOutput { .. } => return t!("view.output_grant_retention.title"),
+        DiagnosticSignal::ClientResultOutput { .. } => return message!("view.output_grant_retention.title"),
         DiagnosticSignal::CompilationAdmission { .. } => "compilation",
         DiagnosticSignal::LogRateGovernance { .. } => "log",
-        DiagnosticSignal::TransactionMetadataWait { .. } => return t!("view.transaction_metadata.title"),
+        DiagnosticSignal::TransactionMetadataWait { .. } => return message!("view.transaction_metadata.title"),
         DiagnosticSignal::PageWait { .. } => "page",
         DiagnosticSignal::PageTaskWait { .. } => "task-page",
     };
-    t!("view.incident_history.condition", kind = kind)
+    message!("view.incident_history.condition", kind = MessageValue::keyword(kind))
 }
 fn lifecycle(value: DiagnosticLifecycle) -> &'static str {
     match value {
@@ -352,7 +364,7 @@ fn analysis(value: DiagnosticAnalysisStatus) -> &'static str {
         DiagnosticAnalysisStatus::Unresolved => "unresolved",
     }
 }
-fn issue_message(issue: &DiagnosticAnalysisIssue) -> String {
+fn issue_message(issue: &DiagnosticAnalysisIssue) -> Message {
     let reason = match issue {
         DiagnosticAnalysisIssue::CostUnqualified => "cost",
         DiagnosticAnalysisIssue::PolicyChanged => "policy",
@@ -367,7 +379,7 @@ fn issue_message(issue: &DiagnosticAnalysisIssue) -> String {
         DiagnosticAnalysisIssue::Interrupted => "interrupted",
         DiagnosticAnalysisIssue::Capacity => "capacity",
     };
-    t!("view.incident_history.issue", reason = reason)
+    message!("view.incident_history.issue", reason = MessageValue::keyword(reason))
 }
 fn invalid() -> crate::Error {
     DeliveryProblem::Integrity.error()

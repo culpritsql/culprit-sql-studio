@@ -7,6 +7,7 @@ use crate::{
     transaction_metadata::{self, POSTGRES_TRANSACTION_METADATA_SOURCE, PostgresTransactionMetadata},
 };
 use culprit_model::MeasurementScope;
+use culprit_model::i18n::ReportText;
 use family_knowledge::maintenance_progress::MaintenanceProgressSnapshot;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -99,7 +100,7 @@ impl<Setting, Row, Focus, Actor, Original, Conflicts, Replay>
         crate::maintenance_progress::limitations(works.into_iter(), limitations);
     }
 
-    pub fn commit_context_summary(&self) -> Option<String> {
+    pub fn commit_context_summary(&self) -> Option<ReportText> {
         self.is_maintenance_progress_sample().then(crate::family::maintenance_commit_context)
     }
 

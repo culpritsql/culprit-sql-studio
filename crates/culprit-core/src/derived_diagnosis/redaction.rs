@@ -11,43 +11,15 @@ fn words(value: &mut String, grammar: &GrammarProfile, source: ProseSource) {
     *value = redact_prose_for_grammar(value, grammar, source);
 }
 
-/// Re-render a recorded catalog message after its arguments are redacted. Unrecorded prose is product text.
-fn rerender(value: &mut String, recorded: Option<&mut crate::i18n::Message>, grammar: &GrammarProfile) {
-    if let Some(message) = recorded {
-        redact_event_message(message, grammar, ProseSource::User);
-        *value = message.render();
-    } else {
-        words(value, grammar, ProseSource::Product);
-    }
-}
 impl DerivedIncident {
-    pub fn redact_for_grammar(&mut self, grammar: &GrammarProfile) {
-        // A recorded message is re-rendered after its arguments are redacted. Unrecorded product prose keeps
-        // short counts (class I); a field with a message is never also scanned as raw text.
-        rerender(&mut self.victim_summary, self.messages.victim_summary.as_mut(), grammar);
-        rerender(&mut self.developer_action, self.messages.developer_action.as_mut(), grammar);
-        words(&mut self.entry.title, grammar, ProseSource::Product);
-        words(&mut self.entry.next_step, grammar, ProseSource::Product);
-        words(&mut self.verification, grammar, ProseSource::Product);
-        words(&mut self.entry.phase, grammar, ProseSource::Product);
-        if let Some(value) = &mut self.mechanism {
-            rerender(value, self.messages.mechanism.as_mut(), grammar);
-        } else {
-            self.messages.mechanism = None;
-        }
-        for evidence in &mut self.entry.evidence {
-            words(&mut evidence.label, grammar, ProseSource::Product);
-            words(&mut evidence.availability, grammar, ProseSource::Product);
-        }
-        self.messages.reasons.truncate(self.entry.reasons.len());
-        for (index, reason) in self.entry.reasons.iter_mut().enumerate() {
-            rerender(reason, self.messages.reasons.get_mut(index).and_then(Option::as_mut), grammar);
-        }
+    pub fn redact_for_grammar(&mut self, grammar: &GrammarProfile) -> crate::Result<()> {
+        self.project_wording(grammar)?;
         for query in
             self.affected_queries.iter_mut().chain(&mut self.culprit_queries).chain(&mut self.candidate_queries)
         {
             sql(&mut query.sql, grammar);
         }
+        Ok(())
     }
 }
 impl DerivedFinding {

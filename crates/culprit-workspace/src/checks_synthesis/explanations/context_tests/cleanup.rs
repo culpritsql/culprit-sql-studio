@@ -201,7 +201,7 @@ async fn cleanup_original_retains_sibling_pvs_skip_mechanisms_and_resolved_histo
     let missing = project(&[&revisions], vec![DerivedContextIssue::MissingOriginal]).unwrap();
     assert_eq!(missing.incidents[0].entry.lifecycle, DiagnosticLifecycle::Resolved);
     assert!(missing.incidents[0].mechanism.is_none());
-    assert!(missing.incidents[0].entry.reasons.contains(&DerivedContextIssue::MissingOriginal.explanation()));
+    assert!(missing.incidents[0].entry.reasons.contains(&DerivedContextIssue::MissingOriginal.message().into()));
 }
 
 #[tokio::test]

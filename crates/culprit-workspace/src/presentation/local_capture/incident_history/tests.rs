@@ -15,14 +15,14 @@ fn report() -> IncidentHistoryReport {
         scope_id: digest(b"scope"),
         source: "private-source-not-projected".into(),
         scope: MeasurementScope::Server,
-        scope_label: "controlled shared scope".into(),
+        scope_label: culprit_model::i18n::Message::from("controlled shared scope").into(),
         revision: "9007199254740993".into(),
         previous_revision: Some("9007199254740992".into()),
         predecessor_selected: false,
         lifecycle: DiagnosticLifecycle::Resolved,
         analysis: DiagnosticAnalysisStatus::Unresolved,
-        title: "controlled title".into(),
-        phase: "controlled phase".into(),
+        title: culprit_model::i18n::Message::from("controlled title").into(),
+        phase: culprit_model::i18n::Message::from("controlled phase").into(),
         first_seen_at: "2020-01-01T12:00:00Z".into(),
         last_seen_at: "2020-01-01T12:00:01Z".into(),
         recorded_at: "2020-01-01T12:01:00Z".into(),
@@ -31,7 +31,7 @@ fn report() -> IncidentHistoryReport {
         followup_recipe: None,
         followup_recipe_version: None,
         evidence: vec![IncidentHistoryEvidence {
-            label: "controlled reference".into(),
+            label: culprit_model::i18n::Message::from("controlled reference").into(),
             capture: DiagnosticCaptureRef {
                 capture: CaptureIdentity {
                     observation_id: "private-observation".into(),
@@ -45,11 +45,11 @@ fn report() -> IncidentHistoryReport {
                 source_scope_id: digest(b"scope"),
             },
             reference: None,
-            availability: "reference-only".into(),
+            availability: culprit_model::i18n::Message::from("reference-only").into(),
         }],
         issue: None,
-        reasons: vec!["controlled reason".into()],
-        next_step: "controlled next step".into(),
+        reasons: vec![culprit_model::i18n::Message::from("controlled reason").into()],
+        next_step: culprit_model::i18n::Message::from("controlled next step").into(),
     };
     IncidentHistoryReport {
         provenance: IncidentHistoryProvenance::ImportedArtifact,

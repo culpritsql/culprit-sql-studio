@@ -1,11 +1,12 @@
 use crate::{ReplicationEntry, ReplicationReference, telemetry::*};
+use culprit_model::i18n::ReportText;
 use culprit_model::{MeasurementScope, t};
 
 pub(crate) fn entry(
     row: &ReplicationObservation,
     scope: MeasurementScope,
     title: String,
-    explanation: String,
+    explanation: ReportText,
 ) -> ReplicationEntry {
     ReplicationEntry {
         reference: ReplicationReference { source: row.source.clone(), observation_key: row.fact.key() },

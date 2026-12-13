@@ -11,6 +11,7 @@ use crate::telemetry::{
     ExportedRecord, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
     StatementOrigin, query_store_query_identity_is_complete, query_store_query_incarnation_key,
 };
+use culprit_model::i18n::Message;
 use culprit_model::{ActivityScopeBasis, NativeActivityIdentity, ObservationBounds};
 use culprit_protocol::{
     CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, TelemetryStream,
@@ -442,7 +443,7 @@ impl DiagnosticEpisode {
 }
 
 impl MssqlPrerequisite {
-    pub(crate) fn append_history(&self, reasons: &mut Vec<String>) {
+    pub(crate) fn append_history(&self, reasons: &mut Vec<Message>) {
         if matches!(self, Self::ObservedQueryHistoryFailure { .. }) {
             reasons.push(culprit_mssql::incident_history::compilation_prerequisite());
         }

@@ -346,7 +346,7 @@ async fn missing_context_adds_plain_reasons_without_changing_native_lifecycle_or
                 assert!(output.description.input_read_complete);
                 assert_eq!(output.incidents[0].entry.lifecycle, DiagnosticLifecycle::Resolved);
                 assert!(
-                    output.incidents[0].entry.reasons.contains(&DerivedContextIssue::MissingOriginal.explanation())
+                    output.incidents[0].entry.reasons.contains(&DerivedContextIssue::MissingOriginal.message().into())
                 );
                 assert!(output.incidents[0].affected_queries.is_empty());
                 assert!(output.incidents[0].culprit_queries.is_empty());

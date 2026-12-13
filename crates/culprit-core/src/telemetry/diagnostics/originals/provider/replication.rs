@@ -15,6 +15,7 @@ use crate::telemetry::{ReplicationFact, ReplicationObservation};
 use culprit_model::{
     NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
+use culprit_model::{i18n::Message, message};
 use culprit_mssql::replication::samples::{AVAILABILITY_STATE_SOURCE, AvailabilityMovement};
 #[cfg(test)]
 use culprit_protocol::SourcePartition;
@@ -122,12 +123,12 @@ impl ReplicationIncident {
             }
         }
     }
-    pub(super) fn title(&self) -> String {
+    pub(super) fn title(&self) -> Message {
         match self {
             Self::SlotLost { slot, reason: Some(reason) } => {
-                crate::t!("incident.native.slot.reason", slot = slot, reason = reason)
+                message!("incident.native.slot.reason", slot = slot, reason = reason)
             }
-            Self::SlotLost { slot, .. } => crate::t!("incident.native.slot.lost", slot = slot),
+            Self::SlotLost { slot, .. } => message!("incident.native.slot.lost", slot = slot),
             Self::ChannelStopped { channel, receiver, applier } => {
                 culprit_mysql_knowledge::incidents::channel_failure_title(channel, *receiver, *applier)
             }
@@ -136,9 +137,9 @@ impl ReplicationIncident {
             }
         }
     }
-    pub(super) fn guidance(&self) -> String {
+    pub(super) fn guidance(&self) -> Message {
         match self {
-            Self::SlotLost { .. } => crate::t!("incident.native.slot.next"),
+            Self::SlotLost { .. } => message!("incident.native.slot.next"),
             Self::ChannelStopped { receiver, applier, .. } => {
                 culprit_mysql_knowledge::incidents::channel_failure_guidance(*receiver, *applier)
             }

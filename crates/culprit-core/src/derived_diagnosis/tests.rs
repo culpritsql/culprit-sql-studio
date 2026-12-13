@@ -92,52 +92,67 @@ fn database() -> DatabaseIdentity {
     DatabaseIdentity::server(crate::engine_ids::MSSQL, "app", "fixture.invalid", 1433, None)
 }
 pub(crate) fn incident() -> DerivedIncident {
+    use culprit_model::i18n::MessageValue;
     let reference = reference("original");
+    let entry = IncidentHistoryEntry {
+        controller_version: 1,
+        revision_id: digest(b"revision"),
+        episode_id: digest(b"episode"),
+        target_id: database().telemetry_id().unwrap(),
+        target_scope: MeasurementScope::Database,
+        scope_id: digest(b"scope"),
+        source: "activity".into(),
+        scope: MeasurementScope::Database,
+        scope_label: crate::message!("view.incident_history.native_scope", scope = MessageValue::keyword("database"))
+            .into(),
+        revision: "2".into(),
+        previous_revision: Some("1".into()),
+        predecessor_selected: false,
+        lifecycle: DiagnosticLifecycle::Active,
+        analysis: DiagnosticAnalysisStatus::Partial,
+        title: crate::message!(
+            "view.incident_history.revision",
+            condition = crate::message!("view.incident_history.condition", kind = MessageValue::keyword("blocked")),
+            revision = MessageValue::Digits("2".into())
+        )
+        .into(),
+        phase: crate::message!(
+            "view.incident_history.phase",
+            lifecycle = MessageValue::keyword("active"),
+            analysis = MessageValue::keyword("partial")
+        )
+        .into(),
+        first_seen_at: "2026-11-21T10:00:00".into(),
+        last_seen_at: "2026-11-21T10:01:00".into(),
+        recorded_at: "2026-11-21T10:02:00Z".into(),
+        original: None,
+        evidence: vec![],
+        input_references: 1,
+        followup_recipe: None,
+        followup_recipe_version: None,
+        issue: Some(DiagnosticAnalysisIssue::EvidenceUnavailable),
+        reasons: vec![],
+        next_step: crate::message!("view.incident_history.next.incomplete").into(),
+    };
+    let messages =
+        DerivedIncidentMessages::for_entry(&entry, None, None, None, crate::message!("view.synthesis.verify"));
     DerivedIncident {
         analysis_id: description().analysis_id,
         database: Some(IncidentDatabaseSelector::from_route(&database()).unwrap()),
         display: display(),
-        entry: IncidentHistoryEntry {
-            controller_version: 1,
-            revision_id: digest(b"revision"),
-            episode_id: digest(b"episode"),
-            target_id: database().telemetry_id().unwrap(),
-            target_scope: MeasurementScope::Database,
-            scope_id: digest(b"scope"),
-            source: "activity".into(),
-            scope: MeasurementScope::Database,
-            scope_label: "Selected database".into(),
-            revision: "2".into(),
-            previous_revision: Some("1".into()),
-            predecessor_selected: false,
-            lifecycle: DiagnosticLifecycle::Active,
-            analysis: DiagnosticAnalysisStatus::Partial,
-            title: "Native wait retained".into(),
-            phase: "Partial analysis".into(),
-            first_seen_at: "2026-11-21T10:00:00".into(),
-            last_seen_at: "2026-11-21T10:01:00".into(),
-            recorded_at: "2026-11-21T10:02:00Z".into(),
-            original: None,
-            evidence: vec![],
-            input_references: 1,
-            followup_recipe: None,
-            followup_recipe_version: None,
-            issue: Some(DiagnosticAnalysisIssue::EvidenceUnavailable),
-            reasons: vec![],
-            next_step: "Inspect retained original evidence".into(),
-        },
+        entry,
         original_interval: None,
         revision_reference: reference,
-        victim_summary: "A request waited".into(),
+        victim_summary: messages.victim_summary.render(),
         affected_queries: vec![],
         culprit_queries: vec![],
         candidate_queries: vec![],
         attribution_status: DerivedAttributionStatus::Unestablished,
         mechanism: None,
-        developer_action: "Inspect original evidence".into(),
-        verification: "Compare a new qualified observation".into(),
+        developer_action: messages.developer_action.render(),
+        verification: messages.verification.render(),
         caller: None,
-        messages: DerivedIncidentMessages::default(),
+        messages,
     }
 }
 #[test]
@@ -187,12 +202,13 @@ fn capture_membership_does_not_claim_row_authentication_and_exact_manifest_chang
 fn recorded_limitation_messages_are_bound_to_their_own_reason() {
     let mut row = incident();
     let message = crate::message!("view.transaction_metadata.continuation.unavailable");
-    row.entry.reasons = vec!["Unrecorded reason".into(), message.render()];
-    row.messages.reasons = vec![None, Some(message.clone())];
+    let reason = crate::message!("view.incident_history.limit.predecessor");
+    row.entry.reasons = vec![reason.clone().into(), message.clone().into()];
+    row.messages.reasons = vec![reason.clone(), message.clone()];
     assert!(row.is_valid());
     row.messages.reasons.swap(0, 1);
     assert!(!row.is_valid(), "a message cannot claim a different reason");
-    row.messages.reasons = vec![None, Some(message.clone()), Some(message)];
+    row.messages.reasons = vec![reason, message.clone(), message];
     assert!(!row.is_valid(), "a dangling message must not be accepted");
 }
 

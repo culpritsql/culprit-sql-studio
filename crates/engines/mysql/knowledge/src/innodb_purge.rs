@@ -1,6 +1,10 @@
 //! The current history length and the configured purge-lag target are gauges from the same server read.
 use crate::operations::{INNODB_HISTORY_LENGTH, INNODB_METRICS};
 use culprit_model::{NativeIdentity, parse_utc_instant, valid_digest};
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
 use culprit_protocol::{CounterEndpoint, DiagnosticEvidenceRef, NativeRecordIdentity};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -71,20 +75,20 @@ impl InnodbPurgeBacklog {
         change.exceeded_limit().then_some(change)
     }
 
-    pub fn guidance(&self) -> String {
-        culprit_model::t!("incident.innodb.purge.action")
+    pub fn guidance(&self) -> Message {
+        message!("incident.innodb.purge.action")
     }
 
-    pub fn verification(&self) -> String {
-        culprit_model::t!("incident.innodb.purge.verify")
+    pub fn verification(&self) -> Message {
+        message!("incident.innodb.purge.verify")
     }
 
-    pub fn title(&self) -> String {
-        culprit_model::t!(
+    pub fn title(&self) -> Message {
+        message!(
             "incident.innodb.purge.backlog",
-            before = culprit_model::format::digits(self.before.history_length.clone()),
-            after = culprit_model::format::digits(self.after.history_length.clone()),
-            limit = culprit_model::format::digits(self.after.limit.clone()),
+            before = MessageValue::Digits(self.before.history_length.clone()),
+            after = MessageValue::Digits(self.after.history_length.clone()),
+            limit = MessageValue::Digits(self.after.limit.clone()),
             from = &self.before.observed_at,
             until = &self.after.observed_at
         )

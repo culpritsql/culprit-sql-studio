@@ -54,7 +54,7 @@ async fn verify_intervals(frames: impl IntoIterator<Item = (Frame, Option<usize>
             assert_eq!(interval.after.reference.capture, capture);
             assert!(revision.inputs.contains(&interval.before.reference));
             assert_eq!(interval.recorded_details().len(), details);
-            assert!(!interval.title().is_empty());
+            assert!(!interval.title().render().is_empty());
         } else {
             assert!(revisions.is_empty(), "unexpected write conflict at {capture:?}");
         }
@@ -131,7 +131,7 @@ async fn galera_keeps_material_flow_control_separate_from_conflict_and_queue_cou
                 };
                 assert_eq!(Some(&interval.before.reference.capture), previous_capture.as_ref());
                 assert_eq!(interval.after.reference.capture, parent);
-                assert!(!interval.title().is_empty());
+                assert!(!interval.title().render().is_empty());
                 interval.condition
             })
             .collect();

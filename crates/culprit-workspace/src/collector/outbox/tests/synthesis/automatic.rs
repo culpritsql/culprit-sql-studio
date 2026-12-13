@@ -245,8 +245,21 @@ impl Synthesizer for IncidentCallerAnalysis {
         }
         let TelemetryRecord::Operational(row) = &primary.records()[0].record else { panic!("revision") };
         let culprit_core::ObservationBody::DiagnosticRevision(revision) = &row.body else { panic!("revision") };
-        let episode = &revision.episode;
         let reference = primary.reference(0)?;
+        let entry = culprit_core::analysis::incident_history::explain(
+            &[culprit_core::analysis::incident_history::HistoryRevision { revision, original: Some(&reference) }],
+            culprit_core::IncidentHistoryProvenance::AuthenticatedCapture,
+            true,
+        )?
+        .entries
+        .remove(0);
+        let messages = culprit_core::DerivedIncidentMessages::for_entry(
+            &entry,
+            None,
+            None,
+            None,
+            culprit_model::message!("view.synthesis.verify"),
+        );
         let description = &mut output.description;
         description.counts.incidents = 1;
         description.output_coverage.incidents = DerivedOutputCoverage::Evaluated;
@@ -255,38 +268,10 @@ impl Synthesizer for IncidentCallerAnalysis {
             analysis_id: description.analysis_id.clone(),
             database: primary.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?,
             display: description.display.clone(),
-            entry: culprit_core::IncidentHistoryEntry {
-                controller_version: revision.controller_version,
-                revision_id: revision.id.clone(),
-                episode_id: episode.id.clone(),
-                target_id: episode.scope.target.telemetry_id()?,
-                target_scope: episode.scope.target.measurement_scope(),
-                scope_id: episode.scope.key()?,
-                source: episode.scope.source.clone(),
-                scope: episode.scope.measurement_scope,
-                scope_label: "Recorded database activity".into(),
-                revision: episode.revision.clone(),
-                previous_revision: revision.previous_revision.clone(),
-                predecessor_selected: false,
-                lifecycle: episode.lifecycle,
-                analysis: episode.analysis,
-                title: "Long-running request".into(),
-                phase: "Observed".into(),
-                first_seen_at: episode.first_seen_at.clone(),
-                last_seen_at: episode.last_seen_at.clone(),
-                recorded_at: revision.analyzed_at.clone(),
-                original: Some(reference.clone()),
-                evidence: vec![],
-                input_references: 1,
-                followup_recipe: None,
-                followup_recipe_version: None,
-                issue: None,
-                reasons: vec![],
-                next_step: "Review the recorded request".into(),
-            },
+            entry,
             original_interval: None,
             revision_reference: reference,
-            victim_summary: "Recorded request".into(),
+            victim_summary: messages.victim_summary.render(),
             affected_queries: vec![DerivedIncidentQuery {
                 causal_role: None,
                 identity: Some(DerivedQueryIdentity::Activity {
@@ -301,10 +286,10 @@ impl Synthesizer for IncidentCallerAnalysis {
             candidate_queries: vec![],
             attribution_status: DerivedAttributionStatus::Unestablished,
             mechanism: None,
-            developer_action: "Review the recorded request".into(),
-            verification: "Compare activity at the next read".into(),
+            developer_action: messages.developer_action.render(),
+            verification: messages.verification.render(),
             caller: Some(caller),
-            messages: culprit_core::DerivedIncidentMessages::default(),
+            messages,
         });
         output.validate()?;
         Ok(output)

@@ -7,6 +7,7 @@
 //! shared cases in `locales/.tests/messages.json`: `{name}`, `{n, plural, =0 {..} one {# ..} other {..}}` and
 //! `{v, select, .. other {..}}`.
 
+mod admission;
 mod async_scope;
 mod key;
 mod language_code;
@@ -14,6 +15,7 @@ mod localized_text;
 mod message;
 mod plural;
 mod recorded;
+mod report_text;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -33,6 +35,7 @@ pub use plural::PluralRule;
 pub(crate) use recorded::MessageLeaf;
 pub(crate) use recorded::MessageLeafMut;
 pub use recorded::{Message, MessageKeyword, MessageValue};
+pub use report_text::ReportText;
 
 mod embedded_catalog {
     include!(concat!(env!("OUT_DIR"), "/catalogs.rs"));
