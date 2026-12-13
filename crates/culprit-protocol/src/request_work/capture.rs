@@ -36,7 +36,7 @@ pub struct FocusedRequestResult<Row> {
 }
 
 impl<N: RequestSession, L: ActivityLock> FocusedRequestResult<RequestPoint<N, L>> {
-    fn outcome(&self) -> FocusedRequestOutcome {
+    pub fn outcome(&self) -> FocusedRequestOutcome {
         FocusedRequestOutcome { binding: self.binding, membership: self.membership }
     }
 

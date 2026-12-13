@@ -4,7 +4,7 @@ use crate::{
     activity, invalid,
     reads::{Flavor, NativeEvidenceRow},
 };
-use culprit_check_kit::request_work::{RequestWorkDetails, counter_metrics};
+use culprit_check_kit::request_work::{RequestWorkDetails, RequestWorkGuidance, counter_metrics};
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, Metric, NativeIdentity, Result, format, key, plan::DefinitionPayload,
     time::canonical_time,
@@ -130,32 +130,24 @@ fn exact_counter(value: &str) -> bool {
 
 const PICOSECONDS_PER_MILLISECOND: f64 = 1_000_000_000.0;
 
-pub fn limitations() -> [ReportText; 2] {
-    [
+pub fn guidance<'a>(
+    mut rows: impl Iterator<Item = &'a MysqlCurrentRequestWorkObservation> + Clone,
+) -> RequestWorkGuidance {
+    let mut guidance = RequestWorkGuidance::new(message!("view.current_request_work.summary.not_observed"));
+    guidance.measurements = vec![
         ReportText::from(message!("view.current_request_work.limit.temporary")),
         ReportText::from(message!("view.current_request_work.limit.timers")),
-    ]
-}
-
-pub fn limitations_before_statement<'a>(
-    rows: impl Iterator<Item = (bool, &'a MysqlCurrentRequestWork)> + Clone,
-    out: &mut Vec<ReportText>,
-) {
-    if rows.clone().any(|(session_database, _)| session_database) {
-        out.push(ReportText::from(message!("view.current_request_work.limit.session_database")));
+    ];
+    if rows.clone().any(|row| row.scope == ActivityScopeBasis::SessionDatabase) {
+        guidance.counters.push(ReportText::from(message!("view.current_request_work.limit.session_database")));
     }
-    if rows.into_iter().any(|(_, work)| work.rows_examined.as_deref() == Some("0")) {
-        out.push(ReportText::from(message!("view.current_request_work.limit.rows_examined")));
+    if rows.clone().any(|row| row.work.rows_examined.as_deref() == Some("0")) {
+        guidance.counters.push(ReportText::from(message!("view.current_request_work.limit.rows_examined")));
     }
-}
-
-pub fn limitations_after_statement<'a>(
-    mut rows: impl Iterator<Item = &'a MysqlCurrentRequestWork>,
-    out: &mut Vec<ReportText>,
-) {
-    if rows.any(|work| matches!(work.stage, MysqlStageObservation::Observed { .. })) {
-        out.push(ReportText::from(message!("view.current_request_work.limit.stage")));
+    if rows.any(|row| matches!(row.work.stage, MysqlStageObservation::Observed { .. })) {
+        guidance.stages.push(ReportText::from(message!("view.current_request_work.limit.stage")));
     }
+    guidance
 }
 
 pub fn details(native: &MysqlCurrentRequestWork) -> RequestWorkDetails {

@@ -69,12 +69,14 @@ impl CurrentRequestWorkProfile {
         }
     }
 
-    pub(crate) fn not_observed_summary(self) -> String {
+    pub(crate) fn guidance(self, rows: &[crate::Observation]) -> culprit_check_kit::request_work::RequestWorkGuidance {
         match self {
-            Self::ClickHouseProcess => CURRENT_REQUEST_WORK.not_observed_summary(),
-            Self::MysqlStatementEvent => culprit_model::t!("view.current_request_work.summary.not_observed"),
-            Self::MssqlRequest => culprit_mssql::request_work::not_observed(),
-            Self::PostgresCopy => culprit_postgres_knowledge::request_work::not_observed(),
+            Self::ClickHouseProcess => CURRENT_REQUEST_WORK.guidance(),
+            Self::MysqlStatementEvent => culprit_mysql_knowledge::request_work::guidance(
+                rows.iter().filter_map(|row| row.body.statement_event_work()),
+            ),
+            Self::MssqlRequest => culprit_mssql::request_work::guidance(),
+            Self::PostgresCopy => culprit_postgres_knowledge::request_work::guidance(),
         }
     }
 }
