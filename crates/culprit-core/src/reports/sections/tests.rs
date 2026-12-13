@@ -108,6 +108,12 @@ fn repeated_historical_sources_keep_their_own_title_and_message_positions() {
     assert_eq!(reasons[0].source, reasons[1].source);
     assert_eq!(reasons[0].message.source(), Some(&first));
     assert_eq!(reasons[1].message.source(), Some(&second));
+    let mut different_title = wire.clone();
+    let bodies = &mut different_title["detail"]["body"];
+    assert_eq!(bodies[1]["title"], header.title.text());
+    bodies[1]["title"] = json!(message!("view.task_space.title").render());
+    assert!(reload(different_title).is_err());
+
     wire["header"]["unavailable_reasons"].as_array_mut().unwrap().reverse();
     assert!(reload(wire).is_err());
 }
