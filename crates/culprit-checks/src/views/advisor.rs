@@ -21,13 +21,13 @@ use culprit_model::reports::advice::{
 
 /// An index the engine builds for itself (`culprit_plans::insights::engine_built_indexes`), with the statements whose
 /// plans build it.
-pub struct EngineBuiltGroup<'a, P, C, V, W, T> {
+pub struct EngineBuiltGroup<'a, P, C, V, W> {
     pub schema: String,
     pub table: String,
     /// The table as the plan named it, which the plan-insights finding's id uses.
     pub plan_table: String,
     pub keys: Vec<String>,
-    pub queries: Vec<&'a QueryStat<P, C, V, W, T>>,
+    pub queries: Vec<&'a QueryStat<P, C, V, W>>,
 }
 
 pub fn same_table(a_schema: &str, a_table: &str, b_schema: &str, b_table: &str) -> bool {
@@ -35,11 +35,11 @@ pub fn same_table(a_schema: &str, a_table: &str, b_schema: &str, b_table: &str) 
 }
 
 /// Resolve and group engine-built index hints across application statements against catalog table names.
-pub fn group_engine_built<'a, P, C, V, W, T>(
+pub fn group_engine_built<'a, P, C, V, W>(
     tables: &[(&str, &str)],
-    query_hints: impl IntoIterator<Item = (&'a QueryStat<P, C, V, W, T>, Vec<EngineBuiltIndex>)>,
-) -> Vec<EngineBuiltGroup<'a, P, C, V, W, T>> {
-    let mut out: Vec<EngineBuiltGroup<'a, P, C, V, W, T>> = Vec::new();
+    query_hints: impl IntoIterator<Item = (&'a QueryStat<P, C, V, W>, Vec<EngineBuiltIndex>)>,
+) -> Vec<EngineBuiltGroup<'a, P, C, V, W>> {
+    let mut out: Vec<EngineBuiltGroup<'a, P, C, V, W>> = Vec::new();
     for (q, built_list) in query_hints {
         for built in built_list {
             let table = if let Some((schema, leaf)) = built.table.rsplit_once('.') {
@@ -71,10 +71,7 @@ pub fn group_engine_built<'a, P, C, V, W, T>(
     out
 }
 
-pub fn advice_query<P, C, V, W, T>(
-    workload: Option<&Workload<P, C, V, W, T>>,
-    q: &QueryStat<P, C, V, W, T>,
-) -> AdviceQuery {
+pub fn advice_query<P, C, V, W>(workload: Option<&Workload<P, C, V, W>>, q: &QueryStat<P, C, V, W>) -> AdviceQuery {
     AdviceQuery {
         id: q.id.clone(),
         // Keep the entire private statement through analysis. A partial relation can make a database

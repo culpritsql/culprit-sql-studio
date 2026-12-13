@@ -108,7 +108,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     ExplainMode ResultSet SnapshotOptions StatementCheck
     ObservedWaitResource WaitResourceKind
     FileIoCounters FileSize FileSizeLimit
-    StatementOrigin
+    StatementOrigin StatementTemporaryWork
     ConnectionOutcomeObservation NativeReplicationSample MeasurementValue CounterNature NativeCounterSample NativeCounterSet CounterRatioGap CounterRatioIssue CounterRatioKind CounterRatioSupport NativeCounterRatio
     CounterUnit
     EngineFacts ProductFacts ServerInfo EngineAbilities Ability Capability MissingCapability

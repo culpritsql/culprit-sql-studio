@@ -106,9 +106,9 @@ impl TableTarget {
         Self { database: database.to_owned(), schema: schema.to_owned(), table: table.to_owned(), unambiguous }
     }
 
-    pub fn touched_by<P, C, V, W, T, F: NativePlanFacts>(
+    pub fn touched_by<P, C, V, W, F: NativePlanFacts>(
         &self,
-        query: &QueryStat<P, C, V, W, T>,
+        query: &QueryStat<P, C, V, W>,
         plan: Option<&PlanWire<F>>,
         grammar: &GrammarProfile,
     ) -> bool {
@@ -218,8 +218,8 @@ pub fn write_target_in(text: &str, grammar: &GrammarProfile) -> Option<String> {
 /// The tables `q` changes rows of, as named: those its plan's modifying steps write, or, with no such step in a
 /// captured plan, the target its INSERT, UPDATE, DELETE or MERGE names ([`write_target_in`]). A table it only reads
 /// (in a join, a subquery, an EXISTS) isn't one.
-pub fn write_targets_with<'g, P, C, V, W, T, F: NativePlanFacts>(
-    q: &QueryStat<P, C, V, W, T>,
+pub fn write_targets_with<'g, P, C, V, W, F: NativePlanFacts>(
+    q: &QueryStat<P, C, V, W>,
     plan: Option<&PlanWire<F>>,
     grammar: impl FnOnce() -> &'g GrammarProfile,
 ) -> Vec<String> {
@@ -227,8 +227,8 @@ pub fn write_targets_with<'g, P, C, V, W, T, F: NativePlanFacts>(
 }
 
 /// Same as [`write_targets_with`] when the caller holds an already-projected portable plan.
-pub fn write_targets_for_portable<'g, P, C, V, W, T>(
-    q: &QueryStat<P, C, V, W, T>,
+pub fn write_targets_for_portable<'g, P, C, V, W>(
+    q: &QueryStat<P, C, V, W>,
     plan: Option<&culprit_model::plan::PortablePlan>,
     grammar: impl FnOnce() -> &'g GrammarProfile,
 ) -> Vec<String> {
@@ -246,16 +246,16 @@ pub fn write_targets_for_portable<'g, P, C, V, W, T>(
 
 /// A preparation step can replace a plan after pipeline admission, and a public check can be
 /// called directly. In either case a plan refused by the roster cannot provide query evidence.
-pub fn check_query_plan_view<'a, F: NativePlanFacts, C, V, W, T>(
-    q: &'a QueryStat<PlanWire<F>, C, V, W, T>,
+pub fn check_query_plan_view<'a, F: NativePlanFacts, C, V, W>(
+    q: &'a QueryStat<PlanWire<F>, C, V, W>,
     plans: Option<CheckPlans<'_>>,
 ) -> Option<PlanView<'a, F>> {
     plans?.plan_view(q.plan.as_ref()?).ok().flatten()
 }
 
 /// Whether `q` changes rows of `schema.table`, rather than only reading it.
-pub fn writes_table_in<F: NativePlanFacts, C, V, W, T>(
-    q: &QueryStat<PlanWire<F>, C, V, W, T>,
+pub fn writes_table_in<F: NativePlanFacts, C, V, W>(
+    q: &QueryStat<PlanWire<F>, C, V, W>,
     plans: Option<CheckPlans<'_>>,
     grammar: &GrammarProfile,
     schema: &str,
@@ -265,8 +265,8 @@ pub fn writes_table_in<F: NativePlanFacts, C, V, W, T>(
     write_targets_with(q, plan, || grammar).iter().any(|o| names_table(o, schema, table))
 }
 
-pub fn is_monitoring_query_view<P, C, V, W, T, F: NativePlanFacts>(
-    q: &QueryStat<P, C, V, W, T>,
+pub fn is_monitoring_query_view<P, C, V, W, F: NativePlanFacts>(
+    q: &QueryStat<P, C, V, W>,
     view: PlanView<'_, F>,
     base_monitoring: impl FnOnce(&str) -> bool,
 ) -> bool {
@@ -292,38 +292,38 @@ pub fn is_monitoring_with(
 }
 
 /// The application's queries in a slice, without monitoring and catalog statements.
-pub fn app_queries_with_profile<'a, P, C, V, W, T>(
-    queries: &'a [QueryStat<P, C, V, W, T>],
+pub fn app_queries_with_profile<'a, P, C, V, W>(
+    queries: &'a [QueryStat<P, C, V, W>],
     profile: &Profile,
     base_monitoring: impl Fn(&str) -> bool + 'a,
-) -> impl Iterator<Item = &'a QueryStat<P, C, V, W, T>> {
+) -> impl Iterator<Item = &'a QueryStat<P, C, V, W>> {
     indexed_app_queries(queries, profile, base_monitoring).map(|(_, query)| query)
 }
 
 /// Retain positions in the original workload for native contributions and parallel
 /// display projections. A filtered catalog statement never shifts another query's evidence.
-pub fn indexed_app_queries<'a, P, C, V, W, T>(
-    queries: &'a [QueryStat<P, C, V, W, T>],
+pub fn indexed_app_queries<'a, P, C, V, W>(
+    queries: &'a [QueryStat<P, C, V, W>],
     profile: &Profile,
     base_monitoring: impl Fn(&str) -> bool + 'a,
-) -> impl Iterator<Item = (usize, &'a QueryStat<P, C, V, W, T>)> {
+) -> impl Iterator<Item = (usize, &'a QueryStat<P, C, V, W>)> {
     let policy = (profile.unqualified_monitoring_relations(), profile.grammar());
     queries.iter().enumerate().filter(move |(_, q)| !is_monitoring_with(&q.text, &base_monitoring, || policy))
 }
 
 /// "a read from Orders", "an UPDATE of Users" — a short handle for a query in titles.
-pub fn query_handle<P, C, V, W, T>(q: &QueryStat<P, C, V, W, T>) -> String {
+pub fn query_handle<P, C, V, W>(q: &QueryStat<P, C, V, W>) -> String {
     query_handle_of(q).words()
 }
 
 /// What [`query_handle`] names statement `q` by.
-pub fn query_handle_of<P, C, V, W, T>(q: &QueryStat<P, C, V, W, T>) -> Handle {
+pub fn query_handle_of<P, C, V, W>(q: &QueryStat<P, C, V, W>) -> Handle {
     query_handle_of_with(q, |_| None)
 }
 
 /// [`query_handle_of`] with an engine-supplied statistics-maintenance classifier.
-pub fn query_handle_of_with<P, C, V, W, T>(
-    q: &QueryStat<P, C, V, W, T>,
+pub fn query_handle_of_with<P, C, V, W>(
+    q: &QueryStat<P, C, V, W>,
     statistics_maintenance: impl Fn(&str) -> Option<String>,
 ) -> Handle {
     if let Some(object) = &q.object_name {

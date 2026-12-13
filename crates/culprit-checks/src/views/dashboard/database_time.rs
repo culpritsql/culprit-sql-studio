@@ -29,7 +29,7 @@ impl Trend {
 
 /// Compare the last day (windows of three days or more) or the last quarter of the timeline with what came before,
 /// as database time per hour. Buckets that straddle the cut count in proportion. `None` with too little to compare.
-pub fn trend<P, C, V, W, T>(w: &Workload<P, C, V, W, T>) -> Option<Trend> {
+pub fn trend<P, C, V, W>(w: &Workload<P, C, V, W>) -> Option<Trend> {
     let t = w.timeline.as_ref()?;
     if t.starts.len() < 3 {
         return None;
@@ -96,21 +96,21 @@ pub fn trend_spans(t: &Trend) -> (String, String) {
 }
 
 /// A query that started using another plan inside the window: its share of database time and when.
-pub struct PlanChange<'a, P, C, V, W, T> {
-    pub query: &'a QueryStat<P, C, V, W, T>,
+pub struct PlanChange<'a, P, C, V, W> {
+    pub query: &'a QueryStat<P, C, V, W>,
     pub plan: String,
     pub at: String,
     pub share: f64,
 }
 
 /// New plans of queries that matter (2% of database time or more), newest plan per query, biggest share first.
-pub fn plan_changes<'a, P: 'a, C: 'a, V: 'a, W: 'a, T: 'a>(
-    w: &Workload<P, C, V, W, T>,
-    active_app_queries: impl Iterator<Item = &'a QueryStat<P, C, V, W, T>>,
+pub fn plan_changes<'a, P: 'a, C: 'a, V: 'a, W: 'a>(
+    w: &Workload<P, C, V, W>,
+    active_app_queries: impl Iterator<Item = &'a QueryStat<P, C, V, W>>,
     variant_info: impl Fn(&V) -> (&str, Option<&str>),
-) -> Vec<PlanChange<'a, P, C, V, W, T>> {
+) -> Vec<PlanChange<'a, P, C, V, W>> {
     let from = w.window_start.as_deref().and_then(format::epoch_seconds);
-    let mut out: Vec<PlanChange<'a, P, C, V, W, T>> = active_app_queries
+    let mut out: Vec<PlanChange<'a, P, C, V, W>> = active_app_queries
         .filter(|q| q.workload_plans().len() >= 2 && w.statement_share(q) >= 0.02)
         .filter_map(|q| {
             let seen = |p: &V| variant_info(p).1.and_then(format::epoch_seconds);
@@ -133,9 +133,9 @@ pub fn plan_changes<'a, P: 'a, C: 'a, V: 'a, W: 'a, T: 'a>(
     out
 }
 
-pub fn db_time<'a, P: 'a, C: 'a, V: 'a, W: 'a, T: 'a>(
-    workload: Option<&Workload<P, C, V, W, T>>,
-    active_app_queries: impl Iterator<Item = &'a QueryStat<P, C, V, W, T>>,
+pub fn db_time<'a, P: 'a, C: 'a, V: 'a, W: 'a>(
+    workload: Option<&Workload<P, C, V, W>>,
+    active_app_queries: impl Iterator<Item = &'a QueryStat<P, C, V, W>>,
     variant_info: impl Fn(&V) -> (&str, Option<&str>),
 ) -> Tile {
     let Some(w) = workload else {

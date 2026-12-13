@@ -19,19 +19,21 @@ pub use map::QueryEvidence;
 mod population;
 mod ranking;
 mod statement_distribution;
+mod temporary_work;
 mod values;
 
 pub use distribution::*;
 pub use population::*;
 pub use ranking::QueryOrder;
 pub use statement_distribution::StatementRuntimeDistribution;
+pub use temporary_work::StatementTemporaryWork;
 pub use values::*;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 #[derive(crate::EngineOwners)]
 #[engine_owners(api = crate)]
-pub struct Workload<P = PortablePlan, C = QueryCosts, V = PlanVariant, W = WaitStat, T = StatementTemporaryWork> {
+pub struct Workload<P = PortablePlan, C = QueryCosts, V = PlanVariant, W = WaitStat> {
     /// The actual source-native execution population behind these statistics. None establishes no physical owner.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -60,7 +62,7 @@ pub struct Workload<P = PortablePlan, C = QueryCosts, V = PlanVariant, W = WaitS
     pub total_cpu_ms: Option<f64>,
     pub total_executions: f64,
     pub query_count: f64,
-    pub queries: Vec<QueryStat<P, C, V, W, T>>,
+    pub queries: Vec<QueryStat<P, C, V, W>>,
     /// Database time across the window, oldest first. `None` when the source keeps no history and Culprit has no
     /// earlier scans of this connection to compare with.
     pub timeline: Option<Timeline>,
@@ -125,7 +127,7 @@ pub const PER_DAY_MIN_HOURS: f64 = 20.0;
 /// [`PER_DAY_MIN_HOURS`].
 pub const RATE_MIN_HOURS: f64 = 1.0;
 
-impl<P, C, V, W, T> Workload<P, C, V, W, T> {
+impl<P, C, V, W> Workload<P, C, V, W> {
     pub fn source_message(&self) -> Message {
         if let Some(label) = &self.source_label {
             return label.message();
@@ -186,7 +188,7 @@ impl<P, C, V, W, T> Workload<P, C, V, W, T> {
     /// moments ([`Workload::hourly_time_ms`]), where it is at most its share of the time an hour. A plan cached for a
     /// month then claims what it costs an hour, not a month's total next to an hour's; one compiled recently keeps its
     /// raw share, which can only understate it.
-    pub fn share_weight(&self, q: &QueryStat<P, C, V, W, T>) -> f64 {
+    pub fn share_weight(&self, q: &QueryStat<P, C, V, W>) -> f64 {
         let (Some(hourly), Some(hours)) = (self.hourly_time_ms, self.entry_hours(q.first_seen.as_deref())) else {
             return 1.0;
         };
@@ -198,7 +200,7 @@ impl<P, C, V, W, T> Workload<P, C, V, W, T> {
 
     /// The share of the workload's time `time_ms` of statement `q` is ([`Workload::share`], weighed by
     /// [`Workload::share_weight`]): what every check grades a statement's share on.
-    pub fn share_of(&self, time_ms: f64, q: &QueryStat<P, C, V, W, T>) -> f64 {
+    pub fn share_of(&self, time_ms: f64, q: &QueryStat<P, C, V, W>) -> f64 {
         self.share(time_ms) * self.share_weight(q)
     }
 
@@ -304,7 +306,7 @@ impl<P, C, V, W, T> Workload<P, C, V, W, T> {
     /// with the average since the totals began beside it when the two differ twofold ("about 1.7K runs a day over 72
     /// hours of Culprit's scans (about 388 a day over the 1277 days since statistics were reset)"), except for a recent
     /// entry, whose totals are mostly those runs, diluted by the time before it began ([`ScanSpan::is_recent`]).
-    pub fn how_often_of(&self, q: &QueryStat<P, C, V, W, T>) -> String {
+    pub fn how_often_of(&self, q: &QueryStat<P, C, V, W>) -> String {
         if let Some(activity) = self.observed_activity(q) {
             return activity.runs_phrase();
         }
@@ -336,7 +338,7 @@ impl<P, C, V, W, T> Workload<P, C, V, W, T> {
 
     /// Runs since the source began counting, said beside the scans' rate: "about 388 a day" ("about 388 runs a day"
     /// with `noun`), or the count where it is under one a day. `None` under a day of window, or one nobody can date.
-    fn totals_runs(&self, q: &QueryStat<P, C, V, W, T>, noun: bool) -> Option<String> {
+    fn totals_runs(&self, q: &QueryStat<P, C, V, W>, noun: bool) -> Option<String> {
         let per_day = self.per_day_measured(q.executions).filter(|_| !self.window_unknown())?;
         Some(if per_day >= 1.0 {
             if noun {
@@ -358,7 +360,7 @@ impl<P, C, V, W, T> Workload<P, C, V, W, T> {
     /// of window or in one nobody can date, it is the count. A statement's first and last runs are the engine's own, or
     /// the buckets it ran in where those hold all its runs: pg_stat_statements keeps no last run (Culprit dates one
     /// from its scans, the latest it can have been), so without them it is taken to run to the window's end.
-    pub fn cadence(&self, q: &QueryStat<P, C, V, W, T>) -> Cadence {
+    pub fn cadence(&self, q: &QueryStat<P, C, V, W>) -> Cadence {
         let runs = q.executions;
         let Some(end) = self.window_end.as_deref().and_then(crate::format::epoch_seconds) else {
             return match self.per_day_measured(runs) {
@@ -434,7 +436,7 @@ impl<P, C, V, W, T> Workload<P, C, V, W, T> {
     /// first, where the timeline holds all its runs: every bucket known for it, and its runs there adding up to its
     /// count. `None` otherwise (no timeline or trend, one that began after the statement did, a bucket it can't
     /// account for).
-    fn ran_in(&self, q: &QueryStat<P, C, V, W, T>, start: f64, end: f64) -> Option<Vec<(f64, f64)>> {
+    fn ran_in(&self, q: &QueryStat<P, C, V, W>, start: f64, end: f64) -> Option<Vec<(f64, f64)>> {
         let timeline = self.timeline.as_ref()?;
         let trend = q.trend.as_ref()?;
         let (mut counted, mut ran) = (0.0, Vec::new());
@@ -454,7 +456,7 @@ impl<P, C, V, W, T> Workload<P, C, V, W, T> {
     /// Runs a day for a statement, where its runs came that way ([`Workload::cadence`]): over Culprit's scans where
     /// they measured it on a source of running totals ([`Workload::scans_of`]), over the window, or over the stretch
     /// it ran in. `None` for a burst, for fewer runs than days, and under a day of window.
-    pub fn runs_per_day_of(&self, q: &QueryStat<P, C, V, W, T>) -> Option<f64> {
+    pub fn runs_per_day_of(&self, q: &QueryStat<P, C, V, W>) -> Option<f64> {
         if self.scans_of(q).is_none() && self.observed_activity(q).is_some() {
             return None;
         }
@@ -476,7 +478,7 @@ impl<P, C, V, W, T> Workload<P, C, V, W, T> {
     /// running totals, at the pace Culprit's scans measured its runs where they did ([`Workload::scans_of`]). Runs over
     /// a stretch of the window are rated over that stretch, and steady runs over the window ([`Workload::rate_per_day`]).
     /// `None` under an hour of window ([`RATE_MIN_HOURS`]), where the total is all there is.
-    pub fn rate_per_day_of(&self, q: &QueryStat<P, C, V, W, T>, value: f64) -> Option<f64> {
+    pub fn rate_per_day_of(&self, q: &QueryStat<P, C, V, W>, value: f64) -> Option<f64> {
         let cadence = self.cadence(q);
         if !matches!(cadence, Cadence::Burst { .. })
             && q.executions > 0.0
@@ -495,7 +497,7 @@ impl<P, C, V, W, T> Workload<P, C, V, W, T> {
     /// built from the differences between scans): the steps that account for both the statement and the whole
     /// database, and no more for the statement than the database ran in a step (a counter misread in a saved scan, not
     /// a run). `None` under a day of such steps ([`PER_DAY_MIN_HOURS`]), so "a day" is never an extrapolation.
-    pub fn over_scans(&self, q: &QueryStat<P, C, V, W, T>) -> Option<ScanSpan> {
+    pub fn over_scans(&self, q: &QueryStat<P, C, V, W>) -> Option<ScanSpan> {
         let timeline = self.timeline.as_ref().filter(|t| t.source == TimelineSource::Scans && self.is_cumulative())?;
         let trend = q.trend.as_ref()?;
         let at = |s: &str| crate::format::epoch_seconds(s);
@@ -530,7 +532,7 @@ impl<P, C, V, W, T> Workload<P, C, V, W, T> {
     /// The latest scan interval's observed calls, separately from a complete workload share. Evictions can make
     /// database totals incomplete while an entry's growing counters still establish a lower bound on its activity.
     /// Never infer an average, share or daily rate from those possibly incomplete differences.
-    pub fn observed_activity(&self, q: &QueryStat<P, C, V, W, T>) -> Option<StatementActivity> {
+    pub fn observed_activity(&self, q: &QueryStat<P, C, V, W>) -> Option<StatementActivity> {
         let t = self.timeline.as_ref().filter(|t| t.source == TimelineSource::Scans && self.is_cumulative())?;
         let i = t.len().checked_sub(1)?;
         let trend = q.trend.as_ref()?;
@@ -560,24 +562,24 @@ impl<P, C, V, W, T> Workload<P, C, V, W, T> {
     /// a day or more of them ([`Workload::over_scans`]) in which it ran, whether its totals since the source began
     /// counting say more or less. A statement that didn't run in them at all is read by its totals: what it took until
     /// it stopped, or a weekly job's average.
-    pub fn scans_of(&self, q: &QueryStat<P, C, V, W, T>) -> Option<ScanSpan> {
+    pub fn scans_of(&self, q: &QueryStat<P, C, V, W>) -> Option<ScanSpan> {
         self.over_scans(q).filter(|s| s.runs > 0.0)
     }
 
     /// The share of database time statement `q` is stated and graded at, on every surface (titles, impact, rank, the
     /// lists of statements): over Culprit's scans where they measured it ([`Workload::scans_of`]), otherwise its share
     /// of the window's totals, weighed as the source allows ([`Workload::share_of`]).
-    pub fn statement_share(&self, q: &QueryStat<P, C, V, W, T>) -> f64 {
+    pub fn statement_share(&self, q: &QueryStat<P, C, V, W>) -> f64 {
         self.scans_of(q).map_or_else(|| self.share_of(q.total_time_ms, q), |s| s.share())
     }
 
     /// Statement `q`'s average run, the same way ([`Workload::statement_share`]).
-    pub fn statement_mean_ms(&self, q: &QueryStat<P, C, V, W, T>) -> f64 {
+    pub fn statement_mean_ms(&self, q: &QueryStat<P, C, V, W>) -> f64 {
         self.scans_of(q).and_then(|s| s.mean_ms()).unwrap_or(q.mean_time_ms)
     }
 
     /// Statement `q`'s share of all statement runs, the same way ([`Workload::statement_share`]).
-    pub fn statement_runs_share(&self, q: &QueryStat<P, C, V, W, T>) -> f64 {
+    pub fn statement_runs_share(&self, q: &QueryStat<P, C, V, W>) -> f64 {
         match self.scans_of(q) {
             Some(s) => s.runs_share(),
             None if self.total_executions > 0.0 => (q.executions / self.total_executions).min(1.0),
@@ -588,7 +590,7 @@ impl<P, C, V, W, T> Workload<P, C, V, W, T> {
     /// Statement `q`'s database time a day, the same way ([`Workload::statement_share`]): over the scans, or over a
     /// window of a day or more where its runs came a day at a time ([`Workload::runs_per_day_of`]). `None` for a burst
     /// and under a day of either.
-    pub fn statement_time_per_day(&self, q: &QueryStat<P, C, V, W, T>) -> Option<f64> {
+    pub fn statement_time_per_day(&self, q: &QueryStat<P, C, V, W>) -> Option<f64> {
         if matches!(self.cadence(q), Cadence::Burst { .. }) {
             return None;
         }
@@ -601,7 +603,7 @@ impl<P, C, V, W, T> Workload<P, C, V, W, T> {
     /// What statement `q` costs, as every list of statements says it (a brief's, an export's, the app's): its share, how
     /// often it ran and its average run, over Culprit's scans where they measured it ([`Workload::scans_of`]), with the
     /// totals since the source began counting beside them where those differ twofold.
-    pub fn cost_of(&self, q: &QueryStat<P, C, V, W, T>) -> StatementCost {
+    pub fn cost_of(&self, q: &QueryStat<P, C, V, W>) -> StatementCost {
         let scans = self.scans_of(q);
         let activity = self.observed_activity(q);
         let (runs, counted) = match &scans {
@@ -625,7 +627,7 @@ impl<P, C, V, W, T> Workload<P, C, V, W, T> {
     /// half as much): "19% of database time, about 214 runs a day and 1.4 ms on average over the 1295 days since
     /// statistics were reset", each figure only where it differs. `None` for a recent entry ([`ScanSpan::is_recent`]),
     /// whose totals are those runs diluted by the time before it began, and where nothing differs.
-    pub fn totals_beside(&self, q: &QueryStat<P, C, V, W, T>, s: &ScanSpan) -> Option<String> {
+    pub fn totals_beside(&self, q: &QueryStat<P, C, V, W>, s: &ScanSpan) -> Option<String> {
         if s.is_recent(q) {
             return None;
         }
@@ -659,7 +661,7 @@ impl<P, C, V, W, T> Workload<P, C, V, W, T> {
         (time_ms / self.total_time_ms).clamp(0.0, 1.0)
     }
 
-    pub fn query(&self, id: &str) -> Option<&QueryStat<P, C, V, W, T>> {
+    pub fn query(&self, id: &str) -> Option<&QueryStat<P, C, V, W>> {
         self.queries.iter().find(|q| q.id == id)
     }
 }
@@ -828,37 +830,29 @@ impl ScanSpan {
     /// Whether statement `q`'s entry is recent: at least half of the runs its totals hold came in these steps, so the
     /// rest of the window before it began counting dilutes every average of them (an entry the application started
     /// sending days ago, or one evicted and created again).
-    pub fn is_recent<P, C, V, W, T>(&self, q: &QueryStat<P, C, V, W, T>) -> bool {
+    pub fn is_recent<P, C, V, W>(&self, q: &QueryStat<P, C, V, W>) -> bool {
         self.runs >= q.executions * 0.5
     }
 
     /// Whether these steps' runs a day are twice or half statement `q`'s since the source began counting. False when
     /// those can't be said a day (under a day of window, or one nobody can date).
-    pub fn runs_differ<P, C, V, W, T>(&self, workload: &Workload<P, C, V, W, T>, q: &QueryStat<P, C, V, W, T>) -> bool {
+    pub fn runs_differ<P, C, V, W>(&self, workload: &Workload<P, C, V, W>, q: &QueryStat<P, C, V, W>) -> bool {
         let all = workload.per_day_measured(q.executions).filter(|_| !workload.window_unknown());
         all.is_some_and(|all| apart(self.per_day(self.runs), all))
     }
 
     /// Whether the statement's share of database time in these steps is twice or half its share of the totals.
-    pub fn share_differs<P, C, V, W, T>(
-        &self,
-        workload: &Workload<P, C, V, W, T>,
-        q: &QueryStat<P, C, V, W, T>,
-    ) -> bool {
+    pub fn share_differs<P, C, V, W>(&self, workload: &Workload<P, C, V, W>, q: &QueryStat<P, C, V, W>) -> bool {
         apart(self.share(), workload.share_of(q.total_time_ms, q))
     }
 
     /// Whether its average run in these steps is twice or half its average since the source began counting.
-    pub fn mean_differs<P, C, V, W, T>(&self, q: &QueryStat<P, C, V, W, T>) -> bool {
+    pub fn mean_differs<P, C, V, W>(&self, q: &QueryStat<P, C, V, W>) -> bool {
         self.mean_ms().is_some_and(|now| apart(now, q.mean_time_ms))
     }
 
     /// Whether the statement's share of the database's runs in these steps is twice or half its share of the totals'.
-    pub fn runs_share_differs<P, C, V, W, T>(
-        &self,
-        workload: &Workload<P, C, V, W, T>,
-        q: &QueryStat<P, C, V, W, T>,
-    ) -> bool {
+    pub fn runs_share_differs<P, C, V, W>(&self, workload: &Workload<P, C, V, W>, q: &QueryStat<P, C, V, W>) -> bool {
         workload.total_executions > 0.0 && apart(self.runs_share(), q.executions / workload.total_executions)
     }
 }
@@ -954,7 +948,7 @@ fn days_when(from: &str, to: Option<&str>) -> String {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
 #[serde(deny_unknown_fields)]
 #[engine_owners(api = crate)]
-pub struct QueryStat<P = PortablePlan, C = QueryCosts, V = PlanVariant, W = WaitStat, T = StatementTemporaryWork> {
+pub struct QueryStat<P = PortablePlan, C = QueryCosts, V = PlanVariant, W = WaitStat> {
     /// Exact source-owned statement identity. Missing when a runtime row combines several native statements.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -987,7 +981,7 @@ pub struct QueryStat<P = PortablePlan, C = QueryCosts, V = PlanVariant, W = Wait
     pub logical_reads: Option<f64>,
     pub physical_reads: Option<f64>,
     /// Native statement resource work with explicit units and meaning; this is not a measured spill-time share.
-    pub temporary_work: Option<T>,
+    pub temporary_work: Option<StatementTemporaryWork>,
     pub first_seen: Option<String>,
     pub last_seen: Option<String>,
     pub plans: Vec<V>,
@@ -1153,7 +1147,7 @@ impl QueryTrend {
     }
 }
 
-impl<P, C, V, W, T> QueryStat<P, C, V, W, T> {
+impl<P, C, V, W> QueryStat<P, C, V, W> {
     /// The measured runs of the attached plan, where the source identifies its variants. A statement's average over
     /// all its plans says nothing about whether this particular plan runs cheaply.
     pub fn captured_plan_variant(&self) -> Option<&V>
@@ -1315,7 +1309,7 @@ pub enum PlanHistoryKind {
     Cache,
 }
 
-impl<P, C, V, W, T> QueryStat<P, C, V, W, T> {
+impl<P, C, V, W> QueryStat<P, C, V, W> {
     pub fn plan_history_matches_workload(&self) -> bool {
         self.plan_history.as_ref().is_none_or(|history| history.kind == PlanHistoryKind::Workload)
     }

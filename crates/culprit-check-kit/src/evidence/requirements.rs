@@ -230,23 +230,11 @@ impl<R> EvidencePlanVariant for PlanVariant<R> {
     }
 }
 
-/// Portable temporary-work measurement check for `culprit_model::workload::StatementTemporaryWork` or a native wrapper.
-pub trait EvidenceTemporaryWork {
-    fn has_measurements(&self) -> bool;
-}
-
-impl EvidenceTemporaryWork for StatementTemporaryWork {
-    fn has_measurements(&self) -> bool {
-        StatementTemporaryWork::has_measurements(self)
-    }
-}
-
 pub type EvidenceWorkload<S> = Workload<
     <S as ScanEvidenceSource>::Plan,
     <S as ScanEvidenceSource>::Costs,
     <S as ScanEvidenceSource>::Variant,
     <S as ScanEvidenceSource>::Wait,
-    <S as ScanEvidenceSource>::TemporaryWork,
 >;
 
 /// Narrow read contract for declarative evidence assessment (`assess_with` / `assess_in`),
@@ -256,7 +244,6 @@ pub trait ScanEvidenceSource {
     type Costs: EvidenceQueryCosts;
     type Variant: EvidencePlanVariant;
     type Wait: RecordedWait;
-    type TemporaryWork: EvidenceTemporaryWork;
 
     fn sources(&self) -> &[SourceOutcome];
     fn server(&self) -> &ServerInfo;
@@ -592,7 +579,7 @@ fn assessed_query_ids<S: ScanEvidenceSource + ?Sized>(
                 QueryMeasure::ParallelWorkers => costs(EvidenceQueryCosts::has_parallel_workers),
                 QueryMeasure::InternalRetries => contribution.query_has_internal_retries(s, &q.id),
                 QueryMeasure::TemporaryWork => {
-                    q.temporary_work.as_ref().is_some_and(EvidenceTemporaryWork::has_measurements)
+                    q.temporary_work.as_ref().is_some_and(StatementTemporaryWork::has_measurements)
                 }
                 QueryMeasure::Waits(class) => q.measured_wait_ms(class).is_some(),
                 QueryMeasure::Plans => q.plan.is_some(),
@@ -837,7 +824,6 @@ impl ScanEvidenceSource for SnapshotBase {
     type Costs = QueryCosts;
     type Variant = PlanVariant;
     type Wait = WaitStat;
-    type TemporaryWork = StatementTemporaryWork;
 
     fn sources(&self) -> &[SourceOutcome] {
         &self.fields().sources

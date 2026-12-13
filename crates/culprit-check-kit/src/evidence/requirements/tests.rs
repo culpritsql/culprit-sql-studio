@@ -648,7 +648,6 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
         type Costs = QueryCosts;
         type Variant = PlanVariant;
         type Wait = WaitStat;
-        type TemporaryWork = StatementTemporaryWork;
         fn sources(&self) -> &[SourceOutcome] {
             self.0.sources()
         }
@@ -658,9 +657,7 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
         fn taken_at(&self) -> &str {
             self.0.taken_at()
         }
-        fn workload(
-            &self,
-        ) -> Option<&Workload<Self::Plan, Self::Costs, Self::Variant, Self::Wait, Self::TemporaryWork>> {
+        fn workload(&self) -> Option<&Workload<Self::Plan, Self::Costs, Self::Variant, Self::Wait>> {
             self.0.workload()
         }
         fn pressure(&self) -> Option<&Pressure> {

@@ -3,15 +3,14 @@
 
 use std::sync::Arc;
 
-use culprit_core::{
-    Check, Finding, Pressure, Report, SnapshotDraft as Snapshot, StatementTemporaryWork, TableStorage, WaitStat,
-};
+use culprit_core::{Check, Finding, Pressure, Report, SnapshotDraft as Snapshot, TableStorage, WaitStat};
 use culprit_model::{
-    Severity, Unit,
+    Counter, Severity, Unit,
     catalog::{Setting, StatisticsInfo},
     finding::{Actionability, CatalogObjectRef, CheckInfo},
     resources::{CleanupHolder, OpenTransaction, Signal, SignalUnit},
     waits::SignalScope,
+    workload::StatementTemporaryWork,
 };
 use culprit_mssql::plan_cache::PlanCacheUse;
 
@@ -1228,7 +1227,7 @@ fn temporary_work_verification_requires_latency_and_counter_continuity() {
         panic!("the native fixture records block I/O");
     };
     assert_eq!(*bytes_per_block, None);
-    *written_blocks = Some("3".into());
+    *written_blocks = Some(Counter::new(3));
 
     let after = {
         let snapshot = later;

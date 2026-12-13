@@ -73,9 +73,9 @@ pub fn same_table<Tb: RefineTable>(tables: &[Tb], a: &str, b: &str) -> bool {
     }
 }
 
-pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
+pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
     policy: Policy,
-    cx: &RefineContext<'_, F, P, C, V, W, T, Tb>,
+    cx: &RefineContext<'_, F, P, C, V, W, Tb>,
     findings: &[F],
 ) -> Vec<Decision<F>> {
     let s = &cx.snapshot;
@@ -228,9 +228,9 @@ pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
     out
 }
 
-pub fn apply<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
+pub fn apply<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
     policy: Policy,
-    cx: &RefineContext<'_, F, P, C, V, W, T, Tb>,
+    cx: &RefineContext<'_, F, P, C, V, W, Tb>,
     findings: &mut Vec<F>,
 ) -> Vec<RefinementDecision> {
     let decisions = decide(policy, cx, findings);

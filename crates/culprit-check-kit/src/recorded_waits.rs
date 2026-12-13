@@ -73,8 +73,8 @@ pub struct RecordedLocks {
     pub total: LockTotal,
 }
 impl RecordedLocks {
-    pub fn from_query<P, C, V, W: culprit_model::waits::RecordedWait, T>(
-        query: &QueryStat<P, C, V, W, T>,
+    pub fn from_query<P, C, V, W: culprit_model::waits::RecordedWait>(
+        query: &QueryStat<P, C, V, W>,
         source: WaitSource,
     ) -> Option<Self> {
         let total = if let Some(ms) = query.measured_wait_ms(WaitClass::Lock) {

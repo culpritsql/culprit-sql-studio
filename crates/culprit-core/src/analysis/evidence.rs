@@ -3,7 +3,7 @@
 
 use crate::SnapshotDraft as Snapshot;
 use culprit_check_kit::evidence::requirements::{
-    EvidenceQueryCosts, EvidenceTemporaryWork, ScanEvidenceSource, TableMeasureFacts, table_is_measured,
+    EvidenceQueryCosts, ScanEvidenceSource, TableMeasureFacts, table_is_measured,
 };
 use culprit_model::{check_evidence::CheckEvidence, coverage::SourceState, engine_access::EngineAccess};
 
@@ -77,18 +77,11 @@ impl EvidenceQueryCosts for crate::QueryCosts {
     }
 }
 
-impl EvidenceTemporaryWork for crate::StatementTemporaryWork {
-    fn has_measurements(&self) -> bool {
-        crate::StatementTemporaryWork::has_measurements(self)
-    }
-}
-
 impl ScanEvidenceSource for Snapshot {
     type Plan = culprit_portable_roster::BuiltinPlan;
     type Costs = crate::QueryCosts;
     type Variant = crate::PlanVariant;
     type Wait = crate::WaitStat;
-    type TemporaryWork = crate::StatementTemporaryWork;
 
     fn sources(&self) -> &[culprit_model::coverage::SourceOutcome] {
         &self.sources

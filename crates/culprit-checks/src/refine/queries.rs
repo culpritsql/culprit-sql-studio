@@ -55,10 +55,7 @@ struct ReadChange {
 }
 
 impl ReadChange {
-    fn recorded<P, C, V: RefinePlanVariant, W, T>(
-        q: &QueryStat<P, C, V, W, T>,
-        change: &FindingPlanChange,
-    ) -> Option<Self> {
+    fn recorded<P, C, V: RefinePlanVariant, W>(q: &QueryStat<P, C, V, W>, change: &FindingPlanChange) -> Option<Self> {
         if change.from == change.to || q.plan_id.as_deref().is_some_and(|id| id != change.to) {
             return None;
         }
@@ -92,9 +89,9 @@ fn single<F: RefinableFinding>(f: &F) -> Option<&str> {
     }
 }
 
-fn decide<F: RefinableFinding, P: RefinePlan, C, V: RefinePlanVariant, W, T, Tb: RefineTable>(
+fn decide<F: RefinableFinding, P: RefinePlan, C, V: RefinePlanVariant, W, Tb: RefineTable>(
     policy: Policy,
-    cx: &RefineContext<'_, F, P, C, V, W, T, Tb>,
+    cx: &RefineContext<'_, F, P, C, V, W, Tb>,
     findings: &[F],
 ) -> Option<Decision> {
     let w = cx.snapshot.workload?;
@@ -149,8 +146,8 @@ pub fn add_metrics<F: RefinableFinding>(target: &mut F, source: &F) {
 
 /// The step in the runs a regression finding (`source`) tells, as the finding that takes it in says it,
 /// naming the statement where that finding is about several (`named`).
-pub fn timeline<F: RefinableFinding, P: RefinePlan, C, V: RefinePlanVariant, W, T, Tb: RefineTable>(
-    cx: &RefineContext<'_, F, P, C, V, W, T, Tb>,
+pub fn timeline<F: RefinableFinding, P: RefinePlan, C, V: RefinePlanVariant, W, Tb: RefineTable>(
+    cx: &RefineContext<'_, F, P, C, V, W, Tb>,
     source: &F,
     named: bool,
 ) -> Option<String> {
@@ -158,8 +155,8 @@ pub fn timeline<F: RefinableFinding, P: RefinePlan, C, V: RefinePlanVariant, W, 
 }
 
 /// Typed catalog-message form of [`timeline`].
-pub fn timeline_message<F: RefinableFinding, P: RefinePlan, C, V: RefinePlanVariant, W, T, Tb: RefineTable>(
-    cx: &RefineContext<'_, F, P, C, V, W, T, Tb>,
+pub fn timeline_message<F: RefinableFinding, P: RefinePlan, C, V: RefinePlanVariant, W, Tb: RefineTable>(
+    cx: &RefineContext<'_, F, P, C, V, W, Tb>,
     source: &F,
     named: bool,
 ) -> Option<Message> {
@@ -172,7 +169,7 @@ pub fn timeline_message<F: RefinableFinding, P: RefinePlan, C, V: RefinePlanVari
                 "queries.time_noun",
                 of = if slow_log_only(Some(workload)) { "slow_log" } else { "database" }
             );
-            let app_queries: Vec<&QueryStat<P, C, V, W, T>> =
+            let app_queries: Vec<&QueryStat<P, C, V, W>> =
                 app_queries_with_profile(cx.snapshot.queries(), cx.profile, cx.host.is_monitoring_text).collect();
             regression_timeline_message_with(
                 workload,
@@ -193,9 +190,9 @@ pub fn timeline_message<F: RefinableFinding, P: RefinePlan, C, V: RefinePlanVari
     }
 }
 
-pub fn apply<F: RefinableFinding, P: RefinePlan, C, V: RefinePlanVariant, W, T, Tb: RefineTable>(
+pub fn apply<F: RefinableFinding, P: RefinePlan, C, V: RefinePlanVariant, W, Tb: RefineTable>(
     policy: Policy,
-    cx: &RefineContext<'_, F, P, C, V, W, T, Tb>,
+    cx: &RefineContext<'_, F, P, C, V, W, Tb>,
     findings: &mut Vec<F>,
 ) -> Vec<RefinementDecision> {
     let s = &cx.snapshot;

@@ -1,8 +1,8 @@
 use super::*;
 
-pub fn average_metrics<P, C, V, W, T>(
-    workload: Option<&Workload<P, C, V, W, T>>,
-    q: &culprit_model::workload::QueryStat<P, C, V, W, T>,
+pub fn average_metrics<P, C, V, W>(
+    workload: Option<&Workload<P, C, V, W>>,
+    q: &culprit_model::workload::QueryStat<P, C, V, W>,
 ) -> Vec<Metric> {
     let Some(w) = workload else {
         return vec![Metric::said(key!("common.metric.average_duration"), q.mean_time_ms, Unit::Ms)];

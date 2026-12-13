@@ -32,14 +32,7 @@ fn engine_built<'a>(
     profile: &Profile,
     plans: Option<culprit_model::engine_access::CheckPlans<'_>>,
 ) -> Vec<
-    EngineBuiltGroup<
-        'a,
-        culprit_portable_roster::BuiltinPlan,
-        crate::QueryCosts,
-        crate::PlanVariant,
-        crate::WaitStat,
-        crate::StatementTemporaryWork,
-    >,
+    EngineBuiltGroup<'a, culprit_portable_roster::BuiltinPlan, crate::QueryCosts, crate::PlanVariant, crate::WaitStat>,
 > {
     let tables: Vec<(&str, &str)> = s.tables.iter().map(|t| (t.schema.as_str(), t.name.as_str())).collect();
     let hints = app_queries_with_profile(s, profile).filter_map(|q| {
