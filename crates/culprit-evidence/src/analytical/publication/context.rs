@@ -1,11 +1,19 @@
 //! The canonical capture columns are shared by batch publication and authenticated replay.
 use crate::delivery::range::{RangeDomain, RangeManifest};
 use culprit_model::{Result, SourceContinuity, error_detail::DeliveryProblem};
-use culprit_protocol::{CollectionTarget, TelemetryRange};
+use culprit_protocol::{
+    CollectionTarget, DatasetFields, TelemetryRange, source_observation::SourceObservationEnvelope,
+};
 use serde_json::{Value, json};
 
 /// Borrow authenticated source fields without a native observation or investigation discriminator.
 pub trait PublishedSource {
+    type NativeDataset: Copy + serde::Serialize;
+    type DiagnosticScope;
+
+    fn observation_envelope(
+        &self,
+    ) -> SourceObservationEnvelope<'_, DatasetFields<Self::NativeDataset>, Self::DiagnosticScope>;
     fn source_name(&self) -> &str;
     fn continuity(&self) -> &SourceContinuity;
 }
@@ -57,6 +65,51 @@ pub struct OptionalDimensions {
     pub investigation: Value,
 }
 
+impl OptionalDimensions {
+    fn describe_capture<D: Copy + serde::Serialize, Scope>(
+        &mut self,
+        target: &CollectionTarget,
+        observation: SourceObservationEnvelope<'_, DatasetFields<D>, Scope>,
+    ) -> Result<()> {
+        use culprit_protocol::source_observation::SourceObservationEnvelope as Env;
+        match observation {
+            Env::SampleHistory(header) => self.observed_at = json!(header.observed_at()),
+            Env::EventHistory(history) => self.observed_at = json!(history.observed_at),
+            Env::Activity(snapshot) => {
+                self.observed_at = json!(snapshot.at);
+                self.observed_from = json!(snapshot.observed_from);
+                self.observed_until = json!(snapshot.observed_until);
+            }
+            Env::StateSnapshot(snapshot) => {
+                self.dataset = Value::String(snapshot.dataset.qualified_name()?);
+                self.observed_from = json!(snapshot.observed_from);
+                self.observed_until = json!(snapshot.observed_until);
+            }
+            Env::CollectorConnection(_) => {
+                if !matches!(target, CollectionTarget::ConfiguredConnection(_)) {
+                    return Err(culprit_model::locate_error!(
+                        DeliveryProblem::Integrity.error(),
+                        "evidence.capture_context.configured_connection"
+                    ));
+                }
+            }
+            Env::DerivedDiagnosis(description) => {
+                self.observed_from = json!(description.observed_from);
+                self.observed_until = json!(description.observed_until);
+            }
+            Env::Diagnostics(description) => self.diagnostic = description.published_context()?,
+            Env::QueryHistory(_) => (),
+            Env::PagedSnapshot(_) => {
+                return Err(culprit_model::locate_error!(
+                    DeliveryProblem::Integrity.error(),
+                    "evidence.capture_context.paged_snapshot"
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
 pub fn capture_context<D: RangeDomain<Source: PublishedSource>>(
     manifest: &RangeManifest<D>,
     manifest_digest: &str,
@@ -94,7 +147,7 @@ pub fn capture_context<D: RangeDomain<Source: PublishedSource>>(
             "focused"
         }
     };
-    Ok(CaptureContext {
+    let mut context = CaptureContext {
         contract_id: json!(manifest.contract.id()?),
         manifest_sha256: json!(manifest_digest),
         schema_digest: json!(manifest.contract.schema_digest()),
@@ -114,5 +167,7 @@ pub fn capture_context<D: RangeDomain<Source: PublishedSource>>(
         resource_kind,
         range_kind: json!(range_kind),
         optional,
-    })
+    };
+    context.optional.describe_capture(target, source.observation_envelope())?;
+    Ok(context)
 }
