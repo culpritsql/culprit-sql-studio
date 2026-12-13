@@ -181,7 +181,10 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
                     .read(
                         &catalog_sql::query_definitions(false),
                         vec![
-                            reader::ids_parameter(std::slice::from_ref(&definition.id)).unwrap(),
+                            culprit_mssql_knowledge::query_store::reads::reader::ids_parameter(std::slice::from_ref(
+                                &definition.id,
+                            ))
+                            .unwrap(),
                             Parameter::Integer(256 * 1024),
                         ],
                         1,

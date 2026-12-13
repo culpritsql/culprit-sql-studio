@@ -113,6 +113,9 @@ impl<R: NativeRead> culprit_protocol::SettledSession for ReadSettlement<'_, R> {
 
 #[async_trait::async_trait]
 pub(crate) trait NativeStreamRead: NativeRead {
+    async fn begin_read(&mut self, query: culprit_mssql_knowledge::session::StreamQuery) -> ReadResult<()> {
+        self.begin_stream(&query.sql, query.parameters, query.row_limit).await
+    }
     async fn begin_stream(&mut self, sql: &str, parameters: Vec<Parameter>, row_limit: usize) -> ReadResult<()>;
     async fn next_batch(&mut self) -> ReadResult<ReadBatch>;
 }

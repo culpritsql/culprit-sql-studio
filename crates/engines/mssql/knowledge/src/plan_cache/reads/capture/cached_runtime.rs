@@ -1,20 +1,18 @@
-use super::streamed::cache::CacheRecipe;
-use crate::{cached_runtime, read::NativeRead, value::Rec};
+use super::CacheRecipe;
+use crate::plan_cache::reads::cached_runtime;
+use crate::plan_cache::runtime::CachedStatementContext;
+use crate::plan_capture::PlanInputOrigin;
+use crate::plan_capture::cache::{CacheRead, CacheRow};
+use crate::row::NativeRow;
+use crate::session::SqlServerSession;
 use culprit_model::Result;
-use culprit_mssql_knowledge::{
-    plan_cache::runtime::CachedStatementContext,
-    plan_capture::{
-        PlanInputOrigin,
-        cache::{CacheRead, CacheRow},
-    },
-};
 use culprit_protocol::CollectionBudget;
-pub(super) struct CachedRuntime;
+pub struct CachedRuntime;
 #[async_trait::async_trait]
 impl CacheRecipe for CachedRuntime {
     type Layout = cached_runtime::Layout;
     const READ: CacheRead = CacheRead::Runtime;
-    async fn layout<R: NativeRead>(
+    async fn layout<R: SqlServerSession>(
         &self,
         reader: &mut R,
         _budget: &CollectionBudget,
@@ -25,7 +23,7 @@ impl CacheRecipe for CachedRuntime {
     fn query(&self, layout: &Self::Layout) -> String {
         cached_runtime::acquisition_sql(layout)
     }
-    fn decode(&self, row: &Rec, _: &Self::Layout, _: PlanInputOrigin<'_>) -> Result<CacheRow> {
+    fn decode(&self, row: &NativeRow, _: &Self::Layout, _: PlanInputOrigin<'_>) -> Result<CacheRow> {
         Ok(CacheRow::Runtime(Box::new(cached_runtime::decode(row)?)))
     }
 }

@@ -6,6 +6,7 @@ use culprit_model::Result;
 #[cfg(test)]
 use culprit_mssql_knowledge::catalog::check_constraints::MssqlCheckConstraint;
 
+#[cfg(test)]
 pub(crate) use culprit_mssql_knowledge::catalog::sql::check_constraints as select_sql;
 
 #[cfg(test)]

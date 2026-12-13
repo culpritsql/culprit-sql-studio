@@ -1,7 +1,9 @@
 //! The driver owns session settlement and records coverage from the declared catalog read.
 use culprit_model::{Coverage, ErrorCode};
 use culprit_mssql_knowledge::catalog::projection::{ProjectedIndex, ProjectedTable};
-pub(crate) use culprit_mssql_knowledge::catalog::reads::index_operations::{Layout, application, decode, select_sql};
+pub(crate) use culprit_mssql_knowledge::catalog::reads::index_operations::application;
+#[cfg(test)]
+pub(crate) use culprit_mssql_knowledge::catalog::reads::index_operations::{Layout, decode, select_sql};
 
 #[cfg(test)]
 pub(crate) mod targeted {

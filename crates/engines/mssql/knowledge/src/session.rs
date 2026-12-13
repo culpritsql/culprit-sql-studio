@@ -9,6 +9,13 @@ use crate::{
 use culprit_model::{Error, ErrorCode, ErrorDetail, Result, time::canonical_time};
 use culprit_protocol::CollectionStop;
 
+/// Bound arguments and transport cap of a single declared native stream.
+pub struct StreamQuery {
+    pub sql: String,
+    pub parameters: Vec<SqlParameter>,
+    pub row_limit: usize,
+}
+
 #[derive(Debug)]
 pub enum ReadError {
     Source(Error),
