@@ -1,11 +1,11 @@
 use super::*;
-use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::MysqlDataset;
 use culprit_model::{
     error::ErrorCode,
     error_detail::CollectionStop,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown};
@@ -101,7 +101,7 @@ fn unsupported_sources_and_shared_subjects_do_not_inherit_postgresql_routes() {
     }
     assert!(declarations().iter().all(|recipe| recipe.selector
         != RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-            culprit_core::telemetry::MssqlFocusedRecipeKind::PageWait
+            culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWait
         ))));
 }
 

@@ -6,7 +6,6 @@ use super::{
 };
 use crate::capture_fixtures::memory_clerks::{MemoryClerkCase, memory_clerk_evidence};
 pub use crate::fixture_admission::cases::NumaNodeCase;
-use culprit_core::telemetry::MssqlDataset;
 use culprit_model::{
     coverage::StateSourceCoverage,
     identity::NativeIdentity,
@@ -14,6 +13,7 @@ use culprit_model::{
     runtime_measurement::MeasurementValue,
 };
 use culprit_mssql::resources::numa_nodes::NumaNodeRead;
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::instance::MssqlNumaNodeKind;
 use std::collections::BTreeMap;
 

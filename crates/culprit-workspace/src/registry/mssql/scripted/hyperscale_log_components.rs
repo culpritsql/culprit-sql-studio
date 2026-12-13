@@ -1,5 +1,7 @@
 //! Exercise the native Hyperscale log-components reader and its host binding on standalone and source-read scopes.
 
+use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
+
 use super::*;
 use capture_budgets::hyperscale_log_components as bounded_budget;
 use culprit_core::{

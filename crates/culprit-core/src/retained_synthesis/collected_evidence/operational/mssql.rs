@@ -1,13 +1,14 @@
 use super::{
-    BTreeMap, CapturedOperationalRead, CleanupHolder, MeasurementScope, MssqlDataset, OpenTransaction,
-    OriginalProjection, PlanCacheUse, Pressure, Result, RetainedAccess, SnapshotDataset, StorageRead, TelemetryRecord,
-    TransactionActivity, WaitCounterSnapshot, WaitStat, invalid, record_posture_collected, set_source_state, source_id,
+    BTreeMap, CapturedOperationalRead, CleanupHolder, MeasurementScope, OpenTransaction, OriginalProjection,
+    PlanCacheUse, Pressure, Result, RetainedAccess, SnapshotDataset, StorageRead, TelemetryRecord, TransactionActivity,
+    WaitCounterSnapshot, WaitStat, invalid, record_posture_collected, set_source_state, source_id,
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::evidence::NativeProjection;
 use crate::telemetry::MSSQL_BACKUP_HISTORY_SOURCE;
 use culprit_model::locate_error;
 use culprit_model::{native_counters::CounterUnit, waits::WaitClass};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::SourcePartition;
 
 pub(super) fn populate_backup_history(

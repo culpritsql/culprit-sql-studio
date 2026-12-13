@@ -1,8 +1,8 @@
 //! Actual CLI intake -> sealed local original -> normal scan -> source-free saved replay for both families.
 
 use super::*;
-use culprit_core::telemetry::MssqlChangeCaptureFamily;
 use culprit_model::{error::Result, error_detail::CollectionStop};
+use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
 use culprit_workspace::fixture_admission::cases::CdcCase;
 use culprit_workspace::fixture_admission::cases::ChangeFeedCase;
 use culprit_workspace::fixture_admission::recorded::cdc_evidence;

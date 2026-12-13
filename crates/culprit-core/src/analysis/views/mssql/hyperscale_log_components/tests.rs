@@ -2,9 +2,9 @@ use super::{
     CollectionDescription, HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent, HyperscaleLogComponentRead,
     SnapshotDataset, SourceObservation, StateSnapshotDescription, explain,
 };
-use crate::telemetry::MssqlDataset;
 use culprit_model::{coverage::SourceState, t};
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::SourcePartition;
 mod captured;
 fn read() -> HyperscaleLogComponentRead {

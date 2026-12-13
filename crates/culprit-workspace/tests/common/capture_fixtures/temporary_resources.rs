@@ -10,8 +10,8 @@ use crate::capture_fixtures::{
     fixture,
     task_space::task_space_evidence_cases,
 };
-use culprit_core::telemetry::MssqlQuestion;
 use culprit_model::{plan::digest, time::SourceContinuity};
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, SourcePartition};
 
 pub fn temporary_resource_basis() -> (CollectionDescription, Vec<TelemetryRecord>) {
@@ -215,11 +215,10 @@ pub fn temporary_resource_history(partial: bool) -> (CollectionDescription, Vec<
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        ExportedRecord, MssqlAnswer, MssqlQuestion, SourceReadAnswer, SourceReadQuestion, SourceReadStageState,
-    };
+    use super::{ExportedRecord, MssqlAnswer, SourceReadAnswer, SourceReadQuestion, SourceReadStageState};
     use crate::capture_fixtures::{fixture, temporary_resources::temporary_resource_history};
     use culprit_core::telemetry::original_revision;
+    use culprit_mssql_portable::capture::MssqlQuestion;
     use culprit_protocol::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
 
     #[test]

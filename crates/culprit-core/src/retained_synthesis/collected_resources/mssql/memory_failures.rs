@@ -3,12 +3,12 @@ use super::super::{
     MemoryFailureSnapshot, Result, SnapshotDataset, StateSnapshotDescription, TelemetryRecord, invalid,
 };
 use crate::evidence::NativeProjection;
-use crate::telemetry::MssqlDataset;
 use culprit_model::locate_error;
 use culprit_model::{
     coverage::read_outcome,
     identity::{SharedResourceIdentity, SharedResourceKind},
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionTarget, TelemetryStream};
 fn memory_failures_target(
     source: &CollectionDescription,

@@ -1,5 +1,7 @@
 //! Exercise native failure, operational, processor-topology, and wait-counter captures through `MssqlBinding`.
 
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::{
     query_store::{azure_pressure_row, clock_row, database_properties_row, drain_stream},
     *,

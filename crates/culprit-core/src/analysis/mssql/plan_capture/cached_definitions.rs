@@ -3,10 +3,10 @@
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_portable_roster::engine_ids as ids;
 
-use crate::telemetry::MssqlDataset;
-use crate::telemetry::MssqlQuestion;
 use crate::telemetry::*;
 use culprit_model::Result;
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_portable_roster::BuiltinPlan as Plan;
 
 pub fn parse_cached_definition(definition: &MssqlCachedDefinition, source: &CollectionDescription) -> Result<Plan> {

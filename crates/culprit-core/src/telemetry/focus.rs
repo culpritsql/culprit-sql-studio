@@ -24,10 +24,7 @@ mod recorded;
 pub use recorded::{RecordedExecutionFocus, RecordedExecutionLookup};
 mod question;
 mod request_memory;
-pub use mssql::{
-    ActivityCompilationAdmissionFocusResult, CompilationAdmissionMembership, MssqlDiagnosticFocus,
-    MssqlFocusedRecipeKind,
-};
+pub use mssql::{ActivityCompilationAdmissionFocusResult, CompilationAdmissionMembership, MssqlDiagnosticFocus};
 pub use plan::{
     DiagnosticFocusPlan, PageWaitFocusPlan, plan_page_task_holder_focus, plan_page_wait_writer_focus,
     supports_page_wait_writers,

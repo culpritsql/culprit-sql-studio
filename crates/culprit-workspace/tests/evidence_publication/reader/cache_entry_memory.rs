@@ -1,6 +1,5 @@
 use super::*;
 use culprit_core::evidence::CommittedRange;
-use culprit_core::telemetry::MssqlDataset;
 use culprit_evidence::analytical::catalog::PhysicalCatalog;
 use culprit_evidence::analytical::publication;
 use culprit_model::DatabaseIdentity;
@@ -8,6 +7,7 @@ use culprit_model::{
     identity::NativeIdentity,
     plan::{DefinitionPayload, REDACTION_VERSION, digest},
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition};
 use serde_json::{Map, Value, json};
 

@@ -96,7 +96,7 @@ async fn scoped_counter_populations_attach_once_after_shutdown_and_replay_after_
                                 culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
                             ),
                             culprit_core::telemetry::SnapshotDataset::Mssql(
-                                culprit_core::telemetry::MssqlDataset::DatabasePerformanceCounters,
+                                culprit_mssql_portable::capture::MssqlDataset::DatabasePerformanceCounters,
                             ),
                         ),
                         ..captured.input(&captured.outbox.delivery(), &CollectionCancellation::default())
@@ -331,7 +331,7 @@ async fn cancelled_local_verification_or_foreign_capture_receipt_cannot_open_the
                                 culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
                             ),
                             culprit_core::telemetry::SnapshotDataset::Mssql(
-                                culprit_core::telemetry::MssqlDataset::DatabasePerformanceCounters,
+                                culprit_mssql_portable::capture::MssqlDataset::DatabasePerformanceCounters,
                             ),
                         ),
                         attempt: &attempt,

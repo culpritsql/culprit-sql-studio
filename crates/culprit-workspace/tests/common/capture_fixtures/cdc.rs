@@ -5,9 +5,9 @@ use super::{
     SourceObservation, StateSnapshotDescription, TelemetryRecord, cdc_header_is_valid,
 };
 pub use crate::fixture_admission::cases::CdcCase;
-use culprit_core::telemetry::MssqlDataset;
 use culprit_model::ErrorCode;
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
+use culprit_mssql_portable::capture::MssqlDataset;
 
 pub fn cdc_evidence(case: CdcCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let context = crate::capture_fixtures::change_capture::context(case != CdcCase::Secondary);

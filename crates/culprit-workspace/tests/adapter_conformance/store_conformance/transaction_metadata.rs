@@ -1,6 +1,6 @@
 use super::*;
-use culprit_core::telemetry::PostgresQuestion;
 use culprit_model::error_detail::DeliveryProblem;
+use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::TelemetryStream;
 pub async fn original_transaction_metadata_uses_the_same_canonical_decoder_for_native_flags_resets_scope_sql_and_partial_or_empty_sources<
     H: StoreEvidenceHarness,

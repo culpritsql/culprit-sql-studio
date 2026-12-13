@@ -1,5 +1,6 @@
-use super::{PostgresQuestion, SourceReadFocus, TransactionMetadataAnswer};
+use super::{SourceReadFocus, TransactionMetadataAnswer};
 use culprit_model::i18n::Message;
+use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::NativeRecordIdentity;
 
 native_answers!(PostgresAnswer, PostgresQuestion,

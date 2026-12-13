@@ -1,5 +1,7 @@
 //! Admit a local SQL Server allocation inventory and bind its checked participants at publication.
 
+use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
+
 use super::{MssqlFact, bind_activity_point};
 use crate::{
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},

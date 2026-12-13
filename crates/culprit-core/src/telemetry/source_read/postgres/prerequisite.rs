@@ -1,11 +1,12 @@
 use super::{
-    CollectionDescription, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticSignal, PostgresQuestion, Result,
-    SourceReadFocus, SourceReadQuestion, TransactionMetadataContinuation,
+    CollectionDescription, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticSignal, Result, SourceReadFocus,
+    SourceReadQuestion, TransactionMetadataContinuation,
 };
 use crate::telemetry::source_read::{basis_is_activity, invalid};
 use crate::telemetry::{ActivityRequestFocus, TelemetryRecord, TransactionMetadataWait};
 use culprit_model::i18n::Message;
 use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity};
+use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::CollectionTarget;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;

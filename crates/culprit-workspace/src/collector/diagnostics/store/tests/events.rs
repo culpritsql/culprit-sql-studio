@@ -1,10 +1,10 @@
 use super::focus::{admitted_intent, focus, page_activity, page_episode};
 use super::*;
-use culprit_core::telemetry::MssqlDataset;
 use culprit_model::{
     CaptureIdentity, coverage::StateSourceCoverage, error_detail::OutboxProblem, identity::NativeIdentity,
     plan::digest, time::SourceContinuity,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{
     CollectionStatus, CollectionSubject, DiagnosticAnalysisStatus, OutboxCaptureState, OutboxLimits, SourceWorkState,
     collector_fleet::{DiagnosticAnalysisIssue, DiagnosticAttemptReceipt},

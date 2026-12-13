@@ -1,11 +1,11 @@
 use super::{CapturedOperationalRead, CollectionDescription, SourceState, StateSourceCoverage, TelemetryRecord, bind};
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
     HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent, SnapshotDataset, SourceObservation,
     StateSnapshotDescription,
 };
 use culprit_model::SourceContinuity;
 use culprit_model::plan::digest;
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 fn component_read() -> CapturedOperationalRead {

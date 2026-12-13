@@ -8,7 +8,9 @@ use super::{
 };
 use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::MAX_DIAGNOSTIC_INPUTS;
-use crate::telemetry::{MssqlQuestion, MysqlQuestion, PostgresQuestion};
+use crate::telemetry::MysqlQuestion;
+use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_postgres_portable::capture::PostgresQuestion;
 
 fn pending(focus: &SourceReadFocus) -> SourceReadStage {
     SourceReadStage { focus: focus.clone(), state: SourceReadStageState::Pending }

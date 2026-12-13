@@ -721,12 +721,12 @@ impl MssqlBinding {
         match profile.selector() {
             RecipeSelector::Collection(TelemetryCollection::Snapshot(
                 culprit_core::telemetry::SnapshotDataset::Mssql(
-                    culprit_core::telemetry::MssqlDataset::QueryCompilation,
+                    culprit_mssql_portable::capture::MssqlDataset::QueryCompilation,
                 ),
             )) => self.logical_source(culprit_mssql_provider::LogicalRead::QueryCompilation, request, Some(profile)),
             RecipeSelector::Collection(TelemetryCollection::Snapshot(
                 culprit_core::telemetry::SnapshotDataset::Mssql(
-                    culprit_core::telemetry::MssqlDataset::HyperscaleLogComponents,
+                    culprit_mssql_portable::capture::MssqlDataset::HyperscaleLogComponents,
                 ),
             )) => self.logical_source(
                 culprit_mssql_provider::LogicalRead::HyperscaleLogComponents,
@@ -752,7 +752,7 @@ impl MssqlBinding {
             )) => self.readable_secondary_source(request, Some(profile)),
             RecipeSelector::Collection(TelemetryCollection::Snapshot(
                 culprit_core::telemetry::SnapshotDataset::Mssql(
-                    culprit_core::telemetry::MssqlDataset::CurrentExecutionProfile,
+                    culprit_mssql_portable::capture::MssqlDataset::CurrentExecutionProfile,
                 ),
             )) => self.execution_profile_source(request, Some(profile)),
             RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork) => {
@@ -761,38 +761,40 @@ impl MssqlBinding {
             selector
                 if selector
                     == culprit_core::telemetry::SourceReadQuestion::Mssql(
-                        culprit_core::telemetry::MssqlQuestion::WorkerStarvation,
+                        culprit_mssql_portable::capture::MssqlQuestion::WorkerStarvation,
                     )
                     .selector() =>
             {
                 self.worker_source(request, Some(profile))
             }
             RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-                culprit_core::telemetry::MssqlFocusedRecipeKind::CompilationAdmission,
+                culprit_mssql_portable::capture::MssqlFocusedRecipeKind::CompilationAdmission,
             )) => self.compiler_source(request, Some(profile)),
             RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-                culprit_core::telemetry::MssqlFocusedRecipeKind::RequestMemory,
+                culprit_mssql_portable::capture::MssqlFocusedRecipeKind::RequestMemory,
             ))
             | RecipeSelector::Collection(TelemetryCollection::Snapshot(
                 culprit_core::telemetry::SnapshotDataset::Mssql(
-                    culprit_core::telemetry::MssqlDataset::CurrentRequestMemory,
+                    culprit_mssql_portable::capture::MssqlDataset::CurrentRequestMemory,
                 ),
             )) => self.request_memory_source(request, Some(profile)),
             RecipeSelector::Collection(TelemetryCollection::Snapshot(
-                culprit_core::telemetry::SnapshotDataset::Mssql(culprit_core::telemetry::MssqlDataset::TaskSpace),
+                culprit_core::telemetry::SnapshotDataset::Mssql(
+                    culprit_mssql_portable::capture::MssqlDataset::TaskSpace,
+                ),
             )) => self.task_space_source(request, Some(profile)),
             RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-                culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitWriters,
+                culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitWriters,
             )) => self.page_writers_source(request, Some(profile)),
             RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-                culprit_core::telemetry::MssqlFocusedRecipeKind::PageTaskHolders,
+                culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageTaskHolders,
             )) => self.page_holders_source(request, Some(profile)),
             RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-                culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitTasks
-                | culprit_core::telemetry::MssqlFocusedRecipeKind::PageWait,
+                culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitTasks
+                | culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWait,
             )) => self.page_population_source(request, Some(profile)),
             RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-                culprit_core::telemetry::MssqlFocusedRecipeKind::CacheEntryMemory,
+                culprit_mssql_portable::capture::MssqlFocusedRecipeKind::CacheEntryMemory,
             )) => self.cache_entry_source(request, Some(profile)),
             _ => {
                 let policy =
@@ -804,8 +806,8 @@ impl MssqlBinding {
                     RecipeSelector::Collection(TelemetryCollection::Snapshot(
                         culprit_core::telemetry::SnapshotDataset::Operational
                         | culprit_core::telemetry::SnapshotDataset::Mssql(
-                            culprit_core::telemetry::MssqlDataset::MemoryFailures
-                            | culprit_core::telemetry::MssqlDataset::WaitCounters,
+                            culprit_mssql_portable::capture::MssqlDataset::MemoryFailures
+                            | culprit_mssql_portable::capture::MssqlDataset::WaitCounters,
                         ),
                     )) => recipes::profile_source(self, request, profile),
                     _ => Err(culprit_protocol::CollectionStop::InvalidPage.error()),

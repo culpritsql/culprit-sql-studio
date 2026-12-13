@@ -1,8 +1,9 @@
 //! Own independent recorded families and their existing append/sharing policy without combining native evidence.
-use super::{MssqlChangeCaptureFamily, valid_change_capture_header};
+use super::valid_change_capture_header;
 use crate::telemetry::{CapturedOperationalRead, RecordedOperationalRead, append_recorded_operational_read};
 use culprit_model::error::Result;
 use culprit_model::error_detail::DeliveryProblem;
+use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 

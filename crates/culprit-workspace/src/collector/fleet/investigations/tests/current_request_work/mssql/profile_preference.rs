@@ -7,11 +7,11 @@ use crate::capture_fixtures::current_execution_profile::current_execution_profil
 use crate::capture_fixtures::current_execution_profile::current_execution_profile_work;
 use crate::capture_fixtures::current_execution_profile::relational_inputs::current_execution_profile_result_with_input_context;
 use crate::collector::fleet::scheduler::FocusedJob;
-use culprit_core::telemetry::MssqlQuestion;
 use culprit_evidence::delivery::mutations::Fence;
 use culprit_model::{
     coverage::StateSourceCoverage, error_detail::CollectionStop, plan::digest, time::SourceContinuity,
 };
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
     ActivityCondition, CollectionStatus, DiagnosticCaptureRef, DiagnosticLifecycle, NativeReadContext, OutboxLimits,
     SourcePartition, SourceWorkState,

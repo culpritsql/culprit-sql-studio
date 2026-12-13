@@ -1,11 +1,11 @@
 //! Bind completed-spill runtime and definition receipts to the owner's pure interpreter.
-use crate::telemetry::MssqlDataset;
 use crate::{CompletedSpillReference, CompletedSpillReport, telemetry::*};
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::{Result, locate_error};
 use culprit_mssql::plan_cache::runtime::spills_report::{
     self as owner, CompletedSpillDefinitionRow, CompletedSpillRenderInput, CompletedSpillRuntimeRow, invalid,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod native;

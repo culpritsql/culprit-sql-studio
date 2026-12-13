@@ -1,10 +1,10 @@
 //! Current pool-native visibility and anchor membership. Neither a pool incarnation nor historical membership.
 use super::{CollectionDescription, Result, SnapshotDataset};
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{SourceObservation, StateSnapshotDescription};
 #[cfg(test)]
 use culprit_model::identity::SharedResourceKind;
 use culprit_mssql::resources::pool::{is_mssql_pool_shared_target, requires_pool_wait_authority};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionStop;
 use culprit_protocol::wait_semantics::WaitCounterObservation;
 mod native;

@@ -16,7 +16,7 @@ pub(crate) enum CapturedScanEvidence {
     IndexConfiguration(Box<CapturedOperationalRead>),
     IndexedViews(Box<CapturedOperationalRead>),
     ChangeCapture {
-        family: culprit_core::telemetry::MssqlChangeCaptureFamily,
+        family: culprit_mssql_portable::capture::MssqlChangeCaptureFamily,
         read: Box<CapturedOperationalRead>,
     },
     #[cfg(test)]
@@ -60,14 +60,14 @@ impl CapturedScanEvidence {
         Ok(Self::IndexConfiguration(read))
     }
     pub(crate) fn change_capture(
-        family: culprit_core::telemetry::MssqlChangeCaptureFamily,
+        family: culprit_mssql_portable::capture::MssqlChangeCaptureFamily,
         read: Box<CapturedOperationalRead>,
     ) -> Result<Self> {
         match family {
-            culprit_core::telemetry::MssqlChangeCaptureFamily::Cdc => {
+            culprit_mssql_portable::capture::MssqlChangeCaptureFamily::Cdc => {
                 culprit_core::telemetry::cdc_from_capture(&read)?;
             }
-            culprit_core::telemetry::MssqlChangeCaptureFamily::ChangeFeed => {
+            culprit_mssql_portable::capture::MssqlChangeCaptureFamily::ChangeFeed => {
                 culprit_core::telemetry::change_feed_from_capture(&read)?;
             }
         }

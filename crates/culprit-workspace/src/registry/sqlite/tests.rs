@@ -9,9 +9,9 @@ use culprit_model::{
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourceShutdown, TelemetryStream};
 
 use culprit_core::ProviderReadContext;
-use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::*;
 use culprit_model::error::ErrorCode;
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_sqlite_provider::sources::{FileDataset, selected_read};
 use std::{path::PathBuf, time::Duration};

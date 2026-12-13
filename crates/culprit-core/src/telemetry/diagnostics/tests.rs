@@ -5,11 +5,11 @@ use super::{
     SourceState, TelemetryStream, diagnostic_baseline_can_resolve, digest,
 };
 use crate::telemetry::ActivityWaitFocusResult;
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
     ActivityWait, FocusSourceState, PageWaitRelation, PageWaitRequestState, SnapshotDataset, StateSnapshotDescription,
 };
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeActivityIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::ActivityPopulation;
 use culprit_protocol::{
     DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue,

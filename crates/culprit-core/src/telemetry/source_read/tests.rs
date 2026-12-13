@@ -1,12 +1,10 @@
 use super::{
     ActivityRequestFocus, CollectionDescription, CollectionTarget, CompilationAdmissionReport, DiagnosticEvidenceRef,
-    ExportedRecord, MssqlPrerequisite, NativeReadContext, PostgresQuestion, SnapshotCaptureHeader, SourceObservation,
-    SourcePartition, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
-    SourceReadStage, SourceReadStageState, SourceReadStages, TelemetryRecord, digest,
+    ExportedRecord, MssqlPrerequisite, NativeReadContext, SnapshotCaptureHeader, SourceObservation, SourcePartition,
+    SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStage,
+    SourceReadStageState, SourceReadStages, TelemetryRecord, digest,
 };
 use crate::telemetry::DiagnosticFocusPlan;
-use crate::telemetry::MssqlDataset;
-use crate::telemetry::MssqlQuestion;
 use crate::telemetry::{
     ActivityCompilationAdmissionFocusResult, ActivitySessionContext, ActivityWait, CollectionRequest,
     CollectionSelection, CompilationAdmissionMembership, CompilerWaiterObservation, DiagnosticEpisode,
@@ -22,6 +20,9 @@ use culprit_model::{
     identity::SessionLifecycle,
     plan::{DefinitionPayload, PayloadUnavailable},
 };
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::ActivityWaitClass;
 use culprit_protocol::NativeSourceReadScope;
 use culprit_protocol::{
@@ -598,7 +599,7 @@ fn finite_source_admission_is_question_specific_and_requires_exact_native_cost_s
     assert!(!intent.matches_admission(&terminal, &recipe, &component, &CollectionBudget::default()));
     for selector in [
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-            crate::telemetry::MssqlFocusedRecipeKind::CompilationAdmission,
+            culprit_mssql_portable::capture::MssqlFocusedRecipeKind::CompilationAdmission,
         )),
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::CachedRuntime))),
     ] {

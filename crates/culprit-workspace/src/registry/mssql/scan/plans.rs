@@ -1,5 +1,7 @@
 //! Host-bound cached/retained plan proof, export and replay tests routed through `MssqlBinding`.
 
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::super::MssqlBinding;
 use culprit_core::{
     TelemetryProvider,

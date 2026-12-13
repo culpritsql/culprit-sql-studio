@@ -14,7 +14,6 @@ use crate::capture_fixtures::{
     page_writers::{PageWriterCase, page_writer_fixture},
 };
 use culprit_core::evidence::EvidenceCapture;
-use culprit_core::telemetry::MssqlDataset;
 use culprit_model::plan::digest;
 use culprit_model::wait_resources::WaitResourceKind;
 use culprit_model::{
@@ -27,6 +26,7 @@ use culprit_model::{
     t,
     time::SourceContinuity,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 #[cfg(test)]
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{

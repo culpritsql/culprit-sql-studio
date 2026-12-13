@@ -1,7 +1,7 @@
 use super::*;
 use culprit_core::local_capture_analysis::MssqlCaptureAnalysis as Analysis;
-use culprit_core::telemetry::MssqlDataset;
 use culprit_model::error::Result;
+use culprit_mssql_portable::capture::MssqlDataset;
 pub(super) fn attachment(kind: Analysis, dataset: Option<SnapshotDataset>) -> Result<Attachment> {
     if kind == Analysis::ManagedInstanceResources {
         return Ok(Attachment::ResourceSamples(|capture, owner| {

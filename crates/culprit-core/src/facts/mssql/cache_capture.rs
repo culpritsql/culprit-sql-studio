@@ -1,5 +1,7 @@
 //! Bind a connected native cache read to its admitted dataset or exact retained-plan question.
 
+use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
+
 use super::{bind_cached_definition, bind_retained_definition};
 use crate::{
     Observation, ObservationBody,

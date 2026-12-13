@@ -8,7 +8,6 @@ use super::{
     SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
     StateSourceCoverage, TelemetryRecord, actor, digest, frame, observe, scenario,
 };
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::analyze_diagnostic_focus_with_intent;
 use crate::telemetry::diagnostic_observation::tests::focus_frame;
 use crate::telemetry::{
@@ -16,6 +15,7 @@ use crate::telemetry::{
     DiagnosticInvestigationOutcome, DiagnosticRecoveryProof, DiagnosticRevision, DiagnosticSharedOwner,
     PageWaitFocusPlan, analyze_diagnostic_focus,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, SourceWorkState};
 
 struct SharedScenario {

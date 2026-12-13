@@ -1,7 +1,7 @@
 use super::*;
-use culprit_core::telemetry::MssqlDataset;
-use culprit_core::telemetry::MssqlQuestion;
 use culprit_model::{coverage::StateSourceCoverage, plan::digest};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 #[test]

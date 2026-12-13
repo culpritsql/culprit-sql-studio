@@ -4,7 +4,6 @@ use super::{
     StateSnapshotDescription, StatementGrantStatistics, TelemetryRecord,
 };
 use culprit_core::source_id;
-use culprit_core::telemetry::MssqlDataset;
 use culprit_model::{DatabaseIdentity, ErrorCode, ResetMarker};
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -13,6 +12,7 @@ use culprit_model::{
     time::SourceContinuity,
     workload::StatementOrigin,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

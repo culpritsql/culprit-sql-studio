@@ -5,7 +5,6 @@ use super::{
     StateSnapshotDescription, TelemetryRecord, investigation_fixture, observe_diagnostic_activity,
 };
 use crate::capture_fixtures::observations::request_memory_evidence;
-use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::{
     ActivityRequestMemoryFocusResult, CollectionRequest, DiagnosticFocusPlan, DiagnosticSignal,
     ExecutionGrantObservation, ExecutionGrantState, FocusSourceState, MAX_REQUEST_MEMORY_OBSERVATIONS,
@@ -19,6 +18,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     time::SourceContinuity,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_protocol::{ActivityBlockingStatus, ActivityWaitClass};
 use culprit_protocol::{CollectionBudget, DiagnosticEvidenceRef, SourcePartition, collector_fleet::ActivityPolicy};
@@ -103,7 +103,7 @@ pub fn request_memory_investigation_fixture_with_peers(peers: usize) -> Investig
     };
     fixture.recipe.id = "fixture.request-memory-focus".into();
     fixture.recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-        culprit_core::telemetry::MssqlFocusedRecipeKind::RequestMemory,
+        culprit_mssql_portable::capture::MssqlFocusedRecipeKind::RequestMemory,
     ));
     let RecipeAdmission::Measured(receipt) = &mut fixture.recipe.admission else { unreachable!() };
     receipt.recipe_id = fixture.recipe.id.clone();

@@ -8,7 +8,6 @@ use crate::capture_fixtures::{
     object_definitions::object_definition_evidence_cases,
     queries::query_evidence,
 };
-use culprit_core::telemetry::MssqlDataset;
 use culprit_model::{
     ActivityScopeBasis,
     coverage::StateSourceCoverage,
@@ -16,6 +15,7 @@ use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     plan::{DefinitionPayload, PayloadUnavailable, digest},
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{ActivityPopulation, CollectionTarget, SourcePartition};
 
 /// The native rows and logical database are identical. Only independently observed member/epoch/role facts vary.

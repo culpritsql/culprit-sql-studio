@@ -1,5 +1,7 @@
 //! Composed SQL Server task-space snapshot and temporary-space-contributors tests driven through the installed binding.
 
+use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
+
 use super::*;
 use culprit_core::facts::{EngineFact, MssqlFact};
 use culprit_model::{

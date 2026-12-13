@@ -2,9 +2,9 @@ use super::*;
 use crate::capture_fixtures::backup_history::BackupHistoryCase;
 use crate::capture_fixtures::backup_history::assert_backup_history_capture;
 use crate::capture_fixtures::backup_history::backup_history_evidence;
-use culprit_core::telemetry::MssqlDataset;
 use culprit_model::CaptureIdentity;
 use culprit_model::coverage::SourceState;
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 #[tokio::test]
 async fn original_backup_profiles_keep_native_fields_retention_gaps_and_one_canonical_interpretation_without_recovery()

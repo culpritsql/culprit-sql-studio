@@ -1,8 +1,10 @@
 //! SQL Server telemetry capture scope, selection target, and row-admission helpers.
 
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use crate::telemetry::MssqlDiagnosticFocus;
-use crate::telemetry::MssqlFocusedRecipeKind;
 use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop, time::ObservationBounds};
+use culprit_mssql_portable::capture::MssqlFocusedRecipeKind;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::{
     ActivitySnapshotDescription, CollectionSubject, DiagnosticCaptureRef, NativeReadContext, NativeRecordIdentity,

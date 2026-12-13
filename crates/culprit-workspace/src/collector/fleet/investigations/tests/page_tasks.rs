@@ -53,12 +53,12 @@ async fn fixture(long_running: bool, siblings: bool) -> Harness {
 fn configure_recipe(fixture: &mut Harness) {
     fixture.backend.recipe.id = "fixture.paired-page-tasks".into();
     fixture.backend.recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-        culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitTasks,
+        culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitTasks,
     ));
     let RecipeAdmission::Measured(cost) = &mut fixture.backend.recipe.admission else { panic!() };
     cost.recipe_id = fixture.backend.recipe.id.clone();
     cost.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-        culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitTasks,
+        culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitTasks,
     ));
     assert!(fixture.backend.recipe.is_valid(), "mock accounting is never production qualification");
 }

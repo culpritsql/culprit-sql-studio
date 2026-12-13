@@ -2,8 +2,8 @@
 use super::super::{CapturedState, EvidenceCapture, Result, SnapshotDataset};
 use crate::collected_resource_analysis::CollectedMemoryParticipantsAnalysis;
 use crate::retained_synthesis::{operational_reports::execution_grants, remap_integrity};
-use crate::telemetry::MssqlDataset;
 use culprit_model::locate_error;
+use culprit_mssql_portable::capture::MssqlDataset;
 
 pub fn request_memory_in(
     capture: &EvidenceCapture,

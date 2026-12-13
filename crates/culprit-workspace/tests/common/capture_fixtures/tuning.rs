@@ -4,13 +4,13 @@ use super::{
     SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord, TuningFact, TuningObservation,
     TuningPlanStatistics,
 };
-use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{QueryStoreScope, source_id};
 use culprit_model::{
     coverage::StateSourceCoverage,
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     time::SourceContinuity,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::SourcePartition;
 use serde_json::{Map, Value};
 

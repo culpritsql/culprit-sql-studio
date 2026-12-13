@@ -6,7 +6,6 @@ use super::{
     SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
 use crate::capture_fixtures::{assert_operational_capture, fixture};
-use culprit_core::telemetry::MssqlDataset;
 use culprit_model::{EngineId, MeasurementScope, SourceState};
 use culprit_model::{
     catalog::{CatalogExpression, MAX_CATALOG_EXPRESSION_BYTES, NativeCatalogDefinition},
@@ -17,6 +16,7 @@ use culprit_model::{
     time::SourceContinuity,
     workload::StatementOrigin,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 pub mod bound_joins;

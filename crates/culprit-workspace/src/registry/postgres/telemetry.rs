@@ -1,5 +1,7 @@
 //! Bind the selected PostgreSQL capture to a host request.
 
+use culprit_postgres_portable::capture::PostgresQuestion;
+
 use super::recipes;
 use culprit_core::read_adapter::{BoundPagedReader, PostgresPageBinding, SnapshotSource};
 use culprit_core::telemetry::*;

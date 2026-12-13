@@ -4,9 +4,9 @@ use super::*;
 use crate::capture_fixtures::investigations::investigation_fixture;
 use crate::capture_fixtures::worker_starvation::worker_starvation_basis;
 use crate::capture_fixtures::worker_starvation::worker_starvation_result;
-use culprit_core::telemetry::MssqlDataset;
-use culprit_core::telemetry::MssqlQuestion;
 use culprit_model::{CaptureIdentity, CaptureRevision, identity::SharedResourceKind, plan::digest};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{CollectionBudget, CollectionTarget, DiagnosticEvidenceRef, SourcePartition, SourceReadHeader};
 fn fixture() -> (CollectionDescription, DiagnosticInvestigationLineage) {
     let (source, rows) = worker_starvation_basis(true);

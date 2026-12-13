@@ -1,4 +1,5 @@
 //! One closed native log-capture owner. CDC and change feed retain distinct data and coverage.
+
 use super::native_clock;
 use crate::{
     cdc, change_feed,
@@ -7,6 +8,7 @@ use crate::{
     read::{NativeRead, ReadError, ReadSession, invalid_data},
 };
 use culprit_model::{ErrorCode, Result, StateSourceCoverage, time::ObservationBounds};
+use culprit_mssql_knowledge::operations::change_capture::ChangeCaptureSource;
 use culprit_mssql_knowledge::operations::{
     cdc::{MAX_MSSQL_CDC_ERROR_ROWS, MAX_MSSQL_CDC_SCAN_ROWS, MssqlCdcData, MssqlCdcStatus},
     change_capture::{ChangeCaptureFrame, ChangeCaptureRecord, MssqlChangeCaptureFamily},

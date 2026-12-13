@@ -18,25 +18,29 @@ use std::collections::{BTreeMap, BTreeSet};
 mod presentation;
 pub use presentation::{ChangeCaptureBounds, ChangeCaptureHistory, ChangeCaptureReports};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum MssqlChangeCaptureFamily {
-    Cdc,
-    ChangeFeed,
+pub use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
+pub trait ChangeCaptureSource: Sized {
+    fn dataset(self) -> MssqlDataset;
+    fn source(self) -> &'static str;
+    fn sources(self) -> [&'static str; 3];
+    fn maximum(self, population: usize) -> usize;
+    fn has_valid_coverage(self, coverage: &[StateSourceCoverage]) -> bool;
 }
-impl MssqlChangeCaptureFamily {
-    pub fn dataset(self) -> MssqlDataset {
+
+impl ChangeCaptureSource for MssqlChangeCaptureFamily {
+    fn dataset(self) -> MssqlDataset {
         match self {
             Self::Cdc => MssqlDataset::Cdc,
             Self::ChangeFeed => MssqlDataset::ChangeFeed,
         }
     }
-    pub fn source(self) -> &'static str {
+    fn source(self) -> &'static str {
         match self {
             Self::Cdc => "mssql-cdc",
             Self::ChangeFeed => "mssql-change-feed",
         }
     }
-    pub fn sources(self) -> [&'static str; 3] {
+    fn sources(self) -> [&'static str; 3] {
         match self {
             Self::Cdc => [MSSQL_CDC_STATUS_SOURCE, MSSQL_CDC_SCANS_SOURCE, MSSQL_CDC_ERRORS_SOURCE],
             Self::ChangeFeed => {
@@ -44,7 +48,7 @@ impl MssqlChangeCaptureFamily {
             }
         }
     }
-    pub fn maximum(self, population: usize) -> usize {
+    fn maximum(self, population: usize) -> usize {
         match (self, population) {
             (_, 0) => 1,
             (Self::Cdc, 1) => MAX_MSSQL_CDC_SCAN_ROWS,
@@ -54,7 +58,7 @@ impl MssqlChangeCaptureFamily {
             _ => 0,
         }
     }
-    pub fn has_valid_coverage(self, coverage: &[StateSourceCoverage]) -> bool {
+    fn has_valid_coverage(self, coverage: &[StateSourceCoverage]) -> bool {
         coverage.len() == 3
             && self.sources().iter().enumerate().all(|(index, name)| {
                 coverage.iter().any(|source| source.source == *name && source.records as usize <= self.maximum(index))

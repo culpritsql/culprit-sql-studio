@@ -6,7 +6,6 @@ use super::super::{
 };
 use crate::engines::PlanView;
 use crate::retained_synthesis::retained_access::RetainedAccess;
-use crate::telemetry::MssqlDataset;
 use crate::{
     CachedPlanEntry, CachedPlanIdentity, CachedPlanLimit, CachedPlanLimitation, CachedPlanPayload, CachedPlanReport,
     CollectedCachedPlanAnalysis,
@@ -20,6 +19,7 @@ use culprit_model::{
     plan::{PlanKind, facts::RelationalInputKind},
 };
 use culprit_mssql::synthesis::cached_plans::{CachedPlanPayloadKind, payload_unavailable_explanation};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_portable_roster::BuiltinPlan as Plan;
 use std::collections::BTreeSet;
 

@@ -7,7 +7,6 @@ use super::{
     StateSnapshotDescription, explain_in, explain_snapshot_in,
 };
 use crate::PerformanceCounterAvailability;
-use crate::telemetry::MssqlDataset;
 use culprit_model::MeasurementScope;
 use culprit_model::{coverage::SourceState, t, time::ResetMarker};
 use culprit_model::{
@@ -21,6 +20,7 @@ use culprit_model::{
     runtime_measurement::MeasurementValue,
     time::SourceContinuity,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 use std::collections::BTreeMap;
 

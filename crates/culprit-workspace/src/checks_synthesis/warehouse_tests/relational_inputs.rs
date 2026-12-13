@@ -5,7 +5,6 @@ use crate::capture_fixtures::{
     object_definitions::tvp_loops::TvpLoopCase, relational_input_question::relational_input_question_fixture,
 };
 use culprit_core::evidence::EvidenceCapture;
-use culprit_core::telemetry::MssqlQuestion;
 use culprit_model::plan::digest;
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -16,6 +15,7 @@ use culprit_model::{
     t,
     time::SourceContinuity,
 };
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::EvidenceGapReason;
 use culprit_protocol::{
     DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle, SourcePartition, SourceReadHeader,

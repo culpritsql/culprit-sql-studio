@@ -4,9 +4,9 @@ use super::{
     ExportedRecord, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, TelemetryRecord, capture,
     current_execution_profile_fixture,
 };
-use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::telemetry::{MssqlAnswer, SourceReadAnswer, SourceReadStageState};
 use culprit_model::plan::digest;
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::DiagnosticEvidenceRef;
 use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;
 

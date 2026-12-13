@@ -1,10 +1,11 @@
 //! Source providers own one registration catalog. Common scheduling never interprets engine identity as support.
 use super::{
-    BuiltinRecipeSafety, CollectionRequest, Deserialize, MssqlFocusedRecipeKind, RecipeCostReceipt, Serialize,
-    SourceReadQuestion, TS, TelemetryCollection,
+    BuiltinRecipeSafety, CollectionRequest, Deserialize, RecipeCostReceipt, Serialize, SourceReadQuestion, TS,
+    TelemetryCollection,
 };
 use crate::telemetry::valid_key;
 use culprit_model::identity::SharedResourceKind;
+use culprit_mssql_portable::capture::MssqlFocusedRecipeKind;
 use culprit_protocol::{CollectionBudget, CollectionSubject};
 
 pub const MAX_TELEMETRY_RECIPES: usize = 128;
@@ -51,7 +52,7 @@ impl FocusedRecipeKind {
         match self {
             Self::Blocking | Self::CurrentRequestWork => true,
             Self::MaintenanceProgress | Self::RecordedExecution => false,
-            Self::Mssql(kind) => kind.allows_cost_receipt(),
+            Self::Mssql(kind) => culprit_mssql::focused_recipe::allows_cost_receipt(kind),
         }
     }
 }

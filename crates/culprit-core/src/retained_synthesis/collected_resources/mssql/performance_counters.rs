@@ -2,8 +2,8 @@
 use super::super::{CapturedState, DeliveryProblem, EvidenceCapture, Result, SnapshotDataset, invalid};
 use crate::collected_resource_analysis::CollectedPerformanceCounterAnalysis;
 use crate::retained_synthesis::remap_integrity;
-use crate::telemetry::MssqlDataset;
 use culprit_model::locate_error;
+use culprit_mssql_portable::capture::MssqlDataset;
 
 pub fn performance_counters_in(
     capture: &EvidenceCapture,

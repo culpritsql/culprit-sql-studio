@@ -1,52 +1,25 @@
 //! Native dataset identities, source membership and stream contracts.
 use culprit_model::{EngineId, Result, SharedResourceKind, locate_error};
 use culprit_protocol::{CollectionStop, CollectionSubject, CollectionTarget, TelemetryStream};
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
-/// Native acquisition identities, available before a provider has read its first row.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub enum MssqlDataset {
-    Cdc,
-    ChangeFeed,
-    BackupHistory,
-    ColumnstoreRowgroups,
-    TableMemory,
-    FullTextPopulations,
-    NumaNodes,
-    ProcessCpu,
-    DatabasePerformanceCounters,
-    SuspectPages,
-    HyperscaleLogComponents,
-    WaitCounters,
-    PlanCacheSummary,
-    CacheEntryMemory,
-    Tuning,
-    StatementGrants,
-    CurrentRequestMemory,
-    PageWaitTargets,
-    PageWaitWriters,
-    PageTaskHolders,
-    TaskSpace,
-    MemoryFailures,
-    IndexOperations,
-    MissingIndexes,
-    QueryCompilation,
-    CompilerAdmission,
-    WorkerStarvation,
-    CurrentExecutionProfile,
-    CachedRuntime,
-    CachedDefinitions,
+pub use culprit_mssql_portable::capture::MssqlDataset;
+pub trait DatasetRules: Sized {
+    fn admits_incident_original(self) -> bool;
+    fn streams(self) -> &'static [TelemetryStream];
+    fn validate_plain_subject(self, subject: &CollectionSubject) -> Result<()>;
+    fn permits_plain_capture(self) -> bool;
+    fn permits_target(self, target: &CollectionTarget) -> bool;
+    fn is_commit_point(self) -> bool;
+    fn is_local_catalog(self) -> bool;
+    fn is_local_resource_measurement(self) -> bool;
 }
-impl MssqlDataset {
-    pub fn admits_incident_original(self) -> bool {
+
+impl DatasetRules for MssqlDataset {
+    fn admits_incident_original(self) -> bool {
         IncidentDataset::Native(self).incident_family(&crate::ID).is_some()
     }
 
-    pub fn streams(self) -> &'static [TelemetryStream] {
+    fn streams(self) -> &'static [TelemetryStream] {
         match self {
             Self::WaitCounters => &[TelemetryStream::WaitCounterSamples],
             Self::Tuning => &[TelemetryStream::TuningObservations],
@@ -80,6 +53,49 @@ impl MssqlDataset {
             | Self::CachedRuntime => &[TelemetryStream::OperationalSamples],
         }
     }
+
+    fn validate_plain_subject(self, subject: &CollectionSubject) -> Result<()> {
+        match self {
+            Self::ProcessCpu
+                if !matches!(subject, CollectionSubject::Shared { resource }
+                if resource.engine == crate::ID && resource.kind == SharedResourceKind::Instance) =>
+            {
+                Err(locate_error!(CollectionStop::InvalidPage.error()))
+            }
+            Self::HyperscaleLogComponents => {
+                subject.require_database()?;
+                Ok(())
+            }
+            Self::CacheEntryMemory
+            | Self::ColumnstoreRowgroups
+            | Self::TableMemory
+            | Self::FullTextPopulations
+            | Self::PageWaitWriters
+            | Self::PageTaskHolders => Err(locate_error!(CollectionStop::InvalidPage.error())),
+            _ => Ok(()),
+        }
+    }
+
+    fn permits_plain_capture(self) -> bool {
+        !matches!(self, Self::CacheEntryMemory | Self::PageWaitTargets | Self::PageWaitWriters | Self::PageTaskHolders)
+    }
+    fn permits_target(self, target: &CollectionTarget) -> bool {
+        !matches!(self, Self::WaitCounters)
+            || !matches!(target, CollectionTarget::Shared(pool)
+                if pool.engine == crate::ID && pool.kind == SharedResourceKind::Pool)
+    }
+
+    fn is_commit_point(self) -> bool {
+        matches!(self, Self::DatabasePerformanceCounters | Self::HyperscaleLogComponents)
+    }
+
+    fn is_local_catalog(self) -> bool {
+        matches!(self, Self::IndexOperations | Self::MissingIndexes)
+    }
+
+    fn is_local_resource_measurement(self) -> bool {
+        self == Self::TaskSpace
+    }
 }
 
 /// A capture carries either a portable dataset tag or one of the owner's native tags.
@@ -109,51 +125,6 @@ impl IncidentDataset {
             Self::Native(MssqlDataset::TaskSpace) => IncidentFamily::TaskSpace,
             Self::Native(_) => return None,
         })
-    }
-}
-
-impl MssqlDataset {
-    pub fn validate_plain_subject(self, subject: &CollectionSubject) -> Result<()> {
-        match self {
-            Self::ProcessCpu
-                if !matches!(subject, CollectionSubject::Shared { resource }
-                if resource.engine == crate::ID && resource.kind == SharedResourceKind::Instance) =>
-            {
-                Err(locate_error!(CollectionStop::InvalidPage.error()))
-            }
-            Self::HyperscaleLogComponents => {
-                subject.require_database()?;
-                Ok(())
-            }
-            Self::CacheEntryMemory
-            | Self::ColumnstoreRowgroups
-            | Self::TableMemory
-            | Self::FullTextPopulations
-            | Self::PageWaitWriters
-            | Self::PageTaskHolders => Err(locate_error!(CollectionStop::InvalidPage.error())),
-            _ => Ok(()),
-        }
-    }
-
-    pub fn permits_plain_capture(self) -> bool {
-        !matches!(self, Self::CacheEntryMemory | Self::PageWaitTargets | Self::PageWaitWriters | Self::PageTaskHolders)
-    }
-    pub fn permits_target(self, target: &CollectionTarget) -> bool {
-        !matches!(self, Self::WaitCounters)
-            || !matches!(target, CollectionTarget::Shared(pool)
-                if pool.engine == crate::ID && pool.kind == SharedResourceKind::Pool)
-    }
-
-    pub fn is_commit_point(self) -> bool {
-        matches!(self, Self::DatabasePerformanceCounters | Self::HyperscaleLogComponents)
-    }
-
-    pub fn is_local_catalog(self) -> bool {
-        matches!(self, Self::IndexOperations | Self::MissingIndexes)
-    }
-
-    pub fn is_local_resource_measurement(self) -> bool {
-        self == Self::TaskSpace
     }
 }
 

@@ -7,7 +7,6 @@ use super::{
 };
 use crate::capture_fixtures::assert_operational_capture;
 use culprit_core::telemetry::MSSQL_BACKUP_HISTORY_SOURCE;
-use culprit_core::telemetry::MssqlDataset;
 use culprit_model::{DatabaseIdentity, ErrorCode};
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -16,6 +15,7 @@ use culprit_model::{
     plan::digest,
     time::SourceContinuity,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{NativeReadContext, SourcePartition};
 
 pub use crate::fixture_admission::cases::BackupHistoryCase;

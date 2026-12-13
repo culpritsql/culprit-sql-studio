@@ -1,5 +1,7 @@
 //! Read every installed catalog dataset and reopen its sealed original under the same owner.
 
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::OwnedCaptures;
 use culprit_core::telemetry::*;
 use culprit_model::error::Result;

@@ -1,6 +1,5 @@
 //! Exact native cache-entry fixtures; these are not a query-hash aggregate or native cost qualification.
 
-use crate::telemetry::MssqlDataset;
 use crate::{SnapshotDraft as Snapshot, source_id, telemetry::*};
 use culprit_model::{
     CaptureIdentity,
@@ -10,6 +9,7 @@ use culprit_model::{
     workload::StatementOrigin,
 };
 use culprit_model::{coverage::SourceState, time::ResetMarker};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 pub(crate) fn read(snapshot: &Snapshot) -> StatementGrantSnapshot {

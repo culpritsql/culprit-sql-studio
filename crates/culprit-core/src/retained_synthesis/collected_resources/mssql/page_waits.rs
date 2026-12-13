@@ -4,8 +4,8 @@ use super::super::{
 };
 use crate::PageWaitActivityEvidence;
 use crate::collected_resource_analysis::CollectedPageWaitAnalysis;
-use crate::telemetry::MssqlDataset;
 use culprit_model::locate_error;
+use culprit_mssql_portable::capture::MssqlDataset;
 
 pub fn page_waits_in(
     capture: &EvidenceCapture,

@@ -3,7 +3,7 @@ use super::{
     BackupHistoryReport, ColumnstoreRowgroupReport, CompletedSpillReport, IndexConfigurationReport,
     MemoryParticipantsReport, PerformanceCounterReport, TaskSpaceReport,
 };
-use crate::telemetry::{MssqlDataset, SnapshotDataset as Dataset};
+use crate::telemetry::SnapshotDataset as Dataset;
 use culprit_model::GenericSection;
 use culprit_mssql::catalog::database_properties::DatabasePropertiesReport;
 use culprit_mssql::catalog::indexes::indexed_views_report::IndexedViewsReport;
@@ -14,6 +14,7 @@ use culprit_mssql::{
     query_store::compilation::report::CompilationReport,
     resources::{instance::report::InstanceResourceReport, tempdb_metadata_memory::report::TempdbMetadataMemoryReport},
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::catalog::{TableFullTextReport, TableTemporalReport};
 native_analyses!(
     MssqlCaptureAnalysis, MssqlSnapshotReport,

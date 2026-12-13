@@ -2,6 +2,7 @@ use super::*;
 use culprit_core::facts::{EngineFact, MssqlFact};
 use culprit_model::SharedResourceKind;
 use culprit_model::{error::ErrorCode, error_detail::CollectionStop};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
 
 fn request() -> CollectionRequest {

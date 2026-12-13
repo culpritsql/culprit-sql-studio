@@ -1,5 +1,5 @@
 use super::{
-    CurrentExecutionPrerequisite, MssqlQuestion, NativeQueryIdentity, TelemetryRecord, cleanup_attention,
+    CurrentExecutionPrerequisite, NativeQueryIdentity, TelemetryRecord, cleanup_attention,
     retains_query_compilation_record,
 };
 use crate::telemetry::mssql::worker_starvation;
@@ -14,6 +14,7 @@ use culprit_model::error::Result;
 use culprit_model::i18n::Message;
 use culprit_model::workload::StatementOrigin;
 use culprit_model::{ActivityScopeBasis, NativeActivityIdentity, ObservationBounds};
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{ActivityCondition, ActivityWaitClass};
 use culprit_protocol::{
     CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, TelemetryStream,

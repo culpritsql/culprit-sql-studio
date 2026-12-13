@@ -3,7 +3,6 @@
 use super::*;
 use crate::capture_fixtures::commit_pipeline::CommitPipelineCase as Case;
 use crate::capture_fixtures::commit_pipeline::commit_pipeline_fixture;
-use culprit_core::telemetry::PostgresQuestion;
 use culprit_model::{
     error_detail::{CollectionStop, DeliveryProblem},
     limits::OperationGuard,
@@ -11,6 +10,7 @@ use culprit_model::{
     time::{SourceContinuity, canonical_time},
 };
 use culprit_portable_roster::engine_ids;
+use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::{
     ActivityCondition, CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticCaptureRef,
     DiagnosticEvidenceRef, OutboxCaptureState, SourcePartition, SourceReadHeader, SourceShutdown,

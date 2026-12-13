@@ -1,4 +1,5 @@
 //! Original source signals reuse the incident journal without inventing an Activity participant or event lifetime.
+
 use super::{
     ActivityKey, CollectionDescription, CollectionTarget, DIAGNOSTICS_SOURCE, Deserialize, DiagnosticEpisode,
     DiagnosticReport, DiagnosticRevision, DiagnosticScope, DiagnosticSignal, NativeIdentity, NativeRecordIdentity,
@@ -9,6 +10,7 @@ use culprit_model::{
     i18n::{Message, MessageValue},
     message,
 };
+use culprit_mssql::dataset::DatasetRules;
 use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue};
 
 use crate::telemetry::valid_key;

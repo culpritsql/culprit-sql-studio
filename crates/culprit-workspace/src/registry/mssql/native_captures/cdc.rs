@@ -1,5 +1,7 @@
 //! Compare disabled, enabled and genuinely failed CDC originals through Workspace.
 
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::{Captured, OwnedCaptures};
 use culprit_core::telemetry::*;
 use culprit_model::error::Result;

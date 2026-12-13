@@ -9,8 +9,6 @@ use super::{
     SourceReadStageState, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, digest,
 };
 use crate::telemetry::DiagnosticFocusPlan;
-use crate::telemetry::MssqlDataset;
-use crate::telemetry::MssqlQuestion;
 use crate::telemetry::{
     DiagnosticCheckpoint, DiagnosticObservationUpdate, DiagnosticOriginalCondition, DiagnosticOriginalRow,
     MssqlCleanupHorizon, MssqlCleanupTransaction, TaskRequestCheck, TaskRequestState, TaskSpaceIdentity,
@@ -18,6 +16,8 @@ use crate::telemetry::{
     observe_diagnostic_original,
 };
 use culprit_model::NativeActivityIdentity;
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::capture::MssqlQuestion;
 
 struct Fixture {
     source: CollectionDescription,

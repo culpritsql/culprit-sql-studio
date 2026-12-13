@@ -3,8 +3,6 @@ use super::{
     MssqlWorkerWait, QueueKind, SnapshotDataset, WorkerContributionKind, WorkerStarvationEvidence,
     worker_point_fits_source,
 };
-use crate::telemetry::MssqlDataset;
-use crate::telemetry::MssqlQuestion;
 use crate::telemetry::QueueSample;
 use crate::telemetry::{
     ExportedRecord, SharedResourceReadScope, SnapshotCaptureHeader, SourceObservation, SourceReadExecutionScope,
@@ -12,6 +10,8 @@ use crate::telemetry::{
 };
 use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, NativeActivityIdentity, NativeIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::CollectionSubject;
 use culprit_protocol::SourceReadHeader;
 use culprit_protocol::{CollectionTarget, SourcePartition};

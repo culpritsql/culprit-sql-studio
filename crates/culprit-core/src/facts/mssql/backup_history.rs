@@ -1,5 +1,7 @@
 //! Attach native backup history to its registered SQL Server snapshot and validate the resulting header.
 
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::{EngineFact, MssqlFact};
 use crate::{
     Observation,

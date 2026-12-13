@@ -170,7 +170,7 @@ async fn declaration_only_holder_recipe_defers_the_exact_question_without_native
         version: 1,
         purpose: RecipePurpose::Investigation,
         selector: RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-            culprit_core::telemetry::MssqlFocusedRecipeKind::PageTaskHolders,
+            culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageTaskHolders,
         )),
         subjects: vec![RecipeSubject::Database],
         budget: CollectionBudget::default(),

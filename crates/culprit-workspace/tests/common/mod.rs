@@ -1,5 +1,7 @@
 //! Controlled originals used only by the Workspace integration binary.
 
+use culprit_mssql_portable::capture::MssqlDataset;
+
 pub mod capture_fixtures;
 use crate::capture_fixtures::{Recovery, fixture};
 use culprit_core::telemetry::*;

@@ -3,9 +3,9 @@
 use super::*;
 use crate::collector::delivery::file_store::FileRecoveryStore;
 use crate::collector::fleet::investigations::tests::source_reads::recovery::archive_ready;
-use culprit_core::telemetry::MssqlQuestion;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_model::{error_detail::OutboxProblem, plan::digest};
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::DiagnosticEvidenceRef;
 
 async fn positive_baseline(runtime: &mut Runtime, at: &str) {

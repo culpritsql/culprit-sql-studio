@@ -5,8 +5,8 @@ use crate::capture_fixtures::transaction_metadata::continuation::{
     TransactionMetadataContinuationCase as Continued, TransactionMetadataObservation as Observation,
 };
 use culprit_core::evidence::EvidenceCapture;
-use culprit_core::telemetry::PostgresQuestion;
 use culprit_model::{coverage::StateSourceCoverage, derived_diagnosis::DerivedAttributionStatus};
+use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::{DiagnosticLifecycle, collector_fleet::ActivityPolicy, derived_diagnosis::MAX_DERIVED_QUERIES};
 struct Captures {
     basis: EvidenceCapture,

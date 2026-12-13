@@ -1,5 +1,7 @@
 //! Bind the qualified SQL Server catalog read to the installed snapshot format.
 
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::MssqlFact;
 use crate::{
     Observation, ObservationBody,

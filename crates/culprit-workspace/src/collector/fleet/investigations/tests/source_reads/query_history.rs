@@ -6,10 +6,10 @@ use crate::capture_fixtures::diagnostic_originals::diagnostic_original_evidence;
 use crate::capture_fixtures::query_compilation_followup::QueryCompilationFollowupCase;
 use crate::capture_fixtures::query_compilation_followup::query_compilation_followup_result;
 use crate::collector::fleet::investigations::tests::support::capture_frame;
-use culprit_core::telemetry::MssqlQuestion;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead as _;
 use culprit_model::plan::digest;
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
     DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle, OutboxLimits, SourcePartition,
     TelemetryStream,

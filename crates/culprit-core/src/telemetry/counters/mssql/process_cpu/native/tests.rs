@@ -1,6 +1,5 @@
 use super::{cpu_profile_header_is_valid, cpu_profile_observation_fits};
 use crate::source_id;
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
 use culprit_model::{MeasurementScope, time::ResetMarker};
 use culprit_model::{
@@ -15,6 +14,7 @@ use culprit_mssql::resources::processor::{
     MSSQL_CPU_HISTORY_KIND, MSSQL_CPU_HISTORY_OBJECT, MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOL_KIND,
     MSSQL_CPU_POOL_OBJECT, MSSQL_CPU_POOLS_SOURCE, MSSQL_CPU_PROFILE_SOURCE, MssqlCpuHistoryPoint, MssqlCpuPoolPoint,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition, canonical_time};
 fn context() -> NativeReadContext {
     let member = SharedResourceIdentity {

@@ -4,7 +4,6 @@ use super::{
     SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
 pub use crate::fixture_admission::cases::TableMemoryCase;
-use culprit_core::telemetry::MssqlDataset;
 use culprit_model::{
     CaptureIdentity,
     coverage::StateSourceCoverage,
@@ -13,6 +12,7 @@ use culprit_model::{
     time::SourceContinuity,
 };
 use culprit_model::{DatabaseIdentity, ErrorCode};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::SourcePartition;
 

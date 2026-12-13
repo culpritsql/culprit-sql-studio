@@ -1,5 +1,7 @@
 //! Composed writer binding and focused counter-role admission tests over `MssqlBinding`.
 
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::writer_focus;
 use crate::registry::mssql::MssqlBinding;
 use culprit_model::plan::digest;

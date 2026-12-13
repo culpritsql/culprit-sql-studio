@@ -3,9 +3,9 @@
 use crate::collected_resource_analysis::CollectedTuningAnalysis;
 use crate::retained_synthesis::collected_resources::*;
 use crate::retained_synthesis::remap_integrity;
-use crate::telemetry::MssqlDataset;
 use culprit_model::identity::SharedResourceKind;
 use culprit_model::locate_error;
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::SourcePartition;
 
 pub fn tuning(capture: &EvidenceCapture) -> Result<CollectedTuningAnalysis> {

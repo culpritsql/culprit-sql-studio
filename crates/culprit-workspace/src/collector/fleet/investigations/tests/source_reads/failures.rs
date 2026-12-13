@@ -1,9 +1,9 @@
 use super::*;
-use culprit_core::telemetry::MssqlQuestion;
 use culprit_model::{
     error_detail::CollectionStop,
     plan::{DefinitionPayload, digest},
 };
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
     CollectionStatus, DiagnosticLifecycle, MAX_READ_TEMPLATE_TEXT_BYTES, SourceWorkState, batch_id,
 };

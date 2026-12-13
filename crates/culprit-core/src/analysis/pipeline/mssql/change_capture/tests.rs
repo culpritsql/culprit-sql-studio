@@ -37,13 +37,16 @@ fn explicit_withdrawals_preserve_each_raw_family_without_fabricated_native_conte
         assert_eq!(entries, 0);
     }
     assert_eq!(
-        crate::facts::mssql::change_capture_originals(&snapshot, crate::telemetry::MssqlChangeCaptureFamily::Cdc),
+        crate::facts::mssql::change_capture_originals(
+            &snapshot,
+            culprit_mssql_portable::capture::MssqlChangeCaptureFamily::Cdc
+        ),
         std::slice::from_ref(&original)
     );
     assert_eq!(
         crate::facts::mssql::change_capture_originals(
             &snapshot,
-            crate::telemetry::MssqlChangeCaptureFamily::ChangeFeed
+            culprit_mssql_portable::capture::MssqlChangeCaptureFamily::ChangeFeed
         ),
         &[original]
     );

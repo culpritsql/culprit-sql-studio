@@ -1,5 +1,4 @@
 use culprit_core::evidence::NativeProjection;
-use culprit_core::telemetry::MssqlQuestion;
 use culprit_model::plan::digest;
 use culprit_model::{
     coverage::SourceState,
@@ -10,6 +9,7 @@ use culprit_model::{
     t,
     time::SourceContinuity,
 };
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{DiagnosticAnalysisStatus, SourcePartition, TelemetryStream};
 mod cleanup;
 mod commit_log;

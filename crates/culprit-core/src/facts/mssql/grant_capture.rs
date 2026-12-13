@@ -1,5 +1,7 @@
 //! Qualify the retained parent before a grant lookup, and bind its exact native participant closure on return.
 
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::bind_execution_grant;
 use crate::{
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},

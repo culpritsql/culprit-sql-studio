@@ -3,9 +3,9 @@
 
 use super::*;
 use culprit_core::TaskSpaceReport;
-use culprit_core::telemetry::MssqlDataset;
 use culprit_model::{cleanup_report::CleanupMechanism, coverage::SourceState};
 use culprit_model::{cleanup_report::CleanupReport, coverage::SourceOutcome, error::Result};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionStatus;
 
 async fn read_only_snapshot(fixture: &mut Fixture, cancellation: &CollectionCancellation) -> Result<serde_json::Value> {

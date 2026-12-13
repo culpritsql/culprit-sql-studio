@@ -1,5 +1,7 @@
 //! Verify the original backup history through the installed SQL Server registration.
 
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::{Captured, OwnedCaptures};
 use culprit_core::telemetry::*;
 use culprit_model::error_detail::CollectionStop;

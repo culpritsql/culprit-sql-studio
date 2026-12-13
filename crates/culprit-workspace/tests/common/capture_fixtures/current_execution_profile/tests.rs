@@ -4,12 +4,12 @@ use super::{
     SourceObservation, SourceReadFocus, SourceReadQuestion, TelemetryRecord, capture,
     current_execution_profile_fixture, current_execution_profile_fixture_without_exchange_wait,
 };
-use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::telemetry::{
     CurrentExecutionPrerequisite, MssqlAnswer, MssqlPrerequisite, SourceReadAnswer, SourceReadPrerequisite,
     SourceReadStageState,
 };
 use culprit_model::{coverage::StateSourceCoverage, plan::digest};
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition};
 #[test]
 fn exact_adverse_original_and_matched_current_work_nominate_distinct_question_and_keep_original_scope() {

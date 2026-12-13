@@ -1,5 +1,7 @@
 //! One real capture owner for local-original consumer conformance. It does not contact a database.
 
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use crate::collector::capture;
 use crate::collector::capture::SourceFactory;
 use crate::collector::outbox::Outbox;

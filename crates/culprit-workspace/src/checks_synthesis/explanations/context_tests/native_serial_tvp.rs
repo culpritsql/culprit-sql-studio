@@ -9,7 +9,6 @@ use crate::collector::{
 };
 use crate::registry::mssql::fixture_source::{FixtureSource, capture_request};
 use culprit_core::evidence::NativeProjection;
-use culprit_core::telemetry::MssqlQuestion;
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::{
     ActivityScopeBasis, NativeActivityIdentity,
@@ -20,6 +19,7 @@ use culprit_model::{
     key, t,
 };
 use culprit_model::{limits::OperationGuard, plan::facts::RelationalInputKind};
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mssql_provider::native_test_support::{self, APPLICATION, INPUT_ROWS, SerialInputFixture, SourceEndpoint};
 use culprit_protocol::{
     ActivityCondition, CollectionSubject, CollectionTarget, DiagnosticAnalysisStatus, DiagnosticLifecycle,

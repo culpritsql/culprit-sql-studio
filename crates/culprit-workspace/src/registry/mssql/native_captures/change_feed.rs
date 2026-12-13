@@ -1,5 +1,7 @@
 //! Check the sealed native change-feed snapshots and the distinct coverage of each population.
 
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::{OwnedCaptures, shutdown_state};
 use culprit_core::telemetry::*;
 use culprit_model::error::Result;

@@ -39,7 +39,7 @@ async fn a_mapping_receipt_and_original_frame_are_authenticated_before_the_write
             &forged,
             harness.bindings.get("target").unwrap(),
             EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-                culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitWriters,
+                culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitWriters,
             ))),
         )
         .await;
@@ -75,7 +75,7 @@ async fn unavailable_archived_page_evidence_withholds_the_optional_stage_without
                 &episode,
                 harness.bindings.get("target").unwrap(),
                 EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-                    culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitWriters
+                    culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitWriters
                 ))),
             )
             .await
@@ -97,7 +97,7 @@ async fn no_writer_recipe_or_wrong_cost_selector_can_borrow_the_mapping_approval
             "unqualified" => writer.admission = RecipeAdmission::Unqualified,
             "selector" => {
                 writer.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-                    culprit_core::telemetry::MssqlFocusedRecipeKind::CompilationAdmission,
+                    culprit_mssql_portable::capture::MssqlFocusedRecipeKind::CompilationAdmission,
                 ));
                 let RecipeAdmission::Measured(receipt) = &mut writer.admission else { panic!() };
                 receipt.selector = writer.selector.clone();

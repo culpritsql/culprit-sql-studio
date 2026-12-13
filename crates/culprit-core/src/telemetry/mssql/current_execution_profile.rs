@@ -4,9 +4,9 @@ use crate::telemetry::{
     ActivityRequestFocus, CurrentRequestWorkProfile, SnapshotCaptureHeader, SourceObservation, SourceReadQuestion,
     focused_request_original_scope_matches,
 };
-use crate::telemetry::{MssqlDataset, MssqlQuestion};
 use culprit_model::i18n::ReportText;
 use culprit_model::{ActivityKey, NativeIdentity};
+use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 use culprit_protocol::DiagnosticEvidenceRef;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;

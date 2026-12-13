@@ -3,7 +3,6 @@ use super::{
     CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, cached_statement_read_id,
     cached_statement_read_key, digest, valid_digest,
 };
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
     CachedCounterDistribution, CachedRuntimeMetric, CachedStatementContext, CachedStatementIdentity,
     CachedStatementRuntime, suspect_page_observation,
@@ -14,6 +13,7 @@ use culprit_model::{
     native_counters::{CounterUnit, NativeCounterSample},
     workload::StatementOrigin,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 fn read() -> CachedRuntimeRead {

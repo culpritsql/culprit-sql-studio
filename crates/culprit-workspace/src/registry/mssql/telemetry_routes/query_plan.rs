@@ -1,5 +1,7 @@
 //! Composed SQL Server Tuning and Plan Cache Summary tests driven through the installed SQL Server binding.
 
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::*;
 use culprit_core::{
     QueryStoreScope,

@@ -18,12 +18,12 @@ use crate::collector::{
 use crate::registry::mssql::fixture_source::{FixtureSource, capture_request};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
-use culprit_core::telemetry::MssqlQuestion;
 use culprit_model::limits::OperationGuard;
 use culprit_model::{
     ActivityScopeBasis, NativeActivityIdentity, derived_diagnosis::DerivedAttributionStatus, error::Result,
     identity::FocusedRequestMembership, key, t,
 };
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mssql_provider::native_test_support::{
     self, PARALLEL_APPLICATION, PARALLEL_MATCHING_ROWS, ParallelOperatorFixture, SourceEndpoint,
 };

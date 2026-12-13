@@ -3,7 +3,6 @@ use crate::capture_fixtures::activity::activity_evidence_cases;
 use crate::capture_fixtures::activity::activity_observation;
 use culprit_admission::SourceGate;
 use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
-use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::*;
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -16,6 +15,7 @@ use culprit_model::{
     error::{ErrorCode, ErrorDetail},
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, OutboxLimits, SourcePartition, SourceShutdown,
 };

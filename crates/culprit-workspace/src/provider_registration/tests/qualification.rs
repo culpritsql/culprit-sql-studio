@@ -108,7 +108,7 @@ fn receipt_identity_component_budget_hash_and_ordinal_mismatches_never_reach_a_v
             "version" => receipt.recipe_version += 1,
             "selector" => {
                 receipt.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-                    culprit_core::telemetry::MssqlFocusedRecipeKind::RequestMemory,
+                    culprit_mssql_portable::capture::MssqlFocusedRecipeKind::RequestMemory,
                 ))
             }
             "component" => receipt.component.component = "another-native-reader".into(),

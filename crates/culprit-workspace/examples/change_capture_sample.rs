@@ -1,5 +1,7 @@
 //! Controlled presentation cases through the canonical native-history interpreters, never native qualification.
 
+use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
+
 use culprit_workspace::fixture_admission;
 #[path = "../tests/common/capture_fixtures/mod.rs"]
 pub mod capture_fixtures;

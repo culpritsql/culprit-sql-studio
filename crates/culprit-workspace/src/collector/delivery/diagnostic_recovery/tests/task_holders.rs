@@ -4,8 +4,8 @@ use super::*;
 use crate::capture_fixtures::page_task_holders::PageTaskHolderCase;
 use crate::capture_fixtures::page_task_holders::page_task_holder_fixture;
 use culprit_core::evidence::RangeManifest;
-use culprit_core::telemetry::MssqlDataset;
 use culprit_model::plan::digest;
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{
     ActivityCondition, CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, collector_fleet::ActivityPolicy,
 };
@@ -285,7 +285,7 @@ async fn cold_paired_question_authenticates_the_full_original_frame_and_rejects_
     let mut recipe = crate::capture_fixtures::investigations::investigation_fixture().recipe;
     recipe.id = "fixture.archived-page-task-population".into();
     recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-        culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitTasks,
+        culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitTasks,
     ));
     let RecipeAdmission::Measured(cost) = &mut recipe.admission else { panic!() };
     cost.recipe_id = recipe.id.clone();

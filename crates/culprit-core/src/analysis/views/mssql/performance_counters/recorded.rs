@@ -3,9 +3,9 @@ use super::{
     CapturedOperationalRead, PerformanceCounterPopulation, PerformanceCounterReport, RecordedPerformanceCounters,
     Result, SnapshotDataset, explain_source_in, into_report, invalid,
 };
-use crate::telemetry::MssqlDataset;
 use culprit_model::locate_error;
 use culprit_mssql::resources::performance::report::{append_historical_limitation, unavailable_presentation};
+use culprit_mssql_portable::capture::MssqlDataset;
 
 pub fn explain_database_captured(
     read: &CapturedOperationalRead,

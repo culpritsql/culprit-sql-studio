@@ -1,10 +1,10 @@
 //! SQL Server's retained statement-cache counters. Entry identity does not establish continuity after eviction.
 use super::{CollectionDescription, Result, SnapshotDataset};
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::valid_key;
 use crate::telemetry::{SourceObservation, StateSnapshotDescription};
 use culprit_model::CaptureIdentity;
 use culprit_model::plan::digest;
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionStop, SourcePartition, canonical_time};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;

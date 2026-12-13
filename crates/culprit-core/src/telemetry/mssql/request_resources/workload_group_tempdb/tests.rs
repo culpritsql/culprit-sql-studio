@@ -1,4 +1,3 @@
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
     CollectionDescription, ExecutionGrantObservation, MssqlStoredTempdbDataLimits, MssqlWorkloadGroupTempdbObservation,
     SnapshotDataset, request_grant_fits_source,
@@ -7,6 +6,7 @@ use crate::telemetry::{ExportedRecord, SourceObservation, StateSnapshotDescripti
 use culprit_model::SharedResourceKind;
 use culprit_model::identity::DatabaseIdentity;
 use culprit_model::{CaptureIdentity, NativeIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::NativeReadContext;
 use culprit_protocol::SourcePartition;
 

@@ -1,5 +1,7 @@
 //! Validated built-in safety for bounded SQL Server and Azure SQL metadata readers, not measured CPU or cost receipts.
 
+use culprit_mssql_portable::capture::{MssqlDataset, MssqlFocusedRecipeKind, MssqlQuestion};
+
 use culprit_core::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::plan::digest;
