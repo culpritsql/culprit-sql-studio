@@ -4,8 +4,6 @@ pub mod details;
 #[cfg(feature = "plan-codecs")]
 mod statement;
 use crate::plan_cache::runtime::{CachedStatementContext, CachedStatementIdentity};
-#[cfg(feature = "plan-codecs")]
-pub use crate::plan_capture::statement_from_prefix;
 use crate::row::{
     NativeRow, integer, invalid_data, optional_boolean, optional_counter, optional_text, signed_integer, text,
 };

@@ -247,7 +247,7 @@ impl<R: SqlServerSession> EventRead<R> {
             }
             CollectionSubject::Shared { .. } => {
                 let (instance, initial_at) = crate::instance::read(&mut self.io).await?;
-                if !system_health::supported(&instance) {
+                if !instance.supports_system_health() {
                     return Err(culprit_model::Error::new(
                         culprit_model::ErrorCode::Unsupported,
                         culprit_model::t!("collection.unsupported"),

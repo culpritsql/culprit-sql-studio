@@ -1,5 +1,6 @@
 //! Owner-specific SQL used by more than one acquisition route.
 
+use crate::sql_parameter::SqlParameter;
 use crate::sql_time::{utc_local_iso, utc_offset_precise_iso};
 
 pub const MICROSECONDS_PER_MILLISECOND: f64 = 1000.0;
@@ -80,6 +81,13 @@ pub fn cache_summary(database: &str) -> String {
  FROM sys.dm_exec_cached_plans cp CROSS APPLY sys.dm_exec_plan_attributes(cp.plan_handle) pa
  WHERE {database} OPTION(MAXDOP 1)"#
     )
+}
+
+/// A bound Query Store membership predicate shared by runtime and wait reads.
+pub struct IntervalFilter {
+    pub declaration: &'static str,
+    pub membership: String,
+    pub parameters: Vec<SqlParameter>,
 }
 
 pub const MAX_INTERVALS: usize = 4096;

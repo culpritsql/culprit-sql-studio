@@ -97,10 +97,7 @@ pub fn decode(row: &NativeRow, layout: &Layout) -> Result<StatementGrantStatisti
         if measured { Ok(optional_integer(row, name)?.map(|value| value.to_string())) } else { Ok(None) }
     };
     let value = StatementGrantStatistics {
-        statement: crate::plan_cache::reads::cached_statements::statement_from_prefix(
-            &context,
-            optional_text(row, "text_prefix")?.as_deref(),
-        ),
+        statement: crate::plan_capture::statement_from_prefix(&context, optional_text(row, "text_prefix")?.as_deref()),
         context,
         available_columns: layout.columns.clone(),
         executions: measured.then(|| integer(row, "execution_count").map(|value| value.to_string())).transpose()?,
