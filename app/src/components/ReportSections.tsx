@@ -2,6 +2,8 @@ import type { ReactElement, ReactNode } from "react";
 import type { GenericSection } from "../gen/GenericSection";
 import type { JobEntryRow } from "../gen/JobEntryRow";
 import type { JobsSection } from "../gen/JobsSection";
+import type { MaintenanceProgressReport } from "../gen/MaintenanceProgressReport";
+import type { Metric } from "../gen/Metric";
 import type { Report } from "../gen/Report";
 import type { ReportSection } from "../gen/ReportSection";
 import type { SectionCell } from "../gen/SectionCell";
@@ -15,8 +17,10 @@ import { ObservationList } from "./ObservationList";
 
 const SECTION_TEXT_LIMIT = 1024;
 
-export function ReportSections({ report }: { report: Report }) {
-  return <>{report.sections.map((section) => renderSection(report.snapshot.id, section))}</>;
+/** Only the sections with a self-contained presentation belong here. The other typed panels
+ * pair their own report with the associated snapshot evidence in the owning view. */
+export function portableSections(report: Report): ReactElement[] {
+  return report.sections.map((section) => renderSection(report.snapshot.id, section)).filter((element) => element !== null);
 }
 
 function renderSection(scanId: string, section: ReportSection): ReactElement | null {
@@ -27,6 +31,9 @@ function renderSection(scanId: string, section: ReportSection): ReactElement | n
     case "jobs":
       return <JobsSectionView key={key} section={section} />;
     case "shared":
+      return section.detail.kind === "maintenance_progress"
+        ? <MaintenanceProgress key={key} header={section.header} report={section.detail.body} />
+        : null;
     case "native":
       return null;
   }
@@ -53,15 +60,30 @@ export function JobsSectionView({ section }: { section: JobsSection<JobEntryRow>
       {row.state != null && <p>{t("ui.jobs.execution.status", { status: row.state === "running" ? "progress" : row.state })}</p>}
       <dl>
         {row.occurred_at != null && <NativeValue label={t("view.jobs.metric.started_at")} value={row.occurred_at} />}
-        {row.metrics.map((value, index) =>
-          <NativeValue key={`${value.key}:${index}`} label={value.label} value={displayText(findingMetric(value))} />)}
+        <Metrics metrics={row.metrics} />
       </dl>
     </Entry>} />;
 }
 
-function SectionFrame<Row>({ header, summary, entries, entriesLabel, renderEntry, children }: {
+function MaintenanceProgress({ header, report }: { header: SectionHeader; report: MaintenanceProgressReport }) {
+  return <SectionFrame header={header} summary={report.summary} limitations={report.limitations}
+    time={t("ui.memory_failures.read_between", { from: report.context.observed_from, until: report.context.observed_until })}
+    entries={report.entries} renderEntry={row =>
+      <article className="operational-card" key={row.observation_key}>
+        <h4>{displayText(row.title)}</h4>
+        <code>{row.command} · {displayText(row.phase)}</code>
+        <p>{displayText(row.explanation)}</p>
+        <dl><Metrics metrics={row.metrics} /></dl>
+        <Investigation lines={[row.investigation, row.verify]} />
+      </article>
+    } />;
+}
+
+function SectionFrame<Row>({ header, summary, time, limitations = [], entries, entriesLabel, renderEntry, children }: {
   header: SectionHeader;
   summary?: string;
+  time?: ReactNode;
+  limitations?: string[];
   entries: Row[];
   entriesLabel?: string;
   renderEntry: (entry: Row, index: number) => ReactNode;
@@ -69,9 +91,9 @@ function SectionFrame<Row>({ header, summary, entries, entriesLabel, renderEntry
 }) {
   const reasons = header.unavailable_reasons.map(({ source, message }) =>
     header.sources.length > 1 ? t("view.counter_ratios.cli.metric", { label: source, value: message.text }) : message.text);
-  return <ObservationList collapseEntries entriesLabel={entriesLabel} report={{
+  return <ObservationList collapseEntries time={time} entriesLabel={entriesLabel} report={{
     title: header.title.text, summary: summary ?? "", sources: header.sources, entries,
-    limitations: [...reasons, ...header.limitations.map(limit => limit.text)],
+    limitations: [...reasons, ...header.limitations.map(limit => limit.text), ...limitations],
   }} renderEntry={renderEntry}>
     {header.observed_rows != null &&
       <p className="muted">{t("view.counter_ratios.cli.metric", {
@@ -87,11 +109,21 @@ function Entry({ entry, children }: { entry: SectionEntry; children?: ReactNode 
     <p>{displayText(entry.explanation.text)}</p>
     <Values values={entry.values} />
     {children}
-    {(entry.investigation.length > 0 || entry.verification.length > 0) && <details>
-      <summary>{t("ui.memory_failures.investigation")}</summary>
-      {[...entry.investigation, ...entry.verification].map((line, index) => <p key={index}>{line.text}</p>)}
-    </details>}
+    <Investigation lines={[...entry.investigation, ...entry.verification].map(line => line.text)} />
   </article>;
+}
+
+function Investigation({ lines }: { lines: string[] }) {
+  if (lines.length === 0) return null;
+  return <details>
+    <summary>{t("ui.memory_failures.investigation")}</summary>
+    {lines.map((text, index) => <p key={index}>{text}</p>)}
+  </details>;
+}
+
+function Metrics({ metrics }: { metrics: Metric[] }) {
+  return <>{metrics.map((value, index) =>
+    <NativeValue key={`${value.key}:${index}`} label={displayText(value.label)} value={displayText(findingMetric(value))} />)}</>;
 }
 
 function Values({ values }: { values: SectionValue[] }) {

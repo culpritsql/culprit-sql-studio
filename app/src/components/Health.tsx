@@ -20,7 +20,7 @@ import type { ReactNode } from "react";
 import type { CleanupSnapshot } from "../gen/CleanupSnapshot";
 import type { SessionMemorySnapshot } from "../gen/SessionMemorySnapshot";
 import { QueryWaitFragments, RuntimeFragments } from "./QueryHistoryFragments";
-import { ReportSections } from "./ReportSections";
+import { portableSections } from "./ReportSections";
 import type { NativeFailureViewEvidence } from "./RetainedNativeFailures";
 import { Replication, StorageLatency } from "./BeyondTime";
 import type { CleanupEvidence } from "./CleanupEvidence";
@@ -113,6 +113,7 @@ export function HealthTab({ pressure, resources, report, engineLabel, engine, pr
   const historicalSignals = signals.filter((s) => isHistoricalSignalScope(s.scope));
   const sources = report.snapshot.sources ?? [];
   const nativeFailures = presentation.failures;
+  const sections = portableSections(report);
   const jobsAssessed = report.sections.some((section) => section.kind === "jobs");
   const explicitNativeFailureSource = sources.some((outcome) => outcome.source === (nativeFailures?.source ?? SOURCE_IDS.NATIVE_FAILURES));
   const nativeIssue = nativeFailureReadIssue(nativeFailures?.source, sources, report.snapshot.scan_request?.collect_native_failures === true && (!jobsAssessed || explicitNativeFailureSource));
@@ -159,8 +160,7 @@ export function HealthTab({ pressure, resources, report, engineLabel, engine, pr
     instanceEvidence?.hasEvidence,
     connectionOutcomes,
     connectionOutcomesRead,
-    jobsAssessed,
-    report.sections.some((section) => section.kind === "generic"),
+    sections.length > 0,
     runtime,
     waits,
     cleanup,
@@ -228,7 +228,7 @@ export function HealthTab({ pressure, resources, report, engineLabel, engine, pr
       {!(requests && requestReport) && requestIssue && <ObservationSourceIssue source={requestIssue} title={t("view.request_memory.title")} />}
       {sessions && sessionReport && <SessionMemoryParticipants key={`session-memory-participants:${sessions.observed_until}`} evidence={sessions} report={sessionReport} />}
       {!(sessions && sessionReport) && sessionIssue && <ObservationSourceIssue source={sessionIssue} title={t("view.session_memory.title")} />}
-      <ReportSections report={report} />
+      {sections}
       {runtime && <RuntimeFragments key={`runtime:${report.snapshot.id}`} report={runtime} />}
       {waits && <QueryWaitFragments key={`query-waits:${report.snapshot.id}`} report={waits} />}
       {statementWork && statementWorkReport && <StatementWork key={`statement-work:${report.snapshot.id}`} evidence={statementWork} report={statementWorkReport} />}
