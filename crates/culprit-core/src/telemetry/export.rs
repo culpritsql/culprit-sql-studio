@@ -9,7 +9,6 @@ use crate::telemetry::WaitCounterBinding;
 use culprit_model::locate_error;
 use culprit_model::{plan::DefinitionPayload, time::canonical_time};
 use culprit_mssql::query_store::page_server_reads::matches_declaration;
-use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 use culprit_protocol::{IncidentDatabaseSelector, TelemetryStream};
 
 impl TelemetryRecord {
@@ -40,15 +39,7 @@ impl TelemetryRecord {
                 if let DefinitionPayload::Available { text, .. } = &row.plan {
                     row.plan = crate::telemetry::plan_for_profile(text, profile);
                 }
-                require_rule(row.id == row.identity.definition_id(source)?, || {
-                    locate_error!(invalid_page(), "telemetry.export.plan_definition_id_matches")
-                })?;
-                require_rule(
-                    row.query_definition_id.as_ref().is_none_or(|id| {
-                        row.identity.query.definition_id(source).is_ok_and(|expected| *id == expected)
-                    }),
-                    || locate_error!(invalid_page(), "telemetry.export.plan_query_definition_id_matches"),
-                )?;
+                row.require_source(source)?;
             }
             Self::ResourceSample(row) => row.normalize_for_source(source)?,
             Self::Activity(row) => {
@@ -74,11 +65,7 @@ impl TelemetryRecord {
                     source.observation.accepts_snapshot_record(TelemetryStream::ObjectDefinitions, &row.source),
                     || locate_error!(invalid_page(), "telemetry.export.object_stream_and_source_match"),
                 )?;
-                if let ObjectDefinitionFact::Statement(statement) = &row.fact {
-                    require_rule(statement.matches_source(source)?, || {
-                        locate_error!(invalid_page(), "telemetry.export.object_statement_matches_source")
-                    })?;
-                }
+                validate_definition_source(&row.fact, source)?;
                 require_rule(row.fact.native_plan_proofs_match(source), || {
                     locate_error!(invalid_page(), "telemetry.export.object_native_plan_proofs_match")
                 })?;
@@ -253,10 +240,24 @@ impl TelemetryRecord {
         crate::retained_synthesis::collected_evidence::native_operations::check_declared_row(source, self)?;
         match self {
             Self::Operational(row) => validate_operational(row, source),
-            Self::ObjectDefinition(row) => validate_catalog_dataset(&row.fact, source),
+            Self::PlanDefinition(plan) => plan.require_source(source),
+            Self::ObjectDefinition(row) => {
+                validate_definition_source(&row.fact, source)?;
+                validate_catalog_dataset(&row.fact, source)
+            }
             Self::DerivedFinding(row) => row.require_advice_owner(&source.target.engine()),
             _ => Ok(()),
         }
+    }
+}
+
+fn validate_definition_source(fact: &ObjectDefinitionFact, source: &CollectionDescription) -> Result<()> {
+    match fact {
+        ObjectDefinitionFact::Statement(statement) => require_rule(statement.matches_source(source)?, || {
+            locate_error!(invalid_page(), "telemetry.export.object_statement_matches_source")
+        }),
+        ObjectDefinitionFact::RetainedPlan(plan) => plan.definition.require_source(source),
+        ObjectDefinitionFact::NativeCatalog(_) | ObjectDefinitionFact::Engine(_) => Ok(()),
     }
 }
 

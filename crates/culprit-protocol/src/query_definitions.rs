@@ -94,6 +94,26 @@ impl PlanDefinition {
     /// Canonical field in a captured telemetry record and its analytical payload inventory.
     pub const PAYLOAD_POINTER: &'static str = "/record/data/plan";
 
+    /// The plan and its optional query reference have different namespaces.
+    /// A valid plan identity cannot supply or repair a missing parent link.
+    pub fn require_source(&self, source: &impl DefinitionSource) -> Result<()> {
+        if self.id != self.identity.definition_id(source)? {
+            return Err(culprit_model::locate_error!(
+                CollectionStop::InvalidPage.error(),
+                "telemetry.export.plan_definition_id_matches"
+            ));
+        }
+        if let Some(parent) = &self.query_definition_id
+            && *parent != self.identity.query.definition_id(source)?
+        {
+            return Err(culprit_model::locate_error!(
+                CollectionStop::InvalidPage.error(),
+                "telemetry.export.plan_query_definition_id_matches"
+            ));
+        }
+        Ok(())
+    }
+
     pub fn is_valid(&self) -> bool {
         valid_digest(&self.id)
             && self.query_definition_id.as_deref().is_none_or(valid_digest)
