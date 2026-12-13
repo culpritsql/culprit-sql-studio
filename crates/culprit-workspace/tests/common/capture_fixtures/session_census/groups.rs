@@ -1,5 +1,5 @@
 use super::{ActivityCensusRead, ActivityObservation, SessionCensusCase, SessionNativeContext, current_request};
-use culprit_core::telemetry::MssqlSessionContext;
+use culprit_mssql::activity::session_context::MssqlSessionContext;
 
 pub(super) fn apply(read: &mut ActivityCensusRead, case: SessionCensusCase) {
     let mut first = current_request(read.observations.remove(0), "0", "11111111-1111-1111-1111-111111111111");

@@ -1,6 +1,10 @@
-use culprit_core::telemetry::MysqlDataset;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionBudget;
+
+pub(super) fn mysql_dataset(name: &str) -> culprit_core::telemetry::SnapshotDataset {
+    serde_json::from_value(serde_json::json!({"mysql":name})).expect("a native MySQL dataset")
+}
+
 #[test]
 fn an_explicit_selection_file_never_falls_back_to_default_history_or_echoes_its_contents() {
     use clap::Parser;
@@ -85,7 +89,7 @@ fn point_collections_choose_their_dataset_and_reject_historical_windows() {
     use culprit_core::telemetry::{SnapshotDataset, TelemetryCollection};
     for (name, dataset) in [
         ("statement-counters", SnapshotDataset::StatementCounters),
-        ("runtime-distributions", SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions)),
+        ("runtime-distributions", mysql_dataset("runtime-distributions")),
         ("statement-definitions", SnapshotDataset::StatementDefinitions),
         ("sequences", SnapshotDataset::Sequences),
         ("cleanup", SnapshotDataset::Cleanup),
@@ -100,7 +104,7 @@ fn point_collections_choose_their_dataset_and_reject_historical_windows() {
         ("tuning", SnapshotDataset::Mssql(MssqlDataset::Tuning)),
         ("statement-grants", SnapshotDataset::Mssql(MssqlDataset::StatementGrants)),
         ("current-request-memory", SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
-        ("session-memory", SnapshotDataset::Mysql(MysqlDataset::SessionMemory)),
+        ("session-memory", mysql_dataset("session-memory")),
         ("page-wait-targets", SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)),
         ("task-space", SnapshotDataset::Mssql(MssqlDataset::TaskSpace)),
         ("memory-failures", SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)),

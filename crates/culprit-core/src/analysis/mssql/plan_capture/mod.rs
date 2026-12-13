@@ -9,9 +9,7 @@ use culprit_mssql_portable::plan::{self, MssqlPlanFacts, XmlFailure};
 use culprit_portable_roster::BuiltinPlan as Plan;
 
 pub use cached_definitions::{parse_cached_definition, parse_retained_definition};
-pub use capture_input::{
-    CachedInputContext, OriginalStatementEvidence, PlanInputOrigin, original_statement_evidence, parse_cached_statement,
-};
+pub use capture_input::{CachedInputContext, PlanInputOrigin, original_statement_evidence, parse_cached_statement};
 
 pub fn parse(xml: &str) -> Result<Plan> {
     lift(plan::parse(xml)?)

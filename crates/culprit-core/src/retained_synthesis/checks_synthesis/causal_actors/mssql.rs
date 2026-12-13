@@ -3,8 +3,10 @@ use super::{
     PageTaskHolderReport, Result, TelemetryRecord, actor, invalid, queries,
 };
 use crate::evidence::NativeProjection;
-use crate::telemetry::{PageTaskHolderRelation, PageWaitRelation, PageWaitRequestState, PageWriterTargetState};
 use culprit_model::locate_error;
+use culprit_mssql::request_work::page_waits::{
+    PageWaitRelation, PageWaitRequestState, holders::PageTaskHolderRelation, writers::PageWriterTargetState,
+};
 
 pub(in crate::retained_synthesis::checks_synthesis) fn holder(
     original: &dyn OriginalProjection<NativeProjection>,
@@ -31,8 +33,8 @@ pub(in crate::retained_synthesis::checks_synthesis) fn holder(
         return Err(locate_error!(invalid()));
     };
     let point = match entry.bound {
-        crate::page_wait_report::PageTaskHolderBound::Before => &observation.before,
-        crate::page_wait_report::PageTaskHolderBound::After => &observation.after,
+        culprit_mssql::request_work::page_waits::report::holders::PageTaskHolderBound::Before => &observation.before,
+        culprit_mssql::request_work::page_waits::report::holders::PageTaskHolderBound::After => &observation.after,
     };
     let native = point
         .holder

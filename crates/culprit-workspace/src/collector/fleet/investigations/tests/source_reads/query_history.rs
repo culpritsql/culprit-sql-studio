@@ -1,5 +1,7 @@
 //! Automatic question planning/capture/CAS over controlled originals; no cost/native qualification.
 
+use culprit_mssql::source_read::query_compilation::{QueryCompilationGap, QueryCompilationSelection};
+
 use super::*;
 use crate::capture_fixtures::diagnostic_originals::DiagnosticOriginalCase;
 use crate::capture_fixtures::diagnostic_originals::diagnostic_original_evidence;

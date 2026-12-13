@@ -1,9 +1,7 @@
 //! One persisted index-configuration corpus for SDK and both offline destinations, with no native reads.
-use super::{
-    CollectionDescription, MssqlColumnstoreColumn, MssqlColumnstoreConfiguration, MssqlIndexSnapshot, SnapshotDataset,
-    SourceObservation, StateSnapshotDescription, TelemetryRecord,
-};
+use super::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
+use culprit_mssql::catalog::indexes::{MssqlColumnstoreColumn, MssqlColumnstoreConfiguration, MssqlIndexSnapshot};
 use culprit_mssql_portable::plan::{MssqlCatalogIndexColumn, MssqlObjectIdentity};
 use culprit_mssql_portable::reports::catalog::{MssqlCatalogAvailability, MssqlIndexParentKind, MssqlIndexUsage};
 use culprit_protocol::SourcePartition;

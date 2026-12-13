@@ -3,11 +3,7 @@ use super::{CollectionDescription, CurrentRequestWorkProfile, request_work_fits_
 use culprit_model::error::Result;
 use culprit_protocol::CollectionStop;
 
-pub use culprit_mssql::request_work::original::{
-    MAX_CURRENT_REQUEST_WORK_PLAN_BYTES, MssqlCurrentRequestPlan, MssqlCurrentRequestWork,
-    MssqlCurrentRequestWorkObservation,
-};
-pub use culprit_mssql::request_work::{MssqlCurrentPlanUnavailable, mssql_request_statement_identity};
+use culprit_mssql::request_work::original::MssqlCurrentRequestWorkObservation;
 
 pub fn mssql_request_work_fits_source(
     point: &MssqlCurrentRequestWorkObservation,

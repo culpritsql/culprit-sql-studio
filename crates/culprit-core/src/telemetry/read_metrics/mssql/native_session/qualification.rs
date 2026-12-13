@@ -3,9 +3,9 @@
 export_bindings!(ReadPhaseAccounting, MssqlQualificationReadWork,);
 
 use super::MssqlSessionReadWork;
-#[cfg(test)]
-use super::NativeReadSettlement;
 use crate::telemetry::ReadWorkMetrics;
+#[cfg(test)]
+use culprit_mssql::resources::session_read::NativeReadSettlement;
 use culprit_mssql::resources::session_read::qualification::{
     AccountingView, PhaseView, covers_source_window, valid_phase_accounting, valid_qualification_accounting,
 };
@@ -74,7 +74,8 @@ impl MssqlQualificationReadWork {
             && settled(&self.observer.metrics)
             && settled(&self.observer.session_setup)
             && native(&self.observer.metrics).is_some_and(|work| {
-                work.settlement == crate::telemetry::NativeReadSettlement::Quiescent && work.issue.is_none()
+                work.settlement == culprit_mssql::resources::session_read::NativeReadSettlement::Quiescent
+                    && work.issue.is_none()
             })
     }
 }

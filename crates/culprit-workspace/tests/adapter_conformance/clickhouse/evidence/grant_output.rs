@@ -3,6 +3,7 @@ use culprit_model::{
     error_detail::DeliveryProblem,
     waits::{LogRateGovernanceReason, WaitMechanism},
 };
+use culprit_mssql::request_work::memory::ExecutionGrantState;
 use std::sync::atomic::Ordering;
 
 async fn collected(source: CollectionDescription, records: Vec<TelemetryRecord>, family: EvidenceFamily) -> Fixture {

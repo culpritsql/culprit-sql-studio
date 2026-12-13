@@ -9,8 +9,7 @@ use crate::local_capture_analysis::MssqlCaptureAnalysis;
 use crate::local_capture_analysis::MssqlSnapshotReport;
 use crate::retained_synthesis::checks_synthesis::queries;
 use crate::telemetry::{
-    CollectionDescription, CompilerAdmissionSnapshot, ExecutionGrantState, ExportedRecord, PageTaskHolderRelation,
-    PageWaitObservation, PageWaitRelation, PageWaitRequestState, PageWriterRelation, SourceObservation,
+    CollectionDescription, CompilerAdmissionSnapshot, ExportedRecord, PageWaitObservation, SourceObservation,
 };
 use culprit_model::engine_access::EngineAccess;
 use culprit_model::key;
@@ -21,6 +20,12 @@ use culprit_model::{
     message,
 };
 use culprit_mssql::request_work::page_waits::MappedPageTarget;
+use culprit_mssql::request_work::{
+    memory::ExecutionGrantState,
+    page_waits::{
+        PageWaitRelation, PageWaitRequestState, holders::PageTaskHolderRelation, writers::PageWriterRelation,
+    },
+};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::page_waits::PageWaitTargetKind;
 use culprit_mssql_portable::reports::task_space::{TaskSpaceExplanation, TaskSpaceReport};
@@ -252,7 +257,7 @@ pub fn holders(original: &dyn OriginalProjection<NativeProjection>, position: us
     for entry in &report.entries {
         push_unique(&mut mechanisms, entry.explanation.message());
     }
-    let is_qualified = |entry: &crate::page_wait_report::PageTaskHolderExplanation| {
+    let is_qualified = |entry: &culprit_mssql::request_work::page_waits::report::holders::PageTaskHolderExplanation| {
         entry.request_state == PageWaitRequestState::SameStatement
             && entry.wait_state == PageWaitRelation::OriginalObserved
             && entry.relation == PageTaskHolderRelation::QualifiedRequest
@@ -278,8 +283,12 @@ pub fn holders(original: &dyn OriginalProjection<NativeProjection>, position: us
         if let (Some(actor), Some(statement), Some(sql)) = (&entry.request, &entry.statement_identity, &entry.statement)
         {
             let point = match entry.bound {
-                crate::page_wait_report::PageTaskHolderBound::Before => &observation.before,
-                crate::page_wait_report::PageTaskHolderBound::After => &observation.after,
+                culprit_mssql::request_work::page_waits::report::holders::PageTaskHolderBound::Before => {
+                    &observation.before
+                }
+                culprit_mssql::request_work::page_waits::report::holders::PageTaskHolderBound::After => {
+                    &observation.after
+                }
             };
             let request = point
                 .holder

@@ -1,11 +1,9 @@
 //! One source-free corpus for native cache/SLRU/xmin evidence. These controlled rows are not native qualification.
 use super::{
-    ActivityObservation, ActivitySessionContext, ActivityWait, CleanupHorizon, CollectionDescription,
-    DiagnosticActivityRow, DiagnosticEpisode, ExportedRecord, POSTGRES_TRANSACTION_METADATA_SOURCE,
-    PostgresSessionContext, PostgresSlruCounters, PostgresSlruKind, PostgresSubtransactionCache,
-    PostgresTransactionMetadata, RetentionCoverage, RetentionSnapshot, RetentionSourceCoverage, SessionNativeContext,
-    SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadExecutionScope, SourceReadFocus,
-    SourceReadQuestion, StateSnapshotDescription, TelemetryRecord, TransactionMetadataAnswer, TransactionMetadataWait,
+    ActivityObservation, ActivitySessionContext, ActivityWait, CollectionDescription, DiagnosticActivityRow,
+    DiagnosticEpisode, ExportedRecord, PostgresSessionContext, PostgresSubtransactionCache,
+    PostgresTransactionMetadata, SessionNativeContext, SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
+    SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, StateSnapshotDescription, TelemetryRecord,
     observe_diagnostic_activity,
 };
 use crate::capture_fixtures::{activity::activity_observation, observations::retention_evidence};
@@ -18,6 +16,13 @@ use culprit_model::{
     time::SourceContinuity,
 };
 use culprit_model::{MeasurementScope, SourceState};
+use culprit_postgres_knowledge::{
+    retention::{CleanupHorizon, RetentionCoverage, RetentionSnapshot, RetentionSourceCoverage},
+    transaction_metadata::{
+        POSTGRES_TRANSACTION_METADATA_SOURCE, PostgresSlruCounters, PostgresSlruKind, TransactionMetadataAnswer,
+        TransactionMetadataWait,
+    },
+};
 use culprit_postgres_portable::capture::PostgresDataset;
 use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::{

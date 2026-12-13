@@ -1,14 +1,14 @@
 //! Controlled original native scalar evidence shared by SDK and both warehouse adapters. No SQL is executed.
 use super::{
-    CollectionDescription, MssqlRetainedPlanDefinition, ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset,
-    SourceState, TelemetryRecord, cached_definition, cached_payload_plan, cached_payload_sql, missing_payload,
-    qualified_source,
+    CollectionDescription, ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, SourceState, TelemetryRecord,
+    cached_definition, cached_payload_plan, cached_payload_sql, missing_payload, qualified_source,
 };
 use culprit_model::plan::PayloadUnavailable;
 use culprit_model::plan::facts::{
     PlanParameter, PlanParameterComparison as Comparison, PlanParameterContext, PlanParameterIssue as Issue,
     PlanParameterUse, PlanParameterUseKind, PlanParameterValueState as State,
 };
+use culprit_mssql::plan_cache::definitions::MssqlRetainedPlanDefinition;
 
 const HASH: &str = "0x0123456789ABCDEF";
 const COMPILED: &str = "N'private-original-compiled-canary'";

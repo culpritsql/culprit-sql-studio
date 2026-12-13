@@ -37,7 +37,7 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
             })
             .collect::<culprit_model::error::Result<Vec<_>>>()?;
         let read = culprit_core::telemetry::instance_resource_read(&source, &rows, true)?;
-        let report = culprit_core::analysis::instance_resources::explain(&read)?;
+        let report = culprit_mssql::resources::instance::report::explain(&read)?;
         cases.insert(name.into(), serde_json::json!({"read":read,"report":report}));
     }
     for (name, case) in [

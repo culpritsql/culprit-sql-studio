@@ -229,13 +229,13 @@ fn node_scope_and_native_source_identity_require_original_qualification_before_e
             }
             "unknown-epoch" => {
                 source.partition = SourcePartition::InstanceLocal {
-                    member: culprit_core::engines::ysql_node_member("0123456789abcdef0123456789abcdef"),
+                    member: culprit_yugabyte_knowledge::statements::node_member("0123456789abcdef0123456789abcdef"),
                     epoch: None,
                 }
             }
             "other-member" => {
                 source.partition = SourcePartition::InstanceLocal {
-                    member: culprit_core::engines::ysql_node_member("11111111111111111111111111111111"),
+                    member: culprit_yugabyte_knowledge::statements::node_member("11111111111111111111111111111111"),
                     epoch: Some("native-process-a".into()),
                 }
             }

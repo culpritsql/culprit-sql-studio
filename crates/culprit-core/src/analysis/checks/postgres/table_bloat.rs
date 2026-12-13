@@ -7,8 +7,6 @@ use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::{CheckId, SnapshotBase, t};
 use culprit_postgres_knowledge::table_bloat::TableBloatDiagnosis;
 
-pub use culprit_postgres_knowledge::table_bloat::DEAD_EXPLAINS_BLOAT;
-
 pub(crate) const ID: &str = "table-bloat";
 
 pub fn table_bloat_info(engines: crate::CheckEngines<'_>) -> CheckInfo {

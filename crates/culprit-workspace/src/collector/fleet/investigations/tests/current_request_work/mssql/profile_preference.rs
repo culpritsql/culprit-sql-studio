@@ -145,7 +145,7 @@ async fn capture_profile(
     (job, result.outcome, capture)
 }
 fn retained_empty(focus: &SourceReadFocus, execution: &SourceReadExecutionScope) -> Frame {
-    let source = culprit_core::source_id::RETAINED_PLANS;
+    let source = culprit_mssql::plan_capture::cache::RETAINED_PLANS_SOURCE;
     Frame {
         source: CollectionDescription {
             source: "retained-plans-state".into(),

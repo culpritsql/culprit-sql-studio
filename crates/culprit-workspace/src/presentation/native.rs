@@ -824,7 +824,7 @@ mod tests {
             ]
             .into(),
         };
-        let key = culprit_core::telemetry::MssqlQueryCompilation::identity_key(&identity).unwrap();
+        let key = culprit_mssql::query_store::compilation::MssqlQueryCompilation::identity_key(&identity).unwrap();
         let report = CompilationReport {
             definition_read: None,
             source_state: Some(SourceState::Collected),

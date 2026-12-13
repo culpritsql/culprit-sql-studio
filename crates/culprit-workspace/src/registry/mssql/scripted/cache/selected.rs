@@ -3,6 +3,7 @@ use crate::capture_fixtures::{
     object_definitions::tvp_loops::TvpLoopCase, relational_input_question::relational_input_question_fixture_for_owner,
 };
 use culprit_model::error_detail::CollectionStop;
+use culprit_mssql::plan_cache::runtime::CachedStatementContext;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 fn authority(at: &str, writable: bool) -> NativeRow {

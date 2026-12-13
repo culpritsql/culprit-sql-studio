@@ -1,5 +1,7 @@
 //! Actual neutral capture/proof/EOF then the same pure synthesizer, without Collector or source credentials.
 
+use culprit_mssql::request_work::task_space::TaskRequestState;
+
 use super::*;
 use crate::capture_fixtures::worker_starvation::{worker_starvation_basis, worker_starvation_result};
 use culprit_core::evidence::NativeProjection;

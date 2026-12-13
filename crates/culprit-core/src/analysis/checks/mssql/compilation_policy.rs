@@ -81,7 +81,7 @@ fn evidence(source: ResolvedSnapshot<'_>) -> Option<PolicyEvidence> {
             let statement = case.recompile.as_ref()?.statement.to_owned();
             let row = case.native;
             let query = workload_query(snapshot, read, row);
-            let stage = |stage: &crate::telemetry::MssqlCompilationStage| CompileStage {
+            let stage = |stage: &culprit_mssql::query_store::compilation::MssqlCompilationStage| CompileStage {
                 average_duration_us: stage.average_duration_us,
                 last_duration_us: stage.last_duration_us.clone(),
                 average_cpu_us: stage.average_cpu_us,

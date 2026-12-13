@@ -4,6 +4,8 @@ use crate::capture_fixtures::{
     mysql_events::{MysqlEventsCase, mysql_events_evidence},
 };
 use culprit_model::SectionStatus;
+use culprit_mysql_knowledge::jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE;
+use culprit_postgres_knowledge::timescale::jobs::evidence::TIMESCALE_JOB_RUNS_SOURCE;
 use culprit_protocol::{
     DEFAULT_WAREHOUSE_WINDOW_PAGE_ROWS, PublishedResourceRequest, PublishedResourceWindow, WarehouseWindowQuery,
     WarehouseWindowView,

@@ -1,12 +1,16 @@
 use super::*;
-use culprit_core::telemetry::MysqlDataset;
 use culprit_model::{
     error::ErrorCode,
     error_detail::CollectionStop,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
 };
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
 use culprit_portable_roster::engine_ids;
+use culprit_postgres_knowledge::{
+    timescale::jobs::evidence::MAX_TIMESCALE_JOB_OBSERVATIONS,
+    transaction_metadata::{MAX_TRANSACTION_METADATA_BACKENDS, TransactionMetadataWait},
+};
 use culprit_postgres_provider::native_test_support::inspection;
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::{

@@ -152,7 +152,7 @@ fn explain_page_server_reads(progress: &mut QueryProgress) -> Result<()> {
     progress.page_server_reads_report = progress
         .page_server_reads
         .as_deref()
-        .map(culprit_core::analysis::page_server_reads::explain_request)
+        .map(culprit_mssql::query_store::page_server_reads::report::explain_request)
         .transpose()?
         .map(Box::new);
     Ok(())

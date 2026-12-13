@@ -5,10 +5,11 @@ use super::{
     SnapshotDataset, SourceObservation, SourcePartition, SourceReadExecutionScope, SourceReadQuestion,
     StateSnapshotDescription,
 };
-use crate::telemetry::{DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, MysqlQuestion};
+use crate::telemetry::{DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE};
 use culprit_model::identity::DatabaseIdentity;
 use culprit_model::plan::digest;
 use culprit_model::{CaptureRevision, SourceContinuity, StateSourceCoverage, TelemetryInterval};
+use culprit_mysql_knowledge::source_question::MysqlQuestion;
 use culprit_protocol::{
     ActivityPopulation, EventHistoryDescription, QueryHistoryDescription, QueryHistoryPopulationBinding,
 };

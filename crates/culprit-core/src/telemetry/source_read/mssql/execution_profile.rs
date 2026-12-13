@@ -3,17 +3,20 @@
 use super::{MssqlAnswer, MssqlPrerequisite, TelemetryRecord};
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
-    ActivityRequestFocus, CollectionDescription, CurrentExecutionProfileEvidence, CurrentRequestWorkProfile,
-    DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticSignal,
-    ExecutionProfileAvailability, ExportedRecord, MAX_EXECUTION_PROFILE_ROWS, MAX_PRESENTED_EXECUTION_NODES,
-    MssqlParallelExchangeWait, SnapshotCaptureHeader, SourceObservation, SourceReadAnswer, SourceReadExecutionScope,
-    SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState, execution_profile_fits_source,
+    ActivityRequestFocus, CollectionDescription, CurrentRequestWorkProfile, DiagnosticEpisode, DiagnosticFocus,
+    DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticSignal, ExportedRecord, SnapshotCaptureHeader,
+    SourceObservation, SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite,
+    SourceReadQuestion, SourceReadStageState, execution_profile_fits_source,
 };
 use culprit_model::ObservationBounds;
 use culprit_model::error::Result;
 use culprit_model::{
     identity::{FocusedRequestBinding, FocusedRequestMembership},
     workload::StatementOrigin,
+};
+use culprit_mssql::request_work::execution_profile::{
+    CurrentExecutionProfileEvidence, ExecutionProfileAvailability, MAX_EXECUTION_PROFILE_ROWS,
+    MAX_PRESENTED_EXECUTION_NODES, MssqlParallelExchangeWait,
 };
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{ActivityCondition, DiagnosticLifecycle, SourceReadHeader};

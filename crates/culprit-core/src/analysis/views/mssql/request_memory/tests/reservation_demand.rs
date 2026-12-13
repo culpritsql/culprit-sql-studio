@@ -4,6 +4,7 @@ use crate::{MemoryParticipantsReport, telemetry::*};
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::identity::{NativeIdentity, SessionLifecycle, SharedResourceKind};
 use culprit_model::t;
+use culprit_mssql::request_work::memory::{ExecutionGrantResourceObservation, ExecutionGrantState};
 use culprit_protocol::{NativeReadContext, SourcePartition};
 
 fn native_context() -> NativeReadContext {

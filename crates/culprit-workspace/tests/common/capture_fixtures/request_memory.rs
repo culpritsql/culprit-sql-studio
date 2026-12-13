@@ -1,7 +1,5 @@
 use super::{
-    CollectionDescription, ExecutionGrantObservation, ExecutionGrantResourceObservation, ExecutionGrantState,
-    MssqlStoredTempdbDataLimits, MssqlWorkloadGroupTempdbObservation, ObjectDefinitionFact, RequestGrantAssociation,
-    SourceObservation, TelemetryRecord,
+    CollectionDescription, ExecutionGrantObservation, ObjectDefinitionFact, SourceObservation, TelemetryRecord,
 };
 use crate::capture_fixtures::{
     grant_output::output_wait_grant_evidence,
@@ -12,6 +10,10 @@ use culprit_model::{
     coverage::StateSourceCoverage,
     identity::{NativeIdentity, SharedResourceKind},
     plan::DefinitionPayload,
+};
+use culprit_mssql::request_work::memory::{
+    ExecutionGrantResourceObservation, ExecutionGrantState, MssqlStoredTempdbDataLimits,
+    MssqlWorkloadGroupTempdbObservation, RequestGrantAssociation,
 };
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_protocol::SourcePartition;

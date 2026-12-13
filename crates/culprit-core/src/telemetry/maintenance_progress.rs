@@ -4,18 +4,11 @@ use culprit_model::{ActivityKey, coverage::StateSourceCoverage, identity::Native
 use culprit_protocol::NativeReadContext;
 
 mod postgres;
-pub use culprit_postgres_knowledge::family::{
-    maintenance_command::MaintenanceCommand, maintenance_progress::MAX_MAINTENANCE_PROGRESS_PHASE_BYTES,
-};
-pub use postgres::{
-    PostgresAnalyzeProgress, PostgresClusterProgress, PostgresIndexBuildProgress, PostgresIndexBuildWait,
-    PostgresIndexWaitPhase, PostgresMaintenanceProgressObservation, PostgresMaintenanceWork, PostgresVacuumProgress,
-    bind_postgres_maintenance,
-};
+pub use postgres::bind_postgres_maintenance;
 pub(crate) use postgres::{maintenance_matches_waiter, postgres_maintenance_matches};
 mod yugabyte;
+pub use yugabyte::bind_yugabyte_maintenance;
 pub(crate) use yugabyte::yugabyte_maintenance_matches;
-pub use yugabyte::{YsqlIndexBuildProgress, YsqlMaintenanceProgressObservation, bind_yugabyte_maintenance};
 
 pub(crate) fn maintenance_fits_source(
     source: &CollectionDescription,

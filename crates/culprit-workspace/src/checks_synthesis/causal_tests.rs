@@ -1,6 +1,7 @@
 use super::*;
 use crate::collected_evidence::RetainedEvidenceFixture as Fixture;
 use culprit_model::derived_diagnosis::{DerivedAttributionStatus, DerivedCausalRoleKind};
+use culprit_mssql::request_work::memory::ExecutionGrantState;
 use culprit_protocol::ActivityWaitOwner;
 
 use crate::capture_fixtures::blocking::BlockingCase;

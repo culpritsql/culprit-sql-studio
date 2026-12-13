@@ -1,5 +1,7 @@
 //! A configured forcing episode is independent context, never proof that forcing was applied or caused work.
 
+use culprit_mssql::workload_advice::originals::NativeForcedPlan;
+
 use super::*;
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::{

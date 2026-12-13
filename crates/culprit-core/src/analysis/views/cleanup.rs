@@ -1,4 +1,5 @@
 //! Cleanup mechanisms retain their native populations and references without assigning SQL ownership.
+
 use super::source_coverage;
 use crate::{facts::CleanupObservation, telemetry::*};
 use culprit_checks::views::cleanup::{
@@ -10,6 +11,9 @@ use culprit_model::{Result, locate_error};
 use culprit_model::{
     cleanup_report::{CleanupReference, CleanupReport},
     coverage::{SourceOutcome, SourceState},
+};
+use culprit_postgres_knowledge::retention::{
+    MAX_RETENTION_HOLDERS, RetentionCoverage, RetentionObservation, RetentionSnapshot, RetentionSourceCoverage,
 };
 use std::{
     borrow::Cow,

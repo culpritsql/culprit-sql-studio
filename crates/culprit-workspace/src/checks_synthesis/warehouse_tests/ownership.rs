@@ -1,5 +1,7 @@
 //! The archive and the directly supplied proof path have identical ownership and receipt requirements.
 
+use culprit_mysql_knowledge::session_context::MysqlSessionContext;
+
 use super::{ChecksSynthesizer, EvidenceCapture, EvidenceFamily, settings_source};
 use crate::capture_fixtures::ReadOnlyFixture;
 use culprit_core::telemetry::*;

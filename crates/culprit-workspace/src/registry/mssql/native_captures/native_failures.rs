@@ -1,5 +1,7 @@
 //! Exercise the installed SQL Server snapshot and canonical collector writer on the same owned event fixture.
 
+use culprit_mssql::native_failures::extended_events::MSSQL_SYSTEM_HEALTH_EVENTS_SOURCE;
+
 use culprit_mssql_portable::plan::MssqlExtendedEventKind;
 
 use super::{InstalledSource, MssqlBinding};

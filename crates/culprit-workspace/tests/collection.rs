@@ -1466,7 +1466,7 @@ fn activity_rows(scenario: Scenario, step: usize) -> Vec<culprit_core::telemetry
         row.state = "active".into();
         row.command = None;
         row.elapsed_ms = Some((100_000 + step * 60_000).to_string());
-        row.statement_identity = Some(culprit_core::engines::postgres_activity_statement_identity(
+        row.statement_identity = Some(culprit_postgres_knowledge::family::activity::statement_identity(
             &row.key.session.id,
             &row.key.session.generation,
             request_start,
@@ -1969,6 +1969,7 @@ fn operational_description(scenario: Scenario) -> CollectionDescription {
 }
 fn operational_rows(scenario: Scenario) -> Vec<TelemetryRecord> {
     use culprit_core::telemetry::*;
+    use culprit_mssql::resources::space::{OperationalSpace, StoragePopulation};
     use culprit_protocol::{StatementCounter, StatementCounterSample};
     if matches!(scenario, Scenario::CumulativeStatements) {
         let sample = StatementCounterSample {

@@ -1,8 +1,9 @@
 //! Context is enforced at the history/analysis seams, including readers of saved data.
 use culprit_checks::history::trends::{self, Counters};
 use culprit_core::analysis::history::{self, Preparation, counters as snapshot_counters};
-use culprit_core::{CountBaseline, EscalationBaseline, IndexContention, SnapshotDraft as Snapshot, VerifyStatus};
+use culprit_core::{CountBaseline, EscalationBaseline, SnapshotDraft as Snapshot, VerifyStatus};
 use culprit_model::{MeasurementScope, changes::Period, identity::DatabaseIdentity, time::MeasurementPeriod};
+use culprit_mssql::catalog::index_operations::contention::IndexContention;
 use culprit_portable_roster::engine_ids;
 use culprit_workspace::reports::SavedHistory;
 

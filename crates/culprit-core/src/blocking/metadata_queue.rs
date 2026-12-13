@@ -1,6 +1,6 @@
 //! Point-only native queue proof. Display names, current SQL and wait durations authorize no edge.
 
-use super::{Deserialize, MssqlObjectLockResource, MysqlMetadataLockResource, PostgresRelationLockTag, Serialize, TS};
+use super::{Deserialize, Serialize, TS};
 use crate::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::{
@@ -10,6 +10,9 @@ use culprit_model::{
     plan::digest,
     time::canonical_time,
 };
+use culprit_mssql::activity::locks::MssqlObjectLockResource;
+use culprit_mysql_knowledge::metadata_locks::MysqlMetadataLockResource;
+use culprit_postgres_knowledge::secondary_recovery::PostgresRelationLockTag;
 use culprit_protocol::{MAX_BLOCKING_PARTICIPANTS, activity::BlockingClosureStatus};
 use culprit_protocol::{MAX_NATIVE_RELATION_LOCK_MODES, activity::NativeRelationLockEdge};
 use std::collections::{BTreeMap, BTreeSet};

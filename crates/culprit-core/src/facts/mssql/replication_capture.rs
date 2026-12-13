@@ -1,5 +1,7 @@
 //! Publish the scope actually observed for the selected SQL Server replication families.
 
+use culprit_mssql::replication::MSSQL_REPLICATION_STATE_SOURCE;
+
 use crate::{
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,

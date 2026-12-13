@@ -7,6 +7,13 @@ use culprit_model::{
     identity::NativeIdentity,
     plan::{DefinitionPayload, PayloadUnavailable},
 };
+use culprit_mssql::{
+    catalog::database_properties::{DATABASE_PROPERTIES_SOURCE, DatabasePropertiesObservation, DatabasePropertiesRead},
+    request_work::memory::{
+        ExecutionGrantQueue, ExecutionGrantResourceObservation, MssqlStoredTempdbDataLimits,
+        MssqlWorkloadGroupTempdbObservation,
+    },
+};
 use culprit_protocol::ObservationReadContext;
 
 fn original_grant() -> ExecutionGrantObservation {

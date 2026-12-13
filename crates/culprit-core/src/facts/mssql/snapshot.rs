@@ -1,15 +1,32 @@
 //! Typed SQL Server snapshot accessors over [`crate::SnapshotDraft::observations`].
 
+use culprit_mssql::{
+    agent_jobs::JOBS as MSSQL_AGENT_JOBS_SOURCE,
+    catalog::{
+        database_properties::{DATABASE_PROPERTIES_SOURCE, DatabasePropertiesRead},
+        indexes::MssqlIndexedViewCatalog,
+    },
+    operations::{
+        cdc::MSSQL_CDC_STATUS_SOURCE, full_text_populations::MSSQL_FULL_TEXT_POPULATIONS_SOURCE,
+        table_memory::MSSQL_TABLE_MEMORY_SOURCE,
+    },
+    plan_capture::cache::CACHED_RUNTIME_READ_SOURCE,
+    resources::{
+        hyperscale_log_components::HYPERSCALE_LOG_COMPONENTS_SOURCE, instance::INSTANCE_RESOURCES_SOURCE,
+        numa_nodes::MSSQL_CPU_NODES_SOURCE, pool::settings::MSSQL_POOL_SETTINGS_SOURCE,
+    },
+};
+
 use culprit_mssql::native_failures::extended_events::MssqlExtendedEventsSnapshot;
 
 use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
 
 use super::MssqlFact;
 use crate::facts::EngineFact;
-use crate::operations::MemoryFailureSnapshot;
 use crate::telemetry::*;
 use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot, source_id};
 use culprit_model::{MeasurementScope, error::Result};
+use culprit_mssql::memory_failures::MemoryFailureSnapshot;
 
 fn mssql_facts(snapshot: &Snapshot) -> impl Iterator<Item = &MssqlFact> {
     snapshot.observations.iter().filter_map(|obs| match &obs.body {

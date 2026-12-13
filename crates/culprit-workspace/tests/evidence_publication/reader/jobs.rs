@@ -1,5 +1,6 @@
 use super::*;
 use crate::capture_fixtures::jobs::jobs_evidence_cases;
+use culprit_postgres_knowledge::timescale::jobs::evidence::TimescaleJobState;
 use culprit_protocol::TelemetryStream;
 #[tokio::test]
 async fn jobs_reconstruct_from_the_existing_operational_projection_with_original_view_metadata_and_exact_facts() {

@@ -28,7 +28,7 @@ async fn original_configuration_points_use_the_pure_view_without_extra_recovery_
             _ => None,
         });
         let read = configured_log_rate_read(&source, point).unwrap();
-        let expected = culprit_core::analysis::configured_log_rates::explain(&read, true).unwrap();
+        let expected = culprit_mssql::configured_log_rates::explain(&read, true).unwrap();
         assert_eq!(serde_json::to_value(&analysis.report).unwrap(), serde_json::to_value(expected).unwrap());
         assert_eq!(
             analysis.context.source.observation.snapshot().unwrap().sources.len(),

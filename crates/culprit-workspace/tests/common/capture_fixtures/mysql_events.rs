@@ -1,15 +1,15 @@
 //! One native event corpus drives the SDK and both offline stores, without a second decoder.
-use super::{
-    CollectionDescription, MysqlEventCatalogLayout, MysqlEventSchedulerSetting, MysqlEventStatus, MysqlEventType,
-    MysqlEventsMetadata, MysqlScheduledEvent, SnapshotDataset, SourceObservation, StateSnapshotDescription,
-    TelemetryRecord,
-};
-use culprit_core::telemetry::MYSQL_SCHEDULED_EVENTS_SOURCE;
+use super::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use culprit_model::{
     coverage::StateSourceCoverage,
     error_detail::CollectionStop,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     time::SourceContinuity,
+};
+use culprit_mysql_knowledge::jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE;
+use culprit_mysql_knowledge::jobs::{
+    MysqlEventCatalogLayout, MysqlEventSchedulerSetting, MysqlEventStatus, MysqlEventType, MysqlEventsMetadata,
+    MysqlScheduledEvent,
 };
 use culprit_protocol::SourcePartition;
 

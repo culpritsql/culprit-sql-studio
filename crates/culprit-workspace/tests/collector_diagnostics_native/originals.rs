@@ -11,11 +11,18 @@ use culprit_model::{
     plan::{DefinitionPayload, digest},
     time::SourceContinuity,
 };
+use culprit_postgres_knowledge::timescale::jobs::evidence::{
+    TimescaleMaterialization, TimescaleMaterializationObjective,
+};
 use culprit_protocol::{
     CollectionTarget, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle,
     SourcePartition,
 };
 use culprit_read::cancellation::CollectionCancellation;
+use culprit_yugabyte_knowledge::{
+    evidence::{YB_TERMINATED_QUERIES_SOURCE, YsqlTerminationObservation, ysql_operational_source},
+    storage_wait::YsqlStorageWaitEvidence,
+};
 
 fn original_capture(id: &str) -> CaptureIdentity {
     CaptureIdentity {
@@ -633,7 +640,7 @@ fn ysql_termination_replays_as_one_historical_observation_without_contacting_a_n
             YB_TERMINATED_QUERIES_SOURCE,
             point.key().unwrap(),
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Yugabyte(
-                culprit_core::facts::YugabyteFact::Termination(Box::new(point)),
+                culprit_yugabyte_knowledge::evidence::YugabyteFact::Termination(Box::new(point)),
             )),
         ))
     };

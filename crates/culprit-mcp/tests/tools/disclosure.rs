@@ -1986,11 +1986,12 @@ impl Provider for CanarySweepProvider {
         &self,
         request: &culprit_protocol::RetainedActualPlanRequest,
     ) -> Result<culprit_core::telemetry::RetainedActualPlan> {
-        use culprit_core::telemetry::{CachedStatementContext, RetainedActualPlan, RetainedPlanProvenance};
+        use culprit_core::telemetry::RetainedActualPlan;
         use culprit_model::{
             identity::{NativeIdentity, NativeQueryIdentity, SharedResourceIdentity, SharedResourceKind},
             workload::StatementOrigin,
         };
+        use culprit_mssql::plan_cache::{retained::RetainedPlanProvenance, runtime::CachedStatementContext};
         use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
         use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
         request.validate()?;
@@ -2400,13 +2401,13 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
         source.state = culprit_model::coverage::SourceState::Partial;
         source.reason = Some(culprit_model::LocalizedText::raw("CANARY_ENGINE_ERR_TABLES_SOURCE_3319"));
     }
-    base.snapshot.tables[0].mssql_mut().full_text = Some(culprit_core::telemetry::MssqlTableFullText {
+    base.snapshot.tables[0].mssql_mut().full_text = Some(culprit_mssql::catalog::tables::MssqlTableFullText {
         availability: culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability::Available,
-        index: Some(culprit_core::telemetry::MssqlFullTextIndex {
+        index: Some(culprit_mssql::catalog::tables::MssqlFullTextIndex {
             unique_index_id: Some(1),
             catalog_id: Some(2),
             enabled: Some(true),
-            change_tracking: Some(culprit_core::telemetry::MssqlFullTextChangeTracking::Automatic),
+            change_tracking: Some(culprit_mssql::catalog::tables::MssqlFullTextChangeTracking::Automatic),
             last_crawl_completed: Some(true),
         }),
     });

@@ -14,10 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod context;
 mod session_context;
 use culprit_model::identity::SessionLifecycle;
-pub use session_context::{
-    ActivitySessionContext, MssqlIdleSessionConnection, MssqlSessionContext, MssqlSessionTimeTokens,
-    MysqlSessionContext, PostgresSessionContext, SessionNativeContext,
-};
+pub use session_context::{ActivitySessionContext, PostgresSessionContext, SessionNativeContext};
 
 use culprit_protocol::collector_fleet::ActivityPolicy;
 

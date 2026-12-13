@@ -172,8 +172,8 @@ impl NativeEngineSpec for Mysql {
         ARCHIVE_PLACEHOLDERS
     }
     fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str] {
-        use crate::telemetry::MYSQL_SCHEDULED_EVENTS_SOURCE;
         use crate::{SnapshotOptIn::*, source_id};
+        use culprit_mysql_knowledge::jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE;
 
         match opt_in {
             SharedResources => &[source_id::SHARED_RESOURCE_DETAILS],

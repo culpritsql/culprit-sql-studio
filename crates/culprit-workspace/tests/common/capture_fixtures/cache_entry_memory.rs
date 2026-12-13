@@ -1,15 +1,18 @@
 //! Synthetic, exactly selected native cache objects; no live ownership or cost qualification is claimed.
-use super::{
-    CacheEntryMemoryFocus, CacheEntryStatement, CacheKeyAttribute, CachedStatementContext, CollectionDescription,
-    MAX_CACHE_ENTRY_STATEMENTS, MssqlCacheEntryMemory, SnapshotDataset, SourceObservation, StateSnapshotDescription,
-    TelemetryRecord,
-};
+use super::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use crate::capture_fixtures::statement_grants::{StatementGrantCase, statement_grant_evidence};
 use culprit_core::source_id;
 use culprit_model::ErrorCode;
 use culprit_model::{
     coverage::StateSourceCoverage,
     plan::{DefinitionPayload, PayloadUnavailable},
+};
+use culprit_mssql::plan_cache::{
+    memory::{
+        CacheEntryMemoryFocus, CacheEntryStatement, CacheKeyAttribute, MAX_CACHE_ENTRY_STATEMENTS,
+        MssqlCacheEntryMemory,
+    },
+    runtime::CachedStatementContext,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::TelemetryRange;

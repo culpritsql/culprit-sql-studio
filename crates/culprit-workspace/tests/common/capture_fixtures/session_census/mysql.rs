@@ -3,7 +3,7 @@ use super::{
     ActivityObservation, CollectionDescription, SessionCensusCase, SessionNativeContext, SourceObservation,
     TelemetryRecord,
 };
-use culprit_core::telemetry::{ActivitySessionContext, MysqlSessionContext};
+use culprit_core::telemetry::ActivitySessionContext;
 use culprit_model::plan::{ActivityClient, DefinitionPayload, PayloadUnavailable, digest};
 use culprit_model::{ActivityKey, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity};
 use culprit_model::{
@@ -11,6 +11,7 @@ use culprit_model::{
     identity::SessionLifecycle,
 };
 use culprit_model::{DatabaseIdentity, MeasurementScope};
+use culprit_mysql_knowledge::session_context::MysqlSessionContext;
 use culprit_protocol::SourcePartition;
 use culprit_protocol::{ActivityBlockingStatus, ActivitySnapshotDescription};
 use culprit_protocol::{ActivityPopulation, activity::ActivityCounters};

@@ -7,6 +7,7 @@ use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_model::{
     coverage::StateSourceCoverage, derived_diagnosis::DerivedAttributionStatus, identity::NativeIdentity, t,
 };
+use culprit_postgres_knowledge::secondary_recovery::{PostgresRecoveryConflictKind, RecoveryConflictChange};
 use culprit_protocol::{ActivityCondition, DiagnosticLifecycle, SourcePartition, collector_fleet::ActivityPolicy};
 
 async fn scenario(case: Case, sequence: u64) -> (EvidenceCapture, EvidenceCapture, DiagnosticEpisode) {

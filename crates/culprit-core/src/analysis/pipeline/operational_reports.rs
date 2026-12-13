@@ -150,10 +150,10 @@ mod tests {
         let mut snapshot = crate::analysis::waits::snapshot_with(engine);
         snapshot.sources.extend(
             [
-                telemetry::INSTANCE_RESOURCES_SOURCE,
+                culprit_mssql::resources::instance::INSTANCE_RESOURCES_SOURCE,
                 source_id::PERFORMANCE_COUNTERS,
                 source_id::MEMORY_CLERKS,
-                telemetry::DATABASE_PROPERTIES_SOURCE,
+                culprit_mssql::catalog::database_properties::DATABASE_PROPERTIES_SOURCE,
                 source_id::SUSPECT_PAGES,
             ]
             .into_iter()

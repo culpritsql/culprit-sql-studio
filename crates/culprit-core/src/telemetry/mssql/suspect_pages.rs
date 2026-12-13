@@ -8,7 +8,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionStop;
 use culprit_protocol::{CapturedReadFields, CollectionDescriptionFields, ObservationFrame};
 
-pub use culprit_mssql::suspect_pages::CAPTURE_SOURCE as SUSPECT_PAGES_CAPTURE;
+use culprit_mssql::suspect_pages::CAPTURE_SOURCE as SUSPECT_PAGES_CAPTURE;
 
 pub fn suspect_page_observation(sample: SuspectPageSample) -> Observation {
     Observation::declared_sample(DeclaredSample::SuspectPages(Box::new(sample)))

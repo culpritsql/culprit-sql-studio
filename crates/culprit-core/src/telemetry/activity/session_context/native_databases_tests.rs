@@ -1,6 +1,7 @@
-use super::{ActivityKey, ActivitySessionContext, MysqlSessionContext, PostgresSessionContext, SessionNativeContext};
+use super::{ActivityKey, ActivitySessionContext, PostgresSessionContext, SessionNativeContext};
 use culprit_model::NativeActivityIdentity;
 use culprit_model::identity::SessionLifecycle;
+use culprit_mysql_knowledge::session_context::MysqlSessionContext;
 
 fn fixture_context(native: SessionNativeContext, idle: bool) -> (ActivityKey, ActivitySessionContext) {
     let postgres = matches!(native, SessionNativeContext::Postgres(_));
@@ -184,11 +185,12 @@ fn session_native_context_delegates_generation_authority_to_each_engine_owner() 
 #[test]
 fn session_generation_authority_refuses_absent_context_absent_native_unknown_engine_and_malformed_keys() {
     use crate::telemetry::{
-        ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, MssqlSessionContext, MssqlSessionTimeTokens,
-        activity::tests::request, activity_frame::tests as frames,
+        ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, activity::tests::request,
+        activity_frame::tests as frames,
     };
     use culprit_clickhouse_knowledge::evidence::clickhouse_running_actor;
     use culprit_model::{DatabaseIdentity, EngineId};
+    use culprit_mssql::activity::session_context::{MssqlSessionContext, MssqlSessionTimeTokens};
 
     const MSSQL_GEN: &str = "2020-01-01T07:00:00.1533333";
     const PG_GEN: &str = "2020-01-01T11:50:00.000001Z";

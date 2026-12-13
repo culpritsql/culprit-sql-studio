@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use async_trait::async_trait;
-use culprit_core::{Digest, IndexContention, LiveState, Provider, Report, SnapshotDraft as Snapshot};
+use culprit_core::{Digest, LiveState, Provider, Report, SnapshotDraft as Snapshot};
 use culprit_model::{
     AuthKind, ServerInfo, Severity,
     error::{Error, Result},
@@ -15,6 +15,7 @@ use culprit_model::{
     interactive::{ExplainMode, ResultSet},
     snapshot_options::SnapshotOptions,
 };
+use culprit_mssql::catalog::index_operations::contention::IndexContention;
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_workspace::{NewConnection, Workspace};
 

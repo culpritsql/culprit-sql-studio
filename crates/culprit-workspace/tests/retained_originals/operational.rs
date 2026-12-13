@@ -6,6 +6,7 @@ use culprit_evidence::analytical::evidence::*;
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::{EngineId, Roster, coverage::SourceState};
 use culprit_model::{coverage::StateSourceCoverage, error_detail::DeliveryProblem};
+use culprit_mssql::plan_capture::cache::CACHED_RUNTIME_READ_SOURCE;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 fn assert_owner_refusal(error: culprit_model::error::Error, roster: &Roster, engine: EngineId) {

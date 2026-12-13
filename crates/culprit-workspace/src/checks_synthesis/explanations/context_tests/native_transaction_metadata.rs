@@ -14,6 +14,10 @@
 //!    `PostgresSlruChange::Observed` on `multixact_offset` / `multixact_member` with `view.transaction_metadata.multixact.{mechanism,action}`
 //!    and zero culprits, then resolves cleanly after actor retirement (`records == 0`).
 
+use culprit_postgres_knowledge::transaction_metadata::{
+    PostgresSlruChange, PostgresSlruKind, TransactionMetadataWait, report::TransactionMetadataReport,
+};
+
 use super::*;
 use crate::collector::{
     analytical::test_support::native_capture::{Captured, OwnedCaptures},

@@ -5,8 +5,9 @@ use super::{
     DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticRevision, PageWaitRequestState, ReferencedObservation,
     Result, SourceObservation, TelemetryRecord, invalid,
 };
-use crate::telemetry::{
-    PageTaskHolderFocus, PageTaskHolderObservation, PageTaskHolderRelation, PageWaitRelation, PageWriterTargetState,
+use crate::telemetry::{PageTaskHolderFocus, PageTaskHolderObservation};
+use culprit_mssql::request_work::page_waits::{
+    PageWaitRelation, holders::PageTaskHolderRelation, writers::PageWriterTargetState,
 };
 
 pub type DiagnosticPageTaskHolderRow<'a> = ReferencedObservation<'a, crate::Observation>;

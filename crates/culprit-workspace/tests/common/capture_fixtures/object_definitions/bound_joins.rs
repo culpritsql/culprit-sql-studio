@@ -1,11 +1,11 @@
 //! Controlled original native facts for replay conformance. This declares evidence; it implements no classifier.
 use super::{
-    CollectionDescription, MssqlCachedDefinition, MssqlRetainedPlanDefinition, ObjectDefinitionFact,
-    ObjectDefinitionRecord, SnapshotDataset, SourceState, TelemetryRecord, cached_definition, cached_payload_plan,
-    cached_payload_sql, hydration_native_inputs, qualified_source,
+    CollectionDescription, ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, SourceState, TelemetryRecord,
+    cached_definition, cached_payload_plan, cached_payload_sql, hydration_native_inputs, qualified_source,
 };
-use culprit_core::telemetry::MssqlRelationalInputBinding;
 use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
+use culprit_mssql::plan_cache::definitions::MssqlRelationalInputBinding;
+use culprit_mssql::plan_cache::definitions::{MssqlCachedDefinition, MssqlRetainedPlanDefinition};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlCurrentTypeSchemaStatus;
 use culprit_mssql_portable::plan::{MssqlCatalogIndexColumn, MssqlObjectIdentity};

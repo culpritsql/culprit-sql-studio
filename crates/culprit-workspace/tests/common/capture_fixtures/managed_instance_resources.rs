@@ -1,7 +1,7 @@
 //! Controlled original MI history; this corpus executes no SQL and claims no live platform or cost proof.
 use super::{
-    CollectionDescription, ExportedRecord, MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE,
-    MssqlManagedInstanceResourceHistory, ResourceSampleRecord, SourceObservation, TelemetryRecord,
+    CollectionDescription, ExportedRecord, MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, ResourceSampleRecord,
+    SourceObservation, TelemetryRecord,
 };
 use crate::capture_fixtures::fixture;
 use culprit_model::{
@@ -10,6 +10,7 @@ use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     time::SourceContinuity,
 };
+use culprit_mssql::resources::managed_instance::MssqlManagedInstanceResourceHistory;
 use culprit_mssql::resources::managed_instance::MssqlManagedInstanceResourceSample;
 use culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability;
 use culprit_mssql_portable::reports::managed_instance::MssqlManagedInstanceResourceLayout;

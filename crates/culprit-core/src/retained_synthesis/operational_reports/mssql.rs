@@ -1,12 +1,15 @@
 use super::{
-    CONFIGURED_LOG_RATES_SOURCE, CachedRuntimeRead, CachedRuntimeReadOrigin, CapturedOperationalRead,
-    CompilationEvidence, DATABASE_PROPERTIES_SOURCE, DeliveryProblem, EngineAccess, LocalSnapshotReport, OwnerVisitor,
-    Result, configured_log_rate_read, database_properties_read, invalid, required_source, rows_for, single_source,
+    CachedRuntimeRead, CachedRuntimeReadOrigin, CapturedOperationalRead, CompilationEvidence, DeliveryProblem,
+    EngineAccess, LocalSnapshotReport, OwnerVisitor, Result, configured_log_rate_read, database_properties_read,
+    invalid, required_source, rows_for, single_source,
 };
 use crate::local_capture_analysis::MssqlSnapshotReport;
 use crate::telemetry::{ExecutionGrantObservation, TaskSpaceObservation};
 use culprit_model::locate_error;
 use culprit_model::time::ObservationBounds;
+use culprit_mssql::{
+    catalog::database_properties::DATABASE_PROPERTIES_SOURCE, resources::log_rates::CONFIGURED_LOG_RATES_SOURCE,
+};
 use culprit_protocol::NativeReadContext;
 
 pub(in crate::retained_synthesis) fn task_allocations<'a>(
@@ -80,7 +83,7 @@ pub(super) fn configured_log_rates(read: &CapturedOperationalRead) -> Result<Loc
     };
     let native = configured_log_rate_read(&read.description, point)?;
     Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::ConfiguredLogRates(Box::new(
-        culprit_core::analysis::configured_log_rates::explain(&native, read.read_complete)?,
+        culprit_mssql::configured_log_rates::explain(&native, read.read_complete)?,
     ))))
 }
 

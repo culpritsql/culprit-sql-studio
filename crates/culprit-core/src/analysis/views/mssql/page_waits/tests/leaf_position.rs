@@ -1,8 +1,6 @@
-use super::{
-    PageWaitRelation, PageWaitRequestState, PageWaitResolution, SourceState, WaitResourceKind, explain, observation,
-    source, t,
-};
+use super::{SourceState, WaitResourceKind, explain, observation, source, t};
 use culprit_mssql::request_work::page_waits::report::PageWaitExplanation;
+use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState, PageWaitResolution};
 use culprit_mssql_portable::reports::page_waits::PageWaitTargetKind;
 
 fn position_message(followed: bool) -> String {

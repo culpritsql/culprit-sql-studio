@@ -21,11 +21,8 @@ use {
 pub(in crate::telemetry) mod mssql;
 use culprit_mssql::resources::managed_instance::MssqlManagedInstanceResourceSample;
 pub use mssql::{
-    CapturedManagedInstanceResourceRead, MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_ROWS,
-    MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_WINDOW_SECONDS, MSSQL_MANAGED_INSTANCE_RESOURCE_PERIOD_MS,
-    MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, MSSQL_READABLE_RESOURCE_HISTORY_SOURCE,
-    MssqlManagedInstanceResourceHistory, MssqlReadableResourceHistory, MssqlReadableResourceLimitation,
-    RecordedManagedInstanceResourceRead, managed_instance_observation, readable_resource_observation,
+    CapturedManagedInstanceResourceRead, MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, RecordedManagedInstanceResourceRead,
+    managed_instance_observation, readable_resource_observation,
 };
 pub(crate) use mssql::{managed_instance_history_matches, readable_resource_accepts};
 
@@ -50,7 +47,7 @@ impl NativeResourceReplicaRole {
     }
 }
 
-pub use culprit_mssql::resources::readable_history::MssqlResourceReplicaRole;
+use culprit_mssql::resources::readable_history::MssqlResourceReplicaRole;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
@@ -181,13 +178,14 @@ fn validate_resource_sample(row: &ResourceMeasurement, source: &CollectionDescri
 mod tests {
     use super::{
         CaptureIdentity, CaptureRevision, CollectionDescription, CollectionStop, CollectionTarget, DatabaseIdentity,
-        DiagnosticEvidenceRef, ExportedRecord, MssqlResourceReplicaRole, NativeIdentity, NativeResourceReplicaRole,
-        ResourceMeasurement, SampleHistoryDescription, SampleHistoryHeader, SharedResourceIdentity, SharedResourceKind,
-        SourceContinuity, SourceObservation, SourcePartition, TelemetryRecord, digest,
+        DiagnosticEvidenceRef, ExportedRecord, NativeIdentity, NativeResourceReplicaRole, ResourceMeasurement,
+        SampleHistoryDescription, SampleHistoryHeader, SharedResourceIdentity, SharedResourceKind, SourceContinuity,
+        SourceObservation, SourcePartition, TelemetryRecord, digest,
     };
     use culprit_model::resources::{
         DataIoAccounting, ResourceLimitBasis, ResourceMetricSample, ResourceStatistic, ResourceUnit,
     };
+    use culprit_mssql::resources::readable_history::MssqlResourceReplicaRole;
     fn sample() -> ResourceMeasurement {
         ResourceMeasurement {
             replica_role: None,

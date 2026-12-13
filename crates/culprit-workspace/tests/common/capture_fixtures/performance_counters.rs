@@ -1,9 +1,5 @@
 //! Native-shaped fixed counters use the existing authentic Operational capture and shared Details codec.
-use super::{
-    CollectionDescription, PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE,
-    PERFORMANCE_COUNTER_PROFILE_PROPERTY, PERFORMANCE_COUNTER_ROWS_PROPERTY, SnapshotDataset, SourceObservation,
-    StateSnapshotDescription, TelemetryRecord,
-};
+use super::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use culprit_model::{MeasurementScope, ResetMarker};
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -14,6 +10,10 @@ use culprit_model::{
     plan::digest,
     runtime_measurement::MeasurementValue,
     time::SourceContinuity,
+};
+use culprit_mssql::resources::performance::{
+    PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE, PERFORMANCE_COUNTER_PROFILE_PROPERTY,
+    PERFORMANCE_COUNTER_ROWS_PROPERTY,
 };
 use culprit_protocol::{CollectionTarget, SourcePartition};
 pub mod common;

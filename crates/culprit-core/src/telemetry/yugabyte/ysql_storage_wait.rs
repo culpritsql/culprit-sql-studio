@@ -3,9 +3,7 @@ use crate::telemetry::{CollectionDescription, SnapshotDataset};
 use culprit_model::ObservationBounds;
 use culprit_protocol::TelemetryStream;
 
-pub use culprit_yugabyte_knowledge::storage_wait::{
-    YSQL_ASH_SOURCE, YsqlStorageOperation, YsqlStorageRequest, YsqlStorageWaitEvidence,
-};
+use culprit_yugabyte_knowledge::storage_wait::{YSQL_ASH_SOURCE, YsqlStorageWaitEvidence};
 
 pub trait StorageWaitObservation: Sized {
     fn observation(&self, from: &str, until: &str) -> Option<crate::Observation>;

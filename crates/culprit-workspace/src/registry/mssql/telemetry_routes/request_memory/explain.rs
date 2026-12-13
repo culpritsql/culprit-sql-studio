@@ -1,5 +1,7 @@
 //! Composed request-memory explanation and focused grant participation tests routed through `MssqlBinding`.
 
+use culprit_mssql::request_work::memory::ExecutionGrantState;
+
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;

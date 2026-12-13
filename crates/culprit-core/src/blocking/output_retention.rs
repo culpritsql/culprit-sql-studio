@@ -1,6 +1,6 @@
 //! Native blocker session plus its qualified same-point output request. No acquiring statement or client/network cause.
 
-use super::{BTreeSet, Deserialize, NativeLockEvidence, PostgresRelationLockTag, Serialize, TS};
+use super::{BTreeSet, Deserialize, NativeLockEvidence, Serialize, TS};
 use crate::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::{
@@ -9,6 +9,7 @@ use culprit_model::{
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
     plan::digest,
 };
+use culprit_postgres_knowledge::secondary_recovery::PostgresRelationLockTag;
 use culprit_protocol::activity::{NativeBlockingOwnerContext, NativeRelationLockEdge};
 use culprit_protocol::{ActivityWaitOwner, activity::BlockingClosureStatus};
 

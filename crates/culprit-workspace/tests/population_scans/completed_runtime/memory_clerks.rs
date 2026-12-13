@@ -1,5 +1,7 @@
 //! The actual shared Operational acquisition shape reaches a normal saved report through the existing owners.
 
+use culprit_mssql::resources::memory_clerks::memory_clerk_candidate;
+
 use super::*;
 use crate::capture_fixtures::memory_clerks::MemoryClerkCase;
 use crate::capture_fixtures::memory_clerks::memory_clerk_evidence;

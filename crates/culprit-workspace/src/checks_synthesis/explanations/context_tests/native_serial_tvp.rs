@@ -1,6 +1,8 @@
 //! Genuine owned native TVP -> production selected reader -> unchanged local canonical originals -> shared Gold.
 //! The answer is manually recorded; no cost receipt, automatic controller admission or harmful-reuse claim exists.
 
+use culprit_mssql::request_work::execution_profile::{ExecutionInputRows, ExecutionProfileAvailability};
+
 use super::*;
 use crate::collector::{
     analytical::test_support::native_capture::{Captured, OwnedCaptures},

@@ -1,6 +1,7 @@
 use super::*;
 use crate::capture_fixtures::investigations::investigation_fixture;
 use culprit_model::{error_detail::DeliveryProblem, plan::digest};
+use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataWait;
 use culprit_protocol::MAX_DIAGNOSTIC_EPISODES;
 
 #[test]

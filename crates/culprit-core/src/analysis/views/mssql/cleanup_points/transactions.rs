@@ -7,7 +7,7 @@ pub(super) fn explain(row: &crate::Observation, horizon: &MssqlCleanupHorizon) -
     cleanup::transactions(native_reference(row), confirmed.as_ref(), versioning.as_ref())
 }
 
-fn reading(point: &crate::telemetry::MssqlCleanupTransaction) -> TransactionReading<'_> {
+fn reading(point: &culprit_mssql::operations::transactions::MssqlCleanupTransaction) -> TransactionReading<'_> {
     TransactionReading {
         snapshot_isolation: point.snapshot_isolation,
         row_version_participant: point.row_version_participant,

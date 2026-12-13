@@ -4,6 +4,7 @@ use culprit_model::plan::PayloadUnavailable;
 use culprit_model::resources::TransactionActivity;
 use culprit_pgwire_host::{NativeRead, QueryRead};
 use culprit_postgres_knowledge::retention::read::{Kind, acquire};
+use culprit_postgres_knowledge::retention::{CleanupHorizon, MAX_RETENTION_HOLDERS, RetentionQueryRelationship};
 use culprit_protocol::{CollectionBudget, SourceShutdown};
 #[tokio::test]
 #[ignore = "requires the owned loopback PostgreSQL provider fixture"]

@@ -1,6 +1,8 @@
 //! A source-owned proof may honestly lack runtime values. Its canonical XML preserves attribute presence
 //! after value redaction; STATISTICS XML from another acquisition never fills those absent attributes.
 
+use culprit_mssql::plan_cache::definitions::{MssqlCachedPayload, MssqlRetainedPlanDefinition};
+
 use crate::capture_fixtures::object_definitions::tvp_loops::{TvpLoopCase, tvp_loop_evidence};
 #[cfg(feature = "collector")]
 use crate::collector::{

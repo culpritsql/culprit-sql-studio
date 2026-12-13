@@ -1,5 +1,7 @@
 //! Read the instance census through Workspace and retain the original native session identities.
 
+use culprit_mssql::activity::session_context::MssqlIdleSessionConnection;
+
 use super::{Captured, OwnedCaptures, shutdown_state};
 use crate::registry::mssql::MssqlBinding;
 use culprit_core::{TelemetryProvider, telemetry::*};

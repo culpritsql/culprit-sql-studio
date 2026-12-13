@@ -166,7 +166,7 @@ impl PostgresPending {
         }
         if let Some(jobs) = jobs {
             native.observations.push(scan_fact(
-                crate::telemetry::TIMESCALE_JOBS_SOURCE,
+                culprit_postgres_knowledge::timescale::jobs::evidence::TIMESCALE_JOBS_SOURCE,
                 PostgresFact::TimescaleJobs { snapshot: Box::new(jobs), read_complete: true },
             ));
         }

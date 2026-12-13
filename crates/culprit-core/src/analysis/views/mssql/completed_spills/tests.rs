@@ -10,6 +10,10 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     workload::StatementOrigin,
 };
+use culprit_mssql::plan_cache::{
+    definitions::{MssqlCachedDefinition, MssqlCachedPayload},
+    runtime::CachedRuntimeMetric,
+};
 use culprit_mssql_portable::reports::statements::{CompletedSpillState, CompletedSpillStatementBinding};
 use culprit_protocol::{CollectionTarget, SourcePartition};
 pub(crate) mod fixture;

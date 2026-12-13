@@ -16,6 +16,7 @@ use culprit_model::{
     plan::digest,
     valid_digest,
 };
+use culprit_mssql::request_work::page_waits::capture::ActivityRequestSelector;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::engine_ids;

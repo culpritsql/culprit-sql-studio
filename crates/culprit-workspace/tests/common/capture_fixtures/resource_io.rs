@@ -1,14 +1,15 @@
 //! Controlled source facts exercise real capture, sealed Outbox restore and committed archive preparation.
 //! No SQL is executed and no native support/cost qualification is claimed.
 use super::{
-    CollectionDescription, MssqlResourceReplicaRole, NativeResourceReplicaRole, SnapshotDataset, SourceObservation,
-    StateSnapshotDescription, TelemetryRecord,
+    CollectionDescription, NativeResourceReplicaRole, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+    TelemetryRecord,
 };
 use crate::capture_fixtures::fixture;
 use culprit_model::{
     coverage::StateSourceCoverage,
     resources::{DataIoAccounting, ResourceLimitBasis, ResourceMetricSample, ResourceStatistic, ResourceUnit},
 };
+use culprit_mssql::resources::readable_history::MssqlResourceReplicaRole;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::wait_semantics::WaitCounterObservation;
 pub fn resource_io_evidence(accounting: DataIoAccounting) -> (CollectionDescription, Vec<TelemetryRecord>) {

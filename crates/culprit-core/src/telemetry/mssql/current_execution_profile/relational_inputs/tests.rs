@@ -1,14 +1,23 @@
 //! Structural canonical bindings, not native acquisition or cost qualification.
-use crate::telemetry::{
-    CachedStatementContext, CurrentExecutionProfileEvidence, ExecutionInputRows, MssqlCurrentExecutionProfilePoint,
-    MssqlCurrentRequestPlan, MssqlExecutionOperator, MssqlExecutionProfiles, MssqlExecutionRelationalInputs,
-    MssqlModuleParameters, MssqlRelationalInputBinding,
-};
-use crate::telemetry::{MssqlExecutionOperators, MssqlExecutionProfilesUnavailable};
+use crate::telemetry::MssqlCurrentExecutionProfilePoint;
 use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
 use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     workload::StatementOrigin,
+};
+use culprit_mssql::request_work::execution_profile::{MssqlExecutionOperators, MssqlExecutionProfilesUnavailable};
+use culprit_mssql::{
+    plan_cache::{
+        definitions::{MssqlModuleParameters, MssqlRelationalInputBinding},
+        runtime::CachedStatementContext,
+    },
+    request_work::{
+        execution_profile::{
+            CurrentExecutionProfileEvidence, ExecutionInputRows, MssqlExecutionOperator, MssqlExecutionProfiles,
+            MssqlExecutionRelationalInputs,
+        },
+        original::MssqlCurrentRequestPlan,
+    },
 };
 use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 use culprit_protocol::SourcePartition;

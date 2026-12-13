@@ -6,6 +6,7 @@ use culprit_model::{
     error_detail::{CollectionStop, DeliveryProblem, OutboxProblem},
     plan::digest,
 };
+use culprit_mssql::resources::session_read::{NativeReadSettlement, NativeReadWorkIssue};
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
     CollectionStatus, CollectorConnectionOutcome, OutboxCaptureState, OutboxLimits, ReadConnectionOutcome,

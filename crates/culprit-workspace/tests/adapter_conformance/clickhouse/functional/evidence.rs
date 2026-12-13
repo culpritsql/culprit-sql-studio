@@ -7,6 +7,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     runtime_measurement::MeasurementValue,
 };
+use culprit_postgres_knowledge::retention::CleanupHorizon;
 use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 

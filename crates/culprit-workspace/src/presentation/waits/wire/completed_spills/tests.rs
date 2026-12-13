@@ -2,9 +2,8 @@ use super::*;
 use crate::reports::fixtures::{ReportFixture, set_section};
 use crate::reports::mssql::CompletedSpillReference;
 use culprit_core::telemetry::{
-    CACHED_RUNTIME_READ_SOURCE, CachedCounterDistribution, CachedRuntimeMetric, CachedRuntimeRead,
-    CachedRuntimeReadOrigin, CachedStatementContext, CachedStatementRuntime, CollectionDescription, ExportedRecord,
-    SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord, cached_statement_read_id,
+    CachedRuntimeRead, CachedRuntimeReadOrigin, CollectionDescription, ExportedRecord, SnapshotDataset,
+    SourceObservation, StateSnapshotDescription, TelemetryRecord, cached_statement_read_id,
 };
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
@@ -15,6 +14,12 @@ use culprit_model::{
     workload::StatementOrigin,
 };
 use culprit_model::{coverage::SourceState, error::ErrorCode, identity::DatabaseIdentity};
+use culprit_mssql::{
+    plan_cache::runtime::{
+        CachedCounterDistribution, CachedRuntimeMetric, CachedStatementContext, CachedStatementRuntime,
+    },
+    plan_capture::cache::CACHED_RUNTIME_READ_SOURCE,
+};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, SourcePartition};

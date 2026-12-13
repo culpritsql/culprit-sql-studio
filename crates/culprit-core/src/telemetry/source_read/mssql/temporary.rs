@@ -8,9 +8,7 @@ use crate::telemetry::{
 };
 use culprit_model::error::Result;
 use culprit_mssql::source_read::temporary::MAX_TEMPORARY_ANSWER_TASKS;
-pub use culprit_mssql::source_read::temporary::{
-    TemporaryResourceAnswer, TemporaryResourceContribution, TemporaryResourceMechanism,
-};
+use culprit_mssql::source_read::temporary::TemporaryResourceAnswer;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::SourceReadHeader;
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};

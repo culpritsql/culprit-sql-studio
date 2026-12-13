@@ -1,5 +1,10 @@
 //! Owned SQL Server Agent history and metadata read back from the installed fixture capture.
 
+use culprit_mssql::agent_jobs::{
+    CONTEXT as MSSQL_AGENT_CONTEXT_SOURCE, HISTORY as MSSQL_AGENT_HISTORY_SOURCE, MssqlAgentMetadataRecheck,
+    MssqlAgentVisibility,
+};
+
 use super::{OwnedCaptures, shutdown_state};
 use crate::collector::outbox::CompletedSnapshot;
 use culprit_core::telemetry::*;

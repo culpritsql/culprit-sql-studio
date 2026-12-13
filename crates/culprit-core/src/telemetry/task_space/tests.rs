@@ -1,4 +1,4 @@
-use super::{TaskRequestCheck, TaskRequestContext, TaskRequestState, TaskSpaceObservation, TaskSpaceSnapshot};
+use super::{TaskSpaceObservation, TaskSpaceSnapshot};
 use crate::telemetry::TelemetryRecord;
 use culprit_model::plan::{ActivityClient, REDACTION_VERSION};
 use culprit_model::{
@@ -6,6 +6,7 @@ use culprit_model::{
     identity::NativeIdentity,
     plan::{DefinitionPayload, PayloadUnavailable},
 };
+use culprit_mssql::request_work::task_space::{TaskRequestCheck, TaskRequestContext, TaskRequestState};
 use culprit_mssql_portable::reports::task_space::TaskSpaceIdentity;
 
 fn observation() -> TaskSpaceObservation {

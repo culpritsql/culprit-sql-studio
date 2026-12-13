@@ -5,7 +5,6 @@ use super::{
 };
 use crate::blocking::MetadataQueueEvidence;
 use crate::telemetry::MetadataLockContextReceipt;
-use crate::telemetry::MysqlQuestion;
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
     ActivityCaptureHeader, ActivityFrameEvidence, ActivityFrameRow, ActivityRequestFocus, DiagnosticFocus,
@@ -14,6 +13,7 @@ use crate::telemetry::{
     TelemetryRecord,
 };
 use culprit_model::blocking::{MetadataQueueIssue, MetadataQueueStatus};
+use culprit_mysql_knowledge::source_question::MysqlQuestion;
 use culprit_protocol::{ActivitySnapshotDescription, SourceReadHeader};
 use culprit_protocol::{DiagnosticCaptureRef, MAX_BLOCKING_PARTICIPANTS};
 use std::collections::BTreeSet;

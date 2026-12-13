@@ -2,6 +2,7 @@ use super::*;
 use crate::capture_fixtures::object_definitions::page_server_io::PageServerIoCase as Case;
 use crate::capture_fixtures::object_definitions::page_server_io::page_server_io_evidence;
 use culprit_model::{coverage::SourceState, plan::PlanKind};
+use culprit_mssql::plan_cache::definitions::MssqlRetainedPlanDefinition;
 use culprit_portable_roster::BuiltinPlanExt;
 use culprit_protocol::TelemetryStream;
 

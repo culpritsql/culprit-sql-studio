@@ -13,7 +13,7 @@ fn native_request_count_is_reexplained_exactly_and_provider_derived_text_is_neve
     let mut input = QueryProgress::unobserved("42", engine_ids::MSSQL, "2020-01-01T12:00:01Z".into());
     input.running = Some(true);
     input.page_server_reads = Some("9007199254740993".into());
-    let mut stale = culprit_core::analysis::page_server_reads::explain_request("0").unwrap();
+    let mut stale = culprit_mssql::query_store::page_server_reads::report::explain_request("0").unwrap();
     stale.summary = "STALE-PROVIDER-DERIVED-CANARY".into();
     input.page_server_reads_report = Some(Box::new(stale));
     let output = present(input.clone()).unwrap();

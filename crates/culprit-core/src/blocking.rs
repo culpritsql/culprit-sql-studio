@@ -17,13 +17,7 @@ pub use activity::analyze_activity_in;
 pub use metadata_queue::{
     MetadataQueueCandidate, MetadataQueueCascade, MetadataQueueEvidence, MetadataQueueResource, metadata_queue,
 };
-pub use native_lock::{
-    MssqlBlockingSessionPoint, MssqlLockTransaction, MssqlObjectLockAvailability, MssqlObjectLockBlocker,
-    MssqlObjectLockMode, MssqlObjectLockPoint, MssqlObjectLockResource, MssqlObjectLockWaitEdge,
-    MysqlMetadataLockAvailability, MysqlMetadataLockOrigin, MysqlMetadataLockPoint, MysqlMetadataLockResource,
-    MysqlMetadataLockTicket, MysqlMetadataTransactionEvent, NativeLockEvidence, PostgresRelationLockMode,
-    PostgresRelationLockTag,
-};
+pub use native_lock::NativeLockEvidence;
 pub use output_retention::{
     OutputBlockingCase, OutputBlockingDependency, OutputBlockingEvidence, output_blocking, output_blocking_in,
 };

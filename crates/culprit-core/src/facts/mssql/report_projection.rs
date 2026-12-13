@@ -1,7 +1,8 @@
 //! Attach the owner's interpretation to the concrete native read.
-use super::{MssqlCurrentRequestPlan, MssqlFact, ReadableSecondaryRecoveryAnswer, ReadableSecondaryRecoveryReport};
+use super::{MssqlFact, ReadableSecondaryRecoveryAnswer, ReadableSecondaryRecoveryReport};
 use culprit_model::i18n::ReportText;
 use culprit_model::{error_detail::CollectionStop, identity::BlockingRequestState};
+use culprit_mssql::request_work::original::MssqlCurrentRequestPlan;
 
 pub(crate) trait MssqlReportFact {
     fn native_failure_descriptor(&self)

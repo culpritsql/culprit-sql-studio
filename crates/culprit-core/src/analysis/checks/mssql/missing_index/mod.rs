@@ -13,6 +13,7 @@ use culprit_model::catalog::IndexStat as PortableIndex;
 use culprit_model::engine_access::EngineAccess;
 use culprit_model::t;
 use culprit_model::workload::QueryStat as PortableQuery;
+use culprit_mssql::included_columns::LargeIncludes;
 pub(crate) use culprit_mssql::index_filter::{compared_to, is_literal};
 #[cfg(test)]
 pub(crate) use culprit_mssql::index_filter::{filter_equalities, same_literal};
@@ -33,7 +34,8 @@ mod parameterized;
 
 #[cfg(test)]
 pub(crate) use candidates::merge_candidates;
-pub(crate) use candidates::{Candidate, asking_queries, merge_candidates_in};
+pub(crate) use candidates::{asking_queries, merge_candidates_in};
+pub(crate) use culprit_mssql::optimizer_requests::Candidate;
 #[cfg(test)]
 pub(crate) use parameterized::compares_to_parameter;
 pub(crate) use parameterized::{ParameterizedFilter, Remainder};

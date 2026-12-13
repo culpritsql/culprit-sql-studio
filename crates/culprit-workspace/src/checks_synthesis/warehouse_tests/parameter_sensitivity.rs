@@ -1,6 +1,8 @@
 //! Canonical warehouse originals exercise Track 6.1 parameter sensitivity, healthy PSP variants,
 //! competing causes, recycled incarnations and Query Store compilation follow-ups into Gold.
 
+use culprit_mssql::plan_cache::definitions::{MssqlCachedPayload, MssqlRetainedPlanDefinition};
+
 use super::*;
 use crate::capture_fixtures::{
     object_definitions::{
@@ -284,7 +286,7 @@ fn build_scalar_retained(
             Some(culprit_core::telemetry::bind_retained_parameter_context(source, &retained, proof.context).unwrap());
     }
     let record = ObjectDefinitionRecord::new(
-        culprit_core::source_id::RETAINED_PLANS.into(),
+        culprit_mssql::plan_capture::cache::RETAINED_PLANS_SOURCE.into(),
         ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
             culprit_core::facts::MssqlFact::MssqlRetainedPlan(Box::new(retained)),
         )),
@@ -373,13 +375,13 @@ async fn synthesize_scalar_episode(case: ScalarCase, seq_base: u64) -> DerivedDi
         let state_complete = case != ScalarCase::Evidence(ParameterEvidenceCase::PartialSource);
         snapshot.sources = vec![if case == ScalarCase::Evidence(ParameterEvidenceCase::SourceUnavailable) {
             StateSourceCoverage::unavailable(
-                culprit_core::source_id::RETAINED_PLANS.into(),
+                culprit_mssql::plan_capture::cache::RETAINED_PLANS_SOURCE.into(),
                 culprit_model::error::ErrorCode::PermissionDenied,
                 None,
             )
         } else {
             StateSourceCoverage::observed(
-                culprit_core::source_id::RETAINED_PLANS.into(),
+                culprit_mssql::plan_capture::cache::RETAINED_PLANS_SOURCE.into(),
                 built.len() as u32,
                 state_complete,
             )

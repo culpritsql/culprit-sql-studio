@@ -1,5 +1,7 @@
 //! YugabyteDB native facts (`YugabyteFact`).
 
+use culprit_yugabyte_knowledge::evidence::YsqlTerminationObservation;
+
 use culprit_model::identity::NativeIdentity;
 use culprit_protocol::NativeReadContext;
 
@@ -10,7 +12,7 @@ use culprit_model::MeasurementScope;
 use culprit_model::waits::ActivityHistory;
 use culprit_yugabyte_portable::reports::{NodeResources, TerminationHistory};
 
-pub use culprit_yugabyte_knowledge::evidence::YugabyteFact;
+use culprit_yugabyte_knowledge::evidence::YugabyteFact;
 
 impl ObservationBody {
     pub(crate) fn terminated_query(&self) -> Option<&YsqlTerminationObservation> {

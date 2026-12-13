@@ -1,14 +1,16 @@
 //! Synthetic native tuning facts for physical schema and receipt conformance, without an SDK decoder or native work.
 use super::{
-    CollectionDescription, ExportedRecord, NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation, RowReceipt,
-    SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord, TuningFact, TuningObservation,
-    TuningPlanStatistics,
+    CollectionDescription, ExportedRecord, RowReceipt, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+    TelemetryRecord, TuningFact, TuningObservation,
 };
 use culprit_core::source_id;
 use culprit_model::{
     coverage::StateSourceCoverage,
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     time::SourceContinuity,
+};
+use culprit_mssql::workload_advice::originals::{
+    NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation, TuningPlanStatistics,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::tuning::QueryStoreScope;
@@ -262,12 +264,14 @@ pub fn tuning_evidence(case: TuningCase) -> (CollectionDescription, Vec<Telemetr
     records.push(TelemetryRecord::Tuning(TuningObservation {
         source: source_id::TUNING_OPTIONS.into(),
         fact: TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlTuningAutomaticOption(culprit_core::AutomaticTuningOption {
-                name: "FORCE_LAST_GOOD_PLAN".into(),
-                desired: "ON".into(),
-                actual: "OFF".into(),
-                reason: Some("DISABLED".into()),
-            }),
+            culprit_core::facts::MssqlFact::MssqlTuningAutomaticOption(
+                culprit_mssql::workload_advice::AutomaticTuningOption {
+                    name: "FORCE_LAST_GOOD_PLAN".into(),
+                    desired: "ON".into(),
+                    actual: "OFF".into(),
+                    reason: Some("DISABLED".into()),
+                },
+            ),
         )),
     }));
     records.push(TelemetryRecord::Tuning(TuningObservation {

@@ -1,13 +1,11 @@
-use super::{
-    CONFIGURED_LOG_RATES_SOURCE, CollectionDescription, ConfiguredLogRateLimits, SnapshotDataset, SourceObservation,
-    StateSnapshotDescription, TelemetryRecord,
-};
+use super::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use culprit_model::{
     coverage::StateSourceCoverage,
     identity::NativeIdentity,
     native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
     time::{SourceContinuity, canonical_time},
 };
+use culprit_mssql::resources::log_rates::{CONFIGURED_LOG_RATES_SOURCE, ConfiguredLogRateLimits};
 use culprit_protocol::SourcePartition;
 
 /// These are independent current configuration points, not historical utilization or a current limiter sample.

@@ -4,17 +4,20 @@
 use super::{MssqlAnswer, MssqlPrerequisite, TelemetryRecord};
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
-    ActivityRequestFocus, CachedStatementContext, CollectionDescription, CurrentRequestWorkProfile, DiagnosticEpisode,
-    DiagnosticFocus, DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticSignal, ExportedRecord,
-    MssqlCurrentRequestPlan, MssqlRelationalInputProof, ObjectDefinitionFact, SnapshotCaptureHeader, SnapshotDataset,
-    SourceObservation, SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite,
-    SourceReadQuestion, SourceReadStageState, retained_plan_proofs_match,
+    ActivityRequestFocus, CollectionDescription, CurrentRequestWorkProfile, DiagnosticEpisode, DiagnosticFocus,
+    DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticSignal, ExportedRecord, ObjectDefinitionFact,
+    SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadAnswer, SourceReadExecutionScope,
+    SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState, retained_plan_proofs_match,
 };
 use culprit_model::ObservationBounds;
 use culprit_model::error::Result;
 use culprit_model::{
     identity::{FocusedRequestBinding, FocusedRequestMembership},
     workload::StatementOrigin,
+};
+use culprit_mssql::{
+    plan_cache::{definitions::MssqlRelationalInputProof, runtime::CachedStatementContext},
+    request_work::original::MssqlCurrentRequestPlan,
 };
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{ActivityCondition, SourceReadHeader};
@@ -146,7 +149,7 @@ impl RelationalInputAnswer {
                 };
                 if row.capture != capture.capture
                     || reference.capture_ref() != *capture
-                    || definition.source != crate::source_id::RETAINED_PLANS
+                    || definition.source != culprit_mssql::plan_capture::cache::RETAINED_PLANS_SOURCE
                     || !retained_plan_proofs_match(retained, source)
                     || !retained.context.matches_locator(context)
                 {

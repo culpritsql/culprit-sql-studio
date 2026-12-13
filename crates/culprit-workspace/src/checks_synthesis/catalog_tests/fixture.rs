@@ -9,6 +9,9 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable},
     time::ResetMarker,
 };
+use culprit_mssql::catalog::{
+    columns::MssqlColumnDefinition, statistics::MssqlStatisticsSnapshot, tables::MssqlTableSnapshot,
+};
 use culprit_mssql_portable::reports::catalog::MssqlIndexUsage;
 use culprit_protocol::SourcePartition;
 

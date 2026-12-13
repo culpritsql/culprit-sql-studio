@@ -7,6 +7,9 @@ use culprit_model::{
     identity::{NativeIdentity, SessionLifecycle, SharedResourceKind},
     plan::{DefinitionPayload, PayloadUnavailable},
 };
+use culprit_mssql::request_work::memory::{
+    ExecutionGrantResourceObservation, ExecutionGrantState, RequestGrantAssociation,
+};
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_protocol::{NativeReadContext, SourcePartition};
 

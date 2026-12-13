@@ -29,8 +29,8 @@ fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::e
 #[cfg(test)]
 mod tests {
     use super::{Finding, InternalRetriesDiagnosis, run};
-    use crate::signals::DocdbStatementMetrics;
     use culprit_model::identity::NativeQueryIdentity;
+    use culprit_yugabyte_knowledge::statement_metrics::DocdbStatementMetrics;
 
     #[test]
     fn frequent_recorded_retries_require_an_exact_local_query_and_sufficient_attempts_and_calls() {

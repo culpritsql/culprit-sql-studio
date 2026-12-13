@@ -213,6 +213,8 @@ mod pool_settings_tests {
 mod pool_operational_tests;
 
 mod readable_resource_tests {
+    use culprit_mssql::resources::readable_history::MssqlReadableResourceHistory;
+
     use culprit_protocol::{NativeReadContext, SampleHistoryDescription, SourcePartition};
 
     use super::*;

@@ -1,5 +1,7 @@
 //! Synthetic native inputs use the existing manifest writer and actual recovery commit/EOF verification.
 
+use culprit_mssql::request_work::mssql_request_statement_identity;
+
 use super::*;
 use crate::capture_fixtures::page_task_holders::PageTaskHolderCase;
 use crate::capture_fixtures::page_task_holders::page_task_holder_fixture;

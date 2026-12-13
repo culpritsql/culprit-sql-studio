@@ -1,11 +1,7 @@
 use super::{CollectionDescription, valid_change_capture_header};
 use crate::telemetry::StateSnapshotDescription;
 use culprit_model::SourceContinuity;
-pub use culprit_mssql::operations::cdc::{
-    MAX_MSSQL_CDC_ERROR_ROWS, MAX_MSSQL_CDC_SCAN_ROWS, MSSQL_CDC_ERRORS_SOURCE, MSSQL_CDC_SCANS_SOURCE,
-    MSSQL_CDC_STATUS_SOURCE, MssqlCdcData, MssqlCdcError, MssqlCdcObservation, MssqlCdcPermission, MssqlCdcScanSession,
-    MssqlCdcStatus,
-};
+use culprit_mssql::operations::cdc::MssqlCdcObservation;
 use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
 
 pub fn cdc_point_fits_source(point: &MssqlCdcObservation, source: &CollectionDescription) -> bool {

@@ -1,15 +1,16 @@
 use super::{MssqlPageTaskHolderPoint, PageTaskHolderObservation};
 use crate::telemetry::{ActivityFrameEvidence, ActivityRequestFocus, SourceObservation};
-use crate::telemetry::{
-    CollectionDescription, MssqlPageTaskWait, PageWaitAddress, PageWaitObservation, PageWaitRelation,
-    PageWaitRequestState, PageWaitResolution, PageWriterTargetState,
-};
+use crate::telemetry::{CollectionDescription, PageWaitObservation};
 use culprit_model::error::Result;
 use culprit_model::plan::digest;
 use culprit_model::wait_resources::WaitResourceKind;
 use culprit_model::{ActivityScopeBasis, ObservationBounds};
 use culprit_mssql::request_work::page_waits::MappedPageIdentity;
 use culprit_mssql::request_work::page_waits::MappedPageTarget;
+use culprit_mssql::request_work::page_waits::{
+    MssqlPageTaskWait, PageWaitAddress, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
+    writers::PageWriterTargetState,
+};
 use culprit_protocol::NativeReadContext;
 use culprit_protocol::{CollectionStop, DiagnosticEvidenceRef, NativeRecordIdentity, SourcePartition, TelemetryStream};
 use serde::{Deserialize, Serialize};
@@ -156,7 +157,7 @@ impl PageTaskHolderFocus {
         };
         page.request.key == self.participant.original.key
             && self.participant.target.database().is_some_and(|database| page.fits_database_lookup(&database.database))
-            && crate::telemetry::same_sql_server_page(&page.resource, &self.task.resource)
+            && culprit_mssql::request_work::page_waits::same_sql_server_page(&page.resource, &self.task.resource)
             && page.observed_address == Some(self.address)
             && (row.before.request != PageWaitRequestState::SameStatement
                 || page.request.statement_identity.as_ref() == Some(&self.participant.statement_identity))
@@ -174,7 +175,10 @@ impl PageTaskHolderFocus {
                     || task.task_address == self.task.task_address
                         && task.execution_context_id == self.task.execution_context_id
                         && task.wait_type == self.task.wait_type
-                        && crate::telemetry::same_sql_server_page(&task.resource, &self.task.resource))
+                        && culprit_mssql::request_work::page_waits::same_sql_server_page(
+                            &task.resource,
+                            &self.task.resource,
+                        ))
         })
     }
 }

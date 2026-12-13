@@ -1,5 +1,7 @@
 //! Real COPY is fixture-only work; collection uses the ordinary read-only focused source and native owner.
 
+use culprit_postgres_knowledge::request_work::{PostgresCopyCommand, PostgresCopyIo};
+
 use super::{Factory, owned_fixture, retained_activity};
 use crate::collector::capture::collect_once;
 use culprit_admission::SourceGate;

@@ -1,4 +1,3 @@
-use culprit_core::telemetry::MysqlDataset;
 use culprit_core::telemetry::{
     CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
@@ -11,6 +10,7 @@ use culprit_model::{
     coverage::StateSourceCoverage, identity::NativeIdentity, time::SourceContinuity,
     workload::StatementRuntimeDistribution,
 };
+use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
 
 /// Independent native populations have different clocks/count qualification; no runtime or SQL row is invented.
 pub(crate) fn runtime_distribution_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {

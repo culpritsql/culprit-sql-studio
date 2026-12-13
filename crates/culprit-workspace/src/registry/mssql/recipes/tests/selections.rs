@@ -1,5 +1,9 @@
 //! Exercise the installed routes with the same original evidence used by the report and recovery fixtures.
 
+use culprit_mssql::{
+    request_work::page_waits::capture::ActivityRequestSelector, resources::pool::settings::MSSQL_POOL_SETTINGS_SOURCE,
+};
+
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::*;

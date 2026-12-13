@@ -97,7 +97,7 @@ impl<'a, 's> SourceLabels<'a, 's> {
             (crate::source_id::SESSIONS, "view.connection_outcomes.invalid")
                 | (crate::source_id::RESOURCES, "collection.invalid_source")
                 | (crate::source_id::WAITS, "view.wait_counters.invalid")
-                | (crate::telemetry::RetentionCoverage::SOURCE, "view.cleanup.invalid")
+                | (culprit_postgres_knowledge::retention::RetentionCoverage::SOURCE, "view.cleanup.invalid")
         ) || self
             .native
             .public_evidence_issues(source)

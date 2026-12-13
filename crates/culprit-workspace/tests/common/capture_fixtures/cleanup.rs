@@ -1,8 +1,7 @@
 //! Source-qualified cleanup points shared by both warehouse readers and offline analysis tests.
 use super::{
-    CleanupHorizon, CollectionDescription, ExportedRecord, MssqlCleanupHorizon, MssqlCleanupTransaction,
-    MssqlPersistentVersionStore, MssqlVersionCleanupSweep, SnapshotDataset, SourceObservation,
-    StateSnapshotDescription, TelemetryRecord,
+    CollectionDescription, ExportedRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+    TelemetryRecord,
 };
 use crate::capture_fixtures::{fixture, source_partitions::replica_activity_evidence_cases};
 use culprit_core::source_id;
@@ -13,6 +12,11 @@ use culprit_model::{
     identity::SharedResourceKind,
     native_counters::{CounterUnit, NativeCounterSample},
 };
+use culprit_mssql::operations::{
+    persistent_versions::{MssqlPersistentVersionStore, MssqlVersionCleanupSweep},
+    transactions::{MssqlCleanupHorizon, MssqlCleanupTransaction},
+};
+use culprit_postgres_knowledge::retention::CleanupHorizon;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

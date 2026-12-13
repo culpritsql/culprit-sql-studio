@@ -1,4 +1,5 @@
-use super::{ClickHouseObservation, CollectionDescription, EngineFact, SnapshotDataset, TelemetryRecord};
+use super::{CollectionDescription, EngineFact, SnapshotDataset, TelemetryRecord};
+use culprit_clickhouse_knowledge::evidence::ClickHouseObservation;
 use culprit_clickhouse_knowledge::reads::{self, NativeRow, Operational, QualifiedOperationalPoint, ReadScope};
 use culprit_model::SourceId;
 use culprit_model::error::Result;
@@ -31,7 +32,7 @@ pub(crate) fn check_record(source: &CollectionDescription, record: &TelemetryRec
 
 fn observation(row: &crate::Observation) -> Result<&ClickHouseObservation> {
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Clickhouse(
-        crate::facts::ClickhouseFact::Observation(point),
+        culprit_clickhouse_knowledge::evidence::ClickhouseFact::Observation(point),
     )) = &row.body
     else {
         return Err(invalid());

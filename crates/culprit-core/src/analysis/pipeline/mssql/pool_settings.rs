@@ -6,8 +6,12 @@ pub(crate) fn explain(snapshot: &Snapshot) -> Option<Box<PoolSettingsReport>> {
     Some(Box::new(match original {
         RecordedPoolSettingsRead::Captured { read } => crate::analysis::pool_settings::explain_captured(read)
             .unwrap_or_else(|_| {
-                crate::analysis::pool_settings::unavailable(&culprit_model::message!("view.pool_settings.invalid"))
+                culprit_mssql::resources::pool::settings::report::unavailable(&culprit_model::message!(
+                    "view.pool_settings.invalid"
+                ))
             }),
-        RecordedPoolSettingsRead::Unavailable { reason } => crate::analysis::pool_settings::unavailable(reason),
+        RecordedPoolSettingsRead::Unavailable { reason } => {
+            culprit_mssql::resources::pool::settings::report::unavailable(reason)
+        }
     }))
 }

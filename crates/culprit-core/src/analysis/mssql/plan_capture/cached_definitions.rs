@@ -1,5 +1,7 @@
 //! Authenticate cached/retained capture sources before invoking SQL Server's pure Showplan decoder.
 
+use culprit_mssql::plan_cache::definitions::{MssqlCachedDefinition, MssqlRetainedPlanDefinition};
+
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_portable_roster::engine_ids as ids;
 

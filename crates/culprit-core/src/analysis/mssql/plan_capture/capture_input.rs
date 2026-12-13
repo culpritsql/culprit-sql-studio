@@ -1,11 +1,14 @@
 //! Adapt a concrete captured source to SQL Server's statement input.
-use crate::telemetry::{CachedStatementContext, MssqlModuleParameters, MssqlRelationalInputProof};
 use culprit_model::Result;
+use culprit_mssql::plan_cache::{
+    definitions::{MssqlModuleParameters, MssqlRelationalInputProof},
+    runtime::CachedStatementContext,
+};
 use culprit_mssql::plan_capture as owner;
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::NativeReadContext;
 
-pub use owner::OriginalStatementEvidence;
+use culprit_mssql::plan_capture::OriginalStatementEvidence;
 
 pub struct CachedInputContext<'a> {
     pub statement: &'a CachedStatementContext,

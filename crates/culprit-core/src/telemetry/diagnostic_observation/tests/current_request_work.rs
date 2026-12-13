@@ -8,12 +8,13 @@ use super::{
 };
 use crate::telemetry::{
     ActivityRequestFocus, CurrentRequestWorkProfile, DiagnosticCurrentRequestWorkRow, DiagnosticFocus,
-    FocusedRecipeKind, FocusedRequestResult, MysqlCurrentRequestWork, MysqlStageObservation, RecipeSelector,
-    analyze_diagnostic_current_request_work,
+    FocusedRecipeKind, FocusedRequestResult, RecipeSelector, analyze_diagnostic_current_request_work,
 };
-use crate::telemetry::{DiagnosticFocusPlan, DiagnosticFocusUpdate, MysqlCurrentRequestWorkObservation};
+use crate::telemetry::{DiagnosticFocusPlan, DiagnosticFocusUpdate};
 use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
+use culprit_mysql_knowledge::request_work::MysqlCurrentRequestWorkObservation;
+use culprit_mysql_knowledge::request_work::{MysqlCurrentRequestWork, MysqlStageObservation};
 
 fn current_actor() -> ActivityObservation {
     let mut row = actor();

@@ -1,5 +1,9 @@
 use culprit_core::analysis::transaction_metadata::{SlruOriginal, explain};
 use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest, time::ObservationBounds};
+use culprit_postgres_knowledge::transaction_metadata::{
+    PostgresSlruChange, PostgresSlruChangeGap, PostgresSlruCounterChange, PostgresSlruKind, TransactionMetadataAnswer,
+    TransactionMetadataWait,
+};
 use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition};
 
 use crate::capture_fixtures::transaction_metadata::TransactionMetadataSlruCase as Case;

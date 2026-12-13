@@ -1,4 +1,4 @@
-use crate::telemetry::MssqlCurrentTypeSchemaExt;
+use culprit_mssql::plan_cache::definitions::MssqlCurrentTypeSchemaExt;
 use culprit_mssql_portable::plan::MssqlCurrentTypeSchemaStatus;
 use culprit_mssql_portable::plan::{
     MAX_MSSQL_CURRENT_TYPE_COLUMNS, MAX_MSSQL_CURRENT_TYPE_INDEX_COLUMNS, MAX_MSSQL_CURRENT_TYPE_INDEXES,

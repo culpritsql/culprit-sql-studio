@@ -5,6 +5,7 @@ use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::{error_detail::DeliveryProblem, identity::SharedResourceKind};
+use culprit_mysql_knowledge::session_memory::{SessionMemoryObservation, SessionMemorySnapshot};
 use culprit_protocol::{CollectionTarget, TelemetryStream};
 use culprit_workspace::collected_resources;
 

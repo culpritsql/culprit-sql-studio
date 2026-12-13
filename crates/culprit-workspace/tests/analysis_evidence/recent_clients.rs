@@ -1,3 +1,4 @@
+use culprit_mssql::activity::session_context::MssqlIdleSessionConnection;
 use culprit_protocol::SourcePartition;
 const MAX_PRESENTED_CLIENT_GROUPS: usize = 64;
 use crate::capture_fixtures::session_census::SessionCensusCase;

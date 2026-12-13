@@ -1,8 +1,7 @@
 //! Manufactured typed original catalogs for canonical reader/projector controls; not native/provider qualification.
 use super::{
-    CollectionDescription, MssqlCatalogObject, MssqlCheckConstraint, MssqlDmlTrigger, MssqlForeignKey,
-    MssqlForeignKeyAction, MssqlForeignKeyColumn, MssqlTableSnapshot, ObjectDefinitionFact, ObjectDefinitionRecord,
-    SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
+    CollectionDescription, ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, TelemetryRecord,
 };
 use crate::capture_fixtures::table_full_text::{TableFullTextCase, table_full_text_evidence};
 use culprit_model::{
@@ -11,6 +10,13 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
 };
 use culprit_mssql::catalog::partitions::MssqlPartitionBoundary;
+use culprit_mssql::catalog::{
+    check_constraints::MssqlCheckConstraint,
+    foreign_keys::{MssqlForeignKey, MssqlForeignKeyAction, MssqlForeignKeyColumn},
+    objects::MssqlCatalogObject,
+    tables::MssqlTableSnapshot,
+    triggers::MssqlDmlTrigger,
+};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -1,10 +1,6 @@
 //! One original selected-current-rowgroup corpus, reused by SDK and both offline destinations.
-use super::{
-    CollectionDescription, MssqlColumnstoreRowgroup, SnapshotDataset, SourceObservation, StateSnapshotDescription,
-    TelemetryRecord,
-};
+use super::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 pub use crate::fixture_admission::cases::ColumnstoreRowgroupCase;
-use culprit_core::telemetry::MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE;
 use culprit_model::{DatabaseIdentity, ErrorCode};
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -12,6 +8,8 @@ use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     time::SourceContinuity,
 };
+use culprit_mssql::columnstore_rowgroups::MssqlColumnstoreRowgroup;
+use culprit_mssql::columnstore_rowgroups::SOURCE as MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_mssql_portable::reports::columnstore::MssqlColumnstoreTarget;

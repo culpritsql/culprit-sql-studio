@@ -17,8 +17,6 @@ use ts_rs::TS;
 mod origin;
 pub use origin::CachedRuntimeReadOrigin;
 
-pub use culprit_mssql::plan_capture::cache::CACHED_RUNTIME_READ_SOURCE;
-
 /// One completed per-entry source read. The caller owns source admission and shutdown; this type creates neither.
 /// Native detail variants establish counter semantics. The database label or query hash never does.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]

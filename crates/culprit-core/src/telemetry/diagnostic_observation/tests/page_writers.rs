@@ -10,14 +10,19 @@ use super::{
 use crate::telemetry::{
     ActivityFrameEvidence, ActivityFrameRow, DiagnosticFocus, DiagnosticInvestigationEvent,
     DiagnosticInvestigationOutcome, DiagnosticPageWriterRow, DiagnosticReport, DiagnosticRevision, FocusedRecipeKind,
-    MAX_DIAGNOSTIC_INPUTS, MAX_PAGE_WAIT_WRITER_CANDIDATES, MssqlPageWriteAccess, MssqlPageWritePlanProof,
-    PageWaitAddress, PageWaitRecheck, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation,
-    PageWriteOperation, PageWriterRelation, PageWriterTargetState, RecipeSelector, analyze_diagnostic_page_writers,
-    plan_page_wait_writer_focus, supports_page_wait_writers,
+    MAX_DIAGNOSTIC_INPUTS, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation, RecipeSelector,
+    analyze_diagnostic_page_writers, plan_page_wait_writer_focus, supports_page_wait_writers,
 };
 use crate::telemetry::{ActivityWaitFocus, DiagnosticFocusPlan, DiagnosticFocusRow, DiagnosticFocusUpdate};
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
 use culprit_mssql::request_work::page_waits::{MappedPageTarget, PageTargetScope};
+use culprit_mssql::request_work::page_waits::{
+    PageWaitAddress, PageWaitRecheck,
+    writers::{
+        MAX_PAGE_WAIT_WRITER_CANDIDATES, MssqlPageWriteAccess, MssqlPageWritePlanProof, PageWriteOperation,
+        PageWriterRelation, PageWriterTargetState,
+    },
+};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::page_waits::{
     PageHeaderFacts, PageTargetIdentityBasis, PageWaitObject, PageWaitTargetKind,
@@ -631,7 +636,7 @@ fn a_bound_object_writer_plan_explains_the_original_incident_without_becoming_a_
 
 #[test]
 fn oversized_context_roles_are_rejected_even_when_the_distinct_total_fits_the_input_policy() {
-    let scenario = scenario(crate::page_wait_report::MAX_PAGE_WAIT_BLOCKING_CONTEXTS + 1);
+    let scenario = scenario(culprit_mssql::page_wait_blocking::MAX_PAGE_WAIT_BLOCKING_CONTEXTS + 1);
     let (source, _, reference, row) = writer_read(&scenario, PageWriterTargetState::CurrentMapped, true);
     let SourceObservation::Snapshot {
         header: None,

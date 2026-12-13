@@ -71,9 +71,9 @@ mod scope_tests {
         FindingPlanChange, FindingRole, Policy, RefineFixture, Rule, Severity, SubjectKind, support, timeline,
     };
     use crate::SnapshotDraft as Snapshot;
-    use crate::TuningAdvice;
     use culprit_model::finding::{PlanTimelineWording, QueryRef};
     use culprit_model::workload::RuntimePopulationCatalog;
+    use culprit_mssql::workload_advice::TuningAdvice;
     use culprit_mssql_portable::reports::tuning::QueryStoreScope;
 
     #[test]

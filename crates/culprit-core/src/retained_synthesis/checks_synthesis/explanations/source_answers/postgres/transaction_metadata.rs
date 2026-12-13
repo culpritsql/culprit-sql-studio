@@ -4,8 +4,8 @@ use crate::retained_synthesis::checks_synthesis::{invalid, queries};
 use culprit_model::message;
 
 use crate::telemetry::{
-    PostgresPrerequisite, PostgresSlruChange, SourceReadAnswer, SourceReadPrerequisite, SourceReadQuestion,
-    SourceReadStage, SourceReadStageState, TransactionMetadataAnswer,
+    PostgresPrerequisite, SourceReadAnswer, SourceReadPrerequisite, SourceReadQuestion, SourceReadStage,
+    SourceReadStageState,
 };
 use crate::{DerivedCaller, DerivedIncidentQuery, DerivedQueryIdentity};
 use culprit_model::ActivityKey;
@@ -14,6 +14,7 @@ use culprit_model::{
     identity::BlockingRequestState,
     plan::{DefinitionPayload, PayloadUnavailable},
 };
+use culprit_postgres_knowledge::transaction_metadata::{PostgresSlruChange, TransactionMetadataAnswer};
 use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::reports::incident_history_report::IncidentHistoryEvidence;
 mod postgres;

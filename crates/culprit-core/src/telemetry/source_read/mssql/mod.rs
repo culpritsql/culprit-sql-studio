@@ -1,7 +1,6 @@
 use super::TelemetryRecord;
-use crate::telemetry::MssqlCleanupTransaction;
 use culprit_model::NativeQueryIdentity;
-pub use culprit_mssql::source_read::SharedResourceReadScope;
+use culprit_mssql::operations::transactions::MssqlCleanupTransaction;
 
 mod execution_profile;
 mod output_grant;
@@ -12,9 +11,7 @@ mod workers;
 
 pub use execution_profile::{CurrentExecutionPrerequisite, CurrentExecutionProfileAnswer};
 pub use output_grant::{OutputGrantRetentionAnswer, OutputGrantRetentionReport, OutputGrantRetentionStatus};
-pub use query_compilation::{QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection};
 pub use relational_input::{RelationalInputAnswer, RelationalInputGap, RelationalInputSelection};
-pub use temporary::{TemporaryResourceAnswer, TemporaryResourceContribution, TemporaryResourceMechanism};
 pub use workers::WorkerStarvationAnswer;
 
 /// Validate both the canonical native record and the envelope actually supplied for this receipt.

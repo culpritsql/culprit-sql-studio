@@ -1,4 +1,4 @@
-use crate::{SnapshotDraft as Snapshot, telemetry::*};
+use crate::SnapshotDraft as Snapshot;
 use culprit_model::{
     MeasurementScope,
     coverage::{SourceOutcome, SourceState},
@@ -9,6 +9,7 @@ use culprit_model::{
     plan::digest,
 };
 use culprit_mssql::resources::MSSQL_MEMORY_CLERK_OBJECT as MEMORY_CLERK_NATIVE_OBJECT;
+use culprit_mssql::resources::processor::MssqlProcessCpuPoint;
 use std::collections::BTreeMap;
 
 #[test]

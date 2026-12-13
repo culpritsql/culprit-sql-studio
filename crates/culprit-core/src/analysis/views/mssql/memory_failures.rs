@@ -1,7 +1,7 @@
 //! Assemble common retained failure output after the owner's native interpretation.
 use crate::RetainedFailureReport;
-use crate::operations::MemoryFailureSnapshot;
 use culprit_model::coverage::SourceOutcome;
+use culprit_mssql::memory_failures::MemoryFailureSnapshot;
 
 pub fn explain(
     evidence: &MemoryFailureSnapshot,

@@ -1,7 +1,5 @@
-use crate::{
-    Observation, ObservationBody, SnapshotNative,
-    facts::{EngineFact, SqliteFact},
-};
+use crate::{Observation, ObservationBody, SnapshotNative, facts::EngineFact};
+use culprit_sqlite_knowledge::evidence::SqliteFact;
 use culprit_sqlite_knowledge::{ID, reads::WAL_FILE, scan::SqliteAcquisition};
 
 impl TryFrom<SqliteAcquisition> for crate::Snapshot {

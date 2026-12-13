@@ -1,14 +1,15 @@
 use super::{CollectionDescription, Result, Scenario, SnapshotDataset, WaitResourceKind, fixture};
+use crate::telemetry::MssqlPageTaskHolder;
 use crate::telemetry::{
     DiagnosticActivityRow, DiagnosticCheckpoint, DiagnosticFocus, DiagnosticObservationUpdate,
     DiagnosticPageTaskHolderRow, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticSignal, ExportedRecord,
     SourceObservation, StateSnapshotDescription, TelemetryRecord, analyze_diagnostic_page_task_holders,
     observe_diagnostic_activity, observe_diagnostic_page_task,
 };
-use crate::telemetry::{MssqlPageTaskHolder, PageTaskHolderRelation};
 use culprit_model::plan::digest;
 use culprit_model::wait_resources::ObservedWaitResource;
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_mssql::request_work::page_waits::holders::PageTaskHolderRelation;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::DiagnosticCaptureRef;
 use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticLifecycle, collector_fleet::ActivityPolicy};

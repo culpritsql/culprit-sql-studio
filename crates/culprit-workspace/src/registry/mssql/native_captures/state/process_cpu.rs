@@ -1,5 +1,8 @@
 use super::*;
 use culprit_model::coverage::SourceState;
+use culprit_mssql::resources::processor::{
+    MAX_MSSQL_CPU_POOLS, MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOLS_SOURCE, MssqlCpuHistoryPoint, MssqlCpuPoolPoint,
+};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionStatus, CollectionSubject, SourceShutdown};
 #[tokio::test]

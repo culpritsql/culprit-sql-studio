@@ -1,15 +1,21 @@
 use super::{CollectionDescription, Deserialize, MARIADB_THREAD_POOL_GROUPS, MeasurementScope, Serialize, TS};
-use crate::telemetry::{
-    DiagnosticScope, MSSQL_REPLICATION_STATE_SOURCE, POSTGRES_CLEANUP_SOURCE, POSTGRES_INSTANCE_STATE_SOURCE,
-    POSTGRES_OPERATIONAL_STATE_SOURCE, POSTGRES_SEQUENCES_SOURCE, SnapshotCaptureHeader, SnapshotDataset,
-    SourceObservation, TIMESCALE_JOBS_SOURCE, ysql_operational_node,
-};
-use crate::telemetry::{MSSQL_AGENT_JOBS_SOURCE, POSTGRES_REPLICATION_SOURCE};
+use crate::telemetry::{DiagnosticScope, SnapshotCaptureHeader, SnapshotDataset, SourceObservation};
 use culprit_model::SharedResourceKind;
+use culprit_mssql::agent_jobs::JOBS as MSSQL_AGENT_JOBS_SOURCE;
+use culprit_mssql::replication::MSSQL_REPLICATION_STATE_SOURCE;
 use culprit_mysql_knowledge::incidents::{
     ALLOCATOR_CAPTURE, GLOBAL_STATUS_CAPTURE, IncidentFamily as MysqlIncidentFamily,
 };
+use culprit_postgres_knowledge::paged_capture::POSTGRES_REPLICATION_SOURCE;
+use culprit_postgres_knowledge::{
+    paged_capture::{
+        POSTGRES_CLEANUP_SOURCE, POSTGRES_INSTANCE_STATE_SOURCE, POSTGRES_OPERATIONAL_STATE_SOURCE,
+        POSTGRES_SEQUENCES_SOURCE,
+    },
+    timescale::jobs::evidence::TIMESCALE_JOBS_SOURCE,
+};
 use culprit_protocol::{CollectionTarget, SourcePartition};
+use culprit_yugabyte_knowledge::evidence::ysql_operational_node;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
