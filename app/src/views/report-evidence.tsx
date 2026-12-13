@@ -10,10 +10,11 @@ import { RetainedNativeFailures as FailureFrame, type NativeFailureViewEvidence 
 import type { EngineFact } from "../gen/EngineFact";
 import type { JobsReport } from "../gen/JobsReport";
 import type { Report } from "../gen/Report";
+import { fromNativeFailureFact, matchNativeFailureRow } from "./failure-evidence";
+import { fromNativeJobsFact, matchNativeJobEntry, renderNativeJobExecutionTime, resolveNativeJobsHeader } from "./job-evidence";
 import {
-  engineViews, fromNativeFailureFact, fromNativeJobsFact, hasNativeOperationalHealth, matchNativeCleanupFact,
-  matchNativeFailureRow, matchNativeJobEntry, NativeOperationalHealthCards, NativeOperationalHealthDetails,
-  NativeOperationalHealthLeadCards, renderNativeJobExecutionTime, resolveNativeJobsHeader,
+  engineViews, hasNativeOperationalHealth, matchNativeCleanupFact,
+  NativeOperationalHealthCards, NativeOperationalHealthDetails, NativeOperationalHealthLeadCards,
 } from "./engine-registry";
 
 type RawJobs = JobsViewEvidence | EngineFact;

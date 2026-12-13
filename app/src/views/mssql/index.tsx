@@ -18,24 +18,16 @@ import { StorageEvidence } from "./StorageEvidence";
 import { TableMemory } from "./TableMemory";
 import { TaskSpace } from "./TaskSpace";
 import { TempdbMetadataMemory } from "./TempdbMetadataMemory";
-import type { EngineFact } from "../../gen/EngineFact";
 import type { IndexStat } from "../../gen/IndexStat";
-import type { JobEntry } from "../../gen/JobEntry";
-import type { JobExecutionTime } from "../../gen/JobExecutionTime";
-import type { MssqlAgentJobsSnapshot } from "../../gen/MssqlAgentJobsSnapshot";
-import type { MssqlExtendedEventObservation } from "../../gen/MssqlExtendedEventObservation";
-import type { MssqlExtendedEventsSnapshot } from "../../gen/MssqlExtendedEventsSnapshot";
 import type { NativeActivityIdentity } from "../../gen/NativeActivityIdentity";
 import type { ObservationBody } from "../../gen/ObservationBody";
 import type { Report } from "../../gen/Report";
 import type { Snapshot } from "../../gen/Snapshot";
 import type { SourceState } from "../../gen/SourceState";
 import type { TableStat } from "../../gen/TableStat";
-import { contextPreview } from "../../lib/context-preview";
-import { digits } from "../../lib/format";
 import { SOURCE_IDS } from "../../lib/health-sources";
 import { t } from "../../lib/i18n";
-import type { JobsViewEvidence, NativeEngineViews, NativeFailureViewEvidence } from "../engine-registry";
+import type { NativeEngineViews } from "../engine-registry";
 import { FullText } from "./FullText";
 import { CachedGrantStatement } from "./CachedGrantStatement";
 import { CdcEnrollment } from "./CdcEnrollment";
@@ -44,13 +36,11 @@ import { CompilerAdmission } from "./CompilerAdmission";
 import { configuredLogRateHealth } from "./ConfiguredLogRates";
 import { FindingEvidence } from "./FindingEvidence";
 import {
-  agentJobs,
   cachedRuntime,
   changeCapture,
   cleanupReads,
   compilerAdmission as compilerAdmissionRead,
   databasePropertiesRead as databasePropertiesReadOf,
-  extendedEvents,
   hyperscaleLogComponents as hyperscaleLogComponentsRead,
   managedInstanceResources as managedInstanceResourcesReadOf,
   memoryFailures as memoryFailuresRead,
@@ -71,33 +61,6 @@ import { MemoryFailureSourceIssue, RetainedMemoryFailures, memoryFailureReadIssu
 import { StorageConfiguration } from "./StorageConfiguration";
 import { TableSignalFacts } from "./TableSignalFacts";
 import { TemporalConfiguration } from "./TemporalConfiguration";
-
-export const AGENT_JOB_SOURCES = [
-  SOURCE_IDS.MSSQL_AGENT_JOBS,
-  SOURCE_IDS.MSSQL_AGENT_STEPS,
-  SOURCE_IDS.MSSQL_AGENT_HISTORY,
-  SOURCE_IDS.MSSQL_AGENT_CONTEXT,
-] as const;
-
-function agentJobsView(data: { snapshot: MssqlAgentJobsSnapshot; read_complete: boolean }): JobsViewEvidence {
-  return {
-    context: data.snapshot.context,
-    read_complete: data.read_complete,
-    sources: data.snapshot.sources,
-    observations: data.snapshot.observations,
-    fact: { engine: "mssql", fact: { kind: "agent-jobs", data } },
-  };
-}
-
-function extendedEventsView(data: MssqlExtendedEventsSnapshot): NativeFailureViewEvidence {
-  return {
-    source: data.source,
-    observed_from: data.observed_from,
-    observed_until: data.observed_until,
-    resource: data.resource,
-    fact: { engine: "mssql", fact: { kind: "extended-events", data } },
-  };
-}
 
 function mssqlHealthState(report: Report) {
   const sources = report.snapshot.sources ?? [];
@@ -255,23 +218,6 @@ function TransactionContext({ session, transaction }: { session: NativeActivityI
   </dl>;
 }
 
-function MssqlMetadata({ row }: { row: MssqlExtendedEventObservation }) {
-  const text = (value: string | null) => value === null ? t("ui.common.unknown") : contextPreview(value).text;
-  return <>
-    <dl>
-      <div><dt>{t("ui.native_failures.database_context")}</dt><dd>{text(row.database ?? row.database_id)}</dd></div>
-      <div><dt>{t("ui.native_failures.session_id")}</dt><dd>{text(row.session_id)}</dd></div>
-      <div><dt>{t("native_events.field.request")}</dt><dd>{text(row.request_id)}</dd></div>
-      <div><dt>{t("native_events.field.application")}</dt><dd>{text(row.client?.application ?? null)}</dd></div>
-      <div><dt>{t("native_events.field.user")}</dt><dd>{text(row.client?.user ?? null)}</dd></div>
-      <div><dt>{t("native_events.field.host")}</dt><dd>{text(row.client?.host ?? null)}</dd></div>
-      {row.kind.event === "error-reported" && <><div><dt>{t("ui.native_failures.error_code")}</dt><dd>{digits(String(row.kind.number))}</dd></div><div><dt>{t("ui.native_failures.severity")}</dt><dd>{digits(String(row.kind.severity))}</dd></div></>}
-    </dl>
-    <p className="muted">{t("native_events.context")}</p>
-    {row.statement.state === "available" && <details><summary>{t("native_events.statement")}</summary><pre className="mono" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", maxHeight: "18rem", overflow: "auto" }}>{row.statement.text}</pre></details>}
-  </>;
-}
-
 export const mssqlViews: NativeEngineViews = {
   configuredLogRateHealth,
   instanceHealth,
@@ -326,65 +272,5 @@ export const mssqlViews: NativeEngineViews = {
       };
     }
     return null;
-  },
-  extractJobs: (snapshot) => {
-    const data = agentJobs(snapshot);
-    return data ? agentJobsView(data) : null;
-  },
-  fromJobsFact: (fact: EngineFact) =>
-    fact.engine === "mssql" && fact.fact.kind === "agent-jobs" ? agentJobsView(fact.fact.data) : null,
-  resolveJobsHeader: (evidence: JobsViewEvidence) => {
-    if (
-      (evidence.fact.engine === "mssql" && evidence.fact.fact.kind === "agent-jobs")
-    ) {
-      return { source: AGENT_JOB_SOURCES[0], scope: t("view.mssql_agent_jobs.ui.scope"), title: t("view.mssql_agent_jobs.title") };
-    }
-    return null;
-  },
-  matchJobEntry: (entry: JobEntry, body: ObservationBody) => {
-    if (body.kind !== "engine" || body.data.engine !== "mssql") return false;
-    const fact = body.data.fact;
-    const shapeMatches = (entry.kind === "state" && (fact.kind === "mssql-agent-job" || fact.kind === "mssql-agent-step"))
-      || (entry.kind === "retained-run" && fact.kind === "mssql-agent-history" && fact.data.step_id === "0")
-      || (entry.kind === "retained-step" && fact.kind === "mssql-agent-history" && fact.data.step_id !== "0")
-      || (entry.kind === "agent-context" && fact.kind === "mssql-agent-context");
-    if (!shapeMatches) return false;
-    return "job_id" in fact.data ? fact.data.job_id === entry.row.job_id : entry.row.job_id === null;
-  },
-  renderJobExecutionTime: (time: JobExecutionTime) => {
-    if (time.kind === "mssql-agent-active") {
-      return <>
-        {time.observed_from && <NativeValue label={t("ui.jobs.execution.observed_from")} value={time.observed_from} />}
-        {time.observed_until && <NativeValue label={t("ui.jobs.execution.observed_until")} value={time.observed_until} />}
-        <NativeValue label={t("view.mssql_agent_jobs.field.observed_at")} value={time.observed_at} />
-        <NativeValue label={t("view.mssql_agent_jobs.field.started")} value={time.started_without_offset} />
-        {time.last_executed_step_id && <NativeValue label={t("view.mssql_agent_jobs.field.last_step")} value={time.last_executed_step_id} />}
-        {time.last_executed_step_without_offset && <NativeValue label={t("view.mssql_agent_jobs.field.last_step_time")} value={time.last_executed_step_without_offset} />}
-      </>;
-    }
-    if (time.kind === "mssql-local") {
-      return <>
-        <NativeValue label={t("view.mssql_agent_jobs.field.run_date")} value={time.run_date} />
-        <NativeValue label={t("view.mssql_agent_jobs.field.run_time")} value={time.run_time} />
-        <NativeValue label={t("view.mssql_agent_jobs.field.duration")} value={time.run_duration} />
-        <NativeValue label={t("ui.jobs.execution.local_role")} value={t("ui.jobs.execution.local_time_role", { role: time.history_written_time ? "written" : "start" })} />
-      </>;
-    }
-    return null;
-  },
-  extractNativeFailures: (snapshot) => {
-    const data = extendedEvents(snapshot);
-    return data ? extendedEventsView(data) : null;
-  },
-  fromNativeFailureFact: (fact: EngineFact) =>
-    fact.engine === "mssql" && fact.fact.kind === "extended-events" ? extendedEventsView(fact.fact.data) : null,
-  matchNativeFailureRow: (fact: EngineFact, position: number) => {
-    if (fact.engine !== "mssql" || fact.fact.kind !== "extended-events") return null;
-    const row = fact.fact.data.observations.find((item) => item.position === position);
-    if (!row) return null;
-    return {
-      eventTime: <p className="muted">{row.timestamp_utc ? t("ui.native_failures.event_time") : t("ui.native_failures.local_event_time")} <code>{contextPreview(row.timestamp_utc ?? row.timestamp ?? t("ui.common.unknown")).text}</code></p>,
-      metadata: <MssqlMetadata row={row} />,
-    };
   },
 };

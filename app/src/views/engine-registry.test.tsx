@@ -15,14 +15,14 @@ import { readsPerRun, resourceValue } from "./query-measurements";
 import { partial } from "../test/fixtures";
 import { jobsEvidence, JOBS_SOURCE } from "../test/jobs";
 import { t } from "../lib/i18n";
+import { extractNativeFailures, fromNativeFailureFact, matchNativeFailureRow } from "./failure-evidence";
+import { extractNativeJobs, fromNativeJobsFact, matchNativeJobEntry, renderNativeJobExecutionTime, resolveNativeJobsHeader } from "./job-evidence";
 import {
   archiveLookupPanels, archivePanels, extractNativeActivityHistory, extractNativeCleanupReads,
-  extractNativeFailures, extractNativeJobs, extractNativeSessionMemory, fromNativeFailureFact,
-  fromNativeJobsFact, hasNativeHealthEvidence, hasNativeHealthReadIssue, hasNativeInstanceResourceOriginals,
+  extractNativeSessionMemory, hasNativeHealthEvidence, hasNativeHealthReadIssue, hasNativeInstanceResourceOriginals,
   engineViews, hasNativeOperationalHealth, hasNativeTerminationHistory, healthLeadPanelFor, matchNativeCleanupFact,
-  matchNativeFailureRow, matchNativeJobEntry, NativeHealthPanels, NativeOperationalHealthCards,
-  NativeOperationalHealthDetails, NativeOperationalHealthLeadCards, NativeQueryWork, NativeSchemaIndexRows,
-  NativeSchemaTableHeaderPanels, renderNativeJobExecutionTime, resolveNativeJobsHeader, resolveNativeNodeHealthSummary,
+  NativeHealthPanels, NativeOperationalHealthCards, NativeOperationalHealthDetails, NativeOperationalHealthLeadCards,
+  NativeQueryWork, NativeSchemaIndexRows, NativeSchemaTableHeaderPanels, resolveNativeNodeHealthSummary,
 } from "./engine-registry";
 
 const engine = "eighth" as Engine;
@@ -78,7 +78,7 @@ test("registry lookup cannot alter published entries, product assets or panels",
   const product = productUi("postgres", "TimescaleDB 2.31")!;
   const logo = product.logo;
   expect(Reflect.set(product, "logo", "changed")).toBe(false);
-  expect(Reflect.set(engineViews("postgres")!, "extractJobs", undefined)).toBe(false);
+  expect(Reflect.set(engineViews("postgres")!, "CountedDeadlockDetails", undefined)).toBe(false);
   expect(engineBadgeLogo("postgres", "timescale")).toBe(logo);
   expect(engineBadgeLogo("mysql", "timescale")).toBeUndefined();
   expect(engineBadgeLogo("postgres", "mariadb")).toBeUndefined();

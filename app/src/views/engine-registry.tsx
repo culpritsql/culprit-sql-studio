@@ -1,6 +1,4 @@
 import type { TableSignalProps, FindingEvidenceProps } from "../components/BeyondTime";
-import type { JobsViewEvidence, JobsHeaderPresentation } from "../components/Jobs";
-import type { NativeFailureViewEvidence, NativeFailureRowPresentation } from "../components/RetainedNativeFailures";
 import type { ComponentType, ReactNode } from "react";
 import type { ArchiveLookupProps } from "../components/ProviderEvidencePanels";
 import type { ActivityHistory } from "../gen/ActivityHistory";
@@ -8,10 +6,7 @@ import type { CleanupSnapshot } from "../gen/CleanupSnapshot";
 import type { DatabaseIdentity } from "../gen/DatabaseIdentity";
 import type { DeadlockReport } from "../gen/DeadlockReport";
 import type { Engine } from "../gen/Engine";
-import type { EngineFact } from "../gen/EngineFact";
 import type { IndexStat } from "../gen/IndexStat";
-import type { JobEntry } from "../gen/JobEntry";
-import type { JobExecutionTime } from "../gen/JobExecutionTime";
 import type { ObservationBody } from "../gen/ObservationBody";
 import type { Pressure } from "../gen/Pressure";
 import type { QueryStat } from "../gen/QueryStat";
@@ -29,9 +24,6 @@ import { mysqlViews } from "./mysql";
 import { postgresViews } from "./postgres";
 import { sqliteViews } from "./sqlite";
 import { yugabyteViews } from "./yugabyte";
-
-export type { JobsViewEvidence, JobsHeaderPresentation } from "../components/Jobs";
-export type { NativeFailureViewEvidence, NativeFailureRowPresentation } from "../components/RetainedNativeFailures";
 
 export type StatementGrantProps = { snapshot: Snapshot; reference: StatementGrantReference };
 
@@ -71,14 +63,6 @@ export type NativeEngineViews = {
   SchemaIndexRows?: ComponentType<{ report: Report; index: IndexStat; sourceState: SourceState | null }>;
   extractCleanupReads?: (snapshot: Pick<Snapshot, "observations">) => CleanupSnapshot[];
   matchCleanupFact?: (body?: ObservationBody) => { detail: ReactNode } | null;
-  extractJobs?: (snapshot: Pick<Snapshot, "observations">) => JobsViewEvidence | null;
-  fromJobsFact?: (fact: EngineFact) => JobsViewEvidence | null;
-  resolveJobsHeader?: (evidence: JobsViewEvidence) => JobsHeaderPresentation | null;
-  matchJobEntry?: (entry: JobEntry, body: ObservationBody) => boolean;
-  renderJobExecutionTime?: (time: JobExecutionTime) => ReactNode | null;
-  extractNativeFailures?: (snapshot: Pick<Snapshot, "observations">) => NativeFailureViewEvidence | null;
-  fromNativeFailureFact?: (fact: EngineFact) => NativeFailureViewEvidence | null;
-  matchNativeFailureRow?: (fact: EngineFact, position: number) => NativeFailureRowPresentation | null;
   extractActivityHistory?: (snapshot: Pick<Snapshot, "observations">) => ActivityHistory | null;
   extractSessionMemory?: (snapshot: Pick<Snapshot, "observations">) => SessionMemorySnapshot | null;
   hasTerminationHistory?: (snapshot: Pick<Snapshot, "server" | "observations" | "sources">) => boolean;
@@ -208,50 +192,6 @@ export function matchNativeCleanupFact(body?: ObservationBody): { detail: ReactN
     if (match) return match;
   }
   return null;
-}
-
-export function extractNativeJobs(snapshot: Pick<Snapshot, "observations">): JobsViewEvidence | null {
-  for (const engine of ENGINES) {
-    const jobs = engineViews(engine)?.extractJobs?.(snapshot);
-    if (jobs) return jobs;
-  }
-  return null;
-}
-
-export function fromNativeJobsFact(fact: EngineFact): JobsViewEvidence | null {
-  return engineViews(fact.engine)?.fromJobsFact?.(fact) ?? null;
-}
-
-export function resolveNativeJobsHeader(evidence: JobsViewEvidence | null): JobsHeaderPresentation | null {
-  return evidence ? engineViews(evidence.fact.engine)?.resolveJobsHeader?.(evidence) ?? null : null;
-}
-
-export function matchNativeJobEntry(entry: JobEntry, body: ObservationBody): boolean {
-  return body.kind === "engine" && engineViews(body.data.engine)?.matchJobEntry?.(entry, body) === true;
-}
-
-export function renderNativeJobExecutionTime(time: JobExecutionTime): ReactNode | null {
-  for (const engine of ENGINES) {
-    const rendered = engineViews(engine)?.renderJobExecutionTime?.(time);
-    if (rendered) return rendered;
-  }
-  return null;
-}
-
-export function extractNativeFailures(snapshot: Pick<Snapshot, "observations">): NativeFailureViewEvidence | null {
-  for (const engine of ENGINES) {
-    const failures = engineViews(engine)?.extractNativeFailures?.(snapshot);
-    if (failures) return failures;
-  }
-  return null;
-}
-
-export function fromNativeFailureFact(fact: EngineFact): NativeFailureViewEvidence | null {
-  return engineViews(fact.engine)?.fromNativeFailureFact?.(fact) ?? null;
-}
-
-export function matchNativeFailureRow(fact: EngineFact, position: number): NativeFailureRowPresentation | null {
-  return engineViews(fact.engine)?.matchNativeFailureRow?.(fact, position) ?? null;
 }
 
 export function extractNativeActivityHistory(snapshot: Pick<Snapshot, "observations">): ActivityHistory | null {

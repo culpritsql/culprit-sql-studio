@@ -4,8 +4,9 @@ import type { JobsReport } from "../gen/JobsReport";
 import type { MssqlAgentJobsSnapshot } from "../gen/MssqlAgentJobsSnapshot";
 import type { Observation } from "../gen/Observation";
 import type { TimescaleJobsSnapshot } from "../gen/TimescaleJobsSnapshot";
-import { fromNativeJobsFact, type JobsViewEvidence } from "../views/engine-registry";
-import type { MysqlEvents } from "../views/mysql";
+import type { JobsViewEvidence } from "../components/Jobs";
+import { fromNativeJobsFact } from "../views/job-evidence";
+import type { MysqlEvents } from "../views/mysql/jobs";
 import { partial } from "./fixtures";
 
 export const JOBS_SOURCE = "timescale-jobs";

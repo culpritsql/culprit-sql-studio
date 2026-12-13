@@ -1,3 +1,4 @@
+import type { EngineFact } from "../gen/EngineFact";
 import type { IndexUsageScope } from "../gen/IndexUsageScope";
 import type { LoggedFailure } from "../gen/LoggedFailure";
 import type { Observation } from "../gen/Observation";
@@ -10,8 +11,26 @@ import type { SequenceCapacity } from "../gen/SequenceCapacity";
 import type { Snapshot } from "../gen/Snapshot";
 import type { SpaceUsage } from "../gen/SpaceUsage";
 import type { StatementCounterSnapshot } from "../gen/StatementCounterSnapshot";
+import { adapterFor, type EngineAdapters } from "./engine-adapters";
+import { ENGINES } from "./engines";
 
 type HasObservations = Pick<Snapshot, "observations">;
+
+export type FactReader<T> = { fromFact: (fact: EngineFact) => T | null };
+
+/** Retain roster order across sources and observation order within a single source. */
+export function firstNativeObservation<T>(snapshot: HasObservations, readers: EngineAdapters<FactReader<T>>): T | null {
+  for (const engine of ENGINES) {
+    const reader = adapterFor(readers, engine);
+    if (!reader) continue;
+    for (const { body } of snapshot.observations ?? []) {
+      if (body.kind !== "engine" || body.data.engine !== engine) continue;
+      const evidence = reader.fromFact(body.data);
+      if (evidence !== null) return evidence;
+    }
+  }
+  return null;
+}
 
 type BodyOfKind<K extends ObservationBody["kind"]> = {
   [V in ObservationBody as V["kind"]]: V["data"];

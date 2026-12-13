@@ -1,7 +1,8 @@
 import { sectionBody } from "../lib/report-sections";
 import { HealthTab as HealthFrame, type HealthTabProps } from "../components/Health";
+import { extractNativeFailures } from "./failure-evidence";
 import {
-  engineViews, extractNativeCleanupReads, extractNativeFailures, extractNativeSessionMemory,
+  engineViews, extractNativeCleanupReads, extractNativeSessionMemory,
   hasNativeHealthEvidence, hasNativeHealthReadIssue, hasNativeInstanceResourceOriginals, healthLeadPanelFor,
   NativeHealthPanels,
 } from "./engine-registry";
