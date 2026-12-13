@@ -28,7 +28,7 @@ use culprit_core::telemetry::*;
 mod local_capture;
 pub use local_capture::{
     FIXTURE_ROUTE_GENERATION, LocalCaptureFixture, LocalSnapshotCase, SourceAcquisitionCase, fixture_capture_route,
-    local_snapshot_evidence_cases,
+    fixture_collection_selection, local_snapshot_evidence_cases,
 };
 mod local_recovery;
 pub use local_recovery::collected_resource_recovery;
