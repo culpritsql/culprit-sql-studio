@@ -1080,10 +1080,8 @@ impl CulpritMcp {
                     let seconds = a
                         .seconds
                         .map(|seconds| {
-                            validate_argument(culprit_workspace::window::validate_wait_sample_seconds(
-                                seconds,
-                                culprit_workspace::window::MAX_AGENT_WAIT_SAMPLE_SECONDS,
-                            ))
+                            validate_argument(culprit_workspace::window::WaitSampleDuration::agent(seconds))
+                                .map(|duration| duration.seconds())
                         })
                         .transpose()?;
                     Ok((a, window, seconds))

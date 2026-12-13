@@ -291,6 +291,7 @@
   "engine.workspace.query_without_connection": "'{name}' isn't tied to a connection",
   "engine.workspace.query_without_connection_hint": "Pass the connection to run it on.",
   "engine.workspace.unreadable": "This workspace could not be prepared.",
+  "engine.workspace.wait_sample_duration": "Choose a wait sample duration between {min} and {max} seconds.",
   "service.cli.about": "Run a background collector with durable recovery and independent delivery.",
   "service.cli.config": "Collector configuration JSON file.",
   "service.cli.delivery_only": "Deliver archived telemetry without connecting to a source database or changing its ownership.",

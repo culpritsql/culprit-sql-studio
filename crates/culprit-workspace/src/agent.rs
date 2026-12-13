@@ -816,7 +816,8 @@ impl AgentRead<'_> {
 
     pub async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
         self.require_visible_grant()?;
-        let result = self.workspace.execution().wait_sample_on(self.admission.route(), seconds).await;
+        let duration = crate::window::WaitSampleDuration::agent(seconds)?;
+        let result = self.workspace.execution().wait_sample_on(self.admission.route(), duration).await;
         self.finish_visible_read(result)
     }
 

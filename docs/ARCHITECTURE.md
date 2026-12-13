@@ -126,24 +126,36 @@ becomes evidence. [PostgreSQL collection](../crates/engines/postgres/provider/sr
 
 ### Workspace services
 
-`Workspace` keeps the public API and owns its configured stores, checks, authentication and provider factories.
-It constructs borrowed services from those dependencies for each operation, so replacing a secret store or provider
-factory applies to subsequent calls without maintaining a second copy of configuration:
+A `Workspace` owns its configured stores, engine roster, checks, authentication and provider factories.
+Each handle borrows those dependencies. A new handle sees the current configuration without copying it.
 
-- `connection.rs::Connections` owns connection metadata, imports/discovery, credential and token resolution, certificates
-  and provider creation. It receives the stores, authentication handler and provider factories explicitly.
-- `scan.rs::Scan` owns one operation's clock, history enrichment, analysis handoff and persistence. Its clock starts
-  before provider authentication; the façade supplies the primary snapshot and handles rejected credentials. The
-  remaining operation receives a provider, report directory and checks, and consumes its scan context once.
-- `reporting.rs::Reports` owns saved-file replay, exact report/window selection, history, digest and advisor views.
-  It receives paths and checks, with no provider or secret store, so offline reads cannot open a database.
-- `execution.rs::Execution` combines connection resolution and report context for plans, live reads, queries and
-  session actions. Read-only, server-parser, production and confirmation guards stay at this boundary.
-- `event_context.rs::Events` combines the same dependencies for period comparisons, marks, historical events and
-  cloud context. Each operation uses that workspace's report directory and the requested period.
+- `workspace.connections()` returns `Connections`. It manages saved identities, imports, discovery, credentials,
+  certificates, telemetry recipes and provider creation. `ProbeRequest` selects a saved connection, a draft,
+  candidate settings or an SSH change.
+- `workspace.reports()` returns `Reports`. `ReportTarget::Latest` selects by `ReportOptions`, including the requested
+  window and workload population. `ReportTarget::Exact` pins a report ID. Offline replay, history, digest and
+  advisor reads use the admitted saved files and checks. Reports has no provider factory. A redacted export can
+  use the configured secret store to bind its redaction key.
+- `workspace.execution()` returns `Execution` for read-only queries, plans, live reads, dashboards and session
+  actions. It checks the saved route, read-only status, server parser, production policy and required approval.
+  `PreparedPlan` keeps a plan with its presentation policy. `PreparedLive` retains the engine that supplied the
+  session data, so a later alias change cannot select a different session classifier or disclosure policy.
+- `workspace.queries()` exposes the saved query store. Running a saved query goes through `Execution`.
+- `workspace.timeline()` returns `Timeline` for period comparisons, marks, historical events and cloud context.
+  Each operation uses that workspace's report directory and the requested period.
 
-Services do not hold a `Workspace` or call the façade to perform their work. Existing modules continue to own storage,
-provider registration, bounded host transports and pure analysis; services compose them without duplicating their rules.
+The caller passes an operation observation to `Workspace::scan` alongside a reference to `SnapshotOptions` or
+a `ScanRequest` with an application query log.
+`WindowMinutes` checks the one-minute to 90-day range at construction and during decoding. The scan clock starts
+before provider authentication. `Workspace::observed_probe` and `Workspace::scan_attempt` settle the underlying
+operation before projecting its acquisition evidence. The front door schedules work and decides when to publish.
+A publication refusal withholds the receipt as well as the result.
+
+The scan and replay paths both call `culprit_core::analysis::history::Preparation::apply`. Core admits the native
+snapshot facts and adapts them for `culprit_checks::history::trends::WorkloadPreparation`. Checks owns counter
+comparability, history windows, trends, baseline selection and period comparison. Workspace's `SavedHistory` in
+`reports/history.rs` inventories the files once per operation, reads the requested records and checks their owners.
+It supplies the `HistoryReader` and `ScanHistory` interfaces without putting disk access in analysis.
 
 `files.rs` owns the desktop export writer shared by query results, plans and reports: document extensions only,
 a plain filename, a size limit (`MAX_EXPORT_BYTES`) and exclusive creation in Downloads. Files inherit the folder's Windows access rules;
@@ -950,7 +962,7 @@ Rules every source follows:
 - **Date the counters.** Usage counters count from the latest moment they may have started: the server's start, a
   statistics reset, a database restored since (SQL Server's `create_date`), one that reopens with AUTO_CLOSE, MariaDB's
   userstat turned on. The collector dates what it can see (`IndexStat::counters_since`) and the scans add what they saw
-  (`culprit-workspace/src/history.rs::date_new_indexes`); absence waits a week from then.
+  (`culprit-core/src/analysis/history/indexes.rs::date_new_indexes`). Absence waits a week from then.
 
 ### Provider collection boundaries
 
@@ -1422,11 +1434,12 @@ schemas cannot establish one. Column-type context retains schema and target type
 their physical table is known. Redacted exports mask SQL values in typed facts as well as in properties, while
 preserving measurements and PostgreSQL's structural SubPlan references.
 
-`dashboard::refresh` applies a live read to an existing dashboard and returns `DashboardLive` (dashboard, sessions,
-optional error). Desktop polling calls `Workspace::dashboard_live`, so grades, attention and headlines share the CLI's
-implementation. The cold dashboard is pinned to the displayed report, and a reply from a previous connection, report
-or selected window is discarded. A failed read clears current measurements; incomplete visibility cannot establish
-zero blocked sessions. MCP returns the original numeric signal values, leaving display rounding to its consumer.
+`dashboard::refresh` applies the admitted engine's session policy to a live read and returns `DashboardLive`
+(dashboard, sessions, optional error). Blocking and the dashboard use the same `SessionActivity` classification.
+Desktop polling calls `workspace.execution().dashboard_live(...)` and shares the CLI's grading, attention and
+headline rules. The cold dashboard is pinned to the displayed report, and a reply from a previous connection,
+report or selected window is discarded. A failed read clears current measurements. Incomplete visibility cannot
+establish zero blocked sessions. MCP returns the original numeric signal values, leaving rounding to its consumer.
 
 PostgreSQL and YugabyteDB share HypoPG wire operations, with read-only/trust checks before virtual-index registration
 as well as planning. Native YSQL omits heap enrichment and retains the virtual-index label through native parsing and
