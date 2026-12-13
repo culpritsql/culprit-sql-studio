@@ -616,9 +616,9 @@ mod replication;
 fn ysql_termination_replays_as_one_historical_observation_without_contacting_a_node() {
     let node = "0123456789abcdef0123456789abcdef";
     let ended = "2020-01-01T11:59:59Z";
-    let reason = culprit_core::TerminationReason::TempFileLimit;
+    let reason = culprit_yugabyte_portable::reports::TerminationReason::TempFileLimit;
     let source = ysql_source(node, YB_TERMINATED_QUERIES_SOURCE);
-    let row_for = |emitter: &str, reason: culprit_core::TerminationReason| {
+    let row_for = |emitter: &str, reason: culprit_yugabyte_portable::reports::TerminationReason| {
         let point = YsqlTerminationObservation {
             node: node.into(),
             database_oid: 16384,
@@ -637,7 +637,11 @@ fn ysql_termination_replays_as_one_historical_observation_without_contacting_a_n
             )),
         ))
     };
-    for reason in [reason, culprit_core::TerminationReason::Sigkill, culprit_core::TerminationReason::Sigsegv] {
+    for reason in [
+        reason,
+        culprit_yugabyte_portable::reports::TerminationReason::Sigkill,
+        culprit_yugabyte_portable::reports::TerminationReason::Sigsegv,
+    ] {
         let rows = [row_for(node, reason)];
         let update = observe(&source, &rows, None, "ysql-retained");
         assert_eq!(update.revisions.len(), 1);
@@ -651,7 +655,9 @@ fn ysql_termination_replays_as_one_historical_observation_without_contacting_a_n
         let repeat = observe(&later, &rows, Some(&update.checkpoint), "ysql-replay");
         assert_eq!(repeat.revisions[0].episode.id, episode.id);
     }
-    for record in [row_for("different", reason), row_for(node, culprit_core::TerminationReason::Other)] {
+    for record in
+        [row_for("different", reason), row_for(node, culprit_yugabyte_portable::reports::TerminationReason::Other)]
+    {
         assert!(observe(&source, &[record], None, "ysql-quiet").revisions.is_empty());
     }
 }

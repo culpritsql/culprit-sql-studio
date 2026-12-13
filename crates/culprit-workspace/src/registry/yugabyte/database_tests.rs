@@ -447,7 +447,7 @@ async fn live_terminations_preserve_visibility_period_nodes_and_omit_raw_sql() {
         if h.events
             .iter()
             .filter(|e| {
-                e.reason == culprit_core::TerminationReason::TempFileLimit
+                e.reason == culprit_yugabyte_portable::reports::TerminationReason::TempFileLimit
                     && culprit_model::format::epoch_seconds(&e.ended_at).unwrap() >= began
             })
             .count()

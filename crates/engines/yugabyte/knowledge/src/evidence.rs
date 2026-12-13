@@ -3,93 +3,19 @@ use chrono::DateTime;
 use culprit_model::i18n::ReportText;
 use culprit_model::{
     Counter, LocalizedText, MeasurementScope, ObservationBounds, Result, plan::digest, waits::ActivityHistory,
-    workload::CounterScope,
 };
 use culprit_protocol::{CollectionStop, CollectionTarget, SourcePartition};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{docdb::TerminationReason, maintenance_progress::YsqlMaintenanceProgressObservation};
+use crate::maintenance_progress::YsqlMaintenanceProgressObservation;
+use culprit_yugabyte_portable::reports::{
+    MemoryLimit, NodeResource, NodeResources, ProcessMemory, QueryTermination, TerminationHistory, TerminationReason,
+};
 
 pub mod incidents;
 
 type SensitiveVisitor<'a> = dyn FnMut(culprit_model::SensitiveKind, &str) + 'a;
-
-/// Shared node measurements, separate from the selected database's pressure signals and workload period.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_yugabyte_portable::ID)]
-pub struct NodeResources {
-    pub source: LocalizedText,
-    pub observed_from: String,
-    pub observed_until: String,
-    pub nodes_expected: Option<usize>,
-    pub partial: bool,
-    pub notes: Vec<LocalizedText>,
-    pub nodes: Vec<NodeResource>,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
-pub struct NodeResource {
-    pub node: String,
-    pub available: bool,
-    pub cpu_user_fraction: Option<f64>,
-    pub cpu_system_fraction: Option<f64>,
-    pub host_memory_total_bytes: Option<f64>,
-    pub host_memory_available_bytes: Option<f64>,
-    pub host_memory_free_bytes: Option<f64>,
-    pub process_memory: Option<ProcessMemory>,
-}
-
-/// A process's tracked allocation; it is not necessarily RSS or the memory of SQL backend processes.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
-pub struct ProcessMemory {
-    pub name: LocalizedText,
-    pub tracked_bytes: Option<f64>,
-    pub hard_limit: Option<MemoryLimit>,
-    pub soft_limit: Option<MemoryLimit>,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq)]
-#[serde(tag = "kind", content = "bytes", rename_all = "kebab-case")]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
-pub enum MemoryLimit {
-    Unlimited,
-    Bytes(f64),
-}
-
-/// An evictable native buffer of unexpected terminations. It has no complete failure count or workload denominator.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_yugabyte_portable::ID)]
-pub struct TerminationHistory {
-    pub source: LocalizedText,
-    pub requested_start: String,
-    pub requested_end: String,
-    pub scope: CounterScope,
-    pub nodes: Vec<String>,
-    pub visibility: LocalizedText,
-    pub partial: bool,
-    pub notes: Vec<LocalizedText>,
-    pub events: Vec<QueryTermination>,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
-pub struct QueryTermination {
-    pub query_id: Option<String>,
-    pub node: Option<String>,
-    pub started_at: Option<String>,
-    pub ended_at: String,
-    pub reason: TerminationReason,
-}
 
 pub const YSQL_OPERATIONAL_SOURCE_PREFIX: &str = "ysql-operational-";
 pub const YB_TERMINATED_QUERIES_SOURCE: &str = "yb_terminated_queries";

@@ -9,7 +9,6 @@ use super::{
     CollectionDescription, CounterIncidentInterval, Deserialize, NativeRecordIdentity, ObservationBounds,
     ReplicationPressureTrigger, Serialize, TS, TelemetryRecord,
 };
-use crate::TerminationReason;
 use crate::telemetry::diagnostics::positive;
 use crate::telemetry::replication_trends::ReplicationMemberReceipt;
 use crate::telemetry::{
@@ -33,6 +32,7 @@ use culprit_postgres_knowledge::{
 };
 use culprit_protocol::canonical_time;
 use culprit_yugabyte_knowledge::evidence::incidents::node_at_hard_limit;
+use culprit_yugabyte_portable::reports::TerminationReason;
 pub use postgres::PostgresCleanupPin;
 pub(in crate::telemetry) use postgres::PostgresCleanupRoster;
 pub use replication::{MysqlPurgedGtids, ReplicationIncident, mysql_purged_gtids_from_observation};

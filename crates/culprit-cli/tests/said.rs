@@ -606,10 +606,11 @@ async fn cli_and_mcp_publish_the_same_saved_sections_from_the_original() {
 
 #[tokio::test]
 async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
-    use culprit_core::{NodeResource, NodeResources, SnapshotDraft, TerminationHistory, WaitStat, facts::yugabyte};
+    use culprit_core::{SnapshotDraft, WaitStat, facts::yugabyte};
     use culprit_model::AuthKind;
     use culprit_portable_roster::engine_ids;
     use culprit_workspace::{AgentAccess, NewConnection, Workspace, reports};
+    use culprit_yugabyte_portable::reports::{NodeResource, NodeResources, TerminationHistory};
     use serde_json::{Value, json};
     use std::sync::Arc;
 
