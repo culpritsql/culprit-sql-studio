@@ -130,7 +130,7 @@ pub(crate) fn analyze_operational_original_registered(
             _ => return Err(locate_error!(invalid())),
         }
     } else if source.observation.events().is_some() {
-        populate_deadlocks(original, &mut snapshot, engine)?;
+        populate_deadlocks(original, &mut snapshot, engine, &mut measured)?;
     } else {
         return Err(locate_error!(invalid()));
     }
@@ -194,6 +194,7 @@ fn populate_deadlocks(
     original: &dyn OriginalProjection<NativeProjection>,
     snapshot: &mut Snapshot,
     engine: RetainedAccess<'_>,
+    measured: &mut OperationalEvidence,
 ) -> Result<()> {
     let history = crate::deadlock::retained(original.source(), engine.owner())?;
     let events = original.records().iter().map(|row| match &row.row().record {
@@ -201,7 +202,7 @@ fn populate_deadlocks(
         _ => Err(locate_error!(invalid())),
     });
     let complete = original.is_read_complete();
-    snapshot.deadlocks = history.report(events, complete)?;
+    snapshot.deadlocks = history.report(events, complete, measured)?;
     let state = match &snapshot.deadlocks {
         None => SourceState::Unavailable,
         Some(report) if report.deadlocks.is_empty() => SourceState::Empty,

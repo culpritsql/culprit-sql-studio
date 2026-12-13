@@ -817,7 +817,8 @@ fn retained_deadlocks_refuse_repeated_graphs_and_events_outside_the_qualified_wi
     assert!(bind(crate::fixture_admission::fixture_engine(engine_ids::SQLITE)).is_err());
     let replay = bind(owner).unwrap();
     let TelemetryRecord::Deadlock(mut event) = sample_deadlock_record() else { unreachable!() };
-    assert!(replay.report([Ok(&event), Ok(&event)].into_iter(), true).is_err());
+    let mut measured = culprit_evidence::original_projection::finding::OperationalEvidence::bind(&buffer.projection());
+    assert!(replay.report([Ok(&event), Ok(&event)].into_iter(), true, &mut measured).is_err());
     event.at.clone_from(&history.until);
     assert!(replay.graph(&event).is_err());
 }
@@ -848,6 +849,7 @@ fn retained_deadlock_groups_do_not_borrow_other_objects_event_receipts() {
         .map(|row| row.inputs.as_slice())
         .collect::<Vec<_>>();
     assert_eq!(links.len(), 2);
+    assert!(gold.findings.iter().all(|row| row.finding.facts.deadlock_group.is_none()));
     let invoices = [original.reference(1).unwrap()];
     let orders = [original.reference(0).unwrap(), original.reference(2).unwrap()];
     assert!(links.contains(&invoices.as_slice()));

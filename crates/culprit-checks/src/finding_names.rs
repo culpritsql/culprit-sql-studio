@@ -397,6 +397,7 @@ fn redact_finding_text<F>(
     // Original editor locations authorize edits only in the original private document.
     facts.statement = None;
     facts.storage_point = None;
+    facts.deadlock_group = None;
     if let Some(title) = &mut facts.messages.title {
         culprit_model::redact::redact_recorded_message(title, &recorded_prose);
         finding.title = title.render();
