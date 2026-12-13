@@ -78,3 +78,32 @@ fn word(_: &Wording<'_>, case: &TableAdvice) -> Words {
         ..Default::default()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_json_advice_requires_the_exact_native_table_and_schema() {
+        let table = crate::catalog_scan::project_table(
+            &[("schema_name".into(), "Public".into()), ("table_name".into(), "Orders".into())].into(),
+            |_| None,
+        );
+        let column = |schema: &str, table: &str, name: &str| ColumnInfo {
+            schema: schema.into(),
+            table: table.into(),
+            name: name.into(),
+            data_type: "json".into(),
+            nullable: false,
+            default: None,
+            generated: false,
+            ordinal: 1,
+        };
+        let mut catalog =
+            vec![column("Public", "orders", "foreign_table"), column("public", "Orders", "foreign_schema")];
+        assert!(assess(&table, 100_000.0, &catalog).is_none());
+        catalog.push(column("Public", "Orders", "payload"));
+        let advice = assess(&table, 100_000.0, &catalog).unwrap();
+        assert_eq!(advice.columns, ["payload"]);
+    }
+}
