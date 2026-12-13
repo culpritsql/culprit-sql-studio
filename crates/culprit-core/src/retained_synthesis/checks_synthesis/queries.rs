@@ -51,7 +51,8 @@ pub(super) fn findings(
             return Err(locate_error!(invalid()));
         }
         for (finding, redacted) in analysis.findings.iter().zip(words) {
-            let FindingEvidence { query, inputs } = history.finding(&analysis.query_inputs, &finding.queries)?;
+            let FindingEvidence { query, inputs } =
+                history.finding(&analysis.population, &analysis.query_inputs, &finding.queries)?;
             let mut derived = context.finding(database.clone(), redacted, inputs, query);
             derived.project_links(context.engine.owner().spec());
             findings.admit_projected(finding, derived, context.budget)?;
@@ -191,14 +192,17 @@ mod tests {
         let link = |id: &str| QueryRef { id: id.into(), plan_node: None, note: None };
         finding.queries = vec![link(&query.query_id)];
         let history = HistoryInput::<NativeRange>::require(&original).unwrap().index(None).unwrap();
-        let known = history.finding(&analysis.query_inputs, &finding.queries).unwrap();
+        let known = history.finding(&analysis.population, &analysis.query_inputs, &finding.queries).unwrap();
         assert_eq!(known.query.unwrap().identity.query_id, query.references.query.as_ref().unwrap().native.id);
         assert!(!known.inputs.is_empty());
         let mut substituted = analysis.query_inputs.clone();
         substituted[0].measurements[0].native.id = "unrecorded-fragment".into();
-        assert!(history.finding(&substituted, &finding.queries).is_err());
+        assert!(history.finding(&analysis.population, &substituted, &finding.queries).is_err());
+        let mut rekeyed = analysis.query_inputs.clone();
+        rekeyed[0].query_id = "another-query".into();
+        assert!(history.finding(&analysis.population, &rekeyed, &[link("another-query")]).is_err());
         finding.queries.push(link("absent-from-this-population"));
-        let mixed = history.finding(&analysis.query_inputs, &finding.queries).unwrap();
+        let mixed = history.finding(&analysis.population, &analysis.query_inputs, &finding.queries).unwrap();
         assert_eq!(mixed.inputs, known.inputs);
         assert!(mixed.query.is_none());
     }

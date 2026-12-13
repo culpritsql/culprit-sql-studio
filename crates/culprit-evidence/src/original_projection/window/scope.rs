@@ -56,6 +56,12 @@ impl QuerySource<'_> {
         population: &CollectedQueryPopulation,
         input: &CollectedQueryInput,
     ) -> Result<String> {
+        let first = Self::representative(input)?;
+        self.window_key(population, &input.references, first)
+    }
+
+    /// The common key can omit a plan only for true cohort members.
+    pub(super) fn representative(input: &CollectedQueryInput) -> Result<&NativeMeasurementKey> {
         let first = input.measurements.first().ok_or_else(|| locate_error!(invalid()))?;
         if input.measurements.iter().any(|key| {
             key.cohort != first.cohort
@@ -65,7 +71,7 @@ impl QuerySource<'_> {
         }) {
             return Err(locate_error!(invalid()));
         }
-        self.window_key(population, &input.references, first)
+        Ok(first)
     }
 
     pub(super) fn group_key(
