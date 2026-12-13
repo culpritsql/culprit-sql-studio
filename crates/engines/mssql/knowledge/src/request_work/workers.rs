@@ -309,6 +309,14 @@ impl<Request> MssqlWorkerStarvationPoint<Request> {
 }
 
 impl<Request: WorkerRequestObservation> MssqlWorkerStarvationPoint<Request> {
+    pub fn coverage(&self) -> culprit_model::StateSourceCoverage {
+        culprit_model::StateSourceCoverage::observed(
+            crate::source_read::WORKER_QUEUE_SOURCE.into(),
+            1,
+            self.is_complete_scope(),
+        )
+    }
+
     pub fn is_complete_scope(&self) -> bool {
         !self.tasks_limited
             && !self.waits_limited

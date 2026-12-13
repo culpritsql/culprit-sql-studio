@@ -10,9 +10,8 @@ use crate::{
     telemetry::*,
 };
 use culprit_model::error::Result;
-use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop, time::SourceContinuity};
+use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mssql::{request_work::task_space::TaskSpaceRead, row::invalid_data};
-use culprit_protocol::SourcePartition;
 
 pub fn bind_task_space_snapshot(
     read: culprit_mssql::request_work::task_space::NativeTaskSpaceSnapshot,
@@ -45,60 +44,48 @@ pub fn task_space_request(request: &CollectionRequest) -> Result<Option<culprit_
     }
 }
 fn bind_task_space(read: TaskSpaceRead, request: &CollectionRequest) -> Result<FrozenObservation> {
-    let TaskSpaceRead { context, snapshot, complete_scope, error_code } = read;
-    let source = culprit_mssql::read_sources::activity::TASK_SPACE.id;
-    if snapshot.source != source
-        || !snapshot.is_valid()
-        || snapshot.observed_from != context.observed_from
-        || snapshot.observed_until != context.observed_until
-    {
-        return Err(invalid_data());
-    }
-    let count = u32::try_from(snapshot.observations.len()).map_err(|_| invalid_data())?;
-    let mut coverage = StateSourceCoverage::observed(source.into(), count, complete_scope);
-    coverage.error_code = error_code;
-    let header = StateSnapshotDescription {
-        dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TaskSpace)),
-        observed_from: snapshot.observed_from,
-        observed_until: snapshot.observed_until,
-        records: count,
-        sources: vec![coverage],
-    };
-    let target = context.target.clone();
-    let (partition, observation) = match &request.selection {
+    let coverage = read.coverage()?;
+    let TaskSpaceRead { context, snapshot, .. } = read;
+    let description = match &request.selection {
         CollectionSelection::SourceRead { focus, execution } => {
             if !execution.matches_context(&context) {
                 return Err(CollectionStop::SourceChanged.error());
             }
-            (
-                SourcePartition::Target,
-                SourceObservation::source_read(header, focus.question, focus.key()?, Box::new(context)),
-            )
+            focus.snapshot_description(
+                SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors),
+                context,
+                coverage,
+            )?
         }
-        _ => (
-            context.partition,
-            SourceObservation::local_resource(header, context.database_writable.ok_or_else(invalid_data)?),
-        ),
+        CollectionSelection::Snapshot {
+            dataset: dataset @ SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TaskSpace)),
+            input: None,
+        } => {
+            let header = StateSnapshotDescription::single_source(*dataset, &context, coverage)?;
+            CollectionDescription {
+                target: context.target,
+                partition: context.partition,
+                source: snapshot.source,
+                continuity: SourceContinuity::Unverified,
+                observation: SourceObservation::local_resource(
+                    header,
+                    context.database_writable.ok_or_else(invalid_data)?,
+                ),
+            }
+        }
+        _ => return Err(invalid_data()),
     };
     let records = snapshot
         .observations
         .into_iter()
         .map(|row| {
-            let key = row.key()?;
-            Ok(TelemetryRecord::Operational(crate::Observation::engine_sample(
-                source,
-                key,
-                MssqlFact::TaskSpace(Box::new(row.map_request(bind_activity_point))).into(),
-            )))
+            super::operational_capture::native_sample(
+                &description.source,
+                MssqlFact::TaskSpace(Box::new(row.map_request(bind_activity_point))),
+            )
+            .map(TelemetryRecord::Operational)
         })
         .collect::<Result<_>>()?;
-    let description = CollectionDescription {
-        partition,
-        target,
-        source: source.into(),
-        continuity: SourceContinuity::Unverified,
-        observation,
-    };
     Ok(FrozenObservation { description, records })
 }
 pub fn bind_task_space_capture(

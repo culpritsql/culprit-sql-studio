@@ -1,7 +1,7 @@
 //! Qualify the retained parent before a grant lookup, and bind its exact native participant closure on return.
 
 use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
 use super::bind_execution_grant;
 use crate::{
@@ -9,9 +9,8 @@ use crate::{
     telemetry::{NativeDataset, SnapshotInput, *},
 };
 use culprit_model::error::Result;
-use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop, time::SourceContinuity};
+use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mssql::request_work::memory::capture::{GrantLookup, GrantRead};
-use culprit_protocol::SourcePartition;
 
 fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
@@ -46,56 +45,55 @@ pub fn grant_request(request: &CollectionRequest) -> Result<Option<GrantLookup>>
 }
 
 fn bind_grant_read(read: GrantRead, request: &CollectionRequest) -> Result<FrozenObservation> {
-    let GrantRead { context, complete_scope, participants, grants } = read;
-    let source = crate::source_id::CURRENT_REQUEST_MEMORY;
-    let records = u32::try_from(grants.len()).map_err(|_| invalid())?;
-    let snapshot = StateSnapshotDescription {
-        dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
-        observed_from: context.observed_from.clone(),
-        observed_until: context.observed_until.clone(),
-        records,
-        sources: vec![StateSourceCoverage::observed(source.into(), records, complete_scope)],
-    };
-    let (target, partition, observation) = match (&request.selection, participants) {
-        (CollectionSelection::Snapshot { input: None, .. }, None) => {
-            (context.target, context.partition, SourceObservation::plain_snapshot(snapshot))
+    let coverage = read.coverage()?;
+    let GrantRead { context, participants, grants, .. } = read;
+    let description = match &request.selection {
+        CollectionSelection::Snapshot {
+            dataset: dataset @ SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
+            input,
+        } => {
+            let snapshot = StateSnapshotDescription::single_source(*dataset, &context, coverage)?;
+            let observation = match (input, participants) {
+                (None, None) => SourceObservation::plain_snapshot(snapshot),
+                (
+                    Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(parent), .. }),
+                    Some(participants),
+                ) => {
+                    let result = participants.bind(parent, &context, &grants)?;
+                    super::focused_request_memory(snapshot, Box::new(result))
+                }
+                _ => return Err(invalid()),
+            };
+            CollectionDescription {
+                target: context.target,
+                partition: context.partition,
+                source: crate::source_id::CURRENT_REQUEST_MEMORY.into(),
+                continuity: SourceContinuity::Unverified,
+                observation,
+            }
         }
-        (
-            CollectionSelection::Snapshot {
-                input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(parent), .. }),
-                ..
-            },
-            Some(participants),
-        ) => {
-            let result = participants.bind(parent, &context, &grants)?;
-            (context.target, context.partition, super::focused_request_memory(snapshot, Box::new(result)))
-        }
-        (CollectionSelection::SourceRead { focus, execution }, Some(participants)) => {
+        CollectionSelection::SourceRead { focus, execution } => {
             if !execution.matches_context(&context) {
                 return Err(CollectionStop::SourceChanged.error());
             }
-            participants.bind(focus.output_request().ok_or_else(invalid)?, &context, &grants)?;
-            (
-                context.target.clone(),
-                SourcePartition::Target,
-                SourceObservation::source_read(snapshot, focus.question, focus.key()?, Box::new(context)),
-            )
+            participants.ok_or_else(invalid)?.bind(focus.output_request().ok_or_else(invalid)?, &context, &grants)?;
+            focus.snapshot_description(
+                SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention),
+                context,
+                coverage,
+            )?
         }
         _ => return Err(invalid()),
-    };
-    let description = CollectionDescription {
-        target,
-        partition,
-        source: source.into(),
-        continuity: SourceContinuity::Unverified,
-        observation,
     };
     let records = grants
         .into_iter()
         .map(bind_execution_grant)
         .map(|grant| {
-            super::operational_capture::native_sample(source, super::MssqlFact::ExecutionGrant(Box::new(grant)))
-                .map(TelemetryRecord::Operational)
+            super::operational_capture::native_sample(
+                &description.source,
+                super::MssqlFact::ExecutionGrant(Box::new(grant)),
+            )
+            .map(TelemetryRecord::Operational)
         })
         .collect::<Result<_>>()?;
     Ok(FrozenObservation { description, records })

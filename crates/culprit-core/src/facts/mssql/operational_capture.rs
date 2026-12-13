@@ -12,12 +12,8 @@ use culprit_mssql::operations::current::OperationalFrame;
 use culprit_protocol::NativeReadContext;
 
 /// Live rows use the same source and key rules as their replayed native facts.
-pub(super) fn native_sample(
-    source: impl Into<culprit_model::SourceId>,
-    fact: super::MssqlFact,
-) -> Result<crate::Observation> {
-    let source = source.into();
-    if !fact.matches_sample_source(source.as_str()) {
+pub(super) fn native_sample(source: &str, fact: super::MssqlFact) -> Result<crate::Observation> {
+    if !fact.matches_sample_source(source) {
         return Err(culprit_mssql::row::invalid_data());
     }
     Ok(crate::Observation::engine_sample(source, fact.sample_key()?, fact.into()))

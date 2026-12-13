@@ -28,6 +28,17 @@ pub struct GrantRead {
     pub grants: Vec<NativeExecutionGrant>,
 }
 
+impl GrantRead {
+    pub fn coverage(&self) -> Result<culprit_model::StateSourceCoverage> {
+        let records = u32::try_from(self.grants.len()).map_err(|_| CollectionStop::InvalidPage.error())?;
+        Ok(culprit_model::StateSourceCoverage::observed(
+            culprit_model::Source::CURRENT_REQUEST_MEMORY.name.into(),
+            records,
+            self.complete_scope,
+        ))
+    }
+}
+
 impl GrantLookup {
     pub fn for_request<N: RequestSession, L: ActivityLock>(
         focus: &ActivityRequestFocus<RequestPoint<N, L>>,

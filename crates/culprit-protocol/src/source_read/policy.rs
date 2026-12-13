@@ -27,6 +27,18 @@ pub struct SnapshotQuestion<Dataset> {
 }
 
 impl<Dataset: Copy> SnapshotQuestion<Dataset> {
+    /// A named selector is part of the proof even if the bounded read returned no records.
+    pub fn single_source(
+        self,
+        context: &crate::NativeReadContext,
+        coverage: culprit_model::StateSourceCoverage,
+    ) -> culprit_model::Result<crate::StateSnapshotDescription<Dataset>> {
+        if self.policy.source.is_some_and(|source| source != coverage.source) {
+            return Err(crate::invalid_page());
+        }
+        crate::StateSnapshotDescription::single_source(self.dataset, context, coverage)
+    }
+
     /// Binding the native dataset into the installed roster must preserve the read's entire policy.
     pub const fn bind<Bound>(self, dataset: Bound) -> SnapshotQuestion<Bound> {
         SnapshotQuestion { dataset, policy: self.policy, rows: self.rows }

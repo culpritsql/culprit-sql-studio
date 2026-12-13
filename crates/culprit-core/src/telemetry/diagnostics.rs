@@ -43,7 +43,7 @@ pub use originals::{
 use culprit_protocol::DiagnosticInputs;
 pub use culprit_protocol::DiagnosticRecoveryProof;
 pub use culprit_protocol::MAX_DIAGNOSTIC_INPUTS;
-pub const DIAGNOSTIC_CONTROLLER_VERSION: u32 = 21;
+pub const DIAGNOSTIC_CONTROLLER_VERSION: u32 = 22;
 pub use culprit_protocol::source_observation::DIAGNOSTICS_SOURCE;
 
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};

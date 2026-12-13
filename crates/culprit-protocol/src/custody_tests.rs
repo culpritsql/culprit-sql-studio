@@ -4,23 +4,23 @@ use serde_json::Value;
 #[test]
 fn original_export_sha256_uses_the_canonical_record_without_a_line_terminator() {
     let bytes = concat!(
-        r#"{"format_version":95,"representation_version":7,"capture":{"observation_id":"fixture","revision":null},"#,
+        r#"{"format_version":96,"representation_version":8,"capture":{"observation_id":"fixture","revision":null},"#,
         r#""batch_id":"4d0a88c95ae7faee9e32f5a5bdae8c606d36bff61985fb7701ade1f5395b731b","#,
         r#""record_id":null,"record":{"waiting":null}}"#,
     );
     let export = ExportedRecord::<Value>::decode_current(bytes.as_bytes()).unwrap();
     assert_eq!(export.batch_id, batch_id("fixture", TelemetryStream::QueryWaits).unwrap());
     assert_eq!(serde_json::to_string(&export).unwrap(), bytes);
-    assert_eq!(export.payload_sha256().unwrap(), "a3d14c8f073ae020e0428d6d3ab7ab7be7cdaf0bbde2e5dab86f1ddd89df945a");
+    assert_eq!(export.payload_sha256().unwrap(), "9f3a412bfdf94acd89ec86b2dfb90fbbe4582388819157a908ede79c6a07a7b3");
 }
 
 #[test]
 fn unsupported_original_versions_are_refused_before_the_native_record() {
     use culprit_model::{ErrorDetail, error_detail::DeliveryProblem};
     for (bytes, problem) in [
-        (r#"{"format_version":94,"representation_version":7}"#, DeliveryProblem::UnsupportedSchema),
-        (r#"{"format_version":95,"representation_version":6,"record":false}"#, DeliveryProblem::UnsupportedSchema),
-        (r#"{"format_version":95,"representation_version":7,"record":false}"#, DeliveryProblem::Integrity),
+        (r#"{"format_version":95,"representation_version":8}"#, DeliveryProblem::UnsupportedSchema),
+        (r#"{"format_version":96,"representation_version":7,"record":false}"#, DeliveryProblem::UnsupportedSchema),
+        (r#"{"format_version":96,"representation_version":8,"record":false}"#, DeliveryProblem::Integrity),
     ] {
         let error = ExportedRecord::<String>::decode_current(bytes.as_bytes()).unwrap_err();
         assert_eq!(error.detail, Some(ErrorDetail::Delivery(problem)));
@@ -30,7 +30,7 @@ fn unsupported_original_versions_are_refused_before_the_native_record() {
 #[test]
 fn manifest_keeps_nulls_and_omits_only_absent_investigation_provenance() {
     let bytes = concat!(
-        r#"{"format_version":95,"capture":{"observation_id":"fixture","revision":null},"#,
+        r#"{"format_version":96,"capture":{"observation_id":"fixture","revision":null},"#,
         r#""started_at":"2020-01-01T00:00:00Z","finished_at":null,"request":{"budget":1},"#,
         r#""description":null,"status":{"state":"incomplete","reason":"pending"},"#,
         r#""source_queries":0,"read_metrics":null,"directory_synced":false,"files":[],"#,

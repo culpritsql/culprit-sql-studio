@@ -354,6 +354,18 @@ pub struct PostgresSubtransactionCache<Actor> {
     #[serde(deserialize_with = "Option::deserialize")]
     pub overflowed: Option<bool>,
 }
+impl<Actor> PostgresSubtransactionCache<Actor> {
+    pub fn map_actor<Bound>(self, bind: impl FnOnce(Actor) -> Bound) -> PostgresSubtransactionCache<Bound> {
+        PostgresSubtransactionCache {
+            actor: bind(self.actor),
+            backend_id: self.backend_id,
+            transaction_started_at: self.transaction_started_at,
+            cached_subxids: self.cached_subxids,
+            overflowed: self.overflowed,
+        }
+    }
+}
+
 impl<Actor: TransactionActor> PostgresSubtransactionCache<Actor> {
     pub fn is_valid(&self) -> bool {
         let Some(actor) = self.actor.transaction_witness() else { return false };
@@ -401,7 +413,40 @@ pub struct TransactionRead {
     pub context: culprit_protocol::NativeReadContext,
     pub point: Option<Box<NativeTransactionPoint>>,
 }
+
 impl<Actor: TransactionActor> PostgresTransactionMetadata<Actor> {
+    pub fn map_actors<Bound: TransactionActor>(
+        self,
+        mut bind: impl FnMut(Actor) -> Bound,
+    ) -> PostgresTransactionMetadata<Bound> {
+        PostgresTransactionMetadata {
+            observed_at: self.observed_at,
+            database_oid: self.database_oid,
+            database: self.database,
+            focus: self.focus,
+            request_end: self.request_end,
+            caches: self.caches.into_iter().map(|cache| cache.map_actor(&mut bind)).collect(),
+            cache_rows: self.cache_rows,
+            cache_limited: self.cache_limited,
+            slrus: self.slrus,
+            retention: self.retention,
+            retainer_rows: self.retainer_rows,
+            retainer_limited: self.retainer_limited,
+        }
+    }
+
+    pub fn coverage(point: Option<&Self>) -> culprit_model::StateSourceCoverage {
+        let mut coverage = culprit_model::StateSourceCoverage::observed(
+            POSTGRES_TRANSACTION_METADATA_SOURCE.into(),
+            u32::from(point.is_some()),
+            point.is_none_or(Self::observation_is_complete),
+        );
+        if point.is_some_and(|point| point.cache_limited || point.retainer_limited) {
+            coverage.stopped = Some(CollectionStop::RowLimit);
+        }
+        coverage
+    }
+
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));

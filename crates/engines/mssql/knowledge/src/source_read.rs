@@ -211,6 +211,17 @@ mod tests {
     }
 
     #[test]
+    fn empty_worker_coverage_still_requires_the_registered_worker_queue() {
+        let (context, _) = fixture::local();
+        let worker = definition(MssqlQuestion::WorkerStarvation);
+        let empty = |source: &str| culprit_model::StateSourceCoverage::observed(source.into(), 0, false);
+        let snapshot = worker.single_source(&context, empty(WORKER_QUEUE_SOURCE)).unwrap();
+        assert_eq!(snapshot.records, 0);
+        assert!(matches!(snapshot.dataset, QuestionDataset::Native(MssqlDataset::WorkerStarvation)));
+        assert!(worker.single_source(&context, empty(crate::read_sources::activity::TASK_SPACE.id)).is_err());
+    }
+
+    #[test]
     fn worker_question_and_log_component_question_keep_distinct_native_populations() {
         let worker = definition(MssqlQuestion::WorkerStarvation);
         assert!(matches!(worker.policy.authority, ReadAuthority::LocalOrShared));
