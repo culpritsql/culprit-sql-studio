@@ -100,32 +100,9 @@ impl SqlExecutor {
                 let session = self.connector.connect_settled(INTERACTIVE).await?;
                 let outcome = async {
                     let client = session.client();
-                    let parameters = parameter_count(client, statement).await?;
+                    let parameterized = has_parameters(client, statement).await?;
                     let elevated = trust::on_catalog(&mut crate::BorrowedQuery(client), policy.elevated).await?;
-                    if parameters == 0 {
-                        trust::begin(&mut crate::BorrowedQuery(client), elevated, policy).await?;
-                        let explained = explain_text(
-                            client,
-                            &self.connector,
-                            decoder,
-                            &(policy.estimated)(statement),
-                            PlanKind::Estimated,
-                            statement,
-                        )
-                        .await;
-                        trust::end(&mut crate::BorrowedQuery(client)).await;
-                        explained
-                    } else {
-                        let json = generic::plan_json(
-                            &mut crate::BorrowedQuery(client),
-                            statement,
-                            (policy.server_version)(&mut crate::BorrowedQuery(client)).await?,
-                            elevated,
-                            policy,
-                        )
-                        .await?;
-                        decode(&self.connector, decoder, &json, PlanKind::Generic, statement)
-                    }
+                    self.estimated(client, statement, parameterized, elevated, decoder).await
                 }
                 .await;
                 match outcome {
@@ -140,7 +117,7 @@ impl SqlExecutor {
                     let begin = if self.environment.is_production() { "BEGIN READ ONLY" } else { "BEGIN READ WRITE" };
                     client.batch_execute(&tagged(begin)).await.map_err(map_error)?;
                     let result = async {
-                        if parameter_count(client, statement).await? > 0 {
+                        if has_parameters(client, statement).await? {
                             return Err(Error::invalid(t!("provider.pgwire.error.analyze_parameters")));
                         }
                         explain_text(
@@ -164,6 +141,34 @@ impl SqlExecutor {
                 session.finish(outcome).await
             }
         }
+    }
+
+    async fn estimated<F: NativePlanFacts>(
+        &self,
+        client: &WireClient,
+        statement: &str,
+        parameterized: bool,
+        elevated: bool,
+        decoder: DecodePlan<F>,
+    ) -> Result<PlanWire<F>> {
+        let policy = &self.connector.policy().plan;
+        let mut reader = crate::BorrowedQuery(client);
+        if parameterized {
+            let version = (policy.server_version)(&mut reader).await?;
+            let json = generic::plan_json(&mut reader, statement, version, elevated, policy).await?;
+            return decode(&self.connector, decoder, &json, PlanKind::Generic, statement);
+        }
+        trust::begin(&mut reader, elevated, policy).await?;
+        let plan = explain_text(
+            client,
+            &self.connector,
+            decoder,
+            &(policy.estimated)(statement),
+            PlanKind::Estimated,
+            statement,
+        )
+        .await;
+        trust::finish(&mut reader, plan).await
     }
 
     /// Execute a provider-declared virtual-index experiment on its checked session.
@@ -204,33 +209,9 @@ impl SqlExecutor {
                 Ok(virtual_names)
             }
             .await;
-            trust::end(&mut crate::BorrowedQuery(client)).await;
-            let virtual_names = registered?;
-            let parameters = parameter_count(client, statement).await?;
-            let mut plan = if parameters == 0 {
-                trust::begin(&mut crate::BorrowedQuery(client), elevated, policy).await?;
-                let explained = explain_text(
-                    client,
-                    &self.connector,
-                    decoder,
-                    &(policy.estimated)(statement),
-                    PlanKind::Estimated,
-                    statement,
-                )
-                .await;
-                trust::end(&mut crate::BorrowedQuery(client)).await;
-                explained?
-            } else {
-                let json = generic::plan_json(
-                    &mut crate::BorrowedQuery(client),
-                    statement,
-                    (policy.server_version)(&mut crate::BorrowedQuery(client)).await?,
-                    elevated,
-                    policy,
-                )
-                .await?;
-                decode(&self.connector, decoder, &json, PlanKind::Generic, statement)?
-            };
+            let virtual_names = trust::finish(&mut crate::BorrowedQuery(client), registered).await?;
+            let parameterized = has_parameters(client, statement).await?;
+            let mut plan = self.estimated(client, statement, parameterized, elevated, decoder).await?;
             if !virtual_names.is_empty() {
                 plan.edit_portable(|plan| {
                     plan.facts.virtual_indexes = virtual_names.clone();
@@ -241,17 +222,19 @@ impl SqlExecutor {
             Ok(plan)
         }
         .await;
-        if cleanup_needed {
-            let _ = client.batch_execute(&tagged(&reset_sql)).await;
+        if !cleanup_needed {
+            return result;
         }
-        result
+        let reset = client.batch_execute(&tagged(&reset_sql)).await.map_err(map_error);
+        result.and_then(|plan| reset.map(|()| plan))
     }
 }
 
-pub async fn parameter_count(client: &WireClient, statement: &str) -> Result<usize> {
+/// An indeterminate parameter type proves a placeholder is present but says nothing about its count.
+async fn has_parameters(client: &WireClient, statement: &str) -> Result<bool> {
     match client.prepare(&tagged(statement)).await {
-        Ok(prepared) => Ok(prepared.params().len()),
-        Err(e) if sql_state(&e) == Some("42P18") => Ok(1),
+        Ok(prepared) => Ok(!prepared.params().is_empty()),
+        Err(e) if sql_state(&e) == Some("42P18") => Ok(true),
         Err(e) => Err(single_statement_error(e)),
     }
 }
