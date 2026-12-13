@@ -1,8 +1,9 @@
 use super::{
-    Error, MAX_REPLICATION_REPORT_ENTRIES, ReplicationCondition, ReplicationFact, ReplicationObservation,
-    ReplicationSnapshot, SourceState, explain, t,
+    ReplicationCondition, ReplicationFact, ReplicationObservation, ReplicationSnapshot, explain, explain_bounded,
 };
-use culprit_model::MeasurementScope;
+use culprit_checks::views::replication::MAX_REPLICATION_REPORT_ENTRIES;
+use culprit_model::replication::{ReplicationEntry, ReplicationReference};
+use culprit_model::{Error, MeasurementScope, SourceState, t};
 use culprit_model::{
     coverage::StateSourceCoverage,
     identity::NativeIdentity,
@@ -14,6 +15,14 @@ use std::{
     collections::BTreeMap,
     time::{Duration, SystemTime},
 };
+
+pub(super) fn native_entry(
+    row: &ReplicationObservation,
+    details: culprit_check_kit::replication::Details,
+    session: Option<&NativeReplicationSample>,
+) -> ReplicationEntry {
+    details.into_entry(ReplicationReference { source: row.source.clone(), observation_key: row.fact.key() }, session)
+}
 
 fn slot(name: &str, status: &str) -> ReplicationObservation {
     let set = NativeCounterSet {
@@ -142,4 +151,24 @@ fn source_and_duplicate_identity_contradictions_fail_before_native_conditions_ar
     input.sources[0].records = 1;
     input.sources[0].state = SourceState::Empty;
     assert!(explain(&input, false).is_err());
+}
+
+#[test]
+fn bounded_replication_orders_alerts_by_admitted_key_and_counts_them_at_zero_budget() {
+    let mut input = snapshot(vec![slot("quiet", "reserved"), slot("last", "lost"), slot("first", "lost")]);
+    let mut alerts = input.observations[1..].iter().map(|row| row.fact.key()).collect::<Vec<_>>();
+    alerts.sort();
+    for _ in 0..2 {
+        let report = explain_bounded(&input, true, 1).unwrap();
+        assert_eq!((report.observed_rows, report.presented_rows, report.state_rows), (3, 1, 2));
+        assert_eq!(report.entries[0].reference.observation_key, alerts[0]);
+        assert!(report.entries_limited);
+        input.observations.reverse();
+    }
+    let counts = explain_bounded(&input, true, 0).unwrap();
+    assert_eq!((counts.observed_rows, counts.presented_rows, counts.state_rows), (3, 0, 2));
+    assert!(counts.entries_limited && counts.entries.is_empty());
+    let last = input.observations.last_mut().unwrap();
+    last.source = "unread".into();
+    assert!(explain_bounded(&input, true, 0).is_err());
 }

@@ -51,7 +51,7 @@ pub fn explain(sample: &NativeSample, purged_history: impl FnOnce() -> Option<(M
 }
 
 pub fn conditions(sample: &NativeSample) -> Option<Vec<ReplicationCondition>> {
-    if sample.source != CHANNEL_ROW || sample.scope != MeasurementScope::Server {
+    if sample.source != CHANNEL_ROW || sample.measurements.scope != MeasurementScope::Server {
         return None;
     }
     use ReplicationCondition::{ApplyingStopped, Connecting, ReceiverStopped, ThreadsStopped};
