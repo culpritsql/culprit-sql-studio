@@ -643,6 +643,29 @@ mod tests {
     }
 
     #[test]
+    fn native_labels_cannot_reclassify_a_snapshot_or_statement_wait() {
+        let mut draft = demo();
+        let wait = crate::WaitStat {
+            mechanism: None,
+            category: "LWLock".into(),
+            wait_type: None,
+            wait_ms: Some(12.5),
+            tasks: Some(1.0),
+        };
+        draft.waits = vec![wait.clone()];
+        draft.workload.as_mut().unwrap().queries[0].waits = vec![wait];
+        let checked = Snapshot::try_from(draft).unwrap();
+        for conflicting in ["Lock", "unclassified-native-wait"] {
+            let mut snapshot = checked.native.clone();
+            snapshot.wait_categories.insert(0, conflicting.into());
+            assert!(Snapshot::from_parts(checked.base.clone(), snapshot).is_err());
+            let mut statement = checked.native.clone();
+            statement.workload.queries.get_mut(&0).unwrap().wait_categories.insert(0, conflicting.into());
+            assert!(Snapshot::from_parts(checked.base.clone(), statement).is_err());
+        }
+    }
+
+    #[test]
     fn split_waits_classifies_recorded_engine_labels_into_snapshot_base_and_preserves_wire_spellings() {
         use culprit_model::waits::WaitClass;
 
