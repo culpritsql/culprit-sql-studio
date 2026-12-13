@@ -3,8 +3,7 @@
 
 use crate::SnapshotDraft as Snapshot;
 use culprit_check_kit::evidence::requirements::{
-    EvidencePlanVariant, EvidenceQueryCosts, EvidenceTemporaryWork, ScanEvidenceSource, TableMeasureFacts,
-    plan_variant_is_measured, table_is_measured,
+    EvidenceQueryCosts, EvidenceTemporaryWork, ScanEvidenceSource, TableMeasureFacts, table_is_measured,
 };
 use culprit_model::{check_evidence::CheckEvidence, coverage::SourceState, engine_access::EngineAccess};
 
@@ -75,17 +74,6 @@ impl EvidenceQueryCosts for crate::QueryCosts {
 
     fn has_parallel_workers(&self) -> bool {
         self.parallel_workers.as_ref().and_then(|w| w.counts()).is_some()
-    }
-}
-
-impl EvidencePlanVariant for crate::PlanVariant {
-    fn is_measured_variant(&self) -> bool {
-        plan_variant_is_measured(
-            self.executions,
-            self.mean_time_ms,
-            self.first_seen.as_deref(),
-            self.last_seen.as_deref(),
-        )
     }
 }
 

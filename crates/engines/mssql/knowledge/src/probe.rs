@@ -291,6 +291,10 @@ pub fn server_info(
     }
 }
 
+pub fn permission_hint() -> String {
+    culprit_model::t!("provider.mssql.error.permission.hint")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -304,8 +308,4 @@ mod tests {
             format!("GRANT SHOWPLAN TO {};", SensitiveKind::LoginName.sql_placeholder())
         );
     }
-}
-
-pub fn permission_hint() -> String {
-    culprit_model::t!("provider.mssql.error.permission.hint")
 }

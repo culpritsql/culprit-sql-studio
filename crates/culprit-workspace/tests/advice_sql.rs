@@ -77,11 +77,12 @@ fn set_setting(s: &mut Snapshot, name: &str, value: &str) {
 
 #[test]
 fn product_generated_sql_fields_are_never_typed_as_strings() {
-    use culprit_core::{
-        DigestIndexCreate, DigestIndexDrop, DriftItem, IndexCandidate, IndexCleanup, TableAdvice, Tile,
-    };
+    use culprit_core::DriftItem;
     use culprit_model::catalog::TableDdlItem;
     use culprit_model::plan::{DeadlockFix, PlanInsight};
+    use culprit_model::reports::advice::{IndexCandidate, IndexCleanup, TableAdvice};
+    use culprit_model::reports::dashboard::Tile;
+    use culprit_model::reports::digest::{DigestIndexCreate, DigestIndexDrop};
     use culprit_model::{AdviceSql, CapabilityAction, Fix, SettingChange, SuggestedSql};
 
     // Type-check the public fields directly, including aliases and fully qualified types.
@@ -132,28 +133,28 @@ fn legacy_bare_string_advice_in_saved_wire_types_is_refused() {
         "legacy string PlanInsight.fix_sql must be refused with a typed error"
     );
     assert!(
-        serde_json::from_str::<culprit_core::Tile>(
+        serde_json::from_str::<culprit_model::reports::dashboard::Tile>(
             r#"{"key":"statistics","title":"Query statistics","status":"watch","takeaway":"t","detail":null,"metrics":[],"items":[],"fix_sql":"ALTER DATABASE CURRENT SET QUERY_STORE = ON;","next":null}"#
         )
         .is_err(),
         "legacy string Tile.fix_sql must be refused with a typed error"
     );
     assert!(
-        serde_json::from_str::<culprit_core::IndexCandidate>(
+        serde_json::from_str::<culprit_model::reports::advice::IndexCandidate>(
             r#"{"schema":"public","table":"orders","keys":["a"],"include":[],"source":"plan-scan","reason":"r","sql":"CREATE INDEX ix ON public.orders (a);","widens":null,"queries":[],"requests":[],"db_time_share":null,"lookups":null,"estimated_improvement":null,"table_rows":null,"writes_per_day":null,"write_cost":null,"verify":[],"finding_id":null}"#
         )
         .is_err(),
         "legacy string IndexCandidate.sql must be refused with a typed error"
     );
     assert!(
-        serde_json::from_str::<culprit_core::IndexCleanup>(
+        serde_json::from_str::<culprit_model::reports::advice::IndexCleanup>(
             r#"{"kind":"unused","schema":"public","table":"orders","index":"ix","keys":["a"],"other":null,"other_keys":[],"size_bytes":null,"reads":null,"writes":null,"reason":"r","sql":"DROP INDEX public.ix;","caveats":[],"finding_id":null}"#
         )
         .is_err(),
         "legacy string IndexCleanup.sql must be refused with a typed error"
     );
     assert!(
-        serde_json::from_str::<culprit_core::TableAdvice>(
+        serde_json::from_str::<culprit_model::reports::advice::TableAdvice>(
             r#"{"kind":"scan-heavy","schema":"public","table":"orders","reason":"r","rows":null,"indexes":null,"writes_per_day":null,"full_scans_per_day":null,"rows_scanned_per_day":null,"forwarded_per_day":null,"sql":"ANALYZE public.orders;","queries":[],"finding_id":null}"#
         )
         .is_err(),

@@ -4,14 +4,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_check_kit::statement_handle::query_handle;
+use culprit_model::reports::digest::{
+    Digest, DigestChanges, DigestCounts, DigestDay, DigestDeadlockPattern, DigestDeadlocks, DigestFinding,
+    DigestIndexAdvice, DigestIndexCreate, DigestIndexDrop, DigestTopQuery, PlanBaseline,
+};
 use culprit_model::{
     CheckId, Environment, Severity, SnapshotBase, UtcInstant,
     deadlock::{Deadlock, DeadlockPattern, DeadlockReport},
     dialect::GrammarProfile,
     finding::{Actionability, SubjectKind, VerificationBasis},
-    format,
-    identity::DatabaseIdentity,
-    sql, t,
+    format, sql, t,
     time::MeasurementContext,
     workload::{QueryStat, Workload},
 };
@@ -23,149 +25,8 @@ const DAY: f64 = 24.0 * 3600.0;
 /// The history starts on a bucket boundary, so a "2-day" window can begin a little after two days ago.
 const SLACK: f64 = 1800.0;
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct DigestDayOutput {
-    pub last_ms: f64,
-    pub before_ms: Option<f64>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct DigestCountsOutput {
-    pub active: u32,
-    pub high: u32,
-    pub medium: u32,
-    pub low: u32,
-    pub stopped: u32,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct DigestFindingOutput<B = ()> {
-    pub id: String,
-    pub title: String,
-    pub severity: Severity,
-    pub actionability: Actionability,
-    pub verification_basis: VerificationBasis,
-    pub db_time_share: Option<f64>,
-    pub impact: String,
-    pub was: Option<Severity>,
-    pub also: Vec<String>,
-    pub count: Option<f64>,
-    pub count_since: Option<f64>,
-    pub check: String,
-    pub queries: Vec<String>,
-    pub plan_baseline: Option<B>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct DigestChangesOutput<B = ()> {
-    pub taken_at: String,
-    pub new: Vec<DigestFindingOutput<B>>,
-    pub fixed: Vec<DigestFindingOutput<B>>,
-    pub worse: Vec<DigestFindingOutput<B>>,
-    pub again: Vec<DigestFindingOutput<B>>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct DigestTopQueryOutput {
-    pub id: String,
-    pub label: String,
-    pub statement: String,
-    pub tables: Vec<String>,
-    pub object: Option<String>,
-    pub db_time_share: Option<f64>,
-    pub total_ms: f64,
-    pub runs: f64,
-    pub mean_ms: f64,
-    pub stopped: bool,
-    pub findings: Vec<String>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct DigestIndexCreateOutput {
-    pub table: String,
-    pub keys: Vec<String>,
-    pub include: Vec<String>,
-    pub source: String,
-    pub reason: String,
-    pub db_time_share: Option<f64>,
-    pub sql: Option<culprit_model::SuggestedSql>,
-    pub finding: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct DigestIndexDropOutput {
-    pub kind: String,
-    pub table: String,
-    pub index: String,
-    pub keys: Vec<String>,
-    pub other: Option<String>,
-    pub size_bytes: Option<f64>,
-    pub reason: String,
-    pub sql: Option<culprit_model::SuggestedSql>,
-    pub finding: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct DigestIndexAdviceOutput {
-    pub create: Vec<DigestIndexCreateOutput>,
-    pub create_total: u32,
-    pub drop: Vec<DigestIndexDropOutput>,
-    pub drop_total: u32,
-    pub counters: String,
-    pub notes: Vec<String>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct DigestDeadlockPatternOutput {
-    pub pattern: String,
-    pub label: String,
-    pub count: u32,
-    pub latest_at: Option<String>,
-    pub tables: Vec<String>,
-    pub statements: Vec<String>,
-    pub lock_modes: Vec<String>,
-    pub headline: String,
-    pub fix: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct DigestDeadlocksOutput {
-    pub count: Option<u32>,
-    pub counted: Option<f64>,
-    pub counted_since: Option<String>,
-    pub since_hours: Option<f64>,
-    pub source: Option<String>,
-    pub latest_at: Option<String>,
-    pub new_since: Option<u32>,
-    pub patterns: Vec<DigestDeadlockPatternOutput>,
-    pub note: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct DigestOutput<B = ()> {
-    pub identity: Option<DatabaseIdentity>,
-    pub measurement: Option<MeasurementContext>,
-    pub connection: String,
-    pub server: String,
-    pub database: String,
-    pub environment: Option<String>,
-    pub taken_at: String,
-    pub server_started_at: Option<String>,
-    pub window: Option<String>,
-    pub headline: String,
-    pub database_time: Option<String>,
-    pub day: Option<DigestDayOutput>,
-    pub counts: DigestCountsOutput,
-    pub since: Option<DigestChangesOutput<B>>,
-    pub top: Vec<DigestFindingOutput<B>>,
-    pub findings: Vec<DigestFindingOutput<B>>,
-    pub top_queries: Vec<DigestTopQueryOutput>,
-    pub index_advice: DigestIndexAdviceOutput,
-    pub deadlocks: DigestDeadlocksOutput,
-}
-
 /// Portable summary of a finding supplied by the caller.
-pub struct DigestFindingInput<'a, B = ()> {
+pub struct DigestFindingInput<'a> {
     pub id: &'a str,
     pub title: &'a str,
     pub severity: Severity,
@@ -179,10 +40,10 @@ pub struct DigestFindingInput<'a, B = ()> {
     pub check: &'a CheckId,
     pub queries: Vec<&'a str>,
     pub event_count: Option<f64>,
-    pub plan_baseline: Option<&'a B>,
+    pub plan_baseline: Option<&'a PlanBaseline>,
 }
 
-impl<B> DigestFindingInput<'_, B> {
+impl DigestFindingInput<'_> {
     pub fn is_actionable(&self) -> bool {
         !self.inactive && self.actionability.is_actionable()
     }
@@ -195,21 +56,31 @@ pub struct ComparisonEvidence {
     pub repeated_events: BTreeMap<usize, f64>,
 }
 
-pub struct DigestBaseline<B = ()> {
-    pub taken_at: String,
-    pub findings: Vec<DigestFindingOutput<B>>,
+pub struct DigestBaseline {
+    taken_at: String,
+    findings: Vec<DigestFinding>,
 }
 
-pub struct DigestComposeInput<'a, B = ()> {
+impl DigestBaseline {
+    /// Keep the evidence for comparison. Only the current scan can supply display details.
+    pub fn new(taken_at: String, mut findings: Vec<DigestFinding>) -> Self {
+        for finding in &mut findings {
+            finding.detail = None;
+        }
+        Self { taken_at, findings }
+    }
+}
+
+pub struct DigestComposeInput<'a> {
     pub base: &'a SnapshotBase,
-    pub findings: &'a [DigestFindingInput<'a, B>],
+    pub findings: &'a [DigestFindingInput<'a>],
     pub headline: &'a str,
     pub measurement: Option<MeasurementContext>,
     pub comparison: ComparisonEvidence,
-    pub baseline: Option<DigestBaseline<B>>,
-    pub top_queries: Vec<DigestTopQueryOutput>,
-    pub index_advice: DigestIndexAdviceOutput,
-    pub deadlocks: DigestDeadlocksOutput,
+    pub baseline: Option<DigestBaseline>,
+    pub top_queries: Vec<DigestTopQuery>,
+    pub index_advice: DigestIndexAdvice,
+    pub deadlocks: DigestDeadlocks,
     pub top: usize,
 }
 
@@ -221,15 +92,15 @@ pub struct DigestQueryCandidate<'a, P, C, V, W, T> {
     pub statement_mean_ms: f64,
 }
 
-pub fn compose<B: Clone>(input: DigestComposeInput<'_, B>) -> DigestOutput<B> {
+pub fn compose(input: DigestComposeInput<'_>) -> Digest {
     let base = input.base.fields();
     let day = base.workload.as_ref().and_then(day_over_day);
-    let active: Vec<&DigestFindingInput<'_, B>> = input.findings.iter().filter(|f| f.is_actionable()).collect();
+    let active: Vec<&DigestFindingInput<'_>> = input.findings.iter().filter(|f| f.is_actionable()).collect();
     let count = |s: Severity| active.iter().filter(|f| f.severity == s).count() as u32;
     let since = input.baseline.map(|baseline| {
         let before = baseline.findings;
         let was = |id: &str| before.iter().find(|f| f.id == id);
-        DigestChangesOutput {
+        DigestChanges {
             taken_at: baseline.taken_at,
             new: active
                 .iter()
@@ -262,13 +133,13 @@ pub fn compose<B: Clone>(input: DigestComposeInput<'_, B>) -> DigestOutput<B> {
                 .enumerate()
                 .filter_map(|(index, f)| {
                     let since = *input.comparison.repeated_events.get(&index)?;
-                    Some(DigestFindingOutput { count_since: Some(since), ..finding_item(f, None) })
+                    Some(DigestFinding { count_since: Some(since), ..finding_item(f, None) })
                 })
                 .take(input.top)
                 .collect(),
         }
     });
-    DigestOutput {
+    Digest {
         identity: base.identity.clone(),
         measurement: input.measurement,
         connection: base.connection.clone(),
@@ -283,7 +154,7 @@ pub fn compose<B: Clone>(input: DigestComposeInput<'_, B>) -> DigestOutput<B> {
         headline: input.headline.to_owned(),
         database_time: day.as_ref().map(day_sentence),
         day,
-        counts: DigestCountsOutput {
+        counts: DigestCounts {
             active: active.len() as u32,
             high: count(Severity::High),
             medium: count(Severity::Medium),
@@ -294,8 +165,8 @@ pub fn compose<B: Clone>(input: DigestComposeInput<'_, B>) -> DigestOutput<B> {
         top: grouped(&active, input.top),
         findings: input.findings.iter().filter(|f| !f.inactive).map(|f| finding_item(f, None)).collect(),
         top_queries: input.top_queries,
-        index_advice: input.index_advice,
-        deadlocks: input.deadlocks,
+        index_advice: Some(input.index_advice),
+        deadlocks: Some(input.deadlocks),
     }
 }
 
@@ -305,13 +176,13 @@ pub fn one_line(text: &str, grammar: &GrammarProfile) -> String {
 }
 
 /// The `n` application queries that use the most database time, ranked active-first then by share.
-pub fn heaviest_queries<P, C, V, W, T, B>(
+pub fn heaviest_queries<P, C, V, W, T>(
     mut candidates: Vec<DigestQueryCandidate<'_, P, C, V, W, T>>,
-    active: &[&DigestFindingInput<'_, B>],
+    active: &[&DigestFindingInput<'_>],
     total_time_ms: f64,
     grammar: &GrammarProfile,
     n: usize,
-) -> Vec<DigestTopQueryOutput> {
+) -> Vec<DigestTopQuery> {
     candidates.retain(|c| c.query.total_time_ms > 0.0);
     candidates.sort_by(|a, b| a.is_history.cmp(&b.is_history).then(b.statement_share.total_cmp(&a.statement_share)));
     candidates
@@ -319,7 +190,7 @@ pub fn heaviest_queries<P, C, V, W, T, B>(
         .take(n)
         .map(|c| {
             let q = c.query;
-            DigestTopQueryOutput {
+            DigestTopQuery {
                 id: q.id.clone(),
                 label: query_handle(q),
                 statement: one_line(&q.text, grammar),
@@ -345,16 +216,16 @@ pub fn heaviest_queries<P, C, V, W, T, B>(
 
 /// Cap index creation and drop lists at `top`, preserving total counts before truncation.
 pub fn compose_index_advice(
-    mut create: Vec<DigestIndexCreateOutput>,
-    mut drop: Vec<DigestIndexDropOutput>,
+    mut create: Vec<DigestIndexCreate>,
+    mut drop: Vec<DigestIndexDrop>,
     counters: String,
     notes: Vec<String>,
     top: usize,
-) -> DigestIndexAdviceOutput {
+) -> DigestIndexAdvice {
     let (create_total, drop_total) = (create.len() as u32, drop.len() as u32);
     create.truncate(top);
     drop.truncate(top);
-    DigestIndexAdviceOutput { create, create_total, drop, drop_total, counters, notes }
+    DigestIndexAdvice { create, create_total, drop, drop_total, counters, notes }
 }
 
 pub fn pattern_name(p: DeadlockPattern) -> &'static str {
@@ -375,7 +246,7 @@ pub fn deadlocks(
     previous_at: Option<&str>,
     top: usize,
     preview: impl Fn(&str) -> String,
-) -> DigestDeadlocksOutput {
+) -> DigestDeadlocks {
     projected_deadlocks(report, report, missing_note, previous_at, top, preview)
 }
 
@@ -387,15 +258,15 @@ pub fn projected_deadlocks(
     previous_at: Option<&str>,
     top: usize,
     preview: impl Fn(&str) -> String,
-) -> DigestDeadlocksOutput {
+) -> DigestDeadlocks {
     let Some(d) = report else {
-        return DigestDeadlocksOutput {
+        return DigestDeadlocks {
             note: Some(missing_note.unwrap_or_else(|| t!("view.digest.deadlocks.none_exposed"))),
-            ..DigestDeadlocksOutput::default()
+            ..DigestDeadlocks::default()
         };
     };
     if !d.has_database_scope() {
-        return DigestDeadlocksOutput {
+        return DigestDeadlocks {
             source: Some(d.source.clone()).filter(|source| !source.is_empty()),
             note: Some(
                 std::iter::once(t!("evidence.deadlocks.database_scope"))
@@ -403,13 +274,13 @@ pub fn projected_deadlocks(
                     .collect::<Vec<_>>()
                     .join(" "),
             ),
-            ..DigestDeadlocksOutput::default()
+            ..DigestDeadlocks::default()
         };
     }
     let unknown = d.deadlocks.is_empty() && (d.counted.is_some() || d.note.is_some());
     let at = |t: &Option<String>| t.as_deref().and_then(format::epoch_seconds);
     let after = previous_at.and_then(format::epoch_seconds);
-    let mut groups: Vec<DigestDeadlockPatternOutput> = Vec::new();
+    let mut groups: Vec<DigestDeadlockPattern> = Vec::new();
     // Database membership belongs to the original source scope, never to participant labels.
     let ours: Vec<&Deadlock> = d.deadlocks.iter().collect();
     // Most recent first, so each group's first deadlock is its latest.
@@ -444,7 +315,7 @@ pub fn projected_deadlocks(
         }
         let mut tables = dl.objects.clone();
         tables.sort();
-        groups.push(DigestDeadlockPatternOutput {
+        groups.push(DigestDeadlockPattern {
             pattern: name.into(),
             label: dl.pattern.label(),
             count: 1,
@@ -462,7 +333,7 @@ pub fn projected_deadlocks(
             .then_with(|| at(&b.latest_at).partial_cmp(&at(&a.latest_at)).unwrap_or(std::cmp::Ordering::Equal))
     });
     groups.truncate(top);
-    DigestDeadlocksOutput {
+    DigestDeadlocks {
         count: (!unknown).then_some(ours.len() as u32),
         counted: d.counted,
         counted_since: d.counted_since.clone(),
@@ -480,9 +351,9 @@ pub fn projected_deadlocks(
 
 /// The `top` most important findings, one per query, table or index: a query that is both chatty and waiting on locks
 /// is one thing to look at, with the other finding's title in `also`.
-fn grouped<B: Clone>(active: &[&DigestFindingInput<'_, B>], top: usize) -> Vec<DigestFindingOutput<B>> {
-    type Group<'a, B> = (Option<(SubjectKind, &'a str)>, DigestFindingOutput<B>);
-    let mut out: Vec<Group<'_, B>> = Vec::new();
+fn grouped(active: &[&DigestFindingInput<'_>], top: usize) -> Vec<DigestFinding> {
+    type Group<'a> = (Option<(SubjectKind, &'a str)>, DigestFinding);
+    let mut out: Vec<Group<'_>> = Vec::new();
     for f in active {
         let k = matches!(f.subject_kind, SubjectKind::Query | SubjectKind::Table | SubjectKind::Index)
             .then_some((f.subject_kind, f.subject_name));
@@ -497,7 +368,7 @@ fn grouped<B: Clone>(active: &[&DigestFindingInput<'_, B>], top: usize) -> Vec<D
 
 /// Database time in the last 24 hours and the 24 hours before, from the timeline. Buckets that straddle a cut count in
 /// proportion. `None` without a timeline or under a day of it; no day before when the history is shorter than two.
-pub fn day_over_day<P, C, V, W, T>(w: &Workload<P, C, V, W, T>) -> Option<DigestDayOutput> {
+pub fn day_over_day<P, C, V, W, T>(w: &Workload<P, C, V, W, T>) -> Option<DigestDay> {
     let t = w.timeline.as_ref()?;
     let end = format::epoch_seconds(UtcInstant::parse(&t.end).ok()?.as_str())?;
     let mut starts: Vec<f64> = t.starts.iter().map(|s| format::epoch_seconds(s)).collect::<Option<_>>()?;
@@ -531,14 +402,14 @@ pub fn day_over_day<P, C, V, W, T>(w: &Workload<P, C, V, W, T>) -> Option<Digest
         }
         Some(total)
     };
-    Some(DigestDayOutput {
+    Some(DigestDay {
         last_ms: within(end - DAY, end)?,
         before_ms: (covered >= 2.0 * DAY - SLACK).then(|| within(end - 2.0 * DAY, end - DAY)).flatten(),
     })
 }
 
 /// "Database time: 2.1 h in the last 24 hours, up 35% from the 24 hours before (1.6 h)."
-pub fn day_sentence(d: &DigestDayOutput) -> String {
+pub fn day_sentence(d: &DigestDay) -> String {
     let last = format::duration(d.last_ms);
     let Some(before) = d.before_ms else {
         return t!("view.digest.day.last_only", last = &last);
@@ -571,8 +442,9 @@ pub fn environment_name(environment: Environment) -> &'static str {
     }
 }
 
-pub fn finding_item<B: Clone>(f: &DigestFindingInput<'_, B>, was: Option<Severity>) -> DigestFindingOutput<B> {
-    DigestFindingOutput {
+pub fn finding_item(f: &DigestFindingInput<'_>, was: Option<Severity>) -> DigestFinding {
+    DigestFinding {
+        detail: None,
         plan_baseline: f.plan_baseline.cloned(),
         check: f.check.to_string(),
         queries: f.queries.iter().map(|id| (*id).to_string()).collect(),
@@ -596,12 +468,50 @@ mod tests {
     use culprit_model::workload::Timeline;
 
     #[test]
+    fn a_baseline_keeps_recovery_evidence_but_never_carries_prior_display_details() {
+        let finding = DigestFinding {
+            id: "plan_regression:42".into(),
+            check: "plan_regression".into(),
+            title: "Plan regression".into(),
+            severity: Severity::High,
+            actionability: Actionability::NeedsAttention,
+            verification_basis: VerificationBasis::Rescan,
+            db_time_share: Some(0.35),
+            impact: "35%".into(),
+            was: None,
+            also: Vec::new(),
+            count: None,
+            count_since: None,
+            queries: vec!["42".into()],
+            plan_baseline: Some(PlanBaseline {
+                query: "42".into(),
+                mean_ms: 20.0,
+                observed_until: "2026-01-01T00:00:00Z".into(),
+            }),
+            detail: None,
+        };
+        let mut submitted = finding.clone();
+        submitted.detail = Some(culprit_model::reports::digest::DigestDetail {
+            confidence: "high".into(),
+            summary: "PRIVATE_PREVIOUS_SUMMARY".into(),
+            metrics: Vec::new(),
+            queries: Vec::new(),
+            fix: None,
+            verify: Vec::new(),
+            caveats: Vec::new(),
+        });
+
+        let prior = DigestBaseline::new("2026-01-01T00:05:00Z".into(), vec![submitted]);
+        assert_eq!(prior.findings, vec![finding]);
+    }
+
+    #[test]
     fn day_sentence_scales_across_regimes() {
-        let up_times = day_sentence(&DigestDayOutput { last_ms: 60_000.0, before_ms: Some(20_000.0) });
+        let up_times = day_sentence(&DigestDay { last_ms: 60_000.0, before_ms: Some(20_000.0) });
         assert!(up_times.contains("3.0"), "{up_times}");
-        let same = day_sentence(&DigestDayOutput { last_ms: 10_000.0, before_ms: Some(10_500.0) });
+        let same = day_sentence(&DigestDay { last_ms: 10_000.0, before_ms: Some(10_500.0) });
         assert!(same.contains("about the same"), "{same}");
-        let last_only = day_sentence(&DigestDayOutput { last_ms: 2_400.0, before_ms: None });
+        let last_only = day_sentence(&DigestDay { last_ms: 2_400.0, before_ms: None });
         assert_eq!(last_only, "Database time: 2.4 s in the last 24 hours.");
     }
 

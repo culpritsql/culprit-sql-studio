@@ -133,7 +133,13 @@ impl Timeline<'_> {
                         Ok(events) => events,
                         Err(error) if crate::source_operation::native_shutdown_uncertain(&error) => return Err(error),
                         Err(error) => {
-                            out.notes.push(t!("engine.events.database_events_unavailable", error = &error.message));
+                            out.notes.push(
+                                culprit_model::message!(
+                                    "engine.events.database_events_unavailable",
+                                    error = error.summary_message()
+                                )
+                                .render(),
+                            );
                             Vec::new()
                         }
                     };
@@ -216,7 +222,10 @@ impl Timeline<'_> {
         {
             Ok(events) => events,
             Err(error) => {
-                notes.push(t!("engine.events.saved_events_unavailable", error = &error.message));
+                notes.push(
+                    culprit_model::message!("engine.events.saved_events_unavailable", error = error.summary_message())
+                        .render(),
+                );
                 Vec::new()
             }
         };
@@ -235,14 +244,7 @@ impl Timeline<'_> {
             .await
             {
                 Ok(signals) => events.extend(culprit_core::cloud::signal_events(&signals)),
-                Err(e) => notes.push(match e.hint {
-                    Some(hint) => t!(
-                        "engine.events.cloud_unavailable_hint",
-                        error = e.message.trim_end_matches('.'),
-                        hint = &hint
-                    ),
-                    None => t!("engine.events.cloud_unavailable", error = e.message.trim_end_matches('.')),
-                }),
+                Err(error) => notes.push(cloud::unavailable(&error).render()),
             }
         }
         Ok(culprit_core::events::in_range(events, start, end))

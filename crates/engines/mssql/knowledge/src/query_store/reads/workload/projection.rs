@@ -13,26 +13,24 @@ pub(super) fn to_query_stat(
         .plans
         .iter()
         .map(|p| PlanVariant {
-            runtime: culprit_model::workload::PlanVariant {
-                native_identity: p.identity.clone(),
-                id: p.plan_id.clone(),
-                executions: p.executions,
-                total_time_ms: p.total_ms,
-                mean_time_ms: if p.executions > 0.0 { p.total_ms / p.executions } else { 0.0 },
-                first_seen: p.first_seen.clone(),
-                last_seen: p.last_seen.clone(),
-                is_forced: p.forced,
-                min_time_ms: p.min_ms,
-                max_time_ms: Some(p.max_ms),
-                stddev_time_ms: p.stddev_ms(),
-                compiled: None,
-                cpu_time_ms: Some(p.cpu_ms),
-                logical_reads: Some(p.reads),
-            },
+            native_identity: p.identity.clone(),
+            id: p.plan_id.clone(),
+            executions: p.executions,
+            total_time_ms: p.total_ms,
+            mean_time_ms: if p.executions > 0.0 { p.total_ms / p.executions } else { 0.0 },
+            first_seen: p.first_seen.clone(),
+            last_seen: p.last_seen.clone(),
+            is_forced: p.forced,
+            min_time_ms: p.min_ms,
+            max_time_ms: Some(p.max_ms),
+            stddev_time_ms: p.stddev_ms(),
+            compiled: None,
+            cpu_time_ms: Some(p.cpu_ms),
+            logical_reads: Some(p.reads),
             page_server_reads: p.page_server_reads.clone(),
         })
         .collect();
-    variants.sort_by(|a, b| b.runtime.total_time_ms.total_cmp(&a.runtime.total_time_ms));
+    variants.sort_by(|a, b| b.total_time_ms.total_cmp(&a.total_time_ms));
     let raw = text.and_then(|definition| definition.payload.text());
     let (parameters, sql) = split_parameters(raw.unwrap_or_default());
     let recompile_on_execution =

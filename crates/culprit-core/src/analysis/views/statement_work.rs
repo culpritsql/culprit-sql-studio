@@ -100,7 +100,10 @@ fn explain_with(
         source: snapshot.source.clone(),
         context: snapshot.context.clone(),
         source_state: Some(state),
-        source_reason: snapshot.coverage.error_code.map(|_| t!("view.statement_work.source_error")),
+        source_reason: snapshot
+            .coverage
+            .error_code
+            .map(|_| culprit_model::message!("view.statement_work.source_error").into()),
         title: t!("view.statement_work.title"),
         summary: if entries.is_empty() {
             t!("view.statement_work.summary.empty")

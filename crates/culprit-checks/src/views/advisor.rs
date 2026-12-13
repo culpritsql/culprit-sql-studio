@@ -15,115 +15,9 @@ use culprit_plans::insights::EngineBuiltIndex;
 
 use crate::refine::without_database;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CandidateSourceOutput {
-    Optimizer,
-    PlanScan,
-    ForeignKey,
-    EngineBuilt,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct AdviceQueryOutput {
-    pub id: String,
-    pub text: String,
-    pub share: Option<f64>,
-    pub runs_per_day: Option<f64>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct MergedRequestOutput {
-    pub equality: Vec<String>,
-    pub inequality: Vec<String>,
-    pub include: Vec<String>,
-    pub lookups: f64,
-    pub improvement: f64,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct IndexCandidateOutput {
-    pub schema: String,
-    pub table: String,
-    pub keys: Vec<String>,
-    pub include: Vec<String>,
-    pub source: CandidateSourceOutput,
-    pub reason: String,
-    pub sql: Option<culprit_model::SuggestedSql>,
-    pub filter: Option<String>,
-    pub widens: Option<String>,
-    pub queries: Vec<AdviceQueryOutput>,
-    pub requests: Vec<MergedRequestOutput>,
-    pub db_time_share: Option<f64>,
-    pub lookups: Option<f64>,
-    pub estimated_improvement: Option<f64>,
-    pub table_rows: Option<f64>,
-    pub writes_per_day: Option<f64>,
-    pub write_cost: Option<String>,
-    pub verify: Vec<String>,
-    pub finding_id: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CleanupKindOutput {
-    Duplicate,
-    Prefix,
-    Overlap,
-    Unused,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct IndexCleanupOutput {
-    pub kind: CleanupKindOutput,
-    pub schema: String,
-    pub table: String,
-    pub index: String,
-    pub keys: Vec<String>,
-    pub other: Option<String>,
-    pub other_keys: Vec<String>,
-    pub size_bytes: Option<f64>,
-    pub reads: Option<f64>,
-    pub writes: Option<f64>,
-    pub reason: String,
-    pub sql: Option<culprit_model::SuggestedSql>,
-    pub caveats: Vec<String>,
-    pub finding_id: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TableAdviceKindOutput {
-    ScanHeavy,
-    ForwardedFetches,
-    OverIndexed,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct TableAdviceOutput {
-    pub kind: TableAdviceKindOutput,
-    pub schema: String,
-    pub table: String,
-    pub reason: String,
-    pub rows: Option<f64>,
-    pub indexes: Option<f64>,
-    pub writes_per_day: Option<f64>,
-    pub full_scans_per_day: Option<f64>,
-    pub rows_scanned_per_day: Option<f64>,
-    pub forwarded_per_day: Option<f64>,
-    pub sql: Option<culprit_model::SuggestedSql>,
-    pub queries: Vec<AdviceQueryOutput>,
-    pub finding_id: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct IndexAdviceOutput {
-    pub connection: String,
-    pub engine: Option<EngineId>,
-    pub taken_at: String,
-    pub counters: String,
-    pub candidates: Vec<IndexCandidateOutput>,
-    pub cleanups: Vec<IndexCleanupOutput>,
-    pub tables: Vec<TableAdviceOutput>,
-    pub notes: Vec<String>,
-}
+use culprit_model::reports::advice::{
+    AdviceQuery, CandidateSource, CleanupKind, IndexAdvice, IndexCandidate, IndexCleanup, TableAdvice, TableAdviceKind,
+};
 
 /// An index the engine builds for itself (`culprit_plans::insights::engine_built_indexes`), with the statements whose
 /// plans build it.
@@ -180,8 +74,8 @@ pub fn group_engine_built<'a, P, C, V, W, T>(
 pub fn advice_query<P, C, V, W, T>(
     workload: Option<&Workload<P, C, V, W, T>>,
     q: &QueryStat<P, C, V, W, T>,
-) -> AdviceQueryOutput {
-    AdviceQueryOutput {
+) -> AdviceQuery {
+    AdviceQuery {
         id: q.id.clone(),
         // Keep the entire private statement through analysis. A partial relation can make a database
         // look like a table to the disclosure scanner. Each public preview is bounded after projection.
@@ -194,8 +88,8 @@ pub fn advice_query<P, C, V, W, T>(
     }
 }
 
-pub fn catalog_incomplete(connection: String, engine: EngineId, taken_at: String, reason: String) -> IndexAdviceOutput {
-    IndexAdviceOutput {
+pub fn catalog_incomplete(connection: String, engine: EngineId, taken_at: String, reason: String) -> IndexAdvice {
+    IndexAdvice {
         connection,
         engine: Some(engine),
         taken_at,
@@ -216,7 +110,7 @@ pub struct PlanScanCandidateInput {
     pub sql: Option<culprit_model::SuggestedSql>,
     pub filter: Option<String>,
     pub widens: Option<String>,
-    pub queries: Vec<AdviceQueryOutput>,
+    pub queries: Vec<AdviceQuery>,
     pub db_time_share: Option<f64>,
     pub table_rows: Option<f64>,
     pub writes_per_day: Option<f64>,
@@ -226,7 +120,7 @@ pub struct PlanScanCandidateInput {
 }
 
 /// Merge plan-scan candidates: scans folded into a missing-index finding lend their queries to that candidate.
-pub fn merge_plan_scan_candidates(candidates: &mut Vec<IndexCandidateOutput>, scans: Vec<PlanScanCandidateInput>) {
+pub fn merge_plan_scan_candidates(candidates: &mut Vec<IndexCandidate>, scans: Vec<PlanScanCandidateInput>) {
     for g in scans {
         let Some(finding_id) = g.finding_id else {
             if let Some(absorbed_id) = g.absorbed_by_finding_id.as_deref()
@@ -242,7 +136,7 @@ pub fn merge_plan_scan_candidates(candidates: &mut Vec<IndexCandidateOutput>, sc
         };
         let table_name = format!("{}.{}", g.schema, g.table);
         let query_count = g.queries.len();
-        candidates.push(IndexCandidateOutput {
+        candidates.push(IndexCandidate {
             reason: t!(
                 "view.advisor.plan_scan.reason",
                 n = query_count,
@@ -261,7 +155,7 @@ pub fn merge_plan_scan_candidates(candidates: &mut Vec<IndexCandidateOutput>, sc
             table: g.table,
             keys: g.keys,
             include: Vec::new(),
-            source: CandidateSourceOutput::PlanScan,
+            source: CandidateSource::PlanScan,
             sql: g.sql,
             filter: g.filter,
             widens: g.widens,
@@ -282,7 +176,7 @@ pub struct EngineBuiltCandidateInput {
     pub schema: String,
     pub table: String,
     pub keys: Vec<String>,
-    pub queries: Vec<AdviceQueryOutput>,
+    pub queries: Vec<AdviceQuery>,
     pub db_time_share: Option<f64>,
     pub sql: Option<culprit_model::SuggestedSql>,
     pub table_rows: Option<f64>,
@@ -293,7 +187,7 @@ pub struct EngineBuiltCandidateInput {
 
 /// Merge engine-built index candidates into matching candidates or append new entries.
 pub fn merge_engine_built_candidates(
-    candidates: &mut Vec<IndexCandidateOutput>,
+    candidates: &mut Vec<IndexCandidate>,
     groups: Vec<EngineBuiltCandidateInput>,
     engine_label: &str,
 ) {
@@ -326,7 +220,7 @@ pub fn merge_engine_built_candidates(
         if let Some(share) = g.db_time_share {
             reason.push(t!("view.advisor.engine_built.share", n = query_count, share = format::percent(share)));
         }
-        candidates.push(IndexCandidateOutput {
+        candidates.push(IndexCandidate {
             verify: vec![
                 t!("view.advisor.engine_built.verify_explain", table = &g.table),
                 t!("view.advisor.engine_built.verify_rescan"),
@@ -335,7 +229,7 @@ pub fn merge_engine_built_candidates(
             table: g.table,
             keys: g.keys,
             include: Vec::new(),
-            source: CandidateSourceOutput::EngineBuilt,
+            source: CandidateSource::EngineBuilt,
             reason: reason.join(" "),
             sql: g.sql,
             filter: None,
@@ -359,8 +253,8 @@ pub struct ForeignKeyCandidateInput {
     pub columns: Vec<String>,
     pub ref_table: String,
     pub rows: f64,
-    pub slowed: Vec<AdviceQueryOutput>,
-    pub through_key: Vec<AdviceQueryOutput>,
+    pub slowed: Vec<AdviceQuery>,
+    pub through_key: Vec<AdviceQuery>,
     pub parent_never_deletes_note: Option<String>,
     pub sql: Option<culprit_model::SuggestedSql>,
     pub writes_per_day: Option<f64>,
@@ -370,12 +264,12 @@ pub struct ForeignKeyCandidateInput {
 
 /// Merge unindexed foreign keys into existing matching candidates or append standalone foreign-key candidates.
 pub fn merge_foreign_key_candidates(
-    candidates: &mut Vec<IndexCandidateOutput>,
+    candidates: &mut Vec<IndexCandidate>,
     foreign_keys: Vec<ForeignKeyCandidateInput>,
     is_query_history: &dyn Fn(&str) -> bool,
     recompute_share: &dyn Fn(&[&str]) -> Option<f64>,
 ) {
-    let history = |c: &IndexCandidateOutput| !c.queries.is_empty() && c.queries.iter().all(|a| is_query_history(&a.id));
+    let history = |c: &IndexCandidate| !c.queries.is_empty() && c.queries.iter().all(|a| is_query_history(&a.id));
     for fk in foreign_keys {
         if let Some(planned) = candidates.iter_mut().find(|c| {
             same_table(&c.schema, &c.table, &fk.schema, &fk.table)
@@ -417,7 +311,7 @@ pub fn merge_foreign_key_candidates(
             continue;
         }
         let child = format!("{}.{}", fk.schema, fk.table);
-        candidates.push(IndexCandidateOutput {
+        candidates.push(IndexCandidate {
             reason: std::iter::once(t!(
                 "view.advisor.foreign_key.reason",
                 columns = format::list(&fk.columns),
@@ -433,7 +327,7 @@ pub fn merge_foreign_key_candidates(
             table: fk.table,
             keys: fk.columns,
             include: Vec::new(),
-            source: CandidateSourceOutput::ForeignKey,
+            source: CandidateSource::ForeignKey,
             sql: fk.sql,
             filter: None,
             widens: None,
@@ -462,12 +356,9 @@ pub struct PruneCandidatesContext<'a> {
 }
 
 /// Filter out candidates for dropped tables, inactive findings, or stopped/immaterial queries, and rank by DB time share.
-pub fn prune_and_rank_candidates(
-    ctx: &PruneCandidatesContext<'_>,
-    candidates: &mut Vec<IndexCandidateOutput>,
-) -> usize {
+pub fn prune_and_rank_candidates(ctx: &PruneCandidatesContext<'_>, candidates: &mut Vec<IndexCandidate>) -> usize {
     for c in candidates.iter_mut() {
-        if c.source == CandidateSourceOutput::ForeignKey || c.queries.iter().any(|q| !(ctx.is_query_stopped)(&q.id)) {
+        if c.source == CandidateSource::ForeignKey || c.queries.iter().any(|q| !(ctx.is_query_stopped)(&q.id)) {
             let gone_ids: Vec<String> =
                 c.queries.iter().filter(|q| (ctx.is_query_stopped)(&q.id)).map(|q| q.id.clone()).collect();
             let gone_refs: Vec<&str> = gone_ids.iter().map(String::as_str).collect();
@@ -479,7 +370,7 @@ pub fn prune_and_rank_candidates(
     }
     let before = candidates.len();
     candidates.retain(|c| {
-        if c.source != CandidateSourceOutput::ForeignKey {
+        if c.source != CandidateSource::ForeignKey {
             if c.finding_id
                 .as_deref()
                 .and_then(|id| (ctx.is_finding_actionable)(id))
@@ -580,9 +471,9 @@ pub fn assemble_cleanups(
     overlapping: Vec<OverlapCleanupInput>,
     unused: Vec<UnusedCleanupInput>,
     invalid: Vec<InvalidCleanupInput>,
-    candidates: &[IndexCandidateOutput],
-) -> Vec<IndexCleanupOutput> {
-    let mut cleanups: Vec<IndexCleanupOutput> = Vec::new();
+    candidates: &[IndexCandidate],
+) -> Vec<IndexCleanup> {
+    let mut cleanups: Vec<IndexCleanup> = Vec::new();
     for r in redundant {
         if r.both_unused {
             let reason = if r.exact_same_keys {
@@ -590,8 +481,8 @@ pub fn assemble_cleanups(
             } else {
                 t!("view.advisor.cleanup.unused_prefix", since = since, other = &r.other)
             };
-            cleanups.push(IndexCleanupOutput {
-                kind: CleanupKindOutput::Unused,
+            cleanups.push(IndexCleanup {
+                kind: CleanupKind::Unused,
                 schema: r.schema,
                 table: r.table,
                 index: r.index,
@@ -618,8 +509,8 @@ pub fn assemble_cleanups(
         } else {
             vec![t!("view.advisor.cleanup.prefix_caveat", index = &r.index)]
         };
-        cleanups.push(IndexCleanupOutput {
-            kind: if r.exact_same_keys { CleanupKindOutput::Duplicate } else { CleanupKindOutput::Prefix },
+        cleanups.push(IndexCleanup {
+            kind: if r.exact_same_keys { CleanupKind::Duplicate } else { CleanupKind::Prefix },
             schema: r.schema,
             table: r.table,
             index: r.index,
@@ -644,8 +535,8 @@ pub fn assemble_cleanups(
             key = &o.leading_key
         );
         let caveats = vec![t!("view.advisor.cleanup.overlap_caveat", index = &o.index)];
-        cleanups.push(IndexCleanupOutput {
-            kind: CleanupKindOutput::Overlap,
+        cleanups.push(IndexCleanup {
+            kind: CleanupKind::Overlap,
             schema: o.schema,
             table: o.table,
             index: o.index,
@@ -677,8 +568,8 @@ pub fn assemble_cleanups(
             ),
             None => t!("view.advisor.cleanup.unused", since = since, table = &table_name),
         };
-        cleanups.push(IndexCleanupOutput {
-            kind: CleanupKindOutput::Unused,
+        cleanups.push(IndexCleanup {
+            kind: CleanupKind::Unused,
             schema: u.schema,
             table: u.table,
             index: u.index,
@@ -712,8 +603,8 @@ pub fn assemble_cleanups(
         } else {
             t!("view.advisor.cleanup.invalid")
         };
-        cleanups.push(IndexCleanupOutput {
-            kind: CleanupKindOutput::Unused,
+        cleanups.push(IndexCleanup {
+            kind: CleanupKind::Unused,
             schema: inv.schema,
             table: inv.table,
             index: inv.index,
@@ -742,7 +633,7 @@ pub struct ScanHeavyTableInput {
     pub scans_total: f64,
     pub read_total: f64,
     pub days: f64,
-    pub queries: Vec<AdviceQueryOutput>,
+    pub queries: Vec<AdviceQuery>,
     pub finding_id: String,
 }
 
@@ -768,10 +659,7 @@ pub struct OverIndexedTableInput {
     pub finding_id: String,
 }
 
-pub fn build_scan_heavy_table(
-    input: ScanHeavyTableInput,
-    counted: &dyn Fn(f64, f64, &str) -> String,
-) -> TableAdviceOutput {
+pub fn build_scan_heavy_table(input: ScanHeavyTableInput, counted: &dyn Fn(f64, f64, &str) -> String) -> TableAdvice {
     let (scans, rows_read) = (input.scans_total / input.days, input.read_total / input.days);
     let reason = [
         t!(
@@ -786,8 +674,8 @@ pub fn build_scan_heavy_table(
         },
     ]
     .join(" ");
-    TableAdviceOutput {
-        kind: TableAdviceKindOutput::ScanHeavy,
+    TableAdvice {
+        kind: TableAdviceKind::ScanHeavy,
         schema: input.schema,
         table: input.table,
         reason,
@@ -803,9 +691,9 @@ pub fn build_scan_heavy_table(
     }
 }
 
-pub fn build_forwarded_fetches_table(input: ForwardedFetchesTableInput, since: &str) -> TableAdviceOutput {
-    TableAdviceOutput {
-        kind: TableAdviceKindOutput::ForwardedFetches,
+pub fn build_forwarded_fetches_table(input: ForwardedFetchesTableInput, since: &str) -> TableAdvice {
+    TableAdvice {
+        kind: TableAdviceKind::ForwardedFetches,
         schema: input.schema,
         table: input.table,
         reason: t!("view.advisor.table.forwarded", count = format::count(input.forwarded), since = since),
@@ -824,10 +712,10 @@ pub fn build_forwarded_fetches_table(input: ForwardedFetchesTableInput, since: &
 pub fn build_over_indexed_table(
     input: OverIndexedTableInput,
     counted: &dyn Fn(f64, f64, &str) -> String,
-) -> TableAdviceOutput {
+) -> TableAdvice {
     let writes = input.writes_total / input.writes_days;
-    TableAdviceOutput {
-        kind: TableAdviceKindOutput::OverIndexed,
+    TableAdvice {
+        kind: TableAdviceKind::OverIndexed,
         schema: input.schema,
         table: input.table,
         reason: t!(

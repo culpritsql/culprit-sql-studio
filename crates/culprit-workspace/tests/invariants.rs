@@ -2314,7 +2314,8 @@ fn index_advice_and_findings_never_contradict_each_other() {
             .filter_map(|n| n.index.as_deref())
             .map(|ix| ix.trim_matches(['[', ']', '"', '`']).to_ascii_lowercase())
             .collect();
-        for cleanup in advice.cleanups.iter().filter(|c| c.kind == culprit_core::CleanupKind::Unused) {
+        for cleanup in advice.cleanups.iter().filter(|c| c.kind == culprit_model::reports::advice::CleanupKind::Unused)
+        {
             let clean = cleanup.index.trim_matches(['[', ']', '"', '`']).to_ascii_lowercase();
             assert!(
                 !used_in_plans.contains(&clean),

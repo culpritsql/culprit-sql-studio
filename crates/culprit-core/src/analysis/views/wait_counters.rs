@@ -180,20 +180,16 @@ fn outcome(source: &StateSourceCoverage, rows: usize, read_complete: bool) -> Re
     let readable = matches!(source.state, SourceState::Collected | SourceState::Empty | SourceState::Partial);
     let missing = readable && (!read_complete || rows != source.records as usize);
     let reason = if missing {
-        Some(t!("view.wait_counters.limit.read"))
-    } else if let Some(stop) = source.stopped {
-        Some(stop.error().message)
-    } else if source.error_code.is_some() {
-        Some(t!("view.wait_counters.source.unavailable"))
-    } else if source.state == SourceState::Partial {
-        Some(t!("view.wait_counters.source.partial"))
+        Some(culprit_model::message!("view.wait_counters.limit.read"))
     } else {
-        None
+        source.failure_message(|_| culprit_model::message!("view.wait_counters.source.unavailable")).or_else(|| {
+            (source.state == SourceState::Partial).then(|| culprit_model::message!("view.wait_counters.source.partial"))
+        })
     };
     Ok(SourceOutcome {
         source: source.source_id()?,
         state: if missing { SourceState::Partial } else { source.state },
-        reason: (reason).map(culprit_model::LocalizedText::raw),
+        reason: reason.map(culprit_model::LocalizedText::new),
     })
 }
 fn invalid() -> Error {

@@ -43,6 +43,16 @@ fn mask_string(value: &mut String, policy: SqlDisclosure) {
     *value = policy.opaque(value).into();
 }
 
+fn project_source_reason(
+    reason: &mut Option<culprit_model::i18n::ReportText>,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+) {
+    if let Some(text) = reason {
+        *text = project_report_text(text, policy, masker);
+    }
+}
+
 fn mask_opt_string(value: &mut Option<String>, policy: SqlDisclosure) {
     if let Some(text) = value {
         *text = policy.opaque(text).into();
@@ -156,7 +166,7 @@ fn project_query_store_statement(
 
 fn project_task_space(report: &mut TaskSpaceReport, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
     let TaskSpaceReport { source_state: _, source_reason, title, summary, limitations, entries } = report;
-    mask_opt_string(source_reason, policy);
+    project_source_reason(source_reason, policy, masker);
     *title = project_report_text(title, policy, masker);
     *summary = project_report_text(summary, policy, masker);
     for limitation in limitations {
@@ -194,7 +204,7 @@ fn project_task_space(report: &mut TaskSpaceReport, policy: SqlDisclosure, maske
 fn project_page_waits(report: &mut PageWaitReport, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
     let PageWaitReport { source_state: _, source_reason, title, summary, recorded_incident, limitations, entries } =
         report;
-    mask_opt_string(source_reason, policy);
+    project_source_reason(source_reason, policy, masker);
     mask_string(title, policy);
     mask_string(summary, policy);
     for limitation in limitations {
@@ -256,7 +266,7 @@ fn project_query_compilation(report: &mut CompilationReport, policy: SqlDisclosu
         definition_read,
         comparison,
     } = report;
-    mask_opt_string(source_reason, policy);
+    project_source_reason(source_reason, policy, masker);
     mask_string(title, policy);
     mask_string(summary, policy);
     for limitation in limitations {
@@ -311,7 +321,7 @@ fn project_page_server_reads(report: &mut PageServerReadReport, policy: SqlDiscl
         definition_read,
     } = report;
     mask_string(source, policy);
-    mask_opt_string(source_reason, policy);
+    project_source_reason(source_reason, policy, masker);
     mask_string(title, policy);
     mask_string(summary, policy);
     mask_strings(limitations, policy);
@@ -868,14 +878,14 @@ const ADVICE_QUERY_CHARS: usize = 240;
 /// Project each complete statement first, then bound its displayed SQL on the admitted owner's token boundaries.
 /// The local desktop view provides the original text. Public routes pass their own revalidated SQL policy.
 pub(crate) fn advice_query_previews(
-    advice: &mut culprit_core::IndexAdvice,
+    advice: &mut culprit_model::reports::advice::IndexAdvice,
     grammar: &culprit_model::GrammarProfile,
     project: impl Fn(&str) -> std::borrow::Cow<'_, str>,
 ) {
     let candidate_queries = advice.candidates.iter_mut().flat_map(|candidate| &mut candidate.queries);
     let table_queries = advice.tables.iter_mut().flat_map(|table| &mut table.queries);
     for query in candidate_queries.chain(table_queries) {
-        let culprit_core::AdviceQuery { id: _, text, share: _, runs_per_day: _ } = query;
+        let culprit_model::reports::advice::AdviceQuery { id: _, text, share: _, runs_per_day: _ } = query;
         *text = culprit_model::sql::scanner::one_line_template(&project(text), grammar, ADVICE_QUERY_CHARS);
     }
 }
@@ -1233,7 +1243,7 @@ mod tests {
         assert_eq!(changes.events[0].after.as_deref(), Some("…"));
         assert_eq!(changes.events[0].until.as_deref(), Some(kept_at));
 
-        let mut advice = culprit_core::IndexAdvice {
+        let mut advice = culprit_model::reports::advice::IndexAdvice {
             engine: Some(culprit_portable_roster::engine_ids::MSSQL),
             taken_at: "not-a-time".into(),
             ..Default::default()
@@ -1259,7 +1269,7 @@ mod tests {
         let query = report.snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "9").unwrap();
         query.text = statement.clone();
         let advice = culprit_core::analysis::index_advice_in(&report, engine, plans).unwrap();
-        let query_text = |advice: &culprit_core::IndexAdvice| {
+        let query_text = |advice: &culprit_model::reports::advice::IndexAdvice| {
             advice.candidates.iter().flat_map(|c| &c.queries).find(|q| q.id == "9").unwrap().text.clone()
         };
         assert_eq!(query_text(&advice), statement);
@@ -1315,14 +1325,14 @@ mod tests {
         }
         let policy = SqlDisclosure::at_publication(postgres, &Grant);
         assert!(policy.allows_original());
-        let mut advice = culprit_core::IndexAdvice {
+        let mut advice = culprit_model::reports::advice::IndexAdvice {
             engine: Some(culprit_portable_roster::engine_ids::MSSQL),
-            candidates: vec![culprit_core::IndexCandidate {
+            candidates: vec![culprit_model::reports::advice::IndexCandidate {
                 schema: "shop".into(),
                 table: "orders".into(),
                 keys: vec!["id".into()],
                 include: Vec::new(),
-                source: culprit_core::CandidateSource::Optimizer,
+                source: culprit_model::reports::advice::CandidateSource::Optimizer,
                 reason: String::new(),
                 sql: Some(culprit_model::SuggestedSql::user_statement("SELECT 'CANARY_SQL'")),
                 filter: None,

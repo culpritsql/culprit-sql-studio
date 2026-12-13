@@ -11,7 +11,7 @@ pub fn explain(
     let presentation = culprit_mysql_knowledge::session_memory::explain(observations, source)?;
     Ok(MemoryParticipantsReport {
         source_state: source.map(|source| source.state),
-        source_reason: source.and_then(|source| source.reason_text().map(str::to_owned)),
+        source_reason: source.and_then(SourceOutcome::report_reason),
         title: presentation.title,
         summary: presentation.summary,
         limitations: presentation.limitations,

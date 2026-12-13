@@ -175,6 +175,8 @@ fn without_performance_schema_the_slow_log_is_offered_first() {
 /// `lock_time_that_counts_the_run`): what the scan recorded is put back to test the rule on it.
 fn as_scanned() -> Snapshot {
     let mut s = snapshot();
+    // Require preparation to record its own note even when the saved report already explains this exclusion.
+    s.notes.retain(|note| note.collector != "workload");
     for q in s.workload.as_mut().unwrap().queries.iter_mut() {
         let lock = match q.id.as_str() {
             "375c64398248650e" => 49_963.346,
@@ -210,6 +212,14 @@ fn lock_time_mariadb_makes_of_a_logged_run_is_not_waiting() {
         "{:?}",
         report.snapshot.notes
     );
+    crate::common::assert_recorded_workload_note(
+        &report.snapshot.notes,
+        culprit_model::message!(
+            "pipeline.note.mariadb_lock_time",
+            n = 2,
+            count = culprit_model::i18n::MessageValue::Digits("2".into())
+        ),
+    );
     let locks: Vec<&str> = report.findings.iter().filter(|f| f.check == "lock-time").map(|f| f.id.as_str()).collect();
     assert!(locks.is_empty(), "{locks:?}");
     let waits = find(&report, "row-lock-waits:server").expect("finding");
@@ -227,6 +237,7 @@ fn lock_time_mariadb_makes_of_a_logged_run_is_not_waiting() {
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
+    assert!(report.snapshot.notes.iter().all(|note| note.collector != "workload"));
     assert!(find(&report, "lock-time:375c64398248650e").is_some());
     assert!(!find(&report, "row-lock-waits:server").unwrap().summary.contains("waited longest"));
     let q = file.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "375c64398248650e").unwrap();

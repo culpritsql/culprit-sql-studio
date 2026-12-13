@@ -14,10 +14,8 @@ use culprit_model::{
     workload::{QueryStat, Workload},
 };
 
-use super::{
-    ItemKindOutput, MetricFormat, TileItemOutput, TileKeyOutput, TileMetricOutput, TileOutput, TileStatusOutput,
-    family_in, no_workload, severity_status, signal_status, signal_value,
-};
+use super::{family_in, no_workload, severity_status, signal_status, signal_value};
+use culprit_model::reports::dashboard::{ItemKind, MetricFormat, Tile, TileItem, TileKey, TileMetric, TileStatus};
 
 pub struct TileFindingRef<'a> {
     pub id: &'a str,
@@ -115,7 +113,7 @@ pub struct StorageTileInput<'a> {
     pub file_severity: &'a dyn Fn(&FileReference) -> Option<Severity>,
 }
 
-fn storage_item(input: &StorageTileInput<'_>, file: &FileIo, ordinal: usize) -> Option<(f64, TileItemOutput)> {
+fn storage_item(input: &StorageTileInput<'_>, file: &FileIo, ordinal: usize) -> Option<(f64, TileItem)> {
     let (average, _, operation) = waited_latency(file)?;
     let name = file_name(file, input.profile);
     let label = if file.scope == Some(FileScope::Server) {
@@ -132,7 +130,7 @@ fn storage_item(input: &StorageTileInput<'_>, file: &FileIo, ordinal: usize) -> 
     let status = identity.as_ref().and_then(|_| (input.file_severity)(&reference)).map(severity_status);
     // Detached observations still have timings. Their row ordinal is only a display key.
     let id = identity.unwrap_or_else(|| format!("file-row-{ordinal}"));
-    let mut item = TileItemOutput::new(ItemKindOutput::Signal, id, label);
+    let mut item = TileItem::new(ItemKind::Signal, id, label);
     let latency = format::storage_latency(average);
     item.value = Some(if accounting(file) == IoAccounting::StorageOperation {
         match operation {
@@ -147,16 +145,16 @@ fn storage_item(input: &StorageTileInput<'_>, file: &FileIo, ordinal: usize) -> 
             accounting = t!("core.io.accounting", accounting = accounting(file).key())
         )
     });
-    item.status = Some(status.unwrap_or(TileStatusOutput::Info));
+    item.status = Some(status.unwrap_or(TileStatus::Info));
     Some((average, item))
 }
 
 /// Storage-operation averages remain separate from the other native I/O accounting visible in each source row.
-pub fn storage(input: StorageTileInput<'_>) -> TileOutput {
+pub fn storage(input: StorageTileInput<'_>) -> Tile {
     let recorded = input.files;
     let files: Vec<&FileIo> = recorded.iter().filter(|file| waited_latency(file).is_some()).collect();
     if files.is_empty() {
-        let mut tile = TileOutput::new(TileKeyOutput::Storage, TileStatusOutput::Unavailable, input.missing_reason);
+        let mut tile = Tile::new(TileKey::Storage, TileStatus::Unavailable, input.missing_reason);
         tile.detail = input.collector_note;
         return tile;
     }
@@ -170,7 +168,7 @@ pub fn storage(input: StorageTileInput<'_>) -> TileOutput {
             log.map(|(average, _)| format::storage_latency(average)),
         ) {
             (None, None) => (
-                TileStatusOutput::Info,
+                TileStatus::Info,
                 if files.iter().any(|file| accounting(file) != IoAccounting::StorageOperation) {
                     t!("view.dashboard.storage.native")
                 } else if files.iter().any(|file| {
@@ -181,18 +179,16 @@ pub fn storage(input: StorageTileInput<'_>) -> TileOutput {
                     t!("view.dashboard.storage.too_little")
                 },
             ),
-            (Some(read), None) => (TileStatusOutput::Info, t!("view.dashboard.storage.averages_read", read = read)),
-            (None, Some(log)) => {
-                (TileStatusOutput::Info, t!("view.dashboard.storage.averages_log", op = op, log = log))
-            }
+            (Some(read), None) => (TileStatus::Info, t!("view.dashboard.storage.averages_read", read = read)),
+            (None, Some(log)) => (TileStatus::Info, t!("view.dashboard.storage.averages_log", op = op, log = log)),
             (Some(read), Some(log)) => {
-                (TileStatusOutput::Info, t!("view.dashboard.storage.averages_both", read = read, op = op, log = log))
+                (TileStatus::Info, t!("view.dashboard.storage.averages_both", read = read, op = op, log = log))
             }
         },
     };
-    let mut tile = TileOutput::new(TileKeyOutput::Storage, status, takeaway);
+    let mut tile = Tile::new(TileKey::Storage, status, takeaway);
     if let Some((avg, _)) = read {
-        tile.metrics.push(TileMetricOutput::measured(
+        tile.metrics.push(TileMetric::measured(
             "read-ms",
             catalog_key!("view.dashboard.storage.metric.read"),
             Some(avg),
@@ -205,7 +201,7 @@ pub fn storage(input: StorageTileInput<'_>) -> TileOutput {
         } else {
             catalog_key!("view.dashboard.storage.metric.log_write")
         };
-        tile.metrics.push(TileMetricOutput::measured("log-write-ms", label, Some(avg), MetricFormat::StorageLatency));
+        tile.metrics.push(TileMetric::measured("log-write-ms", label, Some(avg), MetricFormat::StorageLatency));
     }
     let mut rows: Vec<_> = files
         .iter()
@@ -227,8 +223,8 @@ pub fn storage(input: StorageTileInput<'_>) -> TileOutput {
 }
 
 /// A pressure signal as a tile row: its label, value and grade.
-pub fn signal_item(sig: &Signal) -> TileItemOutput {
-    let mut item = TileItemOutput::new(ItemKindOutput::Signal, sig.key.clone(), sig.label.clone());
+pub fn signal_item(sig: &Signal) -> TileItem {
+    let mut item = TileItem::new(ItemKind::Signal, sig.key.clone(), sig.label.clone());
     item.value = Some(signal_value(sig));
     item.status = Some(signal_status(sig.status));
     item
@@ -244,13 +240,13 @@ pub struct ConnectionsTileInput<'a> {
     pub detail_signal_keys: &'a [&'a str],
 }
 
-pub fn connections(input: ConnectionsTileInput<'_>) -> TileOutput {
+pub fn connections(input: ConnectionsTileInput<'_>) -> Tile {
     let find_signal = |key: &MetricKey| input.signals.and_then(|s| s.iter().find(|sig| sig.key == key.as_str()));
     let rate = find_signal(&MetricKey::from_static(signal_id::NEW_CONNECTIONS));
     let used = find_signal(&MetricKey::from_static(signal_id::CONNECTIONS));
     if rate.is_none() && used.is_none() {
         let why = input.profile.missing_connection_signal_reason(input.server_version);
-        let mut tile = TileOutput::new(TileKeyOutput::Connections, TileStatusOutput::Unavailable, why);
+        let mut tile = Tile::new(TileKey::Connections, TileStatus::Unavailable, why);
         tile.detail = input.collector_note;
         return tile;
     }
@@ -258,19 +254,19 @@ pub fn connections(input: ConnectionsTileInput<'_>) -> TileOutput {
         Some(f) => (severity_status(f.severity), format!("{}.", f.title.trim_end_matches('.'))),
         None => match rate {
             Some(r) if r.value >= 1.0 => {
-                (TileStatusOutput::Info, t!("view.dashboard.connections.per_second", count = format::count(r.value)))
+                (TileStatus::Info, t!("view.dashboard.connections.per_second", count = format::count(r.value)))
             }
             Some(r) => (
-                TileStatusOutput::Info,
+                TileStatus::Info,
                 t!("view.dashboard.connections.per_minute", count = format::count((r.value * 60.0).round())),
             ),
-            None => (TileStatusOutput::Info, t!("view.dashboard.connections.no_rate")),
+            None => (TileStatus::Info, t!("view.dashboard.connections.no_rate")),
         },
     };
-    let mut tile = TileOutput::new(TileKeyOutput::Connections, status, takeaway);
+    let mut tile = Tile::new(TileKey::Connections, status, takeaway);
     if let Some(r) = rate {
         tile.metrics.push(if r.value >= 1.0 {
-            TileMetricOutput::measured(
+            TileMetric::measured(
                 "per-second",
                 catalog_key!("view.dashboard.connections.metric.per_second"),
                 Some(r.value),
@@ -278,7 +274,7 @@ pub fn connections(input: ConnectionsTileInput<'_>) -> TileOutput {
             )
         } else {
             let per_minute = (r.value * 60.0).round();
-            TileMetricOutput::measured(
+            TileMetric::measured(
                 "per-minute",
                 catalog_key!("view.dashboard.connections.metric.per_minute"),
                 Some(per_minute),
@@ -288,7 +284,7 @@ pub fn connections(input: ConnectionsTileInput<'_>) -> TileOutput {
     }
     if let Some(u) = used {
         let item = signal_item(u);
-        if let Some(st @ (TileStatusOutput::Bad | TileStatusOutput::Watch)) = item.status {
+        if let Some(st @ (TileStatus::Bad | TileStatus::Watch)) = item.status {
             tile.status = tile.status.max(st);
         }
         tile.items.push(item);
@@ -314,27 +310,27 @@ pub struct ReplicationTileInput<'a> {
     pub replicas: &'a [Replica],
     pub server: &'a ServerInfo,
     pub profile: &'a Profile,
-    pub empty_status: TileStatusOutput,
+    pub empty_status: TileStatus,
     pub empty_message: &'a str,
     pub collector_note: Option<String>,
     pub worst_finding: Option<TileFindingRef<'a>>,
     pub replica_severity: &'a dyn Fn(&str) -> Option<Severity>,
 }
 
-pub fn replication(input: ReplicationTileInput<'_>) -> TileOutput {
+pub fn replication(input: ReplicationTileInput<'_>) -> Tile {
     let family = family_in(input.server, input.profile);
     if input.replicas.is_empty() {
         if let Some(note) = input.collector_note {
-            let mut tile = TileOutput::new(
-                TileKeyOutput::Replication,
-                TileStatusOutput::Unavailable,
+            let mut tile = Tile::new(
+                TileKey::Replication,
+                TileStatus::Unavailable,
                 t!("view.dashboard.replication.unreadable", family = family),
             );
             tile.detail = Some(note);
             return tile;
         }
-        return TileOutput::new(
-            TileKeyOutput::Replication,
+        return Tile::new(
+            TileKey::Replication,
             input.empty_status,
             i18n::t(input.empty_message, &[("family", family.into())]),
         );
@@ -342,7 +338,7 @@ pub fn replication(input: ReplicationTileInput<'_>) -> TileOutput {
     let (status, takeaway) = match &input.worst_finding {
         Some(f) => (severity_status(f.severity), format!("{}.", f.title.trim_end_matches('.'))),
         None => (
-            TileStatusOutput::Info,
+            TileStatus::Info,
             t!(
                 "view.dashboard.replication.recorded",
                 n = input.replicas.len(),
@@ -350,7 +346,7 @@ pub fn replication(input: ReplicationTileInput<'_>) -> TileOutput {
             ),
         ),
     };
-    let mut tile = TileOutput::new(TileKeyOutput::Replication, status, takeaway);
+    let mut tile = Tile::new(TileKey::Replication, status, takeaway);
     let mut rows: Vec<&Replica> = input.replicas.iter().collect();
     rows.sort_by(|a, b| {
         b.lag_seconds
@@ -367,28 +363,27 @@ pub fn replication(input: ReplicationTileInput<'_>) -> TileOutput {
                 ReplicaRole::ThisServer => t!("view.dashboard.replication.this_server", name = &r.name),
                 ReplicaRole::Slot => t!("view.dashboard.replication.slot", name = &r.name),
             };
-            let mut item = TileItemOutput::new(ItemKindOutput::Signal, r.name.clone(), label);
+            let mut item = TileItem::new(ItemKind::Signal, r.name.clone(), label);
             item.value = Some(lag_text(r));
-            item.status =
-                Some((input.replica_severity)(&r.name).map(severity_status).unwrap_or(TileStatusOutput::Info));
+            item.status = Some((input.replica_severity)(&r.name).map(severity_status).unwrap_or(TileStatus::Info));
             item
         })
         .collect();
     tile
 }
 
-pub fn logged_errors_tile(total: f64, findings: &[TileFindingRef<'_>]) -> TileOutput {
+pub fn logged_errors_tile(total: f64, findings: &[TileFindingRef<'_>]) -> Tile {
     let worst = findings.iter().filter(|f| f.actionable).max_by_key(|f| f.severity);
-    let mut tile = TileOutput::new(
-        TileKeyOutput::Failures,
-        worst.map_or(TileStatusOutput::Info, |f| severity_status(f.severity)),
+    let mut tile = Tile::new(
+        TileKey::Failures,
+        worst.map_or(TileStatus::Info, |f| severity_status(f.severity)),
         worst.map_or_else(
             || t!("view.dashboard.failures.log_errors", count = format::count(total)),
             |f| f.title.to_string(),
         ),
     );
     tile.detail = Some(t!("view.dashboard.failures.log_detail"));
-    tile.metrics.push(TileMetricOutput::measured(
+    tile.metrics.push(TileMetric::measured(
         "records",
         catalog_key!("view.dashboard.failures.metric.log_records"),
         Some(total),
@@ -398,9 +393,9 @@ pub fn logged_errors_tile(total: f64, findings: &[TileFindingRef<'_>]) -> TileOu
         .iter()
         .take(4)
         .map(|f| {
-            let mut item = TileItemOutput::new(ItemKindOutput::Finding, f.id, f.title);
+            let mut item = TileItem::new(ItemKind::Finding, f.id, f.title);
             item.finding_id = Some(f.id.to_string());
-            item.status = Some(if f.actionable { severity_status(f.severity) } else { TileStatusOutput::Info });
+            item.status = Some(if f.actionable { severity_status(f.severity) } else { TileStatus::Info });
             item
         })
         .collect();
@@ -418,10 +413,10 @@ pub struct FailuresTileInput<'a, P, C, V, W, T> {
     pub finding_for_query: &'a dyn Fn(&str) -> Option<TileFindingRef<'a>>,
 }
 
-pub fn failures<P, C, V, W, T>(input: FailuresTileInput<'_, P, C, V, W, T>) -> TileOutput {
+pub fn failures<P, C, V, W, T>(input: FailuresTileInput<'_, P, C, V, W, T>) -> Tile {
     let family = family_in(input.server, input.profile);
     let Some(w) = input.workload else {
-        return no_workload(TileKeyOutput::Failures, t!("view.dashboard.no_workload.failures"));
+        return no_workload(TileKey::Failures, t!("view.dashboard.no_workload.failures"));
     };
     if input.counted_queries.is_empty() {
         let why = input.profile.missing_unfinished_runs_reason(
@@ -429,7 +424,7 @@ pub fn failures<P, C, V, W, T>(input: FailuresTileInput<'_, P, C, V, W, T>) -> T
             w.log.as_deref(),
             family,
         );
-        return TileOutput::new(TileKeyOutput::Failures, TileStatusOutput::Unavailable, why);
+        return Tile::new(TileKey::Failures, TileStatus::Unavailable, why);
     }
     let mut failing: Vec<_> = input
         .counted_queries
@@ -442,23 +437,23 @@ pub fn failures<P, C, V, W, T>(input: FailuresTileInput<'_, P, C, V, W, T>) -> T
     let window = w.window_phrase();
     let (status, takeaway) = match &input.worst_finding {
         Some(f) => (severity_status(f.severity), format!("{}.", f.title.trim_end_matches('.'))),
-        None if failing.is_empty() => (TileStatusOutput::Good, t!("view.dashboard.failures.none", window = &window)),
+        None if failing.is_empty() => (TileStatus::Good, t!("view.dashboard.failures.none", window = &window)),
         None => {
             let runs = total.round() as usize;
             (
-                TileStatusOutput::Info,
+                TileStatus::Info,
                 t!("view.dashboard.failures.unfinished", n = runs, count = runs.to_string(), window = &window),
             )
         }
     };
-    let mut tile = TileOutput::new(TileKeyOutput::Failures, status, takeaway);
-    tile.metrics.push(TileMetricOutput::measured(
+    let mut tile = Tile::new(TileKey::Failures, status, takeaway);
+    tile.metrics.push(TileMetric::measured(
         "statements",
         catalog_key!("view.dashboard.failures.metric.statements"),
         Some(failing.len() as f64),
         MetricFormat::Integer,
     ));
-    tile.metrics.push(TileMetricOutput::measured(
+    tile.metrics.push(TileMetric::measured(
         "runs",
         catalog_key!("view.dashboard.failures.metric.unfinished"),
         Some(total),
@@ -468,7 +463,7 @@ pub fn failures<P, C, V, W, T>(input: FailuresTileInput<'_, P, C, V, W, T>) -> T
         .iter()
         .take(4)
         .map(|(q, unfinished, rate)| {
-            let mut item = TileItemOutput::new(ItemKindOutput::Query, q.id.clone(), query_handle(q));
+            let mut item = TileItem::new(ItemKind::Query, q.id.clone(), query_handle(q));
             item.query_id = Some(q.id.clone());
             item.value = Some(if *unfinished < 5.0 {
                 t!(
@@ -484,9 +479,8 @@ pub fn failures<P, C, V, W, T>(input: FailuresTileInput<'_, P, C, V, W, T>) -> T
             item.share = Some(*rate);
             let finding = (input.finding_for_query)(&q.id);
             item.finding_id = finding.as_ref().map(|f| f.id.to_string());
-            item.status = Some(
-                finding.filter(|f| f.actionable).map(|f| severity_status(f.severity)).unwrap_or(TileStatusOutput::Info),
-            );
+            item.status =
+                Some(finding.filter(|f| f.actionable).map(|f| severity_status(f.severity)).unwrap_or(TileStatus::Info));
             item
         })
         .collect();
@@ -510,16 +504,16 @@ pub struct StatisticsTileInput<'a, P, C, V, W, T> {
     pub slow_log_note: Option<String>,
 }
 
-pub fn statistics<P, C, V, W, T>(input: StatisticsTileInput<'_, P, C, V, W, T>) -> TileOutput {
+pub fn statistics<P, C, V, W, T>(input: StatisticsTileInput<'_, P, C, V, W, T>) -> Tile {
     let profile = input.profile;
     let locked = input.locked.len();
     let mut tile = match input.workload {
         None => {
             let missing = input.server.missing.iter().find(|m| m.capability.is_workload_source());
             let turn_on = missing.filter(|m| m.capability != Capability::QueryLog);
-            let mut t = TileOutput::new(
-                TileKeyOutput::Statistics,
-                if turn_on.is_some() { TileStatusOutput::Bad } else { TileStatusOutput::Unavailable },
+            let mut t = Tile::new(
+                TileKey::Statistics,
+                if turn_on.is_some() { TileStatus::Bad } else { TileStatus::Unavailable },
                 match missing {
                     Some(m) => t!("view.dashboard.statistics.no_history_because", reason = m.reason.clone()),
                     None => t!("view.dashboard.statistics.no_history", family = family_in(input.server, profile)),
@@ -539,13 +533,13 @@ pub fn statistics<P, C, V, W, T>(input: StatisticsTileInput<'_, P, C, V, W, T>) 
                 .iter()
                 .filter(|m| m.capability.is_workload_source() && m.capability != Capability::QueryLog)
                 .map(|m| {
-                    let mut item = TileItemOutput::new(
-                        ItemKindOutput::Capability,
+                    let mut item = TileItem::new(
+                        ItemKind::Capability,
                         m.capability.id(),
                         m.capability.label_for_profile(Some(profile)),
                     );
                     item.value = Some(t!("view.dashboard.statistics.off"));
-                    item.status = Some(TileStatusOutput::Bad);
+                    item.status = Some(TileStatus::Bad);
                     item
                 })
                 .collect();
@@ -553,7 +547,7 @@ pub fn statistics<P, C, V, W, T>(input: StatisticsTileInput<'_, P, C, V, W, T>) 
         }
         Some(w) => {
             let window = w.window_phrase();
-            let mut status = TileStatusOutput::Good;
+            let mut status = TileStatus::Good;
             let (n, count, with_plans) =
                 (w.query_count as usize, (w.query_count as usize).to_string(), input.planned_count.to_string());
             let mut takeaway = if w.log.is_some() {
@@ -575,12 +569,12 @@ pub fn statistics<P, C, V, W, T>(input: StatisticsTileInput<'_, P, C, V, W, T>) 
                 )
             };
             if let Some(warning) = input.storage_full_warning {
-                status = TileStatusOutput::Watch;
+                status = TileStatus::Watch;
                 takeaway = warning;
             }
             let short = if w.log.is_some() { !w.window_unknown() } else { !w.is_windowed() };
             if short && w.measurement_hours().is_some_and(|hours| hours < 1.0) {
-                status = status.max(TileStatusOutput::Watch);
+                status = status.max(TileStatus::Watch);
                 takeaway = if w.log.is_some() {
                     t!("view.dashboard.statistics.thin_log", window = &window)
                 } else {
@@ -588,33 +582,30 @@ pub fn statistics<P, C, V, W, T>(input: StatisticsTileInput<'_, P, C, V, W, T>) 
                 };
             }
             if let Some(worst) = input.stats_findings.iter().rev().max_by_key(|f| f.severity) {
-                status = status.max(if worst.severity >= Severity::Medium {
-                    TileStatusOutput::Watch
-                } else {
-                    TileStatusOutput::Info
-                });
-                if status >= TileStatusOutput::Watch && worst.severity >= Severity::Medium {
+                status =
+                    status.max(if worst.severity >= Severity::Medium { TileStatus::Watch } else { TileStatus::Info });
+                if status >= TileStatus::Watch && worst.severity >= Severity::Medium {
                     takeaway = format!("{}.", worst.title.trim_end_matches('.'));
                 }
             }
-            let mut t = TileOutput::new(TileKeyOutput::Statistics, status, takeaway);
+            let mut t = Tile::new(TileKey::Statistics, status, takeaway);
             if w.kind() == Some(WorkloadKind::SlowLog) {
                 t.detail = input.slow_log_note;
             }
             t.metrics = vec![
-                TileMetricOutput::measured(
+                TileMetric::measured(
                     "queries",
                     catalog_key!("view.dashboard.metric.queries"),
                     Some(w.query_count),
                     MetricFormat::Count,
                 ),
-                TileMetricOutput::measured(
+                TileMetric::measured(
                     "plans",
                     catalog_key!("view.dashboard.metric.with_plans"),
                     Some(input.planned_count as f64),
                     MetricFormat::Integer,
                 ),
-                TileMetricOutput::measured(
+                TileMetric::measured(
                     "window-hours",
                     catalog_key!("view.dashboard.metric.covers"),
                     w.measurement_hours(),
@@ -625,7 +616,7 @@ pub fn statistics<P, C, V, W, T>(input: StatisticsTileInput<'_, P, C, V, W, T>) 
                 .stats_findings
                 .iter()
                 .map(|f| {
-                    let mut item = TileItemOutput::new(ItemKindOutput::Finding, f.id, f.title);
+                    let mut item = TileItem::new(ItemKind::Finding, f.id, f.title);
                     item.status = Some(severity_status(f.severity));
                     item.finding_id = Some(f.id.to_string());
                     item
@@ -635,7 +626,7 @@ pub fn statistics<P, C, V, W, T>(input: StatisticsTileInput<'_, P, C, V, W, T>) 
             t
         }
     };
-    tile.metrics.push(TileMetricOutput::measured(
+    tile.metrics.push(TileMetric::measured(
         "locked",
         catalog_key!("view.dashboard.statistics.metric.locked"),
         Some(locked as f64),

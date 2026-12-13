@@ -178,16 +178,16 @@ fn outcome(source: &StateSourceCoverage, rows: usize, read_complete: bool) -> Re
     let readable = matches!(source.state, SourceState::Collected | SourceState::Partial | SourceState::Empty);
     let incomplete = readable && (!read_complete || rows != source.records as usize);
     let reason = if incomplete {
-        Some(t!("view.replication.limit.read"))
+        Some(culprit_model::message!("view.replication.limit.read"))
     } else if source.error_code.is_some() {
-        Some(t!("view.replication.source_error"))
+        Some(culprit_model::message!("view.replication.source_error"))
     } else {
         None
     };
     Ok(SourceOutcome {
         source: source.source_id()?,
         state: if incomplete { SourceState::Partial } else { source.state },
-        reason: reason.map(culprit_model::LocalizedText::raw),
+        reason: reason.map(culprit_model::LocalizedText::new),
     })
 }
 

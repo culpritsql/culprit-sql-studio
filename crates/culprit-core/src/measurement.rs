@@ -6,6 +6,7 @@ use crate::SnapshotDraft as Snapshot;
 
 mod telemetry_measurement {
     use super::Snapshot;
+    use culprit_model::reports::digest::Digest;
     use culprit_model::{
         MeasurementScope,
         identity::{DatabaseIdentity, DatabaseLocation},
@@ -86,32 +87,28 @@ mod telemetry_measurement {
         pub fn bind_identity(&mut self, identity: DatabaseIdentity) {
             self.identity = Some(identity);
         }
-    }
 
-    impl crate::Digest {
-        pub fn database_comparison(&self, later: &Snapshot) -> Comparison {
-            if self.identity.as_ref().is_some_and(|i| i.database != self.database)
-                || !later.database_comparison(later).allows_comparison()
+        /// Compare an earlier digest with this scan after validating the published database and workload.
+        pub fn digest_comparison(&self, previous: &Digest) -> Comparison {
+            if previous.identity.as_ref().is_some_and(|i| i.database != previous.database)
+                || !self.database_comparison(self).allows_comparison()
             {
                 return Comparison::Incompatible(ComparisonReason::UnknownIdentity);
             }
-            match (&self.identity, &later.identity) {
+            let identity = match (&previous.identity, &self.identity) {
                 (Some(a), Some(b)) => a.comparison(b),
                 _ => Comparison::Incompatible(ComparisonReason::UnknownIdentity),
-            }
-        }
-        pub fn comparison(&self, later: &Snapshot) -> Comparison {
-            let identity = self.database_comparison(later);
+            };
             if !identity.allows_comparison() {
                 return identity;
             }
-            if !later.measurement_consistency().allows_comparison() {
+            if !self.measurement_consistency().allows_comparison() {
                 return Comparison::Incompatible(ComparisonReason::UnknownIdentity);
             }
-            match (&self.measurement, later.workload_measurement()) {
+            match (&previous.measurement, self.workload_measurement()) {
                 (Some(a), Some(b)) => {
-                    if self.identity.as_ref().is_some_and(|id| !id.comparison(&a.database).allows_comparison())
-                        || a.database.database != self.database
+                    if previous.identity.as_ref().is_some_and(|id| !id.comparison(&a.database).allows_comparison())
+                        || a.database.database != previous.database
                     {
                         Comparison::Incompatible(ComparisonReason::UnknownIdentity)
                     } else {

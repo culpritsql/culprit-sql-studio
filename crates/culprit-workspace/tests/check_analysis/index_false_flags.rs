@@ -1,9 +1,8 @@
 //! Index advice that has to hold: each test plants, on a demo snapshot, a case where an index check or the index
 //! advisor used to say something the database contradicts, and checks what is said now.
 
-use culprit_core::{
-    CandidateSource, CleanupKind, Finding, IndexStat, QueryStat, Report, SnapshotDraft as Snapshot, TableStorage,
-};
+use culprit_core::{Finding, IndexStat, QueryStat, Report, SnapshotDraft as Snapshot, TableStorage};
+use culprit_model::reports::advice::{CandidateSource, CleanupKind};
 use culprit_model::{
     Severity,
     catalog::{ConstraintIssue, ConstraintKind, MissingIndex},

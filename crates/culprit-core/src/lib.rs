@@ -76,7 +76,6 @@ pub use signals::{
     ContentionBaseline, CountBaseline, EscalationBaseline, QueryCosts, SizeBaseline, TableStorage, escalations_by_table,
 };
 
-pub mod advice;
 pub mod analysis;
 pub mod blocking;
 pub mod catalog_projection;
@@ -91,7 +90,6 @@ pub mod coverage;
 pub mod dashboard;
 pub mod derived_diagnosis;
 mod diagnostic_ancestry;
-pub mod digest;
 pub mod drift;
 pub mod events;
 pub mod evidence;
@@ -119,10 +117,6 @@ mod warehouse_connection;
 mod warehouse_fleet;
 mod warehouse_window;
 
-pub use crate::advice::{
-    AdviceQuery, CandidateSource, CleanupKind, IndexAdvice, IndexCandidate, IndexCleanup, MergedRequest, TableAdvice,
-    TableAdviceKind,
-};
 pub use crate::blocking::{BlockNode, Blocking, BlockingChain, LockWait};
 pub use crate::check::{Check, CheckEngines, Diagnosis};
 pub use crate::collected_window::{
@@ -139,19 +133,15 @@ pub use crate::commit_pipeline::{
 };
 pub use crate::connection_outcomes::ConnectionOutcomeSnapshot;
 pub use crate::coverage::source_id;
-pub use crate::dashboard::{Dashboard, DashboardLive, ItemKind, Tile, TileItem, TileKey, TileMetric, TileStatus};
+pub use crate::dashboard::DashboardLive;
 pub use crate::derived_diagnosis::{
     DerivedCaller, DerivedChange, DerivedDiagnosis, DerivedFinding, DerivedIncident, DerivedIncidentMessages,
     DerivedIncidentQuery, DerivedQueryIdentity,
 };
-pub use crate::digest::{
-    Digest, DigestChanges, DigestCounts, DigestDay, DigestDeadlockPattern, DigestDeadlocks, DigestDetail,
-    DigestFinding, DigestIndexAdvice, DigestIndexCreate, DigestIndexDrop, DigestMetric, DigestQuery, DigestTopQuery,
-};
 pub use crate::drift::{Drift, DriftItem, DriftKind, DriftPresence, DriftSide, server_label};
 pub use crate::events::ChangeEvent;
 pub use crate::facts::EngineFact;
-pub use crate::finding_facts::{FindingFacts, PlanBaseline, StatementGrantReference};
+pub use crate::finding_facts::{FindingFacts, StatementGrantReference};
 pub use crate::incident_read::{IncidentAnalysisContext, IncidentEvidenceRelationship, IncidentReadReport};
 pub use crate::local_capture_analysis::{LocalCaptureAnalysisKind, LocalCaptureReadPlan, LocalSnapshotReport};
 pub use crate::maintenance::{

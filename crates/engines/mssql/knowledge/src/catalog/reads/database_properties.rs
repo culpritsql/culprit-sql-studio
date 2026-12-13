@@ -173,27 +173,6 @@ fn unavailable(code: ErrorCode) -> Error {
     Error::new(code, culprit_model::t!("view.database_properties.unavailable"))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn optional_delayed_durability_pair_is_never_bound_without_both_catalog_columns() {
-        let sql = query();
-        assert!(sql.contains("IF COL_LENGTH(N'sys.databases',N'delayed_durability') IS NULL OR COL_LENGTH(N'sys.databases',N'delayed_durability_desc') IS NULL"));
-        assert!(
-            sql.contains(
-                "CAST(NULL AS int) AS delayed_durability,CAST(NULL AS nvarchar(60)) AS delayed_durability_desc"
-            )
-        );
-        assert!(sql.contains(
-            "ELSE SET /* culprit */ @culprit_database_properties+=N',d.delayed_durability,d.delayed_durability_desc';"
-        ));
-        assert!(!PREFIX.contains("d.delayed_durability"));
-        assert_eq!(sql.matches("sys.sp_executesql @culprit_database_properties").count(), 1);
-        assert!(!sql.contains("SELECT *"));
-    }
-}
-
 pub async fn collect_posture(
     client: &mut impl SqlServerSession,
     probe: &crate::probe::Probe,
@@ -215,4 +194,25 @@ pub async fn collect_posture(
     };
 
     DatabasePosture::observed(unencrypted_sessions, last_integrity_check_days)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn optional_delayed_durability_pair_is_never_bound_without_both_catalog_columns() {
+        let sql = query();
+        assert!(sql.contains("IF COL_LENGTH(N'sys.databases',N'delayed_durability') IS NULL OR COL_LENGTH(N'sys.databases',N'delayed_durability_desc') IS NULL"));
+        assert!(
+            sql.contains(
+                "CAST(NULL AS int) AS delayed_durability,CAST(NULL AS nvarchar(60)) AS delayed_durability_desc"
+            )
+        );
+        assert!(sql.contains(
+            "ELSE SET /* culprit */ @culprit_database_properties+=N',d.delayed_durability,d.delayed_durability_desc';"
+        ));
+        assert!(!PREFIX.contains("d.delayed_durability"));
+        assert_eq!(sql.matches("sys.sp_executesql @culprit_database_properties").count(), 1);
+        assert!(!sql.contains("SELECT *"));
+    }
 }

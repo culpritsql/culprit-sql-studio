@@ -2,6 +2,7 @@
 use super::{ReportExport, exported_at, finding_line, node_label_for_grammar, rows_phrase, server_line, stats_line};
 use culprit_core::{Finding, Verification, VerifyStatus};
 use culprit_model::plan::export::ExportOptions;
+use culprit_model::reports::digest::{DigestDetail, DigestMetric, DigestQuery};
 use culprit_model::{Metric, format, t};
 use culprit_plans::export::markdown::{cell, code, fence, footer, notes_section_for, redaction_note, text};
 use std::fmt::Write;
@@ -16,7 +17,7 @@ pub(crate) fn metric_text(m: &Metric, policies: &culprit_check_kit::engine_polic
 pub fn finding_detail_in(
     report: &culprit_core::ResolvedReport<'_>,
     finding: &Finding,
-) -> culprit_model::error::Result<culprit_core::DigestDetail> {
+) -> culprit_model::error::Result<DigestDetail> {
     let options = ExportOptions { redact: true, ..Default::default() };
     let export = ReportExport::new(report.wire(), *report.snapshot(), &options)?;
     detail(export.finding(finding)?.into_owned(), report.snapshot())
@@ -28,15 +29,12 @@ pub(crate) fn finding_detail_shared_in(
     view: &culprit_core::analysis::DigestView<'_>,
     id: &str,
     snapshot: &culprit_core::ResolvedSnapshot<'_>,
-) -> culprit_model::error::Result<culprit_core::DigestDetail> {
+) -> culprit_model::error::Result<DigestDetail> {
     let finding = view.findings().iter().find(|f| f.id == id).ok_or(culprit_model::EngineRefusal::InvalidSource)?;
     detail(finding.clone(), snapshot)
 }
 
-fn detail(
-    f: Finding,
-    snapshot: &culprit_core::ResolvedSnapshot<'_>,
-) -> culprit_model::error::Result<culprit_core::DigestDetail> {
+fn detail(f: Finding, snapshot: &culprit_core::ResolvedSnapshot<'_>) -> culprit_model::error::Result<DigestDetail> {
     let s = snapshot.wire();
     let grammar = snapshot.engine().grammar();
     let queries = s
@@ -49,7 +47,7 @@ fn detail(
                 .take(2)
                 .map(|(r, q)| {
                     let plan = q.plan.as_ref().map(|plan| detail_plan(snapshot, &f, r, plan)).transpose()?.flatten();
-                    Ok(culprit_core::DigestQuery {
+                    Ok(DigestQuery {
                         stats: stats_line(w, q),
                         sql: culprit_model::sql::redact_sql_for_grammar(q.text.trim(), grammar),
                         plan,
@@ -61,14 +59,14 @@ fn detail(
         .transpose()?
         .unwrap_or_default();
     let f = f.base;
-    Ok(culprit_core::DigestDetail {
+    Ok(DigestDetail {
         confidence: format!("{:?}", f.confidence).to_lowercase(),
         summary: f.summary,
         metrics: f
             .metrics
             .iter()
             .take(6)
-            .map(|m| culprit_core::DigestMetric { label: m.label.clone(), value: metric_text(m, snapshot.policies()) })
+            .map(|m| DigestMetric { label: m.label.clone(), value: metric_text(m, snapshot.policies()) })
             .collect(),
         queries,
         fix: f.fix,

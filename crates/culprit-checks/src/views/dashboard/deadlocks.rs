@@ -8,9 +8,9 @@ use culprit_model::{
     format, t,
 };
 
-use super::{
-    ItemKindOutput, MetricFormat, TileItemOutput, TileKeyOutput, TileMetricOutput, TileOutput, TileStatusOutput,
-    family_in, last, severity_status,
+use super::{family_in, severity_status};
+use culprit_model::reports::dashboard::{
+    ItemKind, MetricFormat, Tile, TileItem, TileKey, TileMetric, TileStatus, last,
 };
 
 pub struct DeadlocksTileInput<'a> {
@@ -24,16 +24,13 @@ pub struct DeadlocksTileInput<'a> {
     pub refused: &'a dyn Fn(Ability) -> Error,
 }
 
-pub fn deadlocks(input: DeadlocksTileInput<'_>) -> TileOutput {
+pub fn deadlocks(input: DeadlocksTileInput<'_>) -> Tile {
     let profile = input.profile;
     let family = family_in(input.server, profile);
     let Some(d) = input.deadlocks else {
         if profile.abilities().sessions && !profile.abilities().deadlocks {
-            let mut tile = TileOutput::new(
-                TileKeyOutput::Deadlocks,
-                TileStatusOutput::Unavailable,
-                t!("view.dashboard.deadlocks.unavailable"),
-            );
+            let mut tile =
+                Tile::new(TileKey::Deadlocks, TileStatus::Unavailable, t!("view.dashboard.deadlocks.unavailable"));
             let refusal = (input.refused)(Ability::Deadlocks);
             tile.detail = Some(match refusal.hint {
                 Some(hint) => [refusal.message, hint].join(" "),
@@ -47,7 +44,7 @@ pub fn deadlocks(input: DeadlocksTileInput<'_>) -> TileOutput {
         } else {
             t!("view.dashboard.deadlocks.serverless", engine = &engine)
         };
-        let mut tile = TileOutput::new(TileKeyOutput::Deadlocks, TileStatusOutput::Unavailable, headline);
+        let mut tile = Tile::new(TileKey::Deadlocks, TileStatus::Unavailable, headline);
         tile.detail = Some(match input.collector_note {
             Some(note) => note,
             None if !profile.abilities().sessions => t!("view.dashboard.deadlocks.serverless_detail", engine = &engine),
@@ -56,11 +53,7 @@ pub fn deadlocks(input: DeadlocksTileInput<'_>) -> TileOutput {
         return tile;
     };
     if !d.has_database_scope() {
-        let mut tile = TileOutput::new(
-            TileKeyOutput::Deadlocks,
-            TileStatusOutput::Unavailable,
-            t!("evidence.deadlocks.database_scope"),
-        );
+        let mut tile = Tile::new(TileKey::Deadlocks, TileStatus::Unavailable, t!("evidence.deadlocks.database_scope"));
         tile.detail = d.note.clone();
         return tile;
     }
@@ -68,10 +61,9 @@ pub fn deadlocks(input: DeadlocksTileInput<'_>) -> TileOutput {
     // Only a dated deadlock belongs to the recent window; undated snapshots are reported as informational.
     let dated = here.iter().filter(|dl| dl.at.is_some()).count();
     if !here.is_empty() && dated == 0 {
-        let mut tile =
-            TileOutput::new(TileKeyOutput::Deadlocks, TileStatusOutput::Info, t!("view.dashboard.deadlocks.undated"));
+        let mut tile = Tile::new(TileKey::Deadlocks, TileStatus::Info, t!("view.dashboard.deadlocks.undated"));
         tile.detail = d.note.clone().or_else(|| Some(t!("view.dashboard.deadlocks.read_from", source = &d.source)));
-        tile.metrics = vec![TileMetricOutput::measured(
+        tile.metrics = vec![TileMetric::measured(
             "count",
             catalog_key!("view.dashboard.deadlocks.metric.undated"),
             Some(here.len() as f64),
@@ -118,10 +110,10 @@ pub fn deadlocks(input: DeadlocksTileInput<'_>) -> TileOutput {
                 objects = objects
             ),
         };
-        let status = input.max_actionable_severity.map(severity_status).unwrap_or(TileStatusOutput::Info);
-        let mut tile = TileOutput::new(TileKeyOutput::Deadlocks, status, takeaway);
+        let status = input.max_actionable_severity.map(severity_status).unwrap_or(TileStatus::Info);
+        let mut tile = Tile::new(TileKey::Deadlocks, status, takeaway);
         tile.detail = d.note.clone().or_else(|| Some(t!("view.dashboard.deadlocks.read_from", source = &d.source)));
-        tile.metrics = vec![TileMetricOutput::measured(
+        tile.metrics = vec![TileMetric::measured(
             "count",
             catalog_key!("view.dashboard.deadlocks.metric.count"),
             Some(n as f64),
@@ -136,10 +128,10 @@ pub fn deadlocks(input: DeadlocksTileInput<'_>) -> TileOutput {
                 } else {
                     t!("view.dashboard.deadlocks.item_on", pattern = pattern.leading_label(), objects = objects)
                 };
-                let mut item = TileItemOutput::new(ItemKindOutput::Deadlock, list[0].id.clone(), label);
+                let mut item = TileItem::new(ItemKind::Deadlock, list[0].id.clone(), label);
                 item.value = Some(t!("view.dashboard.deadlocks.occurrences", count = list.len().to_string()));
                 item.at = list.iter().filter_map(|dl| dl.at.clone()).max();
-                item.status = Some(TileStatusOutput::Watch);
+                item.status = Some(TileStatus::Watch);
                 item.finding_id = input.finding_id.map(ToString::to_string);
                 item
             })
@@ -150,9 +142,9 @@ pub fn deadlocks(input: DeadlocksTileInput<'_>) -> TileOutput {
         let since = d.counted_since.as_deref().and_then(|from| format::age_between(from, input.taken_at));
         let count = format::count(counted);
         let mut tile = if counted > 0.0 {
-            TileOutput::new(
-                TileKeyOutput::Deadlocks,
-                input.max_actionable_severity.map(severity_status).unwrap_or(TileStatusOutput::Info),
+            Tile::new(
+                TileKey::Deadlocks,
+                input.max_actionable_severity.map(severity_status).unwrap_or(TileStatus::Info),
                 match &since {
                     Some(age) => t!(
                         "view.dashboard.deadlocks.counted_since",
@@ -165,9 +157,9 @@ pub fn deadlocks(input: DeadlocksTileInput<'_>) -> TileOutput {
                 },
             )
         } else {
-            TileOutput::new(
-                TileKeyOutput::Deadlocks,
-                TileStatusOutput::Good,
+            Tile::new(
+                TileKey::Deadlocks,
+                TileStatus::Good,
                 match &since {
                     Some(age) => t!("view.dashboard.deadlocks.none_counted_since", age = age),
                     None => t!("view.dashboard.deadlocks.none_counted"),
@@ -175,7 +167,7 @@ pub fn deadlocks(input: DeadlocksTileInput<'_>) -> TileOutput {
             )
         };
         tile.detail = d.note.clone();
-        tile.metrics = vec![TileMetricOutput::measured(
+        tile.metrics = vec![TileMetric::measured(
             "counted",
             catalog_key!("view.dashboard.deadlocks.metric.counted"),
             Some(counted),
@@ -183,13 +175,13 @@ pub fn deadlocks(input: DeadlocksTileInput<'_>) -> TileOutput {
         )];
         return tile;
     }
-    let mut tile = TileOutput::new(
-        TileKeyOutput::Deadlocks,
-        TileStatusOutput::Good,
+    let mut tile = Tile::new(
+        TileKey::Deadlocks,
+        TileStatus::Good,
         t!("view.dashboard.deadlocks.none", when = last(d.since_hours)),
     );
     tile.detail = d.note.clone();
-    tile.metrics = vec![TileMetricOutput::measured(
+    tile.metrics = vec![TileMetric::measured(
         "count",
         catalog_key!("view.dashboard.deadlocks.metric.count"),
         Some(0.0),

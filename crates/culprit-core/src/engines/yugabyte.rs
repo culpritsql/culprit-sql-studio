@@ -114,7 +114,7 @@ impl NativeEngineSpec for Yugabyte {
 
     fn operational_dashboard(&self) -> OperationalDashboard {
         OperationalDashboard::ReplicaLag {
-            empty_status: crate::TileStatus::Unavailable,
+            empty_status: culprit_model::reports::dashboard::TileStatus::Unavailable,
             empty_message: key!("view.dashboard.replication.yugabyte"),
         }
     }

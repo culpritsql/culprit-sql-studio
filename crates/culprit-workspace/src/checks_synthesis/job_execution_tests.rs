@@ -266,7 +266,8 @@ async fn saved_scan_timeline_requires_the_same_original_namespace_and_preserves_
             .unwrap()
             .unwrap()
             .limitations
-            .contains(&culprit_model::t!("view.observations.limit.namespace"))
+            .iter()
+            .any(|line| line.source() == Some(&culprit_model::message!("view.observations.limit.namespace")))
     );
     assert_eq!(serde_json::to_value(unknown.jobs_fact()).unwrap(), original_scope);
     let shared = read_case(Case::AgentSummaryAndRetries).await;

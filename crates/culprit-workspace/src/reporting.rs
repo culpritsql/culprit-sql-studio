@@ -4,6 +4,7 @@
 use crate::{ReportSummary, analysis, export, redaction_ingress::RedactionIngress, reports, store::Paths};
 use culprit_core::analysis::DigestView;
 use culprit_core::{Check, CheckEngines, Drift, Report, ResolvedReport, ResolvedSnapshot, SnapshotDraft as Snapshot};
+use culprit_model::reports::advice::IndexAdvice;
 use culprit_model::{
     EngineRefusal, Roster,
     engine_access::{CheckPlans, EngineAccess},
@@ -502,7 +503,7 @@ impl Reports<'_> {
     }
 
     /// Re-run the checks for both inputs before comparing findings and queries.
-    pub fn digest(&self, options: DigestOptions<'_>) -> Result<culprit_core::Digest> {
+    pub fn digest(&self, options: DigestOptions<'_>) -> Result<culprit_model::reports::digest::Digest> {
         self.digest_with_owner(options).map(|(digest, _)| digest)
     }
 
@@ -515,7 +516,7 @@ impl Reports<'_> {
     fn digest_with_owner(
         &self,
         options: DigestOptions<'_>,
-    ) -> Result<(culprit_core::Digest, culprit_model::ResolvedEngine)> {
+    ) -> Result<(culprit_model::reports::digest::Digest, culprit_model::ResolvedEngine)> {
         let DigestOptions { name, report, since, top, top_queries } = options;
         let analyze = |(input, engine)| analysis::digest_source(input, self.checks, self.roster, engine);
         // Offline replay is limited to explicit files. It detaches all incoming
@@ -654,7 +655,7 @@ impl Reports<'_> {
     }
 
     /// Run the advisor against the selected saved scan. Exact display selections include query previews.
-    pub fn index_advice(&self, name: &str, target: ReportTarget<'_>) -> Result<culprit_core::IndexAdvice> {
+    pub fn index_advice(&self, name: &str, target: ReportTarget<'_>) -> Result<IndexAdvice> {
         let report = self.selected(name, target)?.ok_or_else(|| no_saved_report(name))?;
         let (engine, plans) = self.view_scope(&report)?;
         let mut advice = culprit_core::analysis::index_advice_in(&report, engine, plans)?;
@@ -665,7 +666,7 @@ impl Reports<'_> {
     }
 
     /// The index advisor's plan for a report already in hand (a saved file, a fixture).
-    pub fn index_advice_for_report(&self, report: Report) -> Result<culprit_core::IndexAdvice> {
+    pub fn index_advice_for_report(&self, report: Report) -> Result<IndexAdvice> {
         resolve_report(&report, self.roster)?;
         let input: analysis::Input = report.into();
         let engine = self.roster.require(&input.snapshot.server.engine)?;
@@ -833,9 +834,9 @@ pub(crate) fn digest_view<'a>(source: &ResolvedReport<'a>) -> Result<DigestView<
 fn with_details_in(
     source: &ResolvedReport<'_>,
     view: &DigestView<'_>,
-    mut digest: culprit_core::Digest,
+    mut digest: culprit_model::reports::digest::Digest,
     previous: Option<&Report>,
-) -> Result<culprit_core::Digest> {
+) -> Result<culprit_model::reports::digest::Digest> {
     for item in &mut digest.top {
         item.detail = Some(export::finding_detail_shared_in(view, &item.id, source.snapshot())?);
     }

@@ -2,7 +2,7 @@
 //! open and the command to run next, the same as the app's dashboard.
 
 use clap::Args;
-use culprit_core::{Dashboard, Tile, TileStatus, dashboard::TileAction};
+use culprit_model::reports::dashboard::{Dashboard, Tile, TileAction, TileKey, TileStatus};
 use culprit_model::{disclosure::SqlDisclosure, error::Result, snapshot_options::SnapshotOptions};
 use culprit_workspace::{
     Workspace,
@@ -171,7 +171,7 @@ fn status_word(status: TileStatus) -> String {
 /// Coverage prose includes the name of the source. Use the same public period measurement
 /// as the dashboard's statistics tile for the human-readable headings.
 fn coverage(d: &Dashboard) -> Option<&str> {
-    let metric = d.tile(culprit_core::TileKey::Statistics)?.metric("window-hours")?;
+    let metric = d.tile(TileKey::Statistics)?.metric("window-hours")?;
     metric.value?;
     Some(metric.text.as_str())
 }
@@ -378,7 +378,7 @@ mod tests {
 
     #[test]
     fn a_dashboard_never_suggests_an_unsupported_deadlock_command() {
-        let tile = Tile::new(culprit_core::TileKey::Deadlocks, TileStatus::Unavailable, "History unavailable");
+        let tile = Tile::new(TileKey::Deadlocks, TileStatus::Unavailable, "History unavailable");
         let roster = culprit_portable_roster::builtin_roster();
         assert!(
             next(&tile, "native", roster.require(&culprit_portable_roster::engine_ids::YUGABYTE).unwrap().spec())

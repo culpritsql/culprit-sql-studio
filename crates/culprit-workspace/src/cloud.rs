@@ -7,7 +7,13 @@ use culprit_cloud::{CloudConnection, CloudHostPolicy, CloudServices, MetricsCach
 use culprit_cloud::{CloudHttp, JsonReply};
 #[cfg(feature = "auth-azure")]
 use culprit_model::error::HttpFailure;
-use culprit_model::{ResolvedEngine, cloud::CloudSignals, error::Result};
+use culprit_model::{
+    ResolvedEngine,
+    cloud::CloudSignals,
+    error::{Error, Result},
+    i18n::Message,
+    message,
+};
 use std::path::Path;
 #[cfg(any(feature = "auth-azure", feature = "auth-aws"))]
 use std::sync::Arc;
@@ -49,6 +55,15 @@ pub(crate) fn services() -> CloudServices {
     };
     services
 }
+
+pub(crate) fn unavailable(error: &Error) -> Message {
+    let reason = error.summary_message();
+    match error.summary_hint() {
+        Some(hint) => message!("engine.events.cloud_unavailable_hint", error = reason, hint = hint),
+        None => message!("engine.events.cloud_unavailable", error = reason),
+    }
+}
+
 pub(crate) fn metadata(engine: ResolvedEngine, name: &str, host: &str, database: Option<&str>) -> CloudConnection {
     let profile = engine.spec();
     CloudConnection {

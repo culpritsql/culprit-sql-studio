@@ -1,6 +1,7 @@
 //! The index advisor and the checks behind it, on the three demo snapshots with planted conditions.
 
-use culprit_core::{CleanupKind, Finding, SnapshotDraft as Snapshot, TableAdviceKind};
+use culprit_core::{Finding, SnapshotDraft as Snapshot};
+use culprit_model::reports::advice::{CleanupKind, TableAdviceKind};
 use culprit_model::{
     Severity,
     catalog::{MissingIndex, Setting},

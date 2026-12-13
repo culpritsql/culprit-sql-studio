@@ -144,7 +144,7 @@ pub fn explain_observations<Request: PageWaitRequest, State>(
         .collect::<Result<Vec<_>>>()?;
     Ok(PageWaitReport {
         source_state: source.map(|source| source.state),
-        source_reason: source.and_then(|source| source.reason_text().map(str::to_owned)),
+        source_reason: source.and_then(SourceOutcome::report_reason),
         title: t!("view.page_waits.title"),
         summary: if observations.is_empty() {
             t!("view.page_waits.summary.empty")

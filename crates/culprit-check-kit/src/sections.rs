@@ -41,20 +41,16 @@ pub fn job_source_outcome(source: &StateSourceCoverage, rows: usize, read_comple
     let readable = matches!(source.state, SourceState::Collected | SourceState::Empty | SourceState::Partial);
     let missing = readable && (!read_complete || rows != source.records as usize);
     let reason = if missing {
-        Some(culprit_model::t!("view.jobs.limit.read"))
-    } else if let Some(stop) = source.stopped {
-        Some(stop.error().message)
-    } else if source.error_code.is_some() {
-        Some(culprit_model::t!("view.jobs.source.unavailable"))
-    } else if source.state == SourceState::Partial {
-        Some(culprit_model::t!("view.jobs.source.partial"))
+        Some(message!("view.jobs.limit.read"))
     } else {
-        None
+        source
+            .failure_message(|_| message!("view.jobs.source.unavailable"))
+            .or_else(|| (source.state == SourceState::Partial).then(|| message!("view.jobs.source.partial")))
     };
     Ok(SourceOutcome {
         source: source.source_id()?,
         state: if missing { SourceState::Partial } else { source.state },
-        reason: reason.map(LocalizedText::raw),
+        reason: reason.map(LocalizedText::new),
     })
 }
 
@@ -194,15 +190,46 @@ pub struct SectionCoverage {
 
 impl SectionCoverage {
     pub fn record(&mut self, source: &SourceId, state: Option<SourceState>, reason: Option<&LocalizedText>) {
+        self.record_reason(source, state, None, |_| reason.cloned());
+    }
+
+    /// On replay the report body has a display string. The corresponding header slot
+    /// keeps its recipe only if the stored wording and all typed arguments still agree.
+    pub fn record_report(
+        &mut self,
+        source: &SourceId,
+        state: Option<SourceState>,
+        reason: Option<&ReportText>,
+        saved: Option<&SectionHeader>,
+    ) {
+        self.record_reason(source, state, saved, |stored| reason.map(|text| text.matching_localized(stored).clone()));
+    }
+
+    fn record_reason(
+        &mut self,
+        source: &SourceId,
+        state: Option<SourceState>,
+        saved: Option<&SectionHeader>,
+        reason: impl FnOnce(Option<&LocalizedText>) -> Option<LocalizedText>,
+    ) {
         self.sources.push(SectionSource { source: source.clone(), state });
-        if let Some(reason) = reason {
-            match state {
-                Some(SourceState::Unavailable | SourceState::NotApplicable) => {
-                    self.unavailable_reasons.push(SectionReason { source: source.clone(), message: reason.clone() });
+        match state {
+            Some(SourceState::Unavailable | SourceState::NotApplicable) => {
+                let stored = saved
+                    .and_then(|header| header.unavailable_reasons.get(self.unavailable_reasons.len()))
+                    .filter(|item| item.source == *source)
+                    .map(|item| &item.message);
+                if let Some(message) = reason(stored) {
+                    self.unavailable_reasons.push(SectionReason { source: source.clone(), message });
                 }
-                Some(SourceState::Partial) => self.limitations.push(reason.clone()),
-                _ => {}
             }
+            Some(SourceState::Partial) => {
+                let stored = saved.and_then(|header| header.limitations.get(self.limitations.len()));
+                if let Some(message) = reason(stored) {
+                    self.limitations.push(message);
+                }
+            }
+            _ => {}
         }
     }
 

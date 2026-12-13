@@ -100,6 +100,7 @@ mod trends;
 mod types;
 pub mod window;
 
+use culprit_model::reports::advice::IndexAdvice;
 use std::sync::Arc;
 
 use culprit_core::{Check, Drift, Provider, Report};
@@ -756,13 +757,15 @@ pub fn drift_reports_in(a: &Report, b: &Report, roster: &culprit_model::Roster) 
 }
 
 /// The dashboard of an admitted report, without a live read.
-pub fn dashboard_report_in(report: &culprit_core::ResolvedReport<'_>) -> Result<culprit_core::Dashboard> {
+pub fn dashboard_report_in(
+    report: &culprit_core::ResolvedReport<'_>,
+) -> Result<culprit_model::reports::dashboard::Dashboard> {
     let (engine, plans) = reporting::scope(report.snapshot().engine(), report.snapshot().roster());
     culprit_core::analysis::dashboard_with_policies(report.wire(), engine, plans, report.policies())
 }
 
 /// Index advice for a report that has already been checked.
-pub fn index_advice_in(report: &culprit_core::ResolvedReport<'_>) -> Result<culprit_core::IndexAdvice> {
+pub fn index_advice_in(report: &culprit_core::ResolvedReport<'_>) -> Result<IndexAdvice> {
     let (engine, plans) = reporting::scope(report.snapshot().engine(), report.snapshot().roster());
     culprit_core::analysis::index_advice_in(report.wire(), engine, plans)
 }

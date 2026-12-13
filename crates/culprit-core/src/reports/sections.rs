@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod coverage;
+#[cfg(test)]
+mod tests;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
 pub struct SectionSet(Vec<ReportSection>);
@@ -44,8 +46,8 @@ impl ReportSection {
                     && !NativeDetail::declares(id);
             }
             Self::Jobs(_) => return true,
-            Self::Shared { detail, .. } => detail.coverage(),
-            Self::Native { detail, .. } => detail.coverage(),
+            Self::Shared { detail, .. } => detail.coverage(Some(header)),
+            Self::Native { detail, .. } => detail.coverage(Some(header)),
         };
         coverage.is_ok_and(|facts| facts.header(id, header.provenance.clone()) == *header)
     }
@@ -189,7 +191,7 @@ macro_rules! details {
             }
 
             pub fn bind(self, origin: SectionProvenance) -> Result<ReportSection> {
-                let header = self.coverage()?.header(self.id(), origin);
+                let header = self.coverage(None)?.header(self.id(), origin);
                 Ok(ReportSection::$family { header: Box::new(header), detail: self })
             }
 

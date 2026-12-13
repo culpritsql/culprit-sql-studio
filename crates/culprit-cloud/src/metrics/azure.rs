@@ -5,7 +5,7 @@ use culprit_model::cloud::{
 use culprit_model::{
     EngineId,
     error::{Error, ErrorCode, Result},
-    format, key, t,
+    format, key, message, t,
 };
 use culprit_portable_roster::engine_ids;
 use serde::Deserialize;
@@ -29,7 +29,7 @@ pub(crate) async fn resolve_azure_sql(client: &AzureCloud, server: &str, databas
     );
     let row = discover::resource_graph::<Row>(client, &query).await?.into_iter().next().ok_or_else(|| {
         Error::not_found(t!("engine.cloud.azure.no_database", database = database, server = server))
-            .with_hint(t!("engine.cloud.azure.sign_in_hint"))
+            .with_hint(message!("engine.cloud.azure.sign_in_hint"))
     })?;
     Ok(Resource {
         // Product names, which no language translates.
@@ -60,7 +60,7 @@ pub(crate) async fn resolve_azure_flexible(client: &AzureCloud, engine: &EngineI
     );
     let row = discover::resource_graph::<Row>(client, &query).await?.into_iter().next().ok_or_else(|| {
         Error::not_found(t!("engine.cloud.azure.no_flexible_server", server = server))
-            .with_hint(t!("engine.cloud.azure.sign_in_hint"))
+            .with_hint(message!("engine.cloud.azure.sign_in_hint"))
     })?;
     Ok(Resource {
         service: format!(
@@ -169,7 +169,8 @@ async fn az_metrics(
     ]);
     client.commands.output(&args, &[]).await.map_err(|error| {
         if error.code == ErrorCode::NotFound {
-            Error::new(ErrorCode::AuthFailed, t!("engine.azure_cli.missing")).with_hint(t!("engine.azure_cli.install"))
+            Error::new(ErrorCode::AuthFailed, message!("engine.azure_cli.missing"))
+                .with_hint(message!("engine.azure_cli.install"))
         } else {
             error
         }
@@ -187,7 +188,7 @@ fn parse_az_metrics(output: std::process::Output) -> Result<Value> {
             ErrorCode::QueryFailed
         };
         return Err(Error::new(code, t!("engine.cloud.azure.monitor_failed", error = &stderr))
-            .with_hint(t!("engine.cloud.azure.monitor_hint")));
+            .with_hint(message!("engine.cloud.azure.monitor_hint")));
     }
     serde_json::from_slice(&output.stdout)
         .map_err(|e| Error::internal(t!("engine.cloud.azure.unexpected_output", error = e.to_string())))
@@ -200,7 +201,7 @@ pub(crate) async fn azure_signals(
     start: f64,
     end: f64,
 ) -> Result<CloudSignals> {
-    let id = resource.azure_id.clone().ok_or_else(|| Error::internal(t!("engine.cloud.azure.no_id")))?;
+    let id = resource.azure_id.clone().ok_or_else(|| Error::internal(message!("engine.cloud.azure.no_id")))?;
     let period = period_for(end - start);
     if let Target::AzureFlexible { engine, .. } = target {
         flexible_provider(engine).ok_or_else(|| Error::invalid(t!("collection.invalid_source")))?;

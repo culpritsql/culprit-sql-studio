@@ -1,10 +1,10 @@
 //! The labels core gives people, word for word in English: what a scan can read, what a finding asks of them, the
 //! dashboard's tiles and a plan's warnings.
 
-use crate::dashboard::TileKey;
 use culprit_model::Capability;
 use culprit_model::finding::Actionability;
 use culprit_model::plan::PlanWarning;
+use culprit_model::reports::dashboard::TileKey;
 
 #[test]
 fn capabilities_are_said_in_each_engines_words() {

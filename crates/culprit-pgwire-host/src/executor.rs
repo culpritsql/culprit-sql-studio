@@ -242,9 +242,11 @@ pub fn single_statement_error(error: tokio_postgres::Error) -> Error {
     map_error(error)
 }
 
+pub type VirtualIndexStatements = fn(Option<&str>, &dyn culprit_model::Dialect) -> Result<(String, String)>;
+
 pub struct VirtualIndexes {
     pub namespace: PlannerRead<Option<String>>,
-    pub statements: fn(Option<&str>, &dyn culprit_model::Dialect) -> Result<(String, String)>,
+    pub statements: VirtualIndexStatements,
     pub candidate: fn(&str, &culprit_model::dialect::GrammarProfile) -> Result<String>,
     pub created_names: fn(&str, &[Row]) -> Result<Vec<String>>,
 }

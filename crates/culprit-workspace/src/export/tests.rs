@@ -10,11 +10,11 @@ fn shareable(report: &Report, finding: &Finding) -> Finding {
     export.finding(finding).unwrap().into_owned()
 }
 
-fn finding_detail(report: &Report, finding: &Finding) -> culprit_core::DigestDetail {
+fn finding_detail(report: &Report, finding: &Finding) -> culprit_model::reports::digest::DigestDetail {
     finding_detail_in(&crate::fixture_admission::admit_report(report), finding).unwrap()
 }
 
-fn finding_detail_shared(report: &Report, finding: &Finding) -> culprit_core::DigestDetail {
+fn finding_detail_shared(report: &Report, finding: &Finding) -> culprit_model::reports::digest::DigestDetail {
     finding_detail_shared_in(
         &shared_report(report),
         finding.id.as_str(),

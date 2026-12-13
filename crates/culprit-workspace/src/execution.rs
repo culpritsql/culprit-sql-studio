@@ -1,6 +1,7 @@
 //! Database operations and their execution policy. Connections resolve providers and credentials; Reports supplies
 //! the selected scan for context. This service keeps confirmation, production and read-only guards in one place.
 
+use culprit_model::reports::dashboard::Dashboard;
 use std::borrow::Cow;
 
 use crate::{
@@ -43,7 +44,7 @@ pub struct Execution<'a> {
 /// overlap another scan, so publication must never reopen the latest report for its links.
 pub struct PreparedDashboard {
     engine: culprit_model::ResolvedEngine,
-    dashboard: culprit_core::Dashboard,
+    dashboard: Dashboard,
     identities: crate::presentation::dashboard::DashboardIdentities,
 }
 
@@ -56,7 +57,7 @@ impl PreparedDashboard {
         mut self,
         policy: culprit_model::disclosure::SqlDisclosure,
         route_masker: impl FnOnce() -> Result<crate::presentation::mask::IdentityMasker<'static>>,
-    ) -> Result<culprit_core::Dashboard> {
+    ) -> Result<Dashboard> {
         let masker = self.identities.publication_masker(route_masker)?;
         crate::presentation::dashboard::project(
             &mut self.dashboard,
@@ -186,12 +187,7 @@ impl Execution<'_> {
     /// The dashboard for a connection's latest report (the one scanned with a window of `window_minutes`, when given).
     /// With `live`, sessions are read once too; if that fails, the "right now" tile says why and the rest still comes
     /// back.
-    pub async fn dashboard(
-        &self,
-        name: &str,
-        window_minutes: Option<u32>,
-        live: bool,
-    ) -> Result<culprit_core::Dashboard> {
+    pub async fn dashboard(&self, name: &str, window_minutes: Option<u32>, live: bool) -> Result<Dashboard> {
         let route = self.connections.saved_route(name)?;
         Ok(self.dashboard_on(&route, window_minutes, live).await?.dashboard)
     }
@@ -223,11 +219,7 @@ impl Execution<'_> {
     }
 
     /// Bind the selected dashboard to the same route for later live refreshes.
-    pub fn select_dashboard(
-        &self,
-        name: &str,
-        target: crate::ReportTarget<'_>,
-    ) -> Result<(culprit_core::Dashboard, Option<String>)> {
+    pub fn select_dashboard(&self, name: &str, target: crate::ReportTarget<'_>) -> Result<(Dashboard, Option<String>)> {
         let Some(route) = self.connections.optional_saved_route(name)? else {
             // The desktop also displays independent offline replays, which have no live route.
             let crate::ReportTarget::Latest(options) = target else {
@@ -257,11 +249,7 @@ impl Execution<'_> {
         self.dashboard_live_on(&route, board).await
     }
 
-    async fn dashboard_live_on(
-        &self,
-        route: &SavedRoute,
-        dashboard: culprit_core::Dashboard,
-    ) -> Result<culprit_core::DashboardLive> {
+    async fn dashboard_live_on(&self, route: &SavedRoute, dashboard: Dashboard) -> Result<culprit_core::DashboardLive> {
         self.connections.require_current_route(route)?;
         if dashboard.connection != route.name || dashboard.engine != route.stored.engine {
             return Err(Error::invalid(t!("engine.execution.live_elsewhere")));
@@ -846,7 +834,10 @@ impl Execution<'_> {
                         return Err(error);
                     }
                     Err(error) => {
-                        live.notes.push(t!("engine.execution.no_lock_details", why = &error.message));
+                        live.notes.push(
+                            culprit_model::message!("engine.execution.no_lock_details", why = error.summary_message())
+                                .render(),
+                        );
                         Vec::new()
                     }
                 };

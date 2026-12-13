@@ -81,6 +81,10 @@ pub fn same_source(a: &str, b: &str) -> bool {
 }
 
 impl SourceOutcome {
+    pub fn report_reason(&self) -> Option<crate::i18n::ReportText> {
+        self.reason.as_ref().map(crate::i18n::ReportText::from)
+    }
+
     pub fn reason_text(&self) -> Option<&str> {
         self.reason.as_ref().map(crate::LocalizedText::text)
     }
@@ -482,6 +486,14 @@ pub struct StateSourceCoverage {
     pub stopped: Option<CollectionStop>,
 }
 impl StateSourceCoverage {
+    /// A recorded stop is more specific than the generic source error accompanying it.
+    pub fn failure_message(
+        &self,
+        on_error: impl FnOnce(ErrorCode) -> crate::i18n::Message,
+    ) -> Option<crate::i18n::Message> {
+        self.stopped.map(CollectionStop::message).or_else(|| self.error_code.map(on_error))
+    }
+
     pub fn source_id(&self) -> crate::Result<SourceId> {
         SourceId::parse(&self.source)
     }
@@ -580,6 +592,45 @@ mod tests {
     const PRIMARY: Source =
         Source { name: "Custom stats", reads: "custom statistics", delivers: &[Capability::TableStats] };
     const SECONDARY: Source = Source { name: "Custom_stats", ..PRIMARY };
+
+    #[test]
+    fn stopped_reads_retain_the_same_reason_in_notes_and_outcomes() {
+        for stop in [
+            CollectionStop::TimedOut,
+            CollectionStop::CancellationUnconfirmed,
+            CollectionStop::SourceNotReady,
+            CollectionStop::RowLimit,
+        ] {
+            let error = stop.error();
+            assert_eq!(CollectionStop::from_error(&error), stop);
+            assert_eq!(error.message_source(), stop.message());
+            let timeout = stop == CollectionStop::TimedOut;
+            assert_eq!(error.code, if timeout { ErrorCode::Timeout } else { ErrorCode::QueryFailed });
+            assert_eq!(error.hint_source().is_some(), timeout);
+            let mut coverage = Coverage::default();
+            assert!(coverage.read::<()>(&PRIMARY, Err(error)).is_none());
+            let (_, _, notes, outcomes) = coverage.into_parts();
+            assert_eq!(notes[0].message.source(), Some(&stop.message()));
+            assert_eq!(outcomes[0].reason.as_ref(), Some(&notes[0].message));
+            assert_eq!(outcomes[0].state, SourceState::Unavailable);
+        }
+    }
+
+    #[cfg(not(culprit_browser_catalog))]
+    #[test]
+    fn delivery_and_outbox_errors_retain_their_distinct_catalog_sources() {
+        use crate::error_detail::{DeliveryProblem, OutboxProblem};
+        let delivery = DeliveryProblem::Integrity.error();
+        let outbox = OutboxProblem::Integrity.error();
+        assert_eq!(delivery.code, ErrorCode::QueryFailed);
+        assert_eq!(outbox.code, ErrorCode::QueryFailed);
+        assert_eq!(delivery.detail, Some(crate::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_eq!(outbox.detail, Some(crate::ErrorDetail::Outbox(OutboxProblem::Integrity)));
+        assert_eq!(delivery.message_source(), crate::message!("delivery.integrity"));
+        assert_eq!(outbox.message_source(), crate::message!("outbox.integrity"));
+        assert_eq!(delivery.message, delivery.message_source().render());
+        assert_eq!(outbox.message, outbox.message_source().render());
+    }
 
     #[test]
     fn complete_coverage_keeps_source_spelling_and_distinguishes_empty_from_absence() {

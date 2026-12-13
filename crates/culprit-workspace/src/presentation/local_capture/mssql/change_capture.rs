@@ -20,7 +20,7 @@ pub(super) fn value(analysis: &LocalSnapshotAnalysis, history: ChangeCaptureHist
         history.title,
         history.summary,
         Some(history.source_state),
-        &None,
+        None,
         history.limitations,
         history.entries_available(),
         entries,

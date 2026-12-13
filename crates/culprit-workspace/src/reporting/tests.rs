@@ -25,7 +25,12 @@ fn fixture_source(input: analysis::Input) -> Report {
     analysis::digest_source(input, &[], roster, owner).unwrap()
 }
 
-fn fixture_digest(report: &Report, previous: Option<&Report>, top: usize, top_queries: usize) -> culprit_core::Digest {
+fn fixture_digest(
+    report: &Report,
+    previous: Option<&Report>,
+    top: usize,
+    top_queries: usize,
+) -> culprit_model::reports::digest::Digest {
     let (owner, roster) = fixture_scope(&report.snapshot);
     let (engine, plans) = scope(owner, roster);
     let source = resolve_report(report, roster).unwrap();

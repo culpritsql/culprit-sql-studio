@@ -130,7 +130,7 @@ impl NativeProfilePoint {
             readonly_reason: field_integer(row, "profile_readonly_reason")?.map(|value| value.to_string()),
             performance_permission: field_boolean(row, "profile_performance_permission")?,
         };
-        let layout = row.map(|row| NativeLayout::decode(row));
+        let layout = row.map(NativeLayout::decode);
         let (native_layout, layout_error) = component(layout);
         let layout_fields = native_layout.map(|layout| {
             json!({

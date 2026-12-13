@@ -6,19 +6,18 @@ ActivityEvent.ts ActivityHistory.ts
 ActivityObservation.ts ActivityPeriod.ts
 ActivityReferenceCoverage.ts ActivityRequestFocus.ts ActivityRequestMemoryFocusResult.ts
 ActivityWaitFocus.ts ActivityWaitFocusResult.ts
-AdviceDisposition.ts AdviceFacts.ts AdviceQuery.ts
+AdviceDisposition.ts AdviceFacts.ts
 ApplicationAdvice.ts AutomaticTuningOption.ts
 BlockNode.ts Blocking.ts BlockingChain.ts
 BlockingReport.ts BuiltinRecipeSafety.ts
 CachedPlanEntry.ts CachedPlanIdentity.ts CachedPlanLimit.ts CachedPlanLimitation.ts
 CachedPlanPayload.ts CachedPlanReport.ts CachedRuntimeRead.ts CachedRuntimeReadOrigin.ts
-CandidateSource.ts
 CapturedManagedInstanceResourceRead.ts CapturedOperationalRead.ts CapturedPoolSettingsRead.ts
 CapturedPosition.ts CapturedQueryHistoryRead.ts CapturedQueryHistoryRow.ts CapturedReadRef.ts
 CapturedRecordReference.ts CapturedSnapshotOrigin.ts CapturedSnapshotPosition.ts CapturedSourceAcquisition.ts
 CapturedStreamRows.ts CatalogObjectRef.ts Category.ts CategoryCount.ts
 ChangeEvent.ts Changes.ts
-CleanupHolder.ts CleanupKind.ts
+CleanupHolder.ts
 CleanupSnapshot.ts
 CollectedBackupHistoryAnalysis.ts
 CollectedBlockingAnalysis.ts CollectedCacheEntryMemoryAnalysis.ts CollectedCachedPlanAnalysis.ts
@@ -60,7 +59,7 @@ ConnectionSecurity.ts ConnectionSecurityInfo.ts ContentionBaseline.ts CountBasel
 CurrentExecutionPrerequisite.ts
 CurrentExecutionProfileAnswer.ts CurrentExecutionProfileReport.ts
 CurrentRequestWorkProfile.ts
-CurrentRequestWorkSnapshot.ts Dashboard.ts DashboardLive.ts DataIoAccounting.ts
+CurrentRequestWorkSnapshot.ts DashboardLive.ts DataIoAccounting.ts
 DeclaredSample.ts
 DefinitionCoverage.ts
 DerivedCaller.ts
@@ -76,9 +75,7 @@ DiagnosticInputIneligibility.ts DiagnosticInputQualification.ts DiagnosticInvest
 DiagnosticInvestigationIntent.ts DiagnosticInvestigationLineage.ts DiagnosticInvestigationOutcome.ts
 DiagnosticOriginalCondition.ts DiagnosticPopulation.ts DiagnosticRecoveryProof.ts
 DiagnosticReport.ts DiagnosticRevision.ts DiagnosticScope.ts DiagnosticSignal.ts DiagnosticSourceKind.ts
-Digest.ts DigestChanges.ts DigestCounts.ts DigestDay.ts DigestDeadlockPattern.ts DigestDeadlocks.ts
-DigestDetail.ts DigestFinding.ts DigestIndexAdvice.ts DigestIndexCreate.ts DigestIndexDrop.ts DigestMetric.ts
-DigestQuery.ts DigestTopQuery.ts DistributionPopulation.ts
+DistributionPopulation.ts
 Drift.ts DriftItem.ts DriftKind.ts DriftPresence.ts DriftSide.ts ElapsedTimeExplanation.ts EngineFact.ts
 EscalationBaseline.ts
 FileFeedPosition.ts FileFeedRange.ts
@@ -91,11 +88,11 @@ HistoricalSourceOverhead.ts
 HyperscaleLogComponentRead.ts Impact.ts
 ImportedNativeEvents.ts IncidentAnalysisContext.ts IncidentDatabaseSelector.ts IncidentEvidenceAvailability.ts
 IncidentEvidenceRelationship.ts
-IncidentReadGap.ts IncidentReadReport.ts IndexAdvice.ts IndexCandidate.ts
-IndexCleanup.ts IndexConfigurationReport.ts
+IncidentReadGap.ts IncidentReadReport.ts
+IndexConfigurationReport.ts
 IndexFilterFacts.ts IndexNote.ts IndexStat.ts
 IndexUsageScope.ts
-ItemKind.ts JobEntry.ts JobEntryKind.ts
+JobEntry.ts JobEntryKind.ts
 JobExecution.ts JobExecutionDiagnostics.ts JobExecutionEvent.ts
 JobExecutionIdentity.ts
 JobExecutionProjection.ts JobExecutionReference.ts
@@ -105,7 +102,7 @@ MaintenanceClassification.ts MaintenanceClassificationIssue.ts MaintenanceDirect
 MaintenanceParticipation.ts MaintenanceProgressEntry.ts MaintenanceProgressReport.ts
 MaintenanceReference.ts MaintenanceRelationIssue.ts MaintenanceReport.ts
 MemoryGrantAdmission.ts MemoryParticipantExplanation.ts
-MemoryParticipantMechanism.ts MemoryParticipantReference.ts MemoryParticipantsReport.ts MergedRequest.ts
+MemoryParticipantMechanism.ts MemoryParticipantReference.ts MemoryParticipantsReport.ts
 MetadataQueueCandidate.ts MetadataQueueCascade.ts
 MetadataQueueEvidence.ts
 MetadataQueueReport.ts MetadataQueueResource.ts
@@ -139,8 +136,8 @@ PageWaitWriterExplanation.ts PageWaitWriterFocus.ts PageWaitWriterReport.ts
 PageWaitWriterRequest.ts
 ParallelWorkerCounts.ts
 PerformanceCounterAvailability.ts PerformanceCounterEntry.ts
-PerformanceCounterReport.ts PlanBaseline.ts
-PlanDefinition.ts PlanHistory.ts PlanIndexUse.ts PlanVariant.ts
+PerformanceCounterReport.ts
+PlanDefinition.ts PlanHistory.ts PlanIndexUse.ts
 PopulationSnapshots.ts PostgresAnswer.ts
 PostgresCleanupPin.ts
 PostgresCopyWorkObservation.ts
@@ -201,11 +198,11 @@ StatementRuntimeDistribution.ts StatementTemporaryWork.ts
 StatementWorkBaseline.ts StatementWorkEntry.ts StatementWorkReport.ts
 StoragePointRef.ts StorageRead.ts
 Subject.ts SubjectKind.ts SuspectPageRow.ts SuspectPagesScope.ts
-TableAdvice.ts TableAdviceKind.ts TableDdl.ts TableDdlItem.ts
+TableDdl.ts TableDdlItem.ts
 TableStat.ts TableStorage.ts
 TelemetryRange.ts TelemetryRecord.ts
 TemporaryWorkExplanation.ts
-Tile.ts TileItem.ts TileKey.ts TileMetric.ts TileStatus.ts TimescaleContinuousAggregate.ts
+TimescaleContinuousAggregate.ts
 TimescaleInvalidation.ts TimescaleJobLastRun.ts TimescaleJobProcedure.ts TimescaleJobProcedureOrigin.ts
 TimescaleJobRun.ts TimescaleJobRunVisibility.ts TimescaleJobRunWindow.ts TimescaleJobState.ts
 TimescaleJobStatistics.ts TimescaleJobTimestamp.ts TimescaleJobViewCapability.ts TimescaleJobViewKind.ts

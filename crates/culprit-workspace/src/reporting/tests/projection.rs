@@ -2,6 +2,7 @@
 //! the check to decide on a placeholder or copy its private SQL into a result.
 use super::*;
 use culprit_core::Finding;
+use culprit_model::reports::digest::{DigestIndexCreate, DigestIndexDrop};
 use culprit_model::{
     CheckId, FindingId, Fix, Severity, SuggestedSql,
     finding::{
@@ -163,7 +164,7 @@ fn native_advice_appended_after_ranking_masks_identifiers_and_preserves_links() 
     let unsafe_name = || format!("column = N'{MARKER}'");
     let sql = || Some(SuggestedSql::user_statement(format!("SELECT N'{PRIVATE_FIX}'")));
     let advice = digest.index_advice.as_mut().unwrap();
-    advice.create.push(culprit_core::DigestIndexCreate {
+    advice.create.push(DigestIndexCreate {
         table: "shop.orders".into(),
         keys: vec!["tenant".into(), unsafe_name()],
         include: vec![unsafe_name()],
@@ -173,7 +174,7 @@ fn native_advice_appended_after_ranking_masks_identifiers_and_preserves_links() 
         sql: sql(),
         finding: Some(selected.clone()),
     });
-    advice.drop.push(culprit_core::DigestIndexDrop {
+    advice.drop.push(DigestIndexDrop {
         kind: "azure".into(),
         table: "shop.orders".into(),
         index: unsafe_name(),

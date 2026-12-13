@@ -193,7 +193,8 @@ mod tests {
         assert_eq!(narrow::<i8>(i64::from(i8::MIN)).unwrap(), i8::MIN);
         assert!(narrow::<i8>(i64::from(i8::MIN) - 1).is_err());
         assert_eq!(None::<i64>.map(narrow::<u16>).transpose().unwrap(), None);
-        assert!(Some(i64::MAX).map(narrow::<u16>).transpose().is_err());
+        let overflow = Some(i64::MAX);
+        assert!(overflow.map(narrow::<u16>).transpose().is_err());
     }
 
     #[test]

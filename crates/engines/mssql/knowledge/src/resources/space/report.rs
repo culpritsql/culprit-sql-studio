@@ -72,15 +72,11 @@ pub fn render(
                 source: source.source_id()?,
                 state: if missing { SourceState::Partial } else { source.state },
                 reason: (if missing {
-                    Some(t!("view.storage.limit.read"))
-                } else if let Some(stop) = source.stopped {
-                    Some(stop.error().message)
-                } else if source.error_code.is_some() {
-                    Some(t!("view.storage.summary.unavailable"))
+                    Some(culprit_model::message!("view.storage.limit.read"))
                 } else {
-                    None
+                    source.failure_message(|_| culprit_model::message!("view.storage.summary.unavailable"))
                 })
-                .map(LocalizedText::raw),
+                .map(LocalizedText::new),
             })
         })
         .collect::<Result<Vec<_>>>()?;

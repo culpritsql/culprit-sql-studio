@@ -109,14 +109,7 @@ pub(super) fn original_outcome(
     Ok(SourceOutcome {
         source: coverage.source_id()?,
         state: if missing { culprit_model::coverage::SourceState::Partial } else { coverage.state },
-        reason: (if missing {
-            Some(partial.render())
-        } else {
-            coverage
-                .stopped
-                .map(|stop| stop.error().message)
-                .or_else(|| coverage.error_code.map(|code| error(code).render()))
-        })
-        .map(culprit_model::LocalizedText::raw),
+        reason: (if missing { Some(partial) } else { coverage.failure_message(error) })
+            .map(culprit_model::LocalizedText::new),
     })
 }

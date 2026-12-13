@@ -32,7 +32,7 @@ pub struct QueryRuntimeFragmentEntry {
 pub struct QueryRuntimeFragmentReport {
     pub source: String,
     pub source_state: SourceState,
-    pub source_reason: Option<String>,
+    pub source_reason: Option<culprit_model::i18n::ReportText>,
     pub title: String,
     pub summary: String,
     pub limitations: Vec<String>,

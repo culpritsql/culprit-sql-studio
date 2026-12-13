@@ -144,6 +144,10 @@ fn missing_archived_rows_do_not_rewrite_counts_or_create_healthy_absence() {
     let report = explain(&raw, false).unwrap();
     assert_eq!((report.native_rows, report.observed_rows, report.mapped_rows), (1, 0, 0));
     assert_eq!(report.sources[0].state, SourceState::Partial);
+    assert_eq!(
+        report.sources[0].reason.as_ref().unwrap().source(),
+        Some(&culprit_model::message!("view.connection_outcomes.limit.read"))
+    );
     assert!(report.entries.is_empty());
     assert!(report.limitations.contains(&t!("view.connection_outcomes.limit.read")));
     assert_eq!(raw.sources[0].records, 1);
@@ -160,6 +164,10 @@ fn unavailable_and_unrelated_native_counters_keep_their_original_coverage() {
     );
     let report = explain(&raw, true).unwrap();
     assert_eq!(report.sources[0].state, SourceState::Unavailable);
+    assert_eq!(
+        report.sources[0].reason.as_ref().unwrap().source(),
+        Some(&culprit_model::message!("view.connection_outcomes.limit.source"))
+    );
     assert!(report.entries.is_empty());
     let mut raw = snapshot(180000);
     raw.observations[0].counters.identity = NativeIdentity::new("other-counter");

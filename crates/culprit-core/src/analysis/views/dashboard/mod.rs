@@ -1,16 +1,15 @@
 //! The per-database dashboard, composed from one report: a takeaway, the numbers behind it and the rows to open for
 //! each of fourteen tiles. `now` (sessions right now) comes from a live read and is added with [`with_now`].
 
-use crate::{
-    Dashboard, ItemKind, LiveState, Report, SnapshotDraft as Snapshot, Tile, TileItem, TileKey, TileMetric, TileStatus,
-};
+use crate::{LiveState, Report, SnapshotDraft as Snapshot};
 use culprit_checks::views::dashboard::{
-    self as portable, ItemKindOutput, TileItemOutput, TileKeyOutput, TileMetricOutput, TileOutput, TileStatusOutput,
-    database_time as portable_db_time, findings as portable_findings, indexes as portable_indexes,
+    self as portable, database_time as portable_db_time, findings as portable_findings, indexes as portable_indexes,
     plans as portable_plans, right_now as portable_now, top_queries as portable_top_queries,
 };
 #[cfg(test)]
 use culprit_model::Severity;
+use culprit_model::reports::advice::{CandidateSource, IndexAdvice};
+use culprit_model::reports::dashboard::{Dashboard, Tile, TileKey};
 use culprit_model::{Capability, Profile, t};
 
 use crate::analysis::support::{app_queries_with_profile, check_query_plan, top_findings_share};
@@ -72,7 +71,7 @@ fn dashboard_with(
     report: &Report,
     owner: culprit_model::ResolvedEngine,
     profile: &Profile,
-    advice: &crate::IndexAdvice,
+    advice: &IndexAdvice,
     admitted: Option<(culprit_model::engine_access::EngineAccess, culprit_model::engine_access::CheckPlans<'_>)>,
     policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
     refusal: impl Fn(culprit_model::Ability) -> culprit_model::error::Error,
@@ -84,7 +83,7 @@ fn dashboard_with(
         findings_tile(report),
         top_queries_tile(s, profile),
         waits::waits(s, owner, profile),
-        map_tile(portable_now::not_read(profile)),
+        portable_now::not_read(profile),
         health_tile,
         deadlocks::deadlocks(report, profile, &refusal),
         indexes_tile(report, advice),
@@ -111,7 +110,7 @@ fn dashboard_with(
         attention: Vec::new(),
         tiles,
     };
-    d.summarize();
+    portable::summarize(&mut d);
     d
 }
 
@@ -154,27 +153,25 @@ pub fn now(profile: &Profile, live: &LiveState) -> Tile {
         chains: &chains,
         blocking_incomplete: live.blocking_incomplete(),
     };
-    map_tile(portable_now::now(&input))
+    portable_now::now(&input)
 }
 
 /// Put a live read into the dashboard and re-rank what needs a look.
 pub fn with_now(profile: &Profile, d: &mut Dashboard, live: &LiveState) {
-    let tile = now(profile, live);
-    match d.tiles.iter_mut().find(|t| t.key == TileKey::Now) {
-        Some(slot) => *slot = tile,
-        None => d.tiles.push(tile),
-    }
-    d.summarize();
+    replace_now(d, now(profile, live));
 }
 
 /// Sessions couldn't be read: the tile says why and the rest of the dashboard stands.
 pub fn without_now(d: &mut Dashboard, reason: &str) {
-    let tile = map_tile(portable_now::without_now_tile(reason));
+    replace_now(d, portable_now::without_now_tile(reason));
+}
+
+fn replace_now(d: &mut Dashboard, tile: Tile) {
     match d.tiles.iter_mut().find(|t| t.key == TileKey::Now) {
         Some(slot) => *slot = tile,
         None => d.tiles.push(tile),
     }
-    d.summarize();
+    portable::summarize(d);
 }
 
 /// One shared projection for desktop polling, CLI reads and offline/demo consumers.
@@ -196,19 +193,9 @@ pub fn refresh(
     crate::DashboardLive { dashboard, live, error }
 }
 
-impl Dashboard {
-    /// Rank the current tiles after a live refresh or a change to the publishable takeaways.
-    pub fn summarize(&mut self) {
-        let tiles: Vec<TileOutput> = self.tiles.iter().map(tile_to_output).collect();
-        let (attention, headline) = portable::summarize_tiles(&tiles);
-        self.attention = attention.into_iter().map(map_key).collect();
-        self.headline = headline;
-    }
-}
-
 fn db_time_tile(s: &Snapshot, profile: &Profile) -> Tile {
     let active = app_queries_with_profile(s, profile).filter(|q| !crate::analysis::query_is_history(s, q));
-    map_tile(portable_db_time::db_time(s.workload.as_ref(), active, |p| (p.id.as_str(), p.first_seen.as_deref())))
+    portable_db_time::db_time(s.workload.as_ref(), active, |p| (p.id.as_str(), p.first_seen.as_deref()))
 }
 
 fn findings_tile(report: &Report) -> Tile {
@@ -222,13 +209,13 @@ fn findings_tile(report: &Report) -> Tile {
                 f.last_seen.as_deref().is_some_and(|last| culprit_checks::refine::last_ran_by_first_scan(w, last))
             })
         });
-    map_tile(portable_findings::findings(portable_findings::FindingsTileInput {
+    portable_findings::findings(portable_findings::FindingsTileInput {
         findings: &bases,
         window_phrase: report.snapshot.workload.as_ref().map(window_phrase),
         touched_share,
         top_cost,
         stopped_by_first_scan,
-    }))
+    })
 }
 
 fn top_queries_tile(s: &Snapshot, profile: &Profile) -> Tile {
@@ -240,10 +227,10 @@ fn top_queries_tile(s: &Snapshot, profile: &Profile) -> Tile {
             ran_once: culprit_check_kit::evidence::ran_once(q),
         })
         .collect();
-    map_tile(portable_top_queries::top_queries(s.workload.as_ref(), candidates))
+    portable_top_queries::top_queries(s.workload.as_ref(), candidates)
 }
 
-fn indexes_tile(report: &Report, advice: &crate::IndexAdvice) -> Tile {
+fn indexes_tile(report: &Report, advice: &IndexAdvice) -> Tile {
     let candidates: Vec<portable_indexes::IndexTileCandidate<'_>> = advice
         .candidates
         .iter()
@@ -251,7 +238,7 @@ fn indexes_tile(report: &Report, advice: &crate::IndexAdvice) -> Tile {
             schema: &c.schema,
             table: &c.table,
             keys: &c.keys,
-            is_foreign_key: c.source == crate::CandidateSource::ForeignKey,
+            is_foreign_key: c.source == CandidateSource::ForeignKey,
             db_time_share: c.db_time_share,
             queries: c.queries.iter().map(|q| portable_indexes::IndexTileQuery { id: &q.id, share: q.share }).collect(),
             finding_id: c.finding_id.as_deref(),
@@ -268,14 +255,14 @@ fn indexes_tile(report: &Report, advice: &crate::IndexAdvice) -> Tile {
             finding_id: c.finding_id.as_deref(),
         })
         .collect();
-    map_tile(portable_indexes::indexes(portable_indexes::IndexesTileInput {
+    portable_indexes::indexes(portable_indexes::IndexesTileInput {
         has_workload: report.snapshot.workload.is_some(),
         candidates: &candidates,
         cleanups: &cleanups,
         tables_count: advice.tables.len(),
         counters: &advice.counters,
         first_note: advice.notes.first().map(String::as_str),
-    }))
+    })
 }
 
 fn plans_tile(
@@ -286,7 +273,7 @@ fn plans_tile(
     policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
 ) -> Tile {
     let Some(w) = &s.workload else {
-        return map_tile(portable::no_workload(TileKeyOutput::Plans, t!("view.dashboard.no_workload.plans")));
+        return portable::no_workload(TileKey::Plans, t!("view.dashboard.no_workload.plans"));
     };
     let (access, plans) = admitted.unzip();
     let captured: Vec<_> =
@@ -315,19 +302,14 @@ fn plans_tile(
         .find_map(|c| missing_reason(s, c))
         .map(|m| m.reason.to_string());
     let owner_short_rule_labels = policies.short_plan_rule_labels_for(owner);
-    map_tile(portable_plans::plans(portable_plans::PlansTileInput {
+    portable_plans::plans(portable_plans::PlansTileInput {
         has_workload: true,
         total_captured,
         active_plans,
         missing_reason,
         min_share: crate::analysis::queries::MIN_SHARE,
         owner_short_rule_labels,
-    }))
-}
-
-#[cfg(test)]
-pub(crate) fn severity_status(s: Severity) -> TileStatus {
-    map_status(portable::severity_status(s))
+    })
 }
 
 pub(super) fn missing_reason(s: &Snapshot, capability: Capability) -> Option<&culprit_model::MissingCapability> {
@@ -336,160 +318,4 @@ pub(super) fn missing_reason(s: &Snapshot, capability: Capability) -> Option<&cu
 
 pub(super) fn setting<'a>(s: &'a Snapshot, name: &str) -> Option<&'a str> {
     s.setting(name).map(|setting| setting.value.as_str())
-}
-
-pub(super) fn map_key(k: TileKeyOutput) -> TileKey {
-    match k {
-        TileKeyOutput::DbTime => TileKey::DbTime,
-        TileKeyOutput::Findings => TileKey::Findings,
-        TileKeyOutput::TopQueries => TileKey::TopQueries,
-        TileKeyOutput::Waits => TileKey::Waits,
-        TileKeyOutput::Now => TileKey::Now,
-        TileKeyOutput::Health => TileKey::Health,
-        TileKeyOutput::Deadlocks => TileKey::Deadlocks,
-        TileKeyOutput::Indexes => TileKey::Indexes,
-        TileKeyOutput::Plans => TileKey::Plans,
-        TileKeyOutput::Statistics => TileKey::Statistics,
-        TileKeyOutput::Storage => TileKey::Storage,
-        TileKeyOutput::Connections => TileKey::Connections,
-        TileKeyOutput::Replication => TileKey::Replication,
-        TileKeyOutput::Failures => TileKey::Failures,
-    }
-}
-
-pub(super) fn key_to_output(k: TileKey) -> TileKeyOutput {
-    match k {
-        TileKey::DbTime => TileKeyOutput::DbTime,
-        TileKey::Findings => TileKeyOutput::Findings,
-        TileKey::TopQueries => TileKeyOutput::TopQueries,
-        TileKey::Waits => TileKeyOutput::Waits,
-        TileKey::Now => TileKeyOutput::Now,
-        TileKey::Health => TileKeyOutput::Health,
-        TileKey::Deadlocks => TileKeyOutput::Deadlocks,
-        TileKey::Indexes => TileKeyOutput::Indexes,
-        TileKey::Plans => TileKeyOutput::Plans,
-        TileKey::Statistics => TileKeyOutput::Statistics,
-        TileKey::Storage => TileKeyOutput::Storage,
-        TileKey::Connections => TileKeyOutput::Connections,
-        TileKey::Replication => TileKeyOutput::Replication,
-        TileKey::Failures => TileKeyOutput::Failures,
-    }
-}
-
-pub(super) fn map_status(s: TileStatusOutput) -> TileStatus {
-    match s {
-        TileStatusOutput::Good => TileStatus::Good,
-        TileStatusOutput::Info => TileStatus::Info,
-        TileStatusOutput::Unavailable => TileStatus::Unavailable,
-        TileStatusOutput::Watch => TileStatus::Watch,
-        TileStatusOutput::Bad => TileStatus::Bad,
-    }
-}
-
-pub(super) fn status_to_output(s: TileStatus) -> TileStatusOutput {
-    match s {
-        TileStatus::Good => TileStatusOutput::Good,
-        TileStatus::Info => TileStatusOutput::Info,
-        TileStatus::Unavailable => TileStatusOutput::Unavailable,
-        TileStatus::Watch => TileStatusOutput::Watch,
-        TileStatus::Bad => TileStatusOutput::Bad,
-    }
-}
-
-fn map_item_kind(k: ItemKindOutput) -> ItemKind {
-    match k {
-        ItemKindOutput::Query => ItemKind::Query,
-        ItemKindOutput::Finding => ItemKind::Finding,
-        ItemKindOutput::Wait => ItemKind::Wait,
-        ItemKindOutput::Signal => ItemKind::Signal,
-        ItemKindOutput::Session => ItemKind::Session,
-        ItemKindOutput::Deadlock => ItemKind::Deadlock,
-        ItemKindOutput::IndexAdd => ItemKind::IndexAdd,
-        ItemKindOutput::IndexCleanup => ItemKind::IndexCleanup,
-        ItemKindOutput::Rule => ItemKind::Rule,
-        ItemKindOutput::PlanChange => ItemKind::PlanChange,
-        ItemKindOutput::Capability => ItemKind::Capability,
-    }
-}
-
-fn item_kind_to_output(k: ItemKind) -> ItemKindOutput {
-    match k {
-        ItemKind::Query => ItemKindOutput::Query,
-        ItemKind::Finding => ItemKindOutput::Finding,
-        ItemKind::Wait => ItemKindOutput::Wait,
-        ItemKind::Signal => ItemKindOutput::Signal,
-        ItemKind::Session => ItemKindOutput::Session,
-        ItemKind::Deadlock => ItemKindOutput::Deadlock,
-        ItemKind::IndexAdd => ItemKindOutput::IndexAdd,
-        ItemKind::IndexCleanup => ItemKindOutput::IndexCleanup,
-        ItemKind::Rule => ItemKindOutput::Rule,
-        ItemKind::PlanChange => ItemKindOutput::PlanChange,
-        ItemKind::Capability => ItemKindOutput::Capability,
-    }
-}
-
-pub(super) fn map_tile(t: TileOutput) -> Tile {
-    Tile {
-        key: map_key(t.key),
-        title: t.title,
-        status: map_status(t.status),
-        takeaway: t.takeaway,
-        detail: t.detail,
-        metrics: t.metrics.into_iter().map(TileMetric::from).collect(),
-        items: t
-            .items
-            .into_iter()
-            .map(|i: TileItemOutput| TileItem {
-                kind: map_item_kind(i.kind),
-                id: i.id,
-                label: i.label,
-                value: i.value,
-                share: i.share,
-                status: i.status.map(map_status),
-                query_id: i.query_id,
-                finding_id: i.finding_id,
-                at: i.at,
-            })
-            .collect(),
-        fix_sql: t.fix_sql,
-        next: t.next,
-    }
-}
-
-pub(super) fn tile_to_output(t: &Tile) -> TileOutput {
-    TileOutput {
-        key: key_to_output(t.key),
-        title: t.title.clone(),
-        status: status_to_output(t.status),
-        takeaway: t.takeaway.clone(),
-        detail: t.detail.clone(),
-        metrics: t
-            .metrics
-            .iter()
-            .map(|m| TileMetricOutput {
-                key: m.key.clone(),
-                label: m.label.clone(),
-                value: m.value,
-                text: m.text.clone(),
-                definition: m.definition,
-            })
-            .collect(),
-        items: t
-            .items
-            .iter()
-            .map(|i| TileItemOutput {
-                kind: item_kind_to_output(i.kind),
-                id: i.id.clone(),
-                label: i.label.clone(),
-                value: i.value.clone(),
-                share: i.share,
-                status: i.status.map(status_to_output),
-                query_id: i.query_id.clone(),
-                finding_id: i.finding_id.clone(),
-                at: i.at.clone(),
-            })
-            .collect(),
-        fix_sql: t.fix_sql.clone(),
-        next: t.next.clone(),
-    }
 }

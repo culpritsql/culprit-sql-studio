@@ -35,7 +35,7 @@ pub struct ConfiguredLogRateEntry {
 pub struct ConfiguredLogRateReport<NativeContext> {
     pub context: NativeContext,
     pub source_state: SourceState,
-    pub source_reason: Option<String>,
+    pub source_reason: Option<culprit_model::i18n::ReportText>,
     pub read_complete: bool,
     pub native_rows: u32,
     pub observed_rows: u32,
@@ -73,7 +73,7 @@ pub struct HyperscaleLogComponentReport<NativeContext> {
     pub context: NativeContext,
     pub native_source: StateSourceCoverage,
     pub source_state: SourceState,
-    pub source_reason: Option<String>,
+    pub source_reason: Option<culprit_model::i18n::ReportText>,
     pub read_complete: bool,
     pub native_rows: u32,
     pub observed_rows: u32,

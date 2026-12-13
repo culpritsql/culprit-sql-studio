@@ -170,7 +170,7 @@ pub(crate) async fn read_aws_posture(client: &AwsCloud, connection: &CloudConnec
         .map(|exports| exports.iter().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>());
     let mut coverage_notes = Vec::new();
     if exported_log_types.is_some() {
-        coverage_notes.push(t!("engine.cloud.rds.note.log_exports_not_audit"));
+        coverage_notes.push(culprit_model::message!("engine.cloud.rds.note.log_exports_not_audit").into());
     }
 
     Ok(PostureSnapshot {
@@ -282,7 +282,11 @@ mod tests {
             p.auditing_enabled, None,
             "CloudWatch log export list must never claim in-engine auditing is disabled or enabled"
         );
-        assert!(!p.coverage_notes.is_empty());
+        assert_eq!(p.coverage_notes.len(), 1);
+        assert_eq!(
+            p.coverage_notes[0].source(),
+            Some(&culprit_model::message!("engine.cloud.rds.note.log_exports_not_audit"))
+        );
         assert_eq!(p.tls_enforced, None, "unobserved RDS parameter-group setting must stay None");
 
         let corp_conn = crate::test_support::connection("corp", engine_ids::MSSQL, "sql01.corp.internal", Some("erp"));

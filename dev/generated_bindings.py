@@ -94,6 +94,12 @@ NATIVE_PLAN = {
     """.split()),
 }
 MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
+    Dashboard ItemKind Tile TileItem TileKey TileMetric TileStatus
+    Digest DigestChanges DigestCounts DigestDay DigestDeadlockPattern DigestDeadlocks DigestDetail
+    DigestFinding DigestIndexAdvice DigestIndexCreate DigestIndexDrop DigestMetric DigestQuery DigestTopQuery
+    PlanBaseline
+    AdviceQuery CandidateSource CleanupKind IndexAdvice IndexCandidate IndexCleanup MergedRequest TableAdvice
+    TableAdviceKind
     NativeDefinitionReference StatementReferences NativeMeasurementKey RuntimeMeasurement RuntimeMetricKey RuntimeMetricUnit RuntimeMetric StatementCounter WaitMeasurement
     ExplainMode ResultSet SnapshotOptions StatementCheck
     ObservedWaitResource WaitResourceKind
@@ -115,7 +121,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     MeasurementPeriod MeasurementSource ObservationWindow ResetMarker SourceContinuity TelemetryInterval WorkloadKind
     Counter AuthKind Environment ScanRequestSummary PopulationIntent RedactionToken SensitiveValue ComponentVersion
     NativeCatalogCounters NativeCatalogDefinition CatalogExpression PartitionExpiryFacts StatisticsInfo ColumnInfo ForeignKey MissingIndex Setting QueryFamily ConstraintIssue ColumnHistogram
-    ConstraintKind RequestEvidence NodeProgress NodeState Timeline TimelineSource QueryTrend Spread
+    ConstraintKind RequestEvidence NodeProgress NodeState Timeline TimelineSource NoRemoteReads PlanVariant QueryTrend Spread
     StatementCost StatementActivity CounterSet CounterScope PlanHistoryKind PeriodStats
     CheckInfo LockedCheck DashboardSignalSlot IndexAdviceRole PortableFinding PortableFindingFacts FindingMessages
     RetainedFailureExplanation

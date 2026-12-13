@@ -155,7 +155,7 @@ fn cache_aggregates_cannot_acquire_a_query_store_identity_from_a_shape_or_repres
     );
     assert!(stat.native_identity.is_none());
     assert!(stat.native_plan_identity.is_none());
-    assert!(stat.plans[0].runtime.native_identity.is_none());
+    assert!(stat.plans[0].native_identity.is_none());
     assert_eq!(stat.executions, 2.0);
     assert_eq!(stat.total_time_ms, 4.0);
 }

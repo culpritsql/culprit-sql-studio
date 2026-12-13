@@ -4,12 +4,12 @@ use culprit_checks::views::dashboard::health::{
     HealthTileInput, HeldCleanupFinding, OldestTransactionInput, OperationalHealthFinding, attach_operational,
     health as portable_health,
 };
-use culprit_checks::views::dashboard::{MetricFormat, TileMetricOutput};
 use culprit_model::Profile;
 use culprit_model::finding::DashboardSignalSlot;
+use culprit_model::reports::dashboard::{MetricFormat, Tile, TileKey, TileMetric, TileStatus};
 use culprit_model::t;
 
-use super::{Report, Tile, TileKey, TileStatus, map_tile, signal_tiles::collector_note, tile_to_output};
+use super::{Report, signal_tiles::collector_note};
 
 pub(super) fn health(report: &Report, profile: &Profile) -> Tile {
     let s = &report.snapshot;
@@ -37,31 +37,25 @@ pub(super) fn health(report: &Report, profile: &Profile) -> Tile {
             let status = if view.available > 0 { TileStatus::Info } else { TileStatus::Unavailable };
             let mut tile = Tile::new(TileKey::Health, status, view.headline);
             tile.detail = Some(view.detail);
-            tile.metrics.push(
-                TileMetricOutput::measured(
-                    "available-nodes",
-                    culprit_yugabyte_knowledge::dashboard::AVAILABLE_NODES,
-                    Some(view.available as f64),
-                    MetricFormat::Integer,
-                )
-                .into(),
-            );
-            tile.metrics.push(
-                TileMetricOutput::measured(
-                    "expected-nodes",
-                    culprit_yugabyte_knowledge::dashboard::EXPECTED_NODES,
-                    resources.nodes_expected.map(|n| n as f64),
-                    MetricFormat::IntegerOr(culprit_yugabyte_knowledge::dashboard::UNKNOWN_COUNT),
-                )
-                .into(),
-            );
-            return map_tile(attach_operational(&operational_findings, tile_to_output(&tile)));
+            tile.metrics.push(TileMetric::measured(
+                "available-nodes",
+                culprit_yugabyte_knowledge::dashboard::AVAILABLE_NODES,
+                Some(view.available as f64),
+                MetricFormat::Integer,
+            ));
+            tile.metrics.push(TileMetric::measured(
+                "expected-nodes",
+                culprit_yugabyte_knowledge::dashboard::EXPECTED_NODES,
+                resources.nodes_expected.map(|n| n as f64),
+                MetricFormat::IntegerOr(culprit_yugabyte_knowledge::dashboard::UNKNOWN_COUNT),
+            ));
+            return attach_operational(&operational_findings, tile);
         }
         if let Some(reason) = s.source_problem(&[crate::source_id::DOCDB_NODE_RESOURCES]) {
             let mut tile =
                 Tile::new(TileKey::Health, TileStatus::Unavailable, t!("view.dashboard.health.nodes_unavailable"));
             tile.detail = Some(reason);
-            return map_tile(attach_operational(&operational_findings, tile_to_output(&tile)));
+            return attach_operational(&operational_findings, tile);
         }
     }
     let missing_note = s.pressure.is_none().then(|| {
@@ -80,7 +74,7 @@ pub(super) fn health(report: &Report, profile: &Profile) -> Tile {
         .iter()
         .find(|f| f.facts.signal_slot == Some(DashboardSignalSlot::HeldCleanup) && f.is_actionable())
         .map(|f| HeldCleanupFinding { title: &f.title, severity: f.severity });
-    map_tile(portable_health(HealthTileInput {
+    portable_health(HealthTileInput {
         signals: s.pressure.as_ref().map(|p| p.signals.as_slice()),
         oldest_transaction: s
             .pressure
@@ -92,5 +86,5 @@ pub(super) fn health(report: &Report, profile: &Profile) -> Tile {
         missing_note: missing_note.flatten(),
         held_cleanup_finding,
         operational_findings: &operational_findings,
-    }))
+    })
 }

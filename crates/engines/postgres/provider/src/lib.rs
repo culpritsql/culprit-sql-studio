@@ -146,7 +146,7 @@ impl PostgresProvider {
         let (mut plan, session) = self.executor.explain(sql, mode, wire::decode_plan).await?;
         if let Some(session) = session {
             let client = session.client();
-            tables::fill(&mut culprit_pgwire_host::BorrowedQuery(&*client), &mut plan).await;
+            tables::fill(&mut culprit_pgwire_host::BorrowedQuery(client), &mut plan).await;
             return session.finish(Ok(plan)).await;
         }
         Ok(plan)
@@ -201,7 +201,7 @@ impl PostgresProvider {
                 .executor
                 .virtual_indexes(&session, sql, indexes, &wire::VIRTUAL_INDEXES, wire::decode_plan)
                 .await?;
-            tables::fill(&mut culprit_pgwire_host::BorrowedQuery(&*client), &mut plan).await;
+            tables::fill(&mut culprit_pgwire_host::BorrowedQuery(client), &mut plan).await;
             Ok(plan)
         }
         .await;

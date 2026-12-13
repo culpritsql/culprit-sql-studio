@@ -2,7 +2,8 @@
 //! every index, polling workers, document columns and a week of history spanning several deploys. Each test plants one
 //! condition on the SQL Server demo snapshot.
 
-use culprit_core::{CandidateSource, Finding, Pressure, SnapshotDraft as Snapshot};
+use culprit_core::{Finding, Pressure, SnapshotDraft as Snapshot};
+use culprit_model::reports::advice::CandidateSource;
 use culprit_model::{
     Severity,
     catalog::MissingIndex,
@@ -426,7 +427,7 @@ fn a_foreign_key_index_does_not_claim_the_database_time_of_queries_that_name_the
         .flat_map(|c| &c.queries)
         .filter_map(|q| q.share)
         .sum();
-    let tile = dashboard.tiles.iter().find(|t| t.key == culprit_core::TileKey::Indexes).unwrap();
+    let tile = dashboard.tiles.iter().find(|t| t.key == culprit_model::reports::dashboard::TileKey::Indexes).unwrap();
     if measured < 0.01 {
         assert!(!tile.takeaway.contains("of database time"), "{}", tile.takeaway);
     }

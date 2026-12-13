@@ -3,6 +3,7 @@
 use culprit_core::{Report, ResolvedReport};
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::error::Result;
+use culprit_model::reports::advice::IndexAdvice;
 use culprit_workspace::presentation::mask::IdentityMasker;
 
 pub(super) fn report(source: &ResolvedReport<'_>) -> Result<Report> {
@@ -50,7 +51,7 @@ pub(super) fn query_progress(
     Ok(projected)
 }
 
-pub(super) fn index_advice(source: &culprit_core::IndexAdvice, report: &Report) -> Result<culprit_core::IndexAdvice> {
+pub(super) fn index_advice(source: &IndexAdvice, report: &Report) -> Result<IndexAdvice> {
     let roster = culprit_portable_roster::builtin_roster();
     let engine =
         source.engine.as_ref().ok_or_else(|| culprit_model::error_detail::DeliveryProblem::InvalidContract.error())?;

@@ -2,7 +2,8 @@
 use super::mask::{
     IdentityMasker, is_timestamp, is_timestamp_scan_id, mask_finding_id_for_redaction, mask_finding_id_str,
 };
-use culprit_core::{Dashboard, ItemKind, Report, Tile, TileKey, TileMetric, TileStatus};
+use culprit_core::Report;
+use culprit_model::reports::dashboard::{Dashboard, ItemKind, Tile, TileKey, TileMetric, TileStatus};
 use culprit_model::{ResolvedEngine, error::Result, t};
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
 use std::collections::BTreeMap;
@@ -157,7 +158,7 @@ pub fn project(
             }
         }
     }
-    dashboard.summarize();
+    culprit_checks::views::dashboard::summarize(dashboard);
     if let Some(tile) = dashboard.attention.first().and_then(|key| dashboard.tile(*key)) {
         dashboard.headline = format!("{} · {}", tile.title, tile.takeaway);
     }
@@ -166,6 +167,7 @@ pub fn project(
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::reports::dashboard::TileItem;
     use culprit_model::t;
 
     use super::*;
@@ -205,7 +207,7 @@ mod tests {
         let mut identities = DashboardIdentities::from_report(&report);
         identities.include_live_tile();
         let (original, issued) = identities.finding_ids.iter().find(|(raw, public)| raw != public).unwrap();
-        let mut session = culprit_core::TileItem::new(ItemKind::Session, "private-session", "");
+        let mut session = TileItem::new(ItemKind::Session, "private-session", "");
         session.finding_id = Some(original.clone());
         let mut live = dashboard.tiles[0].clone();
         live.key = TileKey::Now;
@@ -242,7 +244,7 @@ mod tests {
             tile.items = [rejected, valid]
                 .into_iter()
                 .map(|at| {
-                    let mut item = culprit_core::TileItem::new(kind, "1234", "");
+                    let mut item = TileItem::new(kind, "1234", "");
                     item.at = Some(at.into());
                     item
                 })

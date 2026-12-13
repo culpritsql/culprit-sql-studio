@@ -91,9 +91,7 @@ pub async fn read<R: SqlServerSession>(io: &mut R, kind: Kind, limit: usize) -> 
         Kind::Log => read_space(&rows, StoragePopulation::DatabaseTransactionLog),
         Kind::Temp => read_space(&rows, StoragePopulation::SharedTempdbDataFiles),
         Kind::TempLog => read_space(&rows, StoragePopulation::SharedTempdbTransactionLog),
-        Kind::Sequences => {
-            rows.iter().map(|row| SequenceReading::decode(row)).collect::<Result<Vec<_>>>().map(Facts::Sequences)
-        }
+        Kind::Sequences => rows.iter().map(SequenceReading::decode).collect::<Result<Vec<_>>>().map(Facts::Sequences),
         Kind::SuspectPages => suspect_pages::decode(&rows).map(Facts::SuspectPages),
     }
 }

@@ -21,7 +21,7 @@ pub struct IndexConfigurationPresentation {
     pub summary: String,
     pub qualification: String,
     pub source_state: Option<SourceState>,
-    pub source_reason: Option<String>,
+    pub source_reason: Option<culprit_model::i18n::ReportText>,
     pub read_complete: Option<bool>,
     pub observed_rows: u32,
     pub presented_rows: u32,
@@ -36,7 +36,7 @@ pub fn unavailable_presentation(reason: &i18n::Message) -> IndexConfigurationPre
         summary: reason.render(),
         qualification: t!("view.index_configuration.qualification"),
         source_state: Some(SourceState::Unavailable),
-        source_reason: Some(reason.render()),
+        source_reason: Some(reason.clone().into()),
         read_complete: Some(false),
         observed_rows: 0,
         presented_rows: 0,
@@ -87,7 +87,7 @@ pub fn render(
         },
         qualification: t!("view.index_configuration.qualification"),
         source_state: source.map(|source| source.state),
-        source_reason: source.and_then(|source| source.reason_text().map(str::to_owned)),
+        source_reason: source.and_then(SourceOutcome::report_reason),
         read_complete,
         observed_rows: configurations.len() as u32,
         presented_rows: entries.len() as u32,
@@ -240,7 +240,7 @@ pub fn apply_missing_configurations(source: &SourceOutcome, configurations: usiz
     let mut source = source.clone();
     if missing > 0 {
         source.state = if configurations == 0 { SourceState::Unavailable } else { SourceState::Partial };
-        source.reason = Some(t!("view.index_configuration.not_retained").into());
+        source.reason = Some(message!("view.index_configuration.not_retained").into());
     }
     source
 }
@@ -279,6 +279,7 @@ mod tests {
         assert_eq!(apply_missing_configurations(&base, 2, 0).state, SourceState::Collected);
         let partial = apply_missing_configurations(&base, 2, 1);
         assert_eq!(partial.state, SourceState::Partial);
+        assert_eq!(partial.reason.as_ref().unwrap().source(), Some(&message!("view.index_configuration.not_retained")));
         assert_eq!(partial.reason_text(), Some(t!("view.index_configuration.not_retained").as_str()));
         let unavailable = apply_missing_configurations(&base, 0, 1);
         assert_eq!(unavailable.state, SourceState::Unavailable);

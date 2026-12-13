@@ -42,7 +42,7 @@ pub struct MemoryClerkReport<ObservationContext> {
     /// Original native coverage is independent from missing retained bodies and presentation limits.
     pub native_source: Option<StateSourceCoverage>,
     pub source_state: Option<SourceState>,
-    pub source_reason: Option<String>,
+    pub source_reason: Option<culprit_model::i18n::ReportText>,
     /// None when a snapshot retained no original body-completion declaration.
     pub read_complete: Option<bool>,
     /// Native group rows, never the sum of clerk_count or allocation dimensions.

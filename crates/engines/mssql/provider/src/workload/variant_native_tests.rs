@@ -74,9 +74,9 @@ async fn native_child_only_psp_relationships_preserve_original_runtime_populatio
             same_duration(child.total_time_ms,native.iter().map(|row|row.moments.duration_us).sum());
             assert_eq!(child.plans.len(),native.len());
             for plan in &child.plans {
-                let original=native.iter().find(|row|row.plan_id==plan.runtime.id).unwrap();
-                assert_eq!(plan.runtime.executions,original.moments.executions as f64);
-                same_duration(plan.runtime.total_time_ms,original.moments.duration_us);
+                let original=native.iter().find(|row|row.plan_id==plan.id).unwrap();
+                assert_eq!(plan.executions,original.moments.executions as f64);
+                same_duration(plan.total_time_ms,original.moments.duration_us);
             }
             child_runs+=child.executions;
             dispatchers.insert(family.dispatcher.plan_id.clone());

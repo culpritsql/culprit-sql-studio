@@ -10,35 +10,29 @@ use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestS
 use culprit_protocol::DiagnosticEvidenceRef;
 
 #[derive(Serialize)]
-#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
+#[serde(tag = "kind", content = "data")]
 enum PublicObservation<'a> {
-    FocusedRequestMemoryContext {
+    #[serde(rename = "focused-request-memory-context")]
+    FocusedRequestMemory {
         snapshot: &'a StateSnapshotDescription,
         focus_key: String,
         source: FocusSourceState,
         membership: RequestMemoryMembership,
     },
 
-    PageWaitWritersContext {
-        snapshot: &'a StateSnapshotDescription,
-        focus_key: String,
-        database_writable: Option<bool>,
-    },
-    PageTaskHoldersContext {
-        snapshot: &'a StateSnapshotDescription,
-        focus_key: String,
-        database_writable: Option<bool>,
-    },
-    FocusedCompilationAdmissionContext {
+    #[serde(rename = "page-wait-writers-context")]
+    PageWaitWriters { snapshot: &'a StateSnapshotDescription, focus_key: String, database_writable: Option<bool> },
+    #[serde(rename = "page-task-holders-context")]
+    PageTaskHolders { snapshot: &'a StateSnapshotDescription, focus_key: String, database_writable: Option<bool> },
+    #[serde(rename = "focused-compilation-admission-context")]
+    FocusedCompilationAdmission {
         snapshot: &'a StateSnapshotDescription,
         focus_key: String,
         source: FocusSourceState,
         membership: CompilationAdmissionMembership,
     },
-    FocusedPageWaitContext {
-        snapshot: &'a StateSnapshotDescription,
-        result: Box<FocusResult<'a>>,
-    },
+    #[serde(rename = "focused-page-wait-context")]
+    FocusedPageWait { snapshot: &'a StateSnapshotDescription, result: Box<FocusResult<'a>> },
 }
 
 #[derive(Serialize)]
@@ -76,32 +70,30 @@ impl MssqlPublicationContext for MssqlFact {
             return serialize(native);
         }
         let projected = match self {
-            MssqlFact::FocusedRequestMemoryScope { result } => PublicObservation::FocusedRequestMemoryContext {
+            MssqlFact::FocusedRequestMemoryScope { result } => PublicObservation::FocusedRequestMemory {
                 snapshot,
                 focus_key: result.focus.key()?,
                 source: result.source,
                 membership: result.membership,
             },
 
-            MssqlFact::PageWaitWritersScope { focus, database_writable } => PublicObservation::PageWaitWritersContext {
+            MssqlFact::PageWaitWritersScope { focus, database_writable } => PublicObservation::PageWaitWriters {
                 snapshot,
                 focus_key: focus.key()?,
                 database_writable: *database_writable,
             },
-            MssqlFact::PageTaskHoldersScope { focus, database_writable } => PublicObservation::PageTaskHoldersContext {
+            MssqlFact::PageTaskHoldersScope { focus, database_writable } => PublicObservation::PageTaskHolders {
                 snapshot,
                 focus_key: focus.key()?,
                 database_writable: *database_writable,
             },
-            MssqlFact::FocusedCompilationAdmissionScope { result } => {
-                PublicObservation::FocusedCompilationAdmissionContext {
-                    snapshot,
-                    focus_key: result.focus.key()?,
-                    source: result.source,
-                    membership: result.membership,
-                }
-            }
-            MssqlFact::FocusedPageWaitScope { result } => PublicObservation::FocusedPageWaitContext {
+            MssqlFact::FocusedCompilationAdmissionScope { result } => PublicObservation::FocusedCompilationAdmission {
+                snapshot,
+                focus_key: result.focus.key()?,
+                source: result.source,
+                membership: result.membership,
+            },
+            MssqlFact::FocusedPageWaitScope { result } => PublicObservation::FocusedPageWait {
                 snapshot,
                 result: Box::new(FocusResult {
                     focus: Focus {

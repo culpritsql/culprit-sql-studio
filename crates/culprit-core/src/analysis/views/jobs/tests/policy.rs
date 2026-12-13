@@ -1,4 +1,4 @@
-use super::{TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE, input, t};
+use super::{TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE, input};
 use crate::analysis::views::jobs::{explain, explain_snapshot};
 use culprit_model::DatabaseIdentity;
 use culprit_model::{coverage::SourceState, time::ComparisonReason};
@@ -138,7 +138,8 @@ fn unknown_outer_identity_keeps_exact_independent_positives_with_explicit_namesp
             *read.jobs_context().unwrap(),
             "the enclosing scan cannot replace original ownership"
         );
-        assert!(actual.limitations.contains(&t!("view.observations.limit.namespace")));
+        let namespace_limit = culprit_model::message!("view.observations.limit.namespace");
+        assert!(actual.limitations.iter().any(|line| line.source() == Some(&namespace_limit)));
         assert_eq!((actual.native_rows, actual.observed_rows), (1, 1));
     }
 }

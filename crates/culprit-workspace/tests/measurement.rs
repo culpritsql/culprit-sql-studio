@@ -1,4 +1,5 @@
 //! Context is enforced at the history/analysis seams, including readers of saved data.
+use crate::common::assert_recorded_workload_note;
 use culprit_checks::history::trends::{self, Counters};
 use culprit_core::analysis::history::{self, Preparation, counters as snapshot_counters};
 use culprit_core::{CountBaseline, EscalationBaseline, SnapshotDraft as Snapshot, VerifyStatus};
@@ -119,6 +120,30 @@ fn invalid_scope_cannot_enter_database_findings_or_cumulative_trends() {
     assert!(report.snapshot.workload.is_none());
     assert!(report.findings.iter().all(|f| f.queries.is_empty()));
     assert!(report.snapshot.notes.iter().any(|n| n.message.text().contains("does not isolate this database")));
+    assert_recorded_workload_note(
+        &report.snapshot.notes,
+        culprit_model::message!("pipeline.note.workload_not_isolated"),
+    );
+}
+
+#[test]
+fn a_mismatched_database_leaves_a_translatable_workload_explanation() {
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
+    let engine = roster.require(&engine_ids::POSTGRES).unwrap();
+    let mut current = snapshot("first.example", "2026-10-11T00:00:00Z", 200.0, 20.0);
+    current.bind_identity(DatabaseIdentity::server(engine_ids::POSTGRES, "other", "first.example", 5432, None));
+    assert_eq!(current.workload_measurement().unwrap().scope, MeasurementScope::Database);
+    // Admission refuses this inconsistent identity before preparation. Exercise the portable check directly.
+    let decision = culprit_checks::pipeline::evaluate_measurement_context(
+        current.identified_measurement(),
+        current.identity_names_this_database(),
+    );
+    let culprit_checks::pipeline::MeasurementDecision::DropWorkload(note) = decision else {
+        panic!("measurements from another database must be excluded")
+    };
+    assert_recorded_workload_note(&[note], culprit_model::message!("pipeline.note.workload_of_another_database"));
+    let error = culprit_core::analysis::analyze_admitted(current, &[], &roster, engine).unwrap_err();
+    assert_eq!(error.code, culprit_model::ErrorCode::InvalidInput);
 }
 
 #[test]
@@ -313,7 +338,7 @@ fn public_comparisons_reject_a_scan_whose_identity_names_another_database() {
     let access = culprit_model::engine_access::EngineAccess::admitted(engine);
     let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
     let digest = culprit_core::analysis::digest_in(&report, None, 5, 5, access, plans).unwrap();
-    assert!(!digest.comparison(&after).allows_comparison());
+    assert!(!after.digest_comparison(&digest).allows_comparison());
 }
 
 #[test]

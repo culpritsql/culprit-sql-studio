@@ -65,7 +65,7 @@ pub struct PageServerReadReport {
     pub observed_rows: u32,
     pub presentation_limited: bool,
     pub source_state: Option<SourceState>,
-    pub source_reason: Option<String>,
+    pub source_reason: Option<culprit_model::i18n::ReportText>,
     pub title: String,
     pub summary: String,
     pub limitations: Vec<String>,

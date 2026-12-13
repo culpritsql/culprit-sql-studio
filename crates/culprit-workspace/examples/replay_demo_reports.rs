@@ -15,8 +15,8 @@ struct DemoReport {
 
 #[derive(serde::Serialize)]
 struct BrowserViews {
-    dashboard: culprit_core::Dashboard,
-    indexes: culprit_core::IndexAdvice,
+    dashboard: culprit_model::reports::dashboard::Dashboard,
+    indexes: culprit_model::reports::advice::IndexAdvice,
     waits: Option<culprit_model::waits::WaitsReport>,
 }
 
