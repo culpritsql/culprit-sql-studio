@@ -454,6 +454,19 @@ fn mssql_settings(format: NativeSettingsFormat, version: &str) -> (CollectionDes
 }
 
 #[tokio::test]
+async fn retained_mssql_receipts_cannot_be_claimed_by_an_unrelated_field_named_after_a_finding() {
+    let (source, mut records) = mssql_settings(NativeSettingsFormat::MssqlSettings, "16");
+    let TelemetryRecord::Setting(unrelated) = &mut records[1] else { panic!() };
+    unrelated.name = "query-store".into();
+    let capture = read(source, records, EvidenceFamily::SettingObservations).await;
+    let original = capture.verified_original().unwrap();
+    let output = policy().synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
+    output.validate().unwrap();
+    let finding = output.findings.iter().find(|row| row.finding.id == "config:query-store").unwrap();
+    assert_eq!(finding.inputs, vec![original.reference(3).unwrap()]);
+}
+
+#[tokio::test]
 async fn retained_mssql_settings_do_not_relabel_a_server_option_as_a_database_option() {
     let (source, mut records) = mssql_settings(NativeSettingsFormat::MssqlSettings, "16");
     let TelemetryRecord::Setting(server) = &mut records[2] else { panic!() };
