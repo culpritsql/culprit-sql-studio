@@ -6,6 +6,11 @@ import {
   type AnyNativePlan, type PlanIndexHint, type PlanRelationKind, type PlanRelationName, type PlanRule, type PortablePlan,
 } from "../pkg/index.js";
 
+// Consumers keep the same native types on the public package entry point.
+export type {
+  ClickHousePlanFacts, MssqlExtendedEventKind, MssqlExtendedEventObservation, MssqlPlanFacts, YugabytePlanFacts,
+} from "../pkg/index.js";
+
 // Type-only consumer compiled with NodeNext. No app, Tauri, provider or generated model copy is required at runtime.
 export async function portableContract(source: string, bytes: Uint8Array, engine: Engine): Promise<ExportFile> {
   await init();

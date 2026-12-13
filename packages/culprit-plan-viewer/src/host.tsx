@@ -298,8 +298,9 @@ export function serverName(engine: Engine, product?: string | null): string {
   return matched?.label ?? spec.label;
 }
 
-export function planEngineName(plan: Pick<Plan, "engine" | "props">): string {
-  return serverName(plan.engine, plan.props?.flavor);
+/** Use the parser's product identity. Display properties may be truncated or supplied by the user. */
+export function planEngineName({ engine, facts: { flavor } }: Pick<Plan, "engine"> & { facts: Pick<Plan["facts"], "flavor"> }): string {
+  return serverName(engine, flavor);
 }
 
 // ── Number and duration formatting ──

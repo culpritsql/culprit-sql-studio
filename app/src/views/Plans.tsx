@@ -6,7 +6,7 @@ import { NativeEventsImport } from "./NativeEvents";
 import { PlanCatalog } from "../components/PlanCatalog";
 import { WorkspaceWelcome } from "../components/WorkspaceWelcome";
 import { PlanCompare } from "./PlanCompare";
-import { comparisonCost, LookToggle as PlanLookToggle, type PlanLook, rememberedLook as rememberedPlanLook, rememberLook, Sql } from "@culpritsql/plan-viewer";
+import { comparisonCost, planEngineName, LookToggle as PlanLookToggle, type PlanLook, rememberedLook as rememberedPlanLook, rememberLook, Sql } from "@culpritsql/plan-viewer";
 import { PlanSurface } from "../components/PlanSurface";
 import type { Plan } from "../gen/Plan";
 import { api, type ApiError } from "../lib/api";
@@ -30,7 +30,7 @@ import {
 import { deliver, exportOptions } from "../lib/share";
 import { toast } from "../lib/store";
 import { EngineBoundary } from "../components/EngineBoundary";
-import { engineFacts, planEngineName } from "../lib/engines";
+import { engineFacts } from "../lib/engines";
 import { keys } from "../lib/keys";
 import { copyAndTell } from "../lib/clipboard";
 

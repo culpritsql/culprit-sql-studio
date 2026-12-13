@@ -2858,19 +2858,27 @@ class ArchitectureCeilingTests(unittest.TestCase):
             BOUNDARIES.verify_semantic_boundaries(self.root)
 
     def test_ui_engine_switch_allows_only_the_pinned_native_payload_projection(self):
-        path = "packages/culprit-plan-viewer/src/PlanSurface.tsx"
-        projection = 'const metrics = plan.native?.engine === "yugabyte" ? plan.native.facts.docdb : undefined;'
-        self.write(path, projection)
-        with redirect_stdout(StringIO()):
-            BOUNDARIES.verify_semantic_boundaries(self.root)
-        for extra in (projection, 'const engine = plan.engine === "yugabyte";'):
-            self.write(path, f"{projection}\n{extra}")
-            with self.assertRaisesRegex(RuntimeError, r"PlanSurface.tsx:2.*engine === switch"):
-                BOUNDARIES.verify_semantic_boundaries(self.root)
-        self.write(path, "")
-        self.write("packages/culprit-plan-viewer/src/Other.tsx", projection)
-        with self.assertRaisesRegex(RuntimeError, "Other.tsx:1.*engine === switch"):
-            BOUNDARIES.verify_semantic_boundaries(self.root)
+        viewer = "packages/culprit-plan-viewer/src"
+        cases = {
+            "engines/yugabyte/DocdbWork.tsx": 'const source = plan?.native?.engine === "yugabyte" ? plan.native.facts : undefined;',
+            "engines/mssql/PlanTypeSchema.tsx": 'const schema = plan.native?.engine === "mssql" ? plan.native.facts.current_type_schema : undefined;',
+        }
+        for owner, projection in cases.items():
+            with self.subTest(owner=owner):
+                path = f"{viewer}/{owner}"
+                self.write(path, projection)
+                with redirect_stdout(StringIO()):
+                    BOUNDARIES.verify_semantic_boundaries(self.root)
+                for extra in (projection, 'const engine = plan.engine === "yugabyte";'):
+                    self.write(path, f"{projection}\n{extra}")
+                    with self.assertRaisesRegex(RuntimeError, r"tsx:2.*engine === switch"):
+                        BOUNDARIES.verify_semantic_boundaries(self.root)
+                self.write(path, "")
+                for other in ("PlanSurface.tsx", Path(owner).name):
+                    self.write(f"{viewer}/{other}", projection)
+                    with self.assertRaisesRegex(RuntimeError, r"tsx:1.*engine === switch"):
+                        BOUNDARIES.verify_semantic_boundaries(self.root)
+                    self.write(f"{viewer}/{other}", "")
 
     def test_ui_engine_switch_still_refuses_other_literals(self):
         for expression in ("engine === 'postgres'", 'engine !== "mssql"', "engine === 'stringent'"):

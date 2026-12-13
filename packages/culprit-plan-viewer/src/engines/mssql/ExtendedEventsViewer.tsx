@@ -1,16 +1,16 @@
 import { AlertTriangle, Clock, Copy, Flame, Search, Zap } from "lucide-react";
 import { useMemo, useState } from "react";
-import { DeadlockViewer } from "./DeadlockViewer.js";
-import { copyAndTell, count, digits, t, useLanguage } from "./host.js";
-import type { PlanViewerTheme } from "./PlanViewer.js";
-import { Sql } from "./Sql.js";
+import { DeadlockViewer } from "../../DeadlockViewer.js";
+import { copyAndTell, count, digits, t, useLanguage } from "../../host.js";
+import type { PlanViewerTheme } from "../../PlanViewer.js";
+import { Sql } from "../../Sql.js";
 import type {
   ExtendedEventsBatch,
   ImportedEventDeadlock,
   ImportedEventLocation,
-  MssqlExtendedEventObservation,
   NativeLogProblem,
-} from "./types.js";
+} from "../../types.js";
+import type { MssqlExtendedEventObservation } from "./types.js";
 
 export type ExtendedEventsFilter = "all" | "deadlock-report" | "error-reported" | "attention";
 

@@ -5836,12 +5836,11 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
 
     # Literals can spell the forbidden engine switch or user-facing name. Put examples in a line comment.
     ui_engine_switch = re.compile(r"\bengine\b\s*(?:===|!==)\s*(['\"])(?!(?:string|undefined|object|number|boolean|function|symbol|bigint)\1)")
-    # These three tagged-union projections select the payload to display. They do
-    # not select engine policy from the plan's saved engine ID.
+    # Only each panel's tagged-union projection may select its own native payload.
+    # No panel selects policy from the saved plan's engine ID.
     native_plan_projection = {
-        "NodeDetails.tsx": 'plan?.native?.engine === "yugabyte" ? plan.native.facts.nodes',
-        "PlanSurface.tsx": 'plan.native?.engine === "yugabyte" ? plan.native.facts.docdb',
-        "PlanTypeSchema.tsx": 'plan.native?.engine === "mssql" ? plan.native.facts.current_type_schema',
+        "engines/yugabyte/DocdbWork.tsx": 'plan?.native?.engine === "yugabyte" ? plan.native.facts : undefined',
+        "engines/mssql/PlanTypeSchema.tsx": 'plan.native?.engine === "mssql" ? plan.native.facts.current_type_schema : undefined',
     }
     native_prefixes = alternatives(ENGINE_DIRS | PRODUCT_TAGS | {"hyperscale"})
     ui_engine_fact = re.compile(
@@ -5875,8 +5874,8 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
             )
             if in_engine_view:
                 continue
-            if rel_dir == "packages/culprit-plan-viewer/src" and path.parent == target:
-                if projection := native_plan_projection.get(path.name):
+            if rel_dir == "packages/culprit-plan-viewer/src":
+                if projection := native_plan_projection.get(path.relative_to(target).as_posix()):
                     text = text.replace(projection, " " * len(projection), 1)
             if switch := ui_engine_switch.search(text):
                 site = location(path.relative_to(root), text, switch.start(), "has engine === switch outside views/<engine>/")

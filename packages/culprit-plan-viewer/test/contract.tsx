@@ -65,3 +65,9 @@ export function verifyViewerContract(
     <DeadlockGraph key="dg" deadlock={deadlock} showLegend={false} theme="dark" />,
   ];
 }
+
+// Native panels and their data remain public after moving behind the engine registry.
+export { DocdbWork, PlanTypeSchema } from "../pkg/index.js";
+export type {
+  ClickHousePlanFacts, DocdbMetrics, MssqlExtendedEventKind, MssqlExtendedEventObservation, MssqlPlanFacts, YugabytePlanFacts,
+} from "../pkg/index.js";

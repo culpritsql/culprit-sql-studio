@@ -89,6 +89,38 @@ def declaration_closure() -> list[dict[str, object]]:
     return manifest
 
 
+def publish_engine_types(output: Path) -> None:
+    """Inline only verified model re-exports. No engine modules execute in the browser."""
+    entry = output / "index.d.ts"
+    marker = 'export type * from "./engines/index.js";'
+    declaration = entry.read_text()
+    if declaration.count(marker) != 1:
+        raise ValueError("the browser entry must forward the native model exports exactly once")
+
+    owners = output / "engines"
+    exports = []
+    for line in (owners / "index.d.ts").read_text().splitlines():
+        owner = re.fullmatch(r'export type \* from "\./([a-z0-9-]+)/types\.js";', line)
+        if not owner:
+            raise ValueError(f"unexpected native model registration: {line}")
+        for item in (owners / owner[1] / "types.d.ts").read_text().splitlines():
+            model = re.fullmatch(r'export type \{ (\w+) \} from "\.\./\.\./models/\1\.js";', item)
+            if not model or not (output / "models" / f"{model[1]}.d.ts").is_file():
+                raise ValueError(f"unexpected native model export: {item}")
+            exports.append(f'export type {{ {model[1]} }} from "./models/{model[1]}.js";')
+
+    if not exports or len(set(exports)) != len(exports):
+        raise ValueError("native model exports must be nonempty and unique")
+    for module in owners.rglob("*"):
+        if module.is_dir() or module.name.endswith(".d.ts"):
+            continue
+        if module.suffix != ".js" or module.read_text().strip() != "export {};":
+            raise ValueError(f"unexpected native model artifact: {module.name}")
+    entry.write_text(declaration.replace(marker, "\n".join(exports)))
+    # These are empty TypeScript module markers and the inlined declarations.
+    shutil.rmtree(owners)
+
+
 def sizes() -> dict[str, object]:
     result = {}
     for path in sorted(OUTPUT.rglob("*")):
@@ -121,6 +153,7 @@ def build(bindgen: str) -> None:
     run(bindgen, str(ROOT / "target/wasm32-unknown-unknown/release/culprit_wasm.wasm"), "--target", "web", "--typescript", "--out-name", "culprit_wasm", "--out-dir", str(native))
     models = declaration_closure()
     run("node", str(INPUTS.node_modules / "typescript/bin/tsc"), "--project", str(PACKAGE / "tsconfig.json"))
+    publish_engine_types(OUTPUT)
     run("node", str(INPUTS.node_modules / "typescript/bin/tsc"), "--project", str(PACKAGE / "tsconfig.contract.json"))
     report = {"target": "wasm32-unknown-unknown", "profile": "release", "opt_level": BROWSER_OPT_LEVEL, "stack_policy": {"linear_stack_bytes": PACKAGED_WASM_STACK_BYTES, "scope": "final wasm crate only", "vm_call_stack": "requires actual browser acceptance"}, "tools": available, "cargo_lock_sha256": digest(INPUTS.path("cargo", "lock")), "models": models, "compression": {"gzip_level":9,"brotli_quality":11}, "artifacts": sizes(), "native_or_database_work": False}
     (OUTPUT / "build-report.json").write_text(json.dumps(report, indent=2) + "\n")
