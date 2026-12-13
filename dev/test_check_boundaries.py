@@ -3187,6 +3187,28 @@ class ArchitectureCeilingTests(unittest.TestCase):
         sites = self.measured("Profile", "engine-named spec result variant")
         self.assertEqual({site.split()[-1] for site in sites}, {"Choices::MssqlReview", "Choice::PostgresChoice"})
 
+    def test_dispatch_only_questions_cannot_hide_or_create_answer_variants(self):
+        self.write("crates/culprit-core/src/lib.rs", "mod engines;")
+        source = """
+            macro_rules! answers {
+                ($name:ident, $kind:ident, capture_only = [$($capture:ident),*],
+                  $( $variant:ident($body:ty) => $key:ident ),+) => {
+                    pub enum $name { $( $variant(Box<$body>), )+ }
+                };
+            }
+            mod native {
+                answers!(Choices, Question, capture_only = [QUESTIONS], MssqlReview(String) => first);
+                pub trait NativeEngineSpec { fn choices(&self) -> Choices; }
+            }
+        """
+        for questions in ("", "PostgresProbe, MysqlSample"):
+            self.write("crates/culprit-core/src/engines/mod.rs", source.replace("QUESTIONS", questions))
+            sites = self.measured("Profile", "engine-named spec result variant")
+            self.assertEqual({site.split()[-1] for site in sites}, {"Choices::MssqlReview"})
+        self.write("crates/culprit-core/src/engines/mod.rs", source.replace("QUESTIONS", "Unexpected(String)"))
+        with self.assertRaisesRegex(RuntimeError, "unsupported answers metadata"):
+            self.measured("Profile", "engine-named spec result variant")
+
     def test_required_measurement_inputs_fail_loudly(self):
         def strict():
             return BOUNDARIES.RustSources(self.root, strict=True)
