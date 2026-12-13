@@ -29,10 +29,49 @@ impl WaitReading for crate::WaitStat {
     }
 }
 
+/// The measured class comes from the observation. The native label requires clearance.
+struct DisplayWait<'a> {
+    observed: &'a crate::WaitStat,
+    display: &'a crate::WaitStat,
+}
+
+impl WaitReading for DisplayWait<'_> {
+    fn measured_wait_ms(&self) -> Option<f64> {
+        self.observed.measured_wait_ms()
+    }
+
+    fn wait_class(&self) -> WaitClass {
+        self.observed.wait_class()
+    }
+
+    fn wait_type(&self) -> Option<&str> {
+        self.display.wait_type()
+    }
+
+    fn wait_mechanism(&self) -> Option<WaitMechanism> {
+        self.observed.wait_mechanism()
+    }
+}
+
 impl crate::ResolvedSnapshot<'_> {
     /// Interpret this snapshot's waits with the engine admitted for that same input.
     pub fn waits(&self) -> Option<WaitsReport> {
         explain_in(self.wire(), culprit_model::engine_access::EngineAccess::admitted(self.engine()))
+    }
+
+    /// Build display labels and a wait report from the same admitted observations.
+    /// The display snapshot must never decide whether a statement belongs to the workload.
+    pub fn shared_waits(&self) -> culprit_model::error::Result<(Snapshot, Option<WaitsReport>)> {
+        let display = crate::redact::redact_snapshot_in(self)?;
+        let waits = self
+            .wire()
+            .waits
+            .iter()
+            .zip(&display.waits)
+            .map(|(observed, display)| DisplayWait { observed, display })
+            .collect::<Vec<_>>();
+        let report = explain_observations(self.wire(), &display, &waits, self.engine(), self.engine().spec());
+        Ok((display, report))
     }
 }
 
@@ -42,6 +81,16 @@ pub fn explain_in(snapshot: &Snapshot, engine: culprit_model::engine_access::Eng
 
 pub(crate) fn explain_with(
     snapshot: &Snapshot,
+    engine: culprit_model::ResolvedEngine,
+    profile: &culprit_model::Profile,
+) -> Option<WaitsReport> {
+    explain_observations(snapshot, snapshot, &snapshot.waits, engine, profile)
+}
+
+fn explain_observations(
+    snapshot: &Snapshot,
+    display: &Snapshot,
+    waits: &[impl WaitReading],
     engine: culprit_model::ResolvedEngine,
     profile: &culprit_model::Profile,
 ) -> Option<WaitsReport> {
@@ -57,15 +106,16 @@ pub(crate) fn explain_with(
         engine,
         profile,
         server: &snapshot.server,
-        waits: &snapshot.waits,
+        waits,
         workload: snapshot.workload.as_ref(),
+        display_workload: display.workload.as_ref(),
         uptime_hours: snapshot.pressure.as_ref().and_then(|pressure| pressure.uptime_hours),
         is_monitoring: &crate::analysis::support::is_monitoring_text,
         native_wait_mechanism: &|native_type| spec.native_wait_mechanism(native_type),
         query_handle: &crate::analysis::support::query_handle,
         pending_memory_grants,
-        activity: activity(snapshot, profile),
-        engine_notes: &|scope| spec.wait_report_notes(snapshot, scope, None),
+        activity: activity(display, profile),
+        engine_notes: &|scope| spec.wait_report_notes(display, scope, None),
     })
 }
 

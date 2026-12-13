@@ -243,6 +243,7 @@ pub struct RetainedWaits<'a> {
     admitted: &'a ResolvedReport<'a>,
     policy: SqlDisclosure,
     display: ResolvedSnapshot<'a>,
+    waits: Option<WaitsReport>,
     overview: RetainedOverview<'a>,
 }
 
@@ -253,10 +254,10 @@ pub fn with_retained<T>(
 ) -> culprit_model::error::Result<T> {
     let source = admitted.snapshot();
     let policy = policy.for_owner(source.engine());
-    let shared = culprit_core::redact::redact_snapshot_in(source)?;
+    let (shared, waits) = source.shared_waits()?;
     let display = ResolvedSnapshot::open(&shared, source.roster(), source.engine())?.with_policies(source.policies());
     let overview = RetainedOverview::from_snapshot(&display);
-    render(RetainedWaits { admitted, policy, display, overview })
+    render(RetainedWaits { admitted, policy, display, waits, overview })
 }
 
 impl RetainedWaits<'_> {
@@ -271,7 +272,7 @@ impl RetainedWaits<'_> {
 
     /// Retain the complete CLI rows, using the same proven source statement as bounded MCP rows.
     pub fn rows(&self, width: usize) -> Option<WaitsReport> {
-        let mut waits = self.display.waits()?;
+        let mut waits = self.waits.clone()?;
         let policy = self.policy;
         let snapshot = self.admitted.snapshot().wire();
         for query in waits.categories.iter_mut().flat_map(|category| &mut category.queries) {
@@ -334,7 +335,7 @@ fn compact_report(view: RetainedWaits<'_>, masker: &IdentityMasker<'_>) -> culpr
     let policy = view.policy;
     let snapshot = admitted.snapshot().wire();
     let overview = view.overview();
-    let waits = view.display.waits();
+    let waits = &view.waits;
     let activity = waits.as_ref().and_then(|w| w.activity.as_ref()).map(|a| {
         json!({
             "period":a.period,
