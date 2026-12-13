@@ -153,7 +153,7 @@ pub(super) fn policy(
 }
 
 pub(crate) fn verify(policy: &BuiltinRecipeSafety) -> Result<bool> {
-    Ok(super::recipes::registered_declarations().iter().any(|recipe| policy.matches_registered_recipe(recipe)))
+    Ok(policy.is_registered_in(super::recipes::registered_declarations()))
 }
 
 #[cfg(test)]

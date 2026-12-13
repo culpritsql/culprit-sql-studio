@@ -57,10 +57,13 @@ impl<S: RecipeSelection> BuiltinRecipeSafety<S> {
     }
 
     /// Authorize exactly the policy published by the selected registration.
-    pub fn matches_registered_recipe(&self, recipe: &RecipeDescriptor<S, S::Scope, S::Work>) -> bool {
-        self.matches_recipe(recipe)
-            && matches!(&recipe.admission, RecipeAdmission::BuiltinSafety(expected) if expected.as_ref() == self)
+    pub fn is_registered_in(&self, catalog: &[RecipeDescriptor<S, S::Scope, S::Work>]) -> bool {
+        catalog.iter().any(|recipe| {
+            self.matches_recipe(recipe)
+                && matches!(&recipe.admission, RecipeAdmission::BuiltinSafety(expected) if expected.as_ref() == self)
+        })
     }
+
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));

@@ -278,13 +278,6 @@ pub fn mysql_profile_selectors(declarations: &[ReadDeclaration]) -> Vec<crate::t
         .collect()
 }
 
-pub fn mysql_catalog_verifies(
-    expected: &crate::telemetry::BuiltinRecipeSafety,
-    catalog: &[crate::telemetry::RecipeDescriptor],
-) -> bool {
-    catalog.iter().any(|recipe| expected.matches_registered_recipe(recipe))
-}
-
 pub fn prepare_mysql_profile(
     request: &CollectionRequest,
     admission: &crate::telemetry::SourceProfileAdmission,
