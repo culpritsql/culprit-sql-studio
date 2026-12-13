@@ -560,7 +560,7 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
     session_wait_reports_lock_type: true,
     idle_in_transaction_prevention_advice: family::IDLE_IN_TRANSACTION_ADVICE,
     reader_lock_rcsi_advice: None,
-    blocking_head_kind: culprit_model::profile::blocking_codes::default_head_state,
+    session_activity: culprit_model::profile::default_session_activity,
     blocking_lock_kind: family::classify_postgres_lock,
     is_lock_wait_type: family::is_postgres_lock_wait,
     is_reader_lock_wait: culprit_model::profile::blocking_codes::no_wait_match,

@@ -921,7 +921,7 @@ impl AgentRead<'_> {
     async fn live_on_route(&self, route: &crate::connection::SavedRoute) -> Result<LiveState> {
         let execution = self.workspace.execution();
         execution.connections.require_current_route(route)?;
-        let result = execution.live_at_agent_route(route).await;
+        let result = execution.live_on(route).await.map(crate::PreparedLive::into_live);
         // An admission or provider error can arrive before the native read's final route check.
         if result.is_err() {
             execution.connections.require_current_route(route)?;

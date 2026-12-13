@@ -35,6 +35,41 @@ pub struct Execution<'a> {
     pub(crate) dashboard_bindings: &'a dashboard_binding::DashboardBindings,
 }
 
+/// One admitted live read. Use the same engine for session counts and disclosure even if
+/// the saved connection is changed after acquisition.
+pub struct PreparedLive {
+    engine: culprit_core::ResolvedEngine,
+    live: LiveState,
+}
+
+impl std::fmt::Debug for PreparedLive {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("PreparedLive").finish_non_exhaustive()
+    }
+}
+
+impl PreparedLive {
+    pub fn engine(&self) -> culprit_core::ResolvedEngine {
+        self.engine
+    }
+
+    pub fn view(&self) -> &LiveState {
+        &self.live
+    }
+
+    pub fn into_live(self) -> LiveState {
+        self.live
+    }
+
+    pub fn active_session_count(&self) -> usize {
+        self.live
+            .sessions
+            .iter()
+            .filter(|s| s.activity_in(self.engine.spec()) == culprit_model::profile::SessionActivity::Running)
+            .count()
+    }
+}
+
 /// Select one query and optional native variant in the latest or exact saved report.
 #[derive(Clone, Copy, Debug)]
 pub struct QueryPlanRequest<'a> {
@@ -201,7 +236,7 @@ impl Execution<'_> {
         }
         let live = self.live_on(route).await;
         self.connections.require_current_route(route)?;
-        Ok(culprit_core::analysis::dashboard::refresh(dashboard, live))
+        Ok(culprit_core::analysis::dashboard::refresh(engine.spec(), dashboard, live.map(PreparedLive::into_live)))
     }
 
     /// Explain without running the statement, or measure it with Analyze. Production measurements only run proven reads.
@@ -713,16 +748,12 @@ impl Execution<'_> {
     }
 
     /// Sessions, blocking and waits, plus what Live may do to other sessions here (nothing on production).
-    pub async fn live(&self, name: &str) -> Result<LiveState> {
+    pub async fn live(&self, name: &str) -> Result<PreparedLive> {
         let route = self.connections.saved_route(name)?;
         self.live_on(&route).await
     }
 
-    pub(crate) async fn live_at_agent_route(&self, route: &SavedRoute) -> Result<LiveState> {
-        self.live_on(route).await
-    }
-
-    async fn live_on(&self, route: &SavedRoute) -> Result<LiveState> {
+    pub(crate) async fn live_on(&self, route: &SavedRoute) -> Result<PreparedLive> {
         let name = &route.name;
         let engine = self.reports.roster.require(&route.stored.engine)?;
         let owner = EngineAccess::admitted(engine);
@@ -823,7 +854,7 @@ impl Execution<'_> {
             Ok(live)
         })
         .await;
-        observed.finish(result).await
+        observed.finish(result).await.map(|live| PreparedLive { engine, live })
     }
 
     /// Recent deadlocks on `name` (newest first, explained), with fixes linked to the latest report's findings.

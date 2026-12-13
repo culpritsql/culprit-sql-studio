@@ -42,9 +42,10 @@ pub fn parse_since(text: &str) -> Result<f64> {
 }
 
 pub async fn blocking(ws: &Workspace, connection: &str, out: &Out) -> Result<u8> {
-    let live = ws.execution().live(connection).await?;
+    let prepared = ws.execution().live(connection).await?;
+    let live = prepared.view();
     if out.format() == Format::Json {
-        out.value(&blocking_json(&live));
+        out.value(&blocking_json(live));
         return Ok(0);
     }
     let Some(blocking) = live.blocking.as_ref().filter(|b| !b.chains.is_empty()) else {
@@ -55,11 +56,11 @@ pub async fn blocking(ws: &Workspace, connection: &str, out: &Out) -> Result<u8>
             }
             return Ok(0);
         }
-        let active = live.sessions.iter().filter(|s| s.state != "idle").count();
+        let active = prepared.active_session_count();
         println!("{}", t!("cli.blocking.none", n = active, count = active.to_string()));
         return Ok(0);
     };
-    let policy = SqlDisclosure::redacted(ws.roster().require(&ws.connections().get(connection)?.engine)?);
+    let policy = SqlDisclosure::redacted(prepared.engine());
     for chain in &blocking.chains {
         println!("{}", out.bold(&chain.headline));
         print_node(&chain.tree, out, policy, 0);

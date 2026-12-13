@@ -21,7 +21,11 @@ pub(super) async fn read_live(
     name: &str,
     asked_for: Option<bool>,
 ) -> DesktopResult<LiveState> {
-    ws.execution().live(name).await.map_err(DesktopError::for_call(asked_for))
+    ws.execution()
+        .live(name)
+        .await
+        .map(culprit_workspace::PreparedLive::into_live)
+        .map_err(DesktopError::for_call(asked_for))
 }
 #[tauri::command]
 pub(crate) async fn dashboard_live(

@@ -1016,17 +1016,18 @@ fn live(sessions: Vec<Session>, chains: bool) -> LiveState {
 #[test]
 fn sessions_and_the_headline_say_what_they_said() {
     let mut out = Vec::new();
-    let board = {
+    let (board, profile) = {
         let report: &culprit_core::Report = &report("pg-demo.report.json");
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::dashboard_in(
+        let dashboard = culprit_core::analysis::dashboard_in(
             report,
             culprit_core::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
-        .unwrap()
+        .unwrap();
+        (dashboard, owner.spec())
     };
     let mut quick = session("51", "active");
     quick.elapsed_ms = Some(200.0);
@@ -1045,10 +1046,11 @@ fn sessions_and_the_headline_say_what_they_said() {
         (vec![slow.clone(), waiting.clone()], false),
         (vec![slow.clone(), waiting.clone(), other.clone()], false),
     ] {
-        let now = refresh(board.clone(), Ok(live(sessions, chains)));
+        let now = refresh(profile, board.clone(), Ok(live(sessions, chains)));
         out.push(tile(&now.dashboard, TileKey::Now));
     }
     let failed = refresh(
+        profile,
         board.clone(),
         Err(culprit_core::Error::new(
             culprit_core::ErrorCode::PermissionDenied,
@@ -1067,7 +1069,7 @@ fn sessions_and_the_headline_say_what_they_said() {
                 culprit_core::TileStatus::Good
             };
         }
-        with_now(&mut d, &live(vec![], true));
+        with_now(profile, &mut d, &live(vec![], true));
         out.push(format!("headline: {}", d.headline));
     }
     same(&out.join("\n"), SESSIONS);
