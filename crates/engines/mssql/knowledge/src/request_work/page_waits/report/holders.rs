@@ -1,10 +1,16 @@
 //! Reported task holders are point relationships, independently of planned writers and measured contribution.
+use super::super::focus::holders::PageTaskHolderFocus;
 use culprit_model::i18n::ReportText;
 use culprit_model::{Error, SourceOutcome, SourceState, t};
+use culprit_model::{Result, locate_error};
 use culprit_model::{i18n::Message, message};
 use culprit_protocol::DiagnosticEvidenceRef;
+use culprit_protocol::{
+    NativeReadContext,
+    activity::{ActivityLock, RequestPoint, RequestSession},
+};
 
-pub fn invalid() -> Error {
+fn invalid() -> Error {
     Error::invalid(t!("view.page_holders.invalid"))
 }
 
@@ -22,7 +28,25 @@ pub type PageTaskHolderReport = culprit_mssql_portable::reports::page_holders::P
 
 pub use culprit_mssql_portable::reports::page_holders::{PageTaskHolderBound, PageTaskHolderExplanation};
 
-pub fn render_report<Request: RequestObservation>(
+pub fn explain_task_holders<N: RequestSession, L: ActivityLock>(
+    focus: &PageTaskHolderFocus<RequestPoint<N, L>>,
+    context: &NativeReadContext,
+    observation: Option<&PageTaskHolderObservation<RequestPoint<N, L>>>,
+    source: Option<&SourceOutcome>,
+) -> Result<PageTaskHolderReport>
+where
+    PageTaskHolderFocus<RequestPoint<N, L>>: serde::Serialize,
+{
+    if !focus.is_valid()
+        || !super::accepts_follow_up(&focus.participant, &focus.page, context, source, observation.is_some())
+        || observation.is_some_and(|row| !focus.accepts_observation(context, row))
+    {
+        return Err(locate_error!(invalid()));
+    }
+    Ok(render_report(focus.page.clone(), focus.key()?, observation, source))
+}
+
+fn render_report<Request: RequestObservation>(
     original_page: DiagnosticEvidenceRef,
     focus_key: String,
     observation: Option<&PageTaskHolderObservation<Request>>,
@@ -47,13 +71,7 @@ pub fn render_report<Request: RequestObservation>(
         vec![render(PageTaskHolderBound::Before, &row.before), render(PageTaskHolderBound::After, &row.after)]
     });
     PageTaskHolderReport {
-        source_state: source.map(|source| {
-            if observation.is_none() && matches!(source.state, SourceState::Collected | SourceState::Empty) {
-                SourceState::Partial
-            } else {
-                source.state
-            }
-        }),
+        source_state: super::follow_up_state(observation.is_some(), source),
         source_reason: source.and_then(|source| source.reason_text().map(str::to_owned)),
         original_page,
         focus_key,

@@ -40,7 +40,7 @@ export function compilationObservation(index = 0): Observation {
   };
 }
 
-export function compilationEvidence(observations = [compilationObservation()]): CompilationSnapshot {
+export function compilationEvidence(observations = [compilationObservation()]): CompilationSnapshot<Observation> {
   return { source: COMPILATION_SOURCE, observed_from: "2026-11-13T10:00:00Z", observed_until: "2026-11-13T10:00:01Z", observations };
 }
 

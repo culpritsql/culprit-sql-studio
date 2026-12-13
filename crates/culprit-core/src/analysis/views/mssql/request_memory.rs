@@ -1,5 +1,5 @@
 //! Bind execution-reservation observations to the owner's pure request-memory interpreter.
-use crate::{maintenance::classify_maintenance_for_grammar, telemetry::ExecutionGrantObservation};
+use crate::telemetry::ExecutionGrantObservation;
 use culprit_model::reports::memory_participants::MemoryParticipantsReport;
 use culprit_model::{MaintenanceKind, Result, coverage::SourceOutcome};
 use culprit_mssql::request_work::memory::{participants::qualified_participants, report::render_participants};
@@ -21,9 +21,8 @@ pub fn explain_in(
     let cases = qualified_participants(evidence.context, evidence.observations, source, |request| {
         request.wait.as_ref()?.native_type.as_deref()
     })?;
-    let grammar = engine.grammar();
     Ok(render_participants(evidence.context, evidence.observations, cases, source, |request| {
-        classify_maintenance_for_grammar(grammar, request)
+        MaintenanceClassification::from_activity(request)
             == MaintenanceClassification::Maintenance { kind: MaintenanceKind::IndexRebuild }
     }))
 }

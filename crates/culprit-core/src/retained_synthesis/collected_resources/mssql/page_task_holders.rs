@@ -42,7 +42,12 @@ pub fn page_task_holders(capture: &EvidenceCapture) -> Result<CollectedPageTaskH
         })
         .transpose()?;
     let source = input.outcome()?;
-    let report = culprit_core::analysis::page_waits::explain_task_holders(focus, &context, observation, Some(&source))?;
+    let report = culprit_mssql::request_work::page_waits::report::holders::explain_task_holders(
+        focus,
+        &context,
+        observation,
+        Some(&source),
+    )?;
     Ok(CollectedPageTaskHolderAnalysis {
         context: culprit_evidence::original_projection::context::from_capture(capture),
         report,

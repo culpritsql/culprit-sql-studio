@@ -52,7 +52,7 @@ fn report_with(
         state: snapshot.sources[0].state,
         reason: None,
     };
-    culprit_core::analysis::page_waits::explain_writers(
+    culprit_mssql::request_work::page_waits::report::writers::explain_writers(
         focus,
         &source.snapshot_read_context().unwrap(),
         row_available.then_some(&row),
