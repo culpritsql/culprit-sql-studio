@@ -14,6 +14,8 @@ mod description;
 mod evaluation;
 pub mod explanation;
 pub mod messages;
+pub mod validation;
+pub use changes::DerivedChange;
 pub use description::DerivedDiagnosisDescription;
 pub use evaluation::{DerivedFindingAssessment, DerivedFindingEvaluations, DerivedFindingScope};
 

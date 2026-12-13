@@ -4,8 +4,7 @@ use crate::{
     WindowPublishedChange, WindowPublishedFinding,
 };
 use culprit_evidence::reader_contract::archive::{
-    AnalysisContext, ArchivedChange, ArchivedFinding, ArchivedIncident, ChangeClock, PublishedAnswers,
-    WindowArtifactChoice,
+    AnalysisContext, ArchivedFinding, ArchivedIncident, PublishedAnswers, WindowArtifactChoice,
 };
 use culprit_model::{EngineId, Result, Severity, SharedResourceKind, TelemetryInterval, plan::DefinitionPayload};
 use culprit_protocol::WindowPublishedRules;
@@ -71,18 +70,6 @@ impl ArchivedFinding for DerivedFinding {
     }
     fn high_severity(&self) -> bool {
         self.finding.severity == Severity::High
-    }
-}
-
-impl ArchivedChange for DerivedChange {
-    fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
-        self.referenced_evidence()
-    }
-    fn minor(&self) -> bool {
-        self.change.minor
-    }
-    fn clock(&self) -> ChangeClock<'_> {
-        ChangeClock { at: &self.change.at, after: self.change.after.as_deref(), until: self.change.until.as_deref() }
     }
 }
 
