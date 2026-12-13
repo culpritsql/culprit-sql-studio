@@ -964,6 +964,7 @@ dependencies = [
  "culprit-model",
  "culprit-plans",
  "culprit-portable-roster",
+ "culprit-process",
  "culprit-protocol",
  "culprit-read",
  "culprit-workspace",
