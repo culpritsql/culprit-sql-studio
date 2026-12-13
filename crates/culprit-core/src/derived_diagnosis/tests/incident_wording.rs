@@ -56,7 +56,9 @@ fn historical_references_must_match_their_link_even_when_the_payload_was_not_reo
 #[test]
 fn added_context_requires_selected_receipts_before_deduplication_and_preserves_history() {
     use crate::retained_synthesis::checks_synthesis::explanations::Explanation;
-    let original = recorded().entry;
+    let saved = recorded();
+    let mut original = saved.entry;
+    original.original = Some(saved.revision_reference.clone());
     let mut selected = original.evidence[0].clone();
     selected.reference = Some(super::reference("original"));
     let finish = |additional| {
@@ -65,9 +67,19 @@ fn added_context_requires_selected_receipts_before_deduplication_and_preserves_h
             limitations: vec![original.reasons[0].message()],
             ..Default::default()
         }
-        .finish(original.clone(), Vec::new(), &super::description())
+        .finish(
+            original.clone(),
+            Vec::new(),
+            &super::description(),
+            saved.database.clone(),
+            saved.original_interval.clone(),
+        )
     };
     let completed = finish(selected.clone()).unwrap();
+    assert_eq!(completed.revision_reference, saved.revision_reference);
+    assert_eq!(completed.database, saved.database);
+    assert_eq!(completed.original_interval, saved.original_interval);
+    assert!(completed.is_valid());
     assert_eq!(completed.entry.evidence, [original.evidence[0].clone(), selected.clone()]);
     assert_eq!(completed.messages.evidence.len(), completed.entry.evidence.len());
     assert_eq!(completed.entry.reasons, original.reasons);
