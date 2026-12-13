@@ -9,9 +9,12 @@ impl CompletedSnapshot {
             return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()));
         }
         self.validate_original_positions()?;
-        let origin = CachedRuntimeReadOrigin::Captured(self.original);
-        let observations = operational_observations(self.records)?;
-        let read = CachedRuntimeRead { origin, description: self.source, observations, read_complete: true };
+        let read = CachedRuntimeRead::from_capture(CapturedOperationalRead {
+            origin: self.original,
+            description: self.source,
+            observations: operational_observations(self.records)?,
+            read_complete: true,
+        });
         if !read.is_valid() {
             return Err(locate_error!(integrity()));
         }

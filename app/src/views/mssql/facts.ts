@@ -1,4 +1,3 @@
-import type { CachedRuntimeRead } from "../../gen/CachedRuntimeRead";
 import type { DatabasePropertiesRead } from "../../gen/DatabasePropertiesRead";
 import type { EngineFact } from "../../gen/EngineFact";
 import type { MemoryFailureSnapshot } from "../../gen/MemoryFailureSnapshot";
@@ -11,6 +10,7 @@ type MssqlFact = Extract<EngineFact, { engine: "mssql" }>["fact"];
 type MssqlPayloadFact = Extract<MssqlFact, { data: unknown }>;
 type MssqlPayloadByKind = { [F in MssqlPayloadFact as F["kind"]]: F["data"] };
 
+export type CachedRuntimeRead = MssqlPayloadByKind["cached-runtime"];
 type CapturedOperationalRead = MssqlPayloadByKind["memory-clerks"];
 export type RecordedOperationalRead = RecordedRead<CapturedOperationalRead>;
 type CleanupSnapshot = MssqlPayloadByKind["cleanup"];

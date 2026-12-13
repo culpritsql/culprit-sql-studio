@@ -1,8 +1,9 @@
 use super::{
-    CachedRuntimeRead, CollectionDescription, CompletedSpillDefinitionRow, CompletedSpillReference,
-    CompletedSpillRuntimeRow, NativeDataset, ObjectDefinitionFact, Result, SnapshotDataset, TelemetryRecord, invalid,
+    CollectionDescription, CompletedSpillDefinitionRow, CompletedSpillReference, CompletedSpillRuntimeRow,
+    NativeDataset, ObjectDefinitionFact, Result, SnapshotDataset, TelemetryRecord, invalid,
 };
 use culprit_model::{locate_error, plan::digest};
+use culprit_mssql::plan_cache::runtime::read::RuntimeSample;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity};
 
@@ -63,7 +64,7 @@ impl<'a> CompletedSpillRecord<'a> {
         let (Original::Native(row) | Original::Captured(TelemetryRecord::Operational(row))) = self.original else {
             return Err(locate_error!(invalid()));
         };
-        let sample = CachedRuntimeRead::sample(row).map_err(|_| locate_error!(invalid()))?;
+        let sample = row.cached_runtime().ok_or_else(|| locate_error!(invalid()))?;
         Ok(CompletedSpillRuntimeRow { reference: &self.reference, sample })
     }
 

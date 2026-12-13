@@ -14,6 +14,7 @@ use culprit_model::{
     plan::digest,
     snapshot_options::SnapshotOptions,
 };
+use culprit_mssql::plan_cache::runtime::read::CachedRuntimeReadOrigin;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::statements::CompletedSpillState;
 use culprit_portable_roster::engine_ids;

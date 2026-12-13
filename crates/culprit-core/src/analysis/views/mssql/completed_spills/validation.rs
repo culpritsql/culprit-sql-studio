@@ -1,8 +1,6 @@
-use super::{
-    CompletedSpillEvidence, CompletedSpillRecord, Result, SnapshotDataset, SourceObservation, cached_statement_read_id,
-    cached_statement_read_key, invalid, owner,
-};
+use super::{CompletedSpillEvidence, CompletedSpillRecord, Result, SnapshotDataset, SourceObservation, invalid, owner};
 use culprit_model::locate_error;
+use culprit_mssql::plan_cache::runtime::read::{cached_statement_read_id, cached_statement_read_key};
 use culprit_protocol::NativeReadContext;
 use culprit_protocol::captured_snapshot::population;
 

@@ -1,7 +1,7 @@
 use super::{
-    CachedRuntimeRead, CachedRuntimeReadOrigin, CapturedOperationalRead, CompilationEvidence, DeliveryProblem,
-    EngineAccess, LocalSnapshotReport, OwnerVisitor, Result, configured_log_rate_read, database_properties_read,
-    invalid, required_source, rows_for, single_source,
+    CachedRuntimeRead, CapturedOperationalRead, CompilationEvidence, DeliveryProblem, EngineAccess,
+    LocalSnapshotReport, OwnerVisitor, Result, configured_log_rate_read, database_properties_read, invalid,
+    required_source, rows_for, single_source,
 };
 use crate::local_capture_analysis::MssqlSnapshotReport;
 use crate::telemetry::{ExecutionGrantObservation, TaskSpaceObservation};
@@ -181,12 +181,7 @@ impl MssqlCaptureAnalysis {
             MssqlCaptureAnalysis::RequestMemory => request_memory(read, access),
             MssqlCaptureAnalysis::TaskSpace => task_space(read, access),
             MssqlCaptureAnalysis::CompletedSpills => {
-                let native = CachedRuntimeRead {
-                    origin: CachedRuntimeReadOrigin::Captured(read.origin.clone()),
-                    description: source.clone(),
-                    observations: read.observations.clone(),
-                    read_complete: read.read_complete,
-                };
+                let native = CachedRuntimeRead::from_capture(read.clone());
                 Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::CompletedSpills(Box::new(
                     culprit_core::analysis::completed_spills::explain_read(&native)?,
                 ))))

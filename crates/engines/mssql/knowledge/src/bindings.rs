@@ -169,6 +169,8 @@ fn export_engine_declarations() {
     crate::plan_cache::PlanCacheUse::export(&config).unwrap();
     crate::plan_cache::memory::MssqlCacheEntryMemory::export(&config).unwrap();
     crate::plan_cache::runtime::CachedStatementContext::export(&config).unwrap();
+    crate::plan_cache::runtime::read::CachedRuntimeRead::<(), ()>::export(&config).unwrap();
+    crate::plan_cache::runtime::read::CachedRuntimeReadOrigin::export(&config).unwrap();
     crate::plan_cache::runtime::CachedRuntimeMetric::export(&config).unwrap();
     crate::plan_cache::runtime::CachedCounterDistribution::export(&config).unwrap();
     crate::plan_cache::runtime::CachedStatementRuntime::export(&config).unwrap();
@@ -217,7 +219,7 @@ fn export_engine_declarations() {
     crate::resources::session_read::qualification::accounting::ReadPhaseAccounting::<()>::export(&config).unwrap();
     crate::resources::session_read::qualification::accounting::MssqlQualificationReadWork::<()>::export(&config)
         .unwrap();
-    crate::facts::MssqlFact::<(), (), (), (), (), ()>::export(&config).unwrap();
+    crate::facts::MssqlFact::<(), (), (), (), ()>::export(&config).unwrap();
     crate::catalog::check_constraints::MssqlCheckConstraint::export(&config).unwrap();
     crate::catalog::columns::MssqlColumnDefinition::export(&config).unwrap();
     crate::catalog::foreign_keys::MssqlForeignKeyAction::export(&config).unwrap();

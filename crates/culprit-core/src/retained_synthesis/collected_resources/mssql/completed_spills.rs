@@ -1,13 +1,14 @@
 //! Optional definitions share no execution population with the original counters; every receipt stays separate.
 use super::super::{
     DeliveryProblem, EvidenceCapture, ObjectDefinitionRecord, Result, SnapshotDataset, SourceOutcome, TelemetryRecord,
-    cached_statement_read_id, invalid,
+    invalid,
 };
 use crate::collected_resource_analysis::CollectedCompletedSpillAnalysis;
 use crate::telemetry::NativeDataset;
 use culprit_core::analysis::completed_spills::{CompletedSpillEvidence, CompletedSpillRecord};
 use culprit_evidence::original_projection::state::{CapturedRows, SnapshotRow};
 use culprit_model::locate_error;
+use culprit_mssql::plan_cache::runtime::read::cached_statement_read_id;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 pub fn completed_spills(

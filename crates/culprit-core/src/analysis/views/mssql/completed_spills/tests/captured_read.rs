@@ -1,7 +1,8 @@
-use super::{CachedRuntimeReadOrigin, Evidence, SourceState, explain_read, fixture, t};
+use super::{Evidence, SourceState, explain_read, fixture, t};
 use crate::analysis::views::mssql::completed_spills::explain_snapshot;
 use crate::telemetry::CachedRuntimeRead;
 use culprit_mssql::plan_cache::runtime::CachedRuntimeMetric;
+use culprit_mssql::plan_cache::runtime::read::CachedRuntimeReadOrigin;
 use culprit_mssql::plan_capture::cache::CACHED_RUNTIME_READ_SOURCE;
 use culprit_protocol::CollectionTarget;
 use culprit_protocol::captured_snapshot::{CapturedSnapshotOrigin, CapturedSnapshotPosition};

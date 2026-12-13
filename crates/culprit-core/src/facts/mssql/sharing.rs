@@ -3,7 +3,7 @@ use super::MssqlFact;
 use crate::facts::EngineFact;
 use crate::redact::visit::{visit_activity_context, visit_observation};
 use crate::redact::{SourceLabels, redact_activity_context_for_sharing};
-use crate::telemetry::{ActivityObservation, CachedRuntimeRead, CachedRuntimeReadOrigin, SourceObservation};
+use crate::telemetry::{ActivityObservation, CachedRuntimeRead, SourceObservation};
 use crate::{Observation, ObservationBody};
 use culprit_model::{GrammarProfile, Result, SensitiveKind, StampLookup};
 use culprit_mssql::redact::snapshot;
@@ -161,7 +161,7 @@ fn project_cache(
 ) -> Result<()> {
     // Captured reads are indivisible. A new source or key must never acquire
     // the original receipt, nor repair an invalid uncaptured payload.
-    if !read.is_valid() || matches!(read.origin, CachedRuntimeReadOrigin::Captured(_)) {
+    if !read.is_valid() || read.is_captured() {
         return Err(CollectionStop::InvalidPage.error());
     }
     let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut read.description.observation

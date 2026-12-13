@@ -172,7 +172,6 @@ use crate::telemetry::*;
 pub type MssqlFact = culprit_mssql::facts::MssqlFact<
     ActivityObservation,
     CollectionDescription,
-    CachedRuntimeRead,
     crate::Observation,
     CapturedQueryHistoryRead,
     NativeSessionReadWork,

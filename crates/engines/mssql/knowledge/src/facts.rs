@@ -12,7 +12,7 @@ use crate::operations::change_capture::history::RecordedChangeCaptureHistories;
 use crate::plan_cache::definitions::{MssqlCachedDefinition, MssqlRetainedPlanDefinition};
 use crate::plan_cache::grants::StatementGrantStatistics;
 use crate::plan_cache::memory::{CacheEntryMemoryFocus, MssqlCacheEntryMemory};
-use crate::plan_cache::runtime::CachedStatementRuntime;
+use crate::plan_cache::runtime::{CachedStatementRuntime, read::CachedRuntimeRead};
 use crate::query_store::compilation::MssqlQueryCompilation;
 use crate::request_work::compiler::CompilerWaiterObservation;
 use crate::request_work::execution_profile::{ExecutionFocusRedaction, MssqlCurrentExecutionProfilePoint};
@@ -97,7 +97,7 @@ use ts_rs::TS;
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
-pub enum MssqlFact<Request, Source, CachedRuntimeRead, Row, CapturedQueryHistoryRead, Session> {
+pub enum MssqlFact<Request, Source, Row, CapturedQueryHistoryRead, Session> {
     SourceQuestion(MssqlQuestion),
     FocusedRequestMemoryScope {
         result: Box<ActivityRequestMemoryFocusResult<Request>>,
@@ -109,7 +109,7 @@ pub enum MssqlFact<Request, Source, CachedRuntimeRead, Row, CapturedQueryHistory
     IndexConfiguration(RecordedRead<CapturedSnapshotRead<Source, Row>>),
     ManagedInstanceResources(Box<RecordedRead<CapturedSnapshotRead<Source, MssqlManagedInstanceResourceSample>>>),
     PoolSettings(Box<RecordedRead<CapturedSnapshotRead<Source, SettingObservation>>>),
-    CachedRuntime(Box<CachedRuntimeRead>),
+    CachedRuntime(Box<CachedRuntimeRead<Source, Row>>),
     MemoryClerks(Box<CapturedSnapshotRead<Source, Row>>),
     TableMemory(RecordedRead<CapturedSnapshotRead<Source, Row>>),
     FullTextPopulation(RecordedRead<CapturedSnapshotRead<Source, Row>>),
@@ -276,15 +276,8 @@ pub enum MssqlFact<Request, Source, CachedRuntimeRead, Row, CapturedQueryHistory
     PageTaskHoldersSelection(Box<PageTaskHolderFocus<Request>>),
 }
 
-impl<
-    NativeSession: RequestSession,
-    Lock: ActivityLock,
-    Source,
-    CachedRuntimeRead,
-    Row,
-    CapturedQueryHistoryRead,
-    Session,
-> MssqlFact<RequestPoint<NativeSession, Lock>, Source, CachedRuntimeRead, Row, CapturedQueryHistoryRead, Session>
+impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row, CapturedQueryHistoryRead, Session>
+    MssqlFact<RequestPoint<NativeSession, Lock>, Source, Row, CapturedQueryHistoryRead, Session>
 {
     pub fn retained_catalog_dataset<D>(&self) -> Option<culprit_protocol::DatasetFields<D>> {
         match self {
