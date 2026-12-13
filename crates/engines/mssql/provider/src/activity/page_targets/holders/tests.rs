@@ -7,6 +7,7 @@ use crate::{
     value::{Rec, Val},
 };
 use culprit_model::time::ObservationBounds;
+use culprit_mssql_knowledge::request_work::page_waits::MappedPageIdentity;
 use culprit_protocol::{SourceShutdown, request_work::RequestOrigin};
 
 fn task_row() -> Rec {
