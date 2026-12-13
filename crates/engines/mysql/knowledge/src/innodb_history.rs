@@ -63,7 +63,7 @@ impl<'a> InnodbMetric<'a> {
             member: self.set.properties.get("counter_member")?.clone(),
             enabled_at: self.set.properties.get("time_enabled")?.clone(),
             observed_at: self.observed_at.into(),
-            limit: self.gauge("global_variables", INNODB_PURGE_LIMIT)?.into(),
+            limit: self.gauge(crate::operations::PURGE_LIMIT_OBJECT, INNODB_PURGE_LIMIT)?.into(),
             history_length: self.gauge(INNODB_METRICS, INNODB_HISTORY_LENGTH)?.into(),
             reference: reference.clone(),
         };

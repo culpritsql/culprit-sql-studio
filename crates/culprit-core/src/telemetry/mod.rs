@@ -568,7 +568,16 @@ pub type CollectionRead = CollectionReadFields<TelemetryRecord, String>;
 fn unscoped_operational_row_fits(row: &crate::Observation, source: &CollectionDescription) -> Result<bool> {
     use crate::ObservationBody;
     Ok(match &row.body {
-        ObservationBody::CounterSet(sample) => source.accepts_unscoped_counter_set(sample, row.source.as_str())?,
+        ObservationBody::CounterSet(sample) => {
+            let native_source = row.source.as_str();
+            source.accepts_unscoped_counter_set(sample, native_source)?
+                && culprit_mysql_knowledge::reads::native::operational::counter_set_fits(
+                    &source.target,
+                    source.observation.collection(),
+                    native_source,
+                    sample,
+                )
+        }
         ObservationBody::OperationalSpace(point) => point.fits_source(source),
         ObservationBody::StatementCounters(point) => point.fits_source_scope(source),
         ObservationBody::DiagnosticRevision(_) | ObservationBody::DeclaredSample(_) => false,
