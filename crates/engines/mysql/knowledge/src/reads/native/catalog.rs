@@ -1,9 +1,10 @@
 //! Allowlisted catalog projections. Defaults, histogram values and stored program bodies are never metadata.
 use super::*;
+use crate::catalog::CatalogRow;
 pub use crate::catalog::Kind;
-use crate::catalog::{CatalogRow, RetainedCatalogRow};
 use crate::reads::Flavor;
 use culprit_model::Counter;
+use culprit_model::catalog::CatalogEvidence;
 
 pub fn decode_declared(kind: Kind, row: &Rec) -> Result<CatalogRow> {
     use CatalogRow::*;
@@ -105,7 +106,7 @@ pub fn decode_declared(kind: Kind, row: &Rec) -> Result<CatalogRow> {
     };
     decoded.valid_for(kind).then_some(decoded).ok_or_else(invalid)
 }
-pub fn retained(kind: Kind, row: &Rec, database: &str) -> Result<RetainedCatalogRow> {
+pub fn retained(kind: Kind, row: &Rec, database: &str) -> Result<CatalogEvidence> {
     let declared = decode_declared(kind, row)?;
     kind.retained_row(database, &declared, |column| row.native_text(column))
 }

@@ -225,10 +225,10 @@ async fn routine_namespaces_and_index_visibility_are_shared_with_scans() {
     let identities: std::collections::BTreeSet<_> = records
         .iter()
         .filter_map(|record| match &record.record {
-            MysqlSnapshotRow::Catalog(row)
-                if row.properties.get("name").is_some_and(|name| name == "culprit_namespace_probe") =>
+            MysqlSnapshotRow::Catalog(_, row)
+                if row.catalog().properties.get("name").is_some_and(|name| name == "culprit_namespace_probe") =>
             {
-                Some(row.identity.id.clone())
+                Some(row.catalog().identity.id.clone())
             }
             _ => None,
         })
@@ -250,9 +250,9 @@ async fn routine_namespaces_and_index_visibility_are_shared_with_scans() {
             .unwrap();
         let (_, _, records) = capture(&provider, MysqlSnapshotKind::Catalog(Kind::Indexes)).await;
         let exported = records.iter().any(|record| {
-            matches!(&record.record, MysqlSnapshotRow::Catalog(row)
-                if row.properties.get("index_name").is_some_and(|name| name == "culprit_visibility_probe")
-                    && row.properties.get("visible").is_some_and(|visible| visible == "NO"))
+            matches!(&record.record, MysqlSnapshotRow::Catalog(_, row)
+                if row.catalog().properties.get("index_name").is_some_and(|name| name == "culprit_visibility_probe")
+                    && row.catalog().properties.get("visible").is_some_and(|visible| visible == "NO"))
         });
         let snapshot = provider
             .acquire("visibility", &SnapshotOptions { plans: 0, ..Default::default() }, |_, _| {
