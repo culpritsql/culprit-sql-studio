@@ -104,7 +104,7 @@ impl Fixture {
 }
 
 #[tokio::test]
-async fn replay_checkpoint_and_episode_copies_are_counted_until_their_own_retirement() {
+async fn replay_and_one_sealed_checkpoint_are_charged_until_their_own_retirement() {
     let mut fixture = Fixture::new().await;
     let (input, _) = fixture.native(vec![activity("42")], 0).await;
     let update = start(&input);
@@ -112,9 +112,8 @@ async fn replay_checkpoint_and_episode_copies_are_counted_until_their_own_retire
     let committed = fixture.derive(input, update.clone(), false).await;
     let receipt = capture_reference(committed.manifest()).unwrap();
     let receipt_bytes = serde_json::to_vec(&receipt).unwrap().len() as u64;
-    let checkpoint = serde_json::to_vec(&update.checkpoint).unwrap().len() as u64
-        + serde_json::to_vec(&update.checkpoint.episodes[0]).unwrap().len() as u64
-        + receipt_bytes;
+    const SHA256_HEX_BYTES: u64 = 64;
+    let checkpoint = serde_json::to_vec(&update.checkpoint).unwrap().len() as u64 + receipt_bytes + SHA256_HEX_BYTES;
     let replay = serde_json::to_vec(&update).unwrap().len() as u64;
     let retained = |files: &Files| {
         let status = files.status(10, None).unwrap();
