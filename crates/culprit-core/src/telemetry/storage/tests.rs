@@ -1,13 +1,17 @@
 use super::{
     CollectionDescription, CollectionTarget, FileKind, ObservationReadContext, SnapshotDataset, SourceObservation,
-    StateSourceCoverage, StoragePopulation, StorageRead,
+    StateSourceCoverage, StorageRead,
 };
-use crate::telemetry::SpaceAllocationKind;
 use crate::telemetry::{
-    ExportedRecord, MssqlDatabaseFile, PagedSnapshotDescription, SourceCompletion, SpaceAllocation,
-    StateSnapshotDescription, StorageFileSizeBasis, TelemetryRecord,
+    ExportedRecord, PagedSnapshotDescription, SourceCompletion, StateSnapshotDescription, TelemetryRecord,
 };
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity};
+use culprit_mssql::resources::space::SpaceAllocationKind;
+use culprit_mssql::resources::space::StoragePopulation;
+use culprit_mssql::resources::{
+    files::{MssqlDatabaseFile, StorageFileSizeBasis},
+    space::SpaceAllocation,
+};
 use culprit_protocol::SourcePartition;
 mod shared_tempdb_log;
 fn rows() -> Vec<crate::Observation> {

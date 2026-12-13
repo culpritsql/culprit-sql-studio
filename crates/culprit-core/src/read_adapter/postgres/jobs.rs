@@ -1,5 +1,7 @@
 //! Bind one original PostgreSQL scheduler read to the retained job stream.
 
+use culprit_postgres_knowledge::timescale::jobs::evidence::TIMESCALE_JOBS_SOURCE;
+
 use crate::read_adapter::FrozenObservation;
 use crate::telemetry::*;
 use culprit_model::error::Result;

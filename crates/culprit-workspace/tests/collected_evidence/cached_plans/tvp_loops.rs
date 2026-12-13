@@ -6,6 +6,7 @@ use culprit_model::{
     error_detail::DeliveryProblem,
     plan::{PlanKind, facts::RelationalInputKind},
 };
+use culprit_mssql::plan_cache::definitions::MssqlRetainedPlanDefinition;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::ObjectDefinitions];

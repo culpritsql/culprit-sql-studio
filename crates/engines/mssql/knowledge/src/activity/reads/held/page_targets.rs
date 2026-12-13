@@ -29,7 +29,7 @@ use culprit_model::time::canonical_time;
 use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
 use culprit_model::{ActivityScopeBasis, ErrorCode, NativeIdentity, Result, SharedResourceIdentity};
 
-use crate::request_work::page_waits::capture::ActivityRequestSelector;
+use crate::request_work::page_waits::capture::{ActivityPageRoster, ActivityRequestSelector};
 use crate::request_work::page_waits::holders::{
     MAX_PAGE_TASK_HOLDER_ROWS, MssqlPageTaskIdentity, PageTaskHolderRelation, PageTaskHolderTargetCheck,
 };

@@ -1,5 +1,10 @@
 //! One pure explanation over the authenticated current-execution point. Uneven output is descriptive.
 
+use culprit_mssql::request_work::execution_profile::{
+    CurrentExecutionProfileEvidence, ExecutionProfileAvailability, ExecutionTaskContext, MAX_PRESENTED_EXECUTION_NODES,
+    MssqlExecutionOperators, MssqlExecutionProfiles, ParallelOperatorContext,
+};
+
 use crate::telemetry::*;
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::i18n::{Message, MessageValue};

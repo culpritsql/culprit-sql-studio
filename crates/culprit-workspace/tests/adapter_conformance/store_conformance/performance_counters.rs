@@ -1,5 +1,7 @@
 //! Native counter sets reuse the existing physical codec, publication proof and exact original receipts.
 
+use culprit_mssql::resources::performance::{MssqlResourceGovernorCounterSet, resource_governor_counter_set};
+
 use super::*;
 use crate::capture_fixtures::performance_counters::PerformanceCounterCase;
 use culprit_model::{error_detail::DeliveryProblem, native_counters::CounterUnit};

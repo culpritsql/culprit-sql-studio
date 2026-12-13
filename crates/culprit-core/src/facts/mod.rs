@@ -20,26 +20,29 @@ pub mod yugabyte;
 use crate::telemetry::{MssqlDefinitionFact, MssqlFocusFact};
 use clickhouse::CaptureEnvelope;
 pub(crate) use clickhouse::ClickHouseInvestigationSelection;
-pub use clickhouse::ClickhouseFact;
+use culprit_clickhouse_knowledge::evidence::ClickhouseFact;
 use culprit_protocol::CollectionStop;
 use culprit_protocol::redact::FactShareDisposition;
+use culprit_sqlite_knowledge::evidence::SqliteFact;
+use culprit_yugabyte_knowledge::evidence::YugabyteFact;
 pub use mssql::MssqlFact;
 use mssql::{MssqlCaptureFact, MssqlHostFact, MssqlReportFact, sharing::SharedSnapshot};
 pub use mysql::MysqlFact;
 use mysql::MysqlRecords;
 pub use postgres::PostgresFact;
 use postgres::PostgresRecords;
-pub use sqlite::SqliteFact;
 use yugabyte::YugabyteEnvelope;
-pub use yugabyte::YugabyteFact;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::operations::{ClusterHealth, FreezeAge, IndexUsageScope, LoggedFailure, SpaceUsage, SqliteFileHealth};
+use crate::operations::{IndexUsageScope, LoggedFailure, SpaceUsage};
 use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot};
 use culprit_model::resources::{OperationalCounter, SequenceCapacity};
+use culprit_mysql_knowledge::galera::ClusterHealth;
+use culprit_postgres_knowledge::maintenance::FreezeAge;
 use culprit_protocol::DefinitionReference;
+use culprit_sqlite_knowledge::file::SqliteFileHealth;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "engine", content = "fact", rename_all = "lowercase")]
@@ -335,8 +338,8 @@ impl EngineFact {
         resource: Option<culprit_model::identity::SharedResourceIdentity>,
         observations: &[crate::Observation],
     ) -> culprit_model::error::Result<Self> {
-        use crate::telemetry::MysqlErrorLogSnapshot;
         use culprit_mssql::native_failures::extended_events::MssqlExtendedEventsSnapshot;
+        use culprit_mysql_knowledge::native_failures::error_log::MysqlErrorLogSnapshot;
         use culprit_postgres_knowledge::native_failures::log::PostgresLogFailuresSnapshot;
 
         match engine {
@@ -1291,7 +1294,9 @@ impl EngineFact {
         }
     }
 
-    fn statement_event_work(&self) -> Option<&crate::telemetry::MysqlCurrentRequestWorkObservation> {
+    fn statement_event_work(
+        &self,
+    ) -> Option<&culprit_mysql_knowledge::request_work::MysqlCurrentRequestWorkObservation> {
         match self {
             Self::Mysql(fact) => fact.statement_event_work(),
             _ => None,

@@ -667,7 +667,7 @@ async fn dashboard_checks_frame_structure_then_census_ownership() {
     member.engine = engine_ids::MSSQL;
     let mut foreign_lock = census.clone();
     let row = &mut foreign_lock.observations[0];
-    let native = culprit_core::blocking::MssqlBlockingSessionPoint {
+    let native = culprit_mssql::activity::locks::MssqlBlockingSessionPoint {
         observed_at: "2020-01-01T12:00:00.5Z".into(),
         waiter: row.key.clone(),
         owners: vec![],

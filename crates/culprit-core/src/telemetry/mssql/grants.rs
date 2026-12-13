@@ -17,7 +17,7 @@ impl crate::StatementGrantReference {
     pub(crate) const ENGINE: culprit_model::EngineId = culprit_portable_roster::engine_ids::MSSQL;
 }
 
-pub use culprit_mssql::plan_cache::grants::StatementGrantStatistics;
+use culprit_mssql::plan_cache::grants::StatementGrantStatistics;
 
 /// Independent original reads are retained separately, including source coverage and native observation bounds.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]

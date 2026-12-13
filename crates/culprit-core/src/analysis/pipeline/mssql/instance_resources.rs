@@ -9,7 +9,7 @@ pub(crate) fn explain(
         Ok(report) => report.map(Box::new),
         Err(error) => admit_explanation(
             snapshot,
-            crate::telemetry::INSTANCE_RESOURCES_SOURCE.into(),
+            culprit_mssql::resources::instance::INSTANCE_RESOURCES_SOURCE.into(),
             culprit_model::message!("view.instance_resources.invalid"),
             Err(error),
         ),

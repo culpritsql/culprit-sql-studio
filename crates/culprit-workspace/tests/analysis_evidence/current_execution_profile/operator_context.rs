@@ -2,6 +2,7 @@ use super::*;
 use crate::capture_fixtures::current_execution_profile::operator_context::ParallelOperatorCase as Case;
 use crate::capture_fixtures::current_execution_profile::operator_context::parallel_operator_fixture;
 use culprit_model::t;
+use culprit_mssql::request_work::execution_profile::{ExecutionTaskWaitKind, ParallelOperatorContextGap};
 #[test]
 fn checked_io_task_and_exact_operator_work_select_conditional_read_guidance_without_active_node_or_skew_claim() {
     let fixture = parallel_operator_fixture(Case::IoRead);

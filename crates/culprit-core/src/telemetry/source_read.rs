@@ -31,16 +31,11 @@ pub use preference::SourceReadContextReuse;
 mod readable_secondary_recovery;
 pub use mssql::{
     CurrentExecutionPrerequisite, CurrentExecutionProfileAnswer, MssqlAnswer, MssqlPrerequisite,
-    OutputGrantRetentionAnswer, OutputGrantRetentionReport, OutputGrantRetentionStatus, QueryCompilationAnswer,
-    QueryCompilationGap, QueryCompilationSelection, RelationalInputAnswer, RelationalInputGap,
-    RelationalInputSelection, SharedResourceReadScope, TemporaryResourceAnswer, TemporaryResourceContribution,
-    TemporaryResourceMechanism, WorkerStarvationAnswer,
+    OutputGrantRetentionAnswer, OutputGrantRetentionReport, OutputGrantRetentionStatus, RelationalInputAnswer,
+    RelationalInputGap, RelationalInputSelection, WorkerStarvationAnswer,
 };
-pub use mysql::{
-    MYSQL_METADATA_LOCK_CONTEXT_SOURCE, MetadataLockContextAnswer, MysqlAnswer, MysqlPrerequisite, MysqlQuestion,
-    reopen_mysql_metadata_lock_answer,
-};
-pub use postgres::{PostgresAnswer, PostgresPrerequisite, TransactionMetadataAnswer, TransactionMetadataContinuation};
+pub use mysql::{MetadataLockContextAnswer, MysqlAnswer, MysqlPrerequisite, reopen_mysql_metadata_lock_answer};
+pub use postgres::{PostgresAnswer, PostgresPrerequisite, TransactionMetadataContinuation};
 pub use readable_secondary_recovery::ReadableSecondaryRecoveryAnswer;
 
 pub use question::SourceReadQuestion;

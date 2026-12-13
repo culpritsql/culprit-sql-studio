@@ -1,12 +1,13 @@
 //! Shared controlled original corpus; every consumer still commits/reads canonical receipts and EOF itself.
 use super::{
-    ActivityCensusRead, ActivityObservation, CollectionDescription, MssqlIdleSessionConnection, SessionCensusCase,
-    SessionNativeContext, SourceObservation, TelemetryRecord, current_request, session_census_evidence,
+    ActivityCensusRead, ActivityObservation, CollectionDescription, SessionCensusCase, SessionNativeContext,
+    SourceObservation, TelemetryRecord, current_request, session_census_evidence,
 };
-use culprit_core::telemetry::MssqlSessionContext;
 use culprit_model::plan::digest;
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop};
+use culprit_mssql::activity::session_context::MssqlIdleSessionConnection;
+use culprit_mssql::activity::session_context::MssqlSessionContext;
 use culprit_protocol::ActivityPopulation;
 use culprit_protocol::SourcePartition;
 

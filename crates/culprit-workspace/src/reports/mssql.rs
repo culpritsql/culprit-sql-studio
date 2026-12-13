@@ -103,3 +103,8 @@ pub(crate) type PageWaitExplanation = culprit_mssql_portable::reports::page_wait
 >;
 pub(crate) type MappedPageTarget =
     culprit_mssql_portable::reports::page_waits::MappedPageTarget<culprit_protocol::NativeReadContext>;
+
+pub(crate) type PageTaskHolderReport = culprit_mssql_portable::reports::page_holders::PageTaskHolderReport<
+    culprit_protocol::DiagnosticEvidenceRef,
+    culprit_protocol::NativeReadContext,
+>;

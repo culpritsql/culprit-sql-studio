@@ -1,6 +1,8 @@
 //! A plan's structural observations, checked against the scan's catalog and measured workload. The shape remains
 //! visible when cheap or historical; urgency and executable changes require current supporting evidence.
 
+use culprit_mssql::optimizer_requests::Candidate;
+
 use culprit_check_kit::predicate_columns::predicate_columns;
 
 use crate::analysis::plan_presentation::PlanInput;

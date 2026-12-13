@@ -6,11 +6,14 @@ use super::ExportedRecord;
 #[cfg(test)]
 use super::current_execution_profile_fixture;
 use super::{
-    CollectionDescription, CurrentExecutionProfileEvidence, ExecutionProfileCase, MssqlCurrentRequestPlan,
-    SourceReadExecutionScope, SourceReadFocus, TelemetryRecord, current_execution_profile_result,
+    CollectionDescription, ExecutionProfileCase, SourceReadExecutionScope, SourceReadFocus, TelemetryRecord,
+    current_execution_profile_result,
 };
-use culprit_core::telemetry::MssqlExecutionRelationalInputs;
 use culprit_model::plan::{DefinitionPayload, digest};
+use culprit_mssql::request_work::execution_profile::MssqlExecutionRelationalInputs;
+use culprit_mssql::request_work::{
+    execution_profile::CurrentExecutionProfileEvidence, original::MssqlCurrentRequestPlan,
+};
 
 /// The selected XML/header input was acquired under the same current point, with no positive variable-input type.
 /// This exercises the metadata carrier and its real validator, rather than substituting a readiness Boolean.

@@ -43,12 +43,14 @@ pub(crate) fn data_cleanup_holders(snapshot: &Snapshot) -> Vec<culprit_model::re
         .filter(|retention| retention.is_valid())
         .map(|retention| {
             retention
-                .oldest_observed(crate::telemetry::CleanupHorizon::Data)
+                .oldest_observed(culprit_postgres_knowledge::retention::CleanupHorizon::Data)
                 .into_iter()
                 .filter(|holder| {
-                    holder.transactions_behind(crate::telemetry::CleanupHorizon::Data).is_some_and(|age| age > 0)
+                    holder
+                        .transactions_behind(culprit_postgres_knowledge::retention::CleanupHorizon::Data)
+                        .is_some_and(|age| age > 0)
                 })
-                .map(|holder| holder.display(crate::telemetry::CleanupHorizon::Data))
+                .map(|holder| holder.display(culprit_postgres_knowledge::retention::CleanupHorizon::Data))
                 .collect()
         })
         .unwrap_or_default()

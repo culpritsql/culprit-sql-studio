@@ -18,8 +18,10 @@ fn snapshot(state: Option<MssqlTableFullText>) -> Snapshot {
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     snapshot.tables.truncate(1);
-    snapshot.tables[0].mssql =
-        state.map(|full_text| crate::MssqlTableExt { full_text: Some(full_text), ..Default::default() });
+    snapshot.tables[0].mssql = state.map(|full_text| culprit_mssql::catalog::projection::MssqlTableExt {
+        full_text: Some(full_text),
+        ..Default::default()
+    });
     snapshot.sources.retain(|source| source.source != culprit_model::coverage::sources::TABLES);
     snapshot.sources.push(SourceOutcome {
         source: culprit_model::SourceId::parse(culprit_model::coverage::sources::TABLES)

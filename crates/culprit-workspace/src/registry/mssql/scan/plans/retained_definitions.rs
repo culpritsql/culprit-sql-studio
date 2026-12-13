@@ -2,6 +2,7 @@ use super::{bind_retained_row, insights_for, retained_base_row};
 use culprit_core::{analysis::mssql_plan_capture::parse_retained_definition, telemetry::*};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::{plan::facts::RelationalInputKind, t};
+use culprit_mssql::plan_cache::definitions::MAX_MSSQL_RELATIONAL_INPUT_BINDINGS;
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql_provider::native_test_support::scripted::{cache as native, replace};
 use culprit_protocol::CollectionBudget;

@@ -11,6 +11,8 @@ pub mod full_text;
 pub mod instance;
 pub mod managed_instance;
 pub mod memory;
+pub mod page_holders;
+pub mod page_reads;
 pub mod page_waits;
 pub mod performance;
 pub mod statements;

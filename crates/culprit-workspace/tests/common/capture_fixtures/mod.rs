@@ -1,5 +1,8 @@
 //! Offline captures exercised by Workspace unit tests, integration tests and sample exporters.
 
+use culprit_mssql::query_store::compilation::{MssqlCompilationStage, MssqlCompilationTimings, MssqlQueryCompilation};
+use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
+
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use culprit_core::evidence::RangeManifest;

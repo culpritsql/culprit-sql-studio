@@ -1,8 +1,7 @@
 //! Original persisted storage settings travel through the existing bounded table-evidence family.
-use {
-    super::{CollectionDescription, MssqlTableStorageConfiguration, TelemetryRecord},
-    crate::capture_fixtures::table_full_text::{TableFullTextCase, table_full_text_evidence},
-};
+use super::{CollectionDescription, TelemetryRecord};
+use crate::capture_fixtures::table_full_text::{TableFullTextCase, table_full_text_evidence};
+use culprit_mssql::catalog::tables::MssqlTableStorageConfiguration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TableStorageCase {

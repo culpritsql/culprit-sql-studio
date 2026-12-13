@@ -1,9 +1,10 @@
 //! Native endpoints and the final mapping stay independent; this renderer adds no relationship or verdict.
 
 use super::{blocking::line, statement::sql, *};
+use crate::reports::mssql::PageTaskHolderReport;
 use crate::reports::mssql::PageTaskHolderTargetCheck;
-use culprit_core::page_wait_report::{PageTaskHolderExplanation, PageTaskHolderReport};
 use culprit_model::{format, t};
+use culprit_mssql_portable::reports::page_holders::PageTaskHolderExplanation;
 
 const MAX_HOLDER_LIMITATIONS: usize = 8;
 

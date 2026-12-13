@@ -3,10 +3,11 @@ use super::{
     SharedResourceIdentity, SharedResourceKind, SourceObservation, SourcePartition, SpaceAllocation,
     StateSourceCoverage, StoragePopulation, StorageRead, TelemetryRecord, rows, snapshot_source,
 };
-use crate::telemetry::SpaceAllocationKind;
-use crate::telemetry::{OperationalSpace, OperationalSpaceExt};
+use crate::telemetry::OperationalSpaceExt;
 use culprit_model::plan::digest;
 use culprit_model::resources::FileScope;
+use culprit_mssql::resources::space::OperationalSpace;
+use culprit_mssql::resources::space::SpaceAllocationKind;
 
 fn source() -> CollectionDescription {
     let owner = SharedResourceIdentity {

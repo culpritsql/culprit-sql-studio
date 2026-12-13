@@ -1,10 +1,10 @@
 //! Controlled native-style retained plans. This fixture declares original evidence and never interprets feedback.
 use super::{
-    CollectionDescription, MssqlRetainedPlanDefinition, ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset,
-    SourceState, TelemetryRecord, cached_definition, cached_payload_plan, cached_payload_sql, missing_payload,
-    qualified_source,
+    CollectionDescription, ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, SourceState, TelemetryRecord,
+    cached_definition, cached_payload_plan, cached_payload_sql, missing_payload, qualified_source,
 };
 use culprit_model::plan::PayloadUnavailable;
+use culprit_mssql::plan_cache::definitions::MssqlRetainedPlanDefinition;
 
 const STATEMENT: &str = "SELECT order_id FROM dbo.orders WHERE customer_id = 9264 ORDER BY order_id";
 const QUERY_HASH: &str = "0x0123456789ABCDEF";

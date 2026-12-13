@@ -1,5 +1,7 @@
 //! Destination codecs retain original metadata-memory evidence without reinterpreting native ownership.
 
+use culprit_mssql::resources::tempdb_metadata_memory::TempdbMetadataConsumer;
+
 use super::*;
 use crate::capture_fixtures::tempdb_metadata_memory::TempdbMetadataMemoryCase;
 use culprit_model::error_detail::DeliveryProblem;

@@ -1,5 +1,7 @@
 //! Genuine isolated Galera evidence through the installed adapter and sealed Outbox.
 
+use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
+
 use super::*;
 use culprit_model::ObservationBounds;
 use culprit_model::identity::SharedResourceIdentity;

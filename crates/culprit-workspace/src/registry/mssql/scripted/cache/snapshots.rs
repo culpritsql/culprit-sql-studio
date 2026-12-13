@@ -6,6 +6,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable},
     time::canonical_time,
 };
+use culprit_mssql::plan_cache::{definitions::MAX_MSSQL_RELATIONAL_INPUT_BINDINGS, runtime::CachedRuntimeMetric};
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 
 struct CatalogReplies {

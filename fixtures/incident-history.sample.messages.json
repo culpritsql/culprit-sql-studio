@@ -1,0 +1,114 @@
+{
+  "victim_summary": {
+    "kind": "catalog",
+    "key": "view.incident_history.revision",
+    "arguments": {
+      "condition": {
+        "kind": "message",
+        "value": {
+          "kind": "catalog",
+          "key": "view.incident_history.condition",
+          "arguments": {
+            "kind": {
+              "kind": "keyword",
+              "value": "long-running"
+            }
+          }
+        }
+      },
+      "revision": {
+        "kind": "digits",
+        "value": "1"
+      }
+    }
+  },
+  "developer_action": {
+    "kind": "catalog",
+    "key": "view.incident_history.next.incomplete",
+    "arguments": {}
+  },
+  "verification": {
+    "kind": "catalog",
+    "key": "view.synthesis.verify",
+    "arguments": {}
+  },
+  "scope_label": {
+    "kind": "catalog",
+    "key": "view.incident_history.native_scope",
+    "arguments": {
+      "scope": {
+        "kind": "keyword",
+        "value": "database"
+      }
+    }
+  },
+  "title": {
+    "kind": "catalog",
+    "key": "view.incident_history.revision",
+    "arguments": {
+      "condition": {
+        "kind": "message",
+        "value": {
+          "kind": "catalog",
+          "key": "view.incident_history.condition",
+          "arguments": {
+            "kind": {
+              "kind": "keyword",
+              "value": "long-running"
+            }
+          }
+        }
+      },
+      "revision": {
+        "kind": "digits",
+        "value": "1"
+      }
+    }
+  },
+  "phase": {
+    "kind": "catalog",
+    "key": "view.incident_history.phase",
+    "arguments": {
+      "analysis": {
+        "kind": "keyword",
+        "value": "pending"
+      },
+      "lifecycle": {
+        "kind": "keyword",
+        "value": "active"
+      }
+    }
+  },
+  "next_step": {
+    "kind": "catalog",
+    "key": "view.incident_history.next.incomplete",
+    "arguments": {}
+  },
+  "reasons": [],
+  "evidence": [
+    {
+      "label": {
+        "kind": "catalog",
+        "key": "view.incident_history.evidence.first",
+        "arguments": {}
+      },
+      "availability": {
+        "kind": "catalog",
+        "key": "view.incident_history.evidence.unverified",
+        "arguments": {}
+      }
+    },
+    {
+      "label": {
+        "kind": "catalog",
+        "key": "view.incident_history.evidence.latest",
+        "arguments": {}
+      },
+      "availability": {
+        "kind": "catalog",
+        "key": "view.incident_history.evidence.unverified",
+        "arguments": {}
+      }
+    }
+  ]
+}

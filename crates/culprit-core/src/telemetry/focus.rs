@@ -1,8 +1,6 @@
 //! A focused native lookup names one authenticated original participant, never a new broad population.
-use super::{
-    ActivityObservation, CollectionDescription, Deserialize, PageWaitObservation, PageWaitRelation,
-    PageWaitRequestState, Result, Serialize, TS,
-};
+
+use super::{ActivityObservation, CollectionDescription, Deserialize, PageWaitObservation, Result, Serialize, TS};
 use crate::telemetry::valid_key;
 use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
 use culprit_model::{
@@ -12,6 +10,8 @@ use culprit_model::{
     plan::digest,
     time::{ObservationBounds, canonical_time},
 };
+use culprit_mssql::request_work::page_waits::RequestPageEvidence;
+use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState};
 use culprit_protocol::{
     CollectionSubject, CollectionTarget, DiagnosticEvidenceRef, NativeRecordIdentity, SourcePartition, TelemetryStream,
 };

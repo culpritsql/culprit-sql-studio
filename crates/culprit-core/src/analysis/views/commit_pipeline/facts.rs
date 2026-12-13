@@ -2,10 +2,11 @@
 use super::{
     CommitPipelineContextBinding, CommitPipelineCounter, CommitPipelineCoverage, CommitPipelineFact,
     CommitPipelineOriginal, CommitPipelineReport, MAX_COMMIT_PIPELINE_FACTS, Original, ReplicationSnapshot,
-    SnapshotDataset, StoragePopulation, TelemetryRecord, compatible_owner, context_binding, invalid, relevant_target,
+    SnapshotDataset, TelemetryRecord, compatible_owner, context_binding, invalid, relevant_target,
 };
 use culprit_model::locate_error;
 use culprit_model::{error::Result, native_counters::NativeCounterSet};
+use culprit_mssql::resources::space::StoragePopulation;
 use culprit_protocol::{NativeReadContext, TelemetryStream};
 pub(super) fn append(
     originals: &[Original<'_>],

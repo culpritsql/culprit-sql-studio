@@ -3,6 +3,9 @@ use culprit_model::{
     coverage::SourceState,
     identity::{FocusedRequestBinding, FocusedRequestMembership},
 };
+use culprit_postgres_knowledge::{
+    family::maintenance_command::MaintenanceCommand, maintenance_progress::PostgresMaintenanceWork,
+};
 use culprit_protocol::TelemetryStream;
 use std::collections::BTreeSet;
 

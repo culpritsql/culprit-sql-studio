@@ -12,6 +12,7 @@ use culprit_model::{
     coverage::StateSourceCoverage, error_detail::DeliveryProblem, identity::SharedResourceKind,
     native_counters::CounterUnit, runtime_measurement::MeasurementValue,
 };
+use culprit_postgres_knowledge::retention::{CleanupHorizon, RetentionCoverage};
 use culprit_protocol::{CollectionTarget, SourcePartition, TelemetryStream};
 use culprit_workspace::collected_resources;
 

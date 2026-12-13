@@ -19,8 +19,6 @@ pub enum IndexUsageScope {
     ConnectedMember,
 }
 
-pub use culprit_mssql::memory_failures::MemoryFailureSnapshot;
-
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 #[derive(culprit_model::EngineOwners)]
@@ -68,8 +66,6 @@ pub struct SpacePart {
 
 use culprit_model::measurement::CounterReading;
 
-pub use culprit_postgres_knowledge::maintenance::FreezeAge;
-
 #[cfg(test)]
 mod tests {
     use culprit_model::resources::SequenceCapacity;
@@ -92,10 +88,6 @@ mod tests {
         assert_eq!(s.remaining().unwrap().0, 1);
     }
 }
-
-pub use culprit_sqlite_knowledge::file::SqliteFileHealth;
-
-pub use culprit_mysql_knowledge::galera::ClusterHealth;
 
 /// Whether retained scan history can supply a baseline for any recorded counter.
 pub fn has_baseline_inputs(snapshot: &Snapshot) -> bool {

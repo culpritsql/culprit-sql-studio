@@ -1,14 +1,9 @@
 //! Statements that differ only in literals, plan-cache footprint, and the index advisor's consolidated view of a report.
 
-mod mssql;
-pub use mssql::{AutomaticTuningOption, ForcedPlan, QueryHint, RecommendedIndex, TuningAdvice, TuningRecommendation};
-
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use culprit_model::EngineId;
-
-pub use culprit_mssql::plan_cache::PlanCacheUse;
 
 /// The index advisor's plan for a database, built from one report: indexes to add, indexes to clean up, and tables
 /// whose shape costs reads or writes. Every item points at the finding that explains it, when there is one.

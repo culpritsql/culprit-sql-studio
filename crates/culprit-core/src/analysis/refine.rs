@@ -16,7 +16,7 @@ use culprit_model::resources::CleanupHolder;
 use culprit_model::resources::CleanupHorizon;
 
 use crate::analysis::pipeline::Refine;
-use crate::analysis::{signals, support};
+use crate::analysis::support;
 
 #[cfg(test)]
 use culprit_model::Severity;
@@ -215,7 +215,7 @@ pub(super) fn with_context<R>(
         plans,
         inputs: &inputs,
         host: RefineHost {
-            dead_explains_bloat: signals::DEAD_EXPLAINS_BLOAT,
+            dead_explains_bloat: culprit_postgres_knowledge::table_bloat::DEAD_EXPLAINS_BLOAT,
             is_monitoring_text: support::is_monitoring_text,
             statement_handle: support::statement_handle_of,
             rebuild_plan_insights: Some(&rebuild),

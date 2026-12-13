@@ -4,9 +4,9 @@ use crate::retained_synthesis::checks_synthesis::incidents::resolve;
 use crate::retained_synthesis::checks_synthesis::invalid;
 use crate::telemetry::{
     PostgresTransactionMetadata, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, TelemetryRecord,
-    TransactionMetadataAnswer,
 };
 use culprit_model::locate_error;
+use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataAnswer;
 use culprit_postgres_portable::capture::PostgresDataset;
 
 pub(super) fn slru_inputs<'a>(

@@ -1,8 +1,7 @@
 //! Controlled, independently sealed maintenance and blocking points share one exact original Activity focus.
 use super::{
     ActivityCaptureHeader, ActivityObservation, ActivityWait, CollectionDescription, ExportedRecord,
-    FocusedRequestResult, MaintenanceCommand, PostgresIndexBuildProgress, PostgresMaintenanceProgressObservation,
-    PostgresMaintenanceWork, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
+    FocusedRequestResult, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
 use crate::capture_fixtures::{
     activity::{activity_evidence_cases, activity_observation},
@@ -15,6 +14,12 @@ use culprit_model::{
     identity::{FocusedRequestMembership, NativeIdentity},
     plan::DefinitionPayload,
     time::SourceContinuity,
+};
+use culprit_postgres_knowledge::{
+    family::maintenance_command::MaintenanceCommand,
+    maintenance_progress::{
+        PostgresIndexBuildProgress, PostgresMaintenanceProgressObservation, PostgresMaintenanceWork,
+    },
 };
 use culprit_protocol::{ActivityWaitOwner, SourcePartition};
 

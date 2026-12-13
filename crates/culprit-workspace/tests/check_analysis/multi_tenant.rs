@@ -2,13 +2,14 @@
 //! every index, polling workers, document columns and a week of history spanning several deploys. Each test plants one
 //! condition on the SQL Server demo snapshot.
 
-use culprit_core::{CandidateSource, Finding, Pressure, SnapshotDraft as Snapshot, TuningAdvice, TuningRecommendation};
+use culprit_core::{CandidateSource, Finding, Pressure, SnapshotDraft as Snapshot};
 use culprit_model::{
     Severity,
     catalog::MissingIndex,
     resources::{Signal, SignalUnit},
     waits::SignalScope,
 };
+use culprit_mssql::workload_advice::{TuningAdvice, TuningRecommendation};
 use serde_json::json;
 
 fn snapshot() -> Snapshot {

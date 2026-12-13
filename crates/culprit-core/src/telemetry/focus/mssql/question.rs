@@ -9,6 +9,7 @@ use crate::telemetry::{
     CollectionSelection, DiagnosticEpisode, FocusedRecipeKind, PageTaskHolderFocus, PageWaitWriterFocus,
     RecipeSelector, SnapshotDataset, SnapshotSelectionFocus,
 };
+use culprit_mssql::request_work::page_waits::capture::ActivityPageRoster;
 use culprit_mssql::request_work::page_waits::capture::ActivityRequestSelector;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlFocusedRecipeKind;

@@ -1,9 +1,10 @@
 //! Bind the owning native replication reader to a checked snapshot and its recorded row.
-use crate::telemetry::{CollectionDescription, MysqlDataset, SnapshotDataset, SourceObservation};
+use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation};
 use crate::{
     Observation, ObservationBody,
     facts::{EngineFact, MysqlFact},
 };
+use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
 use culprit_mysql_knowledge::replication_trends::{RecordedReplicationMember, ReplicationCaptureScope};
 use culprit_protocol::NativeReadContext;
 

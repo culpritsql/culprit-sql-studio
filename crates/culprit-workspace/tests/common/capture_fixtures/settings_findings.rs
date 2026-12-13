@@ -2,7 +2,6 @@
 use super::{
     CollectionDescription, NativeSettingsContext, NativeSettingsFormat, SettingDefaultSource, SettingNature,
     SettingObservation, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
-    postgres_activity_epoch,
 };
 use culprit_model::{DatabaseIdentity, MeasurementScope};
 use culprit_model::{
@@ -10,6 +9,7 @@ use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     time::SourceContinuity,
 };
+use culprit_postgres_knowledge::secondary_recovery::postgres_activity_epoch;
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

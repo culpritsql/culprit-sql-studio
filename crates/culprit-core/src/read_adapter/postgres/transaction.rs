@@ -1,5 +1,7 @@
 //! Bind the original transaction and cache participants to their authenticated local source question.
 
+use culprit_postgres_knowledge::transaction_metadata::POSTGRES_TRANSACTION_METADATA_SOURCE;
+
 use culprit_postgres_portable::capture::{PostgresDataset, PostgresQuestion};
 
 use crate::{read_adapter::FrozenObservation, telemetry::*};

@@ -1,7 +1,8 @@
 use super::super::{CacheEntryMemoryEvidence, compare};
-use super::{CacheKeyAttribute, NativeReadContext, SourceOutcome, SourceState, context, native, observation, t};
+use super::{NativeReadContext, SourceOutcome, SourceState, context, native, observation, t};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable, digest};
 use culprit_mssql::plan_cache::memory::CacheEntryMemoryReport;
+use culprit_mssql::plan_cache::memory::CacheKeyAttribute;
 use culprit_protocol::SourcePartition;
 
 #[derive(Clone)]

@@ -5,6 +5,9 @@ use crate::capture_fixtures::page_writers::PageWriterCase;
 use crate::capture_fixtures::page_writers::page_writer_fixture;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_model::{CaptureIdentity, plan::digest};
+use culprit_mssql::request_work::page_waits::{
+    PageWaitRelation, PageWaitRequestState, writers::MssqlPageWritePlanProof,
+};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle,

@@ -1,7 +1,7 @@
 use super::super::participants::CheckedParticipant;
 use super::*;
 use crate::activity::MssqlActivityPoint;
-use crate::request_work::page_waits::holders::{MssqlPageTaskHolder, MssqlPageTaskHolderPoint};
+use crate::request_work::page_waits::holders::{MssqlPageTaskHolder, MssqlPageTaskHolderPoint, PageTaskIdentity};
 type NativeHolderPoint = MssqlPageTaskHolderPoint<MssqlActivityPoint>;
 use crate::row::{NativeRow, Val};
 use crate::row::{boolean, optional_counter, optional_text};

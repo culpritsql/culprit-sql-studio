@@ -92,7 +92,7 @@ fn compact_pool_fields_text_and_limitations_are_bounded_even_for_extra_supplied_
 }
 #[test]
 fn withdrawn_original_does_not_publish_a_known_zero_native_population_or_recover_owner_clocks() {
-    let report = culprit_core::analysis::pool_settings::unavailable(&culprit_model::message!(
+    let report = culprit_mssql::resources::pool::settings::report::unavailable(&culprit_model::message!(
         "view.pool_settings.sharing_withheld"
     ));
     let value = value(&report, redacted_policy());

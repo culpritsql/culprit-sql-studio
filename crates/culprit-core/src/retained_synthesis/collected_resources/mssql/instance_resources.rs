@@ -1,11 +1,11 @@
 use super::super::{
-    CapturedState, DeliveryProblem, EvidenceCapture, INSTANCE_RESOURCES_SOURCE, Result, SnapshotDataset, invalid,
-    mssql_pool_current_authority,
+    CapturedState, DeliveryProblem, EvidenceCapture, Result, SnapshotDataset, invalid, mssql_pool_current_authority,
 };
 use crate::collected_resource_analysis::CollectedInstanceResourceAnalysis;
 use crate::retained_synthesis::remap_integrity;
 use culprit_model::identity::SharedResourceKind;
 use culprit_model::locate_error;
+use culprit_mssql::resources::instance::INSTANCE_RESOURCES_SOURCE;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 pub fn instance_resources(capture: &EvidenceCapture) -> Result<CollectedInstanceResourceAnalysis> {

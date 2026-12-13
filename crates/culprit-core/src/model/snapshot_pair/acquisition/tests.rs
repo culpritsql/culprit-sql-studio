@@ -37,7 +37,10 @@ fn typed_clickhouse_acquisition_keeps_the_scan_wire_and_checks_the_host_owner() 
     let mut draft = clickhouse_demo();
     let query = &mut draft.workload.as_mut().unwrap().queries[0];
     query.costs.as_mut().unwrap().clickhouse =
-        Some(Box::new(crate::telemetry::ClickHouseQueryResources { bytes_read: 4_096, ..Default::default() }));
+        Some(Box::new(culprit_clickhouse_knowledge::evidence::ClickHouseQueryResources {
+            bytes_read: 4_096,
+            ..Default::default()
+        }));
     let expected = serde_json::to_value(&draft).unwrap();
     let sealed = || {
         let points = observations(&draft).cloned().collect();

@@ -14,7 +14,7 @@ use culprit_model::{
 use culprit_protocol::ActivityWaitOwner;
 mod metadata_queue;
 mod mssql;
-use crate::page_wait_report::{PageTaskHolderExplanation, PageTaskHolderReport};
+use culprit_mssql::request_work::page_waits::report::holders::{PageTaskHolderExplanation, PageTaskHolderReport};
 pub(super) use mssql::holder;
 
 #[derive(Default)]

@@ -1,14 +1,17 @@
-use super::unavailable;
 use super::{GroupReplicationEvidence, explain};
-use crate::telemetry::{
-    CollectionDescription, MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_REPLICATION_SOURCE, MYSQL_GROUP_STATISTICS_SOURCE,
-    MysqlDataset, MysqlGroupMember, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint, MysqlGroupStatistics,
-    SnapshotDataset, SourceObservation, StateSnapshotDescription,
-};
+use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
 use culprit_model::{MeasurementScope, Result, SourceState, format, t};
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
 use culprit_mysql_knowledge::replication_reports::group_replication::GroupReplicationReport;
 use culprit_mysql_knowledge::replication_reports::group_replication::MAX_GROUP_REPLICATION_ENTRIES;
+use culprit_mysql_knowledge::replication_reports::group_replication::unavailable;
+use culprit_mysql_knowledge::{
+    capture_dataset::MysqlCaptureDataset as MysqlDataset,
+    group_replication::{
+        MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_REPLICATION_SOURCE, MYSQL_GROUP_STATISTICS_SOURCE, MysqlGroupMember,
+        MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint, MysqlGroupStatistics,
+    },
+};
 use culprit_protocol::{CollectionTarget, SourcePartition};
 fn point() -> MysqlGroupReplicationPoint {
     MysqlGroupReplicationPoint::Statistics(Box::new(MysqlGroupStatistics {

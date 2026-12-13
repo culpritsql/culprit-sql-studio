@@ -5,6 +5,18 @@
 use culprit_core::{CandidateSource, SnapshotDraft as Snapshot};
 use culprit_model::Severity;
 
+pub(super) fn set_wal_sizes(snapshot: &mut Snapshot, current_mb: f64, previous_mb: Option<f64>) {
+    const BYTES_PER_MIB: f64 = 1024.0 * 1024.0;
+    let before = previous_mb.map(|mb| culprit_model::measurement::CounterReading {
+        at: "2026-10-16T09:00:00Z".into(),
+        count: mb * BYTES_PER_MIB,
+        reference: None,
+    });
+    let health =
+        serde_json::from_value(serde_json::json!({"wal_bytes":current_mb*BYTES_PER_MIB,"before":before})).unwrap();
+    culprit_core::facts::sqlite::set_file_health(snapshot, Some(health));
+}
+
 fn demo() -> Snapshot {
     let text = std::fs::read_to_string(format!("{}/../../fixtures/sqlite-demo.json", env!("CARGO_MANIFEST_DIR")))
         .expect("fixture");

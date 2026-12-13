@@ -98,8 +98,11 @@ fn refused_plan_table_links_match_missing_plan() {
     let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
     snapshot.indexes.iter_mut().for_each(|i| i.contention = None);
     let index = &mut snapshot.indexes[0];
-    index.contention =
-        Some(crate::IndexContention { row_lock_waits: 3.0, row_lock_wait_ms: 20_000.0, ..Default::default() });
+    index.contention = Some(culprit_mssql::catalog::index_operations::contention::IndexContention {
+        row_lock_waits: 3.0,
+        row_lock_wait_ms: 20_000.0,
+        ..Default::default()
+    });
     let qualified = format!("{}.{}", index.schema, index.table);
     let queries = &mut snapshot.workload.as_mut().unwrap().queries;
     let mut query = queries.iter().find(|q| q.plan.is_some()).unwrap().clone();

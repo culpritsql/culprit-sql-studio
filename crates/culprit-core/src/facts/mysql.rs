@@ -1,5 +1,14 @@
 //! MySQL and MariaDB native facts (`MysqlFact`).
 
+use culprit_mysql_knowledge::{
+    capture_dataset::MysqlCaptureDataset as MysqlDataset,
+    group_replication::MYSQL_GROUP_REPLICATION_SOURCE,
+    jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE,
+    native_failures::error_log::{MysqlErrorLogObservation, MysqlErrorLogSnapshot},
+    session_memory::SessionMemorySnapshot,
+    source_question::MysqlQuestion,
+};
+
 use culprit_model::{
     error_detail::CollectionStop,
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
@@ -9,10 +18,10 @@ use culprit_protocol::{
 };
 
 use crate::facts::EngineFact;
-use crate::operations::ClusterHealth;
 use crate::telemetry::*;
 use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot, source_id};
 use culprit_model::{MeasurementScope, error::Result};
+use culprit_mysql_knowledge::galera::ClusterHealth;
 
 /// Bind the owner's native catalog to the host's record, receipt and selected request carriers.
 pub type MysqlFact =

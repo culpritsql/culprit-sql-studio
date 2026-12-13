@@ -1,5 +1,7 @@
 //! One original native census remains informational: sessions, requests and connections are distinct populations.
 
+use culprit_mssql::activity::session_context::MssqlIdleSessionConnection;
+
 use crate::telemetry::*;
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::{ActivityKey, identity::SessionLifecycle};

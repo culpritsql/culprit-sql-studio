@@ -15,6 +15,7 @@ use culprit_model::{
     coverage::{SourceOutcome, SourceState},
     error::ErrorDetail,
 };
+use culprit_mssql::query_store::compilation::MssqlQueryCompilation;
 use culprit_protocol::{CollectionTarget, TelemetryStream};
 use culprit_workspace::collected_resources;
 mod intervals;

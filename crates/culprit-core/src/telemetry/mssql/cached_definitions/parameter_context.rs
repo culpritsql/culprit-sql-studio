@@ -1,10 +1,10 @@
 //! Authenticate the native parameter context against its original capture.
 use super::binding::{definition_dataset, definition_scope};
-use super::{MssqlParameterContextProof, MssqlRetainedPlanDefinition};
 use crate::telemetry::{CollectionDescription, SnapshotDataset};
 use culprit_model::error::Result;
 use culprit_model::plan::facts::PlanParameterContext;
 use culprit_mssql::plan_cache::definitions::MSSQL_PARAMETER_CONTEXT_SCOPE_DOMAIN as SCOPE_DOMAIN;
+use culprit_mssql::plan_cache::definitions::{MssqlParameterContextProof, MssqlRetainedPlanDefinition};
 use culprit_protocol::CollectionStop;
 
 pub fn source_supports_parameter_context(source: &CollectionDescription) -> bool {

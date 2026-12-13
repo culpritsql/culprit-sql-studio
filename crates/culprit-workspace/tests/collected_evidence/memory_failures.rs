@@ -9,9 +9,10 @@ use culprit_portable_roster::engine_ids;
 use culprit_protocol::{CollectionTarget, TelemetryStream};
 
 use crate::capture_fixtures::observations::memory_failure_evidence;
-use culprit_core::{SnapshotDraft as Snapshot, operations::MemoryFailureSnapshot, source_id, telemetry::*};
+use culprit_core::{SnapshotDraft as Snapshot, source_id, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::coverage::{SourceOutcome, SourceState};
+use culprit_mssql::memory_failures::MemoryFailureSnapshot;
 use culprit_workspace::collected_resources;
 
 fn native(source: &mut CollectionDescription) -> &mut StateSnapshotDescription {

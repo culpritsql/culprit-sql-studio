@@ -9,6 +9,7 @@ use culprit_model::{
     reports::jobs::{JobAcquisitionReference, JobExecutionPlacement, MAX_JOB_EXECUTION_ENTRIES},
 };
 use culprit_model::{Result, locate_error};
+use culprit_mssql::agent_jobs::{JOBS as MSSQL_AGENT_JOBS_SOURCE, MssqlAgentObject};
 use std::collections::BTreeMap;
 
 pub(crate) mod agent;

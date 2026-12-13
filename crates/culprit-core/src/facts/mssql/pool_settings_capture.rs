@@ -1,5 +1,7 @@
 //! Attach pool settings to the database or pool from its original membership observation.
 
+use culprit_mssql::resources::pool::settings::MSSQL_POOL_SETTINGS_SOURCE;
+
 use crate::{
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,

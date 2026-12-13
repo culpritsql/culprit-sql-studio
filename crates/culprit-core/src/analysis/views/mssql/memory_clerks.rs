@@ -1,13 +1,14 @@
 //! Bind original memory-clerk observations to the owner's pure memory-clerk interpretation.
 use crate::{
     SnapshotDraft as Snapshot,
-    telemetry::{CapturedOperationalRead, memory_clerk_source_is_valid, pool_accepts_operational},
+    telemetry::{CapturedOperationalRead, pool_accepts_operational},
 };
 use culprit_model::{Result, locate_error};
 use culprit_model::{
     coverage::{SourceOutcome, StateSourceCoverage},
     native_counters::NativeCounterSet,
 };
+use culprit_mssql::resources::memory_clerks::memory_clerk_source_is_valid;
 use culprit_mssql::resources::memory_clerks::report::{
     self as owner, MemoryClerkReport, explain_captured_samples, explain_snapshot_samples,
 };

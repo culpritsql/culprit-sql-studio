@@ -96,8 +96,8 @@ fn registered_sources_and_their_coverage_spellings_remain_readable() {
         owner.as_str(),
         crate::observation::PROVIDER_ACQUISITION,
         crate::observation::SOURCE_ACQUISITION,
-        crate::telemetry::POSTGRES_CLEANUP_SOURCE,
-        crate::telemetry::POSTGRES_TRANSACTION_METADATA_SOURCE,
+        culprit_postgres_knowledge::paged_capture::POSTGRES_CLEANUP_SOURCE,
+        culprit_postgres_knowledge::transaction_metadata::POSTGRES_TRANSACTION_METADATA_SOURCE,
         "Foreign Keys",
     ] {
         assert_eq!(labels.name(id), id);

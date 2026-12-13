@@ -256,17 +256,7 @@ verify: Compare used/free allocation, growth settings and any log reuse reason i
 
 fn sqlite_wal(wal_mb: f64, before_mb: Option<f64>) -> Vec<OwnedFinding> {
     let mut s = fixture("sqlite-demo");
-    culprit_core::facts::sqlite::set_file_health(
-        &mut s,
-        Some(culprit_core::operations::SqliteFileHealth {
-            wal_bytes: Some(wal_mb * 1024.0 * 1024.0),
-            before: before_mb.map(|mb| culprit_model::measurement::CounterReading {
-                at: "2026-10-16T09:00:00Z".into(),
-                count: mb * 1024.0 * 1024.0,
-                reference: None,
-            }),
-        }),
-    );
+    super::sqlite::set_wal_sizes(&mut s, wal_mb, before_mb);
     run("sqlite-wal", &s)
 }
 
@@ -409,7 +399,7 @@ verify: Compare two scans over a stated interval: new errors or waits should sto
 
 #[test]
 fn cluster_health_of_a_node_out_of_the_component_and_of_flow_control() {
-    use culprit_core::operations::ClusterHealth;
+    use culprit_mysql_knowledge::galera::ClusterHealth;
     let mut s = fixture("mysql-demo");
     culprit_core::facts::mysql::set_cluster_health(
         &mut s,
@@ -716,7 +706,10 @@ caveat: This Query Store entry's first compile falls within the selected period,
 // ── last-page-insert ───────────────────────────────────────────────────────────────────────────────
 
 /// Synthetic native counters with an explicitly declared lifetime, independent of server uptime.
-fn latched(uptime_hours: Option<f64>, mut c: culprit_core::IndexContention) -> Vec<OwnedFinding> {
+fn latched(
+    uptime_hours: Option<f64>,
+    mut c: culprit_mssql::catalog::index_operations::contention::IndexContention,
+) -> Vec<OwnedFinding> {
     let mut s = fixture("mssql-demo");
     s.indexes.iter_mut().for_each(|i| i.contention = None);
     c.reset = uptime_hours.map_or(culprit_model::time::ResetMarker::Unknown, |hours| {
@@ -732,8 +725,11 @@ fn latched(uptime_hours: Option<f64>, mut c: culprit_core::IndexContention) -> V
     run("last-page-insert", &s)
 }
 
-fn latch(leaf_inserts: Option<f64>, optimize: Option<bool>) -> culprit_core::IndexContention {
-    culprit_core::IndexContention {
+fn latch(
+    leaf_inserts: Option<f64>,
+    optimize: Option<bool>,
+) -> culprit_mssql::catalog::index_operations::contention::IndexContention {
+    culprit_mssql::catalog::index_operations::contention::IndexContention {
         page_latch_waits: 5_000.0,
         page_latch_wait_ms: 600_000.0,
         leaf_inserts,
@@ -1766,14 +1762,14 @@ fn hot(before_hours: Option<f64>, rcsi: &str, counts: &[IndexWaits]) -> Vec<Owne
     set(&mut s, "is_read_committed_snapshot_on", rcsi);
     let mut before = s.clone();
     for &(i, then, now, escalations) in counts {
-        before.indexes[i].contention = Some(culprit_core::IndexContention {
+        before.indexes[i].contention = Some(culprit_mssql::catalog::index_operations::contention::IndexContention {
             source_owner: Some(contention_owner()),
             reset: culprit_model::time::ResetMarker::Generation("controlled-native-index-generation".into()),
             row_lock_waits: then.0,
             row_lock_wait_ms: then.1,
             ..Default::default()
         });
-        s.indexes[i].contention = Some(culprit_core::IndexContention {
+        s.indexes[i].contention = Some(culprit_mssql::catalog::index_operations::contention::IndexContention {
             source_owner: Some(contention_owner()),
             reset: culprit_model::time::ResetMarker::Generation("controlled-native-index-generation".into()),
             row_lock_waits: now.0,
@@ -3411,7 +3407,7 @@ fn escalated(table: &str, escalations: f64, lock_wait_ms: f64, started: Option<&
     let owner = contention_owner();
     let schema = s.indexes.iter().find(|i| i.table == table).unwrap().schema.clone();
     for index in s.indexes.iter_mut().filter(|i| i.schema == schema && i.table == table) {
-        index.contention = Some(culprit_core::IndexContention {
+        index.contention = Some(culprit_mssql::catalog::index_operations::contention::IndexContention {
             source_owner: Some(owner.clone()),
             reset: started.map_or(culprit_model::time::ResetMarker::Unknown, |at| {
                 culprit_model::time::ResetMarker::At(at.into())
@@ -3420,7 +3416,7 @@ fn escalated(table: &str, escalations: f64, lock_wait_ms: f64, started: Option<&
         });
     }
     let i = s.indexes.iter_mut().find(|i| i.table == table).expect("an index");
-    i.contention = Some(culprit_core::IndexContention {
+    i.contention = Some(culprit_mssql::catalog::index_operations::contention::IndexContention {
         source_owner: Some(owner),
         reset: started
             .map_or(culprit_model::time::ResetMarker::Unknown, |at| culprit_model::time::ResetMarker::At(at.into())),

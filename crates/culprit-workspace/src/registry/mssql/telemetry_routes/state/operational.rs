@@ -10,6 +10,7 @@ use culprit_model::{
     resources::FileScope,
     time::{ResetMarker, SourceContinuity},
 };
+use culprit_mssql::resources::space::StoragePopulation;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition, SourceShutdown, TelemetryStream,

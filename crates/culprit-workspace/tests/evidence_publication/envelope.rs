@@ -230,8 +230,9 @@ fn a_changed_original_history_header_cannot_reuse_the_same_opaque_receipt_or_cur
 
 #[test]
 fn warehouse_dataset_dimension_keeps_portable_names_and_qualifies_each_native_owner() {
-    use culprit_core::telemetry::{MysqlDataset, SnapshotDataset};
+    use culprit_core::telemetry::SnapshotDataset;
     use culprit_mssql_portable::capture::MssqlDataset;
+    use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
     use culprit_postgres_portable::capture::PostgresDataset;
     for (dataset, expected) in [
         (SnapshotDataset::Settings, "settings"),

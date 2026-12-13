@@ -1,5 +1,10 @@
 //! PostgreSQL and TimescaleDB native facts (`PostgresFact`).
 
+use culprit_postgres_knowledge::{
+    maintenance_progress::PostgresMaintenanceProgressObservation, retention::RetentionObservation,
+    timescale::jobs::evidence::TIMESCALE_JOBS_SOURCE,
+};
+
 use culprit_postgres_knowledge::native_failures::log::{PostgresLogFailureObservation, PostgresLogFailuresSnapshot};
 
 use culprit_postgres_portable::capture::PostgresDataset;
@@ -15,10 +20,10 @@ use culprit_model::{
 use culprit_protocol::{ActivitySnapshotDescription, DefinitionContentKind, DefinitionReference, NativeReadContext};
 
 use crate::facts::EngineFact;
-use crate::operations::FreezeAge;
 use crate::telemetry::*;
 use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot};
 use culprit_model::MeasurementScope;
+use culprit_postgres_knowledge::maintenance::FreezeAge;
 use culprit_postgres_knowledge::request_work::copy::PostgresCopyWorkObservation;
 
 /// Compose the owner's native tags with the host's checked activity and receipt carriers.

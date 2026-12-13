@@ -17,6 +17,11 @@ use culprit_model::{
     plan::digest,
     time::SourceContinuity,
 };
+use culprit_mssql::{
+    backup_history::SOURCE as MSSQL_BACKUP_HISTORY_SOURCE,
+    catalog::{columns::MssqlColumnDefinition, database_properties::DATABASE_PROPERTIES_SOURCE},
+    resources::instance::INSTANCE_RESOURCES_SOURCE,
+};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::EvidenceGap;
 use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, ReferenceCoverage, SourcePartition, TelemetryStream};

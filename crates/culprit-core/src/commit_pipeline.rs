@@ -14,7 +14,8 @@ export_bindings!(
     CommitPipelineReport,
 );
 
-use crate::telemetry::*;
+use culprit_mssql::resources::{log_rates::ConfiguredLogRateLimits, space::OperationalSpace};
+
 use culprit_check_kit::replication::ReplicationEntry;
 use culprit_model::coverage::SourceState;
 use culprit_model::i18n::ReportText;

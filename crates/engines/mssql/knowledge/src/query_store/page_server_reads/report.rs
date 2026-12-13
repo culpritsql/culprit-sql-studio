@@ -9,8 +9,6 @@ use culprit_model::{
     workload::StatementOrigin,
 };
 use culprit_protocol::{DiagnosticEvidenceRef, ReferenceCoverage};
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 use super::{PageServerReadAvailability, PageServerReadStatistics, PageServerReadSummary};
 use crate::query_store::statement_report::{
@@ -21,19 +19,7 @@ use crate::query_store::statement_report::{
 pub const MAX_RETAINED_ROWS: usize = 100_000;
 pub const MAX_DETAIL_ENTRIES: usize = 256;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct PageServerReadExplanation {
-    pub availability: PageServerReadAvailability,
-    pub title: String,
-    pub summary: String,
-    pub metrics: Vec<Metric>,
-    pub limitations: Vec<String>,
-    pub investigate: String,
-    pub verify: String,
-}
+pub use culprit_mssql_portable::reports::page_reads::PageServerReadExplanation;
 
 pub enum PageServerReadEntryIdentityData<Ref> {
     RuntimeFragment {

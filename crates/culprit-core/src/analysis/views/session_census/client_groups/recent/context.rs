@@ -2,7 +2,8 @@
 use super::{ClientSession, t};
 use crate::analysis::views::session_census::client_groups::sum;
 use crate::analysis::views::session_census::{field, number};
-use crate::telemetry::{ActivityObservation, MssqlIdleSessionConnection, SessionNativeContext};
+use crate::telemetry::{ActivityObservation, SessionNativeContext};
+use culprit_mssql::activity::session_context::MssqlIdleSessionConnection;
 use std::collections::BTreeSet;
 
 #[derive(PartialEq, Eq)]

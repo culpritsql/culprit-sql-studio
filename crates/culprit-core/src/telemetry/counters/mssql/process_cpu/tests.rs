@@ -1,4 +1,3 @@
-use super::{MSSQL_PROCESS_CPU_COUNTERS, MSSQL_PROCESS_CPU_KIND, MSSQL_PROCESS_CPU_OBJECT, MssqlProcessCpuPoint};
 use crate::telemetry::{
     CollectionDescription, ExportedRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription,
     TelemetryRecord,
@@ -10,6 +9,9 @@ use culprit_model::{
     native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
     plan::digest,
     runtime_measurement::MeasurementValue,
+};
+use culprit_mssql::resources::processor::{
+    MSSQL_PROCESS_CPU_COUNTERS, MSSQL_PROCESS_CPU_KIND, MSSQL_PROCESS_CPU_OBJECT, MssqlProcessCpuPoint,
 };
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 

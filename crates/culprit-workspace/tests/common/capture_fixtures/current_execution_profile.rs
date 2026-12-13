@@ -1,13 +1,9 @@
 //! Controlled native-shaped originals. Only the ordinary canonical writer/EOF reader produces proof handles.
 use super::{
-    ActivityRequestFocus, ActivityWait, CollectionDescription, CurrentExecutionProfileAnswer,
-    CurrentExecutionProfileEvidence, DiagnosticEpisode, DiagnosticReport, DiagnosticScope, DiagnosticSignal,
-    ExportedRecord, FocusedSnapshotHeader, MssqlCurrentExecutionProfilePoint, MssqlCurrentRequestPlan,
-    MssqlExecutionOperator, MssqlExecutionOperators, MssqlExecutionOperatorsUnavailable, MssqlExecutionProfiles,
-    MssqlExecutionProfilesUnavailable, MssqlOperatorThreadCounters, MssqlOperatorThreadProfile,
-    MssqlSelectedWorkerPoint, MssqlWorkerBinding, MssqlWorkerTask, MssqlWorkerWait, SnapshotCaptureHeader,
-    SnapshotDataset, SourceObservation, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion,
-    StateSnapshotDescription, TelemetryRecord,
+    ActivityRequestFocus, ActivityWait, CollectionDescription, CurrentExecutionProfileAnswer, DiagnosticEpisode,
+    DiagnosticReport, DiagnosticScope, DiagnosticSignal, ExportedRecord, FocusedSnapshotHeader,
+    MssqlCurrentExecutionProfilePoint, SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
+    SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, StateSnapshotDescription, TelemetryRecord,
 };
 use crate::capture_fixtures::current_request_work::mssql::{MssqlWorkCase, mssql_current_work_evidence};
 use culprit_evidence::original_projection::OriginalProjection;
@@ -19,6 +15,15 @@ use culprit_model::{
     identity::{FocusedRequestBinding, FocusedRequestMembership},
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     time::SourceContinuity,
+};
+use culprit_mssql::request_work::{
+    execution_profile::{
+        CurrentExecutionProfileEvidence, MssqlExecutionOperator, MssqlExecutionOperators,
+        MssqlExecutionOperatorsUnavailable, MssqlExecutionProfiles, MssqlExecutionProfilesUnavailable,
+        MssqlOperatorThreadCounters, MssqlOperatorThreadProfile, MssqlSelectedWorkerPoint,
+    },
+    original::MssqlCurrentRequestPlan,
+    workers::{MssqlWorkerBinding, MssqlWorkerTask, MssqlWorkerWait},
 };
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;

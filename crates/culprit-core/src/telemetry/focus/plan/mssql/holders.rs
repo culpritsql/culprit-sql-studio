@@ -6,12 +6,11 @@ use super::{
     DiagnosticFocusPlan, PageWaitObservation, Result, invalid, verify_page_reference,
 };
 use crate::telemetry::MssqlDiagnosticFocus;
-use crate::telemetry::{
-    ActivityFrameEvidence, ActivityRequestFocus, PageTaskHolderFocus, PageWaitResolution, SourceObservation,
-};
+use crate::telemetry::{ActivityFrameEvidence, ActivityRequestFocus, PageTaskHolderFocus, SourceObservation};
 use culprit_model::ObservationBounds;
 use culprit_model::wait_resources::WaitResourceKind;
 use culprit_mssql::request_work::page_waits::MappedPageIdentity;
+use culprit_mssql::request_work::page_waits::PageWaitResolution;
 use culprit_protocol::SourcePartition;
 
 pub fn plan_page_task_holder_focus(

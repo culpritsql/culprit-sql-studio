@@ -12,6 +12,7 @@ use culprit_model::{
     plan::DefinitionPayload,
     t,
 };
+use culprit_mssql::request_work::memory::{MssqlStoredTempdbDataLimits, MssqlWorkloadGroupTempdbObservation};
 use culprit_protocol::SourcePartition;
 
 fn source_outcome(source: &CollectionDescription) -> SourceOutcome {

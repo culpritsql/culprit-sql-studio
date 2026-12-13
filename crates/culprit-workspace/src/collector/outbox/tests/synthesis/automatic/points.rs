@@ -1,5 +1,7 @@
 //! Real canonical capture/Ready/queue paths; controlled native bodies are not source-cost qualification.
 
+use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataWait;
+
 use super::*;
 use crate::capture_fixtures::commit_pipeline::CommitPipelineCase as Case;
 use crate::capture_fixtures::commit_pipeline::commit_pipeline_fixture;

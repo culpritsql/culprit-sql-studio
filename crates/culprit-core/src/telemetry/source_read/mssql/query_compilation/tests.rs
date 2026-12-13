@@ -1,10 +1,6 @@
-use super::{
-    MssqlPrerequisite, NativeQueryIdentity, QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection,
-    TelemetryRecord,
-};
+use super::{MssqlPrerequisite, NativeQueryIdentity, TelemetryRecord};
 use crate::telemetry::{
-    CollectionDescription, DiagnosticOriginalCondition, DiagnosticOriginalRow, ExportedRecord,
-    MAX_QUERY_COMPILATION_OBSERVATIONS, MssqlCompilationTimings, MssqlQueryCompilation, RuntimeMeasurement,
+    CollectionDescription, DiagnosticOriginalCondition, DiagnosticOriginalRow, ExportedRecord, RuntimeMeasurement,
     SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadExecutionScope, SourceReadFocus,
     SourceReadPrerequisite, SourceReadQuestion, SourceReadStage, SourceReadStageState, StateSnapshotDescription,
     observe_diagnostic_original,
@@ -19,6 +15,12 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     runtime_measurement::{NativeDefinitionReference, NativeMeasurementKey, StatementReferences},
     workload::StatementOrigin,
+};
+use culprit_mssql::query_store::compilation::{
+    MssqlCompilationTimings, MssqlQueryCompilation, baseline::MAX_QUERY_COMPILATION_OBSERVATIONS,
+};
+use culprit_mssql::source_read::query_compilation::{
+    QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;

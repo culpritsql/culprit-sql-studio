@@ -1,10 +1,10 @@
 //! Completed native statement work retains the exact cache identity and optional spill-page distribution.
-use super::{
-    CachedCounterDistribution, CachedRuntimeMetric, CachedStatementContext, CachedStatementRuntime,
-    CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
-};
+use super::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use crate::capture_fixtures::fixture;
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity, workload::StatementOrigin};
+use culprit_mssql::plan_cache::runtime::{
+    CachedCounterDistribution, CachedRuntimeMetric, CachedStatementContext, CachedStatementRuntime,
+};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 

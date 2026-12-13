@@ -61,9 +61,9 @@ CurrentExecutionPrerequisite.ts
 CurrentExecutionProfileAnswer.ts CurrentExecutionProfileReport.ts
 CurrentRequestWorkProfile.ts
 CurrentRequestWorkSnapshot.ts Dashboard.ts DashboardLive.ts DataIoAccounting.ts
-DeadlockEvent.ts DeclaredSample.ts
+DeclaredSample.ts
 DefinitionCoverage.ts
-DeliveryProblem.ts DerivedCaller.ts
+DerivedCaller.ts
 DerivedChange.ts
 DerivedDiagnosis.ts
 DerivedFinding.ts
@@ -80,8 +80,8 @@ Digest.ts DigestChanges.ts DigestCounts.ts DigestDay.ts DigestDeadlockPattern.ts
 DigestDetail.ts DigestFinding.ts DigestIndexAdvice.ts DigestIndexCreate.ts DigestIndexDrop.ts DigestMetric.ts
 DigestQuery.ts DigestTopQuery.ts DistributionPopulation.ts
 Drift.ts DriftItem.ts DriftKind.ts DriftPresence.ts DriftSide.ts ElapsedTimeExplanation.ts EngineFact.ts
-Error.ts ErrorCode.ts ErrorDetail.ts EscalationBaseline.ts EventHistoryDescription.ts
-ExportedRecord.ts FileFeedPosition.ts FileFeedRange.ts
+EscalationBaseline.ts
+FileFeedPosition.ts FileFeedRange.ts
 Finding.ts FindingBloat.ts FindingCause.ts FindingFacts.ts FindingLargeRows.ts
 FindingLockWait.ts FindingLogWrite.ts FindingPlanChange.ts FindingPlanRecommendation.ts FindingRole.ts
 FindingRuntimeVariation.ts FixActionKind.ts FocusSourceState.ts FocusedRecipeKind.ts
@@ -99,7 +99,7 @@ ItemKind.ts JobEntry.ts JobEntryKind.ts
 JobExecution.ts JobExecutionDiagnostics.ts JobExecutionEvent.ts
 JobExecutionIdentity.ts
 JobExecutionProjection.ts JobExecutionReference.ts
-JobExecutionTime.ts JobsReport.ts LexError.ts LiveState.ts LocalCaptureAnalysisKind.ts
+JobExecutionTime.ts JobsReport.ts LiveState.ts LocalCaptureAnalysisKind.ts
 LogRateGovernanceReason.ts LoggedFailure.ts MaintenanceBlockingReport.ts
 MaintenanceClassification.ts MaintenanceClassificationIssue.ts MaintenanceDirection.ts
 MaintenanceParticipation.ts MaintenanceProgressEntry.ts MaintenanceProgressReport.ts
@@ -117,7 +117,6 @@ MssqlPoolOperationalRead.ts
 MssqlPrerequisite.ts MssqlQualificationReadWork.ts
 MssqlReadableSecondaryRecoveryPoint.ts
 MysqlCaptureAnalysis.ts
-NamedRule.ts
 NativeLockEvidence.ts NativeLogAnalysis.ts
 NativeLogArtifact.ts NativeLogFormat.ts
 NativeRecordIdentity.ts NativeResourceReplicaRole.ts
@@ -129,14 +128,13 @@ ObjectDefinitionFact.ts
 ObjectDefinitionRecord.ts Observation.ts ObservationBody.ts ObservedProbeAttempt.ts
 ObservedScanAttempt.ts OpenTransaction.ts
 NativeDetail.ts ReportSection.ts SectionSet.ts SharedDetail.ts OriginalObservationVerdict.ts
-OutboxEntry.ts OutboxProblem.ts OutboxStatus.ts OutputBlockingCase.ts
+OutboxEntry.ts OutboxStatus.ts OutputBlockingCase.ts
 OutputBlockingDependency.ts OutputBlockingEvidence.ts
 OutputBlockingReport.ts OutputGrantRetentionAnswer.ts OutputGrantRetentionReport.ts
 OutputGrantRetentionStatus.ts
 PageServerReadEntry.ts PageServerReadEntryIdentity.ts
-PageServerReadExplanation.ts PageServerReadReport.ts
-PageTaskHolderBound.ts PageTaskHolderExplanation.ts
-PageTaskHolderFocus.ts PageTaskHolderReport.ts
+PageServerReadReport.ts
+PageTaskHolderFocus.ts
 PageWaitWriterExplanation.ts PageWaitWriterFocus.ts PageWaitWriterReport.ts
 PageWaitWriterRequest.ts
 ParallelWorkerCounts.ts
@@ -198,7 +196,7 @@ SourceReadPrerequisite.ts SourceReadQuestion.ts SourceReadStage.ts SourceReadSta
 SpacePart.ts SpaceUsage.ts
 StatementCounterSnapshot.ts StatementEvidence.ts
 StatementGrantReference.ts StatementGrantSnapshot.ts
-StatementProblem.ts StatementQuote.ts
+StatementQuote.ts
 StatementRuntimeDistribution.ts StatementTemporaryWork.ts
 StatementWorkBaseline.ts StatementWorkEntry.ts StatementWorkReport.ts
 StoragePointRef.ts StorageRead.ts

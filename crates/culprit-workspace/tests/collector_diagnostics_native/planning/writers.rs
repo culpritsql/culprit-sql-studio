@@ -3,6 +3,7 @@ use crate::capture_fixtures::investigations::investigation_fixture;
 use crate::capture_fixtures::page_writers::PageWriterCase;
 use crate::capture_fixtures::page_writers::page_writer_fixture;
 use culprit_model::{coverage::StateSourceCoverage, wait_resources::WaitResourceKind};
+use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState, PageWaitResolution};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::page_waits::PageWaitTargetKind;
 use culprit_protocol::{

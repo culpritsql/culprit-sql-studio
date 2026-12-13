@@ -173,7 +173,7 @@ fn redact_snapshot_with<E>(
     if let Some(read) = s.pressure.as_mut().and_then(|pressure| pressure.native.instance_resources.take()) {
         let retained = admit_shared_evidence(
             &mut s,
-            crate::telemetry::INSTANCE_RESOURCES_SOURCE,
+            culprit_mssql::resources::instance::INSTANCE_RESOURCES_SOURCE,
             culprit_model::message!("view.instance_resources.invalid"),
             culprit_mssql::redact::redact_instance_resources(read, &lookup),
         );
@@ -184,7 +184,7 @@ fn redact_snapshot_with<E>(
     let counters = s.pressure.as_mut().and_then(|pressure| pressure.native.resource_counters.take());
     if let Some(counters) = counters {
         let (clerks, counters): (Vec<_>, Vec<_>) =
-            counters.into_iter().partition(crate::telemetry::memory_clerk_candidate);
+            counters.into_iter().partition(culprit_mssql::resources::memory_clerks::memory_clerk_candidate);
         if !clerks.is_empty() {
             s.record_unavailable_evidence(
                 crate::source_id::MEMORY_CLERKS,
@@ -264,7 +264,7 @@ fn redact_snapshot_with<E>(
     if let Some(mut evidence) = configured {
         let redacted = admit_shared_evidence(
             &mut s,
-            crate::telemetry::CONFIGURED_LOG_RATES_SOURCE,
+            culprit_mssql::resources::log_rates::CONFIGURED_LOG_RATES_SOURCE,
             culprit_model::message!("view.configured_log_rates.invalid"),
             culprit_mssql::redact::redact_configured_log_rates(&mut evidence, &lookup).map(|()| evidence),
         );
@@ -525,7 +525,7 @@ fn redact_snapshot_with<E>(
             });
             let redacted = admit_shared_evidence(
                 &mut s,
-                crate::telemetry::RetentionCoverage::SOURCE,
+                culprit_postgres_knowledge::retention::RetentionCoverage::SOURCE,
                 culprit_model::message!("view.cleanup.invalid"),
                 result,
             );

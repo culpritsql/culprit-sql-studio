@@ -6,6 +6,7 @@ use culprit_model::{
     identity::{FocusedRequestBinding, FocusedRequestMembership},
 };
 use culprit_protocol::CollectionBudget;
+use culprit_yugabyte_knowledge::maintenance_progress::YsqlIndexBuildProgress;
 use culprit_yugabyte_provider::{
     native_test_support::{capture_progress, index_work},
     progress_budget as bounded_budget,
@@ -33,7 +34,7 @@ async fn local_ysql_progress_retains_exact_backfill_work_and_unknown_original_sc
     assert!(!io.calls[4].contains("blocks_done"));
     assert_eq!(point.result.binding, FocusedRequestBinding::UnverifiedOriginalScope);
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Yugabyte(
-        culprit_core::facts::YugabyteFact::MaintenanceProgress(obs),
+        culprit_yugabyte_knowledge::evidence::YugabyteFact::MaintenanceProgress(obs),
     )) = &point.observations[0].body
     else {
         panic!()

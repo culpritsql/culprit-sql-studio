@@ -2,7 +2,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub use culprit_mssql::plan_cache::retained::RetainedPlanProvenance;
+use culprit_mssql::plan_cache::retained::RetainedPlanProvenance;
 use culprit_protocol::RetainedActualPlanRequest;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]

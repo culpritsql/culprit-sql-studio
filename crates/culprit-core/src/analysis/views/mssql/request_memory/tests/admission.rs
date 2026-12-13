@@ -1,12 +1,14 @@
 use super::{
-    ActivitySessionContext, ExecutionGrantObservation, ExecutionGrantResourceObservation, ExecutionGrantState,
-    MemoryParticipantsReport, RequestGrantAssociation, RequestMemoryEvidence, Result, SourceOutcome, SourceState,
-    associated, context, coverage, observation, t,
+    ActivitySessionContext, ExecutionGrantObservation, MemoryParticipantsReport, RequestMemoryEvidence, Result,
+    SourceOutcome, SourceState, associated, context, coverage, observation, t,
 };
 use culprit_model::{
     error_detail::CollectionStop,
     identity::{NativeIdentity, SessionLifecycle, SharedResourceKind},
     plan::{DefinitionPayload, PayloadUnavailable},
+};
+use culprit_mssql::request_work::memory::{
+    ExecutionGrantResourceObservation, ExecutionGrantState, RequestGrantAssociation,
 };
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_protocol::{NativeReadContext, SourcePartition};

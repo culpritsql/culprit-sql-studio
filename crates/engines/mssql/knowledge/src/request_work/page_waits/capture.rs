@@ -1,26 +1,21 @@
 //! Only the originally admitted activity population can select paired task reads.
-use super::{NativePageWaitSnapshot, PageWaitRelation, PageWaitRequestState};
-use culprit_model::{ActivityKey, NativeIdentity, SharedResourceIdentity};
+use super::{NativePageWaitSnapshot, PageWaitRelation, PageWaitRequestState, RequestPageEvidence};
+use culprit_model::SharedResourceIdentity;
 use culprit_protocol::{NativeReadContext, SourcePartition, request_work::NativeRequestOrigin};
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
-/// Native actors from one original Activity capture, without SQL, client details or copied counter bodies.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct ActivityRequestSelector {
-    pub key: ActivityKey,
-    pub statement_identity: NativeIdentity,
+pub use culprit_mssql_portable::reports::page_holders::ActivityRequestSelector;
+pub trait ActivityPageRoster: Sized {
+    fn is_valid(&self) -> bool;
+    fn is_canonical(requests: &[Self]) -> bool;
 }
-impl ActivityRequestSelector {
-    pub fn is_valid(&self) -> bool {
+
+impl ActivityPageRoster for ActivityRequestSelector {
+    fn is_valid(&self) -> bool {
         self.key.is_valid() && self.key.request.is_some() && self.statement_identity.is_valid()
     }
 
     /// A canonical full roster has one statement token per exact native request generation.
-    pub fn is_canonical(requests: &[Self]) -> bool {
+    fn is_canonical(requests: &[Self]) -> bool {
         !requests.is_empty()
             && requests.len() <= culprit_protocol::activity::MAX_ACTIVITY_FRAME_OBSERVATIONS
             && requests.iter().all(Self::is_valid)
@@ -128,6 +123,7 @@ impl PageWaitFocusCheck {
 mod tests {
     use super::*;
     use culprit_model::DatabaseIdentity;
+    use culprit_model::{ActivityKey, NativeIdentity};
     use culprit_protocol::CollectionStop;
 
     fn population_read(limited: bool, task_visibility_unavailable: bool) -> PagePopulationRead {

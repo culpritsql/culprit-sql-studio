@@ -1,4 +1,5 @@
 use super::*;
+use culprit_clickhouse_knowledge::{evidence::ClickHouseIncident, health::original::ClickHouseOriginalCondition};
 
 #[tokio::test]
 async fn clickhouse_failure_round_trips_through_the_warehouse_with_its_original_identity() {

@@ -1,5 +1,7 @@
 //! Jobs-specific original capture composition over the production Outbox and existing native factory.
 
+use culprit_mysql_knowledge::jobs::MysqlEventCatalogLayout;
+
 use super::*;
 use crate::collector::capture::collect;
 use culprit_model::{error::Result, error_detail::CollectionStop, plan::digest};

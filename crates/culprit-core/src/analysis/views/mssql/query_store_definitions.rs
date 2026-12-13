@@ -1,5 +1,9 @@
 //! One original Query Store definition index; source receipts and logical namespace are independent of time windows.
 
+use culprit_mssql::query_store::identity::{
+    query_store_database_namespace, query_store_query_identity_is_complete, query_store_query_incarnation_key,
+};
+
 use culprit_mssql_portable::reports::compilation::{
     QueryStoreDefinitionNamespace, QueryStoreDefinitionRead, QueryStoreStatementBinding,
 };

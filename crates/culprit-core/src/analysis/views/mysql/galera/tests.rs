@@ -1,7 +1,6 @@
 use super::{GaleraEvidence, explain};
 use crate::telemetry::{
-    CollectionDescription, MARIADB_GALERA_FIELDS, MARIADB_GALERA_SOURCE, MariadbGaleraMetadata, MariadbGaleraPoint,
-    MysqlDataset, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
+    CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
 use culprit_model::{MeasurementScope, Result, SourceState, format, t};
 use culprit_model::{
@@ -10,6 +9,10 @@ use culprit_model::{
     time::SourceContinuity,
 };
 use culprit_mysql_knowledge::replication_reports::galera::GaleraReport;
+use culprit_mysql_knowledge::{
+    capture_dataset::MysqlCaptureDataset as MysqlDataset,
+    galera::{MARIADB_GALERA_FIELDS, MARIADB_GALERA_SOURCE, MariadbGaleraMetadata, MariadbGaleraPoint},
+};
 use culprit_protocol::{CollectionTarget, SourcePartition};
 fn point() -> MariadbGaleraPoint {
     MariadbGaleraPoint {

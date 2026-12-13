@@ -399,6 +399,7 @@ fn compilation_report_data(entries: usize) -> Report {
         time::ResetMarker,
         workload::StatementOrigin,
     };
+    use culprit_mssql::query_store::compilation::MssqlQueryCompilation;
     let mut data: Report = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../fixtures/mssql-demo.report.json"
@@ -695,6 +696,8 @@ fn cleanup_output_bounds_entries_and_tied_boundary_references_without_repeating_
         plan::digest,
         t,
     };
+    use culprit_mssql::operations::transactions::{MssqlCleanupHorizon, MssqlCleanupTransaction};
+    use culprit_postgres_knowledge::retention::CleanupHorizon;
     let mut data: Report = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../fixtures/mssql-demo.report.json"
@@ -1111,6 +1114,7 @@ fn redacted_waits_wire_masks_identities_and_withholds_free_text_while_keeping_me
     use culprit_mssql_portable::reports::task_space::{
         TaskAllocationActivity, TaskSpaceExplanation, TaskSpaceIdentity, TaskSpaceReport,
     };
+    use culprit_postgres_knowledge::retention::CleanupHorizon;
     let mut data = compilation_report_data(2);
     let pool_ev = crate::capture_fixtures::pool_settings::pool_settings_evidence(
         crate::capture_fixtures::pool_settings::PoolSettingsCase::Exact,

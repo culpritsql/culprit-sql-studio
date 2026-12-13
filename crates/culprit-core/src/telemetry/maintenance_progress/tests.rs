@@ -1,9 +1,7 @@
 use super::{
-    ActivityKey, CollectionDescription, FocusedRequestResult, MaintenanceCommand, MaintenanceProgressSnapshot,
-    NativeIdentity, PostgresAnalyzeProgress, PostgresClusterProgress, PostgresIndexBuildProgress,
-    PostgresMaintenanceProgressObservation, PostgresMaintenanceWork, PostgresVacuumProgress, SnapshotDataset,
-    StateSnapshotDescription, StateSourceCoverage, YsqlIndexBuildProgress, YsqlMaintenanceProgressObservation,
-    bind_postgres_maintenance, bind_yugabyte_maintenance,
+    ActivityKey, CollectionDescription, FocusedRequestResult, MaintenanceProgressSnapshot, NativeIdentity,
+    SnapshotDataset, StateSnapshotDescription, StateSourceCoverage, bind_postgres_maintenance,
+    bind_yugabyte_maintenance,
 };
 use crate::telemetry::{ActivityRequestFocus, ExportedRecord, SourceObservation};
 use culprit_model::{
@@ -13,8 +11,16 @@ use culprit_model::{
     identity::{FocusedRequestBinding, FocusedRequestMembership},
     plan::{DefinitionPayload, REDACTION_VERSION, digest},
 };
+use culprit_postgres_knowledge::{
+    family::maintenance_command::MaintenanceCommand,
+    maintenance_progress::{
+        PostgresAnalyzeProgress, PostgresClusterProgress, PostgresIndexBuildProgress,
+        PostgresMaintenanceProgressObservation, PostgresMaintenanceWork, PostgresVacuumProgress,
+    },
+};
 use culprit_protocol::{ActivityPopulation, ActivitySnapshotDescription};
 use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, SourcePartition};
+use culprit_yugabyte_knowledge::maintenance_progress::{YsqlIndexBuildProgress, YsqlMaintenanceProgressObservation};
 
 mod waits;
 

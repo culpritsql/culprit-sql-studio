@@ -2,10 +2,7 @@
 use super::{CollectionDescription, SourceObservation};
 use culprit_protocol::SourcePartition;
 
-pub use culprit_mssql::resources::managed_instance::{
-    MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_ROWS, MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_WINDOW_SECONDS,
-    MSSQL_MANAGED_INSTANCE_RESOURCE_PERIOD_MS, MssqlManagedInstanceResourceHistory,
-};
+use culprit_mssql::resources::managed_instance::MssqlManagedInstanceResourceHistory;
 
 pub const MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE: &str =
     culprit_mssql::read_sources::resources::MANAGED_INSTANCE_RESOURCES.id;

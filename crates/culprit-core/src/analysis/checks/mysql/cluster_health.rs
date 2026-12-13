@@ -40,7 +40,8 @@ fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::e
 #[cfg(test)]
 mod tests {
     use super::ClusterHealthCheck;
-    use crate::{analysis::checks::test_kit_run, operations::ClusterHealth};
+    use crate::analysis::checks::test_kit_run;
+    use culprit_mysql_knowledge::galera::ClusterHealth;
 
     #[test]
     fn cluster_health_checks_only_observed_unavailability_or_material_flow_control() {

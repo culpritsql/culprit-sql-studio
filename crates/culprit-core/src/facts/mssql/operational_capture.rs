@@ -1,5 +1,7 @@
 //! Compose one native operational capture and validate the pool's original rows against its membership.
 
+use culprit_mssql::resources::pool::MSSQL_POOL_OPERATIONAL_SOURCE;
+
 use crate::{
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,

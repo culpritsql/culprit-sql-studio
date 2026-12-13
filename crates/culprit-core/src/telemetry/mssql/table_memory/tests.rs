@@ -1,7 +1,4 @@
-use super::{
-    CollectionDescription, MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory, SnapshotDataset, table_memory_context,
-    table_memory_point_fits_source,
-};
+use super::{CollectionDescription, SnapshotDataset, table_memory_context, table_memory_point_fits_source};
 use crate::telemetry::CollectionSelection;
 use crate::telemetry::{
     CapturedOperationalRead, CapturedSnapshotPosition, CollectionRequest, ExportedRecord, FocusedRecipeKind,
@@ -13,6 +10,7 @@ use culprit_model::{
     CaptureIdentity, CaptureRevision, NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage,
 };
 use culprit_model::{error_detail::DeliveryProblem, plan::digest};
+use culprit_mssql::operations::table_memory::{MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_mssql_portable::reports::table_memory::MssqlTableMemoryMetadata;

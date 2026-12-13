@@ -6,6 +6,7 @@ use culprit_model::{
     error_detail::DeliveryProblem,
     plan::{DefinitionPayload, digest},
 };
+use culprit_mssql::plan_cache::definitions::MssqlRetainedPlanDefinition;
 use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 

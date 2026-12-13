@@ -1,12 +1,9 @@
 //! Controlled native facts for the one canonical EOF/receipt reader; these are not live native qualification.
 use super::{
     ActivityRequestFocus, CollectionDescription, DiagnosticEpisode, DiagnosticScope, DiagnosticSignal, ExportedRecord,
-    MssqlReadableSecondaryRecoveryPoint, MssqlRecoveryEndpoint, MssqlRedoRequest,
-    PostgresReadableSecondaryRecoveryPoint, PostgresRecoveryConflictKind, PostgresRecoveryEndpoint,
-    PostgresRecoveryProcess, PostgresRecoveryRelationEdge, ReadableSecondaryRecoveryAnswer, ReplicationFact,
-    ReplicationObservation, SnapshotCaptureHeader, SourceObservation, SourceReadExecutionScope, SourceReadFocus,
-    SourceReadQuestion, TelemetryRecord, TransactionMetadataWait, postgres_activity_epoch,
-    postgres_recovery_source_read,
+    MssqlReadableSecondaryRecoveryPoint, PostgresReadableSecondaryRecoveryPoint, PostgresRecoveryEndpoint,
+    ReadableSecondaryRecoveryAnswer, ReplicationFact, ReplicationObservation, SnapshotCaptureHeader, SourceObservation,
+    SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, TelemetryRecord, postgres_recovery_source_read,
 };
 use crate::capture_fixtures::{
     current_request_work::mssql::{MssqlWorkCase, mssql_current_work_evidence},
@@ -24,6 +21,13 @@ use culprit_model::{
     time::{SourceContinuity, canonical_time},
 };
 use culprit_model::{EngineId, MeasurementScope, ResetMarker};
+use culprit_mssql::replication::recovery::{MssqlRecoveryEndpoint, MssqlRedoRequest};
+use culprit_postgres_knowledge::{
+    secondary_recovery::{
+        PostgresRecoveryConflictKind, PostgresRecoveryProcess, PostgresRecoveryRelationEdge, postgres_activity_epoch,
+    },
+    transaction_metadata::TransactionMetadataWait,
+};
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityCondition, ActivityPopulation, ActivitySnapshotDescription, DiagnosticCaptureRef,
     DiagnosticEvidenceRef, NativeReadContext, SourcePartition, collector_fleet::ActivityPolicy,
@@ -257,14 +261,14 @@ fn postgres_endpoint(
         lock_snapshot_rows: 2,
         edges_limited: false,
         relation_edges: vec![PostgresRecoveryRelationEdge {
-            resource: culprit_core::blocking::PostgresRelationLockTag {
+            resource: culprit_postgres_knowledge::secondary_recovery::PostgresRelationLockTag {
                 database_oid: "16384".into(),
                 relation_oid: "42000".into(),
             },
-            requested_mode: culprit_core::blocking::PostgresRelationLockMode::AccessExclusive,
+            requested_mode: culprit_postgres_knowledge::secondary_recovery::PostgresRelationLockMode::AccessExclusive,
             reader: original.original.key.session.clone(),
             reader_single_backend: true,
-            granted_modes: vec![culprit_core::blocking::PostgresRelationLockMode::AccessShare],
+            granted_modes: vec![culprit_postgres_knowledge::secondary_recovery::PostgresRelationLockMode::AccessShare],
         }],
     };
     if case == ReadableSecondaryCase::PostgresSnapshotWait {

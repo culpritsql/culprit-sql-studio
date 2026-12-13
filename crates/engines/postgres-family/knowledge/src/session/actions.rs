@@ -46,6 +46,20 @@ pub fn target<Lock>(
     target.is_valid_for(SessionAction::Terminate).then_some(target)
 }
 
+/// A matching backend identity is insufficient if the reader switched transports during observation.
+pub fn confirm(
+    expected: &SessionActionTarget,
+    current: &SessionActionTarget,
+    action: SessionAction,
+    opening_generation: Option<u64>,
+    current_generation: Option<u64>,
+) -> Result<()> {
+    if opening_generation != current_generation {
+        return Err(SessionActionTarget::changed());
+    }
+    expected.require_current(current, action)
+}
+
 pub fn offered(sessions: &[Session], environment: Environment, profile: &Profile) -> Vec<SessionAction> {
     if environment.is_production() {
         return vec![];

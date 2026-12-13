@@ -4,8 +4,7 @@ use std::{path::PathBuf, sync::Arc};
 use async_trait::async_trait;
 use culprit_core::analysis::history::{Preparation, counters};
 use culprit_core::{
-    ContentionBaseline, CountBaseline, EscalationBaseline, IndexContention, LiveState, Provider, SizeBaseline,
-    SnapshotDraft as Snapshot,
+    ContentionBaseline, CountBaseline, EscalationBaseline, LiveState, Provider, SizeBaseline, SnapshotDraft as Snapshot,
 };
 use culprit_model::resources::{OperationalCounter, OperationalCounterKind};
 use culprit_model::{
@@ -18,6 +17,7 @@ use culprit_model::{
     resources::FileScope,
     snapshot_options::SnapshotOptions,
 };
+use culprit_mssql::catalog::index_operations::contention::IndexContention;
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_workspace::{NewConnection, Workspace, reading, reports};
 

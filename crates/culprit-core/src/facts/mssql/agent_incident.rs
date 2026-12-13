@@ -1,5 +1,6 @@
 use super::{EngineFact, MssqlFact};
 use crate::{Observation, ObservationBody, telemetry::*};
+use culprit_mssql::agent_jobs::MssqlAgentJobsMetadata;
 use culprit_mssql::agent_jobs::incidents::{FailedAgentRun, failed_summary};
 
 pub(crate) struct AgentOriginal<'a> {

@@ -1,7 +1,7 @@
 //! Retained counter relationships survive sharing without exposing native object/instance or arbitrary properties.
-use crate::telemetry::{PERFORMANCE_COUNTER_WITHHELD_PROPERTY, PerformanceCounterProfile};
 use culprit_model::StampLookup;
 use culprit_model::{error::Result, native_counters::NativeCounterSet};
+use culprit_mssql::resources::performance::{PERFORMANCE_COUNTER_WITHHELD_PROPERTY, PerformanceCounterProfile};
 
 pub(super) fn redact(
     samples: Vec<NativeCounterSet>,

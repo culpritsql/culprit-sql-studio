@@ -5,9 +5,9 @@ use super::{
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::evidence::NativeProjection;
-use crate::telemetry::MSSQL_BACKUP_HISTORY_SOURCE;
 use culprit_model::locate_error;
 use culprit_model::{native_counters::CounterUnit, waits::WaitClass};
+use culprit_mssql::backup_history::SOURCE as MSSQL_BACKUP_HISTORY_SOURCE;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::SourcePartition;
 

@@ -1,15 +1,21 @@
 use super::{
-    CollectionDescription, MssqlWorkerBinding, MssqlWorkerRequest, MssqlWorkerStarvationPoint, MssqlWorkerTask,
-    MssqlWorkerWait, QueueKind, SnapshotDataset, WorkerContributionKind, WorkerStarvationEvidence,
-    worker_point_fits_source,
+    CollectionDescription, MssqlWorkerRequest, MssqlWorkerStarvationPoint, QueueKind, SnapshotDataset,
+    WorkerStarvationEvidence, worker_point_fits_source,
 };
-use crate::telemetry::QueueSample;
 use crate::telemetry::{
-    ExportedRecord, SharedResourceReadScope, SnapshotCaptureHeader, SourceObservation, SourceReadExecutionScope,
-    SourceReadQuestion, StateSnapshotDescription, TaskRequestCheck, TaskRequestState, TelemetryRecord,
+    ExportedRecord, SnapshotCaptureHeader, SourceObservation, SourceReadExecutionScope, SourceReadQuestion,
+    StateSnapshotDescription, TelemetryRecord,
 };
 use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, NativeActivityIdentity, NativeIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_mssql::operations::queues::QueueSample;
+use culprit_mssql::request_work::workers::{
+    MssqlWorkerBinding, MssqlWorkerTask, MssqlWorkerWait, WorkerContributionKind,
+};
+use culprit_mssql::{
+    request_work::task_space::{TaskRequestCheck, TaskRequestState},
+    source_read::SharedResourceReadScope,
+};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::CollectionSubject;

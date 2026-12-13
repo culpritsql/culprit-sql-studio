@@ -1,14 +1,19 @@
 use super::{
-    CLICKHOUSE_NODE_SOURCE, CLICKHOUSE_OPERATIONAL_SOURCE, ClickHouseAsyncInsert, ClickHouseExecutionPressure,
-    ClickHouseFailure, ClickHouseIncident, ClickHouseInsertFailures, ClickHouseInvestigation, ClickHouseNodeMinute,
-    ClickHouseNodePressure, ClickHouseObservation, ClickHouseOriginalCondition, ClickHousePartEvent,
-    ClickHousePartRetention, ClickHousePressureEvent, ClickHouseQueryResources, ClickHouseReplica,
-    ClickHouseWorkerPoolMinute, ClickHouseWorkerPoolWindow, CollectionDescription, DiagnosticOriginalCondition,
-    DiagnosticScope, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
-    validation::point_fits,
+    CollectionDescription, DiagnosticOriginalCondition, DiagnosticScope, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, TelemetryRecord, validation::point_fits,
 };
 use chrono::{DateTime, Utc};
 use culprit_clickhouse_knowledge::evidence::{CLICKHOUSE_PART_RETENTION_SOURCE, CLICKHOUSE_WORKER_POOL_SOURCE};
+use culprit_clickhouse_knowledge::{
+    evidence::{
+        CLICKHOUSE_NODE_SOURCE, CLICKHOUSE_OPERATIONAL_SOURCE, ClickHouseAsyncInsert, ClickHouseExecutionPressure,
+        ClickHouseFailure, ClickHouseIncident, ClickHouseInsertFailures, ClickHouseInvestigation, ClickHouseNodeMinute,
+        ClickHouseNodePressure, ClickHouseObservation, ClickHousePartEvent, ClickHousePartRetention,
+        ClickHousePressureEvent, ClickHouseQueryResources, ClickHouseReplica, ClickHouseWorkerPoolMinute,
+        ClickHouseWorkerPoolWindow,
+    },
+    health::original::ClickHouseOriginalCondition,
+};
 use culprit_model::{
     coverage::StateSourceCoverage,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
@@ -324,7 +329,7 @@ fn node_warnings_require_consecutive_minutes_on_one_running_node_and_cannot_grad
             point.source_name(),
             point.identity().key().unwrap(),
             crate::ObservationBody::Engine(crate::facts::EngineFact::Clickhouse(
-                crate::facts::ClickhouseFact::Observation(Box::new(point.clone())),
+                culprit_clickhouse_knowledge::evidence::ClickhouseFact::Observation(Box::new(point.clone())),
             )),
         ));
         assert!(

@@ -10,7 +10,6 @@ use culprit_mssql_portable::plan::MssqlObjectIdentity;
 mod mssql;
 pub(in crate::telemetry) use super::primitives::valid_local_time as local_time;
 pub(crate) use mssql::MssqlDefinitionFact;
-pub use mssql::MssqlIndexPresentation;
 
 use culprit_model::catalog::NativeCatalogDefinition;
 

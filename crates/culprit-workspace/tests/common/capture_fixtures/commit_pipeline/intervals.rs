@@ -6,13 +6,13 @@ use super::{
 use crate::capture_fixtures::performance_counters::database::{
     DatabasePerformanceCounterCase, database_performance_counter_evidence,
 };
-use culprit_core::telemetry::PERFORMANCE_COUNTER_CLOCK_PROPERTY;
 use culprit_model::runtime_measurement::MeasurementValue;
 use culprit_model::{
     coverage::StateSourceCoverage,
     identity::NativeIdentity,
     native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
 };
+use culprit_mssql::resources::performance::PERFORMANCE_COUNTER_CLOCK_PROPERTY;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 mod replacements;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

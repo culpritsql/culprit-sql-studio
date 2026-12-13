@@ -97,7 +97,7 @@ pub(super) fn present_in(
         progress.request_key = None;
     }
     explain_current_work(&mut progress, engine.spec())?;
-    explain_page_server_reads(&mut progress)?;
+    progress.explain_page_server_reads()?;
     if progress.running != Some(true) {
         progress.request_key = None;
         progress.plan = None;
@@ -142,20 +142,6 @@ fn walk_error(error: OwnerWalkError) -> Error {
             EngineRefusal::InvalidSource.into()
         }
     }
-}
-
-fn explain_page_server_reads(progress: &mut QueryProgress) -> Result<()> {
-    if progress.running != Some(true) || progress.session_context.is_some() {
-        progress.page_server_reads = None;
-        return Ok(());
-    }
-    progress.page_server_reads_report = progress
-        .page_server_reads
-        .as_deref()
-        .map(culprit_core::analysis::page_server_reads::explain_request)
-        .transpose()?
-        .map(Box::new);
-    Ok(())
 }
 
 fn validate_session_point(progress: &QueryProgress) -> Result<()> {

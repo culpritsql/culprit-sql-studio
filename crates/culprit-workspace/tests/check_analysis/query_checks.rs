@@ -2,16 +2,14 @@
 //! can't explain, native temporary work whose cost remains unknown, a wait that reads can't explain, and fixes the server can run. Each test
 //! plants one condition on a demo snapshot, with the case that must be flagged next to the ones that must not.
 
-use culprit_core::{
-    Finding, ForcedPlan, PlanVariant, QueryStat, SnapshotDraft as Snapshot, TuningAdvice, TuningRecommendation,
-    WaitStat,
-};
+use culprit_core::{Finding, PlanVariant, QueryStat, SnapshotDraft as Snapshot, WaitStat};
 use culprit_model::{
     Severity, Unit,
     catalog::Setting,
     plan::{NodeKind, PlanWarning},
     workload::{QueryFamily, Spread},
 };
+use culprit_mssql::workload_advice::{ForcedPlan, TuningAdvice, TuningRecommendation};
 use culprit_portable_roster::BuiltinPlan as Plan;
 
 mod workload_assessment;
@@ -348,7 +346,7 @@ fn a_plan_regression_says_what_changed_in_english() {
     let mut automatic = running();
     automatic.tuning = Some(TuningAdvice {
         plan_scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
-        automatic_tuning: vec![culprit_core::AutomaticTuningOption {
+        automatic_tuning: vec![culprit_mssql::workload_advice::AutomaticTuningOption {
             name: "FORCE_LAST_GOOD_PLAN".into(),
             desired: "ON".into(),
             actual: "ON".into(),
@@ -472,7 +470,7 @@ fn a_regression_says_when_and_how_much_in_english() {
     let mut automatic = stretched(4.0);
     automatic.tuning = Some(TuningAdvice {
         plan_scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
-        automatic_tuning: vec![culprit_core::AutomaticTuningOption {
+        automatic_tuning: vec![culprit_mssql::workload_advice::AutomaticTuningOption {
             name: "FORCE_LAST_GOOD_PLAN".into(),
             desired: "ON".into(),
             actual: "ON".into(),
@@ -3265,7 +3263,7 @@ fn recorded_runtime_variation_words_preserve_populations_and_keep_causes_unresol
     }
     costly.tuning = Some(TuningAdvice {
         plan_scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
-        automatic_tuning: vec![culprit_core::AutomaticTuningOption {
+        automatic_tuning: vec![culprit_mssql::workload_advice::AutomaticTuningOption {
             name: "FORCE_LAST_GOOD_PLAN".into(),
             desired: "ON".into(),
             actual: "ON".into(),

@@ -1,5 +1,14 @@
 //! Composed SQL Server current-execution-profile tests routed through `MssqlBinding`.
 
+use culprit_mssql::request_work::{
+    MssqlCurrentPlanUnavailable,
+    execution_profile::{
+        CurrentExecutionProfileEvidence, ExecutionTaskContext, MssqlExecutionOperators, MssqlExecutionProfiles,
+        MssqlExecutionProfilesUnavailable, MssqlParallelExchangeWait, execution_relational_inputs_match,
+    },
+    original::MssqlCurrentRequestPlan,
+};
+
 use culprit_mssql_portable::capture::MssqlQuestion;
 
 use super::{current_request_work as current, *};

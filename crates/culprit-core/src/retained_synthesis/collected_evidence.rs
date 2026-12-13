@@ -356,7 +356,7 @@ fn snapshot(
         record(culprit_model::coverage::sources::QUERY_WAITS, !complete)?;
     }
     if have_plans {
-        record(source_id::RETAINED_PLANS, true)?;
+        record(culprit_mssql::plan_capture::cache::RETAINED_PLANS_SOURCE, true)?;
     }
     let roster = engine.roster();
     let capabilities = policy.pipeline.required_capabilities(roster);

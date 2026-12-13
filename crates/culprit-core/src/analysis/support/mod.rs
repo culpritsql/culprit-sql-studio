@@ -164,8 +164,7 @@ pub(crate) fn writes_per_day(snapshot: &Snapshot, schema: &str, table: &str) -> 
     )
 }
 
-// bridge(core-cut): removed by the Core re-export sweep
-pub(crate) use culprit_mssql::included_columns::LargeIncludes;
+use culprit_mssql::included_columns::LargeIncludes;
 
 /// Keep the existing observation and its table's stored allocation together.
 pub(crate) fn large_includes_in(

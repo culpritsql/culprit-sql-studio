@@ -552,7 +552,9 @@ fn postgres_config_uses_the_same_settings_role_not_probe_replica_or_session_perm
 
 #[test]
 fn flat_unknown_foreign_and_changed_settings_cannot_manufacture_primary_maintenance_advice() {
-    use crate::telemetry::*;
+    use culprit_postgres_knowledge::settings::cohort::{
+        PostgresSettingsAcquisition, PostgresSettingsAcquisitionGap, PostgresSettingsAdviceLimit,
+    };
     let mut snapshot = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     set(&mut snapshot, "autovacuum", "off");
     assert!(found(&postgres::check(&snapshot), "config:autovacuum").is_none());

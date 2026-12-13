@@ -11,7 +11,7 @@ use crate::collector::{
 use culprit_core::Provider;
 use culprit_core::blocking::*;
 use culprit_core::evidence::NativeProjection;
-use culprit_core::telemetry::{MetadataLockContextReceipt, MysqlQuestion};
+use culprit_core::telemetry::MetadataLockContextReceipt;
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::limits::OperationGuard;
 use culprit_model::{
@@ -21,6 +21,7 @@ use culprit_model::{
     error_detail::{CollectionStop, DeliveryProblem},
     key,
 };
+use culprit_mysql_knowledge::source_question::MysqlQuestion;
 use culprit_mysql_provider::native_test_support::{self as owned, BlockingFixture};
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, DiagnosticLifecycle, collector_fleet::ActivityPolicy,

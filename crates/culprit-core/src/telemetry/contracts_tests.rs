@@ -1,8 +1,8 @@
 use super::{
-    CollectionDescription, ExportedRecord, MssqlCheckConstraint, NativePlanIdentityExt, NativeQueryIdentityExt,
-    NativeSettingsContext, NativeSettingsFormat, ObjectDefinitionFact, ObjectDefinitionRecord, PlanDefinition,
-    QueryDefinition, ResourceMeasurement, RuntimeMeasurement, SnapshotCaptureHeader, SnapshotDataset,
-    SourceObservation, StateSnapshotDescription, TelemetryRecord,
+    CollectionDescription, ExportedRecord, NativePlanIdentityExt, NativeQueryIdentityExt, NativeSettingsContext,
+    NativeSettingsFormat, ObjectDefinitionFact, ObjectDefinitionRecord, PlanDefinition, QueryDefinition,
+    ResourceMeasurement, RuntimeMeasurement, SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, TelemetryRecord,
 };
 use culprit_model::{
     CaptureIdentity,
@@ -19,6 +19,7 @@ use culprit_model::{
     time::{SourceContinuity, TelemetryInterval},
     workload::StatementOrigin,
 };
+use culprit_mssql::catalog::check_constraints::MssqlCheckConstraint;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::{

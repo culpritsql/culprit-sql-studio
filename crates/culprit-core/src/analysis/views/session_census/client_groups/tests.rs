@@ -1,9 +1,9 @@
 use super::{
-    ActivityCensusRead, ActivityObservation, MAX_PRESENTED_CLIENT_GROUPS, MssqlSessionContext, SessionNativeContext,
-    SourceObservation, t,
+    ActivityCensusRead, ActivityObservation, MAX_PRESENTED_CLIENT_GROUPS, SessionNativeContext, SourceObservation, t,
 };
 use culprit_model::coverage::SourceState;
 use culprit_model::{ActivityScopeBasis, NativeActivityIdentity, identity::SessionLifecycle};
+use culprit_mssql::activity::session_context::MssqlSessionContext;
 use culprit_protocol::activity::ActivityCounters;
 use culprit_protocol::reports::session_census_report::SessionCensusClientGroup;
 

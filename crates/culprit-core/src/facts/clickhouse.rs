@@ -1,5 +1,7 @@
 //! ClickHouse native facts (`ClickhouseFact`).
 
+use culprit_clickhouse_knowledge::evidence::{ClickHouseInvestigation, ClickHouseObservation};
+
 use culprit_protocol::{CollectionSubject, DefinitionContentKind, DefinitionReference, NativeReadContext};
 
 use crate::facts::EngineFact;
@@ -11,7 +13,7 @@ pub(crate) mod retained;
 mod tests;
 pub(crate) mod validation;
 
-pub use culprit_clickhouse_knowledge::evidence::ClickhouseFact;
+use culprit_clickhouse_knowledge::evidence::ClickhouseFact;
 
 /// Bind the engine's payload to Core's authenticated capture and selection envelopes.
 pub(super) trait CaptureEnvelope {
@@ -294,7 +296,7 @@ impl TelemetryRecord {
         let Self::Operational(row) = self else { return None };
         match &row.body {
             crate::ObservationBody::Engine(crate::facts::EngineFact::Clickhouse(
-                crate::facts::ClickhouseFact::Observation(point),
+                culprit_clickhouse_knowledge::evidence::ClickhouseFact::Observation(point),
             )) => Some(point),
             _ => None,
         }

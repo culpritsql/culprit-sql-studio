@@ -10,9 +10,6 @@ use culprit_model::{
 };
 use culprit_mysql_portable::reports::RuntimeDistributionReport;
 
-#[cfg(test)]
-use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
-
 const OBSERVATION_DETAIL_CHARS: usize = 1024;
 #[cfg(test)]
 mod compilation_tests;
@@ -827,7 +824,7 @@ mod tests {
             ]
             .into(),
         };
-        let key = culprit_core::telemetry::MssqlQueryCompilation::identity_key(&identity).unwrap();
+        let key = culprit_mssql::query_store::compilation::MssqlQueryCompilation::identity_key(&identity).unwrap();
         let report = CompilationReport {
             definition_read: None,
             source_state: Some(SourceState::Collected),

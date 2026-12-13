@@ -1,7 +1,7 @@
 //! Shared controlled canonical facts. No source/native workload or cost qualification is manufactured.
 use super::{
-    ActivityWait, CollectionDescription, MssqlCleanupHorizon, MssqlCleanupTransaction, SnapshotCaptureHeader,
-    SnapshotDataset, SourceObservation, StateSnapshotDescription, StoragePopulation, TelemetryRecord,
+    ActivityWait, CollectionDescription, SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, TelemetryRecord,
 };
 use crate::capture_fixtures::{
     blocking::{BlockingCase, blocking_evidence},
@@ -15,6 +15,10 @@ use culprit_model::{
     native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
     plan::{ActivityClient, DefinitionPayload},
     time::SourceContinuity,
+};
+use culprit_mssql::{
+    operations::transactions::{MssqlCleanupHorizon, MssqlCleanupTransaction},
+    resources::space::StoragePopulation,
 };
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityPopulation, ActivitySnapshotDescription, CollectionTarget, SourcePartition,

@@ -51,31 +51,7 @@ async fn local_mcp_change_feed_uses_original_source_rows_limits_unknowns_and_ref
 #[tokio::test]
 async fn local_mcp_change_feed_retains_original_counts_when_the_compact_entry_and_field_caps_apply() {
     let (mut source, records) = change_feed_evidence(ChangeFeedCase::ProgressAndError);
-    let template = records
-        .iter()
-        .find(|r| matches!(r,TelemetryRecord::Operational(row) if row.source==MSSQL_CHANGE_FEED_ERRORS_SOURCE))
-        .unwrap()
-        .clone();
-    let mut rows = records
-        .into_iter()
-        .filter(|r| !matches!(r,TelemetryRecord::Operational(row) if row.source==MSSQL_CHANGE_FEED_ERRORS_SOURCE))
-        .collect::<Vec<_>>();
-    for position in 1..=7 {
-        let mut row = template.clone();
-        let TelemetryRecord::Operational(record) = &mut row else { unreachable!() };
-        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlChangeFeed(point),
-        )) = &mut record.body
-        else {
-            unreachable!()
-        };
-        point.position = position;
-        record.key = point.key().unwrap();
-        rows.push(row);
-    }
-    let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { unreachable!() };
-    header.records = rows.len() as u32;
-    header.sources[2].records = 7;
+    let rows = repeat_change_errors(&mut source, records, 7);
     let mut fixture = LocalCaptureFixture::snapshot(source, rows).await;
     drop(fixture.outbox.take());
     let calls = Arc::new(AtomicUsize::new(0));

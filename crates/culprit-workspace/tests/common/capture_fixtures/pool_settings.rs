@@ -1,9 +1,7 @@
 //! One native-shaped Settings corpus for projection/recovery/SDK/CLI; fixture facts are not native qualification.
 use super::{
-    CollectionDescription, MSSQL_POOL_SETTING_NAMES, MSSQL_POOL_SETTINGS_NAMESPACE, MSSQL_POOL_SETTINGS_SOURCE,
-    MssqlPoolSettingsMembership, MssqlPoolSettingsPoint, SettingDefaultSource, SettingNature, SettingObservation,
-    SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord, mssql_pool_setting_unit,
-    mssql_pool_settings_membership,
+    CollectionDescription, SettingDefaultSource, SettingNature, SettingObservation, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, TelemetryRecord, mssql_pool_settings_membership,
 };
 pub use crate::fixture_admission::cases::PoolSettingsCase;
 use culprit_model::{ErrorCode, MeasurementScope};
@@ -11,6 +9,10 @@ use culprit_model::{
     coverage::StateSourceCoverage,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     time::SourceContinuity,
+};
+use culprit_mssql::resources::pool::settings::{
+    MSSQL_POOL_SETTING_NAMES, MSSQL_POOL_SETTINGS_NAMESPACE, MSSQL_POOL_SETTINGS_SOURCE, MssqlPoolSettingsMembership,
+    MssqlPoolSettingsPoint, mssql_pool_setting_unit,
 };
 use culprit_protocol::{CollectionTarget, SourcePartition};
 

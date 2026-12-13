@@ -1,9 +1,10 @@
 //! Attach the retained failed step to its own job outcome and cite that exact history row.
 use super::super::{Explanation, IncidentHistoryEvidence, OriginalProjection, Result, TelemetryRecord, invalid};
 use crate::evidence::NativeProjection;
-use crate::telemetry::{MssqlAgentMetadataRecheck, MssqlAgentObject, SourceObservation};
+use crate::telemetry::SourceObservation;
 use culprit_model::locate_error;
 use culprit_mssql::agent_jobs::incidents::failed_agent_run_steps;
+use culprit_mssql::agent_jobs::{MssqlAgentMetadataRecheck, MssqlAgentObject};
 use culprit_mssql::synthesis::agent_steps::annotate_failed_step;
 use std::collections::BTreeMap;
 

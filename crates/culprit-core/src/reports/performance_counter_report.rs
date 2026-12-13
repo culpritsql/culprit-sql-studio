@@ -2,10 +2,9 @@
 
 use culprit_model::coverage::StateSourceCoverage;
 use culprit_model::{Metric, coverage::SourceState};
-use culprit_protocol::ObservationReadContext;
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_mssql::resources::performance::report::{PerformanceCounterAvailability, PerformanceCounterEntry};
+use culprit_mssql::resources::performance::report::PerformanceCounterEntry;
 use culprit_mssql_portable::reports::performance::PerformanceCounterPopulation;
+use culprit_protocol::ObservationReadContext;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
