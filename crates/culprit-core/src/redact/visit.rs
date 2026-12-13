@@ -15,7 +15,6 @@ pub(crate) use culprit_protocol::redact::{
 };
 
 use crate::ConnectionOutcomeSnapshot;
-use crate::facts::EngineFact;
 use crate::model::SnapshotDraft as Snapshot;
 use crate::telemetry::*;
 use culprit_model::time::ResetMarker;
@@ -79,6 +78,9 @@ pub fn visit_snapshot_sensitive(snapshot: &Snapshot, visit: &mut dyn FnMut(Sensi
         visit_observation(obs, visit);
         if let crate::ObservationBody::Engine(fact) = &obs.body {
             fact.visit_sensitive(visit);
+            if let Some(read) = fact.maintenance_progress() {
+                super::maintenance_progress::visit(read, visit);
+            }
         }
     }
     if let Some(read) = snapshot.statement_work() {
@@ -88,21 +90,6 @@ pub fn visit_snapshot_sensitive(snapshot: &Snapshot, visit: &mut dyn FnMut(Sensi
         visit(SensitiveKind::SourceName, &baseline.source);
         if let Some(context) = &baseline.context {
             visit_read_context(context, visit);
-        }
-    }
-    if let Some(evidence) = snapshot.maintenance_progress() {
-        visit_read_context(&evidence.context, visit);
-        if let Some(focus) = &evidence.result.focus {
-            visit_activity_context(&focus.original, visit);
-            visit_target(&focus.target, visit);
-            visit_partition(&focus.partition, visit);
-            visit(SensitiveKind::Epoch, &focus.epoch);
-            visit_native_identity(&focus.statement_identity, visit);
-        }
-        for row in &evidence.observations {
-            if let Some(statement) = row.body.engine_fact().and_then(EngineFact::maintenance_statement) {
-                visit_native_identity(statement, visit);
-            }
         }
     }
     for index in &snapshot.indexes {
