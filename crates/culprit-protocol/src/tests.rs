@@ -656,6 +656,7 @@ fn export_protocol_declarations() {
     reports::session_census_report::SessionCensusRecentClients::export(&config).unwrap();
     derived_diagnosis::DerivedInputReference::export(&config).unwrap();
     derived_diagnosis::DerivedDiagnosisDescription::export(&config).unwrap();
+    derived_diagnosis::DerivedDiagnosis::<(), (), (), ()>::export(&config).unwrap();
     derived_diagnosis::DerivedFindingAssessment::export(&config).unwrap();
     derived_diagnosis::DerivedFindingEvaluations::export(&config).unwrap();
     derived_diagnosis::DerivedFindingScope::export(&config).unwrap();
