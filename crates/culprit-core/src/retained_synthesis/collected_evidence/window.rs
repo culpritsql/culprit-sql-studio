@@ -6,19 +6,16 @@ use super::{
     invalid, output_size_error, populations, prepare_population, validation,
 };
 use crate::evidence::NativeProjection;
-use crate::{
-    Changes, CollectedQueryWindowAnalysis, CollectedWindowComparison, CollectedWindowSection, PlanVariant, QueryStat,
-    telemetry::*,
-};
+use crate::{CollectedQueryWindowAnalysis, CollectedWindowComparison, CollectedWindowSection, telemetry::*};
 use culprit_evidence::original_projection::{OriginalProjection, window::WindowRequest};
 use culprit_model::derived_diagnosis::CollectedQueryPopulation;
+use culprit_model::locate_error;
 use culprit_model::{
     derived_diagnosis::{DerivedCatalogProvenance, DerivedCatalogTime, DerivedInputRole},
     plan::digest,
     time::canonical_time,
 };
-use culprit_model::{locate_error, workload::TimelineSource};
-use culprit_protocol::{CollectedComparisonGap, CollectedWindowGap, CollectedWindowInput, PublishedResourceWindow};
+use culprit_protocol::{CollectedWindowGap, CollectedWindowInput, PublishedResourceWindow};
 use culprit_protocol::{MAX_DERIVED_OUTPUT_BYTES, TelemetryStream, derived_diagnosis::DerivedInputReference};
 use std::{collections::BTreeMap, sync::Arc};
 mod comparison;

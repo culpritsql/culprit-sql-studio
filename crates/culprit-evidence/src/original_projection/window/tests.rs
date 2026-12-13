@@ -24,7 +24,7 @@ fn window() -> PublishedResourceWindow {
     PublishedResourceWindow { from: START.into(), until: END.into() }
 }
 
-fn receipt(observation: &str, owner: &str, epoch: &str, sequence: &str) -> DiagnosticCaptureRef {
+pub(super) fn receipt(observation: &str, owner: &str, epoch: &str, sequence: &str) -> DiagnosticCaptureRef {
     DiagnosticCaptureRef {
         capture: CaptureIdentity {
             observation_id: observation.into(),

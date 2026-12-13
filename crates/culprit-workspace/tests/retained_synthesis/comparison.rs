@@ -141,8 +141,12 @@ async fn requested_period_edges_follow_whole_native_boundaries_without_prorating
     assert_eq!(changes.baseline.end, canonical_time(&window(6, 7).until).unwrap());
     assert_eq!(changes.recent.start, changes.baseline.end);
     assert_eq!(changes.recent.end, canonical_time(&window(7, 12).until).unwrap());
+    assert_eq!(result.rules_version, "native-interval-comparison-2");
     assert_eq!(result.baseline_inputs.len(), 1);
     assert_eq!(result.recent_inputs.len(), 2);
+    assert_eq!(result.baseline_inputs[0].capture, *first.capture());
+    assert_eq!(result.recent_inputs[0].capture, *middle.capture());
+    assert_eq!(result.recent_inputs[1].capture, *last.capture());
     assert_eq!(changes.baseline_total.executions, Some(50.0));
     assert_eq!(changes.recent_total.executions, Some(100.0));
     assert_eq!(
