@@ -43,15 +43,17 @@ fn a_statements_average_without_a_workload_is_its_average() {
 #[test]
 fn when_a_change_came_reads_as_people_write_it() {
     use super::regression::{short_when, when_phrase};
-    let said: Vec<String> = ["2026-10-09T14:00:00Z", "2026-12-25T00:05:00+02:00", "2026-03-01", "soon"]
-        .iter()
-        .map(|at| format!("{} | {}", short_when(at), when_phrase(at)))
-        .collect();
+    let said: Vec<String> =
+        ["2026-10-09T14:00:00Z", "2026-12-25T00:05:00Z", "2026-12-25T00:05:00+02:00", "2026-03-01", "soon"]
+            .iter()
+            .map(|at| format!("{} | {}", short_when(at), when_phrase(at)))
+            .collect();
     assert_eq!(
         said,
         [
             "Oct 9, 14:00 UTC | on Oct 9 at 14:00 UTC",
             "Dec 25, 00:05 UTC | on Dec 25 at 00:05 UTC",
+            "Dec 24, 22:05 UTC | on Dec 24 at 22:05 UTC",
             "2026-03-01 | at 2026-03-01",
             "soon | at soon",
         ]

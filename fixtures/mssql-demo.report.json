@@ -2776,6 +2776,124 @@
         "large_rows": null,
         "lock_wait": null,
         "log_write": null,
+        "messages": {
+          "summary": {
+            "kind": "sequence",
+            "messages": [
+              {
+                "arguments": {
+                  "count": {
+                    "kind": "count",
+                    "value": 5.0
+                  },
+                  "n": {
+                    "kind": "number",
+                    "value": 5.0
+                  },
+                  "since": {
+                    "kind": "message",
+                    "value": {
+                      "arguments": {},
+                      "key": "check.lock_escalations.since_loaded",
+                      "kind": "catalog"
+                    }
+                  },
+                  "table": {
+                    "kind": "text",
+                    "value": "support_tickets"
+                  }
+                },
+                "key": "check.lock_escalations.summary.first",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {},
+                "key": "check.lock_escalations.summary.unknown_window",
+                "kind": "catalog"
+              },
+              {
+                "arguments": {},
+                "key": "check.lock_escalations.summary.attempts",
+                "kind": "catalog"
+              },
+              {
+                "kind": "sequence",
+                "messages": [
+                  {
+                    "arguments": {
+                      "table": {
+                        "kind": "text",
+                        "value": "support_tickets"
+                      }
+                    },
+                    "key": "check.lock_escalations.suspects.no_writes",
+                    "kind": "catalog"
+                  },
+                  {
+                    "arguments": {},
+                    "key": "check.lock_escalations.suspects.reads",
+                    "kind": "catalog"
+                  },
+                  {
+                    "arguments": {
+                      "handle": {
+                        "kind": "text",
+                        "value": "a read from support_tickets"
+                      },
+                      "rows": {
+                        "kind": "message",
+                        "value": {
+                          "arguments": {
+                            "count": {
+                              "kind": "count",
+                              "value": 973.0
+                            },
+                            "n": {
+                              "kind": "number",
+                              "value": 973.0
+                            }
+                          },
+                          "key": "check.lock_escalations.rows",
+                          "kind": "catalog"
+                        }
+                      }
+                    },
+                    "key": "check.lock_escalations.suspects.likeliest_read_prefetch",
+                    "kind": "catalog"
+                  }
+                ],
+                "separator": " "
+              }
+            ],
+            "separator": " "
+          },
+          "title": {
+            "arguments": {
+              "count": {
+                "kind": "count",
+                "value": 5.0
+              },
+              "n": {
+                "kind": "number",
+                "value": 5.0
+              },
+              "since": {
+                "kind": "message",
+                "value": {
+                  "arguments": {},
+                  "key": "check.lock_escalations.since_loaded",
+                  "kind": "catalog"
+                }
+              },
+              "table": {
+                "kind": "text",
+                "value": "support_tickets"
+              }
+            },
+            "key": "check.lock_escalations.title.first",
+            "kind": "catalog"
+          }
+        },
         "plan_change": null,
         "recommended_plan": null,
         "refine_role": "lock-escalations"
