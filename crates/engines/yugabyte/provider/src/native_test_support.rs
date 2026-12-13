@@ -13,11 +13,8 @@ pub use culprit_yugabyte_knowledge::reads::workload::read as read_workload;
 use culprit_model::{Result, snapshot_options::SnapshotOptions, waits::ActivityHistory};
 use culprit_pgwire::ObservedSession;
 use culprit_pgwire_host::{BorrowedQuery, BorrowedRead};
-use culprit_yugabyte_knowledge::{
-    evidence::{NodeResources, TerminationHistory},
-    probe::Probe,
-    reads,
-};
+use culprit_yugabyte_knowledge::{probe::Probe, reads};
+use culprit_yugabyte_portable::reports::{NodeResources, TerminationHistory};
 use std::collections::BTreeSet;
 
 pub async fn read_nodes(session: &ObservedSession) -> Result<BTreeSet<String>> {
