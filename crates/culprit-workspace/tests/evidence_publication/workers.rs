@@ -1,5 +1,5 @@
+use culprit_core::telemetry::publication::project_record;
 use culprit_core::telemetry::*;
-use serde_json::json;
 #[test]
 fn public_recovery_context_keeps_values_without_copying_private_request_or_source_authority() {
     use crate::capture_fixtures::readable_secondary_recovery::ReadableSecondaryCase as Case;
@@ -7,15 +7,14 @@ fn public_recovery_context_keeps_values_without_copying_private_request_or_sourc
     for case in [Case::PostgresRelation, Case::MssqlRedo] {
         let (source, records) = readable_secondary_evidence(case);
         let original = serde_json::to_value(&records[0]).unwrap();
-        let mut prepared = json!({"record":records[0]});
-        culprit_core::telemetry::publication::prepare(&mut prepared, &records[0], &source.target).unwrap();
-        let details = &prepared["_projection"]["details"];
+        let prepared = project_record(&records[0], &source).unwrap();
+        let details = prepared.get("Details").unwrap();
         assert!(details["context"].get("target").is_none());
         assert!(details["context"].get("partition").is_none());
         assert!(details["focus"].get("original").is_none());
         assert_eq!(details["focus"].as_object().unwrap().len(), 3);
         assert!(
-            prepared["_projection"]["payloads"].as_array().unwrap().is_empty(),
+            prepared.get("DefinitionPayloads").unwrap().as_array().unwrap().is_empty(),
             "the withheld private focus cannot leave a dangling public SQL locator"
         );
         assert!(serde_json::from_value::<PostgresReadableSecondaryRecoveryPoint>(details.clone()).is_err());
@@ -38,9 +37,8 @@ fn public_worker_details_retain_values_and_clocks_without_native_target_member_o
             panic!()
         };
         let original = point.as_ref().clone();
-        let mut prepared = json!({"record":records[0]});
-        culprit_core::telemetry::publication::prepare(&mut prepared, &records[0], &source.target).unwrap();
-        let projected = prepared["_projection"]["details"].clone();
+        let prepared = project_record(&records[0], &source).unwrap();
+        let projected = prepared.get("Details").unwrap().clone();
         assert!(projected["context"].get("target").is_none());
         assert!(projected["context"].get("partition").is_none());
         assert_eq!(projected["worker_scope"].as_object().unwrap().len(), 1);

@@ -140,7 +140,7 @@ fn expected_lineage(intent: &DiagnosticInvestigationIntent) -> Value {
     })
 }
 
-fn assert_private_values_absent(value: &Value) {
+fn assert_private_values_absent(value: &impl serde::Serialize) {
     let encoded = serde_json::to_string(value).unwrap();
     for canary in PRIVATE_VALUES {
         assert!(!encoded.contains(canary), "private value leaked into public projection: {canary}");
@@ -208,7 +208,7 @@ fn diagnostic_investigation_events_publish_safe_receipts_without_private_intents
             assert!(private_json.contains(canary), "the recovery fixture must contain {canary}");
         }
 
-        let prepared = input(&record);
+        let prepared = project_record(&record, &recovery.manifest.source).unwrap();
         let public_event = json!({
             "key": event.key().unwrap(),
             "lineage": expected_lineage(&intent),
@@ -216,17 +216,18 @@ fn diagnostic_investigation_events_publish_safe_receipts_without_private_intents
             "source_work": event.source_work,
             "outcome": event.outcome,
         });
-        let mut expected = original.clone();
-        expected["data"]["body"]["data"]["episode"]["scope"] = json!({"key": episode.scope.key().unwrap()});
-        expected["data"]["body"]["data"]["investigation"] = public_event.clone();
-        assert_eq!(prepared["record"], expected);
-        assert_eq!(prepared["record"]["data"]["body"]["data"]["investigation"], public_event);
-        assert_eq!(prepared["record"]["data"]["body"]["data"]["episode"]["investigation_event"], event.key().unwrap());
+        let mut expected = original["data"]["body"]["data"].clone();
+        expected["episode"]["scope"] = json!({"key": episode.scope.key().unwrap()});
+        expected["investigation"] = public_event.clone();
+        assert_diagnostic_projection(&prepared, &record, &expected);
+        let facts = prepared.get("Details").unwrap();
+        assert_eq!(facts["investigation"], public_event);
+        assert_eq!(facts["episode"]["investigation_event"], event.key().unwrap());
         assert_private_values_absent(&prepared);
 
         let projected = wire(schema::facts::operational(&[]).unwrap(), &prepared);
         let details: Value = serde_json::from_str(projected["Details"].as_str().unwrap()).unwrap();
-        assert_eq!(details, expected["data"]["body"]["data"]);
+        assert_eq!(details, expected);
         assert_eq!(projected["DetailState"], "inline");
         assert_private_values_absent(&projected);
         assert_eq!(
