@@ -1,7 +1,7 @@
 //! Cleanup mechanisms retain their native populations and references without assigning SQL ownership.
 
 use super::source_coverage;
-use crate::{facts::CleanupObservation, telemetry::*};
+use crate::facts::CleanupObservation;
 use culprit_checks::views::cleanup::{
     self as portable, CleanupReportInput, invalid, merge_source_outcomes, validate_source_outcomes,
 };
