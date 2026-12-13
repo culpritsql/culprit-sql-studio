@@ -8,13 +8,9 @@ use crate::{
 };
 use culprit_model::{MeasurementScope, error::Result, error_detail::CollectionStop, native_counters::NativeCounterSet};
 use culprit_protocol::MeaningKey;
-use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 use culprit_sqlite_knowledge::{
     reads::{self, FileDataset},
-    selected::{
-        self, RetainedSetting, RetainedSettingNature, SETTINGS_CONTEXT, SETTINGS_NAMESPACE, SelectedRow,
-        setting_is_measurement,
-    },
+    selected::{self, SelectedRow},
 };
 
 pub fn snapshot_dataset(dataset: FileDataset) -> Option<SnapshotDataset> {
@@ -39,27 +35,7 @@ pub fn bind_rows(rows: Vec<SelectedRow>) -> Result<Vec<TelemetryRecord>> {
 
 fn bind_row(row: SelectedRow) -> Result<TelemetryRecord> {
     Ok(match row {
-        SelectedRow::Setting(row) => TelemetryRecord::Setting(SettingObservation {
-            source: reads::FILE_SOURCE.into(),
-            namespace: SETTINGS_NAMESPACE.into(),
-            name: row.pragma.name().into(),
-            scope: MeasurementScope::Database,
-            nature: if setting_is_measurement(row.pragma) {
-                SettingNature::Measurement
-            } else {
-                SettingNature::Configuration
-            },
-            value: Some(row.raw),
-            value_in_use: None,
-            value_for_secondary: None,
-            unit: None,
-            native_context: Some(SETTINGS_CONTEXT.into()),
-            native_source: None,
-            pending_restart: None,
-            native_is_default: None,
-            default_value: None,
-            default_source: SettingDefaultSource::Unknown,
-        }),
+        SelectedRow::Setting(row) => TelemetryRecord::Setting(row.into()),
         SelectedRow::Counters { source, counters } => TelemetryRecord::Operational(Observation::sample(
             source,
             counters.key()?,
@@ -114,35 +90,12 @@ pub(crate) fn check_description(source: &CollectionDescription) -> Result<()> {
     dataset(source).map(drop)
 }
 
-pub(crate) fn project_setting(
-    row: &SettingObservation,
-    for_checks: bool,
-) -> Result<Option<culprit_model::catalog::Setting>> {
-    let nature = match row.nature {
-        SettingNature::Configuration => RetainedSettingNature::Configuration,
-        SettingNature::State => RetainedSettingNature::State,
-        SettingNature::Measurement => RetainedSettingNature::Measurement,
-        SettingNature::Unknown => RetainedSettingNature::Unknown,
-    };
-    selected::project_retained_setting(
-        RetainedSetting {
-            source: &row.source,
-            namespace: &row.namespace,
-            name: &row.name,
-            scope: row.scope,
-            nature,
-            value: row.value.as_deref(),
-            native_context: row.native_context.as_deref(),
-            has_default: row.default_value.is_some(),
-        },
-        for_checks,
-    )
-}
-
 pub(crate) fn check_record(source: &CollectionDescription, record: &TelemetryRecord) -> Result<()> {
     let dataset = dataset(source)?;
     let accepted = match record {
-        TelemetryRecord::Setting(row) => dataset == FileDataset::Settings && project_setting(row, true).is_ok(),
+        TelemetryRecord::Setting(row) => {
+            dataset == FileDataset::Settings && selected::project_retained_setting(row, true).is_ok()
+        }
         TelemetryRecord::ObjectDefinition(row) => {
             row.source == source.source
                 && matches!(&row.fact, ObjectDefinitionFact::NativeCatalog(catalog)
@@ -298,9 +251,10 @@ fn wal_health(observation: &Observation) -> Option<super::SqliteFileHealth> {
 
 #[cfg(test)]
 mod tests {
-    use super::{SETTINGS_CONTEXT, SETTINGS_NAMESPACE, project_setting, reads};
+    use super::reads;
     use culprit_model::{MeasurementScope, error_detail::CollectionStop};
     use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
+    use culprit_sqlite_knowledge::selected::{SETTINGS_CONTEXT, SETTINGS_NAMESPACE, project_retained_setting};
 
     fn setting_row(name: &str, value: &str, nature: SettingNature) -> SettingObservation {
         SettingObservation {
@@ -337,7 +291,7 @@ mod tests {
             }
             assert!(changed.is_valid(), "{case}");
             for for_checks in [true, false] {
-                let error = project_setting(&changed, for_checks).unwrap_err();
+                let error = project_retained_setting(&changed, for_checks).unwrap_err();
                 assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage, "{case}");
             }
         }
@@ -347,7 +301,7 @@ mod tests {
     fn project_setting_rejects_state_and_unknown_natures_for_configuration_and_measurement_pragmas() {
         for for_checks in [true, false] {
             let projected =
-                project_setting(&setting_row("journal_mode", "wal", SettingNature::Configuration), for_checks)
+                project_retained_setting(&setting_row("journal_mode", "wal", SettingNature::Configuration), for_checks)
                     .unwrap()
                     .unwrap();
             assert_eq!(projected.name, "journal_mode");
@@ -355,7 +309,8 @@ mod tests {
             assert_eq!(projected.scope, "database");
 
             for nature in [SettingNature::State, SettingNature::Unknown, SettingNature::Measurement] {
-                let error = project_setting(&setting_row("journal_mode", "wal", nature), for_checks).unwrap_err();
+                let error =
+                    project_retained_setting(&setting_row("journal_mode", "wal", nature), for_checks).unwrap_err();
                 assert_eq!(
                     CollectionStop::from_error(&error),
                     CollectionStop::InvalidPage,
@@ -364,7 +319,8 @@ mod tests {
             }
 
             for nature in [SettingNature::Configuration, SettingNature::State, SettingNature::Unknown] {
-                let error = project_setting(&setting_row("page_count", "128", nature), for_checks).unwrap_err();
+                let error =
+                    project_retained_setting(&setting_row("page_count", "128", nature), for_checks).unwrap_err();
                 assert_eq!(
                     CollectionStop::from_error(&error),
                     CollectionStop::InvalidPage,
@@ -374,9 +330,12 @@ mod tests {
         }
 
         assert!(
-            project_setting(&setting_row("page_count", "128", SettingNature::Measurement), true).unwrap().is_none()
+            project_retained_setting(&setting_row("page_count", "128", SettingNature::Measurement), true)
+                .unwrap()
+                .is_none()
         );
-        let error = project_setting(&setting_row("page_count", "128", SettingNature::Measurement), false).unwrap_err();
+        let error =
+            project_retained_setting(&setting_row("page_count", "128", SettingNature::Measurement), false).unwrap_err();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
     }
 }
