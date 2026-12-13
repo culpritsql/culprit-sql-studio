@@ -342,6 +342,52 @@ async fn read_bounded(reader: impl tokio::io::AsyncRead + Unpin, limit: usize) -
     Ok(bytes)
 }
 
+/// A status-only launch never exposes native diagnostic text to the caller.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StatusError {
+    Unavailable,
+    Stopped,
+    TimedOut,
+    Cancelled,
+}
+
+/// Launch a non-interactive process without inheriting a single standard stream.
+/// Cancellation takes priority over both launch and completion. The process owner
+/// reports a timeout or cancellation only after confirming bounded cleanup.
+pub async fn run_status_within(
+    mut command: Command,
+    timeout: Duration,
+    cancelled: impl std::future::Future<Output = ()> + Send,
+) -> std::result::Result<ExitStatus, StatusError> {
+    tokio::pin!(cancelled);
+    tokio::select! {
+        biased;
+        () = &mut cancelled => return Err(StatusError::Cancelled),
+        () = std::future::ready(()) => {}
+    }
+    if timeout.is_zero() {
+        return Err(StatusError::TimedOut);
+    }
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let mut child = OwnedChild::spawn(command).map_err(|_| StatusError::Unavailable)?;
+    let reason = tokio::select! {
+        biased;
+        () = &mut cancelled => StatusError::Cancelled,
+        result = tokio::time::timeout(timeout, child.child.wait()) => match result {
+            Ok(Ok(status)) => {
+                child.finished = true;
+                return Ok(status);
+            }
+            Ok(Err(_)) => StatusError::Stopped,
+            Err(_) => StatusError::TimedOut,
+        },
+    };
+    match child.terminate_and_reap().await {
+        Ok(Some(_)) => Err(reason),
+        Ok(None) | Err(_) => Err(StatusError::Stopped),
+    }
+}
+
 /// Run a child process directly with bounded stdout/stderr and the default timeout.
 pub async fn run_output(command: Command) -> Result<Output> {
     run_output_within(command, TIMEOUT).await
@@ -537,6 +583,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn status_only_launch_honors_cancelled_and_expired_requests_before_spawn() {
+        let missing = || command(std::env::current_exe().unwrap().join("not-an-executable"), &[]);
+        let never = std::future::pending;
+        assert_eq!(run_status_within(missing(), TIMEOUT, std::future::ready(())).await, Err(StatusError::Cancelled));
+        assert_eq!(run_status_within(missing(), Duration::ZERO, never()).await, Err(StatusError::TimedOut));
+        assert_eq!(run_status_within(missing(), TIMEOUT, never()).await, Err(StatusError::Unavailable));
+        for mode in ["stdin", "large", "large-stderr"] {
+            let mut command = child(mode);
+            command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+            assert!(run_status_within(command, TIMEOUT, never()).await.unwrap().success());
+        }
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_running_status_launch_reaps_its_owned_group() {
+        let path = child_marker("status");
+        let ready = path.with_extension("ready");
+        let mut command = child("wrapper");
+        command.env("CULPRIT_TEST_PROCESS_MARKER", &path);
+        let cancel_when_started = async {
+            while !ready.exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        let outcome = run_status_within(command, TIMEOUT, cancel_when_started).await;
+        assert_eq!(outcome, Err(StatusError::Cancelled));
+        std::fs::remove_file(ready).unwrap();
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        assert!(!path.exists(), "a cancelled grandchild cannot complete after its parent exits");
+    }
+
+    #[tokio::test]
     async fn a_large_cli_response_is_stopped_before_full_buffering() {
         assert_eq!(run_output(child("large")).await.unwrap_err().code, ErrorCode::QueryFailed);
     }
@@ -711,12 +789,16 @@ mod tests {
         }
     }
 
-    async fn assert_child_stopped(timeout: bool) {
-        let path = std::env::temp_dir().join(format!(
-            "culprit-process-child-{}-{:?}",
+    fn child_marker(test: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "culprit-process-{test}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
-        ));
+        ))
+    }
+
+    async fn assert_child_stopped(timeout: bool) {
+        let path = child_marker("child");
         let ready = path.with_extension("ready");
         let mut cmd = child("wrapper");
         cmd.env("CULPRIT_TEST_PROCESS_MARKER", &path);
@@ -755,11 +837,7 @@ mod tests {
 
     #[tokio::test]
     async fn timeout_kills_and_reaps_child_ignoring_sigterm() {
-        let path = std::env::temp_dir().join(format!(
-            "culprit-process-ignore-term-{}-{:?}",
-            std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
-        ));
+        let path = child_marker("ignore-term");
         let ready = path.with_extension("ready");
         let mut cmd = child("ignore-term");
         cmd.env("CULPRIT_TEST_PROCESS_MARKER", &path);
