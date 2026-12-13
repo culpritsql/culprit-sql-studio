@@ -55,11 +55,43 @@ async fn window_blocking_refuses_an_excluded_capture_before_projecting_activity(
     assert_eq!((error.code, error.message, error.hint), (expected.code, expected.message, expected.hint));
 }
 
-#[tokio::test]
-async fn sql_server_wait_deltas_keep_the_scan_categories() {
+async fn wait_capture<'a>(
+    sequence: u64,
+    from: &str,
+    until: &str,
+    values: impl IntoIterator<Item = (&'a str, u64, u64)>,
+) -> EvidenceCapture {
     use culprit_core::telemetry::SourceObservation;
     use culprit_model::coverage::StateSourceCoverage;
+    let (mut source, _) = crate::capture_fixtures::resource_io::rbio_wait_evidence();
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
+    let roster = culprit_portable_roster::builtin_roster();
+    let native = culprit_core::native_spec(roster.require(&source.target.engine()).unwrap());
+    let rows = values
+        .into_iter()
+        .map(|(name, total_ms, max_ms)| {
+            TelemetryRecord::WaitCounter(WaitCounterObservation {
+                source: culprit_core::source_id::WAITS.into(),
+                scope: MeasurementScope::Database,
+                wait_type: name.into(),
+                mechanism: native.native_wait_mechanism(name),
+                reset: ResetMarker::Generation("shared-generation".into()),
+                wait_time_ms: total_ms.to_string(),
+                waiting_tasks_count: "2".into(),
+                signal_wait_time_ms: "1".into(),
+                max_wait_time_ms: max_ms.to_string(),
+            })
+        })
+        .collect::<Vec<_>>();
+    snapshot.observed_from = from.into();
+    snapshot.observed_until = until.into();
+    snapshot.records = rows.len() as u32;
+    snapshot.sources = vec![StateSourceCoverage::collected(culprit_core::source_id::WAITS.into(), snapshot.records)];
+    read_capture(source, rows, sequence, &[EvidenceFamily::WaitCounterSamples]).await
+}
 
+#[tokio::test]
+async fn sql_server_wait_deltas_keep_the_scan_categories() {
     let expected = BTreeMap::from([
         ("ASYNC_NETWORK_IO", "Network"),
         ("BMPBUILD", "Parallelism"),
@@ -84,37 +116,11 @@ async fn sql_server_wait_deltas_keep_the_scan_categories() {
     ]);
     let mut captures = Vec::new();
     for (sequence, observed_at, total_ms) in
-        [(970_007, "2020-01-01T12:00:00.1Z", "10"), (970_008, "2020-01-01T12:00:00.2Z", "15")]
+        [(970_007, "2020-01-01T12:00:00.1Z", 10), (970_008, "2020-01-01T12:00:00.2Z", 15)]
     {
-        let (mut source, _) = crate::capture_fixtures::resource_io::rbio_wait_evidence();
-        let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
-        snapshot.observed_from = observed_at.into();
-        snapshot.observed_until = observed_at.into();
-        snapshot.records = expected.len() as u32;
-        snapshot.sources =
-            vec![StateSourceCoverage::collected(culprit_core::source_id::WAITS.into(), snapshot.records)];
-        let rows = expected
-            .keys()
-            .map(|&name| {
-                TelemetryRecord::WaitCounter(WaitCounterObservation {
-                    source: culprit_core::source_id::WAITS.into(),
-                    scope: MeasurementScope::Database,
-                    wait_type: name.into(),
-                    mechanism: culprit_core::native_spec(
-                        culprit_portable_roster::builtin_roster()
-                            .require(&culprit_portable_roster::engine_ids::MSSQL)
-                            .unwrap(),
-                    )
-                    .native_wait_mechanism(name),
-                    reset: ResetMarker::Generation("shared-generation".into()),
-                    wait_time_ms: total_ms.into(),
-                    waiting_tasks_count: "2".into(),
-                    signal_wait_time_ms: "1".into(),
-                    max_wait_time_ms: "8".into(),
-                })
-            })
-            .collect();
-        captures.push(read_capture(source, rows, sequence, &[EvidenceFamily::WaitCounterSamples]).await);
+        captures.push(
+            wait_capture(sequence, observed_at, observed_at, expected.keys().map(|&name| (name, total_ms, 8))).await,
+        );
     }
     let telemetry = EvidenceService::project_telemetry_for_test(
         &captures.iter().collect::<Vec<_>>(),
@@ -133,6 +139,62 @@ async fn sql_server_wait_deltas_keep_the_scan_categories() {
         })
         .collect();
     assert_eq!(actual, expected);
+}
+
+#[tokio::test]
+async fn retained_wait_deltas_require_a_later_observation_end_even_at_one_nanosecond() {
+    let before = "2020-01-01T12:00:00.1Z";
+    let at = "2020-01-01T12:00:00.2Z";
+    let next = "2020-01-01T12:00:00.200000001Z";
+    let first = wait_capture(970_411, before, at, [("ASYNC_NETWORK_IO", 10, 8)]).await;
+    let equal = wait_capture(970_412, at, at, [("ASYNC_NETWORK_IO", 15, 8)]).await;
+    let later = wait_capture(970_413, next, next, [("ASYNC_NETWORK_IO", 15, 8)]).await;
+    let roster = culprit_portable_roster::builtin_roster();
+    let positive = EvidenceService::project_telemetry_for_test(&[&later, &first], &roster).unwrap().unwrap();
+    let [interval] = positive.wait_intervals.as_slice() else { panic!("expected an exact positive interval") };
+    assert_eq!(interval.waits[0].wait_ms, 5.0);
+    assert_eq!(interval.until, next);
+    let unmeasured = EvidenceService::project_telemetry_for_test(&[&first, &equal], &roster).unwrap();
+    assert!(unmeasured.is_none_or(|report| report.wait_intervals.is_empty()));
+}
+
+#[tokio::test]
+async fn retained_wait_deltas_reject_a_decrease_in_the_native_maximum() {
+    let before = "2020-01-01T12:00:00.1Z";
+    let after = "2020-01-01T12:00:00.2Z";
+    let first = wait_capture(970_414, before, before, [("ASYNC_NETWORK_IO", 10, 8)]).await;
+    let reset = wait_capture(970_415, after, after, [("ASYNC_NETWORK_IO", 15, 7)]).await;
+    let result =
+        EvidenceService::project_telemetry_for_test(&[&first, &reset], &culprit_portable_roster::builtin_roster())
+            .unwrap();
+    assert!(result.is_none_or(|report| report.wait_intervals.is_empty()));
+}
+
+#[tokio::test]
+async fn retained_wait_deltas_rank_native_integers_before_display_rounding() {
+    let before = "2020-01-01T12:00:00.1Z";
+    let after = "2020-01-01T12:00:00.2Z";
+    let names: Vec<_> = (0..33).map(|id| format!("TYPE_{id:02}")).collect();
+    let first = wait_capture(970_416, before, before, names.iter().map(|name| (name.as_str(), 10, 8))).await;
+    let values = names.iter().enumerate().map(|(id, name)| {
+        let delta = (1_u64 << 53)
+            + match id {
+                31 => 0,
+                32 => 1,
+                _ => 32,
+            };
+        (name.as_str(), 10 + delta, 8)
+    });
+    let second = wait_capture(970_417, after, after, values).await;
+    let answer =
+        EvidenceService::project_telemetry_for_test(&[&second, &first], &culprit_portable_roster::builtin_roster())
+            .unwrap()
+            .unwrap();
+    let [interval] = answer.wait_intervals.as_slice() else { panic!("expected one interval") };
+    assert_eq!(interval.waits.len(), 32);
+    let shown = |name| interval.waits.iter().any(|row| row.wait_type.as_deref() == Some(name));
+    assert!(shown("TYPE_32"));
+    assert!(!shown("TYPE_31"));
 }
 
 #[tokio::test]
