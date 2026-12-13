@@ -101,12 +101,12 @@ async fn shared_original_source_keeps_named_other_and_unresolved_graphs_without_
     assert_eq!(shutdown, SourceShutdown::Quiescent);
     assert_eq!(source.query_count(), 8);
     assert!(
-        source.io.calls.iter().all(|call| !call.sql.contains("sys.dm_xe_sessions")),
+        source.read.session().calls.iter().all(|call| !call.sql.contains("sys.dm_xe_sessions")),
         "active emitter state is not retained-file ownership"
     );
-    assert_eq!(source.io.closed, 1);
-    assert!(source.io.calls.iter().all(|call| !call.sql.contains("dm_xe_session_targets")));
-    assert!(source.io.calls.iter().all(|call| !call.sql.contains("dm_xe_database_session_targets")));
+    assert_eq!(source.read.session().closed, 1);
+    assert!(source.read.session().calls.iter().all(|call| !call.sql.contains("dm_xe_session_targets")));
+    assert!(source.read.session().calls.iter().all(|call| !call.sql.contains("dm_xe_database_session_targets")));
 }
 
 #[tokio::test]
@@ -191,7 +191,7 @@ async fn denied_or_relative_native_configuration_and_wrong_subject_never_trigger
     )
     .unwrap();
     assert_eq!(source.observe().await.err().unwrap().code, ErrorCode::Unsupported);
-    assert_eq!(source.io.calls.len(), 3);
+    assert_eq!(source.read.session().calls.len(), 3);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     let mut foreign = subject();
     let CollectionSubject::Shared { resource } = &mut foreign else { panic!() };
@@ -207,7 +207,7 @@ async fn denied_or_relative_native_configuration_and_wrong_subject_never_trigger
     )
     .unwrap();
     assert_eq!(CollectionStop::from_error(&source.observe().await.err().unwrap()), CollectionStop::SourceChanged);
-    assert_eq!(source.io.calls.len(), 2);
+    assert_eq!(source.read.session().calls.len(), 2);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
@@ -228,7 +228,7 @@ async fn unsupported_native_file_timestamp_profiles_stop_before_configuration_or
         )
         .unwrap();
         assert_eq!(source.observe().await.err().unwrap().code, ErrorCode::Unsupported);
-        assert_eq!(source.io.calls.len(), 2);
+        assert_eq!(source.read.session().calls.len(), 2);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -296,10 +296,10 @@ async fn cancellation_keeps_the_same_original_reader_and_unconfirmed_close_remai
         .await
         .is_err()
     );
-    assert_eq!(source.io.calls.len(), 4);
-    assert_eq!(source.io.closed, 0);
+    assert_eq!(source.read.session().calls.len(), 4);
+    assert_eq!(source.read.session().closed, 0);
     assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
-    assert_eq!(source.io.closed, 1);
+    assert_eq!(source.read.session().closed, 1);
 }
 
 #[test]

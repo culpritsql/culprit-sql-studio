@@ -2,6 +2,7 @@
 //! Database from an explicitly configured database-scoped event session. Server target-data views are never read. The parser also
 //! reads saved .xdl files; XML with a DTD is refused, so entities never resolve.
 
+pub mod capture;
 use culprit_model::plan::deadlock::DeadlockReport;
 use culprit_model::{MeasurementScope, Result, t};
 use culprit_protocol::activity::LockWait;
