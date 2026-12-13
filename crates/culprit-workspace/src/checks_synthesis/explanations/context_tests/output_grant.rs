@@ -575,3 +575,27 @@ async fn detached_output_grant_answers_require_the_native_read_owner() {
     assert!(scope.matches_original_context(&detached.basis_context));
     assert!(!detached.is_valid());
 }
+
+#[tokio::test]
+async fn detached_output_grants_preserve_the_native_roster_and_peer_order() {
+    let (_, _, _, answer) = scenario_with_peer_count(Case::Peer, 922_980, 2).await;
+    assert!(answer.is_valid());
+    assert_eq!(answer.peers.len(), 2);
+
+    let mut foreign = answer.clone();
+    let culprit_protocol::NativeRecordIdentity::Operational { source, .. } = &mut foreign.peers[0].native_key else {
+        panic!()
+    };
+    *source = culprit_core::source_id::TASK_SPACE.into();
+    assert!(foreign.peers[0].is_valid());
+    assert!(!foreign.is_valid());
+
+    let mut duplicate = answer.clone();
+    duplicate.peers[0].native_key = answer.subject.as_ref().unwrap().native_key.clone();
+    assert!(duplicate.peers[0].is_valid());
+    assert!(!duplicate.is_valid());
+
+    let mut reordered = answer;
+    reordered.peers.swap(0, 1);
+    assert!(!reordered.is_valid());
+}

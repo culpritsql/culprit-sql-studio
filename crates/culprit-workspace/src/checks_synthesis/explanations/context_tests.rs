@@ -295,6 +295,41 @@ fn answered(episode: DiagnosticEpisode, answer: TemporaryResourceAnswer) -> Diag
 }
 
 #[tokio::test]
+async fn detached_tempdb_task_receipts_preserve_one_native_row_per_position() {
+    let (_, _, _, answer) = temporary(SourceState::Collected).await;
+    assert!(answer.is_valid());
+    assert_eq!(answer.checked_task_contexts.len(), 2);
+    let first = &answer.checked_task_contexts[0];
+
+    let mut collision = answer.clone();
+    collision.checked_task_contexts[1].row_ordinal = first.row_ordinal;
+    assert!(collision.checked_task_contexts[1].is_valid());
+    assert!(!collision.is_valid());
+
+    let mut same_task = answer.clone();
+    same_task.checked_task_contexts[1].native_key = first.native_key.clone();
+    assert!(!same_task.is_valid());
+
+    let mut same_record = answer.clone();
+    same_record.checked_task_contexts[1].record_id = first.record_id.clone();
+    assert!(!same_record.is_valid());
+
+    let mut foreign = answer.clone();
+    let culprit_protocol::NativeRecordIdentity::Operational { source, .. } =
+        &mut foreign.checked_task_contexts[0].native_key
+    else {
+        panic!()
+    };
+    *source = culprit_core::source_id::CURRENT_REQUEST_MEMORY.into();
+    assert!(foreign.checked_task_contexts[0].is_valid());
+    assert!(!foreign.is_valid());
+
+    let mut reordered = answer;
+    reordered.checked_task_contexts.swap(0, 1);
+    assert!(!reordered.is_valid());
+}
+
+#[tokio::test]
 async fn completed_tempdb_answer_retains_only_its_exact_checked_native_requests_as_candidates() {
     for state in [SourceState::Collected, SourceState::Partial] {
         let (basis, result, episode, answer) = temporary(state).await;

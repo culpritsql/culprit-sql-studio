@@ -5,14 +5,20 @@ use crate::telemetry::{
     ActivityRequestFocus, CollectionDescription, DiagnosticEpisode, DiagnosticSignal, ExportedRecord, SnapshotDataset,
     SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
 };
-use culprit_model::ObservationBounds;
 use culprit_model::error::Result;
 use culprit_mssql::request_work::memory::MAX_REQUEST_MEMORY_OBSERVATIONS;
-use culprit_mssql::request_work::memory::focus::GrantPoint;
-use culprit_mssql::source_read::output_grant::{OutputGrantRetentionAnswer, output_wait_ms};
+use culprit_mssql::source_read::output_grant::{OutputGrantRetentionAnswer, OutputRequest};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
+
+fn output_wait_context(request: &ActivityRequestFocus) -> OutputRequest<'_> {
+    OutputRequest {
+        receipt: &request.parent,
+        origin: request.request_origin(),
+        elapsed_ms: request.original.wait.as_ref().and_then(|wait| wait.elapsed_ms.as_deref()),
+    }
+}
 
 impl SourceReadFocus {
     pub fn output_request(&self) -> Option<&ActivityRequestFocus> {
@@ -82,18 +88,8 @@ impl SourceReadFocus {
         {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        let point = GrantPoint::new(
-            request.request_origin(),
-            &result.context.observed_from,
-            &result.context.observed_until,
-            None,
-        )
-        .ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         let mut grants = Vec::with_capacity(rows.len());
-        for (ordinal, (receipt, row)) in rows.iter().enumerate() {
-            if receipt.row_ordinal as usize != ordinal {
-                return Err(culprit_model::locate_error!(invalid()));
-            }
+        for (receipt, row) in rows {
             let original = result.point(receipt, row)?;
             let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                 crate::facts::MssqlFact::ExecutionGrant(grant),
@@ -104,44 +100,21 @@ impl SourceReadFocus {
             if !crate::telemetry::request_grant_fits_source(grant, source) {
                 return Err(culprit_model::locate_error!(invalid()));
             }
-            grants.push(grant.as_ref());
+            grants.push((*receipt, grant.as_ref()));
         }
-        let subject = point.subject_index(grants.iter().copied())?;
-        let peers = rows
-            .iter()
-            .enumerate()
-            .filter(|(index, _)| Some(*index) != subject)
-            .map(|(_, (receipt, _))| (*receipt).clone())
-            .collect();
-        let answer = OutputGrantRetentionAnswer {
-            basis: self.basis.as_ref().clone(),
-            basis_context: self.original_context(original_source)?,
-            result: capture.clone(),
-            result_context: result.context.clone(),
-            source_state: result.snapshot.coverage_state()?,
-            subject: subject.map(|index| rows[index].0.clone()),
-            peers,
-            original_wait_ms: request.original.wait.as_ref().and_then(|wait| wait.elapsed_ms.clone()),
-            observed_output_wait_ms: subject
-                .and_then(|index| {
-                    output_wait_ms(grants[index].request.as_ref().and_then(|request| request.wait.as_ref()))
-                })
-                .map(str::to_owned),
-        };
-        if !answer.is_valid() {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        Ok(answer)
+        OutputGrantRetentionAnswer::from_grants(
+            output_wait_context(request),
+            self.original_context(original_source)?,
+            capture,
+            result.context,
+            result.snapshot.coverage_state()?,
+            &grants,
+            |request| request.wait.as_ref(),
+        )
     }
 
     pub fn matches_output_grant_answer(&self, answer: &OutputGrantRetentionAnswer) -> bool {
-        matches!(&self.prerequisite,SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedClientOutputWait {request})
-            if request.output_memory_wait().is_some() && request.parent==answer.basis
-                && request.target == answer.basis_context.target
-                && request.partition == answer.basis_context.partition
-                && request.database_writable == answer.basis_context.database_writable
-                && ObservationBounds::new(&answer.basis_context.observed_from, &answer.basis_context.observed_until)
-                    .is_some_and(|bounds| bounds.contains(&request.original_observed_at))
-                && request.original.wait.as_ref().and_then(|wait|wait.elapsed_ms.as_ref())==answer.original_wait_ms.as_ref())
+        matches!(&self.prerequisite, SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedClientOutputWait { request })
+            if request.output_memory_wait().is_some() && answer.matches_request(output_wait_context(request)))
     }
 }

@@ -462,6 +462,14 @@ fn recorded_task_receipts_must_belong_to_the_observed_sql_server_population() {
     let original = fixture(true);
     let valid = answer(&original, vec![task(0), task(1)], culprit_model::coverage::SourceState::Collected);
     assert!(valid.is_valid());
+    // A genuine task may support both the checked request and its allocation observations.
+    let allocations = contribution(&valid, TemporaryResourceMechanism::UserAllocations).evidence();
+    assert_eq!(allocations, valid.checked_task_contexts.as_slice());
+    let mut substituted = valid.clone();
+    substituted.checked_task_contexts[0].payload_sha256 = digest(b"other-task-payload");
+    assert!(substituted.checked_task_contexts[0].is_valid());
+    assert!(!substituted.is_valid());
+
     let mut unobserved = valid.clone();
     unobserved.checked_task_contexts[0].row_ordinal = valid.observed_tasks;
     assert!(!unobserved.is_valid());
