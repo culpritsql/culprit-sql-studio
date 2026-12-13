@@ -5,13 +5,14 @@ use super::{
 use crate::telemetry::mssql::worker_starvation;
 use crate::telemetry::source_read::{basis_is_activity, basis_is_operational};
 use crate::telemetry::{
-    ActivityRequestFocus, CollectionDescription, CompilationAdmissionReport, DiagnosticEpisode,
-    DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal, ExportedRecord, SourceReadExecutionScope,
-    SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
+    ActivityRequestFocus, CollectionDescription, DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticReport,
+    DiagnosticSignal, ExportedRecord, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite,
+    SourceReadQuestion,
 };
 use culprit_model::error::Result;
 use culprit_model::i18n::Message;
 use culprit_model::{ActivityScopeBasis, NativeActivityIdentity};
+use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
 use culprit_mssql::{
     plan_cache::runtime::CachedStatementContext,
     query_store::identity::{query_store_query_identity_is_complete, same_query_incarnation},
@@ -271,7 +272,7 @@ impl MssqlPrerequisite {
                 .request_key(&actor.key, statement)
                 .zip(context.request_key(&participant.original.key, &participant.statement_identity))
                 .is_some_and(|(left, right)| left == right)
-            && prerequisite.matches_input(source, rows)
+            && result.matches_report(prerequisite, rows)
     }
 }
 

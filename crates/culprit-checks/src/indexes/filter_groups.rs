@@ -24,7 +24,7 @@ pub trait ScanCatalog {
 }
 
 pub fn same_keys(left: &[String], right: &[String]) -> bool {
-    super::catalog::same_key_set(left.iter().map(String::as_str), right)
+    culprit_check_kit::index_findings::same_key_set(left.iter().map(String::as_str), right)
 }
 
 /// A scan keeps the admitted plan and exact node that established its selectivity.

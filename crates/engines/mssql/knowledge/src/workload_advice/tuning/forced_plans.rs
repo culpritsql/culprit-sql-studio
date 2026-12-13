@@ -24,13 +24,18 @@ pub(super) struct SeekableScan<'a> {
 /// for a filter far narrower than an index's usual bar.
 const LOOKUPS_KEEP_AT_MOST: f64 = 0.01;
 
-pub(super) fn seekable_scan<'a>(input: &ScanInput<'a, '_>, q: &QueryStat, plan_id: &str) -> Option<SeekableScan<'a>> {
+pub(super) fn seekable_scan<'a>(
+    input: &ScanInput<'a, '_>,
+    position: usize,
+    q: &QueryStat,
+    plan_id: &str,
+) -> Option<SeekableScan<'a>> {
     // The captured plan is the one that took the most time: the forced one, once the forcing has taken hold.
     let dominant = q.workload_plans().iter().max_by(|a, b| a.total_time_ms.total_cmp(&b.total_time_ms))?;
     if dominant.id != plan_id {
         return None;
     }
-    input.evidence.plan(q)?.nodes().into_iter().find_map(|node| {
+    input.evidence.plan(position)?.nodes().into_iter().find_map(|node| {
         if node.kind != NodeKind::Scan {
             return None;
         }
@@ -140,7 +145,7 @@ impl<'s> ForcedScan<'s> {
             (Some(created), Some(forced)) => created <= forced + ZONE_UNKNOWN_SECONDS,
             _ => false,
         };
-        let impact = input.evidence.impact(query);
+        let impact = input.impact(query);
         ForcedScan {
             plan,
             query,
@@ -178,7 +183,6 @@ pub(super) fn forced_scan_decision(forced: &ForcedScan<'_>) -> Decision<()> {
 pub(super) fn forced_scan_words(
     forced: &ForcedScan<'_>,
     taken_at: &str,
-    evidence: &dyn Measurements<'_>,
     undo: Option<AdviceSql>,
     redo: Option<AdviceSql>,
 ) -> Words {
@@ -188,7 +192,7 @@ pub(super) fn forced_scan_words(
     let mut f = Words {
         title: t!(
             "check.tuning_advice.forced_scan.title",
-            statement = evidence.handle(q).words(),
+            statement = handle(q).words(),
             table = &scan.table,
             index = index
         ),
@@ -296,12 +300,7 @@ pub(super) fn forced_plans_decision(plans: &ForcedPlans<'_>, database: &str) -> 
     d
 }
 
-pub(super) fn forced_plans_words(
-    plans: &ForcedPlans<'_>,
-    taken_at: &str,
-    evidence: &dyn Measurements<'_>,
-    sql: Option<AdviceSql>,
-) -> Words {
+pub(super) fn forced_plans_words(plans: &ForcedPlans<'_>, taken_at: &str, sql: Option<AdviceSql>) -> Words {
     let kept = &plans.kept;
     let n = kept.len();
     let automatic = plans.automatic();
@@ -344,7 +343,7 @@ pub(super) fn forced_plans_words(
                 "check.tuning_advice.forced_plans.line",
                 query = &p.plan.query_id,
                 named = if p.query.is_some() { "yes" } else { "no" },
-                statement = p.query.map(|query| evidence.handle(query).words()).unwrap_or_default(),
+                statement = p.query.map(|query| handle(query).words()).unwrap_or_default(),
                 plan = &p.plan.plan_id,
                 how = how,
                 date = forced_on,

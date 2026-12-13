@@ -12,6 +12,7 @@ use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationRea
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::{coverage::SourceState, error::ErrorDetail};
 use culprit_model::{coverage::StateSourceCoverage, error::Result, error_detail::DeliveryProblem};
+use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{

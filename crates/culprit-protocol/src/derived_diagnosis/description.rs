@@ -14,7 +14,7 @@ use culprit_model::{
     plan::digest,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -57,7 +57,7 @@ impl DerivedDiagnosisDescription {
         Ok(digest(&encoded))
     }
     pub fn is_valid(&self) -> bool {
-        let mut refs = BTreeSet::new();
+        let mut refs = HashSet::new();
         self.language == "en"
             && self.display.is_valid()
             && label(&self.analyzer.component)
@@ -70,9 +70,7 @@ impl DerivedDiagnosisDescription {
             && ObservationBounds::new(&self.observed_from, &self.observed_until).is_some()
             && !self.inputs.is_empty()
             && self.inputs.len() <= MAX_SYNTHESIS_CAPTURES
-            && self.inputs.iter().all(|input| {
-                input.is_valid() && serde_json::to_vec(&input.capture.capture).is_ok_and(|key| refs.insert(key))
-            })
+            && self.inputs.iter().all(|input| input.is_valid() && refs.insert(&input.capture.capture))
             && self.output_coverage.matches_counts(self.counts)
             && self.finding_evaluations.is_valid_for(&self.inputs)
             && self.change_evaluations.len() <= MAX_SYNTHESIS_CAPTURES
@@ -113,6 +111,6 @@ impl DerivedDiagnosisDescription {
     }
     /// Structural capture membership only. The verified input/resolver owns exact row ordinal/digest authentication.
     pub fn contains_capture_for(&self, reference: &DiagnosticEvidenceRef) -> bool {
-        self.inputs.iter().any(|input| input.capture == reference.capture_ref())
+        self.inputs.iter().any(|input| reference.belongs_to(&input.capture))
     }
 }

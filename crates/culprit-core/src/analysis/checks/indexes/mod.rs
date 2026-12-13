@@ -435,6 +435,7 @@ pub(crate) fn watched_long_enough_in(snapshot: &Snapshot, profile: &culprit_mode
     diagnosis::usage(snapshot, profile).covers_week()
 }
 
+#[cfg(test)]
 pub(crate) fn redundant_indexes_in(
     snapshot: &Snapshot,
     engine: culprit_model::engine_access::EngineAccess,

@@ -1,6 +1,6 @@
 //! Immutable revisions sort by controller, episode and exact revision number.
 //! The caller supplies the authenticated body together with its original receipt.
-use super::MAX_INCIDENT_HISTORY_REVISIONS;
+use super::{MAX_INCIDENT_HISTORY_REVISIONS, revision_number};
 use crate::MAX_DIAGNOSTIC_EPISODES;
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use std::collections::BTreeMap;
@@ -23,8 +23,7 @@ pub fn ordered<'a, T: PartialEq + 'a>(
     let mut revisions = BTreeMap::new();
     for row in selected {
         let Revision { controller, episode, number, value } = row?;
-        let number =
-            number.parse::<u64>().ok().filter(|n| *n != 0).ok_or_else(|| DeliveryProblem::Integrity.error())?;
+        let number = revision_number(number).ok_or_else(|| DeliveryProblem::Integrity.error())?;
         if let Some(previous) = revisions.insert((controller, episode, number), value)
             && previous != value
         {
@@ -65,6 +64,17 @@ mod tests {
             result,
             [("a1", true), ("a2", true), ("b3", false), ("other", false), ("penultimate", false), ("last", true),]
         );
+    }
+
+    #[test]
+    fn only_a_canonical_revision_number_can_establish_a_predecessor() {
+        for number in ["0", "+1", "01", " 1", "", "18446744073709551616"] {
+            let row = Revision { controller: 2, episode: "a", number, value: &() };
+            let Err(error) = ordered([Ok(row)].into_iter()) else {
+                panic!("noncanonical revision {number:?} was accepted")
+            };
+            assert_eq!(error.detail, DeliveryProblem::Integrity.error().detail);
+        }
     }
 
     #[test]

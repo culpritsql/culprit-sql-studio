@@ -13,8 +13,7 @@ use culprit_protocol::synthesis_output_budget::incident_queries::{attribution, v
 use culprit_protocol::{
     ActivityWaitOwner, DiagnosticEvidenceRef, IncidentDatabaseSelector, NativeRecordIdentity, TelemetryStream,
     derived_diagnosis::{
-        DerivedChangeEvaluation, DerivedDiagnosisDescription, MAX_DERIVED_RECORD_BYTES, MAX_DERIVED_REFERENCES,
-        MAX_DERIVED_SQL_BYTES,
+        DerivedDiagnosisDescription, MAX_DERIVED_RECORD_BYTES, MAX_DERIVED_REFERENCES, MAX_DERIVED_SQL_BYTES,
     },
 };
 
@@ -47,12 +46,6 @@ fn sql_payload(payload: &DefinitionPayload) -> bool {
             DefinitionPayload::Available { text, .. } => text.len() <= MAX_DERIVED_SQL_BYTES,
             DefinitionPayload::Unavailable { .. } => true,
         }
-}
-fn revision_number(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 20
-        && value.bytes().all(|byte| byte.is_ascii_digit())
-        && value.parse::<u64>().is_ok_and(|revision| revision > 0 && revision.to_string() == value)
 }
 impl DerivedCaller {
     pub fn is_valid(&self) -> bool {
@@ -148,28 +141,7 @@ impl DerivedIncident {
     }
     pub fn is_valid(&self) -> bool {
         public_context(&self.analysis_id, &self.database, &self.display)
-            && self.revision_reference.is_valid()
-            && self.revision_reference.native_key
-                == (NativeRecordIdentity::Operational {
-                    source: DIAGNOSTICS_SOURCE.into(),
-                    key: self.entry.revision_id.clone(),
-                })
-            && self.entry.controller_version > 0
-            && valid_digest(&self.entry.episode_id)
-            && valid_digest(&self.entry.revision_id)
-            && valid_digest(&self.entry.target_id)
-            && valid_digest(&self.entry.scope_id)
-            && revision_number(&self.entry.revision)
-            && match self.entry.previous_revision.as_deref() {
-                None => self.entry.revision == "1",
-                Some(previous) => {
-                    revision_number(previous)
-                        && previous.parse::<u64>().ok().and_then(|number| number.checked_add(1))
-                            == self.entry.revision.parse::<u64>().ok()
-                }
-            }
-            && utc(&self.entry.recorded_at)
-            && self.entry.original.as_ref().is_none_or(|reference| *reference == self.revision_reference)
+            && self.entry.matches_revision(&self.revision_reference, DIAGNOSTICS_SOURCE)
             && prose(&self.victim_summary)
             && prose(&self.developer_action)
             && prose(&self.verification)
@@ -260,48 +232,27 @@ impl DerivedChange {
         self.is_valid()
             && self.analysis_id == description.analysis_id
             && self.display == description.display
-            && self.matches_replication_evaluation(description)
+            && self.matches_evaluation(description)
             && self.referenced_evidence().all(|reference| description.contains_capture_for(reference))
     }
-    fn matches_replication_evaluation(&self, description: &DerivedDiagnosisDescription) -> bool {
-        if self.change.kind != culprit_model::events::EventKind::Replication {
-            return true;
-        }
-        let [previous, current] = self.inputs.as_slice() else { return false };
-        fn source(reference: &DiagnosticEvidenceRef) -> Option<&str> {
-            match &reference.native_key {
-                NativeRecordIdentity::Replication { source, .. } | NativeRecordIdentity::Operational { source, .. } => {
-                    Some(source)
-                }
-                _ => None,
+    fn matches_evaluation(&self, description: &DerivedDiagnosisDescription) -> bool {
+        use culprit_model::events::{EventKind, EventSource};
+        let event = &self.change;
+        match event.kind {
+            EventKind::Replication => {
+                event.source == EventSource::Scans
+                    && self.database.is_none()
+                    && description.matches_replication_change(event.after.as_deref(), &event.at, &self.inputs)
             }
+            EventKind::Setting => description.matches_settings_change(
+                event.source,
+                event.object.as_deref(),
+                event.after.as_deref(),
+                &event.at,
+                &self.inputs,
+            ),
+            _ => true,
         }
-        self.change.source == culprit_model::events::EventSource::Scans
-            && self.database.is_none()
-            && source(previous).is_some_and(|name| source(current) == Some(name))
-            && previous.stream == current.stream
-            && previous.capture != current.capture
-            && description.change_evaluations.iter().any(|evaluation| {
-                let DerivedChangeEvaluation::Replication {
-                    previous_input,
-                    current_input,
-                    observed_after,
-                    observed_until,
-                } = evaluation
-                else {
-                    return false;
-                };
-                self.change.after.as_ref() == Some(observed_after)
-                    && &self.change.at == observed_until
-                    && description
-                        .inputs
-                        .get(usize::from(*previous_input))
-                        .is_some_and(|input| input.capture == previous.capture_ref())
-                    && description
-                        .inputs
-                        .get(usize::from(*current_input))
-                        .is_some_and(|input| input.capture == current.capture_ref())
-            })
     }
 }
 impl DerivedDiagnosis {

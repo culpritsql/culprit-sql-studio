@@ -91,9 +91,9 @@ mod mysql;
 #[cfg(test)]
 pub(in crate::telemetry) use mssql::compiler_admission;
 pub use mssql::{
-    CachedRuntimeRead, CachedRuntimeReadOrigin, CleanupSnapshot, CompilationSnapshot, CompilerAdmissionReferences,
-    CompilerAdmissionSnapshot, CompilerWaiterObservation, ExecutionGrantObservation, HyperscaleLogComponentRead,
-    MAX_CLEANUP_OBSERVATIONS, MssqlCurrentExecutionProfilePoint, MssqlPageTaskHolder, MssqlPageTaskHolderPoint,
+    CachedRuntimeRead, CachedRuntimeReadOrigin, CleanupSnapshot, CompilationSnapshot, CompilerAdmissionSnapshot,
+    CompilerWaiterObservation, ExecutionGrantObservation, HyperscaleLogComponentRead, MAX_CLEANUP_OBSERVATIONS,
+    MssqlCurrentExecutionProfilePoint, MssqlPageTaskHolder, MssqlPageTaskHolderPoint,
     MssqlPoolOperationalRead, MssqlWorkerRequest, MssqlWorkerStarvationPoint, PageTaskHolderFocus,
     PageTaskHolderObservation, PageWaitObservation, PageWaitSnapshot, PageWaitWriterCandidate, PageWaitWriterFocus,
     PageWaitWriterObservation, PageWaitWriterRequest, RecordedChangeCaptureHistories, RequestMemorySnapshot,
@@ -243,14 +243,14 @@ pub use diagnostic_observation::{
     observe_diagnostic_original, observe_diagnostic_page_task,
 };
 pub use diagnostics::{
-    CompilationAdmissionReport, DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticCheckpoint,
-    DiagnosticCheckpointPart, DiagnosticEpisode, DiagnosticInputIneligibility, DiagnosticInputQualification,
-    DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision,
-    DiagnosticScope, DiagnosticSignal, DiagnosticSourceKind, MAX_DIAGNOSTIC_INPUTS, OriginalIncidentDetail,
-    OriginalObservationVerdict, PageFocusPrerequisite, PageSelectionPrerequisite, ProviderIncident,
-    ProviderIncidentSource, ReplicationIncident, ReportActivityEvidence, diagnostic_baseline_can_resolve,
-    diagnostic_original_input_qualification, diagnostic_original_observed_until, diagnostic_original_source_kind,
-    mysql_purged_gtids_from_observation, original_revision,
+    DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticCheckpoint, DiagnosticCheckpointPart,
+    DiagnosticEpisode, DiagnosticInputIneligibility, DiagnosticInputQualification, DiagnosticOriginalCondition,
+    DiagnosticPopulation, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision, DiagnosticScope,
+    DiagnosticSignal, DiagnosticSourceKind, MAX_DIAGNOSTIC_INPUTS, OriginalIncidentDetail, OriginalObservationVerdict,
+    PageFocusPrerequisite, PageSelectionPrerequisite, ProviderIncident, ProviderIncidentSource, ReplicationIncident,
+    ReportActivityEvidence, diagnostic_baseline_can_resolve, diagnostic_original_input_qualification,
+    diagnostic_original_observed_until, diagnostic_original_source_kind, mysql_purged_gtids_from_observation,
+    original_revision,
 };
 pub use fleet::{FleetInventory, FleetSchedule, FleetTarget, ScheduledCollection};
 pub use focus::{

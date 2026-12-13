@@ -307,6 +307,13 @@ fn full_event_original_is_authenticated_even_when_its_compact_native_relation_is
             event.intent.focus.activity_participant_mut().unwrap().original.elapsed_ms = Some("90001".into());
         } else {
             event.intent.focus.activity_participant_mut().unwrap().parent.row_ordinal += 1;
+            assert!(event.matches_episode(&before));
+            // The same record at two positions is already inconsistent without a storage read.
+            assert!(
+                DiagnosticRevision::with_investigation(&before, before.clone(), event.clone(), ANALYZED_AT).is_err()
+            );
+            // A distinct, plausible receipt must still be checked against the original capture.
+            event.intent.focus.activity_participant_mut().unwrap().parent.record_id = digest(b"another activity row");
         }
         assert!(event.matches_episode(&before));
         let revision =

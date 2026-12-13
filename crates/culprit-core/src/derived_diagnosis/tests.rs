@@ -565,8 +565,7 @@ fn unknown_owner_and_missing_role_shape_never_authenticate_an_established_query_
     );
 }
 
-#[test]
-fn zero_setting_changes_keep_exact_comparison_scope_and_plan_identity_without_a_schema_absence_claim() {
+fn settings_description() -> DerivedDiagnosisDescription {
     let mut header = description();
     header.inputs = ["settings-before", "settings-after"]
         .into_iter()
@@ -581,7 +580,6 @@ fn zero_setting_changes_keep_exact_comparison_scope_and_plan_identity_without_a_
             }),
         })
         .collect();
-    let before = header.expected_analysis_id().unwrap();
     header.change_evaluations.push(DerivedChangeEvaluation::Settings {
         previous_input: 0,
         current_input: 1,
@@ -589,7 +587,15 @@ fn zero_setting_changes_keep_exact_comparison_scope_and_plan_identity_without_a_
         observed_until: "2026-11-21T09:00:01Z".into(),
     });
     header.analysis_id = header.expected_analysis_id().unwrap();
-    assert_ne!(header.analysis_id, before);
+    header
+}
+
+#[test]
+fn zero_setting_changes_keep_exact_comparison_scope_and_plan_identity_without_a_schema_absence_claim() {
+    let header = settings_description();
+    let mut before = header.clone();
+    before.change_evaluations.clear();
+    assert_ne!(header.analysis_id, before.expected_analysis_id().unwrap());
     assert!(header.is_valid());
     assert_eq!(header.counts.changes, 0);
     assert!(header.limitations().iter().any(|reason| reason.contains("configuration values")));
@@ -616,6 +622,100 @@ fn zero_setting_changes_keep_exact_comparison_scope_and_plan_identity_without_a_
         assert!(!invalid.is_valid(), "{case}");
     }
 }
+#[test]
+fn rekeying_a_settings_evaluation_cannot_replace_the_original_acquisition_clocks() {
+    let mut header = settings_description();
+    // Equivalent spellings are the same instant, including the canonical nanosecond form.
+    header.inputs[0].catalog.as_mut().unwrap().observed_from = "2026-11-21T08:00:00.000000000Z".into();
+    header.analysis_id = header.expected_analysis_id().unwrap();
+    assert!(header.is_valid());
+    for case in ["start", "end", "overlap", "reversed"] {
+        let mut changed = header.clone();
+        let DerivedChangeEvaluation::Settings { observed_after, observed_until, .. } =
+            &mut changed.change_evaluations[0]
+        else {
+            panic!()
+        };
+        match case {
+            "start" => *observed_after = "2026-11-21T08:00:00.000000001Z".into(),
+            "end" => *observed_until = "2026-11-21T09:00:01.000000001Z".into(),
+            "overlap" => {
+                changed.inputs[0].catalog.as_mut().unwrap().observed_until = "2026-11-21T09:00:00.000000001Z".into()
+            }
+            "reversed" => changed.inputs.swap(0, 1),
+            _ => unreachable!(),
+        }
+        changed.analysis_id = changed.expected_analysis_id().unwrap();
+        assert!(!changed.is_valid(), "{case}");
+    }
+}
+
+#[test]
+fn a_named_settings_event_keeps_both_ordered_native_receipts_and_the_recorded_change_bounds() {
+    let header = settings_description();
+    let receipts = ["settings-before", "settings-after"].map(|id| {
+        let mut row = reference(id);
+        row.stream = TelemetryStream::SettingObservations;
+        row.batch_id = batch_id(id, row.stream).unwrap();
+        row.native_key = NativeRecordIdentity::Setting {
+            source: "native-settings".into(),
+            namespace: "server".into(),
+            name: "MAXDOP".into(),
+        };
+        row
+    });
+    let mut change = ChangeEvent::new(
+        EventKind::Setting,
+        EventSource::Scans,
+        "MAXDOP",
+        "2026-11-21T09:00:01Z",
+        culprit_model::message!("engine.history.setting_changed", name = "MAXDOP", from = "0", to = "8"),
+    )
+    .action(culprit_model::events::EventAction::Changed)
+    .object("MAXDOP");
+    change.after = Some("2026-11-21T08:00:00Z".into());
+    let row = DerivedChange {
+        analysis_id: header.analysis_id.clone(),
+        database: Some(IncidentDatabaseSelector::from_route(&database()).unwrap()),
+        display: header.display.clone(),
+        change,
+        inputs: receipts.into(),
+    };
+    assert!(row.fits_description(&header));
+    for case in ["reversed", "unpaired", "omitted", "different-name", "foreign-clock"] {
+        let mut changed = row.clone();
+        match case {
+            "reversed" => changed.inputs.swap(0, 1),
+            "unpaired" => changed.inputs.truncate(1),
+            "omitted" => changed.inputs.clear(),
+            "different-name" => {
+                let NativeRecordIdentity::Setting { name, .. } = &mut changed.inputs[1].native_key else { panic!() };
+                *name = "another-setting".into();
+            }
+            "foreign-clock" => changed.change.at = "2026-11-21T09:00:01.000000001Z".into(),
+            _ => unreachable!(),
+        }
+        assert!(!changed.fits_description(&header), "{case}");
+    }
+}
+
+#[test]
+fn replication_growth_requires_distinct_instants_even_with_different_fractional_precision() {
+    let mut inputs = settings_description().inputs;
+    for input in &mut inputs {
+        input.role = DerivedInputRole::Observation;
+        input.catalog = None;
+    }
+    let comparison = |until: &str| DerivedChangeEvaluation::Replication {
+        previous_input: 0,
+        current_input: 1,
+        observed_after: "2026-11-21T08:00:00Z".into(),
+        observed_until: until.into(),
+    };
+    assert!(comparison("2026-11-21T08:00:00.000000001Z").is_valid_for(&inputs));
+    assert!(!comparison("2026-11-21T08:00:00.000000000Z").is_valid_for(&inputs));
+}
+
 #[test]
 fn derived_change_redaction_preserves_saved_catalog_authority_and_raw_detail_while_locales_are_explicit() {
     let mut row = DerivedChange {

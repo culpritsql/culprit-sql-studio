@@ -5,7 +5,6 @@ use super::{
     DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticRevision, FocusSourceState, ReferencedObservation,
     Result, SourceObservation, TelemetryRecord, invalid,
 };
-use crate::telemetry::CompilationAdmissionReport;
 use culprit_protocol::CollectionTarget;
 
 pub type DiagnosticCompilerRow<'a> = ReferencedObservation<'a, crate::Observation>;
@@ -35,12 +34,12 @@ pub fn analyze_diagnostic_compilation_admission(
         || previous.target != result.focus.target
         || input.source_scope_id != source.captured_range()?.scope_id
         || rows.len() != snapshot.records as usize
-        || !result.matches_observations(rows.iter().map(|row| row.observation))
         || intent.is_some_and(|intent| !intent.matches_result_source(source))
         || matches!(source.target, CollectionTarget::Shared(_)) && intent.is_none()
     {
         return Err(culprit_model::locate_error!(invalid()));
     }
+    let report = result.report(rows.iter().map(|row| (row.reference, row.observation)))?;
     for row in rows {
         if row.reference.capture_ref() != *input {
             return Err(culprit_model::locate_error!(invalid()));
@@ -55,24 +54,8 @@ pub fn analyze_diagnostic_compilation_admission(
             && before.matches_compilation_admission_focus(&result.focus)
             && intent.is_none_or(|intent| intent.matches_episode(before))
         {
-            if let Some(waiter) = rows.iter().find(|row| {
-                matches!(
-                    row.observation.body,
-                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                        crate::facts::MssqlFact::CompilerWaiter(_)
-                    ))
-                )
-            }) {
-                next.report = Some(DiagnosticReport::CompilationAdmission {
-                    report: Box::new(CompilationAdmissionReport {
-                        observation: waiter.reference.clone(),
-                        gateways: rows
-                            .iter()
-                            .filter(|row| matches!(row.observation.body, crate::ObservationBody::CounterSet(_)))
-                            .map(|row| row.reference.clone())
-                            .collect(),
-                    }),
-                });
+            if let Some(report) = &report {
+                next.report = Some(DiagnosticReport::CompilationAdmission { report: Box::new(report.clone()) });
                 next.analysis = if snapshot.sources.iter().all(|source| source.complete_scope) {
                     DiagnosticAnalysisStatus::Analyzed
                 } else {

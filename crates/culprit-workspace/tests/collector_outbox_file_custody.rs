@@ -1,6 +1,5 @@
 //! Native header and record custody through the domain-parameterized file writer.
 use culprit_admission::durable_fs;
-use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::{BuiltinCaptureFiles, DiagnosticInvestigationLineage, ObservationReferences};
 use culprit_model::{Result, t};
 use culprit_workspace::collector::capture::{CaptureAdmission, test_capture_admission};
