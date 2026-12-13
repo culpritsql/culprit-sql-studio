@@ -50,12 +50,13 @@ impl Observation {
 
     pub(crate) fn request_work_entry(
         &self,
+        context: &culprit_protocol::NativeReadContext,
     ) -> Result<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry> {
         let invalid = || locate_error!(Error::invalid(t!("view.current_request_work.invalid")));
         if !self.is_valid() {
             return Err(invalid());
         }
-        self.body.engine_fact().ok_or_else(invalid)?.request_work_entry()
+        self.body.engine_fact().ok_or_else(invalid)?.request_work_entry(context)
     }
 
     pub(crate) fn maintenance_progress_entry(&self) -> Result<crate::MaintenanceProgressEntry> {

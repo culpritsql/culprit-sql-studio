@@ -7,6 +7,7 @@ pub mod cleanup;
 pub mod commit_pipeline;
 pub mod comparison;
 pub mod connection_outcomes;
+pub mod current_request_work;
 pub mod dashboard;
 pub mod digest;
 pub mod drift;
