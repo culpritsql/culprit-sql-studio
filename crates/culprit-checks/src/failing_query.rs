@@ -105,7 +105,7 @@ impl Diagnosis for FailureDiagnosis {
             }
             let aborted = costs.aborted.unwrap_or(0.0);
             let failed = costs.failed.unwrap_or(0.0);
-            let timeout = costs.aborted_mean_ms.and_then(looks_like_timeout).filter(|_| aborted >= failed);
+            let timeout = client_timeout(aborted, failed, costs.aborted_mean_ms);
             // Old cumulative failures only establish a current concern when a recent native error was captured.
             let recent = windowed || costs.top_error.is_some();
             let often = workload_at_least(workload, scan.server(), profile, query, unfinished, 10.0);
@@ -199,8 +199,16 @@ fn metrics(runs: &FailingRuns<'_>) -> Vec<MetricEvidence> {
     metrics
 }
 
+pub(crate) fn every_run(rate: f64) -> bool {
+    rate >= 0.999
+}
+
 /// A client command timeout: cancelled runs that last about as long as a common default (30 s, 60 s…).
-fn looks_like_timeout(mean_ms: f64) -> Option<f64> {
+pub(crate) fn client_timeout(aborted: f64, failed: f64, mean_ms: Option<f64>) -> Option<f64> {
+    if aborted <= 0.0 || aborted < failed {
+        return None;
+    }
+    let mean_ms = mean_ms?;
     [15.0, 30.0, 60.0, 120.0].into_iter().find(|s| (mean_ms / 1000.0 - s).abs() <= s * 0.1)
 }
 
@@ -210,7 +218,7 @@ fn words(wording: &Wording<'_>, runs: &FailingRuns<'_>, diagnosis: &FailureDiagn
     let (unfinished, rate, aborted, failed, timeout) = (*unfinished, *rate, *aborted, *failed, *timeout);
     let handle = capitalize(&(diagnosis.handle)(q).words());
     // How often, as the title's select reads it: on every run, or a share of the time.
-    let (how_often, share) = (if rate >= 0.999 { "every" } else { "share" }, format::percent(rate));
+    let (how_often, share) = (if every_run(rate) { "every" } else { "share" }, format::percent(rate));
     // A statement that stopped running is told in the past.
     let tense = if wording.tense() == Tense::Historical { "past" } else { "present" };
     let mut title_message = None;

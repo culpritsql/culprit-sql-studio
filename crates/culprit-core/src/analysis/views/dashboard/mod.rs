@@ -332,7 +332,7 @@ pub(super) fn missing_reason(s: &Snapshot, capability: Capability) -> Option<&cr
 }
 
 pub(super) fn setting<'a>(s: &'a Snapshot, name: &str) -> Option<&'a str> {
-    s.settings.iter().find(|x| x.name.eq_ignore_ascii_case(name)).map(|x| x.value.as_str())
+    s.setting(name).map(|setting| setting.value.as_str())
 }
 
 pub(super) fn map_key(k: TileKeyOutput) -> TileKey {

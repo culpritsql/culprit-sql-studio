@@ -1,12 +1,9 @@
 //! Core adapter for the dashboard's waits tile and engine-specific missing-waits tile.
 
-use culprit_checks::views::dashboard::{
-    is_off,
-    waits::{WaitsTileInput, waits as portable_waits},
-};
+use culprit_checks::views::dashboard::waits::{WaitsTileInput, waits as portable_waits};
 use culprit_model::{Capability, Profile, WaitScope, format, t};
 
-use super::{Snapshot, Tile, TileKey, TileStatus, family_in, map_tile, missing_reason, setting};
+use super::{Snapshot, Tile, TileKey, TileStatus, family_in, map_tile, missing_reason};
 
 pub(super) fn waits(s: &Snapshot, owner: crate::ResolvedEngine, profile: &Profile) -> Tile {
     let report = crate::analysis::waits::explain_with(s, owner, profile);
@@ -49,7 +46,7 @@ pub(super) fn waits_missing(s: &Snapshot, owner: crate::ResolvedEngine, profile:
         }
         MissingWaitEvidence::SampledSessions => {
             let mut tile = Tile::new(TileKey::Waits, TileStatus::Unavailable, t!("view.dashboard.waits.postgres"));
-            if is_off(setting(s, "track_io_timing")) {
+            if s.setting("track_io_timing").is_some_and(|setting| setting.is_off()) {
                 let change = crate::analysis::support::setting_change_in(
                     &s.server,
                     "track_io_timing",

@@ -3,7 +3,7 @@
 #[cfg(test)]
 use culprit_checks::views::dashboard::signal_tiles::coherent_latency;
 use culprit_checks::views::dashboard::{
-    MetricFormat, TileMetricOutput, is_off,
+    MetricFormat, TileMetricOutput,
     signal_tiles::{
         self as portable, ConnectionsTileInput, FailuresTileInput, LockedCheckSummary, ReplicationTileInput,
         StatisticsTileInput, StorageTileInput, TileFindingRef,
@@ -60,7 +60,7 @@ pub(super) fn storage(report: &Report, profile: &Profile) -> Tile {
     let family = family_in(&s.server, profile);
     let recorded = s.pressure.as_ref().map_or(&[][..], |pressure| pressure.files.as_slice());
     let missing_reason = profile.missing_storage_latency_reason(
-        is_off(setting(s, "track_io_timing")),
+        s.setting("track_io_timing").is_some_and(|setting| setting.is_off()),
         s.server.has(Capability::PerformanceSchema),
         family,
     );

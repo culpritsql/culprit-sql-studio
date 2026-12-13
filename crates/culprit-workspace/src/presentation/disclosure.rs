@@ -376,6 +376,7 @@ fn project_summary(
         no_workload,
         runs_said,
         over_scans,
+        workload_assessment: _, // Numeric evidence and closed enums only, in workload order.
         index_notes,
         index_counting,
         foreign_key_indexes,

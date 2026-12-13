@@ -95,6 +95,7 @@ pub(crate) fn run(ws: &Workspace, args: LintSqlArgs, out: &Out) -> culprit_core:
         no_workload: None,
         runs_said: Vec::new(),
         over_scans: Vec::new(),
+        workload_assessment: None,
         index_notes: Vec::new(),
         index_counting: String::new(),
         foreign_key_indexes: Vec::new(),

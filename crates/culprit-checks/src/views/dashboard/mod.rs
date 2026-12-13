@@ -20,9 +20,6 @@ pub mod signal_tiles;
 pub mod top_queries;
 pub mod waits;
 
-/// Below this many hours, per-day figures would be forecasts from a sliver of data.
-pub const PER_DAY_MIN_HOURS: f64 = 20.0;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TileKeyOutput {
     DbTime,
@@ -259,10 +256,6 @@ pub fn severity_status(s: Severity) -> TileStatusOutput {
         Severity::Medium => TileStatusOutput::Watch,
         Severity::Low => TileStatusOutput::Info,
     }
-}
-
-pub fn is_off(value: Option<&str>) -> bool {
-    value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "off" | "0" | "false" | "no"))
 }
 
 /// A signal's value as a person reads it, with its unit.
