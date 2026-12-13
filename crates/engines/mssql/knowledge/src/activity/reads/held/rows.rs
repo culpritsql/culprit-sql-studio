@@ -6,7 +6,7 @@ use crate::row::{boolean, integer, invalid_data, optional_counter, optional_text
 use crate::sql_time::native_time;
 use culprit_model::plan::{ActivityClient, DefinitionPayload, PayloadUnavailable};
 use culprit_model::{ActivityKey, ActivityScopeBasis, NativeActivityIdentity, ResolvedEngine, Result};
-use culprit_protocol::activity::{ActivityCounters, ActivityFrameParticipant, ActivityWait};
+use culprit_protocol::activity::{ActivityCounters, ActivityWait};
 use culprit_protocol::{ActivityBlockingStatus, ActivityWaitOwner, TransactionWaitOwner, UnknownWaitOwner};
 
 pub use crate::activity::reads::fields::{age, value};

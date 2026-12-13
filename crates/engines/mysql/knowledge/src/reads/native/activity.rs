@@ -10,7 +10,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CollectionBudget, CollectionStop,
-    activity::{ActivityBlockingStatus, ActivityCounters, ActivityFrameParticipant, ActivityIndex, ActivityWait},
+    activity::{ActivityBlockingStatus, ActivityCounters, ActivityIndex, ActivityWait},
 };
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod test_support;

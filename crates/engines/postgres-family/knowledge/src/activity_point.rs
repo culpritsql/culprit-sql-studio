@@ -11,7 +11,6 @@ use culprit_protocol::{
     CollectionStop,
     activity::{ActivityBlockingStatus, ActivityCounters, ActivityPoint, ActivitySession, ActivityWait},
 };
-use serde::Deserialize;
 
 pub type BackendPoint = ActivityPoint<BackendSample, std::convert::Infallible>;
 
