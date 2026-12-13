@@ -180,12 +180,14 @@ fn generated_name(profile: &Profile, table: &str, keys: &[String]) -> String {
     if profile.preserves_generated_index_name_case() { name } else { name.to_ascii_lowercase() }
 }
 
+/// Linting and generated SQL must use the same edition decision.
+pub fn supports_online_index_in(server: &ServerInfo, profile: &Profile) -> bool {
+    &server.engine == profile.id
+        && profile.server_policy(server).is_ok_and(|policy| profile.supports_online_rebuild(policy))
+}
+
 fn online_mode(server: &ServerInfo, profile: &Profile) -> Online {
-    if profile.server_policy(server).is_ok_and(|policy| profile.supports_online_rebuild(policy)) {
-        Online::Yes
-    } else {
-        Online::No
-    }
+    if supports_online_index_in(server, profile) { Online::Yes } else { Online::No }
 }
 
 impl IndexTarget<'_> {
