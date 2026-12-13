@@ -4,6 +4,10 @@ use culprit_core::evidence::NativeProjection;
 use culprit_core::telemetry::MysqlReplicationGauge;
 use culprit_model::events::EventKind;
 use culprit_mysql_knowledge::incidents::MysqlPurgedGtids;
+use culprit_protocol::{
+    counter_history::HistoryBoundary,
+    replication_pressure::{ReplicationReadings, ReplicationSource, replication_history, replication_scope_complete},
+};
 
 fn galera_sample(
     case: crate::capture_fixtures::galera::GaleraCase,
@@ -123,7 +127,7 @@ fn replication_history_requires_consecutive_unambiguous_captures() {
     let (increase, _) = galera_sample(Queued, 3, 200);
     let (future, _) = galera_sample(Queued, 5, 0);
     let history = |candidates: &[&CollectionDescription]| {
-        ReplicationHistory::select(&anchor, candidates.iter().copied().enumerate()).unwrap()
+        replication_history(&anchor, candidates.iter().copied().enumerate()).unwrap()
     };
     let ordered = history(&[&future, &earliest, &increase, &baseline]);
     assert_eq!(ordered.preceding, [2, 3]);
@@ -132,11 +136,11 @@ fn replication_history_requires_consecutive_unambiguous_captures() {
     let (partial, _) = galera_sample(crate::capture_fixtures::galera::GaleraCase::Partial, 3, 200);
     let interrupted = history(&[&baseline, &partial]);
     assert!(interrupted.preceding.is_empty());
-    assert_eq!(interrupted.boundary, Some(ReplicationHistoryBoundary::UnqualifiedCapture));
+    assert_eq!(interrupted.boundary, Some(HistoryBoundary::UnqualifiedCapture));
 
     let tied = history(&[&earliest, &increase, &increase]);
     assert!(tied.preceding.is_empty());
-    assert_eq!(tied.boundary, Some(ReplicationHistoryBoundary::AmbiguousClock));
+    assert_eq!(tied.boundary, Some(HistoryBoundary::AmbiguousClock));
 
     let mut overlapping = baseline.clone();
     let SourceObservation::Snapshot {
@@ -164,7 +168,7 @@ fn replication_history_requires_consecutive_unambiguous_captures() {
     metadata.observed_at.clone_from(&snapshot.observed_from);
     let interrupted = history(&[&increase, &crossing]);
     assert!(interrupted.preceding.is_empty());
-    assert_eq!(interrupted.boundary, Some(ReplicationHistoryBoundary::AmbiguousClock));
+    assert_eq!(interrupted.boundary, Some(HistoryBoundary::AmbiguousClock));
 }
 
 #[test]
@@ -185,15 +189,15 @@ fn replication_predecessors_keep_the_exact_hour_and_reject_one_more_nanosecond()
         metadata.observed_at = "2019-12-31T23:03:59Z".into();
         snapshot.observed_from.clone_from(&metadata.observed_at);
         snapshot.observed_until = until.into();
-        assert!(replication_trend_context(&prior).is_some());
-        ReplicationHistory::select(&anchor, [(17, &prior)]).unwrap()
+        assert!(prior.replication_trend_context().is_some());
+        replication_history(&anchor, [(17, &prior)]).unwrap()
     };
     let exact = at("2019-12-31T23:04:00Z");
     assert_eq!(exact.preceding, [17]);
     assert_eq!(exact.boundary, None);
     let stale = at("2019-12-31T23:03:59.999999999Z");
     assert!(stale.preceding.is_empty());
-    assert_eq!(stale.boundary, Some(ReplicationHistoryBoundary::OutsideWindow));
+    assert_eq!(stale.boundary, Some(HistoryBoundary::OutsideWindow));
 }
 
 #[test]

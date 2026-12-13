@@ -1,14 +1,15 @@
 //! Indexed, authenticated endpoints yield replayable replication changes. No source connection is involved.
 use super::{
-    ChangeEvent, EventKind, EventSource, LocalizedText, OriginalProjection, ReplicationHistory, ReplicationReadings,
-    Result, capacity, invalid, replication_scope_complete, replication_trend_context,
+    ChangeEvent, EventKind, EventSource, LocalizedText, OriginalProjection, ReplicationGauge, Result, capacity, invalid,
 };
 use crate::evidence::NativeProjection;
 use culprit_evidence::original_projection::changes::ChangeRows;
 use culprit_model::locate_error;
 use culprit_model::t;
 use culprit_model::{plan::digest, time::canonical_time};
-use culprit_protocol::replication_pressure::ReplicationMeasurement;
+use culprit_protocol::replication_pressure::{
+    ReplicationMeasurement, ReplicationReadings, ReplicationSource, replication_history, replication_scope_complete,
+};
 use culprit_protocol::{NativeReadContext, derived_diagnosis::DerivedChangeEvaluation};
 
 pub(super) struct ReplicationComparison<'a> {
@@ -22,14 +23,14 @@ pub(super) struct ReplicationComparison<'a> {
 impl<'a> ReplicationComparison<'a> {
     pub fn select(originals: &[&'a dyn OriginalProjection<NativeProjection>]) -> Result<Option<Self>> {
         let after = *originals.first().ok_or_else(|| locate_error!(invalid()))?;
-        let Some(later) = replication_trend_context(after.source()) else { return Ok(None) };
-        let history = ReplicationHistory::select(
+        let Some(later) = after.source().replication_trend_context() else { return Ok(None) };
+        let history = replication_history(
             after.source(),
             originals.iter().enumerate().skip(1).map(|(index, original)| (index, original.source())),
         )?;
         let Some(&index) = history.preceding.first() else { return Ok(None) };
         let before = originals[index];
-        let earlier = replication_trend_context(before.source()).ok_or_else(|| locate_error!(invalid()))?;
+        let earlier = before.source().replication_trend_context().ok_or_else(|| locate_error!(invalid()))?;
         if !complete(before) || !complete(after) {
             return Ok(None);
         }
@@ -75,6 +76,6 @@ impl<'a> ReplicationComparison<'a> {
 fn complete(original: &dyn OriginalProjection<NativeProjection>) -> bool {
     original.is_read_complete() && replication_scope_complete(original.source())
 }
-fn gauges(original: &dyn OriginalProjection<NativeProjection>) -> Result<ReplicationReadings> {
+fn gauges(original: &dyn OriginalProjection<NativeProjection>) -> Result<ReplicationReadings<ReplicationGauge>> {
     ReplicationReadings::from_records(original.source(), original.records().iter().map(|row| &row.row().record))
 }

@@ -3,52 +3,19 @@ use super::{
     CollectionDescription, Deserialize, Serialize, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, TS,
     TelemetryRecord,
 };
-use culprit_model::identity::NativeIdentity;
+use crate::telemetry::ProviderIncidentSource;
 pub use culprit_mysql_knowledge::replication_trends::MysqlReplicationGauge;
+use culprit_postgres_knowledge::incident_history::PostgresIncidentFamily;
 pub use culprit_postgres_knowledge::replication::PostgresReplicationGauge;
+use culprit_protocol::replication_pressure::{ReplicationGaugeSample, ReplicationHeader, ReplicationSource};
 use culprit_protocol::{
     NativeReadContext, NativeRecordIdentity, TelemetryStream, replication_pressure::ReplicationMeasurement,
 };
 mod channels;
 mod member_history;
 pub(in crate::telemetry) use member_history::{ReplicationMemberReceipt, member_reading_in_capture};
-mod history;
-mod pressure;
-mod readings;
-pub use culprit_protocol::replication_pressure::ReplicationPressurePoint;
-pub use history::{REPLICATION_PRESSURE_CAPTURE_COUNT, ReplicationHistory, ReplicationHistoryBoundary};
 pub type ReplicationPressureTrigger =
     culprit_protocol::replication_pressure::ReplicationPressureTrigger<ReplicationGauge>;
-pub use readings::{
-    ReplicationGaugeKey, ReplicationGaugeReading, ReplicationPressureConfirmation, ReplicationReadings,
-    replication_scope_complete,
-};
-
-pub fn replication_trend_context(source: &CollectionDescription) -> Option<NativeReadContext> {
-    if let Some(original) = source.replication_original() {
-        return Some(original.context);
-    }
-    match &source.observation {
-        SourceObservation::Snapshot {
-            snapshot,
-            header: Some(SnapshotCaptureHeader::Acquisition { execution, .. }),
-            scope: None,
-        } if snapshot.dataset == SnapshotDataset::Replication
-            && crate::engines::native_spec_for_id(&source.target.engine())
-                .replication_channel()
-                .is_some_and(|policy| policy.source == source.source.as_str())
-            && source.target.database().is_some()
-            && execution.target == source.target
-            && execution.partition == source.partition
-            && execution.has_qualified_local_owner()
-            && execution.database_writable.is_some()
-            && source.partition_is_consistent() =>
-        {
-            Some(*execution.clone())
-        }
-        _ => None,
-    }
-}
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[ts(export)]
@@ -97,41 +64,82 @@ impl ReplicationGauge {
     }
 }
 
-impl From<culprit_mysql_knowledge::replication_trends::GaugeSample> for ReplicationGaugeSample {
-    fn from(sample: culprit_mysql_knowledge::replication_trends::GaugeSample) -> Self {
-        Self {
-            binding: sample.binding,
-            gauge: ReplicationGauge::Mysql(sample.gauge),
-            subject: sample.subject,
-            value: sample.value,
+impl ReplicationSource for CollectionDescription {
+    type Dataset = SnapshotDataset;
+    type Record = TelemetryRecord;
+    type Gauge = ReplicationGauge;
+
+    fn replication_header(&self) -> Option<ReplicationHeader<'_, SnapshotDataset>> {
+        Some(ReplicationHeader {
+            source: &self.source,
+            target: &self.target,
+            partition: &self.partition,
+            snapshot: self.observation.snapshot()?,
+        })
+    }
+
+    fn replication_trend_context(&self) -> Option<NativeReadContext> {
+        if let Some(original) = self.replication_original() {
+            return Some(original.context);
+        }
+        match &self.observation {
+            SourceObservation::Snapshot {
+                snapshot,
+                header: Some(SnapshotCaptureHeader::Acquisition { execution, .. }),
+                scope: None,
+            } if snapshot.dataset == SnapshotDataset::Replication
+                && crate::engines::native_spec_for_id(&self.target.engine())
+                    .replication_channel()
+                    .is_some_and(|policy| policy.source == self.source.as_str())
+                && self.target.database().is_some()
+                && execution.target == self.target
+                && execution.partition == self.partition
+                && execution.has_qualified_local_owner()
+                && execution.database_writable.is_some()
+                && self.partition_is_consistent() =>
+            {
+                Some(*execution.clone())
+            }
+            _ => None,
         }
     }
-}
 
-/// The binding contains any source-specific qualifiers required to compare the named subject.
-pub struct ReplicationGaugeSample {
-    pub binding: NativeIdentity,
-    pub gauge: ReplicationGauge,
-    pub subject: String,
-    pub value: u64,
-}
-impl ReplicationGaugeSample {
-    pub fn from_record(source: &CollectionDescription, record: &TelemetryRecord) -> Vec<Self> {
+    fn replication_samples(&self, record: &TelemetryRecord) -> Vec<ReplicationGaugeSample<ReplicationGauge>> {
         match record {
             TelemetryRecord::Replication(row)
-                if row.fits_source(source)
-                    && source
+                if row.fits_source(self)
+                    && self
                         .observation
                         .snapshot()
                         .is_some_and(|header| header.accepts(TelemetryStream::ReplicationSamples, &row.source)) =>
             {
-                channels::sample(source, row).into_iter().collect()
+                channels::sample(self, row).into_iter().collect()
             }
-            TelemetryRecord::Operational(row) => source
+            TelemetryRecord::Operational(row) => self
                 .replication_original()
                 .and_then(|original| original.recorded_member(row))
-                .map_or_else(Vec::new, |member| member.gauges().into_iter().map(Self::from).collect()),
+                .map_or_else(Vec::new, |member| {
+                    member
+                        .gauges()
+                        .into_iter()
+                        .map(|sample| ReplicationGaugeSample {
+                            binding: sample.binding,
+                            gauge: ReplicationGauge::Mysql(sample.gauge),
+                            subject: sample.subject,
+                            value: sample.value,
+                        })
+                        .collect()
+                }),
             _ => vec![],
+        }
+    }
+}
+
+impl ReplicationGauge {
+    pub fn incident_source(self) -> ProviderIncidentSource {
+        match self {
+            Self::Postgres(_) => ProviderIncidentSource::Postgres(PostgresIncidentFamily::Slots),
+            Self::Mysql(gauge) => ProviderIncidentSource::Mysql(gauge.incident_family()),
         }
     }
 }
