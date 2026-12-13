@@ -20,7 +20,7 @@ use crate::facts::{
 };
 use crate::telemetry::*;
 use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot, source_id};
-use culprit_model::{MeasurementScope, error::Result};
+use culprit_model::error::Result;
 use culprit_mysql_knowledge::galera::ClusterHealth;
 
 /// Bind the owner's native catalog to the host's record, receipt and selected request carriers.
@@ -353,21 +353,6 @@ impl MysqlRecords for MysqlFact {
     }
 }
 
-fn set_singleton(
-    snapshot: &mut Snapshot,
-    source: &str,
-    scope: MeasurementScope,
-    matches_variant: impl Fn(&MysqlFact) -> bool,
-    fact: Option<MysqlFact>,
-) {
-    snapshot
-        .observations
-        .retain(|obs| !matches!(&obs.body, ObservationBody::Engine(EngineFact::Mysql(f)) if matches_variant(f)));
-    if let Some(fact) = fact {
-        snapshot.observations.push(Observation::new(source, scope, ObservationBody::Engine(EngineFact::Mysql(fact))));
-    }
-}
-
 pub fn cluster_health(snapshot: &Snapshot) -> Option<&ClusterHealth> {
     snapshot.observations.iter().find_map(|obs| match &obs.body {
         ObservationBody::Engine(EngineFact::Mysql(MysqlFact::ClusterHealth(c))) => Some(c),
@@ -383,11 +368,8 @@ pub fn cluster_health_mut(snapshot: &mut Snapshot) -> Option<&mut ClusterHealth>
 }
 
 pub fn set_cluster_health(snapshot: &mut Snapshot, value: Option<ClusterHealth>) {
-    set_singleton(
-        snapshot,
-        source_id::CLUSTER_HEALTH,
-        MeasurementScope::Server,
-        |f| matches!(f, MysqlFact::ClusterHealth(_)),
+    snapshot.replace_singleton(
+        |fact| matches!(fact, EngineFact::Mysql(MysqlFact::ClusterHealth(_))),
         value.map(MysqlFact::ClusterHealth),
     );
 }
@@ -414,12 +396,8 @@ pub fn error_log(snapshot: &Snapshot) -> Option<&MysqlErrorLogSnapshot> {
 }
 
 pub fn set_error_log(snapshot: &mut Snapshot, value: Option<MysqlErrorLogSnapshot>) {
-    let source = value.as_ref().map_or(source_id::NATIVE_FAILURES, |v| v.source.as_str()).to_owned();
-    set_singleton(
-        snapshot,
-        &source,
-        MeasurementScope::Server,
-        |f| matches!(f, MysqlFact::ErrorLog(_)),
+    snapshot.replace_singleton(
+        |fact| matches!(fact, EngineFact::Mysql(MysqlFact::ErrorLog(_))),
         value.map(|v| MysqlFact::ErrorLog(Box::new(v))),
     );
 }
@@ -432,11 +410,8 @@ pub fn session_memory(snapshot: &Snapshot) -> Option<&SessionMemorySnapshot> {
 }
 
 pub fn set_session_memory(snapshot: &mut Snapshot, value: Option<SessionMemorySnapshot>) {
-    set_singleton(
-        snapshot,
-        source_id::SESSION_MEMORY,
-        MeasurementScope::Server,
-        |f| matches!(f, MysqlFact::SessionMemorySnapshot(_)),
+    snapshot.replace_singleton(
+        |fact| matches!(fact, EngineFact::Mysql(MysqlFact::SessionMemorySnapshot(_))),
         value.map(|v| MysqlFact::SessionMemorySnapshot(Box::new(v))),
     );
 }

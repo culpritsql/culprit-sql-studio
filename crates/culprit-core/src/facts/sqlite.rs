@@ -1,7 +1,7 @@
 //! SQLite native facts (`SqliteFact`).
 
 use crate::facts::EngineFact;
-use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot, source_id};
+use crate::{ObservationBody, SnapshotDraft as Snapshot};
 use culprit_sqlite_knowledge::file::SqliteFileHealth;
 
 pub mod selected;
@@ -23,13 +23,8 @@ pub fn file_health_mut(snapshot: &mut Snapshot) -> Option<&mut SqliteFileHealth>
 }
 
 pub fn set_file_health(snapshot: &mut Snapshot, value: Option<SqliteFileHealth>) {
-    snapshot
-        .observations
-        .retain(|obs| !matches!(&obs.body, ObservationBody::Engine(EngineFact::Sqlite(SqliteFact::FileHealth(_)))));
-    if let Some(value) = value {
-        snapshot.observations.push(Observation::database(
-            source_id::WAL_FILE,
-            ObservationBody::Engine(EngineFact::Sqlite(SqliteFact::FileHealth(Box::new(value)))),
-        ));
-    }
+    snapshot.replace_singleton(
+        |fact| matches!(fact, EngineFact::Sqlite(SqliteFact::FileHealth(_))),
+        value.map(|health| SqliteFact::FileHealth(Box::new(health))),
+    );
 }
