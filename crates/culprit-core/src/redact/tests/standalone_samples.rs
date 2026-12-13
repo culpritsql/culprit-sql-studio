@@ -122,3 +122,23 @@ fn catalog_sample_does_not_publish_native_identifiers_or_open_properties() {
     assert!(row.is_valid_sample());
     assert_private_sample_is_withdrawn(row);
 }
+
+#[test]
+fn sharing_projects_posture_coverage_without_provider_error_text() {
+    let mut snapshot = mysql_snapshot();
+    let posture = culprit_model::posture::PostureSnapshot {
+        coverage_notes: vec![format!("provider diagnostic includes {PRIVATE}")],
+        tls_enforced: Some(false),
+        backup_retention_days: Some(0),
+        ..Default::default()
+    };
+    snapshot.set_posture(Some(Box::new(posture.clone())));
+    let shared = share(&snapshot);
+    let public = shared.posture().unwrap();
+    assert_eq!(public.tls_enforced, Some(false));
+    assert_eq!(public.backup_retention_days, Some(0));
+    assert!(!public.coverage_notes.is_empty());
+    assert!(!serde_json::to_string(&shared).unwrap().contains(PRIVATE));
+    assert_eq!(snapshot.posture(), Some(&posture));
+    assert_eq!(share(&shared).posture(), Some(public));
+}
