@@ -41,10 +41,10 @@ impl PreparedPayloads {
     }
     /// Only a single prepared SQL reference may replace the original activity statement.
     /// The public facts and the separately published inventory must contain the same reference.
-    pub(super) fn activity_facts<Session: serde::Serialize, Lock: serde::Serialize>(
-        &self,
-        row: &ActivityPoint<Session, Lock>,
-    ) -> Result<Value> {
+    pub(super) fn activity_facts<Session, Lock>(&self, row: &ActivityPoint<Session, Lock>) -> Result<Value>
+    where
+        ActivityPoint<Session, Lock>: serde::Serialize,
+    {
         let [reference] = self.references.as_slice() else {
             return Err(locate_error!(invalid(), "evidence.projection.activity"));
         };

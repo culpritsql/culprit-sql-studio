@@ -557,8 +557,8 @@ async fn native_settings_use_shared_pages_and_preserve_global_scope_after_sessio
         .iter()
         .find_map(|setting| {
             let MysqlSnapshotRow::Setting(row) = &setting.record else { panic!("native global variable") };
-            let (policy, value) = row.clone().into_parts();
-            matches!(policy.name, "max_execution_time" | "max_statement_time").then_some(value)
+            let setting = row.clone().into_observation().unwrap();
+            matches!(setting.name.as_str(), "max_execution_time" | "max_statement_time").then_some(setting.value_in_use)
         })
         .unwrap()
         .unwrap();

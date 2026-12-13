@@ -1,10 +1,10 @@
 //! Structural validation of a retained record. The selected reader authenticates
 //! exact row bodies; this layer checks identity, membership and wire bounds.
 use super::{DerivedCause, DerivedQuery, MAX_DERIVED_RECORD_BYTES, MAX_DERIVED_REFERENCES, MAX_DERIVED_SQL_BYTES};
-use crate::{DiagnosticEvidenceRef, IncidentDatabaseSelector};
+use crate::{DiagnosticEvidenceRef, IncidentDatabaseSelector, NativeRecordIdentity};
 use culprit_model::{
     derived_diagnosis::DerivedDisplayContext,
-    plan::{DefinitionPayload, json_size},
+    plan::{DefinitionPayload, PayloadUnavailable, json_size},
     valid_digest,
 };
 use serde::Serialize;
@@ -40,6 +40,24 @@ pub fn valid_sql_payload(payload: &DefinitionPayload) -> bool {
             DefinitionPayload::Available { text, .. } => text.len() <= MAX_DERIVED_SQL_BYTES,
             DefinitionPayload::Unavailable { .. } => true,
         }
+}
+
+/// A runtime row carries identities only. The statement payload, if supplied,
+/// belongs to one query-definition row from that exact capture.
+pub fn valid_history_statement(sql: &DefinitionPayload, evidence: &[DiagnosticEvidenceRef]) -> bool {
+    let Some((runtime, remaining)) = evidence.split_first() else { return false };
+    if !matches!(runtime.native_key, NativeRecordIdentity::Runtime(_)) {
+        return false;
+    }
+    match remaining {
+        [] => matches!(sql, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }),
+        [definition] => {
+            definition.belongs_to(&runtime.capture_ref())
+                && matches!(&definition.native_key,
+                    NativeRecordIdentity::QueryDefinition(id) if id == &definition.record_id)
+        }
+        _ => false,
+    }
 }
 
 impl DerivedQuery {
