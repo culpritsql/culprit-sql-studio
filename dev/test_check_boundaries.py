@@ -5719,7 +5719,10 @@ class SemanticBoundaryTests(unittest.TestCase):
 
     def test_yugabyte_uses_its_installed_knowledge_recipe_and_own_driver(self):
         driver = "crates/engines/yugabyte/provider/src/lib.rs"
+        reader = "crates/engines/yugabyte/provider/src/paged.rs"
+        knowledge = "crates/engines/yugabyte/knowledge/src"
         recipes = "crates/culprit-workspace/src/registry/yugabyte/recipes.rs"
+        host = "crates/culprit-core/src/read_adapter/yugabyte.rs"
         self.assert_installed_dataset("yugabyte", "RetainedPlans", (
             ("crates/engines/yugabyte/knowledge/src/reads/recipes.rs", "Recipe::Plans", "Recipe::Other"),
             (driver, "pub use culprit_yugabyte_knowledge::reads::recipes;", "pub use other::recipes;"),
@@ -5727,6 +5730,25 @@ class SemanticBoundaryTests(unittest.TestCase):
             (recipes, "REGISTRATIONS.iter().map(bind_descriptor)", "UNUSED.iter().map(bind_descriptor)"),
             (recipes, "open_route(registration.route", "open_route(unused.route"),
             (recipes, "driver.read_page_stream(recipe", "driver.read_page_stream(other"),
+            (recipes, "Snapshot(recipe.dataset())", "Snapshot(other.dataset())"),
+            (recipes, "SnapshotSource::new(native, YugabytePageBinding", "SnapshotSource::new(native, OtherBinding"),
+            (knowledge + "/reads/recipes.rs", "route: Route::Snapshot(recipe)", "route: Route::Snapshot(other)"),
+            (driver, "PageReader::new(self.connector.clone(), read,", "PageReader::new(self.connector.clone(), other,"),
+            (reader, "connector.owner(), recipe,", "connector.owner(), other,"),
+            (reader, "self.capture.describe(", "self.other.describe("),
+            (reader, "self.capture.decode(", "self.other.decode("),
+            (knowledge + "/reads/paged.rs", "port, owner, recipe, budget, baseline:", "port, owner, other, budget, baseline:"),
+            (knowledge + "/reads/paged.rs", "read: self.recipe,", "read: other,"),
+            (knowledge + "/reads/paged.rs", "query(self.recipe,", "query(other,"),
+            (knowledge + "/reads/paged.rs", "Recipe::Plans => native::plans::query", "Recipe::Other => native::plans::query"),
+            (knowledge + "/reads/paged.rs", "decode(self.recipe, row,", "decode(other, row,"),
+            (knowledge + "/reads/paged.rs", "Recipe::Plans => native::plans::decode", "Recipe::Other => native::plans::decode"),
+            (knowledge + "/paged_capture.rs", "mod evidence;", "mod unused;"),
+            (knowledge + "/paged_capture.rs", "fn dataset<D>(", "fn unused<D>("),
+            (knowledge + "/paged_capture.rs", "Self::Plans => DatasetFields::RetainedPlans", "Self::Plans => DatasetFields::Tables"),
+            (knowledge + "/paged_capture/evidence.rs", "dataset: self.read.dataset()", "dataset: other.dataset()"),
+            (host, "SourceObservation::paged(header.snapshot())", "SourceObservation::paged(other.snapshot())"),
+            (host, "header.retained(row, description)", "other.retained(row, description)"),
         ))
 
     def test_paged_catalog_preserves_the_native_selection_and_header(self):
