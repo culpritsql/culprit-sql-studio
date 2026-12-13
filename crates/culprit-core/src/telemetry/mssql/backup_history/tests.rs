@@ -127,6 +127,35 @@ fn native_decimal_lsn_timezone_unknown_and_offset_free_clocks_round_trip_exactly
     assert_eq!(record.finished_without_offset, None);
 }
 #[test]
+fn the_live_backup_binding_and_replay_require_the_same_original_row_membership() {
+    use crate::facts::mssql::bind_backup_history;
+    use culprit_mssql::backup_history::BackupHistoryFrame;
+
+    let point = point();
+    let frame = || BackupHistoryFrame {
+        context: point.context.clone(),
+        scope: point.scope.clone(),
+        coverage: StateSourceCoverage::observed(MSSQL_BACKUP_HISTORY_SOURCE.into(), 1, false),
+        records: vec![point.clone()],
+    };
+    let bound = bind_backup_history(frame()).unwrap();
+    assert_eq!(bound.description, source(&point));
+    assert_eq!(bound.records, vec![row(point.clone())]);
+
+    let mut missing = frame();
+    missing.records.clear();
+    assert!(bind_backup_history(missing).is_err());
+    let mut relabelled = frame();
+    relabelled.coverage.source = crate::source_id::SESSIONS.into();
+    assert!(bind_backup_history(relabelled).is_err());
+
+    let mut changed_role = frame();
+    changed_role.records[0].context.database_writable = Some(!point.context.database_writable.unwrap());
+    assert!(exported(&source(&point), changed_role.records[0].clone()).is_err());
+    assert!(bind_backup_history(changed_role).is_err());
+}
+
+#[test]
 fn raw_history_rows_require_exact_original_source_database_role_member_and_native_window() {
     let original = point();
     for change in ["source", "dataset", "member", "epoch", "role", "bounds", "scope"] {
