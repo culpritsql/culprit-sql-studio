@@ -107,6 +107,45 @@ mod tests {
     }
 
     #[test]
+    fn a_write_successor_requires_the_same_unambiguous_table_in_either_catalog_order() {
+        let (mut snapshot, finding) = scenario();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        let mut table = snapshot.tables[0].clone();
+        table.schema = "shop".into();
+        table.name = "orders".into();
+        let mut other = table.clone();
+        other.schema = "archive".into();
+        snapshot.tables = vec![table, other];
+        let mut first = snapshot.queries()[0].clone();
+        first.plan = None;
+        let mut next = first.clone();
+        next.id = "successor".into();
+        next.first_seen = Some("2026-10-18T12:00:00Z".into());
+        next.last_seen = Some("2026-10-19T23:59:00Z".into());
+        for (old, active, expected) in [
+            ("orders", "shop.orders", None),
+            ("shop.orders", "orders", None),
+            ("shop.orders", "archive.orders", None),
+            ("shop.orders", "shop.orders", Some("successor")),
+        ] {
+            first.text = format!("UPDATE {old} SET state = 1");
+            next.text = format!("UPDATE {active} SET state = 2");
+            snapshot.workload.as_mut().unwrap().queries = vec![first.clone(), next.clone()];
+            for _ in 0..2 {
+                let decisions =
+                    decide(Policy::Stopped, &snapshot, std::slice::from_ref(&finding), || owner.spec(), None);
+                let name = decisions.iter().find_map(|decision| match &decision.change {
+                    Change::Stopped { successor, .. } => Some(successor.as_deref()),
+                    _ => None,
+                });
+                assert_eq!(name, Some(expected), "{old} -> {active}");
+                snapshot.tables.reverse();
+            }
+        }
+    }
+
+    #[test]
     fn history_is_decided_and_applied_before_any_words_change() {
         let (s, f) = scenario();
         let mut findings = vec![f.clone()];

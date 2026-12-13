@@ -6,18 +6,16 @@ use culprit_check_kit::evidence::ran_once;
 use culprit_check_kit::statement_handle::first_verb;
 use culprit_check_kit::table_advice::dead_share;
 use culprit_model::catalog::TableStat;
-use culprit_model::dialect::GrammarProfile;
 use culprit_model::finding::{FindingBloat, FindingCause, FindingLogWrite, FindingRole};
 use culprit_model::refinement::RefinementDecision;
-use culprit_model::sql::main_statement;
 use culprit_model::workload::QueryStat;
-use culprit_model::{CheckPlans, Metric, Profile, Severity, Unit, format, key, t, wire_name};
+use culprit_model::{Metric, Profile, Severity, Unit, format, key, t, wire_name};
 
 use crate::large_rows::{StatementUse, TableContext, restate as restate_large_rows};
 
 use super::{
-    MAX_REFINE_SQL_BYTES, RefinableFinding, RefineContext, RefinePlan, RefineQueryCosts, RefineSnapshot, RefineTable,
-    admitted_query_plan, finding_table, leaf, merge, names_table_for_grammar, position_on, write_targets_portable,
+    MAX_REFINE_SQL_BYTES, RefinableFinding, RefineContext, RefinePlan, RefineQueryCosts, RefineTable,
+    admitted_query_plan, finding_table, leaf, merge, position_on,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,30 +57,13 @@ struct Decision {
 
 /// A modifying plan or parsed SQL resolves to exactly one catalog table. An unqualified name shared by schemas is
 /// insufficient evidence; a formatted query handle is never an identity.
-fn written_table<P: RefinePlan, C, V, W, Tb: RefineTable>(
-    s: &RefineSnapshot<'_, P, C, V, W, Tb>,
+fn written_table<F, P: RefinePlan, C, V, W, Tb: RefineTable>(
+    cx: &RefineContext<'_, F, P, C, V, W, Tb>,
     q: &QueryStat<P, C, V, W>,
-    grammar: &GrammarProfile,
-    plans: Option<CheckPlans<'_>>,
 ) -> Option<(&'static str, String)> {
-    if q.text.len() > MAX_REFINE_SQL_BYTES {
-        return None;
-    }
-    let (_, verb) = first_verb(main_statement(&q.text))?;
-    if !matches!(verb, "insert" | "update" | "merge") {
-        return None;
-    }
-    let plan = admitted_query_plan(q, plans);
-    let targets = write_targets_portable(q, plan, || grammar);
-    let tables: Vec<_> = s
-        .tables
-        .iter()
-        .filter(|t| targets.iter().any(|target| names_table_for_grammar(target, t.schema(), t.name(), grammar)))
-        .collect();
-    match tables.as_slice() {
-        [t] => Some((verb, t.qualified().to_ascii_lowercase())),
-        _ => None,
-    }
+    let target = cx.catalog().write_target(q, admitted_query_plan(q, cx.plans), cx.profile.grammar()).ok()??;
+    matches!(target.verb, "insert" | "update" | "merge")
+        .then(|| (target.verb, cx.snapshot.tables[target.table].qualified().to_ascii_lowercase()))
 }
 
 /// Native plans and SQL identify a query's one write target. The lower join sees only this proof.
@@ -92,18 +73,16 @@ struct WriteProof {
 }
 
 fn write_proofs<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
-    snapshot: &RefineSnapshot<'_, P, C, V, W, Tb>,
+    cx: &RefineContext<'_, F, P, C, V, W, Tb>,
     findings: &[F],
-    grammar: &GrammarProfile,
-    plans: Option<CheckPlans<'_>>,
 ) -> BTreeMap<String, WriteProof> {
     findings
         .iter()
         .filter(|finding| finding.facts().refine_role == Some(FindingRole::LogVolume))
         .filter_map(|finding| {
-            let queries = snapshot.complete_queries(finding)?;
+            let queries = cx.snapshot.complete_queries(finding)?;
             let [query] = queries.as_slice() else { return None };
-            let (verb, table) = written_table(snapshot, query, grammar, plans)?;
+            let (verb, table) = written_table(cx, query)?;
             Some((query.id.clone(), WriteProof { verb, table }))
         })
         .collect()
@@ -179,11 +158,9 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C: RefineQueryCosts, V, W, Tb: 
 ) -> Vec<RefinementDecision> {
     let s = &cx.snapshot;
     let profile = cx.profile;
-    let grammar = profile.grammar();
     let mut trace = Vec::new();
     let mut joined = BTreeSet::new();
-    let writes =
-        if matches!(policy, Policy::DeadRows) { BTreeMap::new() } else { write_proofs(s, findings, grammar, cx.plans) };
+    let writes = if matches!(policy, Policy::DeadRows) { BTreeMap::new() } else { write_proofs(cx, findings) };
     while let Some(d) = decide(policy, cx, findings, &writes) {
         trace.push(merge::trace(policy.id(), findings, d.from, d.into));
         let a = merge::Absorption::decide(s, findings, d.into, d.from);
@@ -295,7 +272,7 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C: RefineQueryCosts, V, W, Tb: 
         let writers: Vec<_> = listed
             .iter()
             .filter_map(|q| {
-                let (verb, written) = written_table(s, q, grammar, cx.plans)?;
+                let (verb, written) = written_table(cx, q)?;
                 let bytes = q.costs.as_ref()?.log_bytes().filter(|b| *b > 0.0)?;
                 (written == table_key).then_some((*q, verb, bytes))
             })

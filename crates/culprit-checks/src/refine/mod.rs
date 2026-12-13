@@ -13,13 +13,13 @@ pub mod queries;
 pub mod writes;
 
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use culprit_check_kit::evidence::{complete_workload, query_is_history};
 use culprit_check_kit::maintenance::RetentionSlotProof;
 use culprit_check_kit::settings::parse_epoch_seconds;
 use culprit_check_kit::statement_handle::{
-    Handle, app_queries_with_profile, first_verb, statement_handle_of, write_target_in,
+    Handle, first_verb, is_monitoring_with, statement_handle_of, write_target_in,
 };
 use culprit_check_kit::workload_finding::query_impact;
 use culprit_model::catalog::{ColumnInfo, TableStat};
@@ -394,38 +394,9 @@ fn normalized_catalog_ident(catalog: &str, grammar: &GrammarProfile) -> String {
     if grammar.catalog_identifier_case_may_be_ambiguous { catalog.to_ascii_lowercase() } else { catalog.to_owned() }
 }
 
-fn ident_matches_catalog(spelling: &str, was_quoted: bool, catalog: &str, grammar: &GrammarProfile) -> bool {
-    if grammar.catalog_identifier_case_may_be_ambiguous {
-        spelling.eq_ignore_ascii_case(catalog)
-    } else if !was_quoted && grammar.lowercase_bare_catalog_identifiers {
-        spelling.to_ascii_lowercase() == catalog
-    } else {
-        spelling == catalog
-    }
-}
-
-pub(crate) fn names_table_for_grammar(object: &str, schema: &str, table: &str, grammar: &GrammarProfile) -> bool {
-    let Some(parts) = refine_identifier_parts(object, grammar) else {
-        return false;
-    };
-    match parts.as_slice() {
-        [.., (s, sq), (t, tq)] => {
-            ident_matches_catalog(s, *sq, schema, grammar) && ident_matches_catalog(t, *tq, table, grammar)
-        }
-        [(t, tq)] => ident_matches_catalog(t, *tq, table, grammar),
-        [] => false,
-    }
-}
-
-pub(crate) fn writes_table_portable<P: RefinePlan, C, V, W>(
-    q: &QueryStat<P, C, V, W>,
-    plans: Option<CheckPlans<'_>>,
-    grammar: &GrammarProfile,
-    schema: &str,
-    table: &str,
-) -> bool {
-    let plan = admitted_query_plan(q, plans);
-    write_targets_portable(q, plan, || grammar).iter().any(|o| names_table_for_grammar(o, schema, table, grammar))
+#[cfg(test)]
+fn names_table_for_grammar(object: &str, schema: &str, table: &str, grammar: &GrammarProfile) -> bool {
+    TableCatalogIndex::from_names([(schema, table)], grammar).find_target(object, grammar).is_some()
 }
 
 /// Table catalog fields read by portable refinement rules.
@@ -564,6 +535,7 @@ impl<'a> RefineSnapshot<'a> {
 }
 
 type LinkedQueries<'a, Query> = Option<Vec<&'a Query>>;
+type SuccessorResult<'a, Query> = Result<Option<&'a Query>, RefineLimitation>;
 
 impl<'a, P: RefinePlan, C, V, W, Tb: RefineTable> RefineSnapshot<'a, P, C, V, W, Tb> {
     pub fn new(
@@ -667,11 +639,13 @@ pub struct RefineContext<
     W = WaitStat,
     Tb: RefineTable = TableStat,
 > {
-    pub snapshot: RefineSnapshot<'a, P, C, V, W, Tb>,
-    pub profile: &'static Profile,
-    pub plans: Option<CheckPlans<'a>>,
-    pub inputs: &'a RefinementInputs,
-    pub host: RefineHost<'a, F>,
+    snapshot: RefineSnapshot<'a, P, C, V, W, Tb>,
+    profile: &'static Profile,
+    plans: Option<CheckPlans<'a>>,
+    inputs: &'a RefinementInputs,
+    host: RefineHost<'a, F>,
+    catalog: OnceCell<TableCatalogIndex>,
+    active_writes: OnceCell<WriteSuccessorIndex>,
 }
 
 impl<'a, F> RefineContext<'a, F> {
@@ -681,11 +655,36 @@ impl<'a, F> RefineContext<'a, F> {
         plans: Option<CheckPlans<'a>>,
         inputs: &'a RefinementInputs,
     ) -> Self {
-        Self { snapshot: RefineSnapshot::from_base(base), profile, plans, inputs, host: RefineHost::portable() }
+        Self::new(RefineSnapshot::from_base(base), profile, plans, inputs, RefineHost::portable())
     }
 }
 
-impl<F, P: RefinePlan, C, V, W, Tb: RefineTable> RefineContext<'_, F, P, C, V, W, Tb> {
+impl<'a, F, P: RefinePlan, C, V, W, Tb: RefineTable> RefineContext<'a, F, P, C, V, W, Tb> {
+    pub fn new(
+        snapshot: RefineSnapshot<'a, P, C, V, W, Tb>,
+        profile: &'static Profile,
+        plans: Option<CheckPlans<'a>>,
+        inputs: &'a RefinementInputs,
+        host: RefineHost<'a, F>,
+    ) -> Self {
+        Self { snapshot, profile, plans, inputs, host, catalog: OnceCell::new(), active_writes: OnceCell::new() }
+    }
+
+    fn catalog(&self) -> &TableCatalogIndex {
+        self.catalog.get_or_init(|| TableCatalogIndex::build(self.snapshot.tables, self.profile.grammar()))
+    }
+
+    fn successor(&self, query: &QueryStat<P, C, V, W>) -> SuccessorResult<'a, QueryStat<P, C, V, W>> {
+        let Some(workload) = self.snapshot.workload else { return Ok(None) };
+        let target =
+            self.catalog().write_target(query, admitted_query_plan(query, self.plans), self.profile.grammar())?;
+        let Some(target) = target else { return Ok(None) };
+        let successors = self.active_writes.get_or_init(|| {
+            self.snapshot.active_writes(self.catalog(), self.profile, self.plans, self.host.is_monitoring_text)
+        });
+        Ok(successors.find_for(target, query, workload))
+    }
+
     pub(crate) fn query_handle_of(&self, q: &QueryStat<P, C, V, W>) -> Handle {
         (self.host.statement_handle)(&q.text)
     }
@@ -859,27 +858,44 @@ pub(crate) fn table_leaf_for_grammar(name: &str, grammar: &GrammarProfile) -> St
     unquote_ident_for_grammar(name, grammar).rsplit('.').next().unwrap_or(name).to_ascii_lowercase()
 }
 
-/// Pre-indexed catalog table lookup avoiding quadratic table scans across findings.
+/// An ambiguous name proves presence in the catalog but cannot prove a particular write target.
+#[derive(Clone, Copy)]
+enum TableMatch {
+    Unique(usize),
+    Ambiguous,
+}
+
 pub(crate) struct TableCatalogIndex {
-    qualified: HashMap<(String, String), usize>,
-    leaf: HashMap<String, usize>,
-    empty: bool,
+    qualified: HashMap<(String, String), TableMatch>,
+    leaf: HashMap<String, TableMatch>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct WriteTarget {
+    pub(crate) verb: &'static str,
+    pub(crate) table: usize,
 }
 
 impl TableCatalogIndex {
     pub(crate) fn build<Tb: RefineTable>(tables: &[Tb], grammar: &GrammarProfile) -> Self {
-        let mut qualified = HashMap::with_capacity(tables.len());
-        let mut leaf = HashMap::with_capacity(tables.len());
-        for (idx, t) in tables.iter().enumerate() {
-            let schema = normalized_catalog_ident(t.schema(), grammar);
-            let name = normalized_catalog_ident(t.name(), grammar);
-            qualified.entry((schema, name.clone())).or_insert(idx);
-            leaf.entry(name).or_insert(idx);
-        }
-        Self { qualified, leaf, empty: tables.is_empty() }
+        Self::from_names(tables.iter().map(|t| (t.schema(), t.name())), grammar)
     }
 
-    pub(crate) fn find_parts(&self, parts: &[(String, bool)], grammar: &GrammarProfile) -> Option<usize> {
+    fn from_names<'a>(names: impl IntoIterator<Item = (&'a str, &'a str)>, grammar: &GrammarProfile) -> Self {
+        let names = names.into_iter();
+        let mut qualified = HashMap::with_capacity(names.size_hint().0);
+        let mut leaf = HashMap::with_capacity(names.size_hint().0);
+        for (position, (schema, name)) in names.enumerate() {
+            let schema = normalized_catalog_ident(schema, grammar);
+            let name = normalized_catalog_ident(name, grammar);
+            let entry = TableMatch::Unique(position);
+            qualified.entry((schema, name.clone())).and_modify(|slot| *slot = TableMatch::Ambiguous).or_insert(entry);
+            leaf.entry(name).and_modify(|slot| *slot = TableMatch::Ambiguous).or_insert(entry);
+        }
+        Self { qualified, leaf }
+    }
+
+    fn find_parts(&self, parts: &[(String, bool)], grammar: &GrammarProfile) -> Option<TableMatch> {
         match parts {
             [.., (schema, sq), (name, nq)] => self
                 .qualified
@@ -890,129 +906,106 @@ impl TableCatalogIndex {
         }
     }
 
-    pub(crate) fn find_target(&self, raw: &str, grammar: &GrammarProfile) -> Option<usize> {
+    fn find_target(&self, raw: &str, grammar: &GrammarProfile) -> Option<usize> {
         if raw.len() > MAX_REFINE_TABLE_NAME_BYTES {
             return None;
         }
-        let parts = refine_identifier_parts(raw, grammar)?;
-        self.find_parts(&parts, grammar)
+        match self.find_parts(&refine_identifier_parts(raw, grammar)?, grammar)? {
+            TableMatch::Unique(position) => Some(position),
+            TableMatch::Ambiguous => None,
+        }
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
-        self.empty
+    /// Every modification in the plan must resolve to one and the same catalog row.
+    pub(crate) fn write_target<P, C, V, W>(
+        &self,
+        query: &QueryStat<P, C, V, W>,
+        plan: Option<&PortablePlan>,
+        grammar: &GrammarProfile,
+    ) -> Result<Option<WriteTarget>, RefineLimitation> {
+        if query.text.len() > MAX_REFINE_SQL_BYTES {
+            return Err(RefineLimitation::SqlTooLarge { bytes: query.text.len(), max_bytes: MAX_REFINE_SQL_BYTES });
+        }
+        let Some((_, verb)) = first_verb(main_statement(&query.text)) else { return Ok(None) };
+        let mut targets = write_targets_portable(query, plan, || grammar).into_iter();
+        let Some(table) = targets.next().and_then(|name| self.find_target(&name, grammar)) else { return Ok(None) };
+        Ok(targets.all(|name| self.find_target(&name, grammar) == Some(table)).then_some(WriteTarget { verb, table }))
     }
 }
 
-type WriteCandidates<'a, Key, Query> = HashMap<Key, Vec<(usize, &'a Query)>>;
-pub type SuccessorResult<'a, Query> = std::result::Result<Option<&'a Query>, RefineLimitation>;
-
-/// Pre-indexed active write queries grouped by `(verb, table)` so successor lookup is linear in workload size.
-pub(crate) struct WriteSuccessorIndex<'a, Query> {
-    by_qualified: WriteCandidates<'a, (&'static str, String, String), Query>,
-    by_leaf: WriteCandidates<'a, (&'static str, String), Query>,
+/// Candidate positions stay in workload order for deterministic tie-breaking.
+#[derive(Default)]
+pub(crate) struct WriteSuccessorIndex {
+    candidates: HashMap<WriteTarget, Vec<usize>>,
 }
 
-impl<'a, P: RefinePlan, C, V, W> WriteSuccessorIndex<'a, QueryStat<P, C, V, W>> {
-    pub(crate) fn build<Tb: RefineTable>(
-        snapshot: &RefineSnapshot<'a, P, C, V, W, Tb>,
-        profile: &Profile,
-        plans: Option<CheckPlans<'_>>,
-        is_monitoring_text: fn(&str) -> bool,
+impl WriteSuccessorIndex {
+    pub(crate) fn build<'a, P: 'a, C: 'a, V: 'a, W: 'a>(
+        catalog: &TableCatalogIndex,
+        grammar: &GrammarProfile,
+        workload: &'a Workload<P, C, V, W>,
+        complete: bool,
+        inputs: impl Iterator<Item = (usize, &'a QueryStat<P, C, V, W>, Option<&'a PortablePlan>)>,
     ) -> Self {
-        let grammar = profile.grammar();
-        let mut index = Self { by_qualified: HashMap::new(), by_leaf: HashMap::new() };
-        let monitoring_policy = (profile.unqualified_monitoring_relations(), grammar);
-        for (idx, o) in snapshot.queries().iter().enumerate() {
-            if o.executions <= 0.0
-                || o.text.len() > MAX_REFINE_SQL_BYTES
-                || query_is_history(snapshot.workload, o, snapshot.workload_complete)
-                || culprit_check_kit::statement_handle::is_monitoring_with(&o.text, is_monitoring_text, || {
-                    monitoring_policy
-                })
-            {
+        let mut index = Self::default();
+        for (position, query, plan) in inputs {
+            if query.executions <= 0.0 || query_is_history(Some(workload), query, complete) {
                 continue;
             }
-            let Some((_, verb)) = first_verb(main_statement(&o.text)) else {
-                continue;
-            };
-            let plan = admitted_query_plan(o, plans);
-            let targets = write_targets_portable(o, plan, || grammar);
-            let mut seen_qual = HashSet::new();
-            let mut seen_leaf = HashSet::new();
-            for target in targets {
-                if target.len() > MAX_REFINE_TABLE_NAME_BYTES {
-                    continue;
-                }
-                let Some(parts) = refine_identifier_parts(&target, grammar) else {
-                    continue;
-                };
-                match parts.as_slice() {
-                    [.., (schema, sq), (name, nq)] => {
-                        let key = (
-                            normalized_refine_ident(schema, *sq, grammar),
-                            normalized_refine_ident(name, *nq, grammar),
-                        );
-                        if seen_qual.insert(key.clone()) {
-                            index.by_qualified.entry((verb, key.0, key.1)).or_default().push((idx, o));
-                        }
-                    }
-                    [(name, nq)] => {
-                        let key = normalized_refine_ident(name, *nq, grammar);
-                        if seen_leaf.insert(key.clone()) {
-                            index.by_leaf.entry((verb, key)).or_default().push((idx, o));
-                        }
-                    }
-                    [] => {}
-                }
+            if let Ok(Some(target)) = catalog.write_target(query, plan, grammar) {
+                index.candidates.entry(target).or_default().push(position);
             }
         }
         index
     }
 
-    pub(crate) fn find_for<Tb: RefineTable>(
+    /// The most active other statement writing this table with the same verb, excluding earlier statements.
+    pub(crate) fn find_for<'a, P, C, V, W>(
         &self,
-        snapshot: &RefineSnapshot<'a, P, C, V, W, Tb>,
-        table_index: &TableCatalogIndex,
-        q: &QueryStat<P, C, V, W>,
-        grammar: &GrammarProfile,
-        plans: Option<CheckPlans<'_>>,
-    ) -> SuccessorResult<'a, QueryStat<P, C, V, W>> {
-        if q.text.len() > MAX_REFINE_SQL_BYTES {
-            return Err(RefineLimitation::SqlTooLarge { bytes: q.text.len(), max_bytes: MAX_REFINE_SQL_BYTES });
-        }
-        let plan = admitted_query_plan(q, plans);
-        let Some(table) = write_targets_portable(q, plan, || grammar)
-            .into_iter()
-            .find_map(|o| table_index.find_target(&o, grammar).map(|idx| &snapshot.tables[idx]))
-        else {
-            return Ok(None);
-        };
-        let Some((_, verb)) = first_verb(main_statement(&q.text)) else {
-            return Ok(None);
-        };
-        let schema_key = normalized_catalog_ident(table.schema(), grammar);
-        let name_key = normalized_catalog_ident(table.name(), grammar);
-        let qual_candidates =
-            self.by_qualified.get(&(verb, schema_key, name_key.clone())).map(Vec::as_slice).unwrap_or(&[]);
-        let leaf_candidates = self.by_leaf.get(&(verb, name_key)).map(Vec::as_slice).unwrap_or(&[]);
-        let best = qual_candidates
+        target: WriteTarget,
+        query: &QueryStat<P, C, V, W>,
+        workload: &'a Workload<P, C, V, W>,
+    ) -> Option<&'a QueryStat<P, C, V, W>> {
+        let started = query.first_seen.as_deref().and_then(parse_epoch_seconds);
+        self.candidates
+            .get(&target)?
             .iter()
-            .chain(leaf_candidates.iter())
-            .filter(|(_, o)| o.id != q.id)
-            .filter(|(_, o)| match (o.first_seen.as_deref(), q.first_seen.as_deref()) {
-                (Some(theirs), Some(ours)) => {
-                    parse_epoch_seconds(theirs).zip(parse_epoch_seconds(ours)).is_none_or(|(a, b)| a >= b)
-                }
-                _ => true,
+            .filter_map(|&position| workload.queries.get(position))
+            .filter(|candidate| candidate.id != query.id)
+            .filter(|candidate| {
+                candidate
+                    .first_seen
+                    .as_deref()
+                    .and_then(parse_epoch_seconds)
+                    .zip(started)
+                    .is_none_or(|(theirs, ours)| theirs >= ours)
             })
-            .max_by(|(ia, a), (ib, b)| a.executions.total_cmp(&b.executions).then_with(|| ia.cmp(ib)))
-            .map(|(_, o)| *o);
-        Ok(best)
+            .max_by(|a, b| a.executions.total_cmp(&b.executions))
     }
 }
 
-/// Once `q` stopped, the statement still running that writes the same table with the same verb and did not begin
-/// earlier than `q`; the one that runs most.
+impl<P: RefinePlan, C, V, W, Tb: RefineTable> RefineSnapshot<'_, P, C, V, W, Tb> {
+    fn active_writes(
+        &self,
+        catalog: &TableCatalogIndex,
+        profile: &Profile,
+        plans: Option<CheckPlans<'_>>,
+        is_monitoring_text: fn(&str) -> bool,
+    ) -> WriteSuccessorIndex {
+        let Some(workload) = self.workload else { return WriteSuccessorIndex::default() };
+        let policy = (profile.unqualified_monitoring_relations(), profile.grammar());
+        let inputs = self
+            .queries()
+            .iter()
+            .enumerate()
+            .filter(|(_, q)| {
+                q.text.len() <= MAX_REFINE_SQL_BYTES && !is_monitoring_with(&q.text, is_monitoring_text, || policy)
+            })
+            .map(|(position, q)| (position, q, admitted_query_plan(q, plans)));
+        WriteSuccessorIndex::build(catalog, profile.grammar(), workload, self.workload_complete, inputs)
+    }
+}
+
 pub fn query_successor_in<'a, P: RefinePlan, C, V, W, Tb: RefineTable>(
     snapshot: &RefineSnapshot<'a, P, C, V, W, Tb>,
     q: &QueryStat<P, C, V, W>,
@@ -1020,48 +1013,9 @@ pub fn query_successor_in<'a, P: RefinePlan, C, V, W, Tb: RefineTable>(
     plans: Option<CheckPlans<'_>>,
     is_monitoring_text: fn(&str) -> bool,
 ) -> Option<&'a QueryStat<P, C, V, W>> {
-    try_query_successor_in(snapshot, q, profile, plans, is_monitoring_text).ok().flatten()
-}
-
-/// Like [`query_successor_in`], surfacing a typed limitation when `q.text` exceeds [`MAX_REFINE_SQL_BYTES`].
-pub fn try_query_successor_in<'a, P: RefinePlan, C, V, W, Tb: RefineTable>(
-    snapshot: &RefineSnapshot<'a, P, C, V, W, Tb>,
-    q: &QueryStat<P, C, V, W>,
-    profile: &Profile,
-    plans: Option<CheckPlans<'_>>,
-    is_monitoring_text: fn(&str) -> bool,
-) -> SuccessorResult<'a, QueryStat<P, C, V, W>> {
-    if q.text.len() > MAX_REFINE_SQL_BYTES {
-        return Err(RefineLimitation::SqlTooLarge { bytes: q.text.len(), max_bytes: MAX_REFINE_SQL_BYTES });
-    }
-    let grammar = profile.grammar();
-    let plan = admitted_query_plan(q, plans);
-    let Some(table) = write_targets_portable(q, plan, || grammar)
-        .into_iter()
-        .find_map(|o| snapshot.tables.iter().find(|t| names_table_for_grammar(&o, t.schema(), t.name(), grammar)))
-    else {
-        return Ok(None);
-    };
-    let Some((_, verb)) = first_verb(main_statement(&q.text)) else {
-        return Ok(None);
-    };
-    let best = app_queries_with_profile(snapshot.queries(), profile, is_monitoring_text)
-        .filter(|o| {
-            o.id != q.id
-                && o.executions > 0.0
-                && o.text.len() <= MAX_REFINE_SQL_BYTES
-                && !query_is_history(snapshot.workload, o, snapshot.workload_complete)
-        })
-        .filter(|o| first_verb(main_statement(&o.text)).is_some_and(|(_, v)| v == verb))
-        .filter(|o| writes_table_portable(o, plans, grammar, table.schema(), table.name()))
-        .filter(|o| match (o.first_seen.as_deref(), q.first_seen.as_deref()) {
-            (Some(theirs), Some(ours)) => {
-                parse_epoch_seconds(theirs).zip(parse_epoch_seconds(ours)).is_none_or(|(a, b)| a >= b)
-            }
-            _ => true,
-        })
-        .max_by(|a, b| a.executions.total_cmp(&b.executions));
-    Ok(best)
+    let catalog = TableCatalogIndex::build(snapshot.tables, profile.grammar());
+    let target = catalog.write_target(q, admitted_query_plan(q, plans), profile.grammar()).ok()??;
+    snapshot.active_writes(&catalog, profile, plans, is_monitoring_text).find_for(target, q, snapshot.workload?)
 }
 
 /// A finding is about queries when its subject is one or its check declares statement dependence.
@@ -1181,7 +1135,7 @@ pub(crate) fn try_table_gone_indexed<P: RefinePlan, C, V, W, Tb: RefineTable>(
         return Ok(false);
     };
     let exists = table_index.find_parts(&parts, grammar).is_some();
-    Ok(!table_index.is_empty()
+    Ok(!table_index.qualified.is_empty()
         && !exists
         && !statements.is_empty()
         && statements.iter().all(|q| query_is_history(snapshot.workload, q, snapshot.workload_complete)))
@@ -1447,6 +1401,22 @@ mod tests {
             source_label: None,
         };
         (server, table, workload)
+    }
+
+    #[test]
+    fn ambiguous_tables_are_neither_unique_write_targets_nor_absent_tables() {
+        let (server, table, workload) = statement_fixture();
+        let mut other = table.clone();
+        other.schema = "archive".into();
+        let tables = [table, other];
+        let snapshot = RefineSnapshot::new(&server, &tables, &[], None, "", Some(&workload), &[]);
+        let index = TableCatalogIndex::build(&tables, &DOUBLE_GRAMMAR);
+        assert_eq!(index.find_target("orders", &DOUBLE_GRAMMAR), None);
+        assert_eq!(index.find_target("public.orders", &DOUBLE_GRAMMAR), Some(0));
+        assert_eq!(index.find_target("archive.orders", &DOUBLE_GRAMMAR), Some(1));
+        assert!(
+            !try_table_gone_indexed(&snapshot, &index, "orders", &DOUBLE_GRAMMAR, &[&workload.queries[0]]).unwrap()
+        );
     }
 
     #[test]
