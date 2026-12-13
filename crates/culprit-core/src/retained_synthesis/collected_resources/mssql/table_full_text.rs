@@ -10,8 +10,8 @@ use culprit_mssql_portable::reports::catalog::TableFullTextReport;
 
 pub fn table_full_text(capture: &EvidenceCapture) -> Result<CollectedTableFullTextAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::Tables)?;
-    let rows = input.rows()?;
-    let report = explain(capture.source(), input.coverage, &rows, capture.is_read_complete())?;
+    let rows = input.rows();
+    let report = explain(capture.source(), input.coverage, rows, capture.is_read_complete())?;
     Ok(CollectedTableFullTextAnalysis {
         context: culprit_evidence::original_projection::context::from_capture(capture),
         report: Box::new(report),

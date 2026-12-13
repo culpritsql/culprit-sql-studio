@@ -1,0 +1,168 @@
+//! Qualify a retained snapshot once, preserving native source order and each source's original row order.
+use super::invalid;
+use crate::analytical::evidence::{EvidenceCapture, EvidenceDomain, EvidenceFamily};
+use culprit_model::{
+    DatabaseIdentity, ObservationBounds, Result, SharedResourceIdentity, SharedResourceKind,
+    coverage::{SourceOutcome, StateSourceCoverage, read_outcome},
+    error_detail::DeliveryProblem,
+    locate_error,
+};
+use culprit_protocol::{CollectionTarget, RetainedRecord, SnapshotStreams, StateSnapshotDescription};
+use std::collections::BTreeMap;
+
+/// The native envelope selects the dataset and capture target.
+pub trait SnapshotEnvelope {
+    type Dataset: SnapshotStreams + PartialEq;
+
+    fn snapshot(&self) -> Option<&StateSnapshotDescription<Self::Dataset>>;
+    fn target(&self) -> &CollectionTarget;
+}
+
+/// The concrete record owner identifies one native family and validates its payload.
+pub trait SnapshotRow<Row: RetainedRecord>: Sized {
+    const FAMILY: EvidenceFamily;
+
+    fn read<'a>(source: &Row::Source, record: &'a Row) -> Option<(&'a str, &'a Self)>;
+}
+
+/// One declared source, including empty and unavailable sources. Rows borrow the authenticated capture.
+pub struct CapturedRows<'a, T> {
+    pub coverage: &'a StateSourceCoverage,
+    target: &'a CollectionTarget,
+    observed_from: &'a str,
+    observed_until: &'a str,
+    read_complete: bool,
+    rows: Vec<&'a T>,
+}
+
+impl<'a, T> CapturedRows<'a, T> {
+    pub fn new<D>(capture: &'a EvidenceCapture<D>, dataset: <D::Source as SnapshotEnvelope>::Dataset) -> Result<Self>
+    where
+        D: EvidenceDomain<Source: SnapshotEnvelope>,
+        T: SnapshotRow<D::Row>,
+    {
+        let mut sources = Self::sources(capture, dataset)?;
+        if sources.len() != 1 {
+            return Err(locate_error!(invalid()));
+        }
+        sources.pop().ok_or_else(|| locate_error!(invalid()))
+    }
+
+    pub fn sources<D>(
+        capture: &'a EvidenceCapture<D>,
+        dataset: <D::Source as SnapshotEnvelope>::Dataset,
+    ) -> Result<Vec<Self>>
+    where
+        D: EvidenceDomain<Source: SnapshotEnvelope>,
+        T: SnapshotRow<D::Row>,
+    {
+        let source = capture.source();
+        let native = source.snapshot().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
+        if native.dataset != dataset
+            || dataset.snapshot_streams().first() != Some(&T::FAMILY.stream())
+            || !capture.families().contains(&T::FAMILY)
+        {
+            return Err(DeliveryProblem::UnsupportedSchema.error());
+        }
+        if !source.target().is_valid() || !native.is_valid() {
+            return Err(locate_error!(invalid()));
+        }
+        let records = capture.records().iter().map(|record| T::read(source, &record.row().record));
+        let grouped = by_source(&native.sources, records)?;
+        Ok(native
+            .sources
+            .iter()
+            .zip(grouped)
+            .map(|(coverage, rows)| Self {
+                coverage,
+                rows,
+                target: source.target(),
+                observed_from: &native.observed_from,
+                observed_until: &native.observed_until,
+                read_complete: capture.is_read_complete(),
+            })
+            .collect())
+    }
+
+    pub fn shared(&self, kinds: &[SharedResourceKind]) -> Result<&'a SharedResourceIdentity> {
+        let CollectionTarget::Shared(resource) = self.target else {
+            return Err(DeliveryProblem::UnsupportedSchema.error());
+        };
+        if !kinds.contains(&resource.kind) {
+            return Err(DeliveryProblem::UnsupportedSchema.error());
+        }
+        Ok(resource)
+    }
+
+    pub fn database(&self) -> Result<&'a DatabaseIdentity> {
+        self.target.database().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())
+    }
+
+    pub fn bounds(&self) -> Result<ObservationBounds> {
+        ObservationBounds::new(self.observed_from, self.observed_until).ok_or_else(|| locate_error!(invalid()))
+    }
+
+    pub fn rows(&self) -> &[&'a T] {
+        &self.rows
+    }
+
+    pub fn into_rows(self) -> Vec<&'a T> {
+        self.rows
+    }
+
+    /// A focused aggregate keeps its one native row or an independent gap, never a selected prefix.
+    pub fn single_row(&self) -> Result<Option<&'a T>> {
+        match self.rows.as_slice() {
+            [] => Ok(None),
+            [row] => Ok(Some(*row)),
+            _ => Err(locate_error!(invalid())),
+        }
+    }
+
+    pub fn outcome(&self) -> Result<SourceOutcome> {
+        read_outcome(self.coverage, self.rows.len(), self.read_complete)
+    }
+}
+
+fn by_source<'a, T>(
+    sources: &[StateSourceCoverage],
+    rows: impl Iterator<Item = Option<(&'a str, &'a T)>>,
+) -> Result<Vec<Vec<&'a T>>> {
+    let positions =
+        sources.iter().enumerate().map(|(index, source)| (source.source.as_str(), index)).collect::<BTreeMap<_, _>>();
+    let mut groups = vec![Vec::new(); sources.len()];
+    for row in rows {
+        let (source, sample) = row.ok_or_else(|| locate_error!(invalid()))?;
+        let &position = positions.get(source).ok_or_else(|| locate_error!(invalid()))?;
+        if groups[position].len() >= sources[position].records as usize {
+            return Err(locate_error!(invalid()));
+        }
+        groups[position].push(sample);
+    }
+    Ok(groups)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interleaved_rows_keep_their_declared_groups_and_native_order_including_empty_sources() {
+        let sources = [
+            StateSourceCoverage::collected("b".into(), 2),
+            StateSourceCoverage::collected("empty".into(), 0),
+            StateSourceCoverage::collected("a".into(), 2),
+        ];
+        let rows = [("a", &4), ("b", &3), ("a", &2), ("b", &1)];
+        let grouped = by_source(&sources, rows.into_iter().map(Some)).unwrap();
+        assert_eq!(grouped, [vec![&3, &1], vec![], vec![&4, &2]]);
+    }
+
+    #[test]
+    fn total_count_cannot_substitute_for_source_membership_or_a_valid_row() {
+        let sources = [StateSourceCoverage::collected("a".into(), 1), StateSourceCoverage::collected("b".into(), 1)];
+        for last in [Some(("a", &2)), Some(("other", &2)), None] {
+            assert!(by_source(&sources, [Some(("a", &1)), last].into_iter()).is_err());
+        }
+    }
+}

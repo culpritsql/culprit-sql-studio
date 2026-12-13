@@ -6,7 +6,7 @@ pub fn galera(capture: &EvidenceCapture) -> Result<CollectedGaleraAnalysis> {
     let inputs = CapturedState::sources(capture, SnapshotDataset::Mysql(MysqlDataset::Galera))?;
     let mut rows = Vec::new();
     for input in inputs {
-        rows.extend(input.rows()?);
+        rows.extend(input.into_rows());
     }
     let report = culprit_core::analysis::galera::explain(culprit_core::analysis::galera::GaleraEvidence {
         source: capture.source(),

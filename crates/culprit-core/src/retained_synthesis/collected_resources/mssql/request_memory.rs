@@ -13,8 +13,8 @@ pub fn request_memory_in(
     input.database()?;
     let context = crate::telemetry::request_memory_acquisition_context(capture.source())
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
-    let observations = execution_grants(input.rows()?)?;
-    let source = input.outcome(observations.len())?;
+    let source = input.outcome()?;
+    let observations = execution_grants(input.into_rows())?;
     let evidence = culprit_core::analysis::request_memory::RequestMemoryEvidence {
         context: &context,
         observations: &observations,

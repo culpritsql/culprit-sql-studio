@@ -10,7 +10,7 @@ pub fn statement_work_in(
 ) -> Result<CollectedStatementWorkAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::StatementCounters)?;
     input.database()?;
-    let observations = input.rows()?;
+    let observations = input.into_rows();
     let snapshot = crate::telemetry::StatementCounterSnapshot::from_source(
         capture.source(),
         observations.into_iter().cloned().collect(),
