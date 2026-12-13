@@ -411,6 +411,19 @@ fn str_of<'a>(v: &'a serde_json::Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(|x| x.as_str()).filter(|s| !s.is_empty())
 }
 
+/// Use the same RDS authentication policy when recommending a connection and when
+/// accepting a discovery selection. A remote IAM flag alone does not authorize token use.
+pub fn rds_authentication(profile: &Profile, host: &str, iam_enabled: bool) -> AuthKind {
+    if iam_enabled
+        && profile.supports_auth_kind(AuthKind::AWS_IAM.as_str())
+        && culprit_model::authentication_endpoint::aws_iam_host_allowed(host)
+    {
+        AuthKind::AWS_IAM
+    } else {
+        AuthKind::PASSWORD
+    }
+}
+
 /// Rows for one region's `describe-db-instances` and `describe-db-clusters` output. Aurora members are reached through their
 /// cluster's writer and reader endpoints rather than one by one.
 fn rds_rows(
@@ -443,7 +456,7 @@ fn rds_rows(
             port: port.and_then(|p| u16::try_from(p).ok()),
             user: user.map(str::to_string),
             region: Some(region.to_string()),
-            auth: if iam && engine != &engine_ids::MSSQL { AuthKind::AWS_IAM } else { AuthKind::PASSWORD },
+            auth: rds_authentication(profile, host, iam),
             saved_as: None,
             review: None,
             candidate_id: None,
@@ -592,6 +605,30 @@ mod tests {
             &serde_json::from_str(CLUSTERS).unwrap(),
             |engine, _, _, _| discovery_profile(engine, &roster),
         )
+    }
+
+    #[test]
+    fn rds_recommendations_follow_the_admitted_authentication_policy_for_instances_and_clusters() {
+        let builtin = culprit_portable_roster::builtin_roster();
+        let postgres = builtin.require(&engine_ids::POSTGRES).unwrap().spec();
+        let without_iam = builtin.require(&engine_ids::MSSQL).unwrap().spec().connection;
+        let restricted: &'static Profile = Box::leak(Box::new(Profile { connection: without_iam, ..*postgres }));
+        let roster = Roster::new([restricted], &[]).unwrap();
+        let list = rds_rows(
+            "us-east-1",
+            "111122223333",
+            &serde_json::from_str(INSTANCES).unwrap(),
+            &serde_json::from_str(CLUSTERS).unwrap(),
+            |engine, _, _, _| discovery_profile(engine, &roster),
+        );
+        assert_eq!(list.len(), 3);
+        for row in list {
+            assert_eq!(row.engine, engine_ids::POSTGRES);
+            assert_eq!(row.auth, AuthKind::PASSWORD);
+            assert_eq!(rds_authentication(postgres, &row.host, true), AuthKind::AWS_IAM);
+            assert_eq!(rds_authentication(postgres, &row.host, false), AuthKind::PASSWORD);
+        }
+        assert_eq!(rds_authentication(postgres, "orders.example", true), AuthKind::PASSWORD);
     }
 
     #[test]

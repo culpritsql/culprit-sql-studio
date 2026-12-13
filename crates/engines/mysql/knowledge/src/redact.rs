@@ -31,7 +31,20 @@ impl<Row, Receipt, Focus> MysqlFact<Row, Receipt, Focus> {
                 read.withhold_for_sharing(message!("view.group_replication.sharing_withheld"))
             }
             Self::Galera(read) => read.withhold_for_sharing(message!("view.galera.sharing_withheld")),
-            _ => {}
+            Self::ClusterHealth(_)
+            | Self::SessionMemorySnapshot(_)
+            | Self::ScheduledEvents { .. }
+            | Self::ErrorLog(_) => {}
+            Self::MysqlErrorLog(_)
+            | Self::MysqlScheduledEvent(_)
+            | Self::MysqlGroupReplication(_)
+            | Self::MariadbGalera(_)
+            | Self::SessionMemory(_)
+            | Self::CurrentRequestWork(_)
+            | Self::MysqlEventsScope { .. }
+            | Self::GroupReplicationScope { .. }
+            | Self::GaleraScope { .. }
+            | Self::MetadataLockContextScope(_) => return FactShareDisposition::OutsideSnapshot,
         }
         FactShareDisposition::Keep
     }

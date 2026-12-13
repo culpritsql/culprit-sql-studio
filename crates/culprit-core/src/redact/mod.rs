@@ -159,12 +159,29 @@ fn redact_snapshot_with<E>(
         }
         crate::ObservationBody::Engine(fact) => match fact.withdraw_for_sharing(&lookup) {
             FactShareDisposition::Keep => true,
+            FactShareDisposition::OutsideSnapshot => false,
             FactShareDisposition::DropAndRecordUnavailable { order, source, message } => {
                 withheld_before_scrub.push((order, source, message));
                 false
             }
         },
-        _ => true,
+        crate::ObservationBody::Space(_)
+        | crate::ObservationBody::Counter(_)
+        | crate::ObservationBody::Sequence(_)
+        | crate::ObservationBody::LogFailure(_)
+        | crate::ObservationBody::IndexUsageScope(_)
+        | crate::ObservationBody::Posture(_)
+        | crate::ObservationBody::StatementWork(_) => true,
+        // A bare sample has no enclosing read to establish its publication
+        // policy. Classify by payload, independent of source, key or validity.
+        crate::ObservationBody::OperationalSpace(_)
+        | crate::ObservationBody::CounterSample(_)
+        | crate::ObservationBody::CounterSet(_)
+        | crate::ObservationBody::CatalogCounters(_)
+        | crate::ObservationBody::StatementCounters(_)
+        | crate::ObservationBody::RuntimeDistribution(_)
+        | crate::ObservationBody::DiagnosticRevision(_)
+        | crate::ObservationBody::DeclaredSample(_) => false,
     });
     withheld_before_scrub.sort_by_key(|(order, _, _)| *order);
     for (_, source, message) in withheld_before_scrub {
@@ -244,6 +261,7 @@ fn redact_snapshot_with<E>(
                 &lookup,
             ) {
                 FactShareDisposition::Keep => true,
+                FactShareDisposition::OutsideSnapshot => false,
                 FactShareDisposition::DropAndRecordUnavailable { order, source, message } => {
                     withheld_after_scrub.push((order, source, message));
                     false
