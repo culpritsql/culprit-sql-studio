@@ -133,6 +133,45 @@ async fn contiguous_native_intervals_feed_one_real_weighted_workload_and_the_exi
     assert_ne!(section.inputs[0].original, section.inputs[1].original);
     assert_eq!(section.inputs[0].queries[0].measurements.len(), 3);
 }
+
+#[tokio::test]
+async fn retained_plan_provenance_follows_measured_variants_in_either_interval_order() {
+    for (with_plans, without_plans) in [(7, 6), (6, 7)] {
+        let measured = standard(with_plans, u64::from(with_plans)).await;
+        let original = analyze_in(
+            &measured,
+            None,
+            &culprit_core::analysis::Pipeline::builtin(),
+            crate::fixture_admission::fixture_roster(),
+        )
+        .unwrap();
+        let selected = original.analyses[0].workload.as_ref().unwrap().queries[0].plan_history.as_ref().unwrap();
+        assert_eq!(selected.kind, culprit_model::workload::PlanHistoryKind::Workload);
+        assert!(selected.captured_plan_id.is_some());
+
+        let (source, mut rows) = case(without_plans, Some("controlled-native-database-epoch"));
+        rows.retain(|row| !matches!(row, TelemetryRecord::PlanDefinition(_)));
+        for row in &mut rows {
+            let key = match row {
+                TelemetryRecord::QueryRuntime(row) => &mut row.key,
+                TelemetryRecord::QueryWaits(row) => &mut row.key,
+                _ => continue,
+            };
+            key.native.qualifiers.remove("plan_id");
+            key.references.plan = None;
+        }
+        let query_only = capture(source, rows, u64::from(without_plans)).await;
+        let result = analyze_window(&[&query_only, &measured], &window(6, 8)).unwrap();
+        let [section] = result.sections.as_slice() else { panic!() };
+        let [query] = section.analysis.workload.as_ref().unwrap().queries.as_slice() else { panic!() };
+        assert_eq!(query.executions, 100.0);
+        assert_eq!(query.plans.len(), 2);
+        assert_eq!(query.plans.iter().map(|plan| plan.executions).sum::<f64>(), 50.0);
+        assert_eq!(query.plan_id, selected.captured_plan_id);
+        assert_eq!(query.plan_history.as_ref(), Some(selected));
+    }
+}
+
 #[tokio::test]
 async fn newest_same_owner_interval_revision_replaces_prior_counts_and_retains_exact_superseded_receipt() {
     let old = standard(6, 1).await;
