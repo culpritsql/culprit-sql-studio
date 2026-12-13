@@ -205,6 +205,42 @@ fn the_same_activity_rows_cannot_authenticate_another_final_request_guard() {
 }
 
 #[test]
+fn a_retained_lock_needs_one_visible_root_and_the_original_request_edge() {
+    let (source, result, mut rows) = fixture(true);
+    let roster = culprit_portable_roster::builtin_roster();
+    let engine = roster.require(&source.target.engine()).unwrap();
+    let lock = crate::blocking::LockWait {
+        session: rows[0].key.session.id.clone(),
+        object: Some("orders".into()),
+        ..Default::default()
+    };
+    rows[0].wait.as_mut().unwrap().resources = Some(vec![lock.clone()]);
+    let frame = ActivityFrameEvidence::new(&source, &borrowed(&rows), true).unwrap();
+    let graph = crate::blocking::analyze_activity_in(&frame, engine).unwrap().unwrap();
+    assert_eq!(graph.chains.len(), 2);
+    assert!(graph.focused_root(&frame.context(), frame.native(), &result, true).is_none());
+    let edges = ActivityEvidence::blocking_for_frame(&frame);
+    let named =
+        edges.iter().filter_map(|edge| edge.identified_owner_of(&result.focus.original.key)).collect::<Vec<_>>();
+    assert_eq!(named.len(), 1);
+    assert_eq!(named[0].session().as_ref(), Some(&rows[1].key.session));
+
+    rows[0].wait.as_mut().unwrap().owners.truncate(1);
+    let frame = ActivityFrameEvidence::new(&source, &borrowed(&rows), true).unwrap();
+    assert!(frame.accepts_focused_blocking(&result));
+    let graph = crate::blocking::analyze_activity_in(&frame, engine).unwrap().unwrap();
+    let root = graph.focused_root(&frame.context(), frame.native(), &result, true).unwrap();
+    assert_eq!(root.direct_lock(), Some((&rows[1].key, "Lock: relation", &lock)));
+    assert!(graph.focused_root(&frame.context(), frame.native(), &result, false).is_none());
+    let mut denied = frame.native().clone();
+    denied.coverage.error_code = Some(culprit_model::error::ErrorCode::PermissionDenied);
+    assert!(graph.focused_root(&frame.context(), &denied, &result, true).is_none());
+    let mut other = result.clone();
+    other.focus.original.key.session.generation.push_str("-other");
+    assert!(graph.focused_root(&frame.context(), frame.native(), &other, true).is_none());
+}
+
+#[test]
 fn current_native_authority_does_not_upgrade_the_original_target_namespace() {
     let (source, result, rows) = fixture(false);
     let frame = ActivityFrameEvidence::new(&source, &borrowed(&rows), true).unwrap();

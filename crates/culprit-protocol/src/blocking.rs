@@ -11,7 +11,9 @@ use crate::Session;
 use crate::activity::{ActivityWaitOwner, LockWait, TransactionWaitOwner};
 
 mod activity;
+mod focus;
 pub use activity::from_activity;
+pub use focus::FocusedRoot;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]

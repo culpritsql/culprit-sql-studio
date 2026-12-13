@@ -9,13 +9,14 @@ use culprit_model::ActivityKey;
 use culprit_model::locate_error;
 use culprit_protocol::synthesis_output_budget::incident_queries::deduplicate;
 
-pub(super) fn blocking(original: &dyn OriginalProjection<NativeProjection>, report: &BlockingReport) -> Result<Actors> {
-    let Some((_, result)) = original.source().observation.focused_blocking_result() else {
-        return Err(locate_error!(invalid()));
-    };
+pub(super) fn blocking(
+    original: &dyn OriginalProjection<NativeProjection>,
+    report: &BlockingReport,
+    victim: &ActivityKey,
+) -> Result<Actors> {
     let mut actors = Actors::default();
     for case in &report.metadata_queue.evidence.cascades {
-        let Some(affected) = case.affected.iter().find(|affected| affected.actor == result.focus.original.key) else {
+        let Some(affected) = case.affected.iter().find(|affected| &affected.actor == victim) else {
             continue;
         };
         let affected_position = position(original, &affected.actor)?;
