@@ -13,6 +13,20 @@ use crate::index_remedy::{ExistingIndexAdvice, ExistingIndexChange};
 use crate::plan_rule_labels::{InsightRule, PORTABLE_RULES, RuleLabel};
 use crate::statistics::{StatisticsAssessment, StatisticsCatalog};
 
+/// Optional wording for native index verification, per-connection enforcement
+/// and transaction constraints on concurrent index creation.
+#[derive(Clone, Copy)]
+pub struct ForeignKeyWords {
+    pub explain: Option<fn(usize, &str, &str, &str) -> String>,
+    pub opt_in: Option<fn() -> String>,
+    pub pattern_opt_in: Option<fn() -> String>,
+    pub concurrent_create: Option<fn() -> String>,
+}
+
+impl ForeignKeyWords {
+    pub const NONE: Self = Self { explain: None, opt_in: None, pattern_opt_in: None, concurrent_create: None };
+}
+
 /// Engine-declared plan-advice and plan-catalog enrichment decisions.
 #[derive(Clone)]
 pub struct PlanAnalysisPolicy {
@@ -73,6 +87,9 @@ pub trait EngineAnalysisPolicyProvider: Send + Sync {
     fn assess_statistics(&self, _catalog: StatisticsCatalog<'_>) -> StatisticsAssessment {
         StatisticsAssessment::default()
     }
+    fn foreign_key_words(&self) -> ForeignKeyWords {
+        ForeignKeyWords::NONE
+    }
     /// Storage costs incurred by a new index in addition to the measured table writes.
     fn new_index_cost(&self) -> Option<culprit_model::i18n::CatalogKey<'static>> {
         None
@@ -107,6 +124,7 @@ pub struct EngineAnalysisPolicy {
     pub statements: StatementPolicy,
     pub large_value_advice: Option<&'static NativeTableAdvice>,
     pub assess_statistics: fn(StatisticsCatalog<'_>) -> StatisticsAssessment,
+    pub foreign_key_words: ForeignKeyWords,
     pub new_index_cost: Option<culprit_model::i18n::CatalogKey<'static>>,
     pub modify_existing_index: fn(&ExistingIndexChange<'_>) -> ExistingIndexAdvice,
     pub plan: &'static PlanAnalysisPolicy,
@@ -123,6 +141,7 @@ impl EngineAnalysisPolicy {
             statements: StatementPolicy::EMPTY,
             large_value_advice: None,
             assess_statistics: |_| StatisticsAssessment::default(),
+            foreign_key_words: ForeignKeyWords::NONE,
             new_index_cost: None,
             modify_existing_index: |change| change.unsupported(),
             plan: &PlanAnalysisPolicy::DEFAULT,
@@ -145,6 +164,10 @@ impl EngineAnalysisPolicyProvider for EngineAnalysisPolicy {
 
     fn new_index_cost(&self) -> Option<culprit_model::i18n::CatalogKey<'static>> {
         self.new_index_cost
+    }
+
+    fn foreign_key_words(&self) -> ForeignKeyWords {
+        self.foreign_key_words
     }
 
     fn statement_policy(&self) -> StatementPolicy {
@@ -210,6 +233,10 @@ impl AnalysisPolicies {
             return Err(RosterBuildError::DuplicateId(id.clone()));
         }
         Ok(self)
+    }
+
+    pub fn foreign_key_words(&self, engine: Engine) -> ForeignKeyWords {
+        self.entries.get(engine.id().as_str()).map_or(ForeignKeyWords::NONE, |policy| policy.foreign_key_words())
     }
 
     pub fn new_index_cost(&self, server: culprit_model::ResolvedServer<'_>) -> Option<culprit_model::i18n::Message> {

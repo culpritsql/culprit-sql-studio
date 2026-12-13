@@ -12,6 +12,7 @@ pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnaly
         statements: culprit_check_kit::query_health::StatementPolicy::EMPTY,
         large_value_advice: None,
         assess_statistics: |_| Default::default(),
+        foreign_key_words: culprit_check_kit::engine_policy::ForeignKeyWords::NONE,
         new_index_cost: Some(culprit_yugabyte_knowledge::index_advice::NEW_INDEX_COST),
         modify_existing_index: culprit_yugabyte_knowledge::index_advice::modify_existing_index,
         plan: &culprit_check_kit::engine_policy::PlanAnalysisPolicy::DEFAULT,

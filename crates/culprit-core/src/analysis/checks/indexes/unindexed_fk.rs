@@ -48,26 +48,7 @@ pub(crate) fn bind_foreign_keys<'a>(
     let snapshot = source.wire();
     let access = culprit_model::engine_access::EngineAccess::admitted(source.engine());
     let plans = crate::CheckEngines::Admitted(source.roster()).plans();
-    portable::ForeignKeyCheck::bind(
-        catalog,
-        ForeignKeys { snapshot, access, plans },
-        declared_id(),
-        foreign_key_words(access.profile()),
-    )
-}
-
-fn foreign_key_words(profile: &culprit_model::Profile) -> portable::ForeignKeyWords {
-    use culprit_sqlite_knowledge::foreign_key_words as sqlite;
-    portable::ForeignKeyWords {
-        explain: if profile.plan_omits_filter_predicates() { sqlite::explain } else { explain },
-        opt_in: sqlite::key_opt_in,
-        pattern_opt_in: sqlite::keys_opt_in,
-        concurrent_create: culprit_postgres_knowledge::family::foreign_key_words::concurrent_create,
-    }
-}
-
-fn explain(n: usize, query: &str, child: &str, index: &str) -> String {
-    t!("check.unindexed_fk.verify.explain", n = n, query = query, child = child, index = index, sqlite = "no")
+    portable::ForeignKeyCheck::bind(catalog, ForeignKeys { snapshot, access, plans }, declared_id(), source.policies())
 }
 
 struct ForeignKeys<'a> {
@@ -145,9 +126,7 @@ pub(crate) fn through_foreign_key_in(
 
 #[cfg(test)]
 mod admitted_policy_tests {
-    use super::{
-        EngineId, Snapshot, foreign_key_words, portable, through_foreign_key_in, unindexed_fk, unindexed_fk_finding_id,
-    };
+    use super::{EngineId, Snapshot, portable, through_foreign_key_in, unindexed_fk, unindexed_fk_finding_id};
     use culprit_model::engine_access::EngineAccess;
 
     fn access(engine: EngineId) -> EngineAccess {
@@ -201,6 +180,27 @@ mod admitted_policy_tests {
     }
 
     #[test]
+    fn engine_specific_verification_requires_a_registered_foreign_key_policy() {
+        let policies = crate::engines::builtin_analysis_policies();
+        let roster = culprit_portable_roster::builtin_roster();
+        for engine in roster.engines() {
+            let words = policies.foreign_key_words(engine);
+            let per_connection = engine.id() == culprit_portable_roster::engine_ids::SQLITE;
+            assert_eq!(words.explain.is_some(), per_connection);
+            assert_eq!(words.opt_in.is_some(), engine.spec().foreign_keys_opt_in_per_connection());
+            assert_eq!(words.pattern_opt_in.is_some(), words.opt_in.is_some());
+            assert_eq!(
+                words.concurrent_create.is_some(),
+                engine.spec().online_index_ddl() == culprit_model::OnlineIndexDdlKind::Concurrently
+            );
+            let unregistered = culprit_check_kit::engine_policy::AnalysisPolicies::default().foreign_key_words(engine);
+            assert!(unregistered.explain.is_none());
+            assert!(unregistered.opt_in.is_none() && unregistered.pattern_opt_in.is_none());
+            assert!(unregistered.concurrent_create.is_none());
+        }
+    }
+
+    #[test]
     fn foreign_key_roles_and_native_notes_follow_the_admitted_engine() {
         for engine in [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::SQLITE] {
             let is_file = engine == culprit_portable_roster::engine_ids::SQLITE;
@@ -224,7 +224,9 @@ mod admitted_policy_tests {
                 .find(|finding| Some(&finding.id) == unindexed_fk_finding_id(&key).as_ref())
                 .expect("an observed large child with no index needs its own finding");
             assert_eq!(finding.facts.index_advice, Some(culprit_model::finding::IndexAdviceRole::Add));
-            let note = culprit_model::i18n::scope("en", culprit_sqlite_knowledge::foreign_key_words::key_opt_in);
+            let file_words = crate::engines::builtin_analysis_policies()
+                .foreign_key_words(access(culprit_portable_roster::engine_ids::SQLITE).resolved());
+            let note = culprit_model::i18n::scope("en", file_words.opt_in.unwrap());
             assert_eq!(finding.caveats.contains(&note), is_file);
         }
     }
@@ -311,6 +313,45 @@ mod admitted_policy_tests {
     }
 
     #[test]
+    fn localized_verification_names_only_the_admitted_engines_search_step() {
+        use culprit_model::i18n;
+        use culprit_portable_roster::engine_ids::{POSTGRES, SQLITE};
+
+        let mut sample = crate::analysis::waits::snapshot_with(POSTGRES);
+        let key = sample.foreign_keys.remove(0);
+        let between_scans = crate::analysis::checks::indexes::wording::between_scans(&sample);
+        let policies = crate::engines::builtin_analysis_policies();
+        let verify = |engine, count| {
+            portable::fk_verify(
+                &between_scans,
+                &key,
+                Some("Q-1"),
+                count,
+                "child_lookup",
+                policies.foreign_key_words(access(engine).resolved()),
+            )
+        };
+
+        for language in i18n::languages() {
+            i18n::scope(&language.code, || {
+                for count in [1, 2] {
+                    let generic = verify(POSTGRES, count);
+                    let search = verify(SQLITE, count);
+                    assert!(generic[0].contains("child_lookup"));
+                    assert!(search[0].contains("SEARCH … USING INDEX child_lookup"));
+                    assert_eq!(
+                        search[0].replace(" (`SEARCH … USING INDEX child_lookup`)", ""),
+                        generic[0],
+                        "{}",
+                        language.code
+                    );
+                    assert_eq!(search[1..], generic[1..]);
+                }
+            });
+        }
+    }
+
+    #[test]
     fn large_key_verification_uses_the_admitted_index_name_and_explain_style() {
         let snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
         let mut fk =
@@ -326,7 +367,8 @@ mod admitted_policy_tests {
                     slowed.first().map(|query| query.id.as_str()),
                     slowed.len(),
                     &portable::generated_index_name(&fk, access(culprit_portable_roster::engine_ids::MSSQL).profile()),
-                    foreign_key_words(access(culprit_portable_roster::engine_ids::MSSQL).profile()).explain,
+                    crate::engines::builtin_analysis_policies()
+                        .foreign_key_words(access(culprit_portable_roster::engine_ids::MSSQL).resolved()),
                 ),
                 portable::fk_verify(
                     &crate::analysis::checks::indexes::wording::between_scans(&snapshot),
@@ -334,7 +376,8 @@ mod admitted_policy_tests {
                     slowed.first().map(|query| query.id.as_str()),
                     slowed.len(),
                     &portable::generated_index_name(&fk, access(culprit_portable_roster::engine_ids::SQLITE).profile()),
-                    foreign_key_words(access(culprit_portable_roster::engine_ids::SQLITE).profile()).explain,
+                    crate::engines::builtin_analysis_policies()
+                        .foreign_key_words(access(culprit_portable_roster::engine_ids::SQLITE).resolved()),
                 ),
             )
         });

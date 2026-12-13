@@ -1046,7 +1046,7 @@
   "check.unindexed_fk.title.type_mismatch": "{table}.{column} ({column_type}) has a different type from {parent_table}.{parent_column} ({parent_type}) on foreign key {foreign_key}",
   "check.unindexed_fk.title.uuid_text": "{table}.{column} stores UUIDs as {column_type} instead of {native} ({rows} rows)",
   "check.unindexed_fk.verify.cheaper": "{n, plural, one {its time per run should drop} other {their time per run should drop}}",
-  "check.unindexed_fk.verify.explain": "Explain {n, plural, one {query {query} again: it reads} other {the queries listed again: each reads}} {child} through {index}{sqlite, select, yes { (`SEARCH … USING INDEX {index}`)} other {}} instead of reading all of it.",
+  "check.unindexed_fk.verify.explain": "Explain {n, plural, one {query {query} again: it reads} other {the queries listed again: each reads}} {child} through {index} instead of reading all of it.",
   "check.unindexed_fk.verify.pattern": "Re-scan: this finding is gone; the foreign-key findings for single tables go once their own fixes are applied.",
   "check.unindexed_fk.verify.queries": "{n, plural, one {the query} other {the queries listed}}",
   "check.unindexed_fk.verify.rescan": "Re-scan once the index exists: this finding should be gone, and a delete from {parent} then finds the rows of {child} it checks through the index, not by scanning the table.",
