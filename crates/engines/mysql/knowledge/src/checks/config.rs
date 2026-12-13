@@ -263,9 +263,9 @@ fn words(case: &Case<'_>, server: &ServerInfo, profile: &Profile, clock: Counter
             );
             // Where it is set ([`restart_change`]): the server configuration file, or a managed service's own control,
             // which needs a reboot.
-            let at_next_restart = match server.platform().and_then(|p| p.settings_control()) {
+            let at_next_restart = match server.platform().and_then(culprit_model::Platform::settings_control) {
                 Some(control) => [
-                    t!("check.config.performance_schema.fix.at_next_restart_in_control", control = control),
+                    t!("check.config.performance_schema.fix.at_next_restart_in_control", control = control.render()),
                     t!("check.config.reboot_needed"),
                 ]
                 .join(" "),
@@ -404,12 +404,15 @@ fn buffer_pool_words(
         ),
         Fix {
             summary: match server.platform() {
-                Some(platform) => t!(
-                    "check.config.buffer_pool.fix_managed",
-                    controlled = if platform.settings_control().is_some() { "yes" } else { "no" },
-                    control = platform.settings_control().unwrap_or_default(),
-                    platform = platform.label_in(profile)
-                ),
+                Some(platform) => {
+                    let control = platform.settings_control();
+                    t!(
+                        "check.config.buffer_pool.fix_managed",
+                        controlled = if control.is_some() { "yes" } else { "no" },
+                        control = control.map(|spec| spec.render()).unwrap_or_default(),
+                        platform = platform.label_in(profile)
+                    )
+                }
                 None => t!("check.config.buffer_pool.fix"),
             },
             sql: None,

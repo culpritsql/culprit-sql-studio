@@ -14,7 +14,8 @@ pub fn setting_change(server: &ServerInfo, name: &str, value: &SettingValue<'_>,
     let Ok(policy) = profile.server_policy(server) else {
         return SettingChange { how: String::new(), sql: None };
     };
-    if let Some(control) = server.platform().and_then(|p| p.settings_control()) {
+    if let Some(control) = server.platform().and_then(culprit_model::Platform::settings_control) {
+        let control = control.render();
         if let Some(mut database) = profile.database_setting_value(policy, name, value) {
             database.how.push(' ');
             database.how.push_str(&t!("support.setting.every_database", control = control));
@@ -41,7 +42,7 @@ pub fn settings_change(server: &ServerInfo, changes: &[(&str, SettingValue<'_>)]
         .and_then(|syntax| AdviceSql::join(each.iter_mut().filter_map(|change| change.sql.take()), syntax.newline));
     // On a managed service a setting kept per database is set with SQL, the others in the platform's control: one
     // sentence can't say both, so each says its own.
-    let per_database = server.platform().is_some_and(|p| p.settings_control().is_some())
+    let per_database = server.platform().and_then(culprit_model::Platform::settings_control).is_some()
         && changes.iter().any(|(n, v)| {
             profile.server_policy(server).ok().and_then(|policy| profile.database_setting_value(policy, n, v)).is_some()
         });

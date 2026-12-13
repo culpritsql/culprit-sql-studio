@@ -804,6 +804,7 @@ prefixes = [
   "incident.pg_recovery.",
   "incident.pg_subscription.",
   "incident.timescale.",
+  "model.platform.preload.",
   "support.lock_holder.postgres.",
   "view.cleanup.retainer.",
   "view.current_request_work.copy.",
@@ -3213,7 +3214,7 @@ prefixes = [
   "core.plan.sample.",
   "core.sql.lex.",
   "model.limits.",
-  "model.platform.",
+  "model.platform.settings.",
   "view.dashboard.last.",
   "view.dashboard.span.",
 ]

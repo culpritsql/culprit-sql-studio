@@ -5,7 +5,7 @@ use culprit_check_kit::{
     Words, evidence::Requirement,
 };
 use culprit_model::finding::{Category, Confidence, Subject, SubjectKind};
-use culprit_model::{CheckId, Fix, MetricKey, Severity, Unit, format, resources::signal_id, t};
+use culprit_model::{CheckId, Fix, MetricKey, Platform, Severity, Unit, format, resources::signal_id, t};
 
 const WAL_SIZE: &str = "max_wal_size";
 
@@ -21,6 +21,12 @@ pub struct RequestedCheckpoints<'s> {
     proposed: String,
 }
 
+/// A storage service that applies WAL directly does not flush a burst of data
+/// at a checkpoint and owns the WAL size limit.
+fn applies_wal_in_storage(platform: Platform) -> bool {
+    matches!(platform, Platform::AmazonAurora | Platform::GoogleAlloyDb | Platform::Neon)
+}
+
 fn checkpoint_case<'a>(
     server: &culprit_model::ServerInfo,
     requested: Option<f64>,
@@ -28,7 +34,7 @@ fn checkpoint_case<'a>(
     current: Option<&'a str>,
 ) -> Option<RequestedCheckpoints<'a>> {
     let (requested, total) = requested.zip(total)?;
-    if requested < 30.0 || total < 10.0 || server.platform().is_some_and(|p| p.applies_wal_in_storage()) {
+    if requested < 30.0 || total < 10.0 || server.platform().is_some_and(applies_wal_in_storage) {
         return None;
     }
     let proposed_mb = current.and_then(size_in_mb).map_or(8192.0, |mb| (mb * 2.0).max(8192.0));

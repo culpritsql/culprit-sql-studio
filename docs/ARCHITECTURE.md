@@ -1114,12 +1114,11 @@ workload rates and retained activity samples.
 
 ### Platforms: where a database runs
 
-A managed service changes how Culprit reads and advises (no superuser, settings in a parameter group, the cloud's own
-metrics). It is one type, `culprit_model::Platform`, detected once by the provider that can see it and recorded on
-`ServerInfo::platform`, with the `cloud` label derived from it for display (`ServerInfo::set_platform_in`). Checks and
-the engine ask it (`settings_control`, `preload_library`, `metrics`, `is_azure_sql_database`); nothing matches on
-platform names. A new platform is a variant in `crates/culprit-model/src/platform.rs` with its answers there, and its
-detection in the provider.
+Engine Knowledge identifies the managed service from the probe. The snapshot records the typed
+`culprit_model::Platform` on `ServerInfo`. Its cloud label is for display. Model owns the shared platform labels,
+monitoring providers and native setting controls. Each engine owns the consequences for its reads and advice.
+For example, PostgreSQL Knowledge chooses how to enable statement statistics and when storage-managed WAL
+rules out checkpoint pressure. These decisions and the setting-control messages stay outside the browser package.
 
 ### Engine identity and policy
 

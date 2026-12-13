@@ -1,4 +1,7 @@
-use crate::{CloudProvider, t};
+#[cfg(not(culprit_browser_catalog))]
+mod settings;
+
+use crate::CloudProvider;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -57,54 +60,6 @@ impl Platform {
             Platform::TigerData => "Tiger Data",
             Platform::MariaDbCloud => "MariaDB Cloud",
         }
-    }
-    /// Where a server setting is changed when SQL can't (no superuser, no configuration file): a sentence's object,
-    /// "Set work_mem to 64MB in {this}." `None` where the engine's own SQL does it (sp_configure on a managed
-    /// instance) or where server settings aren't the person's to change (Azure SQL Database).
-    pub fn settings_control(self) -> Option<String> {
-        Some(match self {
-            Platform::AmazonRds => t!("model.platform.settings.amazon_rds"),
-            Platform::AmazonAurora => t!("model.platform.settings.amazon_aurora"),
-            Platform::AzureDatabase => t!("model.platform.settings.azure_database"),
-            Platform::GoogleCloudSql => t!("model.platform.settings.google_cloud_sql"),
-            Platform::GoogleAlloyDb => t!("model.platform.settings.google_alloydb"),
-            Platform::Neon => t!("model.platform.settings.neon"),
-            Platform::Supabase => t!("model.platform.settings.supabase"),
-            Platform::TigerData => t!("model.platform.settings.tiger_data"),
-            Platform::MariaDbCloud => t!("model.platform.settings.mariadb_cloud"),
-            Platform::AzureSqlDatabase | Platform::AzureSqlManagedInstance => return None,
-        })
-    }
-
-    /// How to add a library to `shared_preload_libraries` (pg_stat_statements) where that isn't a configuration file.
-    pub fn preload_library(self, library: &str) -> Option<String> {
-        self.preload_library_message(library).map(|message| message.render())
-    }
-
-    pub fn preload_library_message(self, library: &str) -> Option<crate::i18n::Message> {
-        Some(match self {
-            Platform::AmazonRds | Platform::AmazonAurora => {
-                crate::message!("model.platform.preload.parameter_group", library = library)
-            }
-            Platform::AzureDatabase => crate::message!("model.platform.preload.azure_database", library = library),
-            Platform::GoogleCloudSql | Platform::Neon | Platform::Supabase => {
-                let platform = match self {
-                    Platform::GoogleCloudSql => "Google Cloud SQL",
-                    Platform::Neon => "Neon",
-                    _ => "Supabase",
-                };
-                crate::message!("model.platform.preload.preloaded", library = library, platform = platform)
-            }
-            Platform::GoogleAlloyDb => crate::message!("model.platform.preload.google_alloydb", library = library),
-            Platform::TigerData => crate::message!("model.platform.preload.tiger_data", library = library),
-            Platform::AzureSqlDatabase | Platform::AzureSqlManagedInstance | Platform::MariaDbCloud => return None,
-        })
-    }
-
-    /// Storage that applies the WAL itself (Aurora, AlloyDB, Neon): a checkpoint doesn't write the data out in one burst,
-    /// and max_wal_size is the service's, so forced checkpoints are no finding there.
-    pub fn applies_wal_in_storage(self) -> bool {
-        matches!(self, Platform::AmazonAurora | Platform::GoogleAlloyDb | Platform::Neon)
     }
 
     /// The cloud whose own monitoring measures the server (CPU, credits, IOPS against limits), when Culprit reads it.

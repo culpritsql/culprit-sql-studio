@@ -8,6 +8,7 @@ use culprit_protocol::NativeRow;
 use culprit_model::{AdviceIdentifierQuote, AdviceSql, SensitiveKind};
 use culprit_postgres_portable::advice_fragments as advice;
 
+const STATEMENTS_LIBRARY: &str = "pg_stat_statements";
 const CREATE_STATEMENTS_EXTENSION: &str = advice::CREATE_STATEMENTS_EXTENSION.as_str();
 
 fn grant(permission: culprit_model::AdviceFragment, role: &str) -> AdviceSql {
@@ -195,13 +196,35 @@ impl Probe {
         if self.preloaded.is_none() {
             return culprit_model::message!("provider.postgres.capability.statements.preload_unknown");
         }
-        self.platform.and_then(|p| p.preload_library_message("pg_stat_statements")).unwrap_or_else(|| {
+        self.platform.and_then(|platform| preload_advice(platform, self.owner.spec())).unwrap_or_else(|| {
             culprit_model::message!(
                 "provider.postgres.capability.statements.restart",
                 sql = CREATE_STATEMENTS_EXTENSION
             )
         })
     }
+}
+
+/// Only a confirmed missing preload can reach this advice. Managed services own
+/// the restart procedure and some already load the library for every database.
+fn preload_advice(platform: Platform, profile: &Profile) -> Option<Message> {
+    let library = STATEMENTS_LIBRARY;
+    Some(match platform {
+        Platform::AmazonRds | Platform::AmazonAurora => {
+            culprit_model::message!("model.platform.preload.parameter_group", library = library)
+        }
+        Platform::AzureDatabase => culprit_model::message!("model.platform.preload.azure_database", library = library),
+        Platform::GoogleCloudSql | Platform::Neon | Platform::Supabase => {
+            culprit_model::message!(
+                "model.platform.preload.preloaded",
+                library = library,
+                platform = platform.label_in(profile)
+            )
+        }
+        Platform::GoogleAlloyDb => culprit_model::message!("model.platform.preload.google_alloydb", library = library),
+        Platform::TigerData => culprit_model::message!("model.platform.preload.tiger_data", library = library),
+        Platform::AzureSqlDatabase | Platform::AzureSqlManagedInstance | Platform::MariaDbCloud => return None,
+    })
 }
 
 pub fn probe_sql() -> String {
@@ -277,7 +300,7 @@ pub fn ensure_postgres(build: &str) -> culprit_model::Result<()> {
 }
 
 pub fn statements_relation(schema: &str, profile: &Profile) -> culprit_model::Result<QuotedRelation> {
-    QuotedRelation::qualified(profile, schema, "pg_stat_statements")
+    QuotedRelation::qualified(profile, schema, STATEMENTS_LIBRARY)
 }
 
 pub fn statements_info_relation(schema: &str, profile: &Profile) -> culprit_model::Result<QuotedRelation> {
