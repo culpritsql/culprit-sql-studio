@@ -7,7 +7,7 @@ mod decode;
 mod investigations;
 mod mssql;
 mod prepared;
-pub(crate) use prepared::MssqlPreparedFact;
+pub(crate) use prepared::{MssqlPreparedFact, PreparedNative};
 mod worker_contexts;
 
 pub use capture::describe_capture;

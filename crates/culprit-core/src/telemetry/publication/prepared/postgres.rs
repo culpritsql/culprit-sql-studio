@@ -1,14 +1,17 @@
-use super::{PostgresReadableSecondaryRecoveryPoint, Result, SourceReadQuestion, Value, invalid};
+use super::{PostgresReadableSecondaryRecoveryPoint, Result, SourceReadQuestion, invalid};
 use crate::facts::PostgresFact;
 use culprit_model::locate_error;
-pub(crate) fn prepare_publication(fact: &PostgresFact, input: &mut Value) -> Result<()> {
+pub(crate) fn prepare_publication(fact: &PostgresFact, input: &mut super::PreparedNative) -> Result<()> {
     if let PostgresFact::ReadableSecondaryRecovery(point) = fact {
         project_postgres_recovery(input, point)?;
     }
     Ok(())
 }
 
-fn project_postgres_recovery(input: &mut Value, point: &PostgresReadableSecondaryRecoveryPoint) -> Result<()> {
+fn project_postgres_recovery(
+    input: &mut super::PreparedNative,
+    point: &PostgresReadableSecondaryRecoveryPoint,
+) -> Result<()> {
     if !point.is_valid() {
         return Err(locate_error!(invalid(), "evidence.postgres_preparation.secondary_recovery"));
     }

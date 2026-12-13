@@ -30,7 +30,7 @@ pub(crate) fn project_into(
     source: &CollectionDescription,
     output: &mut ProjectedRow,
 ) -> Result<()> {
-    let mut native = prepared::project_references(record, output)?;
+    let mut native = prepared::PreparedNative::from_record(record)?;
     match record {
         TelemetryRecord::QueryRuntime(row) => queries::runtime(row, output),
         TelemetryRecord::QueryWaits(row) => queries::waits(row, output),
@@ -40,7 +40,7 @@ pub(crate) fn project_into(
         TelemetryRecord::WaitCounter(row) => samples::counters(row, output),
         TelemetryRecord::ResourceSample(row) => samples::resources(row, &source.target, output),
         TelemetryRecord::Activity(row) => {
-            let facts = native["record"]["data"].take();
+            let facts = native.document["record"]["data"].take();
             if !facts.is_object() {
                 return Err(locate_error!(DeliveryProblem::Integrity.error(), "evidence.projection.activity"));
             }
@@ -48,10 +48,10 @@ pub(crate) fn project_into(
         }
         TelemetryRecord::Operational(row) => prepared::operational(&mut native, row, output),
         TelemetryRecord::Deadlock(row) => prepared::deadlock(row, output),
-        TelemetryRecord::Tuning(row) => prepared::fact(&native, &row.source, &row.fact.key(), output),
-        TelemetryRecord::Replication(row) => prepared::fact(&native, &row.source, &row.fact.key(), output),
+        TelemetryRecord::Tuning(row) => prepared::fact(&native.document, &row.source, &row.fact.key(), output),
+        TelemetryRecord::Replication(row) => prepared::fact(&native.document, &row.source, &row.fact.key(), output),
         TelemetryRecord::ObjectDefinition(row) => {
-            prepared::fact(&native, &row.source, &row.key, output)?;
+            prepared::fact(&native.document, &row.source, &row.key, output)?;
             ObjectVersion { definition_version: cell(&row.version)? }.append_to(output)
         }
         TelemetryRecord::DerivedIncident(_)
@@ -61,7 +61,8 @@ pub(crate) fn project_into(
         TelemetryRecord::DiagnosticCheckpoint(_) => {
             Err(locate_error!(DeliveryProblem::UnsupportedSchema.error(), "evidence.projection.checkpoint"))
         }
-    }
+    }?;
+    native.finish(output)
 }
 
 fn connection(
