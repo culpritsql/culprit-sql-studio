@@ -43,35 +43,35 @@ impl EvidenceStoreProvider for Store {
 }
 
 fn service(fixture: &ReadOnlyFixture, roster: Roster) -> EvidenceService {
-    EvidenceRuntime::empty(
-        Arc::new(roster),
-        culprit_core::warehouse_projection::replay::BuiltinWarehouseReplay::default(),
-    )
-    .with_recovery_provider(Arc::new(Recovery(fixture.transport())))
-    .unwrap()
-    .with_evidence_store_provider(Arc::new(Store(fixture.store.clone())))
-    .unwrap()
-    .evidence(&EvidenceConfig {
-        pipeline: "pipeline".into(),
-        shard: fixture.contract.shard().into(),
-        credentials: ["archive", "warehouse"]
-            .into_iter()
-            .map(|name| {
-                (name.into(), CredentialProfile::password_environment("reader", "CULPRIT_TEST_UNUSED_ARCHIVE_PASSWORD"))
-            })
-            .collect(),
-        recovery: RecoveryConfig {
-            provider: "fixture-recovery".into(),
-            options: RecoveryOptions::new(),
-            credential: "archive".into(),
-        },
-        warehouse: EvidenceStoreConfig {
-            provider: "fixture-store".into(),
-            options: serde_json::json!({}),
-            credential: "warehouse".into(),
-        },
-    })
-    .unwrap()
+    EvidenceRuntime::empty(Arc::new(roster), culprit_workspace::evidence::BuiltinWarehouseReplay::default())
+        .with_recovery_provider(Arc::new(Recovery(fixture.transport())))
+        .unwrap()
+        .with_evidence_store_provider(Arc::new(Store(fixture.store.clone())))
+        .unwrap()
+        .evidence(&EvidenceConfig {
+            pipeline: "pipeline".into(),
+            shard: fixture.contract.shard().into(),
+            credentials: ["archive", "warehouse"]
+                .into_iter()
+                .map(|name| {
+                    (
+                        name.into(),
+                        CredentialProfile::password_environment("reader", "CULPRIT_TEST_UNUSED_ARCHIVE_PASSWORD"),
+                    )
+                })
+                .collect(),
+            recovery: RecoveryConfig {
+                provider: "fixture-recovery".into(),
+                options: RecoveryOptions::new(),
+                credential: "archive".into(),
+            },
+            warehouse: EvidenceStoreConfig {
+                provider: "fixture-store".into(),
+                options: serde_json::json!({}),
+                credential: "warehouse".into(),
+            },
+        })
+        .unwrap()
 }
 
 async fn analyze(

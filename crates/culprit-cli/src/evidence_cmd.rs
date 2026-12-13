@@ -3,7 +3,7 @@ use crate::{
     bounded_output,
     output::{Format, Out},
 };
-use clap::{Args, Subcommand, ValueEnum};
+use clap::{Args, Subcommand};
 #[cfg(test)]
 use culprit_core::NativeRuntimePopulationCatalog;
 #[cfg(test)]
@@ -22,6 +22,7 @@ use culprit_workspace::evidence::EvidenceConfig;
 use culprit_workspace::evidence::EvidenceRequest;
 #[cfg(test)]
 use culprit_workspace::evidence::EvidenceRuntime;
+#[cfg(test)]
 use culprit_workspace::evidence::RetainedDefinition;
 use culprit_workspace::evidence::{
     EvidenceService,
@@ -49,14 +50,14 @@ pub(crate) enum EvidenceCommand {
 pub(crate) struct ReadArgs {
     #[command(flatten)]
     common: CommonArgs,
-    #[arg(long="family",value_enum,required=true,value_delimiter=',',help=culprit_core::t!("evidence.cli.family"))]
-    families: Vec<Family>,
+    #[arg(long="family",value_parser=archive_choice(EvidenceFamily::ALL, EvidenceFamily::name),required=true,value_delimiter=',',help=culprit_core::t!("evidence.cli.family"))]
+    families: Vec<EvidenceFamily>,
 }
 #[derive(Args)]
 pub(crate) struct AnalyzeArgs {
     #[command(flatten)]
     common: CommonArgs,
-    #[arg(long,value_parser=analysis_parser(),help=culprit_core::t!("evidence.cli.analysis"))]
+    #[arg(long,value_parser=archive_choice(Analysis::ALL, Analysis::name),help=culprit_core::t!("evidence.cli.analysis"))]
     analysis: Analysis,
     #[arg(long, value_name="ID", value_parser=crate::parse_workload_population, help=culprit_core::t!("evidence.cli.workload_population"))]
     workload_population: Option<NativeIdentity>,
@@ -73,62 +74,18 @@ pub(crate) struct AnalyzeArgs {
 }
 
 impl AnalyzeArgs {
-    fn validate_selection(&self) -> Result<()> {
-        if let Some(population) = &self.workload_population {
-            if !population.is_valid() {
-                return Err(culprit_core::Error::invalid(t!("cli.scan.workload_population_invalid")));
-            }
-            if self.analysis != Analysis::Queries {
-                return Err(culprit_core::Error::invalid(t!("evidence.cli.population_queries_only")));
-            }
-        }
-        if let Some(range) = &self.activity_range {
-            if self.analysis != Analysis::PageWaits {
-                return Err(culprit_core::Error::invalid(t!("evidence.cli.activity_page_waits_only")));
-            }
-            if !valid_digest(range) || range == &self.common.range {
-                return Err(DeliveryProblem::InvalidContract.error());
-            }
-        }
-        if let Some(range) = &self.compilation_baseline {
-            if self.analysis != Analysis::Compilation {
-                return Err(culprit_core::Error::invalid(t!("evidence.cli.compilation_baseline_only")));
-            }
-            if !valid_digest(range) || range == &self.common.range {
-                return Err(DeliveryProblem::InvalidContract.error());
-            }
-        }
-        if let Some(range) = &self.cache_baseline {
-            if self.analysis != Analysis::CacheEntryMemory {
-                return Err(culprit_core::Error::invalid(t!("evidence.cli.cache_baseline_only")));
-            }
-            if !valid_digest(range) || range == &self.common.range {
-                return Err(DeliveryProblem::InvalidContract.error());
-            }
-        }
-        if let Some(range) = &self.blocking_range {
-            if self.analysis != Analysis::MaintenanceBlocking {
-                return Err(culprit_core::Error::invalid(t!("evidence.cli.blocking_range_only")));
-            }
-            if !valid_digest(range) || range == &self.common.range {
-                return Err(DeliveryProblem::InvalidContract.error());
-            }
-        } else if self.analysis == Analysis::MaintenanceBlocking {
-            return Err(culprit_core::Error::invalid(t!("evidence.cli.maintenance_blocking_required")));
-        }
-        if let Some(range) = &self.definitions_range {
-            if RetainedDefinition::for_analysis(self.analysis).is_none() {
-                return Err(culprit_core::Error::invalid(t!("evidence.cli.definitions_only")));
-            }
-            if !valid_digest(range)
-                || range == &self.common.range && self.analysis != Analysis::PageServerReads
-                || self.compilation_baseline.as_ref() == Some(range)
-                || self.cache_baseline.as_ref() == Some(range)
-            {
-                return Err(DeliveryProblem::InvalidContract.error());
-            }
-        }
-        Ok(())
+    fn validate_selection(&self) -> Result<ReadPlan> {
+        self.analysis.plan(
+            &self.common.range,
+            self.workload_population.clone(),
+            culprit_warehouse::evidence::CompanionReadPlan {
+                activity: self.activity_range.clone(),
+                compilation_baseline: self.compilation_baseline.clone(),
+                cache_baseline: self.cache_baseline.clone(),
+                blocking: self.blocking_range.clone(),
+                definitions: self.definitions_range.clone(),
+            },
+        )
     }
 }
 
@@ -187,52 +144,18 @@ impl Budget {
     }
 }
 
-#[derive(Clone, Copy, ValueEnum)]
-enum Family {
-    WaitCounterSamples,
-    ResourceSamples,
-    OperationalSamples,
-    ActivityObservations,
-    ObjectDefinitions,
-    TuningObservations,
-    QueryDefinitions,
-    PlanDefinitions,
-    QueryRuntime,
-    QueryWaits,
-    ReplicationSamples,
-    SettingObservations,
-    DerivedIncidents,
-    DerivedFindings,
-    DerivedChanges,
-    CollectorConnections,
-}
-impl From<Family> for EvidenceFamily {
-    fn from(family: Family) -> Self {
-        match family {
-            Family::WaitCounterSamples => Self::WaitCounterSamples,
-            Family::ResourceSamples => Self::ResourceSamples,
-            Family::OperationalSamples => Self::OperationalSamples,
-            Family::ActivityObservations => Self::ActivityObservations,
-            Family::ObjectDefinitions => Self::ObjectDefinitions,
-            Family::TuningObservations => Self::TuningObservations,
-            Family::QueryDefinitions => Self::QueryDefinitions,
-            Family::PlanDefinitions => Self::PlanDefinitions,
-            Family::QueryRuntime => Self::QueryRuntime,
-            Family::QueryWaits => Self::QueryWaits,
-            Family::ReplicationSamples => Self::ReplicationSamples,
-            Family::SettingObservations => Self::SettingObservations,
-            Family::DerivedIncidents => Self::DerivedIncidents,
-            Family::DerivedFindings => Self::DerivedFindings,
-            Family::DerivedChanges => Self::DerivedChanges,
-            Family::CollectorConnections => Self::CollectorConnections,
-        }
-    }
-}
-
-fn analysis_parser() -> impl clap::builder::TypedValueParser<Value = Analysis> {
+fn archive_choice<T: Copy + Send + Sync + 'static>(
+    choices: &'static [T],
+    name: fn(T) -> &'static str,
+) -> impl clap::builder::TypedValueParser<Value = T> {
     use clap::builder::TypedValueParser;
-    clap::builder::PossibleValuesParser::new(Analysis::ALL.iter().map(|analysis| analysis.name()))
-        .map(|name| Analysis::named(&name).expect("a parsed choice is in the warehouse catalog"))
+    clap::builder::PossibleValuesParser::new(choices.iter().copied().map(name)).map(move |value| {
+        choices
+            .iter()
+            .copied()
+            .find(|choice| name(*choice) == value)
+            .expect("a parsed choice is in the archive catalog")
+    })
 }
 
 impl CommonArgs {
@@ -266,8 +189,7 @@ pub(crate) async fn run(
     roster: std::sync::Arc<culprit_core::Roster>,
 ) -> Result<u8> {
     let selection::EvidenceSelection { common, plan } = selection::EvidenceSelection::from_command(command)?;
-    let analysis = plan.analysis;
-    if analysis == Some(Analysis::SourceOverhead) {
+    if plan.analysis.is_some_and(|analysis| analysis.admission() == culprit_warehouse::evidence::Admission::Metadata) {
         return source_overhead(&common, out, roster).await;
     }
     let request = common.request(plan.families.clone(), out.format())?;

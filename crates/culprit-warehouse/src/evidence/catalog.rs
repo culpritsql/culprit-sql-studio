@@ -1,8 +1,27 @@
-//! One analysis name and one declaration of its required original evidence families.
+//! One declaration for each analysis, its original families, permitted inputs and ordered admission.
+use super::{RetainedBaseline, RetainedDefinition};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 
+/// A scoped interpreter validates the original native relation before admitting its owners.
+/// All other row readers admit every selected original before presentation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Admission {
+    Scoped,
+    Originals,
+    Metadata,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Input {
+    Population,
+    Activity,
+    Baseline(RetainedBaseline),
+    Blocking,
+    Definitions(RetainedDefinition),
+}
+
 macro_rules! catalog {
-    ($($analysis:ident => $name:literal, [$($family:ident),*];)+) => {
+    ($($analysis:ident => $name:literal, [$($family:ident),*], $admission:ident $(, $input:expr)*;)+) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum Analysis { $($analysis),+ }
 
@@ -17,6 +36,14 @@ macro_rules! catalog {
                 match self { $(Self::$analysis => &[$(EvidenceFamily::$family),*]),+ }
             }
 
+            pub const fn admission(self) -> Admission {
+                match self { $(Self::$analysis => Admission::$admission),+ }
+            }
+
+            pub(super) const fn inputs(self) -> &'static [Input] {
+                match self { $(Self::$analysis => &[$($input),*]),+ }
+            }
+
             pub fn families(self) -> Vec<EvidenceFamily> {
                 self.required_families().to_vec()
             }
@@ -29,63 +56,63 @@ macro_rules! catalog {
 }
 
 catalog! {
-    IncidentHistory => "incident-history", [OperationalSamples];
-    Queries => "queries", [QueryDefinitions, PlanDefinitions, QueryRuntime, QueryWaits];
-    SourceOverhead => "source-overhead", [];
-    Blocking => "blocking", [ActivityObservations];
-    SessionCensus => "session-census", [ActivityObservations];
-    MemoryFailures => "memory-failures", [OperationalSamples];
-    NativeFailures => "native-failures", [OperationalSamples];
-    Jobs => "jobs", [OperationalSamples];
-    RequestMemory => "request-memory", [OperationalSamples];
-    SessionMemory => "session-memory", [OperationalSamples];
-    PageWaits => "page-waits", [OperationalSamples];
-    PageWaitWriters => "page-wait-writers", [OperationalSamples];
-    PageTaskHolders => "page-task-holders", [OperationalSamples];
-    TaskSpace => "task-space", [OperationalSamples];
-    StatementWork => "statement-work", [OperationalSamples];
-    CompletedSpills => "completed-spills", [OperationalSamples];
-    PageServerReads => "page-server-reads", [QueryRuntime];
-    QueryWaitFragments => "query-wait-fragments", [QueryWaits];
-    RuntimeFragments => "runtime-fragments", [QueryRuntime];
-    StatementGrants => "statement-grants", [OperationalSamples];
-    CacheEntryMemory => "cache-entry-memory", [OperationalSamples];
-    RuntimeDistributions => "runtime-distributions", [OperationalSamples];
-    CachedPlans => "cached-plans", [ObjectDefinitions];
-    Compilation => "compilation", [OperationalSamples];
-    CompilerAdmission => "compiler-admission", [OperationalSamples];
-    Maintenance => "maintenance", [ActivityObservations];
-    MaintenanceProgress => "maintenance-progress", [OperationalSamples];
-    MaintenanceBlocking => "maintenance-blocking", [OperationalSamples];
-    CurrentRequestWork => "current-request-work", [OperationalSamples];
-    Replication => "replication", [ReplicationSamples];
-    ConnectionOutcomes => "connection-outcomes", [OperationalSamples];
-    ConfiguredLogRates => "configured-log-rates", [OperationalSamples];
-    HyperscaleLogComponents => "hyperscale-log-components", [OperationalSamples];
-    CounterRatios => "counter-ratios", [OperationalSamples];
-    PerformanceCounters => "performance-counters", [OperationalSamples];
-    MemoryClerks => "memory-clerks", [OperationalSamples];
-    TempdbMetadataMemory => "tempdb-metadata-memory", [OperationalSamples];
-    DatabaseProperties => "database-properties", [OperationalSamples];
-    TableFullText => "table-full-text", [OperationalSamples];
-    TableTemporal => "table-temporal", [OperationalSamples];
-    IndexConfiguration => "index-configuration", [OperationalSamples];
-    IndexedViews => "indexed-views", [OperationalSamples];
-    InstanceResources => "instance-resources", [OperationalSamples];
-    ManagedInstanceResources => "managed-instance-resources", [ResourceSamples];
-    Storage => "storage", [OperationalSamples];
-    WaitCounters => "wait-counters", [WaitCounterSamples];
-    Cleanup => "cleanup", [OperationalSamples];
-    Cdc => "cdc", [OperationalSamples];
-    ChangeFeed => "change-feed", [OperationalSamples];
-    ColumnstoreRowgroups => "columnstore-rowgroups", [OperationalSamples];
-    FullTextPopulations => "full-text-populations", [OperationalSamples];
-    TableMemory => "table-memory", [OperationalSamples];
-    GroupReplication => "group-replication", [OperationalSamples];
-    Galera => "galera", [OperationalSamples];
-    PoolSettings => "pool-settings", [SettingObservations];
-    BackupHistory => "backup-history", [OperationalSamples];
-    Tuning => "tuning", [TuningObservations];
+    IncidentHistory => "incident-history", [OperationalSamples], Scoped;
+    Queries => "queries", [QueryDefinitions, PlanDefinitions, QueryRuntime, QueryWaits], Scoped, Input::Population;
+    SourceOverhead => "source-overhead", [], Metadata;
+    Blocking => "blocking", [ActivityObservations], Scoped;
+    SessionCensus => "session-census", [ActivityObservations], Originals;
+    MemoryFailures => "memory-failures", [OperationalSamples], Scoped;
+    NativeFailures => "native-failures", [OperationalSamples], Scoped;
+    Jobs => "jobs", [OperationalSamples], Scoped;
+    RequestMemory => "request-memory", [OperationalSamples], Scoped;
+    SessionMemory => "session-memory", [OperationalSamples], Scoped;
+    PageWaits => "page-waits", [OperationalSamples], Scoped, Input::Activity;
+    PageWaitWriters => "page-wait-writers", [OperationalSamples], Originals;
+    PageTaskHolders => "page-task-holders", [OperationalSamples], Originals;
+    TaskSpace => "task-space", [OperationalSamples], Scoped;
+    StatementWork => "statement-work", [OperationalSamples], Scoped;
+    CompletedSpills => "completed-spills", [OperationalSamples], Originals, Input::Definitions(RetainedDefinition::CachedStatement);
+    PageServerReads => "page-server-reads", [QueryRuntime], Originals, Input::Definitions(RetainedDefinition::QueryStoreRuntime);
+    QueryWaitFragments => "query-wait-fragments", [QueryWaits], Originals;
+    RuntimeFragments => "runtime-fragments", [QueryRuntime], Originals;
+    StatementGrants => "statement-grants", [OperationalSamples], Originals;
+    CacheEntryMemory => "cache-entry-memory", [OperationalSamples], Originals, Input::Baseline(RetainedBaseline::CacheEntryMemory);
+    RuntimeDistributions => "runtime-distributions", [OperationalSamples], Originals;
+    CachedPlans => "cached-plans", [ObjectDefinitions], Scoped;
+    Compilation => "compilation", [OperationalSamples], Scoped, Input::Baseline(RetainedBaseline::Compilation), Input::Definitions(RetainedDefinition::QueryStoreCompilation);
+    CompilerAdmission => "compiler-admission", [OperationalSamples], Originals;
+    Maintenance => "maintenance", [ActivityObservations], Originals;
+    MaintenanceProgress => "maintenance-progress", [OperationalSamples], Originals;
+    MaintenanceBlocking => "maintenance-blocking", [OperationalSamples], Scoped, Input::Blocking;
+    CurrentRequestWork => "current-request-work", [OperationalSamples], Originals;
+    Replication => "replication", [ReplicationSamples], Scoped;
+    ConnectionOutcomes => "connection-outcomes", [OperationalSamples], Originals;
+    ConfiguredLogRates => "configured-log-rates", [OperationalSamples], Originals;
+    HyperscaleLogComponents => "hyperscale-log-components", [OperationalSamples], Originals;
+    CounterRatios => "counter-ratios", [OperationalSamples], Originals;
+    PerformanceCounters => "performance-counters", [OperationalSamples], Scoped;
+    MemoryClerks => "memory-clerks", [OperationalSamples], Originals;
+    TempdbMetadataMemory => "tempdb-metadata-memory", [OperationalSamples], Originals;
+    DatabaseProperties => "database-properties", [OperationalSamples], Scoped;
+    TableFullText => "table-full-text", [OperationalSamples], Originals;
+    TableTemporal => "table-temporal", [OperationalSamples], Originals;
+    IndexConfiguration => "index-configuration", [OperationalSamples], Originals;
+    IndexedViews => "indexed-views", [OperationalSamples], Originals;
+    InstanceResources => "instance-resources", [OperationalSamples], Originals;
+    ManagedInstanceResources => "managed-instance-resources", [ResourceSamples], Originals;
+    Storage => "storage", [OperationalSamples], Originals;
+    WaitCounters => "wait-counters", [WaitCounterSamples], Scoped;
+    Cleanup => "cleanup", [OperationalSamples], Originals;
+    Cdc => "cdc", [OperationalSamples], Originals;
+    ChangeFeed => "change-feed", [OperationalSamples], Originals;
+    ColumnstoreRowgroups => "columnstore-rowgroups", [OperationalSamples], Originals;
+    FullTextPopulations => "full-text-populations", [OperationalSamples], Originals;
+    TableMemory => "table-memory", [OperationalSamples], Originals;
+    GroupReplication => "group-replication", [OperationalSamples], Originals;
+    Galera => "galera", [OperationalSamples], Originals;
+    PoolSettings => "pool-settings", [SettingObservations], Originals;
+    BackupHistory => "backup-history", [OperationalSamples], Originals;
+    Tuning => "tuning", [TuningObservations], Originals;
 }
 
 #[cfg(test)]

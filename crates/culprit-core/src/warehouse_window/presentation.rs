@@ -1,5 +1,5 @@
 //! One reader projection words typed qualifications; no displayed text determines availability or authority.
-use super::{WarehouseWindowReport, WindowPublishedRules, WindowRowPlacement};
+use super::{WarehouseWindowReport, WindowPublishedRules};
 pub fn prepare_window_report_for_reader(report: &mut WarehouseWindowReport) {
     report.qualifications.clear();
     let mut gap_kinds = std::collections::HashSet::new();
@@ -56,18 +56,6 @@ pub fn prepare_window_report_for_reader(report: &mut WarehouseWindowReport) {
     }
     // Keep the existing incident/caller/role renderer as the one owner, without cloning the report.
     report.incident_limitations = crate::warehouse_connection::prepare_incident_report(&mut report.incidents);
-}
-impl WindowRowPlacement {
-    pub fn explanation(&self) -> String {
-        if !self.read_complete {
-            return crate::t!("window.reader.row_incomplete");
-        }
-        match self.overlaps_window {
-            Some(true) => crate::t!("window.reader.row_selected"),
-            Some(false) => crate::t!("window.reader.row_outside"),
-            None => crate::t!("window.reader.row_unplaced"),
-        }
-    }
 }
 impl crate::CollectedWindowGap {
     pub fn explanation(&self) -> String {

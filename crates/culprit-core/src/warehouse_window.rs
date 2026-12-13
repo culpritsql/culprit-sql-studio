@@ -9,7 +9,8 @@ use ts_rs::TS;
 
 pub use culprit_protocol::{
     DEFAULT_WAREHOUSE_WINDOW_PAGE_ROWS, MAX_WAREHOUSE_WINDOW_PAGE_ROWS, WarehouseWindowGap, WarehouseWindowQuery,
-    WarehouseWindowView, WindowNativeClock,
+    WarehouseWindowView, WindowNativeClock, WindowOriginalTime, WindowPublishedRules, WindowRowPlacement,
+    WindowRowTime,
 };
 pub use presentation::prepare_window_report_for_reader;
 
@@ -59,44 +60,6 @@ pub struct WindowPublishedAnalysis {
     pub changes: Vec<WindowPublishedChange>,
     pub read_complete: bool,
 }
-/// One already-authenticated Observation header, retaining its independent native clock.
-#[derive(Clone, Debug, Serialize, TS)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct WindowOriginalTime {
-    pub original: DiagnosticCaptureRef,
-    pub native_clock: WindowNativeClock,
-}
-#[derive(Clone, Debug, Serialize, TS)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum WindowRowTime {
-    /// Only the row's exact Observation inputs; catalog/as-of parents are not execution clocks.
-    Originals {
-        inputs: Vec<WindowOriginalTime>,
-    },
-    /// The typed event's own UTC clock. Source and uncertain after/until bounds remain on the change.
-    /// This is not a native execution clock or a claim that the change caused a nearby symptom.
-    RecordedChange {
-        at: String,
-        after: Option<String>,
-        until: Option<String>,
-    },
-    Unknown,
-}
-#[derive(Clone, Debug, Serialize, TS)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct WindowRowPlacement {
-    pub time: WindowRowTime,
-    /// None means an original clock is unknown. False is a qualified clock outside this window.
-    /// Overlap selects candidates only and never establishes causality, current health or ownership.
-    pub overlaps_window: Option<bool>,
-    pub read_complete: bool,
-    /// Rendered by the same Core qualification owner; never an evidence or admission discriminator.
-    pub qualification: String,
-}
 #[derive(Clone, Debug, TS, crate::EngineOwners)]
 #[ts(export)]
 pub struct WindowPublishedFinding {
@@ -131,18 +94,6 @@ pub struct WindowPublishedChange {
     pub change: DerivedChange,
     pub placement: WindowRowPlacement,
 }
-#[derive(Clone, Debug, Serialize, TS)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum WindowPublishedRules {
-    MatchesCurrentBuiltin,
-    /// A custom/newer/older policy is distinct. Its lexical version is not a freshness order.
-    OtherRules {
-        expected: String,
-    },
-}
-
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]

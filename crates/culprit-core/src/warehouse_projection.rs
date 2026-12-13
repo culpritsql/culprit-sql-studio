@@ -5,9 +5,19 @@ use crate::{
 };
 use culprit_protocol::{OperationalWindowRead, WarehouseIncidentReplies, WarehouseProjection};
 
+mod archive;
 mod mssql;
-mod mysql;
-pub mod replay;
+mod operational;
+mod published;
+mod telemetry;
+
+pub type WarehouseIncidentTask<'a> =
+    culprit_evidence::reader_contract::WarehouseIncidentTask<'a, crate::IncidentReadReport>;
+pub type WarehouseResourcesTask<'a> =
+    culprit_evidence::reader_contract::WarehouseResourcesTask<'a, crate::telemetry::TelemetryCollection>;
+pub type WarehouseWindowTask<'a> =
+    culprit_evidence::reader_contract::WarehouseWindowTask<'a, crate::WarehouseWindowReport>;
+pub type WarehouseArtifactsTask<'a> = culprit_evidence::reader_contract::WarehouseArtifactsTask<'a, crate::Plan>;
 
 pub struct BuiltinWarehouseReplies;
 

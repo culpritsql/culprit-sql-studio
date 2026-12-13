@@ -1,0 +1,515 @@
+//! Database/time is candidate discovery only. Every relationship comes from an authenticated immutable receipt.
+use super::{ArchiveDomain, EvidenceService, EvidenceSession, capacity, integrity as invalid};
+use culprit_evidence::delivery::contract::Contract;
+use culprit_evidence::delivery::evidence::range_id_for;
+use culprit_evidence::{
+    analytical::evidence::{
+        EvidenceCapture, EvidenceCaptureMetadata, EvidenceFamily, EvidenceReadBudget, IncidentCandidateCursor,
+        IncidentCandidateHint, IncidentCandidateSelection, IncidentDiscoveryPage, IncidentDiscoveryRequest,
+        MAX_INCIDENT_CANDIDATE_PAGE_ROWS, RecoveryPayloadBudget, SelectedEvidenceRecords, VerifiedEvidenceRecord,
+    },
+    original_projection::{context::read_metrics, references},
+    reader_contract::{
+        WarehouseArtifactsTask, WarehouseIncidentReader, WarehouseIncidentTask, WarehouseResourcesTask,
+        WarehouseWindowTask,
+        archive::{
+            AnalysisContext, ArchiveSource, ArchivedIncident, ArchivedRow, EvidenceRelationship, IncidentReport,
+            WindowReport,
+        },
+    },
+};
+use culprit_model::{
+    DatabaseIdentity, Error, ErrorDetail, ObservationBounds, Result, derived_diagnosis::DerivedInputRole,
+    error_detail::DeliveryProblem, plan::digest, t,
+};
+use culprit_protocol::{
+    DiagnosticAncestryReference, DiagnosticAncestryRole, DiagnosticAncestryTarget, DiagnosticCaptureRef,
+    DiagnosticEvidenceRef, EvidenceGap, EvidenceGapReason, IncidentDatabaseSelector, IncidentEvidenceAvailability,
+    IncidentReadGap, MAX_COLLECTED_WINDOW_INPUTS, MAX_DERIVED_OUTPUT_BYTES, MAX_DIAGNOSTIC_ANCESTRY_LINKS,
+    MAX_PUBLISHED_RESOURCE_PAGE_ROWS, PublishedResourceCursor, PublishedResourceRequest, PublishedResourceSelector,
+    PublishedResourceWindow, TelemetryStream, WarehouseArtifactQuery, WarehouseWindowGap, WarehouseWindowQuery,
+    WarehouseWindowView, WindowOriginal, WindowWorkload, batch_id,
+    derived_diagnosis::{DerivedDiagnosisDescription, DerivedInputReference},
+};
+use culprit_read::cancellation::CollectionCancellation;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+mod ancestry;
+mod named;
+mod records;
+pub(in crate::replay) mod window;
+use ancestry::Ancestry;
+pub use window::NamedWindowQuery;
+
+const INCIDENT_AROUND_SECONDS: i64 = 5 * 60;
+const MAX_INCIDENT_EPISODES: usize = 8;
+const MAX_INCIDENT_CAPTURES: usize = 32;
+const MAX_INCIDENT_CANDIDATES: usize = 256;
+
+pub struct IncidentRequest {
+    pub database: IncidentDatabaseSelector,
+    pub from: String,
+    pub until: String,
+    pub recorded_before: String,
+    pub budget: EvidenceReadBudget,
+}
+impl IncidentRequest {
+    /// Incident ancestry includes bounded private original recovery when a public projection cannot represent it.
+    /// This is an archive-only read policy, independent of source acquisition or native cost approval.
+    pub fn default_budget() -> EvidenceReadBudget {
+        EvidenceReadBudget { recovery_payloads: Some(RecoveryPayloadBudget::default()), ..Default::default() }
+    }
+
+    /// A configured route selects candidates without opening a database or borrowing its present identity.
+    pub fn around(database: &DatabaseIdentity, at: &str, budget: EvidenceReadBudget) -> Result<Self> {
+        Self::around_selector(IncidentDatabaseSelector::from_route(database)?, at, budget)
+    }
+    fn around_selector(database: IncidentDatabaseSelector, at: &str, budget: EvidenceReadBudget) -> Result<Self> {
+        let at = around_clock(at)?;
+        let radius = chrono::Duration::seconds(INCIDENT_AROUND_SECONDS);
+        let request = Self {
+            database,
+            from: at.checked_sub_signed(radius).ok_or_else(invalid)?.to_rfc3339(),
+            until: at.checked_add_signed(radius).ok_or_else(invalid)?.to_rfc3339(),
+            recorded_before: chrono::Utc::now().to_rfc3339(),
+            budget,
+        };
+        request.discovery(None, None).within_budget(budget)?;
+        Ok(request)
+    }
+    fn discovery(
+        &self,
+        episode: Option<(&str, u32)>,
+        after: Option<IncidentCandidateCursor>,
+    ) -> IncidentDiscoveryRequest {
+        let selection = match episode {
+            Some((episode_id, controller_version)) => IncidentCandidateSelection::Episode {
+                database: self.database.clone(),
+                episode_id: episode_id.into(),
+                controller_version,
+            },
+            None => IncidentCandidateSelection::Around {
+                database: self.database.clone(),
+                from: self.from.clone(),
+                until: self.until.clone(),
+            },
+        };
+        IncidentDiscoveryRequest {
+            selection,
+            recorded_before: self.recorded_before.clone(),
+            after,
+            page_rows: MAX_INCIDENT_CANDIDATE_PAGE_ROWS,
+        }
+    }
+}
+impl<D: ArchiveDomain> EvidenceService<D> {
+    /// The selector comes from resource discovery; the same action authenticates its actual namespace before
+    /// candidate queries, then keeps the remaining budget/deadline for the existing ancestry assembler.
+    pub async fn resource_incident(
+        &self,
+        selector: &PublishedResourceSelector,
+        around: &str,
+        budget: EvidenceReadBudget,
+        cancellation: &CollectionCancellation,
+    ) -> Result<IncidentReport<D>> {
+        selector.validate()?;
+        let request = IncidentRequest::around_selector(selector.database.clone(), around, budget)?;
+        complete_resource(self.session(budget, cancellation)?, &self.contract, selector, request).await
+    }
+
+    pub async fn incident(
+        &self,
+        request: &IncidentRequest,
+        cancellation: &CollectionCancellation,
+    ) -> Result<IncidentReport<D>> {
+        request.discovery(None, None).within_budget(request.budget)?;
+        Assembly::new(self.session(request.budget, cancellation)?, &self.contract).read(request).await
+    }
+}
+
+fn around_clock(at: &str) -> Result<chrono::DateTime<chrono::Utc>> {
+    if at.len() > 64 || ObservationBounds::new(at, at).is_none() {
+        return Err(invalid());
+    }
+    chrono::DateTime::parse_from_rfc3339(at).map(|at| at.with_timezone(&chrono::Utc)).map_err(|_| invalid())
+}
+
+async fn complete_resource<'a, D: ArchiveDomain>(
+    mut session: EvidenceSession<'a, D>,
+    contract: &'a Contract,
+    selector: &PublishedResourceSelector,
+    request: IncidentRequest,
+) -> Result<IncidentReport<D>> {
+    session.validate_resource_selector(selector).await?;
+    Box::pin(Assembly::new(session, contract).read(&request)).await
+}
+
+struct SelectedRevision<R> {
+    row: R,
+    previous: Option<String>,
+    reference: DiagnosticEvidenceRef,
+}
+struct Assembly<'a, D: ArchiveDomain> {
+    session: EvidenceSession<'a, D>,
+    contract: &'a Contract,
+    captures: BTreeMap<String, Arc<EvidenceCapture<D>>>,
+    metadata: BTreeMap<String, EvidenceCaptureMetadata<D>>,
+    missing_originals: BTreeSet<String>,
+    selected_records: records::RecordSelections<D>,
+    revisions: BTreeMap<(u32, String, String), SelectedRevision<D::Revision>>,
+    incidents: BTreeMap<(String, String), D::Incident>,
+    input_captures: BTreeMap<String, (DiagnosticEvidenceRef, DerivedInputReference)>,
+    analyses: BTreeMap<String, AnalysisContext>,
+    gaps: Vec<IncidentReadGap>,
+    candidate_rows: u32,
+    capture_limit: usize,
+}
+impl<'a, D: ArchiveDomain> Assembly<'a, D> {
+    fn new(session: EvidenceSession<'a, D>, contract: &'a Contract) -> Self {
+        Self {
+            session,
+            contract,
+            captures: BTreeMap::new(),
+            metadata: BTreeMap::new(),
+            missing_originals: BTreeSet::new(),
+            selected_records: records::RecordSelections::new(),
+            revisions: BTreeMap::new(),
+            incidents: BTreeMap::new(),
+            input_captures: BTreeMap::new(),
+            analyses: BTreeMap::new(),
+            gaps: vec![],
+            candidate_rows: 0,
+            capture_limit: MAX_INCIDENT_CAPTURES,
+        }
+    }
+    async fn read(mut self, request: &IncidentRequest) -> Result<IncidentReport<D>> {
+        self.collect(request).await?;
+        self.finish(request).await
+    }
+    async fn collect(&mut self, request: &IncidentRequest) -> Result<()> {
+        let window = request.discovery(None, None);
+        let around = self.discover(window.clone()).await?;
+        let mut episodes = BTreeSet::new();
+        for hint in &around.candidates {
+            if let Some(incident) = self.candidate(hint, &window).await? {
+                episodes.insert((incident.entry().episode_id.clone(), incident.entry().controller_version));
+            }
+        }
+        if around.next.is_some() {
+            self.gaps.push(IncidentReadGap::CandidateLimit);
+        }
+        self.complete_episodes(request, episodes).await
+    }
+    async fn complete_episodes(
+        &mut self,
+        request: &IncidentRequest,
+        mut episodes: BTreeSet<(String, u32)>,
+    ) -> Result<()> {
+        if episodes.len() > MAX_INCIDENT_EPISODES {
+            self.gaps.push(IncidentReadGap::EpisodeLimit);
+            episodes = episodes.into_iter().take(MAX_INCIDENT_EPISODES).collect();
+        }
+        for (episode, controller) in episodes {
+            let mut after = None;
+            loop {
+                if self.candidate_rows as usize + MAX_INCIDENT_CANDIDATE_PAGE_ROWS as usize + 1
+                    > MAX_INCIDENT_CANDIDATES
+                {
+                    self.gaps.push(IncidentReadGap::CandidateLimit);
+                    break;
+                }
+                let selection = request.discovery(Some((&episode, controller)), after);
+                let page = self.discover(selection.clone()).await?;
+                for hint in &page.candidates {
+                    self.candidate(hint, &selection).await?;
+                }
+                let Some(next) = page.next else {
+                    break;
+                };
+                after = Some(next);
+            }
+        }
+        Ok(())
+    }
+    async fn finish(&mut self, request: &IncidentRequest) -> Result<IncidentReport<D>> {
+        let relationships = self.authenticate_ancestry().await?;
+        self.admit_retained()?;
+        culprit_evidence::original_projection::admit_captures_in(
+            self.captures.values().map(Arc::as_ref),
+            self.session.roster(),
+        )?;
+        self.report(request, relationships)
+    }
+
+    fn admit_retained(&self) -> Result<()> {
+        self.session.check()?;
+        let roster = self.session.roster();
+        for metadata in self.metadata.values() {
+            roster.admit_value(metadata.source())?;
+        }
+        for incident in self.incidents.values() {
+            roster.admit_value(incident)?;
+        }
+        for revision in self.revisions.values() {
+            roster.admit_value(&revision.row)?;
+        }
+        for analysis in self.analyses.values() {
+            roster.admit_value(analysis)?;
+        }
+        Ok(())
+    }
+
+    async fn authenticate_ancestry(&mut self) -> Result<Vec<EvidenceRelationship>> {
+        let mut ancestry = Ancestry::default();
+        for revision in self.revisions.values() {
+            ancestry.observe(D::ancestry(&revision.row)?, &revision.reference)?;
+        }
+        for (revision, input) in self.input_captures.values() {
+            ancestry.input_capture(revision, input)?;
+        }
+        let relationships = self.authenticate(ancestry).await?;
+        self.predecessor_gaps();
+        Ok(relationships)
+    }
+
+    fn report(
+        &mut self,
+        request: &IncidentRequest,
+        relationships: Vec<EvidenceRelationship>,
+    ) -> Result<IncidentReport<D>> {
+        let revisions = self.revisions.values().map(|row| (&row.row, &row.reference));
+        let history = D::history(revisions, self.gaps.is_empty())?;
+        Ok(culprit_protocol::IncidentReadReport {
+            database: request.database.clone(),
+            from: request.from.clone(),
+            until: request.until.clone(),
+            recorded_before: request.recorded_before.clone(),
+            discovery_complete: self.gaps.is_empty(),
+            incidents: std::mem::take(&mut self.incidents).into_values().collect(),
+            analyses: std::mem::take(&mut self.analyses).into_values().collect(),
+            history,
+            relationships,
+            gaps: std::mem::take(&mut self.gaps),
+            archive_work: read_metrics(self.session.completed_metrics()),
+            candidate_rows: self.candidate_rows,
+        })
+    }
+    async fn discover(&mut self, request: IncidentDiscoveryRequest) -> Result<IncidentDiscoveryPage> {
+        let page = self.session.incident_candidates(&request).await?;
+        self.candidate_rows = self.candidate_rows.checked_add(page.charged_candidate_rows).ok_or_else(capacity)?;
+        if self.candidate_rows as usize > MAX_INCIDENT_CANDIDATES {
+            return Err(capacity());
+        }
+        Ok(page)
+    }
+    async fn capture(&mut self, range: &str, families: &[EvidenceFamily]) -> Result<Option<Arc<EvidenceCapture<D>>>> {
+        let mut families = families.to_vec();
+        if let Some(cached) = self.captures.get(range) {
+            if families.iter().all(|family| cached.families().contains(family)) {
+                return Ok(Some(cached.clone()));
+            }
+            for family in cached.families() {
+                if !families.contains(family) {
+                    families.push(*family);
+                }
+            }
+        } else if !self.metadata.contains_key(range)
+            && self.captures.len() + self.metadata.len() + self.missing_originals.len() >= self.capture_limit
+        {
+            self.gaps.push(IncidentReadGap::CaptureLimit);
+            return Ok(None);
+        }
+        let capture = self.session.read(range, &families).await?;
+        if let Some(cached) = self.captures.get(range)
+            && (cached.capture() != capture.capture()
+                || cached.capture_manifest_sha256() != capture.capture_manifest_sha256()
+                || cached.source() != capture.source())
+        {
+            return Err(invalid());
+        }
+        if let Some(metadata) = self.metadata.remove(range)
+            && (metadata.capture() != capture.capture()
+                || metadata.capture_manifest_sha256() != capture.capture_manifest_sha256()
+                || metadata.source() != capture.source()
+                || metadata.collected_from() != capture.collected_from()
+                || metadata.collected_until() != capture.collected_until())
+        {
+            return Err(invalid());
+        }
+        let capture = Arc::new(capture);
+        self.captures.insert(range.into(), capture.clone());
+        Ok(Some(capture))
+    }
+    async fn candidate(
+        &mut self,
+        hint: &IncidentCandidateHint,
+        selection: &IncidentDiscoveryRequest,
+    ) -> Result<Option<D::Incident>> {
+        let Some(capture) = self.capture(&hint.position.range_id, &[EvidenceFamily::DerivedIncidents]).await? else {
+            return Ok(None);
+        };
+        if capture
+            .captured_rows(TelemetryStream::DerivedIncidents)
+            .is_none_or(|count| hint.position.row_ordinal > count)
+            || hint.position.batch_id != batch_id(&capture.capture().observation_id, TelemetryStream::DerivedIncidents)?
+        {
+            return Err(invalid());
+        }
+        let Some(record) = capture
+            .records()
+            .iter()
+            .find(|row| row.batch_id() == hint.position.batch_id && row.row_ordinal() == hint.position.row_ordinal)
+        else {
+            self.gaps.push(IncidentReadGap::CandidateUnavailable {
+                range_id: hint.position.range_id.clone(),
+                batch_id: hint.position.batch_id.clone(),
+                row_ordinal: hint.position.row_ordinal,
+                gaps: capture.gaps().to_vec(),
+            });
+            return Ok(None);
+        };
+        let Some(ArchivedRow::Incident(incident)) = D::published(&record.row().record) else {
+            return Err(invalid());
+        };
+        let description = capture.source().diagnosis().ok_or_else(invalid)?;
+        if incident.database() != Some(&hint.database)
+            || incident.revision_reference() != &hint.original
+            || incident.entry().revision_id != hint.revision_id
+            || incident.entry().episode_id != hint.position.episode_id
+            || incident.entry().controller_version != hint.position.controller_version
+            || incident.entry().revision != hint.position.revision
+            || !description.contains_capture_for(incident.revision_reference())
+        {
+            return Err(invalid());
+        }
+        if !selection.accepts_original_clocks(
+            &description.observed_from,
+            &description.observed_until,
+            &description.recorded_at,
+            incident.original_interval(),
+        )? {
+            self.gaps.push(IncidentReadGap::CandidateClockBoundary {
+                range_id: hint.position.range_id.clone(),
+                batch_id: hint.position.batch_id.clone(),
+                row_ordinal: hint.position.row_ordinal,
+            });
+            return Ok(None);
+        }
+        self.observe_incident(incident, description, &capture).await
+    }
+    /// Both row discovery and whole-window publication reads arrive here after the same canonical decoder/proof.
+    /// The original revision and all its ancestry are still independently reopened through this one session.
+    async fn observe_incident(
+        &mut self,
+        incident: &D::Incident,
+        description: &DerivedDiagnosisDescription,
+        analysis: &EvidenceCapture<D>,
+    ) -> Result<Option<D::Incident>> {
+        if !incident.fits_description(description) {
+            return Err(invalid());
+        }
+        let original = incident.revision_reference().clone();
+        let analysis_capture = references::from_capture(analysis)?;
+        let analysis_key = analysis_capture.key()?;
+        let context = AnalysisContext { capture: analysis_capture, description: description.clone() };
+        if let Some(previous) = self.analyses.get(&analysis_key) {
+            if previous.description != context.description {
+                return Err(DeliveryProblem::Conflict.error());
+            }
+        } else {
+            self.analyses.insert(analysis_key, context);
+        }
+        let selected = self.record_lookup(std::slice::from_ref(&original)).await?;
+        let Some(row) = selected.selected(&original)? else {
+            self.gaps.push(IncidentReadGap::OriginalUnavailable {
+                reference: Box::new(original.clone()),
+                gaps: selected.gaps(&original)?,
+            });
+            return Ok(None);
+        };
+        let source = selected.source(&original)?.ok_or_else(invalid)?;
+        // Only this exact row is selected. The existing source/row validator retains partial-roster semantics;
+        // it does not fabricate a complete diagnostic capture from one authenticated revision.
+        let entry = incident.entry();
+        let revision = D::bind_revision(source, &original, row.row(), entry)?;
+        for input in &description.inputs {
+            let key = digest(&serde_json::to_vec(&(&original, input)).map_err(|_| invalid())?);
+            self.input_captures.entry(key).or_insert_with(|| (original.clone(), input.clone()));
+            if self.input_captures.len() > MAX_DIAGNOSTIC_ANCESTRY_LINKS {
+                return Err(capacity());
+            }
+        }
+        let key = (entry.controller_version, entry.episode_id.clone(), entry.revision.clone());
+        if let Some(prior) = self.revisions.get(&key) {
+            if prior.row != *revision || prior.reference != original {
+                return Err(DeliveryProblem::Conflict.error());
+            }
+        } else {
+            self.revisions.insert(
+                key,
+                SelectedRevision {
+                    row: revision.clone(),
+                    reference: original,
+                    previous: entry.previous_revision.clone(),
+                },
+            );
+        }
+        let analysis_key = (incident.analysis_id().to_owned(), entry.revision_id.clone());
+        if let Some(prior) = self.incidents.get(&analysis_key) {
+            if prior != incident {
+                return Err(DeliveryProblem::Conflict.error());
+            }
+        } else {
+            self.incidents.insert(analysis_key, incident.clone());
+        }
+        Ok(Some(incident.clone()))
+    }
+    fn predecessor_gaps(&mut self) {
+        for ((controller, episode, _), revision) in &self.revisions {
+            if let Some(previous) = &revision.previous {
+                let key = (*controller, episode.clone(), previous.clone());
+                if !self.revisions.contains_key(&key) {
+                    self.gaps.push(IncidentReadGap::PredecessorNotSelected {
+                        episode_id: episode.clone(),
+                        controller_version: *controller,
+                        revision: previous.clone(),
+                    });
+                }
+            }
+        }
+    }
+}
+
+impl<D: ArchiveDomain> WarehouseIncidentReader<D::Replies> for EvidenceService<D> {
+    fn resources<'a>(
+        &'a self,
+        request: &'a PublishedResourceRequest,
+        cancellation: &'a CollectionCancellation,
+    ) -> WarehouseResourcesTask<'a, D::Collection> {
+        Box::pin(self.resources(request, EvidenceReadBudget::default(), cancellation))
+    }
+    fn window<'a>(
+        &'a self,
+        request: &'a WarehouseWindowQuery,
+        cancellation: &'a CollectionCancellation,
+    ) -> WarehouseWindowTask<'a, WindowReport<D>> {
+        Box::pin(self.window(request, IncidentRequest::default_budget(), cancellation))
+    }
+    fn artifacts<'a>(
+        &'a self,
+        request: &'a WarehouseArtifactQuery,
+        cancellation: &'a CollectionCancellation,
+    ) -> WarehouseArtifactsTask<'a, D::Plan> {
+        Box::pin(self.artifacts(request, Self::artifact_budget(request), cancellation))
+    }
+    fn incident<'a>(
+        &'a self,
+        resource: &'a PublishedResourceSelector,
+        around: &'a str,
+        cancellation: &'a CollectionCancellation,
+    ) -> WarehouseIncidentTask<'a, IncidentReport<D>> {
+        Box::pin(self.resource_incident(resource, around, IncidentRequest::default_budget(), cancellation))
+    }
+}

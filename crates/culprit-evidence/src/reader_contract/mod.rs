@@ -1,5 +1,6 @@
 //! Read-only warehouse contracts for fleet and single-resource archive queries.
 
+pub mod archive;
 mod warehouse_fleet;
 mod warehouse_incidents;
 

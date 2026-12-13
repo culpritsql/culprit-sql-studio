@@ -40,32 +40,7 @@ pub fn present_captures(
 ) -> Result<bool> {
     let analysis = plan.analysis;
     let complete = captures.is_read_complete();
-    // The scoped interpreters qualify their exact resource and companion contracts before admission.
-    // The remaining arms use the fully selected receipts here so no saved renderer can bypass the roster.
-    match analysis {
-        Some(
-            Analysis::SourceOverhead
-            | Analysis::IncidentHistory
-            | Analysis::Queries
-            | Analysis::Blocking
-            | Analysis::MemoryFailures
-            | Analysis::NativeFailures
-            | Analysis::RequestMemory
-            | Analysis::SessionMemory
-            | Analysis::PageWaits
-            | Analysis::TaskSpace
-            | Analysis::StatementWork
-            | Analysis::CachedPlans
-            | Analysis::Compilation
-            | Analysis::MaintenanceBlocking
-            | Analysis::Jobs
-            | Analysis::Replication
-            | Analysis::WaitCounters
-            | Analysis::DatabaseProperties
-            | Analysis::PerformanceCounters,
-        ) => {}
-        _ => resources::admit_captures_in(captures.iter(), service.roster())?,
-    }
+    captures.prepare_analysis(plan, service.roster())?;
     let ReadCaptures { capture, activity, baseline, blocking, definitions } = captures;
     match analysis {
         None => {

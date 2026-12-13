@@ -73,3 +73,37 @@ pub struct IncidentReadReport<Incident, Description, History, Role, Catalog> {
     pub archive_work: CollectedEvidenceMetrics,
     pub candidate_rows: u32,
 }
+
+pub const MAX_DIAGNOSTIC_ANCESTRY_LINKS: usize = 1024;
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum DiagnosticAncestryRole {
+    Input,
+    SignalEvidence,
+    ReportedEvidence,
+    AnswerEvidence,
+    FirstObservation,
+    LatestObservation,
+    PeakObservation,
+    SourceBasis,
+    SourceResult,
+    Recovery,
+    Investigation,
+    SharedExecutionOwner,
+    AnalysisObservation,
+    AnalysisCatalog,
+    AnalysisRevision,
+    AnalysisRelatedEvidence,
+}
+#[derive(Clone, Copy, Debug)]
+pub enum DiagnosticAncestryTarget<'a> {
+    Record(&'a DiagnosticEvidenceRef),
+    Capture(&'a DiagnosticCaptureRef),
+}
+#[derive(Clone, Copy, Debug)]
+pub struct DiagnosticAncestryReference<'a> {
+    pub role: DiagnosticAncestryRole,
+    pub target: DiagnosticAncestryTarget<'a>,
+}

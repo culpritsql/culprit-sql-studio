@@ -227,3 +227,10 @@ impl DefinitionContentKind {
         }
     }
 }
+
+/// The native field and its canonical payload pointer in an authenticated export.
+pub struct DefinitionReference<'a> {
+    pub kind: DefinitionContentKind,
+    pub pointer: std::borrow::Cow<'static, str>,
+    pub payload: &'a DefinitionPayload,
+}

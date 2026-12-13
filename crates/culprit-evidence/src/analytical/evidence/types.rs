@@ -37,65 +37,60 @@ impl RecoveryPayloadBudget {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum EvidenceFamily {
-    WaitCounterSamples,
-    ResourceSamples,
-    OperationalSamples,
-    ReplicationSamples,
-    SettingObservations,
-    ActivityObservations,
-    ObjectDefinitions,
-    TuningObservations,
-    QueryDefinitions,
-    PlanDefinitions,
-    QueryRuntime,
-    QueryWaits,
-    DerivedIncidents,
-    DerivedFindings,
-    DerivedChanges,
-    CollectorConnections,
-}
-impl EvidenceFamily {
-    pub const ALL: &[Self] = &[
-        Self::WaitCounterSamples,
-        Self::ResourceSamples,
-        Self::OperationalSamples,
-        Self::ReplicationSamples,
-        Self::SettingObservations,
-        Self::ActivityObservations,
-        Self::ObjectDefinitions,
-        Self::TuningObservations,
-        Self::QueryDefinitions,
-        Self::PlanDefinitions,
-        Self::QueryRuntime,
-        Self::QueryWaits,
-        Self::DerivedIncidents,
-        Self::DerivedFindings,
-        Self::DerivedChanges,
-        Self::CollectorConnections,
-    ];
-
-    pub fn stream(self) -> TelemetryStream {
-        match self {
-            Self::WaitCounterSamples => TelemetryStream::WaitCounterSamples,
-            Self::ResourceSamples => TelemetryStream::ResourceSamples,
-            Self::OperationalSamples => TelemetryStream::OperationalSamples,
-            Self::ReplicationSamples => TelemetryStream::ReplicationSamples,
-            Self::SettingObservations => TelemetryStream::SettingObservations,
-            Self::ActivityObservations => TelemetryStream::ActivityObservations,
-            Self::ObjectDefinitions => TelemetryStream::ObjectDefinitions,
-            Self::TuningObservations => TelemetryStream::TuningObservations,
-            Self::QueryDefinitions => TelemetryStream::QueryDefinitions,
-            Self::PlanDefinitions => TelemetryStream::PlanDefinitions,
-            Self::QueryRuntime => TelemetryStream::QueryRuntime,
-            Self::QueryWaits => TelemetryStream::QueryWaits,
-            Self::DerivedIncidents => TelemetryStream::DerivedIncidents,
-            Self::DerivedFindings => TelemetryStream::DerivedFindings,
-            Self::DerivedChanges => TelemetryStream::DerivedChanges,
-            Self::CollectorConnections => TelemetryStream::CollectorConnections,
+/// Every public family denotes exactly one original telemetry stream.
+/// Recovery-only streams do not acquire a public selection by appearing in a manifest.
+macro_rules! evidence_families {
+    ($($family:ident => $wire:literal),+ $(,)?) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+        pub enum EvidenceFamily {
+            $(#[serde(rename = $wire)] $family),+
         }
+
+        impl EvidenceFamily {
+            pub const ALL: &[Self] = &[$(Self::$family),+];
+
+            pub const fn name(self) -> &'static str {
+                match self { $(Self::$family => $wire),+ }
+            }
+
+            pub const fn stream(self) -> TelemetryStream {
+                match self { $(Self::$family => TelemetryStream::$family),+ }
+            }
+
+            pub fn from_stream(stream: TelemetryStream) -> Option<Self> {
+                match stream {
+                    $(TelemetryStream::$family => Some(Self::$family),)+
+                    TelemetryStream::DeadlockEvents | TelemetryStream::DiagnosticCheckpoints => None,
+                }
+            }
+        }
+    };
+}
+
+evidence_families! {
+    WaitCounterSamples => "wait-counter-samples",
+    ResourceSamples => "resource-samples",
+    OperationalSamples => "operational-samples",
+    ReplicationSamples => "replication-samples",
+    SettingObservations => "setting-observations",
+    ActivityObservations => "activity-observations",
+    ObjectDefinitions => "object-definitions",
+    TuningObservations => "tuning-observations",
+    QueryDefinitions => "query-definitions",
+    PlanDefinitions => "plan-definitions",
+    QueryRuntime => "query-runtime",
+    QueryWaits => "query-waits",
+    DerivedIncidents => "derived-incidents",
+    DerivedFindings => "derived-findings",
+    DerivedChanges => "derived-changes",
+    CollectorConnections => "collector-connections",
+}
+
+impl EvidenceFamily {
+    pub fn valid_selection(families: &[Self]) -> bool {
+        !families.is_empty()
+            && families.len() <= Self::ALL.len()
+            && families.iter().enumerate().all(|(index, family)| !families[..index].contains(family))
     }
 }
 

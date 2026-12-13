@@ -52,7 +52,7 @@ impl EvidenceRecoveryProvider for PublicProjection {
 fn archive_settings_use_the_selected_read_registrations_without_credentials() {
     let runtime = EvidenceRuntime::empty(
         Arc::new(culprit_portable_roster::builtin_roster()),
-        culprit_core::warehouse_projection::replay::BuiltinWarehouseReplay::default(),
+        culprit_workspace::evidence::BuiltinWarehouseReplay::default(),
     )
     .with_evidence_store_provider(Arc::new(PublicProjection))
     .unwrap()

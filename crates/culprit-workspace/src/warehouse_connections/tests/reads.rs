@@ -171,7 +171,7 @@ async fn configured_with_secrets_and_roster(
     let configured = Arc::new(AtomicUsize::new(0));
     let runtime = EvidenceRuntime::empty(
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
-        culprit_core::warehouse_projection::replay::BuiltinWarehouseReplay::default(),
+        crate::evidence::BuiltinWarehouseReplay::default(),
     )
     .with_evidence_store_provider(Arc::new(WarehouseProvider { store: store.clone(), configured: configured.clone() }))
     .unwrap()

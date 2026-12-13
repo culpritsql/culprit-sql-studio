@@ -1458,12 +1458,12 @@ pub use provider_reads::{
 
 #[cfg(feature = "evidence")]
 pub mod evidence;
-pub use culprit_admission::recovery_config;
 #[cfg(feature = "evidence")]
-pub use culprit_core::warehouse_projection::replay::{
+pub use crate::evidence::{
     BuiltinWarehouseReplies, WarehouseArtifactsTask, WarehouseFleetReader, WarehouseFleetTask, WarehouseIncidentReader,
     WarehouseIncidentTask, WarehouseResourcesTask, WarehouseWindowTask,
 };
+pub use culprit_admission::recovery_config;
 #[cfg(feature = "evidence")]
 mod warehouse_connections;
 

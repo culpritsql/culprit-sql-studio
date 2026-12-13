@@ -20,10 +20,45 @@ mod storage;
 
 #[test]
 fn cli_exposes_every_verified_evidence_family() {
-    let actual = Family::value_variants().iter().copied().map(EvidenceFamily::from).collect::<Vec<_>>();
-    assert_eq!(actual.len(), EvidenceFamily::ALL.len());
-    for family in EvidenceFamily::ALL {
-        assert_eq!(actual.iter().filter(|candidate| *candidate == family).count(), 1);
+    let names = EvidenceFamily::ALL
+        .iter()
+        .map(|family| {
+            let wire_name = serde_json::to_value(family.stream()).unwrap();
+            assert_eq!(serde_json::to_value(family).unwrap(), wire_name);
+            assert_eq!(Some(family.name()), wire_name.as_str());
+            assert_eq!(EvidenceFamily::from_stream(family.stream()), Some(*family));
+            family.name()
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let range = culprit_core::telemetry::digest(b"all-declared-families");
+    let parsed = crate::Cli::try_parse_from([
+        "culprit",
+        "collect",
+        "evidence",
+        "read",
+        "--config",
+        "archive.json",
+        "--range",
+        &range,
+        "--family",
+        &names,
+    ])
+    .unwrap();
+    let crate::Command::Collect(crate::collect_cmd::CollectCommand::Evidence(EvidenceCommand::Read(args))) =
+        parsed.command
+    else {
+        panic!("all public archive families")
+    };
+    let request = args.common.request(args.families, Format::Json).unwrap();
+    assert_eq!(request.families, EvidenceFamily::ALL);
+    for stream in culprit_core::telemetry::TelemetryStream::ALL {
+        let excluded = matches!(
+            stream,
+            culprit_core::telemetry::TelemetryStream::DiagnosticCheckpoints
+                | culprit_core::telemetry::TelemetryStream::DeadlockEvents
+        );
+        assert_eq!(EvidenceFamily::from_stream(stream).is_none(), excluded);
     }
 }
 
@@ -57,7 +92,7 @@ fn replication_analysis_and_explicit_reads_select_only_the_replication_stream() 
     else {
         panic!("replication archive read")
     };
-    let families = args.families.into_iter().map(Into::into).collect();
+    let families = args.families;
     assert_eq!(args.common.request(families, Format::Json).unwrap().families, [EvidenceFamily::ReplicationSamples]);
 }
 
@@ -123,7 +158,7 @@ fn archive_commands_need_only_query_configuration_exact_capture_and_explicit_sel
         panic!()
     };
     assert_eq!(
-        args.common.request(args.families.into_iter().map(Into::into).collect(), Format::Json).unwrap().families,
+        args.common.request(args.families, Format::Json).unwrap().families,
         [EvidenceFamily::OperationalSamples]
     );
     let parsed = crate::Cli::try_parse_from([
@@ -437,7 +472,7 @@ fn tuning_uses_the_existing_archive_route_and_selects_only_its_typed_stream() {
             panic!("archive command")
         };
         let (common, families) = match command {
-            EvidenceCommand::Read(args) => (args.common, args.families.into_iter().map(Into::into).collect()),
+            EvidenceCommand::Read(args) => (args.common, args.families),
             EvidenceCommand::Analyze(args) => (args.common, args.analysis.families()),
         };
         let request = common.request(families, Format::Json).unwrap();
@@ -841,7 +876,7 @@ fn native_wait_counter_read_selects_its_canonical_family_without_automatic_recov
     else {
         panic!("native wait counter archive read")
     };
-    let request = args.common.request(args.families.into_iter().map(Into::into).collect(), Format::Json).unwrap();
+    let request = args.common.request(args.families, Format::Json).unwrap();
     assert_eq!(request.families, [EvidenceFamily::WaitCounterSamples]);
     assert!(request.budget.recovery_payloads.is_none());
 }

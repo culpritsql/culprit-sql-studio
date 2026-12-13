@@ -474,6 +474,11 @@ fn export_protocol_declarations() {
     WarehouseWindowQuery::export(&config).unwrap();
     WarehouseWindowView::export(&config).unwrap();
     WindowNativeClock::export(&config).unwrap();
+    DiagnosticAncestryRole::export(&config).unwrap();
+    WindowOriginalTime::export(&config).unwrap();
+    WindowRowTime::export(&config).unwrap();
+    WindowRowPlacement::export(&config).unwrap();
+    WindowPublishedRules::export(&config).unwrap();
     CollectionManifest::<(), (), (), ()>::export(&config).unwrap();
     PublishedDatabaseResource::<()>::export(&config).unwrap();
     PublishedResources::<()>::export(&config).unwrap();

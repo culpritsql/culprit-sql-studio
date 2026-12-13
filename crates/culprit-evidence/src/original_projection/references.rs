@@ -15,6 +15,15 @@ pub fn validate_capture<D: EvidenceDomain>(capture: &EvidenceCapture<D>) -> Resu
     Ok(())
 }
 
+/// An authenticated whole-capture pointer uses the original scope even after a partial selection.
+pub fn from_capture<D: EvidenceDomain>(capture: &EvidenceCapture<D>) -> Result<DiagnosticCaptureRef> {
+    validate_capture(capture)?;
+    Ok(DiagnosticCaptureRef {
+        capture: capture.capture().clone(),
+        manifest_sha256: capture.capture_manifest_sha256().into(),
+        source_scope_id: D::captured_range(capture.source())?.scope_id,
+    })
+}
 pub fn from_record<D: EvidenceDomain>(
     capture: &EvidenceCapture<D>,
     record: &VerifiedEvidenceRecord<D::Row>,

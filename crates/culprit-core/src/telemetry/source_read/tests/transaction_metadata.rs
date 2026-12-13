@@ -75,7 +75,7 @@ fn a_second_exact_observation_preserves_initial_answer_and_stage_identity_across
     };
     for reference in [episode.first.clone(), focus.basis.as_ref().clone(), continuation.previous.clone()] {
         assert!(revision.inputs.contains(&reference));
-        assert!(revision.referenced_evidence().unwrap().iter().any(|link| matches!(link.target, crate::diagnostic_ancestry::DiagnosticAncestryTarget::Record(value) if value == &reference)));
+        assert!(revision.referenced_evidence().unwrap().iter().any(|link| matches!(link.target, culprit_protocol::DiagnosticAncestryTarget::Record(value) if value == &reference)));
     }
     assert!(matches!(restored.plan_source_read_focus(&focus, &source, &row).unwrap(), DiagnosticFocusPlan::Ready(_)));
     assert!(restored.enroll_source_read(focus.clone()).unwrap().source_reads == restored.source_reads);
