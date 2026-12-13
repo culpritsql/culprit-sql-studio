@@ -77,7 +77,6 @@ pub(super) trait MysqlRecords: Sized {
     ) -> culprit_model::Result<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry>;
     fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)>;
     fn failure_context(&self) -> Option<(u32, DefinitionPayload, Option<ActivityClient>)>;
-    fn project_observation(&self, source: &SourceObservation) -> Result<serde_json::Value>;
 }
 
 impl MysqlRecords for MysqlFact {
@@ -316,10 +315,6 @@ impl MysqlRecords for MysqlFact {
     fn failure_context(&self) -> Option<(u32, DefinitionPayload, Option<ActivityClient>)> {
         let Self::MysqlErrorLog(row) = self else { return None };
         Some((row.position, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }, None))
-    }
-
-    fn project_observation(&self, source: &SourceObservation) -> Result<serde_json::Value> {
-        crate::telemetry::publication::project_mysql_observation(self, source)
     }
 }
 

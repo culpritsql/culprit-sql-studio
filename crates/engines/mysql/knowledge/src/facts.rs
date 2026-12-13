@@ -1,6 +1,6 @@
 //! The closed MySQL and MariaDB catalog. The host supplies authenticated carrier types.
 use culprit_model::{MeasurementScope, plan::DefinitionPayload};
-use culprit_protocol::NativeReadContext;
+use culprit_protocol::{NativeReadContext, StateSnapshotDescription};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -38,7 +38,44 @@ pub enum MysqlFact<Row, Receipt, Focus> {
     MetadataLockContextScope(Box<MetadataLockContextDescription<Focus>>),
 }
 
+#[derive(Serialize)]
+#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
+enum PublishedSnapshot<'a, D> {
+    MysqlEvents {
+        snapshot: &'a StateSnapshotDescription<D>,
+        metadata: &'a MysqlEventsMetadata,
+    },
+    GroupReplicationContext {
+        snapshot: &'a StateSnapshotDescription<D>,
+        plugin_status: Option<&'a str>,
+        members_layout: bool,
+        statistics_layout: bool,
+    },
+    GaleraContext {
+        snapshot: &'a StateSnapshotDescription<D>,
+        metadata: &'a MariadbGaleraMetadata,
+    },
+}
+
 impl<Row, Receipt, Focus> MysqlFact<Row, Receipt, Focus> {
+    /// Public coverage deliberately omits the native database, group identity and private replica topology.
+    pub fn published_snapshot<'a, D: Serialize>(
+        &'a self,
+        snapshot: &'a StateSnapshotDescription<D>,
+    ) -> Option<impl Serialize + 'a> {
+        Some(match self {
+            Self::MysqlEventsScope { metadata } => PublishedSnapshot::MysqlEvents { snapshot, metadata },
+            Self::GroupReplicationScope { metadata } => PublishedSnapshot::GroupReplicationContext {
+                snapshot,
+                plugin_status: metadata.plugin_status.as_deref(),
+                members_layout: metadata.members_layout,
+                statistics_layout: metadata.statistics_layout,
+            },
+            Self::GaleraScope { metadata } => PublishedSnapshot::GaleraContext { snapshot, metadata },
+            _ => return None,
+        })
+    }
+
     pub fn is_jobs_scope(&self) -> bool {
         matches!(self, Self::MysqlEventsScope { .. })
     }

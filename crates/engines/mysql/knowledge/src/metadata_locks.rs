@@ -1,4 +1,10 @@
 //! Performance Schema metadata tickets are observations, without a native pending-blocker queue.
+use crate::source_question::MysqlMetadataLockFocus;
+use culprit_model::identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership};
+use culprit_protocol::ActivitySnapshotDescription;
+use culprit_protocol::activity::{
+    ActivityBlockingFocusResult, ActivityFocusSource, ActivityLock, RequestPoint, RequestSession,
+};
 use std::collections::BTreeSet;
 
 use crate::{
@@ -406,6 +412,66 @@ impl<Focus> MetadataLockContextDescription<Focus> {
             && self.cohort.iter().all(ActivityKey::is_valid)
             && self.cohort.iter().collect::<BTreeSet<_>>().len() == self.cohort.len()
             && subject.is_none_or(|subject| self.cohort.contains(subject))
+    }
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
+enum PublishedActivity<'a> {
+    MetadataLockContext {
+        snapshot: &'a ActivitySnapshotDescription,
+        focus_key: &'a str,
+        execution_key: String,
+        binding: FocusedRequestBinding,
+        membership: FocusedRequestMembership,
+        request_end: BlockingRequestState,
+        cohort_rows: u32,
+    },
+}
+
+impl<N: RequestSession, L: ActivityLock>
+    MetadataLockContextDescription<ActivityBlockingFocusResult<RequestPoint<N, L>>>
+{
+    pub fn is_valid_header(&self, snapshot: &ActivitySnapshotDescription) -> bool {
+        self.request.is_valid_header(snapshot)
+            && self.request.focus.is_metadata_lock_focus()
+            && self.validates_cohort(
+                snapshot.observations,
+                (self.request.membership == FocusedRequestMembership::Observed)
+                    .then_some(&self.request.focus.original.key),
+            )
+    }
+    pub fn is_valid_source(&self, source: &impl ActivityFocusSource, snapshot: &ActivitySnapshotDescription) -> bool {
+        self.is_valid_header(snapshot)
+            && self.request.is_valid_source(source, snapshot)
+            && source.target_partition().0.engine() == crate::ID
+    }
+    pub fn accepts_row(&self, row: &RequestPoint<N, L>) -> bool {
+        self.request.accepts_row(row) && self.cohort.contains(&row.key)
+    }
+
+    /// Selected ticket coverage is bounded to the original cohort, never its individual actor keys.
+    pub fn published_context<'a>(
+        &'a self,
+        snapshot: &'a ActivitySnapshotDescription,
+        focus_key: &'a str,
+        execution_key: String,
+    ) -> Result<impl Serialize + 'a> {
+        if !self.is_valid_header(snapshot) {
+            return Err(culprit_model::locate_error!(
+                culprit_model::error_detail::DeliveryProblem::Integrity.error(),
+                "evidence.publication_context.mysql_fact"
+            ));
+        }
+        Ok(PublishedActivity::MetadataLockContext {
+            snapshot,
+            focus_key,
+            execution_key,
+            binding: self.request.binding,
+            membership: self.request.membership,
+            request_end: self.request.request_end,
+            cohort_rows: snapshot.observations,
+        })
     }
 }
 
