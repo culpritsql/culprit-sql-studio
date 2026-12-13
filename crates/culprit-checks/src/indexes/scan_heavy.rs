@@ -33,14 +33,6 @@ pub trait Measurements<'a>: Send + Sync {
     fn write_cost(&self, table: &TableStat) -> Option<IndexWriteCost>;
 }
 
-#[derive(Clone, Copy, EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct CounterReading {
-    pub period: CounterPeriod,
-    pub days: Option<f64>,
-    pub say_per_day: bool,
-}
-
 pub struct ScanHeavyCheck<'a, M> {
     base: &'a SnapshotBase,
     reading: Contributed<CounterReading>,

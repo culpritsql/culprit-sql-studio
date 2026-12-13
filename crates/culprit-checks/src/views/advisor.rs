@@ -5,21 +5,19 @@
 use std::collections::HashSet;
 
 use culprit_check_kit::index_findings::lower_set;
-use culprit_check_kit::settings::per_day_is_measured;
 use culprit_model::dialect::lexical::unquote_identifier;
 use culprit_model::{
-    Capability, EngineId, Profile, format, key, t,
+    EngineId, Profile, format, t,
     workload::{QueryStat, Workload},
 };
 use culprit_plans::insights::EngineBuiltIndex;
 
 use crate::refine::without_database;
 
-use culprit_model::reports::advice::{
-    AdviceQuery, CandidateSource, IndexAdvice, IndexCandidate, TableAdvice, TableAdviceKind,
-};
+use culprit_model::reports::advice::{AdviceQuery, CandidateSource, IndexAdvice, IndexCandidate};
 
 pub mod cleanup;
+pub mod tables;
 
 /// An index the engine builds for itself (`culprit_plans::insights::engine_built_indexes`), with the statements whose
 /// plans build it.
@@ -404,139 +402,28 @@ pub fn prune_and_rank_candidates(ctx: &PruneCandidatesContext<'_>, candidates: &
     skipped
 }
 
-pub struct ScanHeavyTableInput {
-    pub schema: String,
-    pub table: String,
-    pub rows: Option<f64>,
-    pub indexes: f64,
-    pub writes_per_day: Option<f64>,
-    pub scans_total: f64,
-    pub read_total: f64,
-    pub days: f64,
-    pub queries: Vec<AdviceQuery>,
-    pub finding_id: String,
-}
-
-pub struct ForwardedFetchesTableInput {
-    pub schema: String,
-    pub table: String,
-    pub rows: Option<f64>,
-    pub indexes: f64,
-    pub writes_per_day: Option<f64>,
-    pub forwarded: f64,
-    pub per_day: Option<f64>,
-    pub finding_id: String,
-}
-
-pub struct OverIndexedTableInput {
-    pub schema: String,
-    pub table: String,
-    pub rows: Option<f64>,
-    pub secondary_indexes: usize,
-    pub writes_total: f64,
-    pub writes_days: f64,
-    pub writes_unit: &'static str,
-    pub finding_id: String,
-}
-
-pub fn build_scan_heavy_table(input: ScanHeavyTableInput, counted: &dyn Fn(f64, f64, &str) -> String) -> TableAdvice {
-    let (scans, rows_read) = (input.scans_total / input.days, input.read_total / input.days);
-    let reason = [
-        t!(
-            "view.advisor.table.scan_heavy",
-            how_many = counted(input.scans_total, input.days, key!("common.noun.time")),
-            rows = format::count(input.read_total)
-        ),
-        match input.queries.len() {
-            0 => t!("view.advisor.table.scan_heavy_unexplained"),
-            1 => t!("view.advisor.table.scan_heavy_explain_one"),
-            _ => t!("view.advisor.table.scan_heavy_explain_many"),
-        },
-    ]
-    .join(" ");
-    TableAdvice {
-        kind: TableAdviceKind::ScanHeavy,
-        schema: input.schema,
-        table: input.table,
-        reason,
-        rows: input.rows,
-        indexes: Some(input.indexes),
-        writes_per_day: input.writes_per_day,
-        full_scans_per_day: per_day_is_measured(input.days).then_some(scans),
-        rows_scanned_per_day: per_day_is_measured(input.days).then_some(rows_read),
-        forwarded_per_day: None,
-        sql: None,
-        queries: input.queries,
-        finding_id: Some(input.finding_id),
-    }
-}
-
-pub fn build_forwarded_fetches_table(input: ForwardedFetchesTableInput, since: &str) -> TableAdvice {
-    TableAdvice {
-        kind: TableAdviceKind::ForwardedFetches,
-        schema: input.schema,
-        table: input.table,
-        reason: t!("view.advisor.table.forwarded", count = format::count(input.forwarded), since = since),
-        rows: input.rows,
-        indexes: Some(input.indexes),
-        writes_per_day: input.writes_per_day,
-        full_scans_per_day: None,
-        rows_scanned_per_day: None,
-        forwarded_per_day: input.per_day,
-        sql: None,
-        queries: Vec::new(),
-        finding_id: Some(input.finding_id),
-    }
-}
-
-pub fn build_over_indexed_table(
-    input: OverIndexedTableInput,
-    counted: &dyn Fn(f64, f64, &str) -> String,
-) -> TableAdvice {
-    let writes = input.writes_total / input.writes_days;
-    TableAdvice {
-        kind: TableAdviceKind::OverIndexed,
-        schema: input.schema,
-        table: input.table,
-        reason: t!(
-            "view.advisor.table.over_indexed",
-            count = input.secondary_indexes.to_string(),
-            how_many = counted(input.writes_total, input.writes_days, input.writes_unit)
-        ),
-        rows: input.rows,
-        indexes: Some(input.secondary_indexes as f64),
-        writes_per_day: per_day_is_measured(input.writes_days).then_some(writes),
-        full_scans_per_day: None,
-        rows_scanned_per_day: None,
-        forwarded_per_day: None,
-        sql: None,
-        queries: Vec::new(),
-        finding_id: Some(input.finding_id),
-    }
-}
-
 pub struct AdvisorNotesInput<'a> {
     pub source_notes: Vec<String>,
     pub rewrite_query_ids: Vec<&'a str>,
     pub has_index_usage: bool,
-    pub watched_long_enough: bool,
-    pub watched_days: Option<f64>,
     pub counters_may_be_reset: bool,
     pub has_query_plans: bool,
-    pub partition_copies: usize,
     pub small_foreign_keys: Option<(usize, f64, &'a str)>,
     pub skipped: usize,
 }
 
-pub fn collect_notes(input: AdvisorNotesInput<'_>) -> Vec<String> {
+pub fn collect_notes(
+    catalog: &crate::indexes::catalog::CatalogReview<'_>,
+    input: AdvisorNotesInput<'_>,
+) -> Vec<String> {
     let mut notes = input.source_notes;
     if !input.rewrite_query_ids.is_empty() {
         notes.push(t!("view.advisor.note.rewrites", queries = input.rewrite_query_ids.join(", ")));
     }
     if !input.has_index_usage {
         notes.push(t!("view.advisor.note.no_index_usage"));
-    } else if !input.watched_long_enough {
-        let counted = input.watched_days.map(|d| format::duration(d * 86_400_000.0));
+    } else if !catalog.usage.covers_week() {
+        let counted = catalog.usage.watched_days.map(|d| format::duration(d * 86_400_000.0));
         notes.push(match (input.counters_may_be_reset, counted) {
             (true, Some(span)) => t!("view.advisor.note.counted_maybe_reset", span = span),
             (true, None) => t!("view.advisor.note.counted_maybe_reset_unknown"),
@@ -547,11 +434,14 @@ pub fn collect_notes(input: AdvisorNotesInput<'_>) -> Vec<String> {
     if !input.has_query_plans {
         notes.push(t!("view.advisor.note.no_plans"));
     }
-    if input.partition_copies > 0 {
+    // A partition's copy can remain unread because the engine prunes it.
+    // Assess the parent instead of recommending individual copies for removal.
+    let partition_copies = catalog.rows.iter().filter(|row| row.partition).count();
+    if partition_copies > 0 {
         notes.push(t!(
             "view.advisor.note.partition_copies",
-            n = input.partition_copies,
-            count = input.partition_copies.to_string()
+            n = partition_copies,
+            count = partition_copies.to_string()
         ));
     }
     if let Some((small, threshold, finding_title)) = input.small_foreign_keys {
@@ -566,8 +456,4 @@ pub fn collect_notes(input: AdvisorNotesInput<'_>) -> Vec<String> {
         notes.push(t!("view.advisor.note.skipped", n = input.skipped, count = input.skipped.to_string()));
     }
     notes
-}
-
-pub fn has_capability(capabilities: &[Capability], cap: Capability) -> bool {
-    capabilities.contains(&cap)
 }

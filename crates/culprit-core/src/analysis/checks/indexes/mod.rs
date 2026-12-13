@@ -4,7 +4,7 @@ pub(crate) use crate::analysis::support::{
     app_queries_in, check_query_plan, counter_days, counter_days_for_rate, counters_may_be_reset_in,
     counters_measure_a_day_in, create_filtered_index_sql_in, drop_large_includes_in, fits_index_filter,
     large_includes_in, query_impact, severity_for_impact, severity_for_time_of, since_phrase_in,
-    supports_online_index_in, watched_days_in, writes_per_day,
+    supports_online_index_in, writes_per_day,
 };
 pub(crate) use crate::{Finding, IndexStat, QueryStat, SnapshotDraft as Snapshot};
 pub(crate) use culprit_check_kit::{index_findings::lower_set, predicate_columns::predicate_columns};
@@ -350,16 +350,17 @@ pub(crate) fn index_write_cost(
     ))
 }
 
-/// Inserts, updates and deletes on a table since its counters started, and the days they cover (at least half an
-/// hour, so a just-restarted server doesn't read as a write storm).
+/// Prefer the first primary or clustered counter over the table's row totals.
 pub(crate) fn measured_writes(snapshot: &Snapshot, schema: &str, table: &str) -> Option<(f64, f64)> {
     let base = snapshot.indexes_on(schema, table).find(|i| i.is_clustered || i.is_primary_key).and_then(|i| i.writes);
     let row_writes = snapshot
         .table(schema, table)
-        .and_then(|t| Some(t.inserts? + t.updates.unwrap_or(0.0) + t.deletes.unwrap_or(0.0)));
-    let writes = base.or(row_writes)?;
-    let days = counter_days_for_rate(snapshot)?;
-    Some((writes, days))
+        .and_then(|row| culprit_check_kit::index_findings::table_row_writes(row.inserts, row.updates, row.deletes));
+    culprit_check_kit::index_findings::measured_table_writes(
+        base,
+        row_writes,
+        snapshot.pressure.as_ref().and_then(|pressure| pressure.uptime_hours),
+    )
 }
 
 /// Never read since the counters started, and not one the database needs for something else: a key, a constraint or
@@ -385,12 +386,7 @@ pub(crate) fn index_usage_covers_all_read_members(snapshot: &Snapshot) -> bool {
     snapshot.index_usage_scope() == Some(crate::operations::IndexUsageScope::AllReadMembers)
 }
 
-/// Days an index, and the counters watching it, must have existed before no reads says anything about it.
-pub(crate) use culprit_checks::indexes::catalog::MIN_INDEX_DAYS;
-
-/// Whether the usage counters have counted for a week ([`MIN_INDEX_DAYS`]). Unknown counts as not. On counters
-/// performance_schema may have reset since the server started, the week is the statement digests' own counting
-/// ([`crate::support::watched_days_in`]), never the server's uptime.
+/// The week must come from the counter source when it can reset independently of server uptime.
 #[cfg(test)]
 pub(crate) fn watched_long_enough(snapshot: &Snapshot) -> bool {
     watched_long_enough_in(snapshot, {
@@ -402,14 +398,7 @@ pub(crate) fn watched_long_enough(snapshot: &Snapshot) -> bool {
 }
 
 pub(crate) fn watched_long_enough_in(snapshot: &Snapshot, profile: &culprit_model::Profile) -> bool {
-    watched_days_in(snapshot, profile).is_some_and(|d| d >= MIN_INDEX_DAYS)
-}
-
-/// Whether the index is a partition's copy of a partitioned index (PostgreSQL). Every partition gets one, and a cold
-/// partition reads as unused because queries prune it, not because the index is useless; such copies can't be dropped
-/// one by one either. They are judged at their parent, never alone.
-pub(crate) fn is_partition_copy(i: &IndexStat) -> bool {
-    i.partition_of.is_some()
+    diagnosis::usage(snapshot, profile).covers_week()
 }
 
 pub(crate) fn redundant_indexes_in(

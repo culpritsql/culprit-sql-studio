@@ -1,10 +1,9 @@
 //! Supply admitted statement and timing facts to the portable table scan diagnosis.
 use super::{
-    Capability, Category, CheckInfo, Finding, QueryStat, counter_days_for_rate, counters_measure_a_day_in,
-    query_impact, scan_groups_in, severity_for_statement_share,
+    Capability, Category, CheckInfo, Finding, QueryStat, query_impact, scan_groups_in, severity_for_statement_share,
 };
 use crate::SnapshotDraft as Snapshot;
-use crate::analysis::checks::indexes::{IndexWriteCost, index_write_cost};
+use crate::analysis::checks::indexes::{IndexWriteCost, diagnosis, index_write_cost};
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::analysis::support::{check_monitoring_query, check_queries_touching, query_handle_of};
 use culprit_check_kit::statement_handle::mentions_word;
@@ -42,10 +41,6 @@ fn run(
     Ok(culprit_checks::analyze(scan, source.roster(), &[&diagnosis])?.into_iter().map(Finding::from).collect())
 }
 
-pub(crate) fn full_scans_measured(snapshot: &Snapshot, table: &crate::TableStat) -> Option<(f64, f64, f64)> {
-    portable::full_scans_measured(table.rows, table.seq_scans, table.seq_rows_read, counter_days_for_rate(snapshot))
-}
-
 pub(crate) fn bind<'a>(
     source: crate::ResolvedSnapshot<'a>,
     base: &'a culprit_model::SnapshotBase,
@@ -53,21 +48,13 @@ pub(crate) fn bind<'a>(
     let snapshot = source.wire();
     let access = culprit_model::engine_access::EngineAccess::admitted(source.engine());
     let plans = crate::CheckEngines::Admitted(source.roster()).plans();
-    let days = counter_days_for_rate(snapshot);
     let origin = culprit_model::SectionProvenance {
         engine: source.engine().id(),
         scan_id: Some(snapshot.id.clone()),
         database: snapshot.identity.clone(),
         taken_at: culprit_model::UtcInstant::parse(&snapshot.taken_at)?,
     };
-    let reading = culprit_check_kit::Contributed::new(
-        origin,
-        portable::CounterReading {
-            period: crate::analysis::support::counter_period_in(snapshot, access),
-            days,
-            say_per_day: days.is_some_and(|days| counters_measure_a_day_in(snapshot, days, access.profile())),
-        },
-    );
+    let reading = culprit_check_kit::Contributed::new(origin, diagnosis::counter_reading(snapshot, access));
     let planned = if source.engine().spec().check_support().scan_heavy {
         scan_groups_in(snapshot, access, Some(plans)).into_iter().map(|group| (group.schema, group.table)).collect()
     } else {

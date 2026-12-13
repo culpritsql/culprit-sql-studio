@@ -79,12 +79,21 @@ pub(crate) fn catalog_review<'a>(
     )
 }
 
+pub(crate) fn counter_reading(snapshot: &Snapshot, access: EngineAccess) -> culprit_checks::indexes::CounterReading {
+    let days = super::counter_days_for_rate(snapshot);
+    culprit_checks::indexes::CounterReading {
+        period: crate::analysis::support::counter_period_in(snapshot, access),
+        days,
+        say_per_day: days.is_some_and(|days| super::counters_measure_a_day_in(snapshot, days, access.profile())),
+    }
+}
+
 pub(super) fn catalog_contribution(
     source: crate::ResolvedSnapshot<'_>,
 ) -> kit::Result<kit::Contributed<culprit_checks::indexes::CatalogFacts<'_>>> {
     let snapshot = source.wire();
     let access = EngineAccess::admitted(source.engine());
-    let rate_days = super::counter_days_for_rate(snapshot);
+    let reading = counter_reading(snapshot, access);
     let origin = culprit_model::SectionProvenance {
         engine: source.engine().id(),
         scan_id: Some(snapshot.id.clone()),
@@ -97,10 +106,7 @@ pub(super) fn catalog_contribution(
             layouts: snapshot.indexes.iter().map(layout).collect(),
             catalog_available: crate::analysis::evidence::index_catalog_in(snapshot, access).is_none(),
             usage: usage(snapshot, access.profile()),
-            period: crate::analysis::support::counter_period_in(snapshot, access),
-            rate_days,
-            describe_rate: rate_days
-                .is_some_and(|days| super::counters_measure_a_day_in(snapshot, days, access.profile())),
+            reading,
         },
     ))
 }
