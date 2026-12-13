@@ -5,25 +5,17 @@ use culprit_check_kit::storage::{STORAGE_MIN_OPERATIONS, same_storage_population
 use culprit_model::{
     Capability, MetricKey, Profile, ServerInfo, Severity, catalog_key,
     file_kind::FileKind,
+    finding::DashboardSignalSlot,
     format, i18n,
-    resources::{
-        FileIo, FileReference, FileScope, FileWriteOperation, IoAccounting, Replica, ReplicaRole, Signal, signal_id,
-    },
+    resources::{FileIo, FileScope, FileWriteOperation, IoAccounting, Replica, ReplicaRole, Signal, signal_id},
     t,
     time::WorkloadKind,
     workload::{QueryStat, Workload},
 };
 
+use super::evidence::DashboardFindings;
 use super::{family_in, no_workload, severity_status, signal_status, signal_value};
 use culprit_model::reports::dashboard::{ItemKind, MetricFormat, Tile, TileItem, TileKey, TileMetric, TileStatus};
-
-pub struct TileFindingRef<'a> {
-    pub id: &'a str,
-    pub title: &'a str,
-    pub severity: Severity,
-    pub actionable: bool,
-    pub fix_sql: Option<&'a culprit_model::SuggestedSql>,
-}
 
 /// What a file is waited on for: reads of data, writes or flushes of the log.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,9 +100,7 @@ pub struct StorageTileInput<'a> {
     pub profile: &'a Profile,
     pub missing_reason: String,
     pub collector_note: Option<String>,
-    pub worst_finding: Option<TileFindingRef<'a>>,
-    /// Maximum actionable finding severity for a given file reference.
-    pub file_severity: &'a dyn Fn(&FileReference) -> Option<Severity>,
+    pub findings: &'a DashboardFindings<'a>,
 }
 
 fn storage_item(input: &StorageTileInput<'_>, file: &FileIo, ordinal: usize) -> Option<(f64, TileItem)> {
@@ -127,7 +117,7 @@ fn storage_item(input: &StorageTileInput<'_>, file: &FileIo, ordinal: usize) -> 
     };
     let reference = file.reference();
     let identity = input.identities.key(&reference);
-    let status = identity.as_ref().and_then(|_| (input.file_severity)(&reference)).map(severity_status);
+    let status = identity.as_ref().and_then(|_| input.findings.file_severity(&reference)).map(severity_status);
     // Detached observations still have timings. Their row ordinal is only a display key.
     let id = identity.unwrap_or_else(|| format!("file-row-{ordinal}"));
     let mut item = TileItem::new(ItemKind::Signal, id, label);
@@ -161,7 +151,7 @@ pub fn storage(input: StorageTileInput<'_>) -> Tile {
     let (read, log) = (coherent_latency(recorded, false), coherent_latency(recorded, true));
     let flush = log.is_some_and(|(_, operation)| operation == Waited::Flush);
     let op = if flush { "flush" } else { "write" };
-    let (status, takeaway) = match &input.worst_finding {
+    let (status, takeaway) = match input.findings.worst(DashboardSignalSlot::SlowStorage) {
         Some(f) => (severity_status(f.severity), format!("{}.", f.title.trim_end_matches('.'))),
         None => match (
             read.map(|(average, _)| format::storage_latency(average)),
@@ -235,7 +225,7 @@ pub struct ConnectionsTileInput<'a> {
     pub server_version: &'a str,
     pub profile: &'a Profile,
     pub collector_note: Option<String>,
-    pub worst_finding: Option<TileFindingRef<'a>>,
+    pub findings: &'a DashboardFindings<'a>,
     /// Engine-declared secondary connection signal keys to display on the tile.
     pub detail_signal_keys: &'a [&'a str],
 }
@@ -250,7 +240,7 @@ pub fn connections(input: ConnectionsTileInput<'_>) -> Tile {
         tile.detail = input.collector_note;
         return tile;
     }
-    let (status, takeaway) = match &input.worst_finding {
+    let (status, takeaway) = match input.findings.worst(DashboardSignalSlot::ConnectionChurn) {
         Some(f) => (severity_status(f.severity), format!("{}.", f.title.trim_end_matches('.'))),
         None => match rate {
             Some(r) if r.value >= 1.0 => {
@@ -313,8 +303,7 @@ pub struct ReplicationTileInput<'a> {
     pub empty_status: TileStatus,
     pub empty_message: &'a str,
     pub collector_note: Option<String>,
-    pub worst_finding: Option<TileFindingRef<'a>>,
-    pub replica_severity: &'a dyn Fn(&str) -> Option<Severity>,
+    pub findings: &'a DashboardFindings<'a>,
 }
 
 pub fn replication(input: ReplicationTileInput<'_>) -> Tile {
@@ -335,7 +324,7 @@ pub fn replication(input: ReplicationTileInput<'_>) -> Tile {
             i18n::t(input.empty_message, &[("family", family.into())]),
         );
     }
-    let (status, takeaway) = match &input.worst_finding {
+    let (status, takeaway) = match input.findings.worst(DashboardSignalSlot::ReplicaLag) {
         Some(f) => (severity_status(f.severity), format!("{}.", f.title.trim_end_matches('.'))),
         None => (
             TileStatus::Info,
@@ -365,14 +354,16 @@ pub fn replication(input: ReplicationTileInput<'_>) -> Tile {
             };
             let mut item = TileItem::new(ItemKind::Signal, r.name.clone(), label);
             item.value = Some(lag_text(r));
-            item.status = Some((input.replica_severity)(&r.name).map(severity_status).unwrap_or(TileStatus::Info));
+            item.status =
+                Some(input.findings.replica_severity(&r.name).map(severity_status).unwrap_or(TileStatus::Info));
             item
         })
         .collect();
     tile
 }
 
-pub fn logged_errors_tile(total: f64, findings: &[TileFindingRef<'_>]) -> Tile {
+pub fn logged_errors_tile(total: f64, findings: &DashboardFindings<'_>) -> Tile {
+    let findings = findings.slot(DashboardSignalSlot::LoggedErrors);
     let worst = findings.iter().filter(|f| f.actionable).max_by_key(|f| f.severity);
     let mut tile = Tile::new(
         TileKey::Failures,
@@ -409,8 +400,7 @@ pub struct FailuresTileInput<'a, P, C, V, W> {
     pub server: &'a ServerInfo,
     pub profile: &'a Profile,
     pub counted_queries: UnfinishedRunCounts<'a, QueryStat<P, C, V, W>>,
-    pub worst_finding: Option<TileFindingRef<'a>>,
-    pub finding_for_query: &'a dyn Fn(&str) -> Option<TileFindingRef<'a>>,
+    pub findings: &'a DashboardFindings<'a>,
 }
 
 pub fn failures<P, C, V, W>(input: FailuresTileInput<'_, P, C, V, W>) -> Tile {
@@ -435,7 +425,7 @@ pub fn failures<P, C, V, W>(input: FailuresTileInput<'_, P, C, V, W>) -> Tile {
     failing.sort_by(|a, b| b.1.total_cmp(&a.1));
     let total: f64 = failing.iter().map(|f| f.1).sum();
     let window = w.window_phrase();
-    let (status, takeaway) = match &input.worst_finding {
+    let (status, takeaway) = match input.findings.worst(DashboardSignalSlot::FailingQuery) {
         Some(f) => (severity_status(f.severity), format!("{}.", f.title.trim_end_matches('.'))),
         None if failing.is_empty() => (TileStatus::Good, t!("view.dashboard.failures.none", window = &window)),
         None => {
@@ -477,7 +467,7 @@ pub fn failures<P, C, V, W>(input: FailuresTileInput<'_, P, C, V, W>) -> Tile {
                 t!("view.dashboard.failures.of_runs", share = format::percent(*rate))
             });
             item.share = Some(*rate);
-            let finding = (input.finding_for_query)(&q.id);
+            let finding = input.findings.failure(&q.id);
             item.finding_id = finding.as_ref().map(|f| f.id.to_string());
             item.status =
                 Some(finding.filter(|f| f.actionable).map(|f| severity_status(f.severity)).unwrap_or(TileStatus::Info));
@@ -497,7 +487,7 @@ pub struct StatisticsTileInput<'a, P, C, V, W> {
     pub workload: Option<&'a Workload<P, C, V, W>>,
     pub profile: &'a Profile,
     pub planned_count: usize,
-    pub stats_findings: &'a [TileFindingRef<'a>],
+    pub findings: &'a DashboardFindings<'a>,
     pub locked: &'a [LockedCheckSummary<'a>],
     /// Engine-supplied warning when the workload repository is near its storage cap.
     pub storage_full_warning: Option<i18n::Message>,
@@ -581,7 +571,7 @@ pub fn statistics<P, C, V, W>(input: StatisticsTileInput<'_, P, C, V, W>) -> Til
                     t!("view.dashboard.statistics.thin", source = w.source_name(), window = &window)
                 };
             }
-            if let Some(worst) = input.stats_findings.iter().rev().max_by_key(|f| f.severity) {
+            if let Some(worst) = input.findings.statistics.iter().rev().max_by_key(|f| f.severity) {
                 status =
                     status.max(if worst.severity >= Severity::Medium { TileStatus::Watch } else { TileStatus::Info });
                 if status >= TileStatus::Watch && worst.severity >= Severity::Medium {
@@ -613,7 +603,8 @@ pub fn statistics<P, C, V, W>(input: StatisticsTileInput<'_, P, C, V, W>) -> Til
                 ),
             ];
             t.items = input
-                .stats_findings
+                .findings
+                .statistics
                 .iter()
                 .map(|f| {
                     let mut item = TileItem::new(ItemKind::Finding, f.id, f.title);
@@ -622,7 +613,7 @@ pub fn statistics<P, C, V, W>(input: StatisticsTileInput<'_, P, C, V, W>) -> Til
                     item
                 })
                 .collect();
-            t.fix_sql = input.stats_findings.first().and_then(|f| f.fix_sql).cloned();
+            t.fix_sql = input.findings.statistics.first().and_then(|f| f.fix_sql).cloned();
             t
         }
     };

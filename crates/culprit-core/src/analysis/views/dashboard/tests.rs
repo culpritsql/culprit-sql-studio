@@ -7,8 +7,8 @@ fn trend_spans_add_up_to_the_window() {
 }
 
 use super::{
-    Capability, DashboardSignalSlot, Report, Severity, Trend, dashboard_in, in_sentence, signal_tiles, t, trend,
-    trend_spans, worst_finding,
+    Capability, DashboardSignalSlot, Report, Severity, Trend, dashboard_in, finding_evidence, in_sentence,
+    signal_tiles, t, trend, trend_spans,
 };
 use culprit_checks::views::dashboard::family_in;
 use culprit_model::reports::dashboard::{Tile, TileKey, TileStatus};
@@ -47,43 +47,18 @@ fn deadlock_groups_keep_their_identity_and_order_when_labels_change_language() {
         .collect(),
         ..Default::default()
     });
-    let english = i18n::scope("en", || {
-        super::deadlocks::deadlocks(
-            &report,
-            {
-                let engine_id = report.snapshot.server.engine.clone();
-                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-                let owner = roster.require(&engine_id).unwrap();
-                owner.spec()
-            },
-            &|ability| {
-                let engine_id = report.snapshot.server.engine.clone();
-                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-                let owner = roster.require(&engine_id).unwrap();
-                culprit_model::engine_access::EngineAccess::admitted(owner).refused(ability)
-            },
-        )
-    });
+    let id = &report.snapshot.server.engine;
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(id)).unwrap();
+    let engine = culprit_model::engine_access::EngineAccess::admitted(roster.require(id).unwrap());
+    let findings = finding_evidence(&report);
+    let render = || {
+        super::deadlocks::deadlocks(&report.snapshot, &findings, engine.profile(), &|ability| engine.refused(ability))
+    };
+    let english = i18n::scope("en", render);
     let ids = |tile: &Tile| tile.items.iter().map(|item| item.id.clone()).collect::<Vec<_>>();
     assert_eq!(english.items.len(), 3);
     for language in ["de", "fr", "es"] {
-        let translated = i18n::scope(language, || {
-            super::deadlocks::deadlocks(
-                &report,
-                {
-                    let engine_id = report.snapshot.server.engine.clone();
-                    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-                    let owner = roster.require(&engine_id).unwrap();
-                    owner.spec()
-                },
-                &|ability| {
-                    let engine_id = report.snapshot.server.engine.clone();
-                    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-                    let owner = roster.require(&engine_id).unwrap();
-                    culprit_model::engine_access::EngineAccess::admitted(owner).refused(ability)
-                },
-            )
-        });
+        let translated = i18n::scope(language, render);
         assert_eq!(ids(&translated), ids(&english), "{language}");
         assert_ne!(translated.items[0].label, english.items[0].label);
     }
@@ -201,8 +176,8 @@ fn the_first_of_equally_severe_findings_leads() {
     report.findings.retain(|f| f.check != "failing-query");
     report.findings.extend([make("first"), make("second")]);
     assert_eq!(
-        worst_finding(&report, DashboardSignalSlot::FailingQuery).map(|f| f.title.as_str()),
-        Some("first fails")
+        finding_evidence(&report).headline(DashboardSignalSlot::FailingQuery),
+        Some((Severity::High, "first fails"))
     );
 }
 
@@ -344,14 +319,14 @@ fn missing_terminal_history_uses_the_admitted_owners_label_and_stays_visible() {
     snapshot.server.missing =
         vec![culprit_model::MissingCapability::new(Capability::TerminalQueryLog, "History is unavailable.")];
     let mut report = crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
-    let tile = signal_tiles::statistics(&report, owner, None);
+    let tile = signal_tiles::statistics(&report, &finding_evidence(&report), owner, None);
     assert_eq!(tile.status, TileStatus::Bad);
     assert_eq!(tile.items.len(), 1);
     assert_eq!(tile.items[0].label, "ClickHouse query log");
     assert_eq!(report.summary.no_workload_capability, Some(Capability::TerminalQueryLog));
 
     report.snapshot.server.missing[0].capability = Capability::QueryLog;
-    let tile = signal_tiles::statistics(&report, owner, None);
+    let tile = signal_tiles::statistics(&report, &finding_evidence(&report), owner, None);
     assert_eq!(tile.status, TileStatus::Unavailable);
     assert!(tile.items.is_empty());
 }
