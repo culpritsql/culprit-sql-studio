@@ -18,6 +18,8 @@ mod rules;
 mod shape;
 mod type_schema;
 mod view;
+mod write_access;
+pub use write_access::{MssqlPageWriteAccess, PageWriteOperation};
 
 pub mod page_server_io;
 pub mod showplan;

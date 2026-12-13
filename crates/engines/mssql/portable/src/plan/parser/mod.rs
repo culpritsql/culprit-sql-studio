@@ -25,6 +25,8 @@ mod retained;
 mod runtime_inputs;
 mod scan_completion;
 mod statement_input;
+mod writes;
+pub use writes::{PlannedWrites, WriteTarget, planned_writes};
 
 pub use parameters::restore as restore_parameter_context;
 pub use retained::clear_unrecorded_times;
