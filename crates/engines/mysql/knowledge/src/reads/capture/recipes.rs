@@ -1,7 +1,15 @@
 //! One source-owned catalog selects existing native readers and declares their bounded construction envelopes.
-use super::*;
-use culprit_mysql_knowledge::read_request::{ReadDeclaration, ReadKind, ReadPurpose};
-use culprit_mysql_knowledge::resource_discovery::InstanceRead;
+use super::{
+    activity, blocking, events, galera, group_replication, paged::Recipe, progress, runtime_distributions,
+    settings_profile, thread_pool,
+};
+use crate::read_request::{ReadDeclaration, ReadKind, ReadPurpose};
+use crate::reads::{
+    acquire::{native_failures, session_memory},
+    native,
+};
+use crate::resource_discovery::InstanceRead;
+use culprit_protocol::CollectionBudget;
 
 #[derive(Clone, Copy)]
 enum Acquisition {
@@ -44,14 +52,14 @@ impl Acquisition {
             Self::Blocking => blocking::bounded_budget,
             Self::MetadataLocks => blocking::metadata_budget,
             Self::RuntimeDistributions => runtime_distributions::bounded_budget,
-            Self::NativeFailures => crate::native_failures::bounded_budget,
-            Self::Jobs => crate::jobs::bounded_budget,
-            Self::SessionMemory => crate::session_memory::bounded_budget,
+            Self::NativeFailures => native_failures::bounded_budget,
+            Self::Jobs => crate::jobs::event_budget,
+            Self::SessionMemory => session_memory::bounded_budget,
             Self::Snapshot(Recipe::Settings) => settings_profile::bounded_budget,
-            Self::GroupReplication => crate::group_replication::bounded_budget,
-            Self::ThreadPool => |_| thread_pool::budget(),
-            Self::Galera => crate::galera::bounded_budget,
-            Self::CurrentRequestWork => crate::progress::bounded_budget,
+            Self::GroupReplication => group_replication::bounded_budget,
+            Self::ThreadPool => thread_pool::bounded_budget,
+            Self::Galera => galera::bounded_budget,
+            Self::CurrentRequestWork => progress::bounded_budget,
             Self::Deadlocks => events::bounded_budget,
             Self::Snapshot(_) => CollectionBudget::clone,
         }
@@ -185,9 +193,9 @@ const REGISTRATIONS: &[Registration] = &[
     ),
 ];
 
-pub(super) fn read_declarations() -> Vec<ReadDeclaration> {
+pub fn read_declarations() -> Vec<ReadDeclaration> {
     REGISTRATIONS.iter().map(Registration::declaration).collect()
 }
-pub(super) fn instance_reads(platform: &native::instance::Platform) -> Vec<InstanceRead> {
+pub fn instance_reads(platform: &native::instance::Platform) -> Vec<InstanceRead> {
     REGISTRATIONS.iter().filter_map(|registration| registration.acquisition.read_on_instance(platform)).collect()
 }

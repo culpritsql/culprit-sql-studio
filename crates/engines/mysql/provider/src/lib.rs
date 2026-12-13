@@ -33,7 +33,6 @@ mod sessions;
 use culprit_mysql_knowledge::reads::acquire::slowlog;
 pub mod sources;
 mod telemetry;
-use culprit_mysql_knowledge::reads::variables as vars;
 
 use std::sync::Arc;
 use std::time::Instant;

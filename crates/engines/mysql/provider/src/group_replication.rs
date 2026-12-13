@@ -12,13 +12,9 @@ use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
 use std::sync::Arc;
 
-pub(crate) fn budget() -> CollectionBudget {
-    use culprit_mysql_knowledge::reads::{DeclaredRead, GroupReplication};
-    (GroupReplication::READ.budget)()
-}
-pub(crate) fn bounded_budget(request: &CollectionBudget) -> CollectionBudget {
-    request.intersection(&budget())
-}
+use culprit_mysql_knowledge::reads::capture::group_replication::bounded_budget;
+#[cfg(test)]
+pub(crate) use culprit_mysql_knowledge::reads::capture::group_replication::budget;
 pub(crate) fn source(
     connector: Arc<Connector>,
     expected: SharedResourceIdentity,

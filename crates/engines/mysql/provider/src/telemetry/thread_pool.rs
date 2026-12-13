@@ -1,7 +1,7 @@
 //! Instance-scoped MariaDB worker admission. Only read the fixed-size group summary.
 use super::native;
 use crate::{
-    connect::{Connector, Flavor, Scope},
+    connect::{Connector, Scope},
     native::{instance, local_context},
     read::{OwnedRead, QueryRead, ReadSession},
 };
@@ -20,24 +20,9 @@ use culprit_mysql_knowledge::thread_pool::{
     CONFIGURATION_QUERY, MARIADB_THREAD_POOL_GROUPS, MAX_GROUPS, MariadbThreadGroup, groups_query,
 };
 
-pub(super) fn supported(platform: &instance::Platform) -> bool {
-    platform.flavor == Flavor::Mariadb && local_context::has_mariadb_uid(&platform.version)
-}
-
-pub(super) fn budget() -> CollectionBudget {
-    CollectionBudget {
-        // Seven setup statements, three identity/configuration checks of three statements each, and one group read.
-        max_queries: 17,
-        max_snapshot_rows: MAX_GROUPS,
-        page_rows: MAX_GROUPS,
-        page_bytes: 64 * 1024,
-        total_bytes: 512 * 1024,
-        statement_timeout_ms: 1000,
-        total_timeout_ms: 5000,
-        ..Default::default()
-    }
-}
-
+#[cfg(test)]
+use culprit_mysql_knowledge::reads::capture::thread_pool::budget;
+use culprit_mysql_knowledge::reads::capture::thread_pool::{bounded_budget, supported};
 pub(super) fn source(
     connector: Arc<Connector>,
     expected: SharedResourceIdentity,
@@ -47,7 +32,7 @@ pub(super) fn source(
         return Err(Error::new(ErrorCode::Unsupported, culprit_model::message!("collection.unsupported")));
     }
     Ok(Box::new(Reader {
-        io: ReadSession::new(connector, requested.intersection(&budget()), Scope::Server),
+        io: ReadSession::new(connector, bounded_budget(requested), Scope::Server),
         owner: None,
         expected,
         limit: requested.max_snapshot_rows,

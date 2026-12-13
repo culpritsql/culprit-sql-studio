@@ -30,7 +30,7 @@ pub(super) async fn observe<R: QueryRead>(
         });
     }
     // One guard row and one native lookahead are inside the unchanged caller/native response-row ceiling.
-    let limit = budget.max_snapshot_rows.saturating_sub(2).min(MAX_BLOCKING_PARTICIPANTS - 2);
+    let limit = culprit_mysql_knowledge::reads::capture::blocking::ticket_limit(budget);
     if limit == 0 {
         return Err(CollectionStop::RowLimit.error());
     }
