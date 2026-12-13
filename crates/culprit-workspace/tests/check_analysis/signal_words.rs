@@ -2986,10 +2986,9 @@ fn logging(name: &str, text: &str, rows: Option<f64>, costs: culprit_core::Query
     s
 }
 
-#[test]
-fn wal_per_row_with_full_page_images() {
+fn writes_full_pages() -> Snapshot {
     use culprit_core::QueryCosts;
-    let costs = || QueryCosts {
+    let costs = QueryCosts {
         base: culprit_model::workload::QueryCosts {
             log_bytes: Some(200.0 * MB),
             log_share: Some(0.2),
@@ -2999,9 +2998,14 @@ fn wal_per_row_with_full_page_images() {
         ..Default::default()
     };
     let update = "UPDATE events SET note = $1 WHERE id = $2";
-    let mut findings = run("log-volume", &logging("postgres-demo", update, Some(20_000.0), costs()));
+    logging("postgres-demo", update, Some(20_000.0), costs)
+}
+
+#[test]
+fn wal_per_row_with_full_page_images() {
+    let mut findings = run("log-volume", &writes_full_pages());
     for compression in ["off", "lz4"] {
-        let mut s = logging("postgres-demo", update, Some(20_000.0), costs());
+        let mut s = writes_full_pages();
         set(&mut s, "wal_compression", compression);
         findings.extend(run("log-volume", &s));
     }
@@ -3042,7 +3046,42 @@ verify: Between two scans, the WAL it writes per row should drop: pg_stat_statem
 }
 
 #[test]
-fn a_share_of_the_wal_on_a_table_with_an_unread_index() {
+fn wal_images_use_only_one_recognized_server_compression_setting() {
+    const SETTING: &str = "wal_compression";
+    fn explain(s: &Snapshot) -> String {
+        let findings = run("log-volume", s);
+        assert_eq!(findings.len(), 1);
+        words(&findings[0])
+    }
+    let mut s = writes_full_pages();
+    s.settings.retain(|setting| setting.name != SETTING);
+    let unknown = explain(&s);
+    set(&mut s, SETTING, "off");
+    let disabled = explain(&s);
+    assert_ne!(disabled, unknown);
+    set(&mut s, SETTING, "on");
+    let enabled = explain(&s);
+    assert_ne!(enabled, unknown);
+    assert_ne!(enabled, disabled);
+    for method in ["pglz", "lz4", "zstd"] {
+        set(&mut s, SETTING, method);
+        assert_eq!(explain(&s), enabled, "{method}");
+    }
+    set(&mut s, SETTING, "unsupported");
+    assert_eq!(explain(&s), unknown);
+    set(&mut s, SETTING, "off");
+    s.settings.last_mut().unwrap().scope = "session".into();
+    assert_eq!(explain(&s), unknown);
+    set(&mut s, SETTING, "off");
+    let mut conflicting = s.settings.last().unwrap().clone();
+    conflicting.value = "on".into();
+    s.settings.push(conflicting);
+    assert_eq!(explain(&s), unknown);
+    s.settings.reverse();
+    assert_eq!(explain(&s), unknown);
+}
+
+fn events_writer() -> Snapshot {
     use culprit_core::QueryCosts;
     let costs = QueryCosts {
         base: culprit_model::workload::QueryCosts {
@@ -3061,6 +3100,36 @@ fn a_share_of_the_wal_on_a_table_with_an_unread_index() {
     idle.reads = Some(0.0);
     idle.size_bytes = Some(8.0 * MB);
     s.indexes.push(idle);
+    s
+}
+
+#[test]
+fn log_advice_requires_an_unambiguous_table_for_an_unread_index() {
+    let mut s = events_writer();
+    let mut archive = s.tables.iter().find(|table| table.name == "events").unwrap().clone();
+    archive.base.schema = "archive".into();
+    s.tables.push(archive);
+    for _ in 0..2 {
+        for (target, qualified) in [
+            ("events", false),
+            ("archive.events", false),
+            ("public.events", true),
+            ("other_database.public.events", false),
+        ] {
+            let query = &mut s.workload.as_mut().unwrap().queries[0];
+            query.text = format!("UPDATE {target} SET note = $1 WHERE id = $2");
+            query.plan = None;
+            let findings = run("log-volume", &s);
+            assert_eq!(findings.len(), 1, "{target}");
+            assert_eq!(words(&findings[0]).contains("nobody reads"), qualified, "{target}");
+        }
+        s.tables.reverse();
+    }
+}
+
+#[test]
+fn a_share_of_the_wal_on_a_table_with_an_unread_index() {
+    let s = events_writer();
     says(
         &run("log-volume", &s),
         r#"id: log-volume:9065391607317686058

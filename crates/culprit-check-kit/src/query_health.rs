@@ -39,18 +39,31 @@ pub enum FailureSource {
     NativeCodes { classify: fn(&Profile, Option<&str>) -> NativeFailure, advise: ErrorAdvice },
 }
 
+/// Full-page image measurements permit a size estimate only when the owner
+/// confirms that the image was stored without compression.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ImageCompression {
+    Disabled { setting: &'static str },
+    Enabled,
+}
+
 /// Statement evidence declared by the admitted engine. Empty declarations do not
 /// assign another engine's error codes, lock clock or isolation settings.
 #[derive(Clone, Copy)]
 pub struct StatementPolicy {
     pub failures: Option<FailureSource>,
+    pub image_compression: fn(&[Setting]) -> Option<ImageCompression>,
     pub read_versioning_disabled: fn(&[Setting]) -> bool,
     pub inflated_lock_time: fn(ResolvedServer<'_>, &[Setting]) -> Option<InflatedLockTime>,
 }
 
 impl StatementPolicy {
-    pub const EMPTY: Self =
-        Self { failures: None, read_versioning_disabled: |_| false, inflated_lock_time: |_, _| None };
+    pub const EMPTY: Self = Self {
+        failures: None,
+        image_compression: |_| None,
+        read_versioning_disabled: |_| false,
+        inflated_lock_time: |_, _| None,
+    };
 }
 
 /// Timing inputs shared by native preparation and the independent portable checks.
