@@ -11,11 +11,12 @@ use culprit_model::{
     time::ObservationBounds,
     valid_digest,
 };
+use culprit_protocol::synthesis_output_budget::incident_queries::valid_saved_details;
 use culprit_protocol::{
     ActivityWaitOwner, DiagnosticEvidenceRef, IncidentDatabaseSelector, NativeRecordIdentity, TelemetryStream,
     derived_diagnosis::{
-        DerivedChangeEvaluation, DerivedDiagnosisDescription, MAX_DERIVED_QUERIES, MAX_DERIVED_RECORD_BYTES,
-        MAX_DERIVED_REFERENCES, MAX_DERIVED_SQL_BYTES,
+        DerivedChangeEvaluation, DerivedDiagnosisDescription, MAX_DERIVED_RECORD_BYTES, MAX_DERIVED_REFERENCES,
+        MAX_DERIVED_SQL_BYTES,
     },
 };
 
@@ -148,7 +149,6 @@ impl DerivedIncident {
         self.entry.revision_id.clone()
     }
     pub fn is_valid(&self) -> bool {
-        let mut queries = self.affected_queries.iter().chain(&self.culprit_queries).chain(&self.candidate_queries);
         public_context(&self.analysis_id, &self.database, &self.display)
             && self.revision_reference.is_valid()
             && self.revision_reference.native_key
@@ -177,10 +177,7 @@ impl DerivedIncident {
             && prose(&self.verification)
             && self.mechanism.as_deref().is_none_or(prose)
             && self.has_recorded_wording()
-            && queries.clone().count() <= MAX_DERIVED_QUERIES
-            && queries.all(DerivedIncidentQuery::is_valid)
-            && self.affected_queries.iter().chain(&self.candidate_queries).all(|query| query.causal_role.is_none())
-            && self.culprit_queries.iter().all(|query| query.causal_role.is_some())
+            && valid_saved_details(&self.affected_queries, &self.culprit_queries, &self.candidate_queries)
             && match self.attribution_status {
                 DerivedAttributionStatus::Unestablished => self.culprit_queries.is_empty(),
                 DerivedAttributionStatus::CandidatesOnly => {

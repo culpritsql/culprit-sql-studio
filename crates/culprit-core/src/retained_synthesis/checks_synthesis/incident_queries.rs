@@ -1,86 +1,45 @@
-//! One saved incident has one shared detail budget across affected, causal and candidate query roles.
-//! Omitting presentation detail never changes the original capture, native evidence or established role.
-use super::{DerivedIncidentQuery, DerivedQueryIdentity, Result, incidents, invalid};
-use culprit_model::{
-    i18n::{Message, MessageValue},
-    message,
-};
-use culprit_protocol::{DiagnosticEvidenceRef, derived_diagnosis::MAX_DERIVED_QUERIES};
-#[cfg(test)]
-use {
-    super::LocalizedText,
-    culprit_model::{
-        derived_diagnosis::{DerivedCausalRole, DerivedCausalRoleKind},
-        plan::{DefinitionPayload, PayloadUnavailable},
-    },
-    culprit_protocol::ActivityWaitOwner,
-};
+//! Bind the saved query union to the portable incident budget.
+use super::{DerivedIncidentQuery, DerivedQueryIdentity};
+use culprit_model::derived_diagnosis::DerivedCausalRoleKind;
+use culprit_protocol::{DiagnosticEvidenceRef, synthesis_output_budget::incident_queries::QueryDetail};
 
-use culprit_model::locate_error;
+impl QueryDetail for DerivedIncidentQuery {
+    type Identity = DerivedQueryIdentity;
 
-pub(super) fn limit_details(
-    affected: &mut Vec<DerivedIncidentQuery>,
-    culprits: &mut Vec<DerivedIncidentQuery>,
-    candidates: &mut Vec<DerivedIncidentQuery>,
-) -> Result<Option<Message>> {
-    if affected.iter().chain(culprits.iter()).chain(candidates.iter()).any(|query| !query.is_valid()) {
-        return Err(locate_error!(invalid()));
+    fn valid_detail(&self) -> bool {
+        self.is_valid()
     }
-    *affected = incidents::distinct(std::mem::take(affected))?;
-    *culprits = incidents::distinct(std::mem::take(culprits))?;
-    *candidates = incidents::distinct(std::mem::take(candidates))?;
-    let before = [affected.len(), culprits.len(), candidates.len()];
-    if affected.len() + culprits.len() + candidates.len() > MAX_DERIVED_QUERIES {
-        order_by_identity(affected)?;
-        order_by_identity(culprits)?;
-        order_by_identity(candidates)?;
-    }
-    // A large affected roster cannot erase every established owner or the only supported candidate.
-    let supporting_role = usize::from(!culprits.is_empty() || !candidates.is_empty());
-    affected.truncate(MAX_DERIVED_QUERIES - supporting_role);
-    let remaining = MAX_DERIVED_QUERIES - affected.len();
-    culprits.truncate(remaining);
-    candidates.truncate(remaining - culprits.len());
-    let omitted = [before[0] - affected.len(), before[1] - culprits.len(), before[2] - candidates.len()];
-    if omitted.iter().all(|count| *count == 0) {
-        return Ok(None);
-    }
-    Ok(Some(message!(
-        "view.synthesis.limit.query_details",
-        affected = MessageValue::Digits(omitted[0].to_string()),
-        culprits = MessageValue::Digits(omitted[1].to_string()),
-        candidates = MessageValue::Digits(omitted[2].to_string())
-    )))
-}
 
-fn order_by_identity(queries: &mut Vec<DerivedIncidentQuery>) -> Result<()> {
-    let mut ordered = std::mem::take(queries)
-        .into_iter()
-        .map(|query| identity_key(&query).map(|key| (key, query)))
-        .collect::<Result<Vec<_>>>()?;
-    ordered.sort_by(|left, right| left.0.cmp(&right.0));
-    *queries = ordered.into_iter().map(|(_, query)| query).collect();
-    Ok(())
-}
-
-/// Native identity/role and exact original references select details. SQL, caller labels and rendered wording
-/// never order them. A shared activity's optional database name is a display label, not its native identity.
-fn identity_key(query: &DerivedIncidentQuery) -> Result<Vec<u8>> {
-    let mut identity = query.identity.clone();
-    if let Some(DerivedQueryIdentity::SharedActivity { database, .. }) = &mut identity {
-        *database = None;
+    fn native_identity(&self) -> Option<Self::Identity> {
+        let mut identity = self.identity.clone();
+        // A shared activity's optional database is a display label. The native member owns the identity.
+        if let Some(DerivedQueryIdentity::SharedActivity { database, .. }) = &mut identity {
+            *database = None;
+        }
+        identity
     }
-    let role = query.causal_role.as_ref().map(|role| &role.kind);
-    let mut evidence = query.evidence.iter().map(DiagnosticEvidenceRef::key).collect::<Result<Vec<_>>>()?;
-    evidence.sort();
-    serde_json::to_vec(&(identity, role, evidence)).map_err(|_| locate_error!(invalid()))
+
+    fn causal_role(&self) -> Option<DerivedCausalRoleKind> {
+        self.causal_role.as_ref().map(|role| role.kind)
+    }
+
+    fn evidence(&self) -> &[DiagnosticEvidenceRef] {
+        &self.evidence
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        ActivityWaitOwner, DefinitionPayload, DerivedCausalRole, DerivedCausalRoleKind, DerivedIncidentQuery,
-        DerivedQueryIdentity, LocalizedText, MAX_DERIVED_QUERIES, PayloadUnavailable, limit_details,
+    use super::{DerivedCausalRoleKind, DerivedIncidentQuery, DerivedQueryIdentity};
+    use culprit_model::{
+        LocalizedText,
+        derived_diagnosis::DerivedCausalRole,
+        plan::{DefinitionPayload, PayloadUnavailable},
+    };
+    use culprit_protocol::{
+        ActivityWaitOwner,
+        derived_diagnosis::MAX_DERIVED_QUERIES,
+        synthesis_output_budget::incident_queries::{limit_details, valid_saved_details},
     };
 
     fn query(id: usize, cause: bool) -> DerivedIncidentQuery {
@@ -106,6 +65,7 @@ mod tests {
         let original_affected = affected.clone();
         let original_culprits = culprits.clone();
         let reason = limit_details(&mut affected, &mut culprits, &mut candidates).unwrap().unwrap();
+        assert!(valid_saved_details(&affected, &culprits, &candidates));
         assert_eq!(affected, original_affected);
         assert!(original_culprits.iter().all(|query| culprits.contains(query)));
         assert_eq!(affected.len() + culprits.len() + candidates.len(), MAX_DERIVED_QUERIES);
@@ -134,6 +94,45 @@ mod tests {
         let expected = (affected.clone(), culprits.clone(), vec![candidates[0].clone()]);
         assert_eq!(limit_details(&mut affected, &mut culprits, &mut candidates).unwrap(), None);
         assert_eq!((affected, culprits, candidates), expected);
+    }
+
+    #[test]
+    fn exact_boundary_keeps_the_first_occurrence_in_input_order_and_preserves_every_original() {
+        let expected = (0..MAX_DERIVED_QUERIES).rev().map(|id| query(id, false)).collect::<Vec<_>>();
+        let mut affected = expected.clone();
+        affected.insert(3, expected[1].clone());
+        affected.push(expected[2].clone());
+        assert!(!valid_saved_details(&affected, &[], &[]));
+        assert!(limit_details(&mut affected, &mut vec![], &mut vec![]).unwrap().is_none());
+        assert_eq!(affected, expected);
+        assert!(valid_saved_details(&affected, &[], &[]));
+    }
+
+    #[test]
+    fn a_shared_activitys_database_label_does_not_change_its_native_identity_or_the_retained_label() {
+        use super::QueryDetail;
+        use culprit_model::{ActivityKey, NativeActivityIdentity, SharedResourceKind};
+        let mut detail = query(1, false);
+        detail.identity = Some(DerivedQueryIdentity::SharedActivity {
+            member_id: culprit_model::plan::digest(b"observed-member"),
+            member_kind: SharedResourceKind::Instance,
+            actor: ActivityKey {
+                session: NativeActivityIdentity { id: "42".into(), generation: "session".into() },
+                request: Some(NativeActivityIdentity { id: "0".into(), generation: "request".into() }),
+                transaction: None,
+            },
+            statement: None,
+            database: Some("reported database".into()),
+        });
+        assert!(detail.is_valid());
+        let Some(DerivedQueryIdentity::SharedActivity { database, .. }) = detail.native_identity() else {
+            panic!("expected shared activity")
+        };
+        assert_eq!(database, None);
+        let Some(DerivedQueryIdentity::SharedActivity { database, .. }) = detail.identity else {
+            panic!("expected original shared activity")
+        };
+        assert_eq!(database.as_deref(), Some("reported database"));
     }
 
     #[test]
@@ -167,9 +166,11 @@ mod tests {
             ("culprit", vec![], misplaced(true), vec![]),
             ("candidate", vec![], vec![], misplaced(false)),
         ] {
+            let original = (affected.clone(), culprits.clone(), candidates.clone());
             if limit_details(&mut affected, &mut culprits, &mut candidates).is_ok() {
                 accepted.push(role);
             }
+            assert_eq!(original, (affected, culprits, candidates));
         }
         assert!(accepted.is_empty(), "accepted invalid query groups: {accepted:?}");
     }

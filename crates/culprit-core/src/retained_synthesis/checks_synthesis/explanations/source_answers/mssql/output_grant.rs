@@ -4,6 +4,7 @@ use crate::evidence::NativeProjection;
 use crate::retained_synthesis::checks_synthesis::explanations::source;
 use crate::retained_synthesis::checks_synthesis::queries;
 use culprit_mssql::source_read::output_grant::OutputGrantRetentionAnswer;
+use culprit_protocol::synthesis_output_budget::incident_queries::deduplicate;
 
 use culprit_model::engine_access::EngineAccess;
 use culprit_model::locate_error;
@@ -71,7 +72,6 @@ pub fn append(
         explanation.candidates.push(queries::from_qualified_request(actor, original.reference(position)?));
     }
     // These are concurrent reservations, not causal actors for the original request's output wait.
-    explanation.candidates =
-        super::super::super::super::incidents::distinct(std::mem::take(&mut explanation.candidates))?;
+    deduplicate(&mut explanation.candidates)?;
     Ok(())
 }

@@ -1,10 +1,9 @@
 use super::{
     CollectionDescription, DerivedIncident, DerivedIncidentQuery, DiagnosticEpisode, DiagnosticOriginalCondition,
     DiagnosticPopulation, DiagnosticScope, DiagnosticSignal, DiagnosticSourceKind, ExportedRecord, OutputBudget,
-    Result, RetainedAccess, TelemetryRecord, explanations, incident_queries, invalid, queries,
+    Result, RetainedAccess, TelemetryRecord, explanations, invalid, queries,
 };
 use crate::evidence::NativeProjection;
-use culprit_model::plan::digest;
 use culprit_model::{i18n::Message, message};
 use culprit_protocol::{
     DiagnosticEvidenceRef, IncidentDatabaseSelector, TelemetryRange, derived_diagnosis::DerivedDiagnosisDescription,
@@ -12,7 +11,7 @@ use culprit_protocol::{
 
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::locate_error;
-use std::collections::BTreeSet;
+use culprit_protocol::synthesis_output_budget::incident_queries::limit_details;
 
 fn revision_rows(original: &dyn OriginalProjection<NativeProjection>) -> Vec<(&ExportedRecord, u32)> {
     original
@@ -145,8 +144,7 @@ pub(super) fn project(
         let mut affected_queries = affected(originals, episode)?;
         let roster = engine.roster();
         let mut explanation = explanations.for_episode_in(episode, roster)?;
-        affected_queries.extend(explanation.affected.iter().cloned());
-        let mut affected_queries = distinct(affected_queries)?;
+        affected_queries.append(&mut explanation.affected);
         let original_interval = match (&episode.signal, &episode.scope.population) {
             (
                 DiagnosticSignal::OriginalObservation {
@@ -160,14 +158,15 @@ pub(super) fn project(
             ) => Some(interval.clone()),
             _ => None,
         };
-        let caller = if affected_queries.len() == 1 { affected_queries[0].caller.clone() } else { None };
-        if let Some(reason) = incident_queries::limit_details(
-            &mut affected_queries,
-            &mut explanation.culprits,
-            &mut explanation.candidates,
-        )? {
+        if let Some(reason) =
+            limit_details(&mut affected_queries, &mut explanation.culprits, &mut explanation.candidates)?
+        {
             explanation.limitations.push(reason);
         }
+        let caller = match affected_queries.as_slice() {
+            [only] => only.caller.clone(),
+            _ => None,
+        };
         let attribution_status = explanation.attribution_status();
         append_reasons(&mut entry, explanation.limitations);
         for evidence in &explanation.context_evidence {
@@ -275,16 +274,4 @@ pub fn resolve<'a>(
         return Err(locate_error!(invalid()));
     }
     Ok(Some((original, position)))
-}
-
-pub(super) fn distinct(queries: Vec<DerivedIncidentQuery>) -> Result<Vec<DerivedIncidentQuery>> {
-    let mut keys = BTreeSet::new();
-    let mut output = Vec::new();
-    for query in queries {
-        let encoded = serde_json::to_vec(&query).map_err(|_| locate_error!(invalid()))?;
-        if keys.insert(digest(&encoded)) {
-            output.push(query)
-        }
-    }
-    Ok(output)
 }

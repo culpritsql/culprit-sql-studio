@@ -1,8 +1,8 @@
 //! Project existing native causal roles. A relationship proves neither exclusive cause nor acquiring SQL.
 use super::{
     ActivityObservation, BlockingReport, DerivedCaller, DerivedIncidentQuery, DerivedQueryIdentity,
-    MemoryParticipantExplanation, MemoryParticipantMechanism, OriginalProjection, Result, TelemetryRecord, incidents,
-    invalid, queries,
+    MemoryParticipantExplanation, MemoryParticipantMechanism, OriginalProjection, Result, TelemetryRecord, invalid,
+    queries,
 };
 use crate::evidence::NativeProjection;
 use culprit_model::locate_error;
@@ -12,6 +12,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable},
 };
 use culprit_protocol::ActivityWaitOwner;
+use culprit_protocol::synthesis_output_budget::incident_queries::deduplicate;
 mod metadata_queue;
 mod mssql;
 use culprit_mssql::request_work::page_waits::report::holders::{PageTaskHolderExplanation, PageTaskHolderReport};
@@ -88,8 +89,8 @@ pub(super) fn blocking(original: &dyn OriginalProjection<NativeProjection>, repo
             caller,
         )?);
     }
-    actors.culprits = incidents::distinct(actors.culprits)?;
-    actors.candidates = incidents::distinct(actors.candidates)?;
+    deduplicate(&mut actors.culprits)?;
+    deduplicate(&mut actors.candidates)?;
     Ok(actors)
 }
 

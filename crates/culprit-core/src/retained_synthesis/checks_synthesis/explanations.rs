@@ -5,6 +5,7 @@ use culprit_model::{
     i18n::{Message, MessageValue, ReportText},
     message,
 };
+use culprit_protocol::synthesis_output_budget::incident_queries::deduplicate;
 
 pub mod mssql;
 pub(crate) use mssql::MssqlRetainedExplanation;
@@ -168,7 +169,7 @@ impl<'a> IncidentExplanations<'a> {
             let owner = roster.require(&basis.source().target.engine())?;
             commit_pipeline::append_in(self.originals, episode, owner, &mut explanation)?;
         }
-        explanation.candidates = super::incidents::distinct(explanation.candidates)?;
+        deduplicate(&mut explanation.candidates)?;
         Ok(explanation)
     }
 }
@@ -573,8 +574,8 @@ fn deadlock_observation(
             explanation.candidates.push(query);
         }
     }
-    explanation.affected = super::incidents::distinct(explanation.affected)?;
-    explanation.candidates = super::incidents::distinct(explanation.candidates)?;
+    deduplicate(&mut explanation.affected)?;
+    deduplicate(&mut explanation.candidates)?;
     Ok(explanation)
 }
 
