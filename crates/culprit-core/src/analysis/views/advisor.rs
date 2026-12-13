@@ -742,6 +742,29 @@ mod tests {
     }
 
     #[test]
+    fn only_a_valid_same_key_request_can_revive_historical_optimizer_advice() {
+        let mut snapshot = report("mssql-demo.report.json").snapshot;
+        let request = snapshot.missing_indexes.iter_mut().find(|row| row.table == "order_items").unwrap();
+        let recent = request.clone();
+        request.last_used = Some("2026-08-01T09:00:00Z".into());
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        let id = "missing-index:shop.order_items(order_id)";
+        for (seeks, active) in [(f64::MAX, false), (4.0, true)] {
+            let mut input = snapshot.clone();
+            input.missing_indexes.push(culprit_model::catalog::MissingIndex { seeks, ..recent.clone() });
+            let analyzed = crate::analysis::analyze_admitted(input, &[], &roster, owner).unwrap();
+            let finding = analyzed.findings.iter().find(|f| f.id == id).unwrap();
+            assert_eq!(finding.is_actionable(), active);
+            assert_eq!(finding.fix.as_ref().and_then(|fix| fix.sql.as_ref()).is_some(), active);
+            assert_eq!(
+                advice_for(&analyzed).candidates.iter().any(|entry| entry.finding_id.as_deref() == Some(id)),
+                active
+            );
+        }
+    }
+
+    #[test]
     fn optimizer_advice_preserves_the_selected_index_when_catalog_casing_differs() {
         let mut report = report("mssql-demo.report.json");
         let index = report.snapshot.indexes.iter_mut().find(|index| index.name == "ix_orders_channel").unwrap();
