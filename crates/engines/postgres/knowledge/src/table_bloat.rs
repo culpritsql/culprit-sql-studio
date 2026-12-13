@@ -1,5 +1,6 @@
 //! PostgreSQL heap space, partition capacity, and time-correlated access in the admitted catalog.
 
+use crate::checks::{DefaultPartition, default_partition};
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, Scan, Verdict, Wording, Words,
     evidence::Requirement, partition_tail::ExpiringPartition, severity_score as base_score, workload_finding::number,
@@ -81,7 +82,7 @@ impl TableBloat<'_> {
     fn severity(&self) -> Severity {
         match self {
             TableBloat::Bloated(b) => b.severity,
-            TableBloat::DefaultPartition(d) => d.severity,
+            TableBloat::DefaultPartition(d) => d.verdict.severity,
             TableBloat::Expiring(e) => e.severity,
             TableBloat::Brin(b) => b.severity,
         }
@@ -97,16 +98,6 @@ pub struct Bloated<'s> {
     share: f64,
     /// The share of its row versions that are dead, when they explain the empty space: VACUUM is the fix.
     dead: Option<f64>,
-    severity: Severity,
-}
-
-/// A DEFAULT partition holding 100,000 rows or 100 MB or more.
-#[derive(Clone)]
-pub struct DefaultPartition<'s> {
-    table: &'s TableStat,
-    parent: &'s str,
-    rows: f64,
-    size: f64,
     severity: Severity,
 }
 
@@ -145,7 +136,13 @@ fn cases<'s>(snapshot: &'s SnapshotBaseFields, partitions: &[ExpiringPartition])
     bloated.sort_by(|a, b| base_score(b.severity).total_cmp(&base_score(a.severity)));
     bloated.truncate(5);
     let mut cases: Vec<TableBloat<'_>> = bloated.into_iter().map(TableBloat::Bloated).collect();
-    cases.extend(default_partitions(snapshot).into_iter().map(TableBloat::DefaultPartition));
+    cases.extend(
+        snapshot
+            .tables
+            .iter()
+            .filter_map(|table| default_partition(table, table_heap_bytes(table)))
+            .map(TableBloat::DefaultPartition),
+    );
     cases.extend(partitions.iter().cloned().map(TableBloat::Expiring));
     cases.extend(brin_opportunities(snapshot).into_iter().map(TableBloat::Brin));
     cases.sort_by(|a, b| base_score(b.severity()).total_cmp(&base_score(a.severity())));
@@ -184,7 +181,7 @@ fn evidence(case: TableBloat<'_>) -> Decision<TableBloat<'_>> {
             let name = row.table.qualified();
             let metrics = [
                 (row.rows > 0.0).then(|| number(key!("check.table_bloat.default.metric.rows"), row.rows, Unit::Rows)),
-                (row.size > 0.0).then(|| number(key!("common.metric.size"), row.size, Unit::Bytes)),
+                (row.heap_bytes > 0.0).then(|| number(key!("common.metric.size"), row.heap_bytes, Unit::Bytes)),
             ]
             .into_iter()
             .flatten()
@@ -302,45 +299,18 @@ fn is_time_series_column(snapshot: &SnapshotBaseFields, schema: &str, table: &st
     )
 }
 
-fn default_partitions(snapshot: &SnapshotBaseFields) -> Vec<DefaultPartition<'_>> {
-    snapshot
-        .tables
-        .iter()
-        .filter_map(|t| {
-            let parent = t.partition_of.as_deref()?;
-            let is_default = t.storage.as_ref().is_some_and(|s| s.is_default_partition());
-            if !is_default {
-                return None;
-            }
-            let rows = t.rows.or_else(|| t.storage.as_ref().and_then(|s| s.planner_rows)).unwrap_or(0.0);
-            let size = table_heap_bytes(t).unwrap_or(0.0);
-            if rows < 100_000.0 && size < 100.0 * MB {
-                return None;
-            }
-            let severity = if rows >= 1_000_000.0 || size >= GB { Severity::Medium } else { Severity::Low };
-            Some(DefaultPartition { table: t, parent, rows, size, severity })
-        })
-        .collect()
-}
-
 fn default_partition_words(d: &DefaultPartition<'_>) -> Words {
-    let DefaultPartition { table: t, parent, rows, size, .. } = *d;
-    let mut words = Words::default();
-    let (count, bytes) = (format::count(rows), format::bytes(size));
-    words.title = if size > 0.0 {
-        t!("check.table_bloat.default.title_size", name = &t.name, rows = &count, size = &bytes)
-    } else {
-        t!("check.table_bloat.default.title", name = &t.name, rows = &count)
-    };
-    words.impact_label = if size > 0.0 {
-        t!("check.table_bloat.default.impact_size", size = &bytes)
-    } else {
-        t!("check.table_bloat.default.impact_rows", rows = &count)
-    };
-    words.summary = if size > 0.0 {
-        t!("check.table_bloat.default.summary_size", name = &t.name, parent = parent, rows = &count, size = &bytes)
-    } else {
-        t!("check.table_bloat.default.summary", name = &t.name, parent = parent, rows = &count)
+    let DefaultPartition { table: t, parent, rows, heap_bytes: size, .. } = *d;
+    let labels = d.words();
+    let mut words = Words {
+        title: labels.title,
+        summary: labels.summary,
+        impact_label: if size > 0.0 {
+            t!("check.table_bloat.default.impact_size", size = format::bytes(size))
+        } else {
+            t!("check.table_bloat.default.impact_rows", rows = format::count(rows))
+        },
+        ..Words::default()
     };
     if rows > 0.0 {
         words.metric_labels.push(t!("check.table_bloat.default.metric.rows"));
@@ -368,7 +338,9 @@ fn brin_opportunities(snapshot: &SnapshotBaseFields) -> Vec<BrinCandidate<'_>> {
         let table_qual = t.qualified();
         // Skip partitioned parent tables (where CREATE INDEX CONCURRENTLY is invalid in PostgreSQL).
         if snapshot.tables.iter().any(|child| child.partition_of.as_deref() == Some(table_qual.as_str()))
-            || t.storage.as_ref().is_some_and(|s| !s.partition_bounds().is_empty() && t.partition_of.is_none())
+            || t.storage
+                .as_ref()
+                .is_some_and(|s| s.parsed_options().partition_bounds().next().is_some() && t.partition_of.is_none())
         {
             continue;
         }

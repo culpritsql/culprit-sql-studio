@@ -118,16 +118,9 @@ impl DisabledSetting {
 }
 
 pub fn inherits_expensive_autovacuum_scale(table: &TableStat, factor: Option<f64>) -> bool {
-    factor.is_some_and(|factor| factor.is_finite() && factor >= 0.2)
-        && table.rows.is_some_and(|rows| {
-            rows.is_finite()
-                && rows >= 10_000_000.0
-                && (table.updates.is_none() && table.deletes.is_none()
-                    || table.updates.unwrap_or(0.0) + table.deletes.unwrap_or(0.0) >= rows * 0.01)
-        })
-        && table.storage.as_ref().is_none_or(|storage| {
-            storage.option("autovacuum_vacuum_scale_factor").is_none() && !storage.autovacuum_off()
-        })
+    factor.is_some_and(f64::is_finite)
+        && table.rows.is_some_and(f64::is_finite)
+        && crate::autovacuum::server_scale_applies(table, factor)
 }
 
 pub fn shared_buffers(shared: Option<f64>, data: f64, managed: bool, measured_slow_storage: bool) -> Option<Verdict> {
