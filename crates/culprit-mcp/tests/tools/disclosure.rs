@@ -3035,7 +3035,7 @@ async fn dashboard_on_stats_fails_closed_when_saved_report_is_corrupt() {
             self.inner.stored_plan(query_id, plan_id).await
         }
         async fn live(&self) -> Result<LiveState> {
-            // Corrupt the saved report after `dashboard_on` read it, so the follow-up `source.report` fails.
+            // Corrupt only after the dashboard has admitted its source for this request.
             std::fs::write(&self.report_path, b"{corrupt json").unwrap();
             self.inner.live().await
         }
@@ -3052,11 +3052,30 @@ async fn dashboard_on_stats_fails_closed_when_saved_report_is_corrupt() {
     f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
     let dir = f.ws.reports().directory(CONNECTION).unwrap();
     let report_id = f.ws.reports().history(CONNECTION).unwrap()[0].id.clone();
-    *path_slot.lock().unwrap() = Some(dir.join(format!("{report_id}.json")));
+    let path = dir.join(format!("{report_id}.json"));
+    *path_slot.lock().unwrap() = Some(path.clone());
 
     let s = server(&f, Options::default());
-    let (failed, body) = call(&s, "dashboard", json!({ "connection": CONNECTION, "live": true })).await;
-    assert!(failed, "dashboard on Stats must not swallow saved-report read errors: {body}");
+    let args = |live: bool| json!({"connection": CONNECTION, "live": live});
+    let saved = success(&s, "dashboard", args(false)).await;
+    let observed = success(&s, "dashboard", args(true)).await;
+    assert_eq!(std::fs::read(path).unwrap(), b"{corrupt json", "the live read must exercise the mutation");
+    assert_eq!(observed["report_id"], saved["report_id"]);
+    assert_eq!(observed["database"], saved["database"]);
+    let findings = |value: &Value| {
+        value["tiles"].as_array().unwrap().iter().find(|tile| tile["key"] == "findings").unwrap().clone()
+    };
+    let selected = findings(&saved);
+    assert!(selected["items"].as_array().unwrap().iter().any(|item| item["finding_id"].is_string()));
+    assert_eq!(findings(&observed), selected, "refresh must publish the original finding links");
+
+    // A later request must read the damaged saved input and fail before using live data.
+    for live in [false, true] {
+        let (failed, body) = call(&s, "dashboard", args(live)).await;
+        assert!(failed, "dashboard on Stats must not swallow saved-report read errors: {body}");
+        assert_eq!(body["error"]["code"], "invalid_input", "{body}");
+        assert!(body.get("tiles").is_none());
+    }
 }
 
 #[tokio::test]
