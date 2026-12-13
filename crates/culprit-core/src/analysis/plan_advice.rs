@@ -243,8 +243,12 @@ impl IndexChanges for PlanChanges<'_> {
         catalog::fix(self.snapshot, shape, self.snapshot.workload.as_ref(), &[self.query], access, self.policies)
     }
 
-    fn widen(&self, position: usize, include: &[String], access: EngineAccess) -> Option<Fix> {
-        let definition = &self.snapshot.indexes.get(position)?.base;
+    fn widen(
+        &self,
+        definition: &culprit_model::catalog::IndexStat,
+        include: &[String],
+        access: EngineAccess,
+    ) -> Option<Fix> {
         match self.policies.modify_existing_index(&self.snapshot.server, access.resolved(), definition, include) {
             ExistingIndexAdvice::Applicable(fix) => Some(fix),
             ExistingIndexAdvice::Refused(_) => None,
