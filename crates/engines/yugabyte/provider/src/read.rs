@@ -17,6 +17,7 @@ pub(crate) fn interactive_observe(connector: Connector, timeout: Duration) -> Re
 }
 
 /// Bounds a single borrowed sub-read inside an already-owned [`ReadSession`] whose caller still settles `.finish()`.
+#[cfg(feature = "native-test-support")]
 pub async fn substep_deadline<T>(
     budget: Duration,
     work: impl std::future::Future<Output = culprit_model::Result<T>>,

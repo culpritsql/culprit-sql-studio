@@ -1,5 +1,5 @@
 use super::*;
-use crate::probe::Probe;
+use crate::reads::probe::Probe;
 use std::collections::BTreeMap;
 
 const NODE: &str = "0123456789abcdef0123456789abcdef";
@@ -45,8 +45,8 @@ fn layout(optional: &[&str]) -> Layout {
             .chain(optional.iter().copied())
             .map(str::to_owned)
             .collect(),
-        function: culprit_yugabyte_knowledge::family::QuotedRelation::qualified(
-            crate::fixture_owner().spec(),
+        function: crate::family::QuotedRelation::qualified(
+            crate::reads::fixture_owner().spec(),
             "public",
             "pg_stat_statements",
         )
@@ -119,7 +119,7 @@ fn exact_native_points_and_scan_projection_share_block_work_without_a_runtime_or
 #[test]
 fn detected_columns_use_the_existing_text_free_node_read_and_never_project_unsupported_timers() {
     let layout = layout(&["temp_blks_read", "temp_blks_written"]);
-    let grammar = crate::fixture_owner().grammar();
+    let grammar = crate::reads::fixture_owner().grammar();
     let sql = layout.query(&metadata(), false, 6, 1024, grammar).unwrap();
     assert!(sql.contains("\"public\".\"pg_stat_statements\"(false) s WHERE s.dbid=16384 LIMIT 6"));
     assert!(sql.contains("s.temp_blks_read::text AS temp_blks_read"));
@@ -230,7 +230,7 @@ fn absent_statement_text_has_unknown_origin_and_no_template() {
         plan::{DefinitionPayload, PayloadUnavailable},
         workload::StatementOrigin,
     };
-    let owner = crate::fixture_owner();
+    let owner = crate::reads::fixture_owner();
     for (bytes, reason) in [(None, PayloadUnavailable::Missing), (Some("1025"), PayloadUnavailable::Oversized)] {
         let native = row(&[("sql", None), ("source_text_bytes", bytes)]);
         let (_, original) = definition(&native, &metadata).unwrap();

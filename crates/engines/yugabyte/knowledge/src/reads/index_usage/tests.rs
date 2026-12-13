@@ -1,7 +1,7 @@
 use super::*;
-use crate::sources;
-use culprit_pgwire::rows::Row;
-use culprit_pgwire_host::QueryRead;
+use crate::scan_sources as sources;
+use culprit_protocol::text_query::QueryRead;
+use culprit_protocol::text_query::Row;
 use std::collections::VecDeque;
 
 const FIRST: &str = "11111111111111111111111111111111";

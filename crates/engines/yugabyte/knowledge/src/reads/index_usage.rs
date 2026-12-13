@@ -1,11 +1,11 @@
-use crate::read::NoticeRead;
-use crate::{global, probe::Probe};
+use crate::reads::{global, probe::Probe};
 use culprit_model::{Capability, Coverage, Result, SourceState, catalog::IndexStat, t};
+use culprit_protocol::text_query::NoticeRead;
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]
 mod tests;
 
-use culprit_yugabyte_knowledge::{
+use crate::{
     DocdbRead, YugabyteRow,
     docdb::{CounterEpoch, NodeId, ReadOutcome, common_epoch, database_epochs_sql, index_reads, index_usage_sql},
     scan::IndexPopulation,
@@ -21,7 +21,7 @@ async fn epochs(session: &mut impl NoticeRead, probe: &Probe) -> Result<Vec<Coun
         .iter()
         .map(|row| match DocdbRead::CounterEpochs.decode(|name| row.value(name))? {
             YugabyteRow::CounterEpochs(epoch) if ids.insert(epoch.node.clone()) => Ok(epoch),
-            _ => Err(culprit_yugabyte_knowledge::row::invalid()),
+            _ => Err(crate::row::invalid()),
         })
         .collect::<Result<Vec<_>>>()?;
     epochs.sort_by(|left, right| left.node.cmp(&right.node));

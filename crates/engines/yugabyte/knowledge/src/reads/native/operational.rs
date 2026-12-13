@@ -1,16 +1,16 @@
 //! Bounded native observations share their application readers. Samples and retained records never become rates.
 use super::{metadata::Metadata, *};
-use culprit_model::{native_counters::NativeCounterSet, snapshot_options::SnapshotOptions};
-use culprit_pgwire_host::{QueryRead, ReadSession};
-use culprit_protocol::CollectionBudget;
-use culprit_yugabyte_knowledge::{
+use crate::{
     docdb::database_counters_sql,
     operational::{OperationalRead as Kind, OperationalRow, decode_ash_event_counters, decode_database_counters},
 };
+use culprit_model::{native_counters::NativeCounterSet, snapshot_options::SnapshotOptions};
+use culprit_protocol::CollectionBudget;
+use culprit_protocol::text_query::NoticeRead;
 
-pub(crate) async fn read(
+pub async fn read(
     kind: Kind,
-    io: &mut ReadSession,
+    io: &mut impl NoticeRead,
     meta: &Metadata,
     budget: &CollectionBudget,
 ) -> Result<(Vec<OperationalRow>, bool)> {
@@ -29,9 +29,9 @@ pub(crate) async fn read(
             }
         }
         Kind::Resources => {
-            let reading = crate::resources::read_native(
+            let reading = crate::reads::resources::read_native(
                 io,
-                crate::global::MAX_FANOUT_NODES.min(budget.max_snapshot_rows as usize),
+                crate::reads::global::MAX_FANOUT_NODES.min(budget.max_snapshot_rows as usize),
             )
             .await?;
             complete = !reading.view.partial;
@@ -43,7 +43,7 @@ pub(crate) async fn read(
         }
         Kind::Activity => {
             let reading =
-                crate::ash::read_local_requests(io, &probe, &options, budget.max_snapshot_rows as usize).await?;
+                crate::reads::ash::read_local_requests(io, &probe, &options, budget.max_snapshot_rows as usize).await?;
             records.extend(reading.storage_waits.into_iter().map(OperationalRow::Counters));
             let history = reading.history;
             complete = !history.period.partial;
@@ -59,14 +59,11 @@ pub(crate) async fn read(
         }
         Kind::Terminations => {
             let history =
-                crate::terminations::read_from(io, &probe, &options, budget.max_snapshot_rows as usize).await?;
+                crate::reads::terminations::read_from(io, &probe, &options, budget.max_snapshot_rows as usize).await?;
             complete = !history.partial;
             for event in history.events {
-                let observation = culprit_yugabyte_knowledge::evidence::YsqlTerminationObservation::from_local_event(
-                    &meta.node,
-                    meta.probe.oid,
-                    event,
-                )?;
+                let observation =
+                    crate::evidence::YsqlTerminationObservation::from_local_event(&meta.node, meta.probe.oid, event)?;
                 observation.key()?;
                 records.push(OperationalRow::Termination(observation));
             }

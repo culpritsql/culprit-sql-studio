@@ -1,16 +1,12 @@
 //! Shared host and TServer measurements. Never substitute them for database-specific pressure or RSS.
-use crate::global;
-use culprit_model::{Coverage, Error, ErrorCode, Result};
-#[cfg(any(test, feature = "native-test-support"))]
-use culprit_pgwire::ObservedSession;
-#[cfg(any(test, feature = "native-test-support"))]
-use culprit_pgwire_host::BorrowedRead;
-use culprit_pgwire_host::NoticeRead;
-use culprit_yugabyte_knowledge::{
+use crate::reads::global;
+use crate::{
     DocdbRead, YugabyteRow,
     docdb::{NodeId, clock_sql, resources_sql},
     operational::decode_node_resource_counters,
 };
+use culprit_model::{Coverage, Error, ErrorCode, Result};
+use culprit_protocol::text_query::NoticeRead;
 #[cfg(test)]
 use culprit_yugabyte_portable::reports::MemoryLimit;
 use culprit_yugabyte_portable::reports::NodeResources;
@@ -18,9 +14,12 @@ use std::collections::BTreeMap;
 
 const MAX_NODES: usize = 1000;
 
-pub(crate) async fn collect(session: &mut impl NoticeRead, coverage: &mut Coverage) -> Option<NodeResources> {
-    let result =
-        crate::read::substep_deadline(culprit_model::limits::OBSERVE_TIMEOUT, read_from(session, MAX_NODES)).await;
+pub(super) async fn collect(
+    driver: &impl super::ScanDriver,
+    session: &mut impl NoticeRead,
+    coverage: &mut Coverage,
+) -> Option<NodeResources> {
+    let result = driver.within(culprit_model::limits::OBSERVE_TIMEOUT, read_from(session, MAX_NODES)).await;
     let data = coverage.read(&DocdbRead::NodeResources.source(), result)?;
     coverage.completed(&DocdbRead::NodeResources.source(), data.nodes.len());
     if data.partial {
@@ -43,15 +42,11 @@ async fn clock(session: &mut impl NoticeRead) -> Result<String> {
         .ok_or_else(|| Error::invalid(culprit_model::message!("provider.yugabyte.error.invalid_resource_time")))
 }
 
-#[cfg(any(test, feature = "native-test-support"))]
-pub async fn read(session: &ObservedSession, maximum: usize) -> Result<NodeResources> {
-    read_from(&mut BorrowedRead::new(session), maximum).await
-}
 pub(crate) struct ResourceReading {
     pub view: NodeResources,
     pub counters: Vec<culprit_model::native_counters::NativeCounterSet>,
 }
-pub(crate) async fn read_from(session: &mut impl NoticeRead, maximum: usize) -> Result<NodeResources> {
+pub async fn read_from(session: &mut impl NoticeRead, maximum: usize) -> Result<NodeResources> {
     Ok(read_native(session, maximum).await?.view)
 }
 pub(crate) async fn read_native(session: &mut impl NoticeRead, maximum: usize) -> Result<ResourceReading> {
@@ -83,7 +78,7 @@ pub(crate) async fn read_native(session: &mut impl NoticeRead, maximum: usize) -
         let (node, entry) = match decoded {
             Ok(YugabyteRow::NodeResources(point)) => {
                 let node = point.uuid.as_str().to_owned();
-                let entry = culprit_yugabyte_knowledge::evidence::project_resources(&point, &mut partial);
+                let entry = crate::evidence::project_resources(&point, &mut partial);
                 native.insert(node.clone(), decode_node_resource_counters(Some(&point), &entry)?);
                 (node, entry)
             }
@@ -92,7 +87,7 @@ pub(crate) async fn read_native(session: &mut impl NoticeRead, maximum: usize) -
                 let Some(node) = row.text("uuid").and_then(|id| NodeId::parse(&id).ok()) else { continue };
                 let node: String = node.into();
                 native.remove(&node);
-                (node.clone(), culprit_yugabyte_knowledge::evidence::unavailable_node(node))
+                (node.clone(), crate::evidence::unavailable_node(node))
             }
         };
         if nodes.insert(node, entry).is_some() {
@@ -106,9 +101,7 @@ pub(crate) async fn read_native(session: &mut impl NoticeRead, maximum: usize) -
                 if nodes.len() >= maximum {
                     break;
                 }
-                nodes
-                    .entry(node.clone())
-                    .or_insert_with(|| culprit_yugabyte_knowledge::evidence::unavailable_node(node.clone()));
+                nodes.entry(node.clone()).or_insert_with(|| crate::evidence::unavailable_node(node.clone()));
             }
             Some(a.len())
         }
@@ -146,16 +139,10 @@ mod tests {
     #[test]
     fn invalid_resource_values_stay_unknown_and_unlimited_is_not_zero_or_missing() {
         let mut partial = false;
-        assert_eq!(
-            culprit_yugabyte_knowledge::evidence::memory_limit(Some("-1"), &mut partial),
-            Some(MemoryLimit::Unlimited)
-        );
-        assert_eq!(
-            culprit_yugabyte_knowledge::evidence::memory_limit(Some("0"), &mut partial),
-            Some(MemoryLimit::Bytes(0.0))
-        );
+        assert_eq!(crate::evidence::memory_limit(Some("-1"), &mut partial), Some(MemoryLimit::Unlimited));
+        assert_eq!(crate::evidence::memory_limit(Some("0"), &mut partial), Some(MemoryLimit::Bytes(0.0)));
         assert!(!partial);
-        assert_eq!(culprit_yugabyte_knowledge::evidence::memory_limit(None, &mut partial), None);
+        assert_eq!(crate::evidence::memory_limit(None, &mut partial), None);
         assert!(partial);
     }
 }

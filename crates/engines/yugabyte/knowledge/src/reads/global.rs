@@ -1,24 +1,20 @@
 //! Optional native global views are read only when already configured. Culprit never enables the preview or creates
 //! foreign views while collecting a production database.
-use crate::read::QueryRead;
+pub(crate) use crate::probe::MAX_FANOUT_NODES;
+use crate::probe::{CONFIGURED_GLOBAL_VIEW_SQL, decode_configured_global_view, decode_nodes, nodes_sql};
 use culprit_model::Result;
-#[cfg(any(test, feature = "native-test-support"))]
-use culprit_pgwire::ObservedSession;
-use culprit_pgwire_host::ArrayParameter;
-pub(crate) use culprit_yugabyte_knowledge::probe::MAX_FANOUT_NODES;
-use culprit_yugabyte_knowledge::probe::{
-    CONFIGURED_GLOBAL_VIEW_SQL, decode_configured_global_view, decode_nodes, nodes_sql,
-};
+use culprit_protocol::text_query::ArrayParameter;
+use culprit_protocol::text_query::QueryRead;
 use std::collections::BTreeSet;
 
 pub(crate) async fn configured(
     client: &mut impl QueryRead,
     base: &str,
     profile: &culprit_model::Profile,
-) -> Result<Option<culprit_yugabyte_knowledge::family::QuotedRelation>> {
+) -> Result<Option<crate::family::QuotedRelation>> {
     configured_name(client, base)
         .await?
-        .map(|(schema, name)| culprit_yugabyte_knowledge::family::QuotedRelation::qualified(profile, &schema, &name))
+        .map(|(schema, name)| crate::family::QuotedRelation::qualified(profile, &schema, &name))
         .transpose()
 }
 
@@ -28,12 +24,7 @@ pub(crate) async fn configured_name(client: &mut impl QueryRead, base: &str) -> 
     Ok(rows.first().map(decode_configured_global_view))
 }
 
-#[cfg(any(test, feature = "native-test-support"))]
-pub async fn nodes(session: &ObservedSession) -> Result<BTreeSet<String>> {
-    nodes_from(&mut culprit_pgwire_host::BorrowedRead::new(session)).await
-}
-
-pub(crate) async fn nodes_from(reader: &mut impl culprit_pgwire_host::NoticeRead) -> Result<BTreeSet<String>> {
+pub async fn nodes_from(reader: &mut impl culprit_protocol::text_query::NoticeRead) -> Result<BTreeSet<String>> {
     let before = reader.notices();
     let rows = reader.query(&nodes_sql(), MAX_FANOUT_NODES + 1).await?;
     if rows.len() > MAX_FANOUT_NODES {

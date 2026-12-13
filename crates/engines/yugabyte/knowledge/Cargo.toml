@@ -20,3 +20,7 @@ serde.workspace = true
 serde_json.workspace = true
 ts-rs.workspace = true
 family-knowledge = { package = "culprit-postgres-family-knowledge", path = "../../postgres-family/knowledge" }
+
+[dev-dependencies]
+async-trait.workspace = true
+tokio.workspace = true

@@ -1,15 +1,15 @@
 //! Select and decode the original node-local catalog row.
 use super::{metadata::Metadata, *};
-pub(crate) use culprit_yugabyte_knowledge::paged_capture::SchemaRead as Kind;
-use culprit_yugabyte_knowledge::{
+pub use crate::paged_capture::SchemaRead as Kind;
+use crate::{
     catalog_scan::OriginalRelation,
     family::catalog::{DefinitionRead, DefinitionText},
     paged_capture::PageRow,
 };
 
-pub(crate) fn query(kind: Kind, meta: &Metadata, limit: usize) -> String {
+pub fn query(kind: Kind, meta: &Metadata, limit: usize) -> String {
     match kind {
-        Kind::Settings => culprit_yugabyte_knowledge::settings::READ.sql(limit),
+        Kind::Settings => crate::settings::READ.sql(limit),
         Kind::Catalog(kind) => {
             DefinitionRead::new(kind, meta.probe.compatibility, DefinitionText::Withheld, limit).sql()
         }
@@ -17,9 +17,9 @@ pub(crate) fn query(kind: Kind, meta: &Metadata, limit: usize) -> String {
         Kind::Indexes => OriginalRelation::Index.sql(limit),
     }
 }
-pub(crate) fn decode(kind: Kind, row: &Row, meta: &Metadata, limit: usize) -> Result<PageRow> {
+pub fn decode(kind: Kind, row: &Row, meta: &Metadata, limit: usize) -> Result<PageRow> {
     Ok(match kind {
-        Kind::Settings => PageRow::Setting(culprit_yugabyte_knowledge::settings::READ.decode(row)?),
+        Kind::Settings => PageRow::Setting(crate::settings::READ.decode(row)?),
         Kind::Catalog(kind) => PageRow::Catalog(
             kind,
             DefinitionRead::new(kind, meta.probe.compatibility, DefinitionText::Withheld, limit).decode(row)?,
