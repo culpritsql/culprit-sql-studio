@@ -1,29 +1,39 @@
 # How Culprit is built
 
-[Product design](DESIGN.md) describes what Culprit shows and says. This page describes who owns the
-facts and how they become a report.
+[Product design](DESIGN.md) describes what Culprit shows. This guide follows the code from a
+database read or a plan file to the report someone sees. The [dependency page](DEPENDENCIES.md)
+links every Rust package to its manifest and shows which packages reach the browser.
 
 ```text
-database → owner provider → captured evidence → admitted scan
-  → prepare → operational sections → detect → refine → rank and summarize
-  → plan annotation and report → desktop / CLI / MCP / archive viewer
+Database → provider sessions → settled evidence → admitted scan
+         → prepare → operational sections → detect → refine → rank and summarize
+         → annotate plans → report → desktop, CLI, MCP or archive viewer
 
-plan document → owner codec → portable tree + tagged native facts
-  → generic insights, comparison and export → native tools or browser
+Plan file → format reader → portable tree and tagged native facts
+          → insights, comparison and export → native tools or browser
 ```
 
-Provider sessions acquire facts under a read budget and settle before evidence leaves the provider.
-Checks and report views consume admitted evidence without a source connection. Saved data carries an
-`EngineId`. A roster resolves it to an immutable `Engine` handle with a `Profile`. Each operation
-receives its roster from its host. The same process can use two disjoint rosters.
+Every operation receives its roster from its host. The roster resolves a saved `EngineId` to an
+immutable `Engine` handle with a `Profile`. Two operations in the same process can use disjoint
+rosters. A provider settles native work before releasing evidence. Checks and views can then run
+without the database.
 
-### Ownership and dependency direction
+| If you are changing… | Start here |
+|---|---|
+| A database read | [Source contracts](#1-sources-what-a-provider-reads), [provider sessions](#provider-collection-boundaries) and [the review guide](../REVIEW.md) |
+| A check, severity or suggested action | [Pipeline](#3-the-pipeline-from-a-snapshot-to-a-report), [refinement](#refinement-decisions) and [evidence rules](#the-evidence-rules-what-keeps-a-finding-from-being-a-false-flag) |
+| A saved scan, binding or export | [Snapshot and TypeScript contracts](#2-the-snapshot), [provenance](#retained-evidence-and-provenance) and [views](#views-built-on-a-report) |
+| A command, agent tool or desktop request | [Workspace services](#workspace-services), [agent contract](agents.md) and [desktop lifecycles](#desktop-request-lifecycles) |
+| A collector recipe or archive reader | [Service graph](#native-service-graph), [telemetry registration](#extending-native-telemetry) and [collector guide](collector.md) |
+| An engine or plugin | [Extension points](#extending-culprit), [engine checklist](#adding-an-engine) and [tests](#testing) |
+
+## Ownership and dependency direction
 
 | Boundary | Ownership |
 |---|---|
 | Model | Portable values, ownership traversal, SQL grammar mechanics, plan trees and tagged wire admission. |
 | Engine directory | `portable/` owns its profile, grammar, products, plan codecs, format-native facts and report data shared with presentation. `knowledge/` owns declared reads, meanings, checks, sections and wording. The adjacent `provider/` crate owns the driver, acquisition and settlement, using credentials supplied by the host. |
-| Roster | [`engines.toml`](../crates/culprit-portable-roster/engines.toml) declares portable owners. The generator produces Rust registrations, dependency entries and browser schema previews. Native composition installs the provider and knowledge for the engines it supports. |
+| Roster | [`engines.toml`](../crates/culprit-portable-roster/engines.toml) declares portable owners. The generator produces Rust registrations and Cargo dependencies. The binding writer publishes the browser contracts. Native composition installs the provider and knowledge for the engines it supports. |
 | Analysis | Protocol frames typed captures. Check Kit supplies evidence rules and typed decisions, verdicts and wording. Checks and synthesis consume scoped scans and owner contributions. |
 | Storage and front doors | Evidence defines durable shapes and read contracts. Collector writes and publishes. Warehouse reads and verifies the originals selected for replay. Hosts select adapters and language and present the resulting reports. |
 | Browser | WASM links generic Plans, Model and the portable roster with codecs. It parses and analyses locally with no database driver, native capture or Core dependency. |
@@ -60,24 +70,15 @@ options and factories through Evidence's
 [`ReadRegistration`](../crates/culprit-evidence/src/adapter_registration.rs). The write composition
 selects writers through the adapters' `write` features. Archive Web consumes the read composition.
 
-The ClickHouse and SQLite providers each resolve to eight workspace crates when all features and
-targets are enabled. Each graph contains the provider, its Knowledge and Portable packages, Read,
-Protocol, Check Kit, Model and the ownership derive macro. Workspace binds their acquired data to
-the native union. The final architecture check enforces these provider closures.
+Each database provider depends on its own engine contracts. The
+[boundary check](../dev/check-boundaries.py) verifies the resolved graphs across features and
+targets, including which test dependencies are allowed. Keep provider code independent of Core
+and the all-engine roster. Workspace binds settled acquisitions to the native union.
 
-The shared PostgreSQL wire host resolves to six production and build packages across all features
-and targets. They are the host, Pgwire, Read, Protocol, Model and the ownership derive macro.
-Its test graph also uses the PostgreSQL, YugabyteDB and shared family Portable packages. The
-boundary gate checks those closures separately. Both drivers select their own plan decoder.
-YugabyteDB and PostgreSQL each resolve to 13 workspace packages across all targets, features and
-test edges. Each driver uses `culprit-pgwire-host` and `culprit-pgwire` and returns native pages,
-activity, progress and operational reads; Workspace installs their recipes, binds them to the host
-types and owns the tests that require Core. The MySQL provider resolves to 10 workspace packages
-across all targets, features and test edges. The SQL Server provider resolves to 10 workspace
-packages in production and build edges and no longer depends on Core in production; only its
-`[dev-dependencies]` still includes Core while its remaining test fixtures move into Workspace.
-None of the six database providers depend on Core in production, and the boundary gate enforces
-these dependency closures.
+PostgreSQL and YugabyteDB share [Pgwire](../crates/culprit-pgwire) for transport and
+[Pgwire Host](../crates/culprit-pgwire-host) for the read session. Each engine supplies its own
+plan decoder and planning policy. Shared grammar or transport carries no assumptions about
+catalogs, workload counters or storage.
 
 Model, Protocol, Read, Admission, Auth and Check Kit define the lower contracts. Keep test fixtures
 at the same layer. Put tests that need Core's native union in Workspace's integration suite. The
@@ -109,6 +110,10 @@ the evidence required for an attachment.
 
 ## The crates
 
+This table groups packages by responsibility. The generated [package list](DEPENDENCIES.md#direct-dependencies)
+shows every required and optional workspace dependency. Refresh it with
+`python3 -B dev/dependency_page.py --write` after a manifest edit.
+
 | Crates | What they own |
 |---|---|
 | [`culprit-model`](../crates/culprit-model), [`culprit-engine-owners-derive`](../crates/culprit-model/engine-owners-derive) | Portable values and a typed ownership traversal. The derive runs on the build host. |
@@ -126,6 +131,7 @@ the evidence required for an attachment.
 | [Telemetry stores](../crates/telemetry), [recovery backends](../crates/recovery), [notification adapters](../crates/notify) | Analytical delivery and access, original-evidence storage, and notification delivery. |
 | [`culprit-store-registry`](../crates/culprit-workspace/store-registry), [Workspace collector bindings](../crates/culprit-workspace/src/collector) | Feature-gated read and write store registration, native collection, recovery and analysis. |
 | [`culprit-workspace`](../crates/culprit-workspace), [`culprit-cloud`](../crates/culprit-cloud), [authentication](../crates/authentication) | Native composition, workspace state and secret references, cloud discovery and metrics, and injected credential providers. |
+| [HTTP](../crates/culprit-http), [Process](../crates/culprit-process) | Shared HTTP clients and bounded child processes. |
 | [CLI](../crates/culprit-cli), [MCP](../crates/culprit-mcp), [archive web](../crates/culprit-archive-web), [desktop](../app) | Terminal, tool server, read-only archive viewer and desktop presentation. |
 
 Built-in database providers and built-in authentication adapters have independent Cargo features. Workspace's
@@ -134,11 +140,8 @@ injection contracts and registers no corresponding built-in adapter. Disabled na
 when configuration is decoded. An unresolved bundled RDS certificate marker also refuses before credential or
 native acquisition; an explicit certificate file remains its own input.
 
-PostgreSQL partitions snapshot acquisition into concurrent workload, schema, settings and optional
-shared-resource reads under one application scope. MySQL and MariaDB keep the metadata reads in sequence
-on the scan's native owner to limit source pressure. In both paths, each read settles before its data
-becomes evidence. [PostgreSQL collection](../crates/engines/postgres/provider/src/collect.rs)
-[MySQL collection](../crates/engines/mysql/provider/src/collect.rs)
+The [provider collection section](#provider-collection-boundaries) describes the scan concurrency
+and deadline used by each reader.
 
 ### Workspace services
 
@@ -193,7 +196,7 @@ and retention contract; the workspace also clamps the row request before handing
 Desktop discovery and table previews share ordered request ownership per window. Leaving a Data tab, replacing a
 preview, reloading or closing its window drops its backend future. A preview replacement waits for the retired
 future to release its workspace permit before starting.
-Table previews use `sql::table_preview_sql` to keep a filter inside its WHERE expression under every supported
+Table previews use [`table_preview_sql_for_grammar`](../crates/culprit-model/src/sql/preview.rs) to keep a filter inside its WHERE expression under every supported
 quoting mode, quote identifiers and bound server rows. `Execution::preview_table` holds a workspace-wide permit,
 uses the same read-only checks as the editor, and dispatches `Provider::preview`. Built-in preview execution has its
 own budget (`PREVIEW_TIMEOUT`): PostgreSQL/YSQL statement timeouts, MySQL/MariaDB session timeouts, SQLite's VM progress guard,
@@ -204,7 +207,7 @@ also have client cancellation when the server cannot apply an optional timeout. 
 and bounded disconnects. The client query clock starts after setup. Cancellation requires the original statement's
 protocol completion and settlement of every dispatched control command. KILL acceptance only proves that the
 control command completed; it does not prove the target stopped. A broken socket leaves shutdown unconfirmed and
-fences further provider reads. Shared `culprit-read::ReadWork` guards preserve that fence if a native worker panics
+fences further provider reads. Shared `culprit_read::ReadWork` guards preserve that fence if a native worker panics
 or is abandoned. See [MySQL KILL](https://dev.mysql.com/doc/refman/8.4/en/kill.html).
 Limits protect
 returned data and query lifetime; a server-side sort or selective-looking predicate can still need a scan.
@@ -222,7 +225,7 @@ RDS inventory. Azure Resource Graph uses the same `$top`, stable ordering and `$
 HTTPS host and collection. Unpaged ARM responses are still bounded by size.
 
 Searches share a gate (`SEARCHES`), a deadline (`SEARCH_TIMEOUT`) and a request budget (`MAX_REQUESTS`).
-`cloud_process.rs` gives CLI subprocesses a deadline and stdout/stderr limits, and uses process groups / Windows Job
+[Process](../crates/culprit-process/src/lib.rs) gives CLI subprocesses a deadline and stdout/stderr limits, and uses process groups / Windows Job
 Objects to kill the owned process tree when canceled. ARM inventory bodies share the stdout limit (`MAX_OUTPUT`); native
 HTTP readers are gated (`http.rs::INVENTORY_HTTP`) and retain their permits until they finish, including after an async
 caller retires. Queued
@@ -230,7 +233,7 @@ native reads check their caller's operation guard before starting. Exhausted bud
 partial source failures cannot produce a complete empty result. Exact remaining counts are intentionally absent.
 CLI bulk saving refuses incomplete results. Pagination tests use scripted pages and never require a cloud login.
 The generated `app/src/gen/discovery.json` keeps the demo's result limit aligned with the backend.
-All Azure and AWS CLI calls, including Entra token acquisition and Azure Monitor reads, use `cloud_process.rs` for
+All Azure and AWS CLI calls, including Entra token acquisition and Azure Monitor reads, use `culprit-process` for
 the subprocess bounds above and close stdin so a background CLI cannot wait for interactive input.
 
 Azure, AWS and OpenSSH subprocesses share `program.rs`, including authentication and metrics calls. Resolution respects the
@@ -247,7 +250,7 @@ Azure gateway redirects request another endpoint through the same route after th
 
 Each dial owns a loopback listener from allocation through acceptance, avoiding a bind/rebind race. It accepts
 exactly one database socket, which owns an OpenSSH `-W` child; an existing user-owned SSH master may be reused, but Culprit creates no
-background master. `process.rs` owns process groups on Unix and Job Objects on Windows, shared with cloud subprocesses.
+background master. `culprit-process` owns process groups on Unix and Job Objects on Windows, shared with cloud subprocesses.
 Closing a database socket or dropping the last provider kills its owned SSH children, including proxy descendants.
 Forwarding uses fixed buffers; stderr is bounded (`ssh.rs::MAX_STDERR`) and mapped to curated errors before a driver
 receives EOF.
@@ -383,8 +386,9 @@ Native interval metadata does not establish that all runtime or wait data was re
 uses the same durable source admission and native shutdown checks as scans and captures; a dropped discovery cannot
 release uncertain database work to a replacement operation.
 
-Interactive and background consumers share provider-owned native readers for equivalent evidence. SQL Server
-activity uses `culprit-mssql-provider::activity`: one metadata projection and decoder, with explicit visibility, database
+Interactive and background consumers share native declarations for equivalent evidence.
+[SQL Server activity](../crates/engines/mssql/knowledge/src/activity) uses one metadata projection
+and decoder with explicit visibility, database
 identity, detail selectors and read budgets. Live projects these facts into sessions and can request idle sessions'
 previous batches. Background activity first freezes a metadata-only baseline, including ordinary and short-lived
 observed waits, without SQL payload or optional blocker walks. Source-supplied owner references stay in the same
@@ -392,7 +396,8 @@ native row. Later SQL enrichment verifies the session and request generations, d
 and statement offsets; a previous batch never becomes a current statement. Native local datetime values remain
 opaque identity tokens, while observation times are UTC. A joined request takes precedence over a later absence
 probe: DMV reads are not atomic, and ended statements remain unavailable through the enrichment guard.
-Query Store uses `culprit-mssql-provider::query_store`: shared native runtime/wait relations, strict decoders, definition
+[Query Store](../crates/engines/mssql/knowledge/src/query_store) shares native runtime and wait
+relations, strict decoders, definition
 identities and complete bounded payload reads. Interactive summaries, timelines, period comparisons and plan variants
 remain database-side projections; background capture preserves native interval/outcome/replica fragments. Native
 layout detection handles optional statistics without treating timeouts as schema fallback. Both consumers keep
@@ -464,7 +469,7 @@ database-scoped deadlock ring buffer through the same native reader and
 rechecks exact event membership before completing a capture. Unknown retention remains explicit; a complete bounded
 read never proves that no earlier events were lost.
 
-SQL Server resource evidence lives in `culprit-mssql-provider::resources`. Retained history, selected timestamp windows and
+[SQL Server resource evidence](../crates/engines/mssql/knowledge/src/resources) belongs to Knowledge. Retained history, selected timestamp windows and
 latest-sample reads share a native field projection and decoder, retaining units, replica role, scope, unknowns
 and fractional timestamps. The scan projects the same samples into its resource timeline and pressure summary,
 without a separate aggregate query. Its resource read has its own bounded owner and coverage, so another collector's
@@ -472,7 +477,7 @@ failure cannot erase readable resource evidence. Collection adapters own export 
 primary-replica capture policy; native reads preserve secondary replica identities. Workload admission consumes the
 same latest-sample facts and treats stale, future or unavailable pressure as unknown.
 
-`culprit-mssql-provider::read::ReadSession` owns bounded native work, cancellation acknowledgement and transport lifetime.
+[SQL Server’s read session](../crates/engines/mssql/provider/src/read.rs) owns bounded native work, cancellation acknowledgement and transport lifetime.
 Only fully drained, confirmed quiescent statistics clients return to the provider's existing connection pool.
 Optional detail failures preserve metadata with explicit unavailability; incomplete metadata, exhausted budgets
 and unconfirmed cancellation cannot publish a fresh observation.
@@ -576,9 +581,10 @@ relation-lock holder or a redo blocker. MySQL's metadata-lock answer binds the o
 exact observed cohort, including a verified empty cohort when the request ended.
 
 The selected `ProviderRegistration` binds one native factory to its source-owned telemetry recipe catalog.
-`Workspace::with_provider(engine, registration)` replaces both together; an empty runtime catalog is undeclared
-support and never inherits built-in recipes. `workspace.connections().telemetry_recipes(connection)` reads saved engine metadata
-only: it does not construct a provider, resolve credentials, attach SSH or issue native reads. The Workspace registry
+`Workspace::with_provider(engine, registration)` selects both together for an admitted engine. It rejects
+a second registration for that engine. An empty runtime catalog declares no telemetry support.
+`workspace.connections().telemetry_recipes(connection)` reads saved engine metadata without constructing
+a provider, resolving credentials, attaching SSH or issuing native reads. The Workspace registry
 selects built-in registrations behind their Cargo features. Every built-in provider's public static catalog comes
 from the same registrations that dispatch its native readers; shared-resource discovery also uses those registrations
 where supported.
@@ -813,13 +819,13 @@ rows cannot hide misattributed source coverage. Complete empty sources can estab
 declared scope; unavailable or restricted sources preserve earlier evidence. Azure primary selection is an export
 policy over native updateability facts; the shared activity reader still exposes those facts to interactive consumers.
 
-`culprit-mssql-provider::waits` owns native cumulative wait reads and scan projections. The SQL Server native facet classifies
+[SQL Server wait collection](../crates/engines/mssql/knowledge/src/activity.rs) owns native cumulative wait reads and scan projections. The SQL Server native facet classifies
 native wait types for scans, live sessions, retained snapshots and warehouse incidents. A scan's category mix and
 pressure totals use one native snapshot. Export preserves nonzero idle and unknown types, exact integer
 counts/times, native scope and unknown reset evidence. Short samples subtract integers before converting for display
 and reject visible resets. Maximum wait duration is a maximum, not an additive counter or a derived interval cost.
 
-`culprit-mssql-provider::storage_io` owns bounded file I/O facts and their application projection. Native function arguments
+[The file I/O reader](../crates/engines/mssql/knowledge/src/resources/reads/storage_io.rs) owns bounded file I/O facts and their application projection. Native function arguments
 select only the target database and optional shared tempdb, never an all-database enumeration followed by a filter.
 Left catalog joins preserve file IDs and counters when names/types are unavailable. Point exports retain exact totals,
 zero-I/O files, units, unknown reset evidence and per-source closure; display ranking cannot truncate raw completeness.
@@ -829,7 +835,7 @@ control-flow branch. Cache pages, page-server responses, simulated writes, log-s
 cannot acquire conventional storage-operation semantics from an engine name or a nonzero timer. Unknown metadata
 stays unknown. Log merging and storage grouping preserve accounting, replica, scope, reset and write operation.
 
-`culprit-mssql-provider::activity::tempdb` owns task allocation/deallocation reading and reuses the page reader's extracted
+[The tempdb reader](../crates/engines/mssql/knowledge/src/activity/reads/held/tempdb.rs) owns task allocation/deallocation reading and reuses the page reader's extracted
 request participant checker. Scans and `TaskSpaceSource` adapt the same capture; `FrozenSource` owns paging,
 completion and close proof. Capture-local task tuples provide no task generation or allocator evidence. Current
 SQL is checked request context only. The pure `views::task_space` explanation is reused by report preparation and
@@ -845,24 +851,24 @@ without acquiring later SQL. Task visibility is admitted separately from databas
 task access preserves coordinator facts with partial coverage. This extended native projection remains
 cost-unqualified. Durable activity-focused lookups name only their original coordinator and reject task substitutes.
 
-`culprit-mssql-provider::performance` reads shared native counter facts once for pressure and connection churn. Typed units and
+[The performance reader](../crates/engines/mssql/knowledge/src/resources/reads/performance.rs) reads shared native counter facts once for pressure and connection churn. Typed units and
 counter nature come from the native counter format, not its display name. Unknown formats keep raw values and have
 no derived meaning. Global projections never combine instance rows, missing counters never become zeroes and short
 samples subtract integers before conversion. Empty native results are unavailable counters, not a clean measurement.
 
-`culprit-mssql-provider::replication` owns bounded availability-replica and geo-link reads. Native identities, nullable roles,
+[Replication Knowledge](../crates/engines/mssql/knowledge/src/replication/reads.rs) owns bounded availability-replica and geo-link reads. Native identities, nullable roles,
 state/mode codes, queues and primary-only geo lag are typed facts shared by app projection and telemetry. Catalog
 metadata chooses optional columns; a failed statement never triggers a schema retry. Source coverage distinguishes
 unavailable reads, unknown direction and successful emptiness, including when independently read parts disagree.
 
-`culprit-mssql-provider::settings` owns database, scoped and server configuration decoding and projects the same typed observations into app settings and current telemetry. Query Store options reuse its existing native source and the app probe's result. Configured and active values, secondary values, NULLs, scope and native/default-spec provenance stay separate. Configuration, state, measurements and unclassified future options are distinct; only comparable configuration facts can establish a configuration change. Per-source failures remain visible even when other settings succeed. Known fresh-install server defaults belong to the owner; replica scope comes from the already-read native replication facts.
+[Settings Knowledge](../crates/engines/mssql/knowledge/src/catalog/reads/settings.rs) owns database, scoped and server configuration decoding and projects the same typed observations into app settings and current telemetry. Query Store options reuse its existing native source and the app probe's result. Configured and active values, secondary values, NULLs, scope and native/default-spec provenance stay separate. Configuration, state, measurements and unclassified future options are distinct; only comparable configuration facts can establish a configuration change. Per-source failures remain visible even when other settings succeed. Known fresh-install server defaults belong to the owner; replica scope comes from the already-read native replication facts.
 
-`culprit-mssql-provider::queues` owns current memory-grant and worker-task gauges. Counts use native request-level database
+[The queue reader](../crates/engines/mssql/knowledge/src/operations/reads/queues.rs) owns current memory-grant and worker-task gauges. Counts use native request-level database
 attribution; a session's default database cannot establish it. Unattributed members of shared queues remain coverage
 metadata and cannot become this database's queue or a healthy zero. Worker-task joins retain native request IDs to
 avoid multiplying MARS rows. App and export share units, selection thresholds, strict decoding and bounded ownership.
 
-`culprit-mssql-provider::activity::memory` extends that same activity reader with explicit current execution grants. Scans
+[The memory reader](../crates/engines/mssql/knowledge/src/activity/reads/held/memory.rs) extends that same activity reader with explicit current execution grants. Scans
 and the current-memory telemetry profile reuse its context, row decoding, generations and SQL enrichment guards.
 `ExecutionGrantObservation` separates waiting from granted reservations and preserves native optional/null columns.
 A request with unresolved generation or database ownership cannot acquire a database scope. Current SQL remains
@@ -870,22 +876,22 @@ context rather than proof of the granting statement; native Resource Governor id
 elastic-pool owner. Default scans skip this reader. Provisional results require final identity checks and confirmed
 shutdown, and snapshot sharing strips client labels without changing retained native counters.
 
-`culprit-mssql-provider::oom_events` is the single bounded native OOM decoder for scans and explicit shared-resource
+[The memory failure reader](../crates/engines/mssql/knowledge/src/memory_failures/read.rs) is the single bounded native OOM decoder for scans and explicit shared-resource
 collection. Only documented Azure SQL Database/Managed Instance products are admitted; boxed SQL Server and default
 scan profiles never query the view. Both paths require final context verification and confirmed owned shutdown.
 Native signed memory values and opaque bounded JSON are retained without forcing a guessed schema. Event time has
 no established UTC offset, cause codes are heuristic classifications, and the buffer supplies neither complete
 history nor a query/database owner. The pure view words this evidence independently from current pressure findings.
 
-`culprit-mssql-provider::processors` reads host logical processors, visible online user schedulers and their NUMA nodes through one bounded native operation. The app uses online SQL schedulers for its parallelism context. Export retains all three as separate exact server-scoped gauges; these measurements do not establish an Azure database's CPU quota or a cross-database resource identity. Unreadable topology stays unavailable, and zero visible schedulers does not become a usable zero-processor configuration.
+[The processor reader](../crates/engines/mssql/knowledge/src/resources/reads/processors.rs) reads host logical processors, visible online user schedulers and their NUMA nodes through one bounded native operation. The app uses online SQL schedulers for its parallelism context. Export retains all three as separate exact server-scoped gauges; these measurements do not establish an Azure database's CPU quota or a cross-database resource identity. Unreadable topology stays unavailable, and zero visible schedulers does not become a usable zero-processor configuration.
 
-`culprit-mssql-provider::cache_summary` owns the database-filtered plan-cache aggregate. App and export share exact entry counts
+[The plan cache summary](../crates/engines/mssql/knowledge/src/plan_cache/summary.rs) owns the database-filtered plan-cache aggregate. App and export share exact entry counts
 and byte totals. Ad hoc and prepared entries with one cache lookup stay separate: parameterized reuse does not
 increment this native counter, so prepared entries cannot establish wasted cache or execution frequency. The app's
 cache advice uses only ad hoc entries. This operation scans cache metadata and has its own slow collection profile;
 it is excluded from the fast operational profile and requires source-cost qualification before fleet scheduling.
 
-`culprit-mssql-provider::index_operations` owns one database-scoped native relation, column detection and exact decoder.
+[The index operation reader](../crates/engines/mssql/knowledge/src/catalog/reads/index_operations.rs) owns one database-scoped native relation, column detection and exact decoder.
 The scan reads it once for heap forwarding and index contention; export retains the supported native counters
 per object, index, partition and internal columnstore rowset. The application selects the counters it needs and
 sums integers before display conversion. Hidden metadata and missing partition counters make the assessment
@@ -897,7 +903,7 @@ membership, one native stream, cursor ownership, final EOF, coverage, identity v
 and protocol completion; cancellation retires the lifecycle before another read can start. Neither shared source
 knows a database engine or analytical destination.
 
-`culprit-mssql-provider::query_store::tuning` owns automatic options, recommendations, forced-plan counters and query hints.
+[Query Store tuning](../crates/engines/mssql/knowledge/src/query_store/reads/tuning.rs) owns automatic options, recommendations, forced-plan counters and query hints.
 Scans and `--collection tuning` share native layout detection and strict decoding. Each source has independent
 coverage; hidden metadata and failed reads cannot become unsupported features or empty success. Recommendation-time
 CPU statistics and exact aborted/execution counts are distinct from current runtime statistics. Native local dates
@@ -907,7 +913,7 @@ replica-specific fixes target the observed group. SQL is redacted at the export 
 display retains it. Native query/plan IDs in this profile are observation-scoped references, with no resolved
 definition or continuity claim. Per-replica plan-forcing locations require their separate native source.
 
-`culprit-mssql-provider::version_store` reads database-attributable tempdb version-store space from aggregated metadata,
+[The version store reader](../crates/engines/mssql/knowledge/src/operations/reads/version_store.rs) reads database-attributable tempdb version-store space from aggregated metadata,
 preserving exact native kibibytes. Only a successful, fully known empty aggregate becomes zero. Native failures enter
 coverage; the app converts a known gauge to bytes. Tempdb allocation stays separate from ADR's persistent store.
 `version_store::persistent` owns the latter's metadata probe, ADR state and bounded native statistics. Disabled ADR
@@ -918,7 +924,7 @@ fractions without inventing a UTC offset. The app reports off-row PVS size as in
 threshold; the same reader supplies its raw export. Tempdb bytes cannot supply cleanup-size context while ADR is
 enabled or its state is unknown.
 
-`culprit-mssql-provider::open_transactions` owns the current transaction horizon for the app and operational export. One bounded metadata read selects the oldest transaction with logged work or an explicit snapshot in this database, plus the oldest candidate whose instance-wide row-version membership cannot be attributed here. Unattributed candidates remain raw evidence and make source coverage partial; they never become a healthy zero or an attributed cleanup warning. Native session/transaction generations retain local datetime ticks, exact counters and LSNs; transaction age and time since XSN assignment remain separate. Clock anomalies leave age unknown. The export retains other Culprit sessions for overhead investigation; the app selects application sessions. This is a current statistic, not a transaction-event history, and disappearing from its selected maximum does not establish transaction completion. Version-store bytes describe the database; logged work alone does not establish log growth under ADR.
+[The open transaction reader](../crates/engines/mssql/knowledge/src/operations/reads/open_transactions.rs) owns the current transaction horizon for the app and operational export. One bounded metadata read selects the oldest transaction with logged work or an explicit snapshot in this database, plus the oldest candidate whose instance-wide row-version membership cannot be attributed here. Unattributed candidates remain raw evidence and make source coverage partial; they never become a healthy zero or an attributed cleanup warning. Native session/transaction generations retain local datetime ticks, exact counters and LSNs; transaction age and time since XSN assignment remain separate. Clock anomalies leave age unknown. The export retains other Culprit sessions for overhead investigation; the app selects application sessions. This is a current statistic, not a transaction-event history, and disappearing from its selected maximum does not establish transaction completion. Version-store bytes describe the database; logged work alone does not establish log growth under ADR.
 
 A provider (bound to `culprit_core::Provider` per engine in `crates/culprit-workspace/src/registry.rs`) collects a snapshot
 from its engine's sources: Query Store and the plan cache on SQL Server, `pg_stat_statements` on PostgreSQL,
@@ -936,7 +942,7 @@ Each read also records a typed `SourceOutcome` in `Snapshot.sources`: `Collected
 `Unavailable`, or `NotApplicable`, with a reason where needed. `Coverage::read_rows` distinguishes a successful empty
 catalog from a failed read. Composite readers call `completed` after decoding, `partial` when some evidence could not
 be read, and `not_applicable` only after establishing that a source does not apply. Concurrent parts merge
-conservatively: one successful part cannot erase a failure. Detail collectors use `Coverage::append_to`; top-level
+conservatively: one successful part cannot erase a failure. Detail collectors use `Coverage::apply_to`; top-level
 collectors retain `outcomes()` before consuming the original `finish()` tuple. Informational `note`s do not change
 outcomes, and are never read as one. A source a scan didn't record has neither a problem nor a clean result: the checks
 that need it stay unassessed.
@@ -944,8 +950,8 @@ that need it stay unassessed.
 Each source either delivers a `Capability` or doesn't. A provider keeps that account in a `culprit_model::Coverage`,
 starting from what its probe found: `delivered`, `lacking` (with the reason and the fix), `lost` (the probe expected it,
 the source couldn't read it, with the source's own reason), `withdraw` (expected, but it held nothing), `failed` (a
-read error: a note, and the capability locked with why) and `note`. A failing source never fails the scan; the checks
-that need it are listed as locked, with the fix.
+read error: a note, and the capability locked with why) and `note`. Failed reads lock the checks that need them and preserve the reason. A scan still needs a
+successful probe and confirmed native shutdown.
 
 Rules every source follows:
 
@@ -963,7 +969,7 @@ Rules every source follows:
   since the server started.
 - **Planning never lends this login's privileges.** PostgreSQL's planner runs the functions and operators a statement
   reaches (constants folded, a column's common values compared), with the privileges of whoever plans it, and neither
-  `search_path` nor `SET ROLE` keeps someone else's code out. `culprit-postgres/src/trust.rs` makes every plan in a
+  `search_path` nor `SET ROLE` keeps someone else's code out. [PostgreSQL planning](../crates/engines/postgres/provider/src/trust.rs) uses a
   read-only transaction that is rolled back. A login that can do more than read statistics plans only its own copy of
   a statement (during a scan, and on demand through `Provider::explain_recorded`), and nothing while functions or
   operators other roles wrote are in reach. Culprit's own statements in a scan resolve names in the catalog only
@@ -974,7 +980,7 @@ Rules every source follows:
   pg_stat_statements, performance_schema, the slow log, an application's log) beside the source's name for sentences.
   The rules that depend on it (a slow log keeps only slow runs, performance_schema's histograms count from the start)
   ask `Workload::kind()`, never the name. The same for a product that rides on another's provider:
-  `ServerInfo::is_mariadb()`, never a name compared.
+  use `ResolvedServer::product_descriptor` on the admitted server.
 - **Date the counters.** Usage counters count from the latest moment they may have started: the server's start, a
   statistics reset, a database restored since (SQL Server's `create_date`), one that reopens with AUTO_CLOSE, MariaDB's
   userstat turned on. The collector dates what it can see (`IndexStat::counters_since`) and the scans add what they saw
@@ -982,23 +988,27 @@ Rules every source follows:
 
 ### Provider collection boundaries
 
-PostgreSQL and MySQL/MariaDB use `probe.rs` for identity and source availability, `catalog.rs` for schema and
-settings, and `workload.rs` for statement history and safe plan capture. Both assemble the result and record coverage
-in `collect.rs`. PostgreSQL joins independent workload, schema, miscellaneous and shared-resource groups.
-MySQL/MariaDB runs its main scan reads in sequence through one reader, then performs eligible opt-in reads.
-A failed source becomes a note and an unavailable capability.
+A source read has two owners. The engine's Knowledge code declares which data to request and how
+to interpret it. The provider owns the native session and settles it before any evidence leaves.
+A source failure records unavailable coverage and a reason. The scan still needs a successful
+probe and confirmed settlement.
 
-PostgreSQL's `native/` modules own the statement layout, relation/index/catalog readers, allowlisted settings,
-replication, sequence capacity, cleanup horizons and activity facts used by scans/Live and background collection.
-The app projects these facts into its existing model; telemetry keeps native identities, exact integer strings,
-fractional measurements, units, scope and reset evidence. Interactive aggregate statement queries share the same
-native layout, while counter polling omits query text and definition collection has a separate cadence.
-Catalog export avoids expression deparsing and physical relation-size functions; unavailable definitions remain
-explicit instead of invoking application-defined output functions. PostgreSQL's `ReadSession` owns the native client,
-driver and SSH route through completion or cancellation. CancelRequest is only a request: the original response must
-reach ReadyForQuery to prove completion. An interrupted client is discarded; missing proof fences the connector's
-future operations. Shared `RowOutput`, `ReadBudget`, read accounting and source lifecycle do not duplicate this
-protocol-specific responsibility.
+| Scan | How reads run |
+|---|---|
+| [PostgreSQL](../crates/engines/postgres/provider/src/collect.rs) | Up to **four groups at once**. Workload uses the primary session after the probe. Catalog, server state and optional memory allocations can each use a separate session. All groups share [one deadline and query allowance](../crates/culprit-pgwire-host/src/read/application.rs). Each session finishes its own work. |
+| [MySQL and MariaDB](../crates/engines/mysql/knowledge/src/reads/acquire/collect.rs) | The main workload and metadata reads run **in sequence on one reader**. Tables, columns, indexes, foreign keys, settings and waits therefore do not open parallel source connections. Optional reads follow their own eligibility rules. |
+
+[PostgreSQL Knowledge](../crates/engines/postgres/knowledge/src/reads) defines the statement
+layout, catalog reads, settings, replication, sequence capacity, cleanup horizons and activity
+facts. Scans, Live and background collection use these declarations. Telemetry preserves native
+identities, integer strings, fractional measurements, units, scope and reset evidence. Counter
+polling omits query text. Definition collection has a separate cadence.
+
+Catalog export avoids expression deparsing and physical relation-size functions. Unavailable
+definitions remain explicit. The [read session](../crates/culprit-pgwire-host/src/read.rs) owns
+its native client, driver and SSH route through completion or cancellation. A CancelRequest asks
+the server to stop. The original response must reach ReadyForQuery to prove completion. An
+interrupted client is discarded. Unconfirmed shutdown blocks further work on that connector.
 
 The cleanup reader retains native session, transaction, prepared-transaction and slot lifetimes separately.
 `RetentionObservation` names each native horizon and the cleanup classes it protects; current-database data,
@@ -1009,9 +1019,9 @@ unobserved horizons. Pure checks preserve ties and partial observations, without
 transaction's origin or generating a PID-only termination command. The native facet's cleanup policy declares the
 native retention semantics; shared SQL grammar does not grant another engine PostgreSQL cleanup behavior.
 
-PostgreSQL's native parser owns generic-plan and normalized-statement annotations in `plan_json.rs`, so every plan it
-parses carries them, whichever path captured it. Shared identifier quoting stays with the SQL protocol helpers
-in `rows.rs`. The public provider traits and PostgreSQL's SQL helper exports retain their original interfaces.
+PostgreSQL's [plan decoder](../crates/engines/postgres/portable/src/plan/decoder.rs) uses the
+[family JSON reader](../crates/engines/postgres-family/portable/src/plan/json.rs). Generic-plan
+and normalized-statement annotations travel with each parsed plan regardless of its capture path.
 
 YugabyteDB has its own probe, catalogs, workload, native DIST plan reader and live sources. The shared `culprit-pgwire`
 transport and `culprit-pgwire-host` adapter supply authenticated/TLS sessions, planning ownership checks and bounded SQL execution.
@@ -1084,7 +1094,7 @@ workload rates and retained activity samples.
 
 A managed service changes how Culprit reads and advises (no superuser, settings in a parameter group, the cloud's own
 metrics). It is one type, `culprit_model::Platform`, detected once by the provider that can see it and recorded on
-`ServerInfo::platform`, with the `cloud` label derived from it for display (`ServerInfo::set_platform`). Checks and
+`ServerInfo::platform`, with the `cloud` label derived from it for display (`ServerInfo::set_platform_in`). Checks and
 the engine ask it (`settings_control`, `preload_library`, `metrics`, `is_azure_sql_database`); nothing matches on
 platform names. A new platform is a variant in `crates/culprit-model/src/platform.rs` with its answers there, and its
 detection in the provider.
@@ -1114,11 +1124,10 @@ in `dev/generated_bindings.py` or `dev/generated-bindings-core.txt`. Regeneratio
 declared set, so a removed binding disappears from `app/src/gen` with its inventory entry.
 Review the generated diff before committing it.
 
-A saved scan is read with this version's checks. Whenever one is loaded (`culprit analyze`, the latest report the app,
-CLI, MCP and exports show, the index advisor, the digest), the saved-report service (`reporting.rs`) runs the pipeline
-again, so a check fix reaches the scans saved before it. Its plans are as its parsers read them when it was taken, and a
-timeline of Culprit's scans is built again from the counters files the scans before it kept
-(`reports::rebuild_timeline`), so a step a saved scan misread reads as the counters say.
+The [saved-report service](../crates/culprit-workspace/src/reporting.rs) verifies a scan's input,
+resolves the snapshot and plan owners, then runs the current analysis. A saved plan retains its
+captured facts. Where prior local scans are available, `reports::rebase_on_scans_in` uses their
+retained counters to rebuild the timeline before analysis.
 
 ### Retained evidence and provenance
 
@@ -1176,8 +1185,8 @@ The modes print workload size and mean wall time as JSON. On macOS, prefix an in
 `/usr/bin/time -l` for peak resident memory. Compare the same file, build profile and iteration count; these local
 debug measurements describe the code path and are not release latency guarantees.
 
-`culprit_workspace::run_blocking` owns one bounded pool of two workers shared by desktop commands, MCP tools and asynchronous
-Workspace services. Report context, scan history/analysis/persistence, period comparisons, plan parsing, exports and
+Each Workspace owns a [blocking pool](../crates/culprit-workspace/src/operation.rs) with two workers.
+All handles cloned from it share that queue, including desktop commands, MCP tools and asynchronous Workspace services. Report context, scan history/analysis/persistence, period comparisons, plan parsing, exports and
 disk-backed commands use this pool. Queue acquisition has a deadline; cancelled queued calls start no work.
 Database futures stay asynchronous; live period statistics, switch-plan reads and recorded changes share an observation
 deadline after authentication. Plan context readers release retained evidence before awaiting the database;
@@ -1224,7 +1233,7 @@ explains the latest-only report or the counter without graphs.
 
 ## 3. The pipeline: from a snapshot to a report
 
-The native `culprit_core::analysis::Pipeline` binds a snapshot to its roster and keeps its input for
+The native [Pipeline](../crates/culprit-core/src/analysis/pipeline.rs) binds a snapshot to its roster and keeps its input for
 provenance. It runs these steps in order.
 
 1. Prepare the snapshot and re-admit it after each step that can change evidence.
@@ -1240,8 +1249,10 @@ An extension cannot replace a built-in check ID.
 
 ### Refinement decisions
 
-The built-in policies are listed by the pipeline and live in `culprit-core/src/analysis/refine/`. Each selects a structured
-decision from the evidence before applying semantic state and composing its explanation. Detectors attach the
+[Checks](../crates/culprit-checks/src/refine/mod.rs) lists the built-in policies in
+`BUILTIN_POLICIES`, in the order they run. [Core](../crates/culprit-core/src/analysis/refine.rs)
+binds them to the concrete report. Each policy selects a structured decision from the evidence
+before applying state and composing its explanation. Detectors attach the
 cross-finding facts they establish to `Finding::facts`: column lists, a recorded plan transition, lock waits and
 write measurements. Human titles, metric labels and sentences do not identify those facts. Wording-only rules have
 mutable access to display fields, never rank, actionability, query references or executable SQL.
@@ -1255,8 +1266,8 @@ file references, including database, scope and reset identity; display metrics n
 withheld fixes, absorption and coverage. Transferring only some queries records a partial transfer and recalculates
 the source finding from its remaining evidence. Every removed detector finding must lead to a retained cause;
 fixture invariants check this chain. Missing linked queries cannot prove a whole group stopped or redistribute its
-measurements to the known subset. An external `Refine` implementation can keep its original interface; the default `refine_traced`
-records invocation only. An extension providing its decisions overrides `refine_traced`.
+measurements to the known subset. An external `Refine` implementation returns its decisions from
+`refine_traced_in` with the admitted engine and check registry in scope.
 
 ### Checks
 
@@ -1307,7 +1318,7 @@ Saved digests retain the originating check in `DigestFinding.check`, so a custom
 check's result.
 
 Plan insights from [Plans](../crates/culprit-plans/src/insights) and registered owner rules analyze one plan for the plan viewer. The `plan-insights`
-check promotes the ones that matter to findings. `views/plan_advice.rs` applies the selected scan's workload and
+check promotes the ones that matter to findings. [Plan advice](../crates/culprit-core/src/analysis/plan_advice.rs) applies the selected scan's workload and
 catalog to captured and fetched plans: the shared history/materiality rules set urgency, and the index checks'
 coverage, filtered-index, INCLUDE and safe-rebuild helpers choose changes. Structural observations remain visible
 when cheap or historical; small-table scans keep growth guidance. The adviser and fetched plan variants use the
@@ -1502,23 +1513,40 @@ Implemented provider coverage is indexed in [Engine parity](parity.md). The unim
   composition registers them in order. Engine checks belong in the engine's knowledge crate and contribute
   a [Check Kit declaration](../crates/culprit-check-kit/src/check.rs).
   Pin its stable finding ID, positive evidence and false-flag controls.
-- **A refine rule**: a `Refine` implementation in the appropriate `refine/` module, listed in `rules()`. Select its
-  evidence and outcome first, apply state, then render prose; return the decisions from `refine_traced`. Test both
-  the relationship and the incomplete evidence that must leave separate findings.
-- **A prepare step**: a `Prepare` step listed in `crates/culprit-core/src/analysis/pipeline.rs::preparation()`. It corrects only what the
-  data contradicts (a plan older than its table), never to hide a problem.
+- **A refine rule** selects evidence and an outcome before it applies state or renders prose. Register
+  built-in policies in [Checks](../crates/culprit-checks/src/refine/mod.rs). Bind native behavior in
+  [Core](../crates/culprit-core/src/analysis/refine.rs). An external `Refine` returns its decisions from
+  `refine_traced_in`. Test both a supported relationship and the incomplete evidence that must leave the
+  findings separate.
+- **A prepare step** belongs in `preparation()` in the [native pipeline](../crates/culprit-core/src/analysis/pipeline.rs).
+  Correct only what the data contradicts, such as a plan older than its table.
 - **A source** has one stable ID. Put the declaration, SQL, typed rows and interpretation in the
-  owner's knowledge crate. The provider binds acquisition and projects the owner declaration into
+  engine's Knowledge crate. The provider binds acquisition and projects the owner declaration into
   its source inventory. The [source-catalog check](../dev/check-source-catalog.py) validates the
   inventory. Keep unavailable counters as `None`.
-- **A provider**: add the engine's `provider/` crate under `crates/engines/<engine>/provider/` on lower contracts
-  (`culprit-model`, `culprit-protocol`, `culprit-read`, and the engine's knowledge crate) without depending on
-  `culprit-core`, then bind it to `culprit_core::Provider` and `TelemetryProvider` in
-  `crates/culprit-workspace/src/registry.rs` behind a cargo feature; an embedding application can also implement
-  `culprit_core::Provider` directly and supply one at runtime with `Workspace::with_provider`.
-- **An embedded check** can implement `culprit_check_kit::Check`, open the admitted portable scan with
+- **A runtime provider** implements `culprit_core::Provider`. Use `Workspace::with_provider` with
+  the engine ID and its `ProviderRegistration`. The [plugin test](../crates/culprit-workspace/tests/plugin.rs)
+  exercises a provider through a full scan.
+- **A portable check** implements `culprit_check_kit::Check`. Open the admitted scan with
   `culprit_checks::open_scan` and run the supplied registry with `culprit_checks::analyze`.
-  Tests that need concrete native reports belong in Workspace.
+  A [native plugin](../crates/culprit-workspace/tests/check_analysis/plugin.rs) implements
+  `culprit_core::Check` and joins the Workspace pipeline through `Workspace::with_check`.
+
+### Adding an engine
+
+Start in `crates/engines/<engine>/`. A portable format can ship without a database driver. A shipped
+native provider also needs the evidence, composition and presentation work below. The final column
+identifies what validates each step. A reviewer still needs to check native semantics against
+recorded observations and real source behavior.
+
+| Work | Where | What catches mistakes |
+|---|---|---|
+| Define the portable owner | Put the profile, grammar, product recognition, codecs and native plan facts in `portable/`. Add the package to [Cargo](../Cargo.toml). | The compiler checks the contracts. Owner tests check format detection and refusal of mismatched evidence. |
+| Register portable formats | Add the owner to [engines.toml](../crates/culprit-portable-roster/engines.toml), then run `python3 -B dev/engine-roster.py --write`. Review presentation order, comparison order and codec priorities. | The generator validates identities and priorities. `--check` detects stale generated Rust and Cargo files. Reviewers verify precedence on ambiguous input. |
+| Declare native evidence | Add `knowledge/` for declared reads, typed facts, coverage, interpretations, checks, sections, messages and replay. Use Model, Protocol and Check Kit contracts. Keep public formats in `portable/`. | The compiler checks types. Source-catalog and owner tests check registration, missing data, resets, scope and replay. |
+| Assemble native reports | [Core](../crates/culprit-core/src/engines) installs native policies and binds concrete snapshot, observation and report variants. Keep the application of each policy with its owner. | Exhaustive matches catch missing variants. Test both live and retained inputs in the Workspace suite. |
+| Install a driver | Add `provider/` for credentials supplied by the host, read-only sessions, budgets and settlement. Wire its feature, source list, factory and recipe catalog into the [Workspace registry](../crates/culprit-workspace/src/registry.rs). | The compiler and boundary checks cover the dependency direction. Exercise the featureless host and test cancellation, incomplete reads and native settlement. |
+| Publish contracts | Refresh the owner catalogs, [TypeScript bindings](#2-the-snapshot) and [dependency page](DEPENDENCIES.md#refresh-this-page). Verify CLI, MCP, desktop and browser behavior for the supported operations. | Catalog, binding, dependency and UI checks catch drift. Review the rendered wording and qualify native reads with live fixtures. |
 
 ### Extension proof
 

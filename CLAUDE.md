@@ -6,20 +6,74 @@ For a provider or evidence change, use [the provider review guide](REVIEW.md) wh
 
 ## Layout and rules
 
-- Portable wire values belong to `culprit-model`, capture contracts to `culprit-protocol`, and format-native values to the engine owner. Core assembles the native unions and reports. Derive `ts_rs::TS` for types exposed to the UI or CLI. Regenerate with `python3 -B dev/generated_bindings.py --write` and check with `python3 -B dev/generated_bindings.py --check`. The [binding ownership instructions](docs/ARCHITECTURE.md#2-the-snapshot) cover changes to the published file set. Never hand-edit `app/src/gen`.
-- `crates/culprit-plans` depends on Model and runs the registered owner codecs, portable plan rules, comparison and exports. `crates/culprit-wasm` exposes these operations to the typed browser package in `packages/culprit-wasm`. Build with `python3 dev/build-wasm.py` and run `node dev/smoke-wasm.mjs`. Its Model build embeds the English browser subset.
-- A check declares its applicability, evidence and output roles with `culprit_check_kit::CheckDecl`. It decides typed cases from an admitted `Scan`, sets the verdict and words the result through `Wording`. Give each finding a stable ID, a human title, a plain-language summary, a safe fix and a way to verify it. Register diagnoses in the composition's ordered check list.
-- Author user-facing messages in the owner's catalog fragment and refresh the assembled projections with `python3 dev/catalog.py bundle --write`. Use whole sentences and format numbers with `format::`. Keep policy in typed facts. Follow [localization](docs/localization.md) and pin a check's English when its wording moves.
-- Core's native pipeline prepares admitted evidence, composes sections, detects and refines findings, ranks and summarizes, then annotates plans. Checks declare refinement, advisor and dashboard roles as typed facts. Keep cross-finding rules in refinement. Synthesis produces portable report parts from authenticated evidence. The native composition assembles concrete reports and their views.
-- Follow the evidence rules in `docs/ARCHITECTURE.md` and use their one implementation: rates through `support::rate_per_day` / `counter_rate_per_day` (≥ 1 h of data; say "a day" only over 20 h; on a source of running totals, over Culprit's own scans: `Workload::over_scans`, `how_often_of`), absence (unused, never scanned) only after a week of counters, the engine's own verdict over inference from a plan's shape, index advice only under `INDEX_KEEPS_AT_MOST`, settings through `support::setting_change`, and fix SQL that never drops what exists.
-- A portable plugin implements `culprit_check_kit::Check`. Give `culprit_checks::analyze` an admitted `Scan`, its roster and the ordered check list. The first registration of a check ID owns its slot. Exercise Core's concrete report composition in Workspace integration tests.
-- An engine's `crates/engines/<engine>/` directory owns its portable profile, grammar, products, plan codecs and native plan facts, plus its knowledge declarations, interpretation, checks, sections and wording. Its `provider/` crate returns settled engine-native acquisitions and telemetry reads on lower contracts (`culprit-model`, `culprit-protocol`, `culprit-read` and the engine's knowledge crate); Workspace binds them into Core's `SnapshotAcquisition`, `Provider` and `TelemetryProvider` against the admitted engine and roster. Shared engine-family policy lives in the family crate. PostgreSQL and YugabyteDB supply their own planning policy to `culprit-pgwire-host`. Keep the connection driver and its cancellation and settlement in `culprit-pgwire`.
-- The portable owner roster is `crates/culprit-portable-roster/engines.toml`. Generic code takes an admitted `Engine` handle or an explicit plan scope from the caller. A saved `EngineId` identifies an owner but carries no policy. Read plan policy from the plan's owner, and read counters and catalog policy from their snapshot's owner. The roster generator owns its Rust and browser schema outputs.
-- Author an engine-specific check and its wording with the owner's knowledge. Keep portable check orchestration in Checks. For a report section, declare the source and public fields with the owner, apply the Check Kit declaration on live and retained input, and render the typed section in each front door. For a new source, declare its query, typed rows, coverage and meaning with the owner and bind the provider's acquisition to it. Tag each statement Culprit sends with `/* culprit */`. Use statistics and catalog views, scope observations to the database or declare shared scope, and keep unavailable counters as `None`.
-- Workspace composes native providers and authentication adapters. Interactive `Provider` is separate from background `TelemetryProvider`, whose registration lists recipes from saved metadata without resolving credentials. A file-engine session is read-only and bounded so writers can proceed. Keep saved plan admission, collection receipts and per-request language independent of process startup order.
-- Collector, Evidence, Checks, Synthesis and Warehouse use lower contracts and receive owner capabilities from the host. Keep Core out of their production dependency trees. Use portable fixtures in lower and knowledge crates. Put tests that require the native union in Workspace. Install store and recovery readers at composition and enable the adapters' `write` features in the writer composition. See [the final graph and its gate](docs/ARCHITECTURE.md#native-service-graph).
-- Workspace owns secret references, keychain access and safe command execution. Authentication providers in `crates/authentication/` receive explicit secret-store and command-runner interfaces. Database providers, telemetry stores and recovery adapters receive resolved credentials or credential interfaces. Source, recovery, warehouse and staging credentials use independent named profiles. Secrets are never serialized, logged or included in errors.
-- The UI (`app/src`) renders database-sourced text as text only. No `dangerouslySetInnerHTML`.
+Use the [architecture guide](docs/ARCHITECTURE.md) for the service boundaries and the
+[dependency page](docs/DEPENDENCIES.md) for the package names, engine owners and direct dependencies.
+The [new engine checklist](docs/ARCHITECTURE.md#adding-an-engine) covers registration and validation.
+
+### Engines and sources
+
+- Put engine code under `crates/engines/<engine>/`. Use `portable/` for profiles, grammar, products, plan codecs,
+  native plan facts and public records. Use `knowledge/` for source declarations, SQL, typed rows, coverage,
+  interpretation, checks, sections and wording. Use `provider/` for the driver, sessions, budgets and settlement.
+  Put genuinely shared engine policy in the family crate.
+- Add a source with one stable ID. Bind its declared read to the provider, record a failed or incomplete read in
+  coverage and keep unavailable counters as `None`. Use statistics and catalog views. Scope observations to the
+  database or declare shared scope. Tag each statement Culprit sends with `/* culprit */`. File-engine sessions
+  are read-only and bounded so writers can proceed.
+- Keep providers on lower contracts (Model, Protocol, Read and their engine's owner crates). PostgreSQL and
+  YugabyteDB supply their planning policies to `culprit-pgwire-host`. Keep wire cancellation and settlement in
+  `culprit-pgwire`. Workspace binds settled acquisitions to Core's `SnapshotAcquisition` and installs interactive
+  `Provider` and background `TelemetryProvider` implementations. List telemetry recipes from saved metadata
+  without resolving credentials.
+- Register shipped portable owners in `crates/culprit-portable-roster/engines.toml`. Resolve a saved `EngineId`
+  through the host's roster and pass the admitted `Engine` or plan scope to generic code. Take plan policy from
+  each plan's owner, and counter and catalog policy from the snapshot's owner. Keep saved plan admission,
+  collection receipts and per-request language independent of process startup order.
+
+### Checks and evidence
+
+- Put shared rules in `culprit-checks` and engine-specific rules with their Knowledge owner. A
+  `culprit_check_kit::CheckDecl` names applicability, evidence and output roles. Decide typed cases from an
+  admitted `Scan`, set the verdict, then word the findings through `Wording`. Give each finding a stable ID, a
+  human title, a plain-language summary, a safe fix and a way to verify it. For a report section, declare
+  its sources and public fields with the owner, apply the Check Kit declaration on live and retained
+  inputs, then render the typed result in each front door.
+- Core's native pipeline prepares evidence, composes sections, detects and refines findings, ranks and
+  summarizes, then annotates plans. Declare refinement, advisor and dashboard roles as typed facts. Keep
+  cross-finding rules in refinement. Synthesis builds portable report parts from authenticated evidence.
+- A portable plugin implements `culprit_check_kit::Check`. Pass `culprit_checks::analyze` an admitted scan,
+  its roster and the ordered check list. The first registration of each ID owns its slot. A native plugin for
+  `Workspace::with_check` implements `culprit_core::Check`. See the [native plugin test](crates/culprit-workspace/tests/check_analysis/plugin.rs).
+- Apply the [evidence rules](docs/ARCHITECTURE.md#the-evidence-rules-what-keeps-a-finding-from-being-a-false-flag)
+  through Check Kit's `evidence::rate_per_day`, `settings::counter_rate_per_day` and `settings::setting_change`.
+  Compare a daily rate only after one hour of data. Say “a day” only with at least 20 hours. Use
+  `Workload::over_scans` and `how_often_of` for running totals. Allow a week of counters before asserting
+  absence. Prefer an engine verdict to an inference from plan shape. Respect `INDEX_KEEPS_AT_MOST` and
+  never drop an existing object in fix SQL.
+
+### Contracts, presentation and services
+
+- Import portable values from `culprit-model`, capture contracts from `culprit-protocol` and engine records from
+  their owner. Core assembles the native unions and reports. Derive `ts_rs::TS` for types exposed to the UI
+  or CLI. Follow [binding ownership](docs/ARCHITECTURE.md#2-the-snapshot) when changing the published set.
+  Run `python3 -B dev/generated_bindings.py --write` and `python3 -B dev/generated_bindings.py --check`.
+  Never hand-edit `app/src/gen`.
+- `culprit-plans` runs registered owner codecs, portable plan rules, comparison and exports over Model.
+  `culprit-wasm` exposes those operations to the typed browser package in `packages/culprit-wasm`. It embeds
+  the English browser subset. Build with `python3 dev/build-wasm.py` and run `node dev/smoke-wasm.mjs`.
+- Author user-facing messages in the owner's catalog fragment and refresh projections with
+  `python3 dev/catalog.py bundle --write`. Use whole sentences and format numbers with `format::`. Keep policy
+  in typed facts. Follow [localization](docs/localization.md) and pin a check's English when its wording moves.
+  The UI renders database-sourced text as text only. Never use `dangerouslySetInnerHTML`.
+- Keep Core out of the production dependencies of Collector, Collector Host, Evidence, Checks, Synthesis and
+  Warehouse. They receive owner capabilities from the host. Use portable fixtures in lower and Knowledge
+  crates. Put tests that require the native union in Workspace. Install store and recovery readers at
+  composition and enable the adapters' `write` features in the writer. See the [service graph and its gate](docs/ARCHITECTURE.md#native-service-graph).
+- Workspace composes native providers, authentication adapters and secret stores. Authentication providers in
+  `crates/authentication/` receive explicit secret-store and command-runner interfaces. `culprit-process` owns
+  child process execution. Database providers, stores and recovery adapters receive resolved credentials or
+  credential interfaces. Keep source, recovery, warehouse and staging credentials in independent named
+  profiles. Never serialize, log or include secrets in errors.
 
 ## Validation: choose the scope before compiling
 
@@ -38,8 +92,9 @@ Run commands from the repository root unless a working directory is shown. Use t
 | Change | During implementation | Final validation |
 |---|---|---|
 | Docs, instructions, comments only | Read the diff; verify paths and commands | `git diff --check`; no compilation |
+| Cargo manifests or portable engine roster | For roster changes run `python3 -B dev/engine-roster.py --write` first. Run `python3 -B dev/dependency_page.py --write` and review [the dependency page](docs/DEPENDENCIES.md) | `python3 -B dev/dependency_page.py --check` and `python3 -B dev/check-boundaries.py` plus the affected gates below |
 | Rust backend (`crates/`) | The affected crate/module: prefer `--lib` unit tests during rapid iteration (e.g. `cargo test --locked -p culprit-checks --lib` or `cargo test --locked -p culprit-postgres-provider --lib`), then run the affected integration module (`cargo test --locked -p culprit-workspace --test all check_analysis::brief::`) once edits settle | `cargo fmt --all --check`; `cargo test --locked --workspace --exclude culprit-app`; `cargo clippy --locked --workspace --exclude culprit-app --all-targets -- -D warnings` |
-| Rust model or generated UI contracts | Core/Workspace library tests as described above, plus affected behavioral tests | Backend gates and, after generation, `cd app && bun run check` |
+| Rust model or generated UI contracts | Run the binding writer and drift check above, then affected behavioral tests | Backend gates and, after generation, `cd app && bun run check` |
 | Provider registration, feature gates or embedding API | Affected workspace/plugin tests | Backend gates plus `cargo test --locked -p culprit-workspace --no-default-features --test all plugin::` and `cargo clippy --locked -p culprit-workspace --no-default-features -- -D warnings` |
 | React, TypeScript or app styles | `cd app && bun run check` (typecheck, `bun test` and Biome lint; `bun test src/lib/<name>.test.ts` for one module); `cd app && bun run e2e` when interactions change (Playwright against the demo; `bunx playwright install --only-shell chromium` once); inspect changed layout in the browser when applicable | The same checks on the final UI; `cd app && bun run build` when bundling, imports, assets or dependencies are affected. No Cargo for UI-only changes |
 | Desktop Rust (`app/src-tauri`) | `cargo test --locked -p culprit-app --lib`, with a test filter when useful | `cargo fmt --all --check`; unfiltered desktop library tests; `cargo clippy --locked -p culprit-app --all-targets -- -D warnings`; UI/backend gates only if those areas also changed |
