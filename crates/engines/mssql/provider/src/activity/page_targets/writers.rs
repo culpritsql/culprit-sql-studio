@@ -3,7 +3,7 @@ pub(crate) use culprit_mssql_knowledge::activity::reads::held::page_targets::wri
 use super::*;
 use culprit_model::plan::digest;
 use culprit_mssql_knowledge::request_work::page_waits::writers::{
-    MAX_PAGE_WAIT_WRITER_CANDIDATES, NativeWriterObservation, WriterLookup, WriterRequest,
+    MAX_PAGE_WAIT_WRITER_CANDIDATES, NativeWriterObservation, PageWaitWriterRequest, WriterLookup,
 };
 #[cfg(test)]
 pub(crate) mod sql;

@@ -8,6 +8,7 @@
 //! 7. Resolved contention before enrichment/publication and cross-provider wait boundaries (PG, MySQL, Yugabyte).
 
 use culprit_core::telemetry::NativeDataset;
+use culprit_mssql::request_work::page_waits::writers::PageWaitWriterRequest;
 use culprit_mssql::request_work::page_waits::{
     PageWaitRelation, PageWaitRequestState, PageWaitResolution,
     writers::{MssqlPageWriteAccess, MssqlPageWritePlanProof, PageWriteOperation, PageWriterRelation},

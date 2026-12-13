@@ -8,8 +8,7 @@ use crate::telemetry::{
     SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
 use crate::telemetry::{
-    CollectionDescription, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation,
-    PageWaitWriterRequest, SnapshotDataset,
+    CollectionDescription, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation, SnapshotDataset,
 };
 use culprit_model::SharedResourceKind;
 use culprit_model::{
@@ -21,6 +20,7 @@ use culprit_model::{
 };
 use culprit_mssql::request_work::page_waits::MappedPageIdentity;
 use culprit_mssql::request_work::page_waits::PageScopeAdmission;
+use culprit_mssql::request_work::page_waits::writers::PageWaitWriterRequest;
 use culprit_mssql::request_work::page_waits::{
     MssqlPageTaskWait,
     writers::{

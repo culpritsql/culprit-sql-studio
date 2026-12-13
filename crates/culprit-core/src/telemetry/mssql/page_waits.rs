@@ -12,7 +12,7 @@ use culprit_protocol::CollectionTarget;
 mod holders;
 mod writers;
 pub use holders::{MssqlPageTaskHolder, MssqlPageTaskHolderPoint, PageTaskHolderFocus, PageTaskHolderObservation};
-pub use writers::{PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation, PageWaitWriterRequest};
+pub use writers::{PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation};
 
 use culprit_mssql::request_work::page_waits::PageTargetScope;
 pub type PageWaitObservation = culprit_mssql::request_work::page_waits::PageWaitObservation<ActivityObservation>;

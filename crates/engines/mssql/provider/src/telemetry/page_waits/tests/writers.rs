@@ -2,7 +2,7 @@ use super::*;
 use crate::{activity::page_targets::writers::test_replies, telemetry::page_writers};
 use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest};
 use culprit_mssql_knowledge::request_work::page_waits::writers::{
-    NativeWriterObservation, PageWriterRelation, WriterLookup, WriterRequest,
+    NativeWriterObservation, PageWaitWriterRequest, PageWriterRelation, WriterLookup,
 };
 use culprit_protocol::{
     CollectionStop, DiagnosticEvidenceRef, NativeRecordIdentity, REPRESENTATION_VERSION, TelemetryStream, batch_id,
@@ -49,7 +49,7 @@ async fn native_writer_lookup() -> WriterLookup {
         address: page.observed_address.unwrap(),
         target: page.target.clone().unwrap(),
         key: digest(page.key().unwrap().as_bytes()),
-        candidates: vec![WriterRequest {
+        candidates: vec![PageWaitWriterRequest {
             parent,
             key: candidate_key,
             statement_identity: page.request.statement_identity.clone().unwrap(),

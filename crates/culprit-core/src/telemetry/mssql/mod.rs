@@ -76,8 +76,7 @@ pub(crate) use instance_resources::instance_resource_point_fits_source;
 pub use instance_resources::instance_resource_read;
 pub use page_waits::{
     MssqlPageTaskHolder, MssqlPageTaskHolderPoint, PageTaskHolderFocus, PageTaskHolderObservation, PageWaitObservation,
-    PageWaitSnapshot, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation, PageWaitWriterRequest,
-    page_wait_fits_source,
+    PageWaitSnapshot, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation, page_wait_fits_source,
 };
 pub use pool_current::{MssqlPoolOperationalRead, mssql_pool_current_authority};
 pub(crate) use pool_current::{pool_accepts_operational, pool_authority_matches_snapshot};
