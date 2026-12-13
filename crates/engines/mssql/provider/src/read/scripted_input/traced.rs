@@ -3,6 +3,7 @@ use crate::{
     read::{NativeRead, Parameter, ReadResult},
     value::Rec,
 };
+use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::SourceShutdown;
 use std::sync::{
     Arc,
@@ -54,7 +55,7 @@ pub(crate) struct TracedRead {
     trace: std::sync::Arc<ReadTrace>,
 }
 #[async_trait::async_trait]
-impl NativeRead for TracedRead {
+impl SqlServerSession for TracedRead {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         self.inner.engine()
     }
@@ -82,6 +83,8 @@ impl NativeRead for TracedRead {
         self.inner.close().await
     }
 }
+
+impl NativeRead for TracedRead {}
 impl FakeRead {
     pub(crate) fn traced(self) -> (TracedRead, Arc<ReadTrace>) {
         let trace = Arc::new(ReadTrace::default());

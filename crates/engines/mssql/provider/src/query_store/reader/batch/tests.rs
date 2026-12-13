@@ -5,6 +5,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_mssql_knowledge::session::SqlServerSession;
 
 fn layout() -> Rec {
     replace(&layout_row(), &[("replicas", Val::Int(1))])
@@ -77,7 +78,10 @@ struct ReconnectingRead {
     native: FakeRead,
 }
 #[async_trait::async_trait]
-impl NativeRead for ReconnectingRead {
+impl SqlServerSession for ReconnectingRead {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
         self.native.query(sql, parameters, limit).await
     }
@@ -91,6 +95,8 @@ impl NativeRead for ReconnectingRead {
         self.native.close().await
     }
 }
+
+impl NativeRead for ReconnectingRead {}
 
 #[tokio::test]
 async fn a_transport_reconnect_after_native_authority_does_not_inherit_cached_population_or_payload_proof() {

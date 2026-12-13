@@ -9,7 +9,7 @@ use crate::{
             tests::{azure_row, layout_row},
         },
     },
-    read::NativeRead,
+    read::SqlServerSession,
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };

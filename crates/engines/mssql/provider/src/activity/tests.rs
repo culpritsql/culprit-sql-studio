@@ -2,6 +2,7 @@ pub(crate) use super::fixture_metadata::metadata;
 use super::*;
 use crate::{read::ReadResult, value::Val};
 use culprit_model::{ActivityScopeBasis, SourceState, wait_resources::WaitResourceKind};
+use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::{SourcePartition, activity::ActivityPopulation};
 use std::collections::VecDeque;
 mod census;
@@ -20,7 +21,10 @@ struct FakeRead {
     shutdown: SourceShutdown,
 }
 #[async_trait::async_trait]
-impl NativeRead for FakeRead {
+impl SqlServerSession for FakeRead {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, row_limit: usize) -> ReadResult<Vec<Rec>> {
         self.calls.push(Call { sql: sql.to_owned(), parameters, limit: row_limit });
         self.replies.pop_front().expect("unexpected native read")
@@ -33,6 +37,8 @@ impl NativeRead for FakeRead {
         self.shutdown
     }
 }
+
+impl NativeRead for FakeRead {}
 fn reader(replies: Vec<ReadResult<Vec<Rec>>>, identity: IdentityDetail) -> ActivityReader<FakeRead> {
     ActivityReader::new(
         FakeRead { replies: replies.into(), calls: Vec::new(), closed: 0, shutdown: SourceShutdown::Quiescent },

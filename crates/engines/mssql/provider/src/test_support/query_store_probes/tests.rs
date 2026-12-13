@@ -3,11 +3,12 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
+use culprit_mssql_knowledge::session::SqlServerSession;
 
 #[async_trait::async_trait]
 impl ProbeRead for FakeRead {
     async fn application_probe(&mut self, probe: &OwnedApplicationProbe) -> ReadResult<Vec<Rec>> {
-        NativeRead::query(self, probe.sql(), vec![], 1).await
+        SqlServerSession::query(self, probe.sql(), vec![], 1).await
     }
 }
 

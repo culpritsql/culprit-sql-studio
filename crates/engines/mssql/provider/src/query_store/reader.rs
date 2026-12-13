@@ -9,6 +9,7 @@ use crate::{
     value::Rec,
 };
 use culprit_model::{NativeIdentity, Result, workload::RuntimePopulationCatalog};
+use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use std::sync::Arc;
 mod batch;
@@ -545,7 +546,7 @@ impl<R: NativeRead> Reader<R> {
 }
 
 #[async_trait::async_trait]
-impl<R: NativeRead> NativeRead for Reader<R> {
+impl<R: NativeRead> SqlServerSession for Reader<R> {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         self.io.engine()
     }
@@ -561,11 +562,14 @@ impl<R: NativeRead> NativeRead for Reader<R> {
     fn queries(&self) -> u32 {
         self.io.queries()
     }
-    fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
-        self.io.source_metrics()
-    }
     async fn close(&mut self) -> SourceShutdown {
         self.io.close().await
+    }
+}
+
+impl<R: NativeRead> NativeRead for Reader<R> {
+    fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
+        self.io.source_metrics()
     }
 }
 

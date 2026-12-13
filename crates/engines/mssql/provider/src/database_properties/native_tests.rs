@@ -1,7 +1,7 @@
 //! Explicit owned endpoint qualification of the changed catalog statement, never production cost approval.
 use super::*;
 use crate::{
-    read::{NativeRead, measurement::shutdown_state},
+    read::{NativeRead, SqlServerSession, measurement::shutdown_state},
     test_support::{
         OwnedSourceFixture,
         owned_case::{finish_case, until_cancelled},

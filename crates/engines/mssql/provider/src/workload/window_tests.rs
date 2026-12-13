@@ -5,7 +5,7 @@ use crate::{
         tests::summary_row,
         window_sql::tests::{layout_row, open_row, row},
     },
-    read::{NativeRead, ReadError},
+    read::{ReadError, SqlServerSession},
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
@@ -52,7 +52,7 @@ async fn missing_native_runtime_membership_is_an_error_and_stops_further_statist
     assert!(coverage.outcomes().is_empty(), "an invalid runtime population is not usable partial statistics");
     assert!(reader.window(60).await.is_err());
     assert!(reader.summary(60).await.is_err());
-    assert!(NativeRead::query(&mut reader, "SELECT /* culprit */ 1", vec![], 1).await.is_err());
+    assert!(SqlServerSession::query(&mut reader, "SELECT /* culprit */ 1", vec![], 1).await.is_err());
     assert_eq!(reader.queries(), 3);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }

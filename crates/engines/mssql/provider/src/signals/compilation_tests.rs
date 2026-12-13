@@ -14,6 +14,7 @@ use crate::{
 use culprit_model::{Error, ErrorCode, SourceState};
 use culprit_mssql_knowledge::query_store::compilation::CompileHistory;
 use culprit_mssql_knowledge::scan_workload::QueryCosts;
+use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::{CollectionStop, SourceShutdown};
 
 #[tokio::test]
@@ -277,22 +278,27 @@ fn assert_compilation_withheld(query: &QueryStat) {
 
 // Borrow the existing native fixture so this owner can inspect exact query and closure accounting afterward.
 #[async_trait::async_trait]
-impl NativeRead for &mut FakeRead {
+impl SqlServerSession for &mut FakeRead {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
     async fn query(
         &mut self,
         sql: &str,
         parameters: Vec<crate::read::Parameter>,
         limit: usize,
     ) -> crate::read::ReadResult<Vec<crate::value::Rec>> {
-        <FakeRead as NativeRead>::query(self, sql, parameters, limit).await
+        <FakeRead as SqlServerSession>::query(self, sql, parameters, limit).await
     }
     fn queries(&self) -> u32 {
-        <FakeRead as NativeRead>::queries(self)
+        <FakeRead as SqlServerSession>::queries(self)
     }
     async fn close(&mut self) -> SourceShutdown {
-        <FakeRead as NativeRead>::close(self).await
+        <FakeRead as SqlServerSession>::close(self).await
     }
 }
+
+impl NativeRead for &mut FakeRead {}
 
 #[tokio::test]
 async fn replica_participants_share_one_compilation_acquisition_without_borrowing_global_compile_tax() {

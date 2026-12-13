@@ -7,6 +7,7 @@ use crate::{
     test_support::{batch, config},
     value::Rec,
 };
+use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::SourceShutdown;
 use futures_util::FutureExt;
 use std::{
@@ -52,7 +53,10 @@ struct ResetBeforeDefinitions {
 }
 
 #[async_trait::async_trait]
-impl NativeRead for ResetBeforeDefinitions {
+impl SqlServerSession for ResetBeforeDefinitions {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
         if sql == catalog_sql::QUERY_LENGTHS && !self.reset {
             self.reset = true;
@@ -96,6 +100,8 @@ impl NativeRead for ResetBeforeDefinitions {
         self.io.close().await
     }
 }
+
+impl NativeRead for ResetBeforeDefinitions {}
 
 #[tokio::test]
 #[ignore = "requires an owned culprit-smoke-mssql loopback fixture and CULPRIT_MSSQL_SOURCE_TEST_PORT / PASSWORD"]

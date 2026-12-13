@@ -9,6 +9,7 @@ use crate::{
 };
 use culprit_model::{Environment, Result};
 use culprit_mssql_knowledge::row::NativeRow;
+use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::{CollectionStop, SourceShutdown, connection::ConnectionSpec};
 use std::sync::{Arc, Mutex, atomic::Ordering};
 
@@ -134,7 +135,7 @@ struct RoutedRead {
 }
 
 #[async_trait::async_trait]
-impl NativeRead for RoutedRead {
+impl SqlServerSession for RoutedRead {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         crate::conn::standalone_owner()
     }
@@ -160,6 +161,8 @@ impl NativeRead for RoutedRead {
         self.shutdown
     }
 }
+
+impl NativeRead for RoutedRead {}
 
 type ScriptedActive = tokio::task::JoinHandle<(Reader, ReadResult<Vec<Rec>>)>;
 
@@ -436,7 +439,10 @@ mod tests {
     }
 
     #[async_trait::async_trait]
-    impl NativeRead for DelayedStream {
+    impl SqlServerSession for DelayedStream {
+        fn engine(&self) -> culprit_model::ResolvedEngine {
+            crate::conn::standalone_owner()
+        }
         async fn query(&mut self, _: &str, _: Vec<Parameter>, _: usize) -> ReadResult<Vec<Rec>> {
             panic!("unexpected buffered query")
         }
@@ -451,6 +457,8 @@ mod tests {
             SourceShutdown::Quiescent
         }
     }
+
+    impl NativeRead for DelayedStream {}
 
     #[async_trait::async_trait]
     impl NativeStreamRead for DelayedStream {

@@ -5,7 +5,7 @@ use crate::{
         tests::summary_row,
         window_sql::tests::{layout_row, row as window_row},
     },
-    read::{NativeRead, ReadError},
+    read::{ReadError, SqlServerSession},
     resources::test_support::{FakeRead, replace},
     value::Val,
 };

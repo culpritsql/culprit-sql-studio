@@ -6,6 +6,7 @@ use culprit_model::NativeActivityIdentity;
 use culprit_model::{ObservationBounds, plan::digest, valid_digest};
 use culprit_mssql_knowledge::resources::session_read::MssqlSessionReadPoint;
 use culprit_mssql_knowledge::resources::session_read::{NativeReadSettlement, NativeReadWorkIssue};
+use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::{NativeReadContext, SourceShutdown};
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -413,14 +414,11 @@ impl ReadSession {
 }
 
 #[async_trait::async_trait]
-impl NativeRead for MeasuredRead {
+impl SqlServerSession for MeasuredRead {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         self.owner.engine()
     }
 
-    fn observe_session_work(&mut self, observation: super::session_work::Observation) {
-        self.owner.observe_session_work(observation);
-    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, row_limit: usize) -> ReadResult<Vec<Rec>> {
         self.begin(sql, &parameters, row_limit).await.map_err(ReadError::Source)?;
         let phase = self.phase.as_mut().ok_or_else(|| ReadError::Source(invalid_data()))?;
@@ -448,9 +446,6 @@ impl NativeRead for MeasuredRead {
     }
     fn connection_generation(&self) -> Option<u64> {
         self.owner.connection_generation()
-    }
-    fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
-        self.owner.source_metrics()
     }
     async fn close(&mut self) -> SourceShutdown {
         self.closing = true;
@@ -487,6 +482,15 @@ impl NativeRead for MeasuredRead {
         let shutdown = self.owner.close().await;
         self.closed = true;
         shutdown
+    }
+}
+
+impl NativeRead for MeasuredRead {
+    fn observe_session_work(&mut self, observation: super::session_work::Observation) {
+        self.owner.observe_session_work(observation);
+    }
+    fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
+        self.owner.source_metrics()
     }
 }
 

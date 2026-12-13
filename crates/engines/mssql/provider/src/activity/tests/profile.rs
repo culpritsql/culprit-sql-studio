@@ -1,4 +1,5 @@
 use super::*;
+use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 use culprit_read::{NativeProfileApproval, NativeProfileGuard};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,7 +31,10 @@ struct ProfiledRead {
     change_connection_after: Option<usize>,
 }
 #[async_trait::async_trait]
-impl NativeRead for ProfiledRead {
+impl SqlServerSession for ProfiledRead {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
         self.profile.check_connection(Some(self.generation)).map_err(ReadError::Source)?;
         let result = self.original.query(sql, parameters, limit).await;
@@ -52,6 +56,8 @@ impl NativeRead for ProfiledRead {
         self.original.close().await
     }
 }
+
+impl NativeRead for ProfiledRead {}
 fn context(writable: bool) -> NativeReadContext {
     let row = authority(&replace(
         &metadata(0),

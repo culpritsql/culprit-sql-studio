@@ -3,7 +3,7 @@ use super::*;
 use crate::{
     conn::{Pool, SessionKind},
     query_store::{Reader, catalog_sql, decode, definitions},
-    read::{NativeRead, Parameter},
+    read::{NativeRead, Parameter, SqlServerSession},
     test_support::{batch, config, session_id},
 };
 use culprit_model::{runtime_measurement::StatementReferences, snapshot_options::SnapshotOptions, waits::WaitClass};
