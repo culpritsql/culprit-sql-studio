@@ -10,7 +10,7 @@ use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::stale_statistics::{self, StaleStatsDiagnosis, StatisticsEvidence, StatisticsReading};
 use culprit_model::{CheckId, SnapshotBase};
-use culprit_mssql::plan_capture::statistics::plan_statistics;
+use culprit_portable_roster::BuiltinPlanExt;
 
 const ID: &str = "stale-stats";
 
@@ -91,11 +91,15 @@ fn saved_plans_referencing<'a>(
             let Some(plan) = crate::analysis::support::check_query_plan(q, Some(plans)).map(|p| p.wire()) else {
                 return false;
             };
-            !stale_statistics::only_unique_lookups(&catalog, plan.portable(), &target)
-                && plan_statistics(plan).into_iter().any(|s| {
-                    s.schema.eq_ignore_ascii_case(schema)
-                        && s.table.eq_ignore_ascii_case(table)
-                        && names.iter().any(|n| n.eq_ignore_ascii_case(&s.name))
+            access.require_owner(plan.engine_id()).is_ok()
+                && plan.mssql_facts().is_some_and(|facts| {
+                    stale_statistics::references_statistic(
+                        &catalog,
+                        plan.portable(),
+                        &target,
+                        names,
+                        facts.statistics.iter().map(|statistic| (&statistic.relation, &statistic.name)),
+                    )
                 })
         })
         .collect()
@@ -232,6 +236,20 @@ mod tests {
         ] {
             assert!(!references_products(&compiled_products(&statistic, "")), "{statistic}");
         }
+    }
+
+    #[test]
+    fn statistics_references_do_not_survive_sharing_or_come_from_raw_plan_text() {
+        let mut s = compiled_products(PRODUCTS_STATISTIC, "");
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&s.server.engine)).unwrap();
+        let q = s.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "6").unwrap();
+        let plan = q.plan.as_mut().unwrap();
+        let shared = crate::redact::redact_plan_in(crate::test_support::plan(&roster, plan));
+        assert!(plan.native().is_some());
+        assert!(shared.native().is_none());
+        plan.set_native(None).unwrap();
+        assert!(plan.raw.as_deref().unwrap().contains(PRODUCTS_STATISTIC));
+        assert!(!references_products(&s));
     }
 
     // A staging SQL Server reading: "no query has used it since it fell behind" for a statistic a plan that ran 6.3K

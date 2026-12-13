@@ -15,9 +15,25 @@ use culprit_model::{
     Capability, CheckId, EngineOwners, FindingFacts, Fix, MetricKey, Result, Severity, Unit, format, key, t,
 };
 
+/// Link a compilation only to a fully qualified catalog observation.
+/// An absent database is insufficient even when the table happens to be unambiguous.
+pub fn references_statistic<'a>(
+    catalog: &impl ScanCatalog,
+    plan: &PortablePlan,
+    target: &TableTarget,
+    names: &[String],
+    mut captured: impl Iterator<Item = (&'a culprit_model::PlanRelationName, &'a culprit_model::SqlIdent)>,
+) -> bool {
+    captured.any(|(relation, name)| {
+        relation.catalog.is_some()
+            && target.matches_relation(relation)
+            && names.iter().any(|observed| observed == name.as_str())
+    }) && !only_unique_lookups(catalog, plan, target)
+}
+
 /// Only a full equality seek on a proven unique key has a cardinality independent
 /// of the named statistic. An absent, disabled or disputed definition proves nothing.
-pub fn only_unique_lookups(catalog: &impl ScanCatalog, plan: &PortablePlan, target: &TableTarget) -> bool {
+fn only_unique_lookups(catalog: &impl ScanCatalog, plan: &PortablePlan, target: &TableTarget) -> bool {
     let (schema, table) = target.schema_table();
     let mut accesses = plan
         .nodes()
