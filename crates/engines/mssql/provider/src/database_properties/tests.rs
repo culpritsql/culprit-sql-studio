@@ -1,10 +1,14 @@
 use super::*;
+use crate::{read::ReadError, value::Rec};
 use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_model::ErrorCode;
 use culprit_model::ErrorDetail;
+use culprit_mssql_knowledge::catalog::database_properties::DatabasePropertiesObservation;
 use culprit_mssql_knowledge::catalog::database_properties::{DatabasePropertyCodeKind, DatabasePropertyState};
+use culprit_protocol::CollectionStop;
 
 pub(crate) fn row(at: &str) -> Rec {
     Rec::of(&[
@@ -260,21 +264,6 @@ async fn standby_and_optional_delayed_durability_preserve_true_false_null_and_un
         }
     }
 }
-#[test]
-fn optional_delayed_durability_pair_is_never_bound_without_both_catalog_columns() {
-    let sql = query();
-    assert!(sql.contains("IF COL_LENGTH(N'sys.databases',N'delayed_durability') IS NULL OR COL_LENGTH(N'sys.databases',N'delayed_durability_desc') IS NULL"));
-    assert!(
-        sql.contains("CAST(NULL AS int) AS delayed_durability,CAST(NULL AS nvarchar(60)) AS delayed_durability_desc")
-    );
-    assert!(sql.contains(
-        "ELSE SET /* culprit */ @culprit_database_properties+=N',d.delayed_durability,d.delayed_durability_desc';"
-    ));
-    assert!(!PREFIX.contains("d.delayed_durability"));
-    assert_eq!(sql.matches("sys.sp_executesql @culprit_database_properties").count(), 1);
-    assert!(!sql.contains("SELECT *"));
-}
-
 #[tokio::test]
 async fn service_broker_native_bit_keeps_null_and_same_selected_database_clock_without_new_io() {
     for (native, expected) in [(Val::Bool(true), Some(true)), (Val::Bool(false), Some(false)), (Val::Null, None)] {

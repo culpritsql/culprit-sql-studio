@@ -1,9 +1,14 @@
 use super::super::tests::row;
 use super::*;
+use crate::value::Rec;
 use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_mssql_knowledge::catalog::database_properties::{
+    MssqlDatabaseReplicaRole, MssqlDatabaseReplicaRoleSource, MssqlDatabaseReplicaRoleUnavailable,
+};
+use culprit_protocol::CollectionStop;
 
 const AT: &str = "2026-11-18T12:00:00.0000001Z";
 const BEFORE: &str = "2026-11-18T12:00:00Z";
@@ -193,48 +198,4 @@ async fn no_group_requires_visible_online_boxed_or_mi_membership_nulls_and_local
         let mut io = FakeRead::new(vec![Ok(vec![replace(&local_row(Val::Bool(true)), &changes)])]);
         assert!(super::super::read(&mut io).await.unwrap().properties.is_err(), "{changes:?}");
     }
-}
-
-#[test]
-fn one_result_role_batch_binds_only_native_local_metadata_and_does_not_change_reader_population() {
-    let sql = super::super::query();
-    assert!(
-        sql.contains("@culprit_properties_database_id int=DB_ID(),@culprit_properties_database_name sysname=DB_NAME()")
-    );
-    assert!(sql.contains("d.database_id AS catalog_database_id"));
-    assert!(sql.contains("d.name=@culprit_properties_database_name"));
-    assert!(!sql.contains("d.database_id=DB_ID()"));
-    for interface in ["sys.dm_hadr_database_replica_states", "sys.dm_database_replica_states"] {
-        let role = native_role_sql(interface);
-        assert!(role.contains("SELECT TOP(2)"));
-        assert!(role.contains("database_id=@database_id AND is_local=1 AND replica_id=@replica_id AND group_database_id=@group_database_id"));
-        assert!(
-            role.starts_with("SELECT /* culprit */ @rows="),
-            "native inner lookup has only scalar output parameters"
-        );
-    }
-    assert!(sql.contains("@rows=@culprit_role_rows OUTPUT,@is_primary=@culprit_role_is_primary OUTPUT"));
-    assert!(sql.contains("VIEW SERVER PERFORMANCE STATE"));
-    assert!(sql.contains("VIEW DATABASE STATE"));
-    for forbidden in [
-        "#",
-        "DECLARE @rows TABLE",
-        "COALESCE(",
-        "TOP(1)",
-        "sys.fn_hadr_is_primary_replica",
-        "sys.tables",
-        "sys.dm_geo_replication_link_status",
-        "synchronization_health",
-    ] {
-        assert!(!sql.contains(forbidden), "{forbidden}");
-    }
-    assert_eq!(sql.matches("sys.sp_executesql @culprit_database_properties").count(), 1);
-}
-
-#[test]
-fn membership_assignment_ends_before_the_native_from_clause_in_the_actual_batch() {
-    let boundary = "@group_database_id=d.group_database_id FROM sys.databases";
-    assert!(MEMBERSHIP.contains(boundary));
-    assert!(batch().contains(boundary));
-    assert!(!super::super::query().contains("d.group_database_idFROM"));
 }

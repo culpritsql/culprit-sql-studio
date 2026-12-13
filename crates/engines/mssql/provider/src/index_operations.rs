@@ -1,35 +1,12 @@
-//! One database-scoped native relation supplies scan projections and streamed index observations.
-mod layout;
-pub(crate) mod targeted;
-use crate::read::{NativeRead, Parameter, ReadError};
-use culprit_model::{Coverage, ErrorCode, Result};
-use culprit_mssql_knowledge::catalog::{
-    index_operations::{MssqlIndexOperations, summary},
-    projection::{ProjectedIndex, ProjectedTable},
-};
-use culprit_protocol::CollectionStop;
-pub(crate) use layout::{Layout, select_sql};
+//! The driver owns session settlement and records coverage from the declared catalog read.
+use culprit_model::{Coverage, ErrorCode};
+use culprit_mssql_knowledge::catalog::projection::{ProjectedIndex, ProjectedTable};
+pub(crate) use culprit_mssql_knowledge::catalog::reads::index_operations::{Layout, application, decode, select_sql};
 
-pub(crate) fn decode(row: &crate::value::Rec, layout: &Layout) -> Result<MssqlIndexOperations> {
-    MssqlIndexOperations::decode(row, layout.counters())
-}
-
-const MAX_APPLICATION_ROWS: usize = 10_000;
-async fn application<R: NativeRead>(reader: &mut R) -> Result<summary::Summary> {
-    let layout = Layout::read(reader).await?.for_application();
-    let rows = reader
-        .query(
-            &select_sql(&layout),
-            vec![Parameter::Integer((MAX_APPLICATION_ROWS + 1) as i64)],
-            MAX_APPLICATION_ROWS + 1,
-        )
-        .await
-        .map_err(ReadError::into_error)?;
-    if rows.len() > MAX_APPLICATION_ROWS {
-        return Err(CollectionStop::RowLimit.error());
-    }
-    let decoded = rows.iter().map(|row| decode(row, &layout)).collect::<Result<Vec<_>>>()?;
-    summary::summarize(&decoded)
+pub(crate) mod targeted {
+    pub(crate) use culprit_mssql_knowledge::catalog::reads::index_operations::targeted::*;
+    #[cfg(test)]
+    pub(crate) mod tests;
 }
 
 pub(crate) async fn collect(

@@ -8,9 +8,11 @@ use crate::{
         receipt_directory, save_cost_receipt,
     },
 };
+use culprit_model::Result;
 use culprit_mssql_knowledge::catalog::database_properties::{
     DatabasePropertyCodeKind, DatabasePropertyState, MssqlDatabaseReplicaRole,
 };
+use culprit_protocol::CollectionStop;
 use culprit_protocol::{CollectionBudget, SourceShutdown};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
