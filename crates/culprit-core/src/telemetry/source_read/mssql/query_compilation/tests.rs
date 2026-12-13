@@ -254,6 +254,9 @@ fn detached_compilation_answers_stay_with_their_failed_runtime_population_and_or
         assert!(!changed.is_valid(), "{field}");
     }
     let mut changed = answer.clone();
+    changed.original_references.plan.as_mut().unwrap().definition_id = Some("unbound".into());
+    assert!(!changed.is_valid());
+    let mut changed = answer.clone();
     changed.cohort.id = "different-population".into();
     assert!(!changed.is_valid());
     let mut changed = answer.clone();

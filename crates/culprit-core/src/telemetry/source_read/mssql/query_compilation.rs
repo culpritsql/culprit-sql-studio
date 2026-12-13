@@ -8,7 +8,6 @@ use crate::telemetry::{
 };
 use culprit_model::error::Result;
 use culprit_model::{NativePlanIdentity, ObservationBounds};
-use culprit_mssql::query_store::compilation::baseline::MAX_QUERY_COMPILATION_OBSERVATIONS;
 use culprit_mssql::source_read::query_compilation::{
     QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection,
 };
@@ -58,11 +57,8 @@ impl SourceReadFocus {
         if !matches!(
             self.prerequisite,
             SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedQueryHistoryFailure { .. })
-        ) || source.target.engine() != culprit_portable_roster::engine_ids::MSSQL
-            || result.snapshot.dataset != SnapshotDataset::Mssql(MssqlDataset::QueryCompilation)
-            || (result.snapshot.records as usize) > MAX_QUERY_COMPILATION_OBSERVATIONS
-            || (result.snapshot.records as usize) < rows.len()
-            || rows.len() > MAX_QUERY_COMPILATION_OBSERVATIONS
+        ) || result.snapshot.dataset != SnapshotDataset::Mssql(MssqlDataset::QueryCompilation)
+            || rows.len() > result.snapshot.records as usize
             || source.query_store_namespace() != Some(namespace)
             || ObservationBounds::new(&basis_context.observed_until, &result.context.observed_from).is_none()
         {
