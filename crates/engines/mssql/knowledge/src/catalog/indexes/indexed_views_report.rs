@@ -8,6 +8,9 @@ use culprit_protocol::CollectionStop;
 use super::configuration_report::entry as configuration_entry;
 use super::{MssqlIndexParentKind, MssqlIndexSnapshot};
 
+pub const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> =
+    culprit_model::catalog_key!("view.indexed_views.title");
+
 pub const MAX_ENTRIES: usize = 64;
 pub const MAX_COLUMNS: usize = 32;
 
@@ -82,7 +85,7 @@ fn report(
         observed_index_rows: 0,
         observed_view_indexes: observed,
         entries_limited: entries.len() < observed as usize,
-        title: culprit_model::message!("view.indexed_views.title").into(),
+        title: culprit_model::i18n::ReportText::title(REPORT_TITLE),
         summary,
         qualification: t!("view.indexed_views.qualification"),
         entries,

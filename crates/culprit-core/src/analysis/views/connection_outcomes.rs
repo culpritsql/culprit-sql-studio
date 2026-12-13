@@ -10,6 +10,9 @@ use culprit_protocol::reports::connection_outcome_report::{
     ConnectionOutcomeEntry, ConnectionOutcomeMetric, ConnectionOutcomeReference, ConnectionOutcomeReport,
 };
 
+pub(crate) const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> =
+    culprit_model::catalog_key!("view.connection_outcomes.title");
+
 pub const MAX_CONNECTION_OUTCOME_REPORT_ENTRIES: usize = 256;
 
 /// An ordinary scan may display independently retained facts when its own namespace is unknown. It never gains
@@ -157,7 +160,7 @@ pub fn explain(snapshot: &ConnectionOutcomeSnapshot, read_complete: bool) -> Res
         observed_rows: snapshot.observations.len() as u32,
         mapped_rows: mapped_rows as u32,
         entries_limited,
-        title: culprit_model::message!("view.connection_outcomes.title").into(),
+        title: culprit_model::i18n::ReportText::title(REPORT_TITLE),
         summary: t!(
             "view.connection_outcomes.summary",
             count = format::digits(mapped_rows.to_string()),

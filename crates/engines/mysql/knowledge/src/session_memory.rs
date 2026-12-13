@@ -21,6 +21,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use ts_rs::TS;
 
+pub const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> =
+    culprit_model::catalog_key!("view.session_memory.title");
+
 pub const MAX_SESSION_MEMORY_OBSERVATIONS: usize = 4096;
 pub const MAX_ROWS: usize = 128;
 
@@ -376,7 +379,7 @@ pub fn explain(
     Ok(MemoryParticipantsReport {
         source_state: source.map(|source| source.state),
         source_reason: source.and_then(SourceOutcome::report_reason),
-        title: culprit_model::message!("view.session_memory.title").into(),
+        title: ReportText::title(REPORT_TITLE),
         summary: if observations.is_empty() {
             t!("view.session_memory.summary.empty")
         } else {

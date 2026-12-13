@@ -11,6 +11,9 @@ use culprit_protocol::wait_semantics::{WaitCaptureCoverage, WaitCaptureState};
 
 use super::runtime_fragments::{format_number, format_value};
 
+pub const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> =
+    culprit_model::catalog_key!("view.query_wait_fragments.title");
+
 pub const MAX_QUERY_WAIT_DETAIL_ENTRIES: usize = 256;
 
 pub struct WaitFragmentEntryData<Ref> {
@@ -75,7 +78,7 @@ pub fn render_entries<Ref: Clone>(
             SourceState::Collected
         },
         source_reason: None,
-        title: culprit_model::message!("view.query_wait_fragments.title").into(),
+        title: culprit_model::i18n::ReportText::title(REPORT_TITLE),
         summary: t!(
             "view.query_wait_fragments.summary",
             observed = format::digits(observed.to_string()),
@@ -92,7 +95,7 @@ pub fn unavailable_presentation<Ref>(reason: &Message) -> WaitFragmentsPresentat
     WaitFragmentsPresentation {
         source_state: SourceState::Unavailable,
         source_reason: Some(reason.clone().into()),
-        title: culprit_model::message!("view.query_wait_fragments.title").into(),
+        title: culprit_model::i18n::ReportText::title(REPORT_TITLE),
         summary: t!("view.query_wait_fragments.unavailable"),
         limitations: vec![rendered],
         presentation_limited: false,
