@@ -2,8 +2,8 @@
 use super::cell;
 use crate::telemetry::{ResourceSampleRecord, SettingObservation};
 use culprit_evidence::analytical::schema::{ProjectedRow, samples};
-use culprit_model::{ResetMarker, Result, resources::ResourceMetricSample};
-use culprit_protocol::{CollectionTarget, wait_semantics::WaitCounterObservation};
+use culprit_model::{Result, resources::ResourceMetricSample};
+use culprit_protocol::CollectionTarget;
 use serde_json::{Value, json};
 
 pub(super) fn settings(row: &SettingObservation, output: &mut ProjectedRow) -> Result<()> {
@@ -23,27 +23,6 @@ pub(super) fn settings(row: &SettingObservation, output: &mut ProjectedRow) -> R
         native_is_default: cell(&row.native_is_default)?,
         default_value: cell(&row.default_value)?,
         default_source: cell(&row.default_source)?,
-    }
-    .append_to(output)
-}
-
-pub(super) fn counters(row: &WaitCounterObservation, output: &mut ProjectedRow) -> Result<()> {
-    let (kind, value) = match &row.reset {
-        ResetMarker::At(utc) => ("at", Some(utc)),
-        ResetMarker::Generation(generation) => ("generation", Some(generation)),
-        ResetMarker::Unknown => ("unknown", None),
-    };
-    samples::WaitCounter {
-        native_source: cell(&row.source)?,
-        wait_type: cell(&row.wait_type)?,
-        wait_mechanism: cell(&row.mechanism)?,
-        measurement_scope: cell(&row.scope)?,
-        reset_kind: cell(kind)?,
-        reset_value: cell(&value)?,
-        waiting_tasks: cell(&row.waiting_tasks_count)?,
-        wait_time_ms: cell(&row.wait_time_ms)?,
-        signal_wait_time_ms: cell(&row.signal_wait_time_ms)?,
-        max_wait_time_ms: cell(&row.max_wait_time_ms)?,
     }
     .append_to(output)
 }

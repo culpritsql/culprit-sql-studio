@@ -3,11 +3,16 @@
 use crate::telemetry::*;
 use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
 use culprit_model::{resources::ResourceMetricSample, time::canonical_time};
-use culprit_protocol::wait_semantics::WaitCounterObservation;
 use culprit_protocol::{DecodedProjection as Decoded, EvidenceGapReason, TelemetryStream};
 use serde_json::{Map, Value, json};
 
-use culprit_evidence::analytical::payloads::PayloadInventory;
+use culprit_evidence::analytical::{
+    payloads::PayloadInventory,
+    schema::{
+        queries::{Runtime, Waits},
+        samples::WaitCounter,
+    },
+};
 mod queries;
 
 pub fn decode_record(
@@ -18,7 +23,9 @@ pub fn decode_record(
     let payloads = PayloadInventory::from_row(values)?;
     let native = match stream {
         TelemetryStream::ResourceSamples => Decoded::Record(Box::new(resources(source, values)?)),
-        TelemetryStream::WaitCounterSamples => Decoded::Record(Box::new(wait_counter(values)?)),
+        TelemetryStream::WaitCounterSamples => {
+            Decoded::Record(Box::new(TelemetryRecord::WaitCounter(WaitCounter::decode(values)?)))
+        }
         TelemetryStream::SettingObservations => Decoded::Record(Box::new(setting(values)?)),
         TelemetryStream::ActivityObservations => activity(&payloads)?,
         TelemetryStream::OperationalSamples
@@ -75,10 +82,10 @@ pub fn decode_record(
             .map_err(|_| locate_error!(invalid()))?;
             Decoded::Record(Box::new(record))
         }
-        TelemetryStream::QueryDefinitions
-        | TelemetryStream::PlanDefinitions
-        | TelemetryStream::QueryRuntime
-        | TelemetryStream::QueryWaits => queries::record(stream, values, &payloads)?,
+        TelemetryStream::QueryRuntime => Runtime::decode(values)?.map(TelemetryRecord::QueryRuntime),
+        TelemetryStream::QueryWaits => Waits::decode(values)?.map(TelemetryRecord::QueryWaits),
+        TelemetryStream::QueryDefinitions => queries::query(values, &payloads)?,
+        TelemetryStream::PlanDefinitions => queries::plan(values, &payloads)?,
         _ => return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error())),
     };
     let record = match native {
@@ -211,30 +218,6 @@ fn resources(source: &CollectionDescription, values: &Map<String, Value>) -> Res
         return Err(locate_error!(invalid(), "evidence.resource_sample.projection_matches_original"));
     }
     Ok(TelemetryRecord::ResourceSample(row))
-}
-
-fn wait_counter(values: &Map<String, Value>) -> Result<TelemetryRecord> {
-    let mechanism =
-        serde_json::from_value(values.get("WaitMechanism").ok_or_else(|| locate_error!(invalid()))?.clone())
-            .map_err(|_| locate_error!(invalid()))?;
-    let scope = serde_json::from_value(values.get("MeasurementScope").ok_or_else(|| locate_error!(invalid()))?.clone())
-        .map_err(|_| locate_error!(invalid()))?;
-    let mut reset = json!({"kind":text(values,"ResetKind")?});
-    if let Some(value) = optional_text(values, "ResetValue")? {
-        reset["value"] = json!(value);
-    }
-    let reset = serde_json::from_value(reset).map_err(|_| locate_error!(invalid()))?;
-    Ok(TelemetryRecord::WaitCounter(WaitCounterObservation {
-        mechanism,
-        source: text(values, "NativeSource")?.into(),
-        wait_type: text(values, "WaitType")?.into(),
-        scope,
-        reset,
-        waiting_tasks_count: text(values, "WaitingTasks")?.into(),
-        wait_time_ms: text(values, "WaitTimeMs")?.into(),
-        signal_wait_time_ms: text(values, "SignalWaitTimeMs")?.into(),
-        max_wait_time_ms: text(values, "MaxWaitTimeMs")?.into(),
-    }))
 }
 
 fn activity(references: &PayloadInventory<'_>) -> Result<Decoded<TelemetryRecord>> {

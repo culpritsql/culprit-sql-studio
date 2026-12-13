@@ -46,5 +46,15 @@ pub enum DecodedProjection<Row> {
     Unavailable(EvidenceGapReason),
 }
 
+impl<Row> DecodedProjection<Row> {
+    /// Bind an available measurement to its native record without changing a recovery gap.
+    pub fn map<T>(self, bind: impl FnOnce(Row) -> T) -> DecodedProjection<T> {
+        match self {
+            Self::Record(row) => DecodedProjection::Record(Box::new(bind(*row))),
+            Self::Unavailable(reason) => DecodedProjection::Unavailable(reason),
+        }
+    }
+}
+
 /// One complete derived synthesis output, independently of native/read/delivery budgets.
 pub const MAX_DERIVED_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
