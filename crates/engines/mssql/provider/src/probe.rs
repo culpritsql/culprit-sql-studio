@@ -34,10 +34,9 @@ async fn read_query_store(client: &mut impl NativeRead, edition: i64, major: u32
         return QueryStoreProbe::UnsupportedVersion;
     }
     match query_one(client, &crate::query_store::catalog_sql::options()).await {
-        Ok(options) => QueryStoreProbe::Present(QueryStoreState {
-            actual: options.string("actual_state_desc"),
-            options: options.into_native(),
-        }),
+        Ok(options) => {
+            QueryStoreProbe::Present(QueryStoreState { actual: options.string("actual_state_desc"), options })
+        }
         Err(error) => QueryStoreProbe::Failed(query_store_read_error(error)),
     }
 }

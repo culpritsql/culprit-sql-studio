@@ -20,7 +20,7 @@ pub(super) fn population_sql(population: Population) -> culprit_mssql_knowledge:
 }
 
 pub(crate) fn decode_catalog(rows: &[Rec]) -> Result<Catalog> {
-    Catalog::decode(rows.iter().map(std::ops::Deref::deref))
+    Catalog::decode(rows.iter())
 }
 pub(crate) async fn read<R: NativeRead>(reader: &mut R) -> Result<Option<Catalog>> {
     let rows = reader

@@ -1,5 +1,6 @@
 pub(crate) use super::super::hyperscale::tests::owner;
 use super::*;
+use crate::read::SqlServerSession;
 use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,

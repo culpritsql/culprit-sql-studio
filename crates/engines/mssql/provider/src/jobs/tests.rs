@@ -1,4 +1,5 @@
 use super::*;
+use crate::read::SqlServerSession;
 use crate::{
     instance::test_support::{epoch, metadata},
     read::ReadResult,

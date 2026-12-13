@@ -1,5 +1,6 @@
 //! Paid scale observations of the actual application readers; empty disposable catalog objects only.
 use super::*;
+use crate::read::SqlServerSession;
 use crate::{
     read::measurement::{MeasuredRead, assert_no_followup, shutdown_state},
     test_support::{

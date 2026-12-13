@@ -15,7 +15,6 @@ use culprit_model::plan::{PlanInsights, PlanNode, PlanViewContext};
 use culprit_mssql_knowledge::plan_cache::definitions::{
     MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaExt, MssqlCurrentTypeSchemaStatus,
 };
-use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_mssql_knowledge::{
     plan_cache::definitions::MssqlCachedDefinition,
     plan_capture::{self, CachedInputContext, MssqlPlan, PlanInputOrigin, parse_cached_statement},
@@ -202,7 +201,7 @@ struct AlterAfterPayload {
 }
 #[cfg(test)]
 #[async_trait::async_trait]
-impl SqlServerSession for AlterAfterPayload {
+impl crate::read::SqlServerSession for AlterAfterPayload {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         crate::conn::standalone_owner()
     }

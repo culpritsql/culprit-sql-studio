@@ -102,10 +102,8 @@ async fn malformed_duplicate_or_oversized_native_results_never_become_complete_s
 async fn application_reuses_probe_options_and_reports_each_failed_source() {
     let mut reader = FakeRead::new(vec![Ok(vec![database()]), Err(ReadError::Stopped(CollectionStop::TimedOut))]);
     let mut coverage = Coverage::default();
-    let probe = QueryStoreProbe::Present(crate::probe::QueryStoreState {
-        actual: "READ_ONLY".into(),
-        options: options().into_native(),
-    });
+    let probe =
+        QueryStoreProbe::Present(crate::probe::QueryStoreState { actual: "READ_ONLY".into(), options: options() });
     let values = collect_with(&mut reader, target(), true, &probe, &mut coverage, "test grant").await;
     assert_eq!(reader.calls.len(), 2, "no Query Store options reread or Azure server configuration read");
     assert_eq!(reader.closed, 1);

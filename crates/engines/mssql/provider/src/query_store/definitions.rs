@@ -1,5 +1,6 @@
 //! Length-bounded native definitions. Identity and payload availability precede consumer redaction.
 use super::{catalog_sql, decode, payload::Payload, reader::Reader};
+use crate::read::SqlServerSession;
 use crate::{
     read::{NativeRead, Parameter, ReadError, ReadResult, integer, invalid_data},
     value::Rec,
