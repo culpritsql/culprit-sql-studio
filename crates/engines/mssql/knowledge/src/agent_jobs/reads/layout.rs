@@ -1,13 +1,13 @@
 //! One targeted metadata statement admits only fixed native objects/columns. NULL visibility stays unknown.
 use super::*;
-use culprit_model::plan::digest;
-use culprit_mssql_knowledge::agent_jobs::{
+use crate::agent_jobs::{
     MssqlAgentAccess, MssqlAgentAvailability, MssqlAgentCapability, MssqlAgentJobsMetadata, MssqlAgentMetadataRecheck,
     MssqlAgentObject, MssqlAgentVisibility,
 };
+use culprit_model::plan::digest;
 use std::collections::BTreeMap;
 
-pub(super) const OBJECTS: [MssqlAgentObject; 6] = [
+pub const OBJECTS: [MssqlAgentObject; 6] = [
     MssqlAgentObject::Jobs,
     MssqlAgentObject::Steps,
     MssqlAgentObject::History,
@@ -59,7 +59,7 @@ fn fields(object: MssqlAgentObject) -> &'static [(&'static str, i64)] {
         MssqlAgentObject::Services => &[("servicename", 231), ("status", 56), ("last_startup_time", 43)],
     }
 }
-pub(super) fn query(major: u32) -> String {
+pub fn query(major: u32) -> String {
     let permission = if major >= 16 { "VIEW SERVER SECURITY STATE" } else { "VIEW SERVER STATE" };
     let rows = OBJECTS
         .iter()
@@ -86,7 +86,7 @@ pub(super) fn query(major: u32) -> String {
  ORDER BY wanted.kind,wanted.column_name"#
     )
 }
-pub(super) async fn read<R: NativeRead>(io: &mut R, edition: u32, major: u32) -> Result<MssqlAgentJobsMetadata> {
+pub async fn read<R: SqlServerSession>(io: &mut R, edition: u32, major: u32) -> Result<MssqlAgentJobsMetadata> {
     let wanted = OBJECTS.iter().map(|object| fields(*object).len()).sum::<usize>();
     let rows = io.query(&query(major), vec![], wanted + 1).await.map_err(ReadError::into_error)?;
     if rows.len() != wanted {
@@ -105,7 +105,7 @@ pub(super) async fn read<R: NativeRead>(io: &mut R, edition: u32, major: u32) ->
         }
         sysadmin = Some(privileged);
         let access = access(row, object)?;
-        let object_id = crate::read::optional_signed_integer(row, "object_id")?
+        let object_id = crate::row::optional_signed_integer(row, "object_id")?
             .map(i32::try_from)
             .transpose()
             .map_err(|_| invalid_data())?
@@ -173,7 +173,7 @@ pub(super) async fn read<R: NativeRead>(io: &mut R, edition: u32, major: u32) ->
     };
     metadata.is_valid().then_some(metadata).ok_or_else(invalid_data)
 }
-fn access(row: &Rec, object: MssqlAgentObject) -> Result<MssqlAgentAccess> {
+fn access(row: &NativeRow, object: MssqlAgentObject) -> Result<MssqlAgentAccess> {
     Ok(match object {
         // The service DMV has its own versioned server permission. Its OBJECT SELECT result does not
         // establish that permission; a NULL relevant server permission still withholds availability.
@@ -191,7 +191,7 @@ fn access_from_permissions(permissions: &[Option<i64>]) -> MssqlAgentAccess {
         MssqlAgentAccess::Unreported
     }
 }
-pub(super) fn unavailable(edition: u32, major: u32, access: MssqlAgentAccess) -> MssqlAgentJobsMetadata {
+pub fn unavailable(edition: u32, major: u32, access: MssqlAgentAccess) -> MssqlAgentJobsMetadata {
     MssqlAgentJobsMetadata {
         engine_edition: edition,
         major_version: major,

@@ -124,7 +124,6 @@ mod cursor;
 mod database_acquisition;
 mod definitions;
 mod description;
-pub(crate) use description::query_history_identity;
 mod discovery;
 pub(crate) use discovery::discover;
 mod events;

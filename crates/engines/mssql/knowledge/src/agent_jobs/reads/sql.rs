@@ -1,6 +1,6 @@
 //! Fixed projections omit Agent commands, history messages, descriptions, credentials and output paths.
-use culprit_mssql_knowledge::agent_jobs::{MssqlAgentJobsMetadata, MssqlAgentObject};
-pub(super) fn jobs(activity: bool) -> String {
+use crate::agent_jobs::{MssqlAgentJobsMetadata, MssqlAgentObject};
+pub fn jobs(activity: bool) -> String {
     let columns = if activity {
         r#"a.session_id AS activity_session_id,
  CONVERT(varchar(23),a.run_requested_date,126) AS requested_without_offset,
@@ -28,16 +28,16 @@ pub(super) fn jobs(activity: bool) -> String {
  FROM msdb.dbo.sysjobs j {join} ORDER BY j.job_id"#
     )
 }
-pub(super) const STEPS: &str = r#"SELECT TOP (@P1) /* culprit */
+pub const STEPS: &str = r#"SELECT TOP (@P1) /* culprit */
  CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at,
  job_id,step_id,step_name,subsystem,database_name
  FROM msdb.dbo.sysjobsteps ORDER BY job_id,step_id"#;
-pub(super) const HISTORY: &str = r#"SELECT TOP (@P1) /* culprit */
+pub const HISTORY: &str = r#"SELECT TOP (@P1) /* culprit */
  CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at,
  instance_id,job_id,step_id,step_name,run_status,run_date,run_time,run_duration,
  sql_message_id,sql_severity,retries_attempted,server
  FROM msdb.dbo.sysjobhistory ORDER BY instance_id DESC"#;
-pub(super) fn context(metadata: &MssqlAgentJobsMetadata) -> String {
+pub fn context(metadata: &MssqlAgentJobsMetadata) -> String {
     let session = if metadata.available(MssqlAgentObject::Sessions) {
         r#"OUTER APPLY (SELECT TOP (1) session_id,
  CONVERT(varchar(23),agent_start_date,126) AS started_without_offset
