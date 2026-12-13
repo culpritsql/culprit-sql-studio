@@ -1,10 +1,6 @@
 //! Select the native proof carried by a recorded scope. Shared framing lives in Protocol.
 use super::{
-    EngineFact,
-    clickhouse::CaptureEnvelope,
-    mssql::{MssqlCaptureFact, MssqlHostFact},
-    mysql::MysqlRecords,
-    postgres::PostgresRecords,
+    EngineFact, clickhouse::CaptureEnvelope, mssql::MssqlHostFact, mysql::MysqlRecords, postgres::PostgresRecords,
 };
 use crate::telemetry::{ActivityBlockingFocusResult, SnapshotDataset, SourceReadQuestion};
 use culprit_mssql::resources::history::scope::ScopedHistory;

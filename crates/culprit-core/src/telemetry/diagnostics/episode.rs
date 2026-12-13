@@ -203,7 +203,7 @@ impl DiagnosticEpisode {
             }
             DiagnosticFocus::Blocking { focus } => self.matches_blocking_focus(focus),
             DiagnosticFocus::CurrentRequestWork { focus } => self.matches_current_request_work_focus(focus),
-            DiagnosticFocus::Mssql(focus) => focus.matches_episode_focus(self),
+            DiagnosticFocus::Mssql(focus) => self.matches_mssql_focus(focus),
         }
     }
     pub fn matches_page_wait_writer_focus(&self, focus: &PageWaitWriterFocus) -> bool {
