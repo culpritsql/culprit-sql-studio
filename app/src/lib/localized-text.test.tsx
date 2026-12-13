@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
+import type { Workload } from "./report-workload";
 import type { LocalizedText } from "../gen/LocalizedText";
 import type { NodeResources } from "../gen/NodeResources";
 import type { TerminationHistory } from "../gen/TerminationHistory";
-import type { Workload } from "../gen/Workload";
 import type { TableStat } from "../gen/TableStat";
 import { Columns } from "../views/schema-table/Columns";
 import type { TableRelations } from "./schema-model";

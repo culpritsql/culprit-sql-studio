@@ -14,11 +14,11 @@ import {
   Variable,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { canPlanEstimates, count, duration, estRows, percent, planEngineName, stepShare, t, tabListKeys } from "./host.js";
+import { canPlanEstimates, count, duration, estRows, percent, planEngineName, stepShare, t, tabListKeys, type PlanQueryIdentity } from "./host.js";
 import { PlanDiagram, type Mark } from "./PlanDiagram.js";
 import type { PlanViewerTheme } from "./PlanViewer.js";
 import { PlanView } from "./PlanView.js";
-import type { ChangeKind, Plan, PlanDiff, PlanNode, QueryStat, ScenarioKind } from "./types.js";
+import type { ChangeKind, Plan, PlanDiff, PlanNode, ScenarioKind } from "./types.js";
 
 export type PlanDiffLook = "diagram" | "tree";
 type DiffTab = "changes" | "why" | "props";
@@ -120,8 +120,8 @@ export type PlanDiffViewerProps = {
   diff: PlanDiff;
   nameA?: string;
   nameB?: string;
-  queryA?: QueryStat | null;
-  queryB?: QueryStat | null;
+  queryA?: PlanQueryIdentity | null;
+  queryB?: PlanQueryIdentity | null;
   defaultLook?: PlanDiffLook;
   defaultSync?: boolean;
   toolbarStart?: ReactNode;

@@ -1,5 +1,5 @@
+import type { QueryStat } from "./report-workload";
 import { expect, test } from "bun:test";
-import type { QueryStat } from "../gen/QueryStat";
 import { partial } from "../test/fixtures";
 import { hasExecutionWindow, readsPerRun, resourceValue } from "../views/query-measurements";
 

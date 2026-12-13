@@ -1,6 +1,6 @@
+import type { QueryStat } from "./report-workload";
 import type { Plan } from "../gen/Plan";
 import type { PlanNode } from "../gen/PlanNode";
-import type { QueryStat } from "../gen/QueryStat";
 import { allNodes, sharesNote } from "./plan-format";
 
 export type Shares = {

@@ -1,9 +1,8 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { RuntimeSpread } from "../components/RuntimeSpread";
+import type { PlanVariant, QueryStat } from "./report-workload";
 import type { Plan } from "../gen/Plan";
-import type { PlanVariant } from "../gen/PlanVariant";
-import type { QueryStat } from "../gen/QueryStat";
 import type { RuntimeDistribution } from "../gen/RuntimeDistribution";
 import { partial } from "../test/fixtures";
 

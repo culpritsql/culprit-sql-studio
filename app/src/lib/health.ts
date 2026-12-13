@@ -1,10 +1,10 @@
 import { isActionable } from "./findings";
 import { t } from "./i18n";
 import { sameIoContext } from "./file-io";
+import type { QueryStat } from "./report-workload";
 import type { FileIo } from "../gen/FileIo";
 import type { OpenTransaction } from "../gen/OpenTransaction";
 import type { Finding } from "../gen/Finding";
-import type { QueryStat } from "../gen/QueryStat";
 import type { Replica } from "../gen/Replica";
 import type { Report } from "../gen/Report";
 import type { SignalStatus } from "../gen/SignalStatus";

@@ -1,3 +1,4 @@
+import type { QueryStat } from "../lib/report-workload";
 import type { Capability } from "../gen/Capability";
 import type { TableSignalProps, FindingEvidenceProps } from "../components/BeyondTime";
 import type { JobsViewEvidence, JobsHeaderPresentation } from "../components/Jobs";
@@ -17,7 +18,6 @@ import type { JobEntry } from "../gen/JobEntry";
 import type { JobExecutionTime } from "../gen/JobExecutionTime";
 import type { ObservationBody } from "../gen/ObservationBody";
 import type { Pressure } from "../gen/Pressure";
-import type { QueryStat } from "../gen/QueryStat";
 import type { Report } from "../gen/Report";
 import type { SessionMemorySnapshot } from "../gen/SessionMemorySnapshot";
 import type { Snapshot } from "../gen/Snapshot";

@@ -1,8 +1,8 @@
 import { Activity, Check, Copy, History, Play, SquarePen } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import type { QueryStat } from "../lib/report-workload";
 import type { Engine } from "../gen/Engine";
 import type { Plan } from "../gen/Plan";
-import type { QueryStat } from "../gen/QueryStat";
 import { api, operationError, type ApiError } from "../lib/api";
 import { canOpenQueryInEditor, prepareQueryForEditor } from "../lib/editor-sql";
 import { evidencePresentation, serverName } from "../lib/engines";

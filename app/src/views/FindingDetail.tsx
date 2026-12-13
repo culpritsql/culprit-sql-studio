@@ -7,6 +7,7 @@ import { FindingShareMenu, VerifyButton, VerifyResult, useVerify } from "../comp
 import { PlanView, shortPredicate } from "../components/PlanView";
 import { Prose } from "../components/Prose";
 import { Sql } from "../components/Sql";
+import type { QueryStat } from "../lib/report-workload";
 import type { Finding } from "../gen/Finding";
 import type { Plan } from "../gen/Plan";
 import type { PlanNode } from "../gen/PlanNode";
@@ -22,8 +23,6 @@ import { copyAndTell } from "../lib/clipboard";
 import { useCanOpenFixInEditor } from "../components/OpenFixInEditor";
 import { can } from "../lib/engines";
 import { slot, withElements } from "../lib/message-parts";
-
-type QueryStat = NonNullable<Report["snapshot"]["workload"]>["queries"][number];
 
 function confidenceLabel(confidence: Finding["confidence"]): string {
   switch (confidence) {

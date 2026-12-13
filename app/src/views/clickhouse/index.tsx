@@ -1,5 +1,5 @@
+import type { QueryStat } from "../../lib/report-workload";
 import type { DatabaseIdentity } from "../../gen/DatabaseIdentity";
-import type { QueryStat } from "../../gen/QueryStat";
 import type { NativeEngineViews } from "../engine-registry";
 import { ArchiveQueryWorkers } from "./ArchiveQueryWorkers";
 import { ClickHouseArchiveEvidence } from "./ClickHouseArchiveEvidence";

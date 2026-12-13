@@ -15,6 +15,7 @@ import {
   rememberedChoice,
   t,
   tabListKeys,
+  type PlanQueryIdentity,
 } from "./host.js";
 import { NodeDetails } from "./NodeDetails.js";
 import { PlanAssessmentNotes } from "./PlanAssessmentNotes.js";
@@ -25,7 +26,7 @@ import { PlanOperations } from "./PlanOperations.js";
 import { PlanRaw } from "./PlanRaw.js";
 import { PlanTypeSchema } from "./PlanTypeSchema.js";
 import { PlanView } from "./PlanView.js";
-import type { Plan, QueryStat } from "./types.js";
+import type { Plan } from "./types.js";
 
 export type PlanLook = "diagram" | "tree" | "operations" | "objects" | "raw";
 
@@ -96,7 +97,7 @@ export function PlanSurface({
   badge,
 }: {
   plan: Plan;
-  query?: QueryStat | null;
+  query?: PlanQueryIdentity | null;
   focus?: number | null;
   look: PlanLook;
   onLookChange?: (look: PlanLook) => void;
@@ -137,7 +138,7 @@ function OperationsPanel({
   onSelect,
 }: {
   plan: Plan;
-  query?: QueryStat | null;
+  query?: PlanQueryIdentity | null;
   focus?: number | null;
   selected: number | null;
   onSelect: (id: number) => void;
@@ -190,7 +191,7 @@ function ObjectsPanel({
   onSelect,
 }: {
   plan: Plan;
-  query?: QueryStat | null;
+  query?: PlanQueryIdentity | null;
   focus?: number | null;
   selected: number | null;
   onSelect: (id: number) => void;

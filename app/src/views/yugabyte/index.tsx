@@ -1,7 +1,7 @@
+import type { QueryStat } from "../../lib/report-workload";
 import type { ActivityHistory } from "../../gen/ActivityHistory";
 import type { DatabaseIdentity } from "../../gen/DatabaseIdentity";
 import type { NodeResources } from "../../gen/NodeResources";
-import type { QueryStat } from "../../gen/QueryStat";
 import type { Report } from "../../gen/Report";
 import type { Snapshot } from "../../gen/Snapshot";
 import type { TerminationHistory } from "../../gen/TerminationHistory";

@@ -1,7 +1,7 @@
 import { test } from "bun:test";
 import { figures } from "./rates";
+import type { QueryStat } from "./report-workload";
 import type { Report } from "../gen/Report";
-import type { QueryStat } from "../gen/QueryStat";
 import { partial } from "../test/fixtures";
 
 const q = { id: "new-upsert", executions: 3917, total_time_ms: 4000, mean_time_ms: 1 } as QueryStat;

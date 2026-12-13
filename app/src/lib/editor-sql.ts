@@ -1,7 +1,7 @@
+import type { QueryStat } from "./report-workload";
 import type { Engine } from "../gen/Engine";
 import { admitEngine, engineFacts } from "./engines";
 import type { Finding } from "../gen/Finding";
-import type { QueryStat } from "../gen/QueryStat";
 import { t } from "./i18n";
 
 function stripCommentsAndStrings(sql: string): string {

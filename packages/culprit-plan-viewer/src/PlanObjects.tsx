@@ -1,7 +1,7 @@
 import { Database, KeyRound } from "lucide-react";
 import { useMemo } from "react";
-import { allNodes, canPlanEstimates, insightsByNode, percent, planShares, rows, rowsOut, t } from "./host.js";
-import type { Plan, PlanNode, QueryStat, Severity } from "./types.js";
+import { allNodes, canPlanEstimates, insightsByNode, percent, planShares, rows, rowsOut, t, type PlanQueryIdentity } from "./host.js";
+import type { Plan, PlanNode, Severity } from "./types.js";
 
 type TableRollup = {
   object: string;
@@ -31,7 +31,7 @@ export function PlanObjects({
   onSelect,
 }: {
   plan: Plan;
-  query?: QueryStat | null;
+  query?: PlanQueryIdentity | null;
   selectedId: number | null;
   onSelect: (id: number) => void;
 }) {
