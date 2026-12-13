@@ -980,9 +980,11 @@ pub fn change_event(event: &mut culprit_core::ChangeEvent, policy: SqlDisclosure
         object,
         minor: _,
         by,
+        mark_id,
         job_execution,
     } = event;
     if !policy.allows_original() {
+        *mark_id = None;
         withhold_invalid_instant(at);
         withhold_invalid_instant_opt(after);
         withhold_invalid_instant_opt(until);
@@ -1236,6 +1238,7 @@ mod tests {
             kept_at,
             culprit_core::message!("engine.history.restarted"),
         );
+        event.mark_id = Some("private-mark".into());
         event.at = "not-a-time".into();
         event.after = Some("also-not".into());
         event.until = Some(kept_at.into());
@@ -1278,6 +1281,7 @@ mod tests {
         assert_eq!(changes.baseline.end, kept_at);
         assert_eq!(changes.recent.start, kept_at);
         assert_eq!(changes.queries[0].plan_switch.as_ref().unwrap().at.as_deref(), Some("…"));
+        assert_eq!(changes.events[0].mark_id, None);
         assert_eq!(changes.events[0].at, "…");
         assert_eq!(changes.events[0].after.as_deref(), Some("…"));
         assert_eq!(changes.events[0].until.as_deref(), Some(kept_at));

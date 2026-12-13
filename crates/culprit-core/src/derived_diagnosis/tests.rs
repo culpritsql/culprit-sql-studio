@@ -366,10 +366,12 @@ fn change_export_redacts_direct_words_without_changing_original_event_identity_o
         ),
         inputs: vec![reference("original")],
     };
+    change.change.mark_id = Some("private-mark".into());
     let id = change.change.id.clone();
     let at = change.change.at.clone();
     let redaction_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
     change.redact_for_grammar(redaction_roster.require(&crate::engine_ids::MSSQL).unwrap().grammar());
+    assert_eq!(change.change.mark_id, None);
     assert!(!change.change.title.text().contains("private-change-canary"));
     assert_eq!(change.change.id, id);
     assert_eq!(change.change.at, at);

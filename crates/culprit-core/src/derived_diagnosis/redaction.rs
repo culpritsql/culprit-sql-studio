@@ -46,6 +46,7 @@ impl DerivedChange {
     pub fn redact_for_grammar(&mut self, grammar: &GrammarProfile) {
         let source =
             if self.change.source == crate::EventSource::Mark { ProseSource::User } else { ProseSource::Engine };
+        self.change.mark_id = None;
         self.change.title.redact(|message| redact_event_message(message, grammar, source));
         if let Some(detail) = &mut self.change.detail {
             detail.redact(|message| redact_event_message(message, grammar, source));
