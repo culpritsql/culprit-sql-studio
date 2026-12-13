@@ -2,8 +2,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::comparison::{Catalog, ForeignKeyDefinition, TableKey, key};
+use super::comparison::{Catalog, ForeignKeyDefinition};
 use crate::indexes::catalog::SearchIndex;
+use crate::table_catalog::{TableKey, folded_key as key};
 use culprit_check_kit::index_definition::{IndexDefinitionMatch, RedactedFilterComparison};
 use culprit_model::{
     Profile, SourceOutcome, SourceState,

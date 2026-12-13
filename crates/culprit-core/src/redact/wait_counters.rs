@@ -17,7 +17,8 @@ pub fn redact_wait_stat(wait: &mut crate::WaitStat, profile: &culprit_model::Pro
         && culprit_model::wait_categories::known_category_class(name).is_none()
         && !declared_native_type(profile.id, name)
         && !crate::engines::native_spec_for_id(profile.id)
-            .wait_display_labels()
+            .waits()
+            .display_labels
             .iter()
             .any(|&key| culprit_model::i18n::matches_catalog_phrase(key, name))
     {
@@ -26,7 +27,7 @@ pub fn redact_wait_stat(wait: &mut crate::WaitStat, profile: &culprit_model::Pro
 }
 
 fn declared_native_type(engine: &culprit_model::EngineId, name: &str) -> bool {
-    crate::engines::native_spec_for_id(engine).native_wait_mechanism(name).is_some()
+    crate::engines::native_spec_for_id(engine).waits().rules.mechanism(name).is_some()
 }
 
 pub(super) fn redact(

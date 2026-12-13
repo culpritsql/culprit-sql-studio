@@ -1,6 +1,6 @@
 use super::{
     ActivitySessionContext, SourceState, TaskAllocationActivity, TaskSpaceExplanation, TaskSpaceObservation,
-    checked_context, entry, explain, measured_zero, source, t,
+    checked_context, entry, explain, grammar, measured_zero, source, t,
 };
 use culprit_model::{
     identity::{NativeIdentity, SessionLifecycle},
@@ -19,12 +19,7 @@ fn current() -> TaskSpaceObservation {
 fn original_current_request_keeps_its_check_interval_separate_from_task_counters() {
     let row = current();
     let original = row.clone();
-    let report = explain(
-        &[&row],
-        Some(&source(SourceState::Partial)),
-        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
-    )
-    .unwrap();
+    let report = explain(&[&row], Some(&source(SourceState::Partial)), grammar()).unwrap();
     let context = report.entries[0].current_request.as_ref().unwrap();
     assert_eq!(context.request, row.request.as_ref().unwrap().key);
     assert_eq!(context.observed_from, row.before_check.as_ref().unwrap().observed_at);
@@ -73,10 +68,7 @@ fn available_sql_requires_the_same_original_and_checked_native_statement_token()
     assert!(entry(&row).current_request.is_none());
     let mut row = current();
     row.request.as_mut().unwrap().key.request.as_mut().unwrap().id = "another-request".into();
-    assert!(
-        explain(&[&row], None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL)).is_err(),
-        "a current context cannot reattach by session alone"
-    );
+    assert!(explain(&[&row], None, grammar()).is_err(), "a current context cannot reattach by session alone");
 }
 
 fn peer(row: &TaskSpaceObservation, lifecycle: SessionLifecycle) -> TaskSpaceObservation {
@@ -103,12 +95,7 @@ fn explicit_negative_generation_peers_withdraw_context_in_both_orders_without_be
     for lifecycle in [SessionLifecycle::Connecting, SessionLifecycle::PoolResetPrelogin] {
         let peer = peer(&row, lifecycle);
         for observations in [[&row, &peer], [&peer, &row]] {
-            let report = explain(
-                &observations,
-                Some(&source(SourceState::Partial)),
-                crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
-            )
-            .unwrap();
+            let report = explain(&observations, Some(&source(SourceState::Partial)), grammar()).unwrap();
             assert!(report.entries.iter().all(|entry| entry.current_request.is_none()));
             assert!(report.entries.iter().all(|entry| entry.activity == TaskAllocationActivity::InternalObjects));
         }
@@ -116,7 +103,7 @@ fn explicit_negative_generation_peers_withdraw_context_in_both_orders_without_be
     for lifecycle in [SessionLifecycle::Running, SessionLifecycle::Unknown] {
         let peer = peer(&row, lifecycle);
         assert!(
-            explain(&[&row, &peer], None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
+            explain(&[&row, &peer], None, grammar())
                 .unwrap()
                 .entries
                 .iter()
@@ -125,19 +112,12 @@ fn explicit_negative_generation_peers_withdraw_context_in_both_orders_without_be
     }
     let mut foreign_generation = peer(&row, SessionLifecycle::Connecting);
     foreign_generation.request.as_mut().unwrap().key.session.generation = "another-login".into();
-    let report = explain(
-        &[&row, &foreign_generation],
-        None,
-        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
-    )
-    .unwrap();
+    let report = explain(&[&row, &foreign_generation], None, grammar()).unwrap();
     assert!(report.entries[0].current_request.is_some());
     assert!(report.entries[1].current_request.is_none());
     let mut worker = row.clone();
     worker.task.execution_context_id = "3".into();
-    let report =
-        explain(&[&row, &worker], None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
-            .unwrap();
+    let report = explain(&[&row, &worker], None, grammar()).unwrap();
     assert!(
         report.entries.iter().all(|entry| entry.current_request.is_some()),
         "parallel workers may repeat a request key"
@@ -176,8 +156,7 @@ fn sql_is_redacted_again_without_mutating_the_original_point_or_choosing_a_cause
     };
     assert!(row.is_valid());
     let original = row.clone();
-    let report =
-        explain(&[&row], None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL)).unwrap();
+    let report = explain(&[&row], None, grammar()).unwrap();
     let encoded = serde_json::to_string(&report).unwrap();
     assert!(encoded.contains("current_task_context"));
     assert!(!encoded.contains("current-secret-canary") && !encoded.contains("9264"));

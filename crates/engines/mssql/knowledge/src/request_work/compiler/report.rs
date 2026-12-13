@@ -4,7 +4,9 @@ use culprit_model::i18n::ReportText;
 use culprit_model::message;
 use culprit_model::{ActivityKey, Error, Result, SourceOutcome, format, locate_error, t};
 
-use super::CompilerGatewayFacts;
+use super::{CompilerGatewayFacts, focus::CompilerEvidence, snapshot::valid_rows};
+use crate::{operations::compiler_receipts::CompilerInput, request_work::participant::RequestObservation};
+use culprit_protocol::{NativeReadContext, derived_diagnosis::explanation::IncidentExplanation};
 
 pub use culprit_mssql_portable::reports::admission::{
     CompilerAdmissionReport, CompilerGatewayExplanation, CompilerWaiterExplanation,
@@ -13,16 +15,60 @@ pub use culprit_mssql_portable::reports::admission::{
 pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
     culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.compiler_admission.title"));
 
-pub enum CompilerAdmissionRow<'a> {
+/// Scan snapshots, retained sources and incident replay borrow the same native rows.
+/// Explicitly bind even an empty outcome to the gateway read that supplied it.
+pub fn from_observations<'a, Row: CompilerEvidence + 'a>(
+    source: &str,
+    context: Option<&NativeReadContext>,
+    observations: impl ExactSizeIterator<Item = &'a Row> + Clone,
+    coverage: Option<&SourceOutcome>,
+) -> Result<CompilerAdmissionReport> {
+    if !valid_rows(source, context, observations.clone())
+        || coverage.is_some_and(|outcome| outcome.source != source)
+        || !culprit_model::coverage::consistent_source(
+            coverage,
+            observations.clone().map(|row| row.sample_identity().source.as_str()),
+        )
+    {
+        return Err(locate_error!(invalid()));
+    }
+    let mut rows = Vec::with_capacity(observations.len());
+    for row in observations {
+        let key = row.sample_identity().key;
+        let admitted = match row.compiler_sample() {
+            Some(CompilerInput::Waiter(waiter)) => CompilerAdmissionRow::Waiter { key, activity: waiter.request.key() },
+            Some(CompilerInput::Gateway(_)) => {
+                CompilerAdmissionRow::Gateway { key, facts: row.compiler_gateway_facts()? }
+            }
+            None => return Err(locate_error!(invalid())),
+        };
+        rows.push(admitted);
+    }
+    explain_rows(&rows, context.is_some_and(NativeReadContext::has_qualified_local_owner), coverage)
+}
+
+/// Gateways describe shared limits. Only the exact affected waiter can supply an incident.
+pub fn incident<Q>(report: CompilerAdmissionReport, key: &str) -> IncidentExplanation<Q> {
+    let mut answer = report
+        .waiters
+        .iter()
+        .find(|entry| entry.observation_key == key)
+        .map(|entry| IncidentExplanation::words(&entry.explanation, &entry.investigation, &entry.verify))
+        .unwrap_or_default();
+    answer.add_limits(report.limitations);
+    answer
+}
+
+enum CompilerAdmissionRow<'a> {
     Waiter { key: &'a str, activity: &'a ActivityKey },
     Gateway { key: &'a str, facts: CompilerGatewayFacts<'a> },
 }
 
-pub fn invalid() -> Error {
+fn invalid() -> Error {
     Error::invalid(t!("view.compiler_admission.invalid"))
 }
 
-pub fn explain_rows(
+fn explain_rows(
     rows: &[CompilerAdmissionRow<'_>],
     has_qualified_local_owner: bool,
     source: Option<&SourceOutcome>,

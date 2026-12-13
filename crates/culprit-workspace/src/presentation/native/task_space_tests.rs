@@ -33,12 +33,13 @@ fn report(rows: &[TaskSpaceObservation], state: SourceState) -> TaskSpaceReport 
         state,
         reason: None,
     };
-    culprit_core::analysis::task_space::explain(
+    culprit_mssql::request_work::task_space::report::explain(
         &rows.iter().collect::<Vec<_>>(),
         Some(&source),
         culprit_model::engine_access::EngineAccess::admitted(
             culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
-        ),
+        )
+        .grammar(),
     )
     .unwrap()
 }

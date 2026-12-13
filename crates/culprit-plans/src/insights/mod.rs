@@ -45,7 +45,6 @@ pub use catalog::{
 };
 use catalog::{table_indexes, updates_statistics};
 pub use conversions::{ConversionEffect, ConversionEvidence, conversion_evidence_in};
-pub use culprit_model::plan::{CatalogColumn, CatalogIndex, CatalogTable};
 use index::*;
 use parallelism::*;
 pub(crate) use parameters::{LookupReadComparison, lookup_read_comparison};

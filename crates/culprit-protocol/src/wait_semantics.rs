@@ -6,6 +6,8 @@ use std::{collections::BTreeMap, fmt};
 use ts_rs::TS;
 
 pub mod counters;
+mod rules;
+pub use rules::WaitRules;
 
 pub const MAX_NATIVE_WAIT_CATEGORIES: usize = 256;
 pub const MAX_NATIVE_WAIT_CATEGORY_BYTES: usize = 128;

@@ -19,6 +19,7 @@ pub mod settings;
 pub mod sql_lint;
 pub mod statement_metrics;
 pub mod statements;
+pub mod wait_policy;
 
 use culprit_model::{Source, catalog_key};
 use culprit_protocol::{CollectionTarget, EngineTypes};

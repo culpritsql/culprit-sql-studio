@@ -1,5 +1,6 @@
 //! Query Store settings produce configuration cases independently of Agent collection and report wording.
 
+use super::{QueryStoreReadMode, RecordedMode, WaitCapture};
 use culprit_model::{
     catalog::Setting,
     i18n::{CatalogKey, Message, MessageValue},
@@ -89,29 +90,26 @@ fn high_storage_usage(used_mb: Option<f64>, max_mb: Option<f64>, cleanup_mode: O
 /// Retain case order and leave verdict, wording and SQL construction to the existing check.
 pub fn evaluate(input: QueryStoreInput<'_>) -> Vec<QueryStoreCase> {
     let mut cases = Vec::new();
-    let state = input.actual_state.map(str::to_ascii_uppercase);
-    if let Some(state) = state.as_deref() {
-        if state.contains("OFF") {
-            cases.push(QueryStoreCase::Off);
-        } else if state.contains("READ_ONLY")
-            && let Some(reason) = input.read_only_reason.filter(|reason| *reason != 0 && *reason & BY_DESIGN == 0)
-        {
-            cases.push(QueryStoreCase::ReadOnly { reason, fix: read_only_fix(reason), max_mb: input.max_mb });
-        }
+    let Some(state) = input.actual_state.and_then(RecordedMode::from_setting) else {
+        return cases;
+    };
+    let RecordedMode::Readable(mode) = state else {
+        return vec![QueryStoreCase::Off];
+    };
+    if mode == QueryStoreReadMode::ReadOnly &&
+        let Some(reason) = input.read_only_reason.filter(|reason| *reason != 0 && *reason & BY_DESIGN == 0) {
+        cases.push(QueryStoreCase::ReadOnly { reason, fix: read_only_fix(reason), max_mb: input.max_mb });
     }
-
-    let read_write = state.as_deref() == Some("READ_WRITE");
-    let readable = matches!(state.as_deref(), Some("READ_WRITE" | "READ_ONLY" | "READ_CAPTURE_SECONDARY"));
-    if read_write && let Some((used_mb, max_mb)) = high_storage_usage(input.used_mb, input.max_mb, input.cleanup_mode) {
+    if mode == QueryStoreReadMode::ReadWrite && let Some((used_mb, max_mb)) = high_storage_usage(input.used_mb, input.max_mb, input.cleanup_mode) {
         cases.push(QueryStoreCase::Size { used_mb, max_mb });
     }
-    if readable && input.capture_mode.is_some_and(|mode| mode.eq_ignore_ascii_case("ALL")) {
+    if input.capture_mode.is_some_and(|mode| mode.eq_ignore_ascii_case("ALL")) {
         cases.push(QueryStoreCase::CaptureAll {
             busy: input.window_statements.is_some_and(|count| count >= BUSY_STATEMENTS),
             statements: input.window_statements.filter(|count| *count > 0.0),
         });
     }
-    if readable && input.wait_mode.is_some_and(|mode| mode.eq_ignore_ascii_case("OFF")) {
+    if input.wait_mode.and_then(WaitCapture::from_setting) == Some(WaitCapture::Disabled) {
         cases.push(QueryStoreCase::WaitsOff);
     }
     cases
@@ -156,6 +154,15 @@ mod tests {
         let intentional = QueryStoreInput { read_only_reason: Some(SIZE_LIMIT | SECONDARY), ..input("READ_ONLY") };
         assert!(!evaluate(intentional).iter().any(|case| matches!(case, QueryStoreCase::ReadOnly { .. })));
         assert_eq!(evaluate(input("OFF")), vec![QueryStoreCase::Off]);
+    }
+
+    #[test]
+    fn unknown_modes_do_not_authorize_operation_or_capture_changes_by_substring() {
+        for state in ["OFFLINE", "TRANSITION_TO_OFF", "NOT_READ_ONLY", "FUTURE_READ_WRITE"] {
+            assert!(evaluate(input(state)).is_empty(), "{state}");
+        }
+        let unknown_wait = QueryStoreInput {wait_mode: Some("UNKNOWN_OFF"), capture_mode: None, ..input("read_only")};
+        assert!(!evaluate(unknown_wait).contains(&QueryStoreCase::WaitsOff));
     }
 
     #[test]

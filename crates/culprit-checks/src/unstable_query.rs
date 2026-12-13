@@ -1,6 +1,7 @@
 //! Diagnose variable recorded executions without assigning their aggregate waits to the tail.
 
-use crate::refine::{TableCatalogIndex, WriteSuccessorIndex};
+use crate::refine::WriteSuccessorIndex;
+use crate::table_catalog::TableCatalogIndex;
 use culprit_check_kit::{
     CheckDecl, Contributed, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan,
     ScoreBasis, Tense, Verdict, Wording, Words,

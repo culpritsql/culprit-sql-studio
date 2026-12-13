@@ -2,10 +2,8 @@
 
 use culprit_check_kit::engine_policy::AnalysisPolicies;
 use culprit_checks::plan_catalog::{CatalogColumn, CatalogIndex};
-use culprit_checks::plan_catalog::{CatalogContext, mark_table_indexes_for};
 use culprit_model::EngineId;
 use culprit_portable_roster::BuiltinPlan as Plan;
-use std::collections::HashMap;
 
 /// The recorded operation is authoritative when an engine captures its internal scan/sort instead of the
 /// enclosing statistics-maintenance statement. A user SELECT with a similar shape establishes no maintenance operation.
@@ -57,10 +55,6 @@ pub use snapshot::{
     compare_catalog_in, mark_changed_columns, mark_plan_in, mark_possible_keys, mark_report_plan_in, mark_snapshot_in,
     mark_snapshot_index_kinds, mark_snapshot_keys, mark_snapshot_keys_in,
 };
-
-fn apply_catalog_for(plan: &mut Plan, context: CatalogContext<'_>, policy: culprit_model::PlanPolicy) {
-    culprit_checks::plan_catalog::apply_catalog_for(plan, context, policy);
-}
 
 /// Recompute catalog-backed conversion context. A qualified operand never inherits another schema's column type.
 pub fn apply_changed_columns(plan: &mut Plan, columns: &[CatalogColumn<'_>]) {

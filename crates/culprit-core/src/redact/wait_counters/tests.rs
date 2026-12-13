@@ -43,7 +43,9 @@ fn sharing_preserves_exact_counter_semantics_counts_and_partial_body_while_maski
         source: crate::source_id::WAITS.into(),
         wait_type: "RBIO_RG_STORAGE".into(),
         mechanism: crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::MSSQL)
-            .native_wait_mechanism("RBIO_RG_STORAGE"),
+            .waits()
+            .rules
+            .mechanism("RBIO_RG_STORAGE"),
         ..original.observations[0].clone()
     };
     original.sources.push(StateSourceCoverage::observed(row.source.clone(), 2, false));
@@ -237,7 +239,7 @@ fn wait_display_labels_are_exact_localized_and_owned_but_never_mechanisms() {
         };
         super::redact_wait_stat(&mut row, postgres);
         assert_eq!(row.wait_type.as_deref(), Some(label.as_str()));
-        assert!(native.native_wait_mechanism(&label).is_none());
+        assert!(native.waits().rules.mechanism(&label).is_none());
         assert!(row.mechanism.is_none());
         super::redact_wait_stat(&mut row, &culprit_mssql_portable::PROFILE);
         assert!(row.wait_type.is_none());

@@ -80,7 +80,7 @@ pub(super) fn observe<'a>(
             frames.observe(
                 &capture,
                 rows,
-                |source, set, sample| owner.commit_counter_kind(source, set, sample),
+                |source, set, sample| owner.waits().rules.commit_counter(source, set, sample),
                 report,
             )?;
             if let (Some(samples), Some(context)) = (&mut samples, context)

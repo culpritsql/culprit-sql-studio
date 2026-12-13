@@ -1190,8 +1190,10 @@ mod tests {
                 state,
                 reason: Some(reason.clone().into()),
             };
-            let report =
-                culprit_core::analysis::task_space::explain(&[], Some(&source), EngineAccess::admitted(owner)).unwrap();
+            let report = culprit_mssql::request_work::task_space::report::explain::<
+                culprit_core::telemetry::ActivityObservation,
+            >(&[], Some(&source), EngineAccess::admitted(owner).grammar())
+            .unwrap();
             let origin = SectionProvenance {
                 engine: owner.id(),
                 scan_id: None,

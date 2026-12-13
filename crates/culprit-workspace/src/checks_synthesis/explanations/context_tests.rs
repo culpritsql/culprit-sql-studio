@@ -537,6 +537,7 @@ async fn compiler_admission_keeps_canonical_ownership_limits_without_naming_gate
     let (source, records) = crate::capture_fixtures::investigations::compiler_admission::compiler_admission_evidence();
     let captured = retained(source, records, 900_001).await;
     let original = captured.verified_original().unwrap();
+    assert!(compilation(&original, original.records().len()).is_err());
     let explanation = compilation(&original, 0).unwrap();
     assert!(explanation.candidates.is_empty());
     assert!(explanation.culprits.is_empty());

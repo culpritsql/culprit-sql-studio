@@ -11,6 +11,21 @@ use culprit_mssql::query_store::identity::same_query_incarnation;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{ActivityCondition, DiagnosticEvidenceRef, NativeReadContext};
 
+impl CollectionDescription {
+    pub(in crate::telemetry::source_read) fn mssql_prerequisite_context(
+        &self,
+        prerequisite: &MssqlPrerequisite,
+    ) -> Result<NativeReadContext> {
+        match prerequisite {
+            MssqlPrerequisite::ObservedQueryHistoryFailure { .. } | MssqlPrerequisite::ObservedWorkerQueue => {
+                SourceReadExecutionScope::context_from_source(self)
+            }
+            MssqlPrerequisite::ObservedCleanupBoundary { .. } => self.snapshot_read_context(),
+            _ => self.activity_read_context(),
+        }
+    }
+}
+
 impl DiagnosticEpisode {
     pub(in crate::telemetry::source_read) fn nominate_mssql_question(
         &self,

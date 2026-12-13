@@ -457,6 +457,43 @@ fn workload_marks_use_the_rows_own_statement_clock_and_plan_system_objects() {
 }
 
 #[test]
+fn catalog_rows_and_kinds_require_a_typed_relation_in_the_captured_database() {
+    let roster = builtin_roster();
+    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/yugabyte-demo.json")).unwrap();
+    let table = snapshot.tables.iter_mut().find(|table| table.qualified() == "public.orders").unwrap();
+    table.kind = Some("base-table".into());
+
+    let mut elsewhere = scan_plan(ids::YUGABYTE, "public.orders", 1.0);
+    super::edit(&mut elsewhere, |plan| {
+        plan.root.names.relation.as_mut().unwrap().catalog =
+            Some(culprit_model::SqlIdent::new("other_database").unwrap());
+    });
+    let mut label_only = scan_plan(ids::YUGABYTE, "public.orders", 1.0);
+    super::edit(&mut label_only, |plan| plan.root.names.relation = None);
+    let mut recorded = scan_plan(ids::YUGABYTE, "different.display", 1.0);
+    super::edit(&mut recorded, |plan| {
+        plan.root.names.relation = super::fixture::relation("public.orders");
+    });
+    let rows = [elsewhere, label_only, recorded]
+        .into_iter()
+        .map(|plan| workload_row(&snapshot, plan, "SELECT * FROM public.orders", "2026-10-11T11:00:00Z"))
+        .collect();
+    snapshot.workload.as_mut().unwrap().queries = rows;
+    let marked = insights::mark_snapshot_in(ResolvedSnapshot::resolve(&snapshot, &roster).unwrap()).unwrap();
+    let [Some(foreign), Some(unbound), Some(local)] = marked.as_slice() else {
+        panic!("all three workload plans must retain their slot");
+    };
+    for unqualified in [foreign, unbound] {
+        assert_eq!(unqualified.root.table_rows, None);
+        assert!(unqualified.root.facts().table_kind.is_none());
+        assert!(unqualified.root.facts().table_indexes.is_none());
+    }
+    assert_eq!(local.root.table_rows, Some(20_000.0));
+    assert_eq!(local.root.facts().table_kind.as_deref(), Some("base-table"));
+    assert!(local.root.facts().table_indexes.is_some());
+}
+
+#[test]
 fn workload_logical_rows_require_both_catalog_and_plan_owners() {
     let roster = builtin_roster();
     for fixture in [POSTGRES, include_str!("../../../../fixtures/yugabyte-demo.json")] {

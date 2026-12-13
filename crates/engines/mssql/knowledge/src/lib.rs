@@ -71,6 +71,7 @@ pub mod storage_file_census;
 pub mod subject;
 pub mod suspect_pages;
 pub mod synthesis;
+pub mod wait_policy;
 pub mod worker_queue;
 
 mod authority;

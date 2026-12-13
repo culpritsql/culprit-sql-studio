@@ -8,14 +8,14 @@ pub trait SnapshotSample {
     fn is_valid(&self) -> bool;
 }
 
-pub(crate) fn original_rows<Row: SnapshotSample>(
+pub(crate) fn original_rows<'a, Row: SnapshotSample + 'a>(
     source: &str,
-    rows: &[Row],
+    rows: impl IntoIterator<Item = &'a Row>,
     mut accepts: impl FnMut(&Row) -> bool,
 ) -> bool {
     let mut keys = BTreeSet::new();
     culprit_model::ids::valid_evidence_key(source)
-        && rows.iter().all(|row| {
+        && rows.into_iter().all(|row| {
             let sample = row.sample_identity();
             sample.source.as_str() == source && row.is_valid() && keys.insert(sample.key) && accepts(row)
         })

@@ -3,8 +3,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
-use super::comparison::{Catalog, ForeignKeyDefinition, TableKey, key};
+use super::comparison::{Catalog, ForeignKeyDefinition};
 use crate::indexes::catalog::{KeyLayout, SearchIndex};
+use crate::table_catalog::{TableKey, folded_key as key};
 use culprit_check_kit::index_definition::{IndexDefinitionMatch, RedactedFilterComparison};
 use culprit_model::{
     EngineId, Environment, Profile,

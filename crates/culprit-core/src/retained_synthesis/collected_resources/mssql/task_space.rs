@@ -14,7 +14,8 @@ pub fn task_space_in(capture: &EvidenceCapture, roster: &culprit_model::Roster) 
     admit_selected(capture, roster)?;
     let engine =
         culprit_model::engine_access::EngineAccess::admitted(roster.require(&capture.source().target.engine())?);
-    let report = culprit_core::analysis::task_space::explain(&observations, Some(&source), engine)?;
+    let report =
+        culprit_mssql::request_work::task_space::report::explain(&observations, Some(&source), engine.grammar())?;
     Ok(CollectedTaskSpaceAnalysis {
         context: culprit_evidence::original_projection::context::from_capture(capture),
         report,

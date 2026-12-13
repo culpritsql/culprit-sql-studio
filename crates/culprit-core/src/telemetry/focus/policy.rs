@@ -28,14 +28,14 @@ impl RequestFocusPolicy for ActivityRequestFocus {
     /// Classify the validated original through its selected native owner only after its receipt matches.
     fn is_output_memory_focus(&self) -> bool {
         self.output_memory_wait().is_some_and(|wait| {
-            crate::engines::native_spec_for_id(&self.target.engine()).native_wait_mechanism(wait)
+            crate::engines::native_spec_for_id(&self.target.engine()).waits().rules.mechanism(wait)
                 == Some(WaitMechanism::ClientResultOutput)
         })
     }
 
     fn is_output_memory_focus_in(&self, owner: culprit_model::ResolvedEngine) -> bool {
         self.output_memory_wait().is_some_and(|wait| {
-            crate::native_spec(owner).native_wait_mechanism(wait) == Some(WaitMechanism::ClientResultOutput)
+            crate::native_spec(owner).waits().rules.mechanism(wait) == Some(WaitMechanism::ClientResultOutput)
         })
     }
 }

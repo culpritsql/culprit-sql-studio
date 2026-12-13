@@ -21,6 +21,7 @@ pub mod scan;
 pub mod selected;
 pub mod session;
 pub mod sql_lint;
+pub mod wait_policy;
 
 fn invalid() -> culprit_model::Error {
     CollectionStop::InvalidPage.error()

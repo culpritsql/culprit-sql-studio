@@ -380,7 +380,7 @@ fn admitted_clickhouse_dashboard_distinguishes_empty_replication_from_unreadable
 #[test]
 fn query_store_capacity_warning_requires_the_settings_owner() {
     use culprit_model::catalog::Setting;
-    use culprit_mssql::agent_jobs::query_store::{CLEANUP_MODE, MAX_SIZE_MB, SIZE_MB};
+    use culprit_mssql::query_store::settings::{CLEANUP_MODE, MAX_SIZE_MB, SIZE_MB};
     use culprit_portable_roster::engine_ids::{MSSQL, POSTGRES};
 
     let warning = t!("view.dashboard.statistics.query_store_full", share = culprit_model::format::percent(0.9));

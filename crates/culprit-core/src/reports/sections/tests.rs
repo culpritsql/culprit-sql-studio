@@ -31,7 +31,12 @@ fn reload(saved: Value) -> culprit_model::Result<SectionSet> {
 fn tasks() -> ReportSection {
     let selected = culprit_portable_roster::builtin_roster().resolve(&origin().engine).unwrap();
     let owner = culprit_model::engine_access::EngineAccess::admitted(selected);
-    let tasks = crate::analysis::task_space::explain(&[], None, owner).unwrap();
+    let tasks = culprit_mssql::request_work::task_space::report::explain::<crate::telemetry::ActivityObservation>(
+        &[],
+        None,
+        owner.grammar(),
+    )
+    .unwrap();
     NativeDetail::TaskSpace(Box::new(tasks)).bind(origin()).unwrap()
 }
 

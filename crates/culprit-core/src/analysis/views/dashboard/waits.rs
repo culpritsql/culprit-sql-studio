@@ -39,8 +39,8 @@ pub(super) fn waits(s: &Snapshot, owner: culprit_model::ResolvedEngine, profile:
 
 pub(super) fn waits_missing(s: &Snapshot, owner: culprit_model::ResolvedEngine, profile: &Profile) -> Tile {
     let family = family_in(&s.server, profile);
-    use crate::engines::MissingWaitEvidence;
-    let mut tile = match crate::native_spec(owner).missing_wait_evidence() {
+    use culprit_check_kit::wait_policy::MissingWaitEvidence;
+    let mut tile = match crate::native_spec(owner).waits().missing {
         MissingWaitEvidence::Unavailable { explanation, source } => {
             let mut tile = Tile::new(TileKey::Waits, TileStatus::Unavailable, culprit_model::i18n::t(explanation, &[]));
             tile.detail = source.and_then(|name| s.source_problem(&[name]));
