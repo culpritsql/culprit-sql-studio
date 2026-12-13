@@ -79,6 +79,40 @@ pub fn append(
     Ok(())
 }
 
+/// Rebuild the answer only when both the exact basis and the whole response
+/// were reopened. A gap can still leave individual checked rows usable.
+pub(in crate::retained_synthesis::checks_synthesis) fn verify_answer(
+    originals: &IncidentReferences<'_>,
+    focus: &SourceReadFocus,
+    answer: &SourceReadAnswer,
+) -> Result<()> {
+    let Some(AnswerOriginals { result, basis: Some((basis, position)) }) = select_originals(originals, focus, answer)?
+    else {
+        return Ok(());
+    };
+    let Some(rows) = culprit_evidence::original_projection::references::answer_rows::<
+        crate::evidence::NativeRange,
+        crate::telemetry::BuiltinCaptureFiles,
+    >(result, focus)?
+    else {
+        return Ok(());
+    };
+    let selected = rows.iter().map(|(receipt, row)| (receipt, *row)).collect::<Vec<_>>();
+    let expected = focus
+        .answer_from_originals(
+            basis.source(),
+            basis.records()[position].row(),
+            result.source(),
+            result.original(),
+            &selected,
+        )
+        .map_err(|_| locate_error!(invalid()))?;
+    if &expected != answer {
+        return Err(locate_error!(invalid()));
+    }
+    Ok(())
+}
+
 pub(in crate::retained_synthesis::checks_synthesis) fn has_original(
     originals: &IncidentReferences<'_>,
     focus: &SourceReadFocus,

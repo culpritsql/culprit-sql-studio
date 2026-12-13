@@ -8,7 +8,8 @@ use culprit_model::{
     CaptureIdentity, Result, error_detail::DeliveryProblem, locate_error, time::ObservationBounds, valid_digest,
 };
 use culprit_protocol::{
-    DiagnosticCaptureRef, DiagnosticEvidenceRef, EvidenceGap, ExportedRecord, RetainedRecord, TelemetryStream,
+    DiagnosticCapturePolicy, DiagnosticCaptureRef, DiagnosticEvidenceRef, EvidenceGap, ExportedRecord, RetainedRecord,
+    TelemetryStream,
 };
 use std::{collections::HashMap, sync::OnceLock};
 
@@ -306,6 +307,46 @@ pub fn ordered_stream<Row: RetainedRecord>(
         }
     }
     Ok(selected)
+}
+
+type AnswerRows<'a, Row> = Vec<(DiagnosticEvidenceRef, &'a ExportedRecord<Row>)>;
+
+/// Only a complete, explicitly requested result can contradict a saved answer's
+/// counts or prove a missing participant. Authenticate each full stream before
+/// applying the same native row selection used by the local journal.
+pub fn answer_rows<'a, D, P>(
+    original: &'a dyn OriginalProjection<ExportProjection<D::Row>>,
+    focus: &P::Focus,
+) -> Result<Option<AnswerRows<'a, D::Row>>>
+where
+    D: EvidenceDomain,
+    P: DiagnosticCapturePolicy<Description = D::Source, Row = D::Row>,
+{
+    let streams = D::streams(original.source());
+    if !original.is_read_complete()
+        || streams.iter().any(|&stream| !original.selected_streams().any(|selected| selected == stream))
+    {
+        return Ok(None);
+    }
+    if streams.is_empty() || original.selected_streams().count() != streams.len() {
+        return Err(locate_error!(invalid()));
+    }
+
+    let mut rows = Vec::new();
+    let mut examined = 0;
+    for &stream in streams {
+        for row in ordered_stream(original, stream)? {
+            examined += 1;
+            if P::retains_record(focus, &row.row().record) {
+                let receipt = ExportProjection::<D::Row>::reference(original.source(), original.original(), row)?;
+                rows.push((receipt, row.row()));
+            }
+        }
+    }
+    if examined != original.records().len() {
+        return Err(locate_error!(invalid()));
+    }
+    Ok(Some(rows))
 }
 
 /// Typed projections of a single authenticated stream, ordered by original ordinal.
