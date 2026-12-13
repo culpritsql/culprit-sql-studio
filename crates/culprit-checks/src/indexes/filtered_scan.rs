@@ -115,7 +115,7 @@ fn qualify<'a>(base: &'a SnapshotBase, host: &dyn Measurements<'a>, group: ScanG
             && !fk.columns.is_empty()
             && fk.columns.iter().all(|column| group.keys.iter().any(|key| key.eq_ignore_ascii_case(column)))
     });
-    let gone = table_gone(&group.table, fields.tables.iter().map(|row| row.index.name.as_str().as_str()), || history);
+    let gone = table_gone(&group.table, fields.tables.iter().map(|row| row.name.as_str()), || history);
     let dropped = group.keys.first().and_then(|first| dropped_index(base, &group.schema, &group.table, first));
     let mut include = Vec::new();
     for hint in group.queries.iter().flat_map(|scan| &scan.plan.index_hints) {
@@ -131,7 +131,7 @@ fn qualify<'a>(base: &'a SnapshotBase, host: &dyn Measurements<'a>, group: ScanG
         {
             for column in &hint.include {
                 if !group.keys.iter().chain(&include).any(|key| key.eq_ignore_ascii_case(column.as_str())) {
-                    include.push(column.clone());
+                    include.push(column.as_str().to_owned());
                 }
             }
         }
@@ -456,7 +456,7 @@ pub fn relation_target_in(database: &str, name: &PlanRelationName) -> Option<(St
     if name.catalog.as_ref().is_some_and(|catalog| catalog.as_str() != database) {
         return None;
     }
-    Some((name.schema.as_ref()?.clone(), name.relation.clone()))
+    Some((name.schema.as_ref()?.as_str().to_owned(), name.relation.as_str().to_owned()))
 }
 
 pub fn plan_target_in(
