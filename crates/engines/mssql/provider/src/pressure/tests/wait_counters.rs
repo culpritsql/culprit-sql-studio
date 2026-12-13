@@ -28,13 +28,14 @@ async fn the_existing_wait_read_retains_benign_nondominant_exact_inputs_without_
         probe.capabilities = crate::probe::observed(if azure { 5 } else { 3 }, Some(16), false);
         let captured = project_history(&probe, history);
         let read = captured.pressure.wait_counters.as_ref().unwrap();
+        assert_eq!(read.sources.len(), 1);
         assert_eq!(read.context.as_ref(), Some(&context));
         assert!(matches!(context, ObservationReadContext::Collector { .. }));
-        assert_eq!(read.coverage.records, 4);
+        assert_eq!(read.sources[0].records, 4);
         assert_eq!(read.observations.len(), 4);
-        assert_eq!(read.observations[0].wait_time_ms.get(), 9_007_199_254_740_993);
-        assert_eq!(read.observations[0].waiting_tasks_count.get(), 9_007_199_254_740_993);
-        assert!(read.observations.iter().all(|row| row.reset_marker() == ResetMarker::Unknown));
+        assert_eq!(read.observations[0].wait_time_ms, "9007199254740993");
+        assert_eq!(read.observations[0].waiting_tasks_count, "9007199254740993");
+        assert!(read.observations.iter().all(|row| row.reset == ResetMarker::Unknown));
         assert!(
             read.observations
                 .iter()
@@ -51,7 +52,7 @@ async fn the_existing_wait_read_retains_benign_nondominant_exact_inputs_without_
                 .as_deref(),
             Some("WRITELOG")
         );
-        assert!(read.observations.iter().any(|row| row.name == "LOGBUFFER"));
+        assert!(read.observations.iter().any(|row| row.wait_type == "LOGBUFFER"));
         assert_eq!(reader.calls.len(), 2);
         assert_eq!(reader.closed, 1);
         assert_eq!(reader.calls[0].limit, crate::waits::MAX_WAIT_TYPES);
@@ -71,12 +72,13 @@ async fn permissions_empty_and_unconfirmed_shutdown_keep_independent_truthful_so
         let history = history_from(&mut reader, false).await;
         let captured = project_history(&lifetimes::probe(None), history);
         let read = captured.pressure.wait_counters.unwrap();
-        assert_eq!(read.coverage.state, expected);
+        assert_eq!(read.sources.len(), 1);
+        assert_eq!(read.sources[0].state, expected);
         assert!(read.observations.is_empty());
-        assert_eq!(read.coverage.records, 0);
+        assert_eq!(read.sources[0].records, 0);
         assert_eq!(reader.closed, 1);
         if shutdown == SourceShutdown::Unconfirmed {
-            assert_eq!(read.coverage.stopped, Some(CollectionStop::CancellationUnconfirmed));
+            assert_eq!(read.sources[0].stopped, Some(CollectionStop::CancellationUnconfirmed));
         }
     }
 }
@@ -95,8 +97,9 @@ async fn terminal_wait_stops_do_not_send_followup_counter_queries_or_publish_par
         let history = history_from(&mut reader, false).await;
         let captured = project_history(&lifetimes::probe(None), history);
         let read = captured.pressure.wait_counters.unwrap();
-        assert_eq!(read.coverage.state, SourceState::Unavailable);
-        assert_eq!(read.coverage.stopped, Some(reason));
+        assert_eq!(read.sources.len(), 1);
+        assert_eq!(read.sources[0].state, SourceState::Unavailable);
+        assert_eq!(read.sources[0].stopped, Some(reason));
         assert!(read.observations.is_empty());
         assert_eq!(reader.calls.len(), 1, "{reason:?}");
         assert_eq!(reader.closed, 1);
@@ -119,13 +122,11 @@ async fn an_inconsistent_original_total_is_retained_and_short_sample_reset_guard
     );
     let captured = project_history(&lifetimes::probe(None), history);
     let read = captured.pressure.wait_counters.unwrap();
-    assert_eq!(read.observations[0].wait_time_ms.get(), 1);
-    assert_eq!(read.observations[0].signal_wait_time_ms.get(), 2);
+    assert_eq!(read.sources.len(), 1);
+    assert_eq!(read.observations[0].wait_time_ms, "1");
+    assert_eq!(read.observations[0].signal_wait_time_ms, "2");
     assert_eq!(read.observations[0].scope, MeasurementScope::Server);
-    assert_eq!(
-        read.observations[0].wait_time_ms.get().checked_sub(read.observations[0].signal_wait_time_ms.get()),
-        None
-    );
-    assert_eq!(read.observations[0].reset_marker(), ResetMarker::Unknown);
+    assert_eq!(read.observations[0].resource_wait_time_ms(), None);
+    assert_eq!(read.observations[0].reset, ResetMarker::Unknown);
     assert_eq!(reader.calls.len(), 2);
 }

@@ -32,11 +32,13 @@ pub fn mssql_pool_current_authority(source: &CollectionDescription) -> Result<Op
 }
 impl crate::telemetry::WaitCounterBinding for WaitCounterObservation {
     fn is_valid_for(&self, engine: culprit_model::EngineId) -> bool {
-        self.is_valid()
-            && self.mechanism == crate::engines::native_spec_for_id(&engine).wait_rules().mechanism(&self.wait_type)
+        self.is_valid() && self.matches_mechanism(crate::engines::native_spec_for_id(&engine).wait_rules())
     }
 
     fn fits_source(&self, source: &CollectionDescription) -> bool {
+        if source.wait_counter_header().is_none() {
+            return false;
+        }
         let authority = match mssql_pool_current_authority(source) {
             Ok(Some(authority)) => authority,
             Ok(None) => {

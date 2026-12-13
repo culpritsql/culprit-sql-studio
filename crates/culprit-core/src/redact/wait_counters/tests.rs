@@ -62,7 +62,7 @@ fn sharing_preserves_exact_counter_semantics_counts_and_partial_body_while_maski
         &mut SourceLabels::new(&snapshot.server.engine, &stamps.lookup()),
     )
     .unwrap();
-    assert!(shared.is_valid_for(culprit_portable_roster::engine_ids::MSSQL));
+    assert!(crate::telemetry::checked_wait_counters(&shared, &culprit_portable_roster::engine_ids::MSSQL).is_some());
     assert_eq!(
         shared.observations.iter().map(WaitCounterObservation::resource_wait_time_ms).collect::<Vec<_>>(),
         before
@@ -104,7 +104,9 @@ fn invalid_originals_and_masking_collisions_are_withheld_with_a_stable_explicit_
             another.wait_type = "private-wait-canary-second".into();
             read.observations.push(another);
             read.sources[0].records = 2;
-            assert!(read.is_valid_for(culprit_portable_roster::engine_ids::MSSQL));
+            assert!(
+                crate::telemetry::checked_wait_counters(&read, &culprit_portable_roster::engine_ids::MSSQL).is_some()
+            );
             let shared_token = RedactionToken::parse(&format!("redacted-{}", "e".repeat(64))).unwrap();
             colliding_stamps = Some(RedactionStamps::from_entries(BTreeMap::from([
                 ((SensitiveKind::WaitType, "private-wait-canary".into()), shared_token.clone()),
@@ -182,7 +184,7 @@ fn source_outcomes_and_native_context_use_existing_snapshot_privacy_policy() {
     crate::redact::stamp_snapshot_for_test(&mut snapshot);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     let read = shared.pressure.as_ref().unwrap().native.wait_counters.as_ref().unwrap();
-    assert!(read.is_valid_for(culprit_portable_roster::engine_ids::MSSQL));
+    assert!(crate::telemetry::checked_wait_counters(&read, &culprit_portable_roster::engine_ids::MSSQL).is_some());
     assert!(shared.sources.iter().any(|source| *source.source == *read.sources[0].source));
     let encoded = serde_json::to_string(&shared).unwrap();
     assert!(!encoded.contains("private-host-canary"));

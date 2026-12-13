@@ -86,8 +86,8 @@ fn original_membership_brackets_current_data_without_claiming_process_incarnatio
             })
             .is_ok()
     );
-    let read = WaitCounterSnapshot::from_source(&source, vec![row()], true).unwrap();
-    assert!(read.is_valid_for(culprit_portable_roster::engine_ids::MSSQL));
+    let read = source.wait_counter_snapshot(vec![row()], true).unwrap();
+    assert!(crate::telemetry::checked_wait_counters(&read, &culprit_portable_roster::engine_ids::MSSQL).is_some());
     let context = read.context.as_ref().unwrap().native().unwrap();
     assert_eq!(context.database_writable, Some(true));
     assert_eq!(context.partition, SourcePartition::Target);
@@ -143,9 +143,9 @@ fn unqualified_pool_visibility_must_be_unavailable_and_cannot_publish_rows_or_he
             None,
         )];
         assert!(source.partition_is_consistent());
-        let read = WaitCounterSnapshot::from_source(&source, vec![], true).unwrap();
+        let read = source.wait_counter_snapshot(vec![], true).unwrap();
         assert_eq!(read.sources[0].state, SourceState::Unavailable);
-        assert!(WaitCounterSnapshot::from_source(&source, vec![row()], true).is_err());
+        assert!(source.wait_counter_snapshot(vec![row()], true).is_err());
     }
 }
 #[test]
@@ -178,7 +178,7 @@ fn changed_native_member_pool_role_database_and_clock_refuse_one_original_author
             _ => authority.after.engine_edition = 3,
         }
         assert!(!source.partition_is_consistent(), "{index}");
-        assert!(WaitCounterSnapshot::from_source(&source, vec![row()], true).is_err());
+        assert!(source.wait_counter_snapshot(vec![row()], true).is_err());
     }
 }
 #[test]
@@ -193,7 +193,7 @@ fn generic_pool_snapshot_foreign_engine_and_wrong_scope_reset_cannot_launder_poo
             _ => changed.source = "other".into(),
         }
         assert!(!changed.fits_source(&source));
-        assert!(WaitCounterSnapshot::from_source(&source, vec![changed], true).is_err());
+        assert!(source.wait_counter_snapshot(vec![changed], true).is_err());
     }
     let mut generic = source.clone();
     generic.observation = SourceObservation::plain_snapshot(source.observation.snapshot().unwrap().clone());
@@ -207,7 +207,7 @@ fn generic_pool_snapshot_foreign_engine_and_wrong_scope_reset_cannot_launder_poo
 #[test]
 fn nullable_native_tier_visibility_and_saved_authority_are_required_serialized_fields() {
     let source = source();
-    let read = WaitCounterSnapshot::from_source(&source, vec![row()], true).unwrap();
+    let read = source.wait_counter_snapshot(vec![row()], true).unwrap();
     let original = serde_json::to_value(&read).unwrap();
     let mut missing = original.clone();
     missing.as_object_mut().unwrap().remove("pool_current");
@@ -226,24 +226,24 @@ fn nullable_native_tier_visibility_and_saved_authority_are_required_serialized_f
 #[test]
 fn collector_clock_cannot_replace_pool_native_scope_authority() {
     let source = source();
-    let mut read = WaitCounterSnapshot::from_source(&source, vec![row()], true).unwrap();
+    let mut read = source.wait_counter_snapshot(vec![row()], true).unwrap();
     read.pool_current = None;
     read.context = Some(ObservationReadContext::Collector {
         observed_from: "2026-11-21T00:00:01Z".into(),
         observed_until: "2026-11-21T00:00:02Z".into(),
     });
-    assert!(!read.is_valid_for(culprit_portable_roster::engine_ids::MSSQL));
+    assert!(crate::telemetry::checked_wait_counters(&read, &culprit_portable_roster::engine_ids::MSSQL).is_none());
 }
 
 #[test]
 fn partial_original_body_preserves_native_count_without_manufacturing_empty_or_a_new_reset() {
     let source = source();
-    let read = WaitCounterSnapshot::from_source(&source, vec![], false).unwrap();
+    let read = source.wait_counter_snapshot(vec![], false).unwrap();
     assert_eq!(read.sources[0].records, 1);
     assert!(read.observations.is_empty());
     assert!(!read.read_complete);
     assert!(read.is_valid());
-    assert!(WaitCounterSnapshot::from_source(&source, vec![], true).is_err());
+    assert!(source.wait_counter_snapshot(vec![], true).is_err());
 }
 
 mod native;

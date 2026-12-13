@@ -147,7 +147,7 @@ fn explain_wait_counters(capture: CompletedSnapshot) -> Result<LocalWaitCounters
         })
         .collect::<Result<Vec<_>>>()?;
     let (rows, references) = rows.into_iter().unzip();
-    let read = Box::new(WaitCounterSnapshot::from_source(capture.source(), rows, capture.is_read_complete())?);
+    let read = Box::new(capture.source().wait_counter_snapshot(rows, capture.is_read_complete())?);
     let report = Box::new(culprit_core::analysis::wait_counters::explain(&read, capture.source().target.engine())?);
     Ok(LocalWaitCounters {
         read,

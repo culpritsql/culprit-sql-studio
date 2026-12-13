@@ -590,6 +590,7 @@ fn export_protocol_declarations() {
     reports::wait_counter_report::WaitCounterIssue::export(&config).unwrap();
     reports::wait_counter_report::WaitCounterReport::export(&config).unwrap();
     wait_semantics::WaitCounterObservation::export(&config).unwrap();
+    wait_semantics::snapshot::WaitCounterSnapshot::<()>::export(&config).unwrap();
     ActivityPolicy::export(&config).unwrap();
     FleetInventory::<(), ()>::export(&config).unwrap();
     FleetSchedule::<()>::export(&config).unwrap();

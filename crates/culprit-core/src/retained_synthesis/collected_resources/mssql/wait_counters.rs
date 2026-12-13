@@ -28,7 +28,9 @@ fn wait_counters_impl(
         SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WaitCounters)),
     )?;
     let observations = sources.into_iter().flat_map(CapturedRows::into_rows).cloned().collect();
-    let read = WaitCounterSnapshot::from_source(capture.source(), observations, capture.is_read_complete())
+    let read = capture
+        .source()
+        .wait_counter_snapshot(observations, capture.is_read_complete())
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     let engine = match roster {
         Some(roster) => {

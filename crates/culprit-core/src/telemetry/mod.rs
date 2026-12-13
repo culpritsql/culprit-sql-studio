@@ -290,7 +290,7 @@ pub use statement_counters::{StatementCounterEvidence, StatementCounterSnapshot}
 pub use subject::{CollectionResource, MAX_DISCOVERED_RESOURCES, MAX_RESOURCE_COLLECTIONS, ResourceDiscoveryRequest};
 pub use task_space::{TaskSpaceObservation, TaskSpaceSnapshot};
 pub use tuning::{TuningFact, TuningObservation};
-pub use wait_semantics::WaitCounterBinding;
+pub use wait_semantics::{WaitCounterBinding, checked_wait_counters};
 pub use yugabyte::StorageWaitObservation;
 
 /// Only admitted focused selections can choose a recipe or a scope.
