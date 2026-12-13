@@ -113,3 +113,49 @@ fn digest_and_exports_preserve_literal_dependent_plugin_decisions_and_query_link
         assert!(!published.contains(PRIVATE_FIX), "{published}");
     }
 }
+
+#[test]
+fn native_advice_appended_after_ranking_masks_identifiers_and_preserves_links() {
+    let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+    let (owner, roster) = fixture_scope(&snapshot);
+    let source = culprit_core::analysis::analyze_admitted(snapshot, &[], roster, owner).unwrap();
+    let admitted = resolve_report(&source, roster).unwrap();
+    let view = digest_view(&admitted).unwrap();
+    let (engine, plans) = scope(owner, roster);
+    let mut digest = view.digest(None, 100, 5, engine, plans).unwrap();
+    let selected = digest.findings.first().unwrap().id.clone();
+    let unsafe_name = || format!("column = N'{MARKER}'");
+    let sql = || Some(SuggestedSql::user_statement(format!("SELECT N'{PRIVATE_FIX}'")));
+    let advice = digest.index_advice.as_mut().unwrap();
+    advice.create.push(culprit_core::DigestIndexCreate {
+        table: "shop.orders".into(),
+        keys: vec!["tenant".into(), unsafe_name()],
+        include: vec![unsafe_name()],
+        source: "azure".into(),
+        reason: String::new(),
+        db_time_share: None,
+        sql: sql(),
+        finding: Some(selected.clone()),
+    });
+    advice.drop.push(culprit_core::DigestIndexDrop {
+        kind: "azure".into(),
+        table: "shop.orders".into(),
+        index: unsafe_name(),
+        keys: vec![unsafe_name()],
+        other: Some(unsafe_name()),
+        size_bytes: None,
+        reason: String::new(),
+        sql: sql(),
+        finding: Some(selected),
+    });
+    let published = with_details_in(&admitted, &view, digest, None, None).unwrap();
+    let advice = published.index_advice.as_ref().unwrap();
+    let create = advice.create.last().unwrap();
+    let drop = advice.drop.last().unwrap();
+    assert_eq!(create.keys[0], "tenant");
+    assert_eq!(create.finding.as_ref(), Some(&published.findings[0].id));
+    assert_eq!(drop.finding, create.finding);
+    let wire = serde_json::to_string(advice).unwrap();
+    assert!(!wire.contains(MARKER));
+    assert!(!wire.contains(PRIVATE_FIX));
+}

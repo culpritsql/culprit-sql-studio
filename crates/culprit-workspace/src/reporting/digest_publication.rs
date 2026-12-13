@@ -2,11 +2,11 @@
 //! Keep raw keys through grouping, advisor linkage, and detail lookup. Translate once at publication.
 
 use crate::presentation::{
-    disclosure::project_advice_relation,
+    disclosure::digest_advice,
     mask::{IdentityMasker, mask_finding_id_for_redaction, unique_finding_match},
 };
 use culprit_core::{Digest, DigestFinding, Report};
-use culprit_model::{REDACTED_PLACEHOLDER, SuggestedSql, disclosure::SqlDisclosure};
+use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::{
     ResolvedEngine,
     error::{Error, Result},
@@ -79,23 +79,8 @@ impl<'a> PublicIds<'a> {
         rows.iter_mut().try_for_each(|row| self.publish_id(&mut row.id))
     }
 
-    fn advice(
-        &self,
-        table: &mut String,
-        finding: &mut Option<String>,
-        sql: &mut Option<SuggestedSql>,
-        policy: SqlDisclosure,
-    ) -> Result<()> {
+    fn link(&self, finding: &mut Option<String>) {
         *finding = finding.as_deref().and_then(|id| self.0.get(id)).cloned();
-        *sql = sql.as_ref().map(|sql| policy.redact_suggested(sql)).transpose()?;
-        *table = if let Some((schema, name)) = table.split_once('.') {
-            let (mut schema, mut name) = (schema.to_owned(), name.to_owned());
-            project_advice_relation(&mut schema, &mut name, policy);
-            format!("{schema}.{name}")
-        } else {
-            policy.object_name(table).unwrap_or_else(|| REDACTED_PLACEHOLDER.into())
-        };
-        Ok(())
     }
 }
 
@@ -124,12 +109,12 @@ pub(super) fn project(
         }
     }
     if let Some(advice) = &mut digest.index_advice {
-        let policy = SqlDisclosure::redacted(owner);
+        digest_advice(advice, SqlDisclosure::redacted(owner))?;
         for create in &mut advice.create {
-            ids.advice(&mut create.table, &mut create.finding, &mut create.sql, policy)?;
+            ids.link(&mut create.finding);
         }
         for drop in &mut advice.drop {
-            ids.advice(&mut drop.table, &mut drop.finding, &mut drop.sql, policy)?;
+            ids.link(&mut drop.finding);
         }
     }
     Ok(())
