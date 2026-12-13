@@ -9,7 +9,7 @@ use culprit_mssql::{
 use culprit_mssql::native_failures::extended_events::MssqlExtendedEventsSnapshot;
 use culprit_mssql_portable::plan::MssqlExtendedEventObservation;
 
-use culprit_model::{ActivityKey, error_detail::CollectionStop, identity::NativeIdentity};
+use culprit_model::{ActivityKey, identity::NativeIdentity};
 use culprit_protocol::NativeReadContext;
 
 mod logical_capture;
@@ -181,7 +181,7 @@ pub type MssqlFact = culprit_mssql::facts::MssqlFact<
     CapturedOperationalRead,
     RecordedChangeCaptureHistories,
     CompilationSnapshot,
-    MssqlAgentJobsSnapshot,
+    crate::Observation,
     CleanupSnapshot,
     StorageRead,
     CompilerAdmissionSnapshot,
@@ -197,16 +197,6 @@ pub type MssqlFact = culprit_mssql::facts::MssqlFact<
 
 pub(crate) trait MssqlHostFact {
     fn captured_question(&self) -> Option<crate::telemetry::SourceReadQuestion>;
-    fn jobs_from_source(
-        &self,
-        source: &CollectionDescription,
-        observations: Vec<crate::Observation>,
-        read_complete: bool,
-    ) -> culprit_model::error::Result<Self>
-    where
-        Self: Sized;
-    fn is_valid_jobs_read(&self) -> bool;
-    fn jobs_context(&self) -> Option<&NativeReadContext>;
     fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool;
     fn matches_current_request_work_snapshot(
         &self,
@@ -221,38 +211,6 @@ impl MssqlHostFact for MssqlFact {
         match self {
             Self::SourceQuestion(question) => Some(SourceReadQuestion::Mssql(*question)),
             Self::ReadableSecondaryRecoveryScope => Some(SourceReadQuestion::ReadableSecondaryRecovery),
-            _ => None,
-        }
-    }
-
-    fn jobs_from_source(
-        &self,
-        source: &CollectionDescription,
-        observations: Vec<crate::Observation>,
-        read_complete: bool,
-    ) -> culprit_model::error::Result<Self> {
-        match self {
-            Self::MssqlAgentJobsScope { .. } => {
-                let snapshot = MssqlAgentJobsSnapshot::from_source(source, observations)?;
-                if !snapshot.is_valid_read(read_complete) {
-                    return Err(CollectionStop::InvalidPage.error());
-                }
-                Ok(Self::AgentJobs { snapshot: Box::new(snapshot), read_complete })
-            }
-            _ => Err(CollectionStop::InvalidPage.error()),
-        }
-    }
-
-    fn is_valid_jobs_read(&self) -> bool {
-        match self {
-            Self::AgentJobs { snapshot, read_complete } => snapshot.is_valid_read(*read_complete),
-            _ => false,
-        }
-    }
-
-    fn jobs_context(&self) -> Option<&NativeReadContext> {
-        match self {
-            Self::AgentJobs { snapshot, .. } => Some(&snapshot.context),
             _ => None,
         }
     }

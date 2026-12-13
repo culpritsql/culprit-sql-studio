@@ -202,9 +202,14 @@ fn read() -> Box<TimescaleJobsSnapshot> {
             }),
         ),
     };
-    let read = crate::telemetry::timescale_jobs_from_source(&source, rows).unwrap();
-    assert!(read.is_valid(), "fixture must be authentic typed state and run evidence");
-    Box::new(read)
+    use crate::facts::{EngineFact, PostgresFact};
+    let EngineFact::Postgres(PostgresFact::TimescaleJobs { snapshot, read_complete: true }) =
+        EngineFact::jobs_from_source(&source, rows, true).unwrap()
+    else {
+        panic!("complete Timescale inventory")
+    };
+    assert!(snapshot.is_valid(), "fixture must be authentic typed state and run evidence");
+    snapshot
 }
 fn snapshot(read: Box<TimescaleJobsSnapshot>) -> SnapshotDraft {
     let mut snapshot: SnapshotDraft =

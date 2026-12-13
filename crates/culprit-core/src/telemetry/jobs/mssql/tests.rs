@@ -1,5 +1,6 @@
 use super::MssqlAgentJobsSnapshot;
 use crate::SnapshotDraft as Snapshot;
+use crate::facts::{EngineFact, MssqlFact};
 use crate::telemetry::{
     CollectionDescription, DiagnosticOriginalCondition, ExportedRecord, SnapshotDataset, SourceObservation,
     StateSnapshotDescription, TelemetryRecord,
@@ -162,7 +163,12 @@ fn canonical_native_groups_keep_local_tokens_nullable_values_and_original_counts
         .unwrap();
         assert_eq!(exported.record, TelemetryRecord::Operational(row.clone()));
     }
-    let restored = MssqlAgentJobsSnapshot::from_source(&source, read.observations.clone()).unwrap();
+    let EngineFact::Mssql(MssqlFact::AgentJobs { snapshot, read_complete: true }) =
+        EngineFact::jobs_from_source(&source, read.observations.clone(), true).unwrap()
+    else {
+        panic!("complete Agent inventory")
+    };
+    let restored = *snapshot;
     assert!(restored.is_valid_read(true));
     assert_eq!(restored.context, read.context);
     assert_eq!(restored.sources, read.sources);
@@ -254,7 +260,12 @@ fn native_scope_profile_membership_duplicates_and_every_body_row_are_checked_bef
 fn incomplete_archive_bodies_preserve_original_source_population_and_never_become_complete_or_healthy_empty() {
     let original = read();
     let source = description(&original);
-    let read = MssqlAgentJobsSnapshot::from_source(&source, vec![]).unwrap();
+    assert!(EngineFact::jobs_from_source(&source, vec![], true).is_err());
+    let EngineFact::Mssql(MssqlFact::AgentJobs { snapshot: read, read_complete: false }) =
+        EngineFact::jobs_from_source(&source, vec![], false).unwrap()
+    else {
+        panic!("partial Agent inventory")
+    };
     assert!(!read.is_valid_read(true));
     assert!(read.is_valid_read(false));
     assert_eq!(read.sources, original.sources);

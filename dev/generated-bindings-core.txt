@@ -101,7 +101,6 @@ MaintenanceProgressEntry.ts MaintenanceProgressReport.ts
 MetadataQueueCascade.ts
 MetadataQueueEvidence.ts
 MetadataQueueReport.ts MetadataQueueResource.ts
-MssqlAgentJobsSnapshot.ts
 MssqlAnswer.ts
 MssqlCaptureAnalysis.ts
 MssqlDiagnosticFocus.ts
