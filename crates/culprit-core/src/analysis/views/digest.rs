@@ -1,5 +1,6 @@
 //! The digest: one report, compared with the previous one when there is one, in the few facts a scheduled job posts.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::analysis::checks::identities::{tuning_create_index_finding_id, tuning_drop_index_finding_id};
@@ -40,11 +41,8 @@ pub fn digest_in(
     engine: EngineAccess,
     plans: CheckPlans<'_>,
 ) -> culprit_model::error::Result<Digest> {
-    let baseline = previous.filter(|p| p.snapshot.report_comparison(&report.snapshot).allows_comparison()).map(|p| {
-        let findings = p.findings.iter().filter(|f| !f.inactive).map(core_finding_to_digest).collect::<Vec<_>>();
-        (culprit_model::identity::ScanReference::of(&p.snapshot), findings)
-    });
-    build(report, baseline, top, top_queries, (engine, plans))
+    let advice = crate::analysis::index_advice_in(report, engine, plans)?;
+    DigestView::original(report).digest(previous.map(DigestView::original).as_ref(), top, top_queries, engine, advice)
 }
 
 pub fn digest_since_in(
@@ -55,17 +53,109 @@ pub fn digest_since_in(
     engine: EngineAccess,
     plans: CheckPlans<'_>,
 ) -> culprit_model::error::Result<Digest> {
-    let baseline = previous.comparison(&report.snapshot).allows_comparison().then(|| {
-        (
-            culprit_model::identity::ScanReference {
-                id: None,
-                taken_at: previous.taken_at.clone(),
-                database: previous.identity.clone(),
-            },
-            previous.findings.clone(),
-        )
-    });
-    build(report, baseline, top, top_queries, (engine, plans))
+    let advice = crate::analysis::index_advice_in(report, engine, plans)?;
+    DigestView::original(report).since(previous, top, top_queries, engine, advice)
+}
+
+/// Decision evidence and display fields for the same scan. Redaction never changes
+/// eligibility, ranking, absence evidence, event baselines, or the findings chosen.
+pub struct DigestView<'a> {
+    report: &'a Report,
+    snapshot: Cow<'a, crate::SnapshotDraft>,
+    findings: Cow<'a, [Finding]>,
+    headline: Cow<'a, str>,
+}
+
+impl<'a> DigestView<'a> {
+    fn original(report: &'a Report) -> Self {
+        Self {
+            report,
+            snapshot: Cow::Borrowed(&report.snapshot),
+            findings: Cow::Borrowed(&report.findings),
+            headline: Cow::Borrowed(&report.summary.headline),
+        }
+    }
+
+    /// Keep private join keys until the publisher can issue scoped public IDs.
+    /// The intermediate view is deliberately not serializable.
+    pub fn redacted(source: &crate::ResolvedReport<'a>) -> culprit_model::error::Result<Self> {
+        let report = source.wire();
+        let snapshot = crate::redact::redact_snapshot_in(source.snapshot())?;
+        let findings = report
+            .findings
+            .iter()
+            .map(|finding| crate::redact::redact_finding_in(finding, source.snapshot()))
+            .collect::<culprit_model::error::Result<Vec<_>>>()?;
+        let headline = report
+            .summary
+            .headline_message
+            .clone()
+            .map(|mut message| {
+                culprit_model::redact::redact_recorded_message(&mut message, &|_| {
+                    culprit_model::REDACTED_PLACEHOLDER.into()
+                });
+                message.render()
+            })
+            .unwrap_or_else(|| culprit_model::REDACTED_PLACEHOLDER.into());
+        Ok(Self {
+            report,
+            snapshot: Cow::Owned(snapshot),
+            findings: Cow::Owned(findings),
+            headline: Cow::Owned(headline),
+        })
+    }
+
+    pub fn snapshot(&self) -> &crate::SnapshotDraft {
+        &self.snapshot
+    }
+
+    pub fn findings(&self) -> &[Finding] {
+        &self.findings
+    }
+
+    fn inputs(&self) -> impl Iterator<Item = DigestFindingInput<'_, PlanBaseline>> {
+        self.report.findings.iter().zip(self.findings()).map(|(raw, display)| finding_input(raw, display))
+    }
+
+    pub fn digest(
+        &self,
+        previous: Option<&Self>,
+        top: usize,
+        top_queries: usize,
+        engine: EngineAccess,
+        advice: crate::IndexAdvice,
+    ) -> culprit_model::error::Result<Digest> {
+        let baseline = previous
+            .filter(|p| p.report.snapshot.report_comparison(&self.report.snapshot).allows_comparison())
+            .map(|p| {
+                let findings =
+                    p.inputs().filter(|f| !f.inactive).map(|f| map_finding(portable::finding_item(&f, None))).collect();
+                (culprit_model::identity::ScanReference::of(&p.report.snapshot), findings)
+            });
+        build(self, baseline, top, top_queries, engine, advice)
+    }
+
+    pub fn since(
+        &self,
+        previous: &Digest,
+        top: usize,
+        top_queries: usize,
+        engine: EngineAccess,
+        advice: crate::IndexAdvice,
+    ) -> culprit_model::error::Result<Digest> {
+        // An imported digest can only carry the published identity.
+        let baseline = previous.comparison(self.snapshot()).allows_comparison().then(|| {
+            (
+                culprit_model::identity::ScanReference {
+                    id: None,
+                    taken_at: previous.taken_at.clone(),
+                    database: previous.identity.clone(),
+                },
+                previous.findings.clone(),
+            )
+        });
+        build(self, baseline, top, top_queries, engine, advice)
+    }
 }
 
 type Baseline = (culprit_model::identity::ScanReference, Vec<DigestFinding>);
@@ -99,36 +189,36 @@ fn select_comparison_evidence(report: &Report, baseline: Option<&Baseline>) -> C
 }
 
 fn build(
-    report: &Report,
+    view: &DigestView<'_>,
     baseline: Option<Baseline>,
     top: usize,
     top_queries: usize,
-    admitted: (EngineAccess, CheckPlans<'_>),
+    engine: EngineAccess,
+    advice: crate::IndexAdvice,
 ) -> culprit_model::error::Result<Digest> {
-    let (engine, plans) = admitted;
-    let advice = crate::analysis::index_advice_in(report, engine, plans)?;
-    let finding_inputs: Vec<DigestFindingInput<'_, PlanBaseline>> = report.findings.iter().map(finding_input).collect();
+    let report = view.report;
+    let finding_inputs: Vec<_> = view.inputs().collect();
     let active_inputs: Vec<&DigestFindingInput<'_, PlanBaseline>> =
         finding_inputs.iter().filter(|f| f.is_actionable()).collect();
     let active_core: Vec<&Finding> = report.findings.iter().filter(|f| f.is_actionable()).collect();
     let previous_at =
         baseline.as_ref().and_then(|(reference, _)| culprit_model::UtcInstant::parse(&reference.taken_at).ok());
-    let paired = report.snapshot.checked_pair()?;
+    let paired = view.snapshot.checked_pair()?;
     let comparison = select_comparison_evidence(report, baseline.as_ref());
     let portable_baseline = baseline.map(|(reference, findings)| DigestBaseline {
         taken_at: reference.taken_at,
         findings: findings.into_iter().map(digest_finding_to_output).collect(),
     });
-    let top_queries_out = heaviest_queries(report, &active_inputs, top_queries, engine.profile());
+    let top_queries_out = heaviest_queries(view, &active_inputs, top_queries, engine.profile())?;
     let index_advice_out = index_advice(report, advice, &active_core, top);
     let deadlocks_out =
-        deadlocks(report, previous_at.as_ref().map(culprit_model::UtcInstant::as_str), top, engine.profile());
+        deadlocks(view, previous_at.as_ref().map(culprit_model::UtcInstant::as_str), top, engine.profile());
 
     let output = portable::compose(DigestComposeInput {
         base: paired.base(),
         findings: &finding_inputs,
-        headline: &report.summary.headline,
-        measurement: report.snapshot.identified_measurement(),
+        headline: &view.headline,
+        measurement: view.snapshot.identified_measurement(),
         comparison,
         baseline: portable_baseline,
         top_queries: top_queries_out,
@@ -139,10 +229,10 @@ fn build(
     Ok(map_digest(output))
 }
 
-fn finding_input(f: &Finding) -> DigestFindingInput<'_, PlanBaseline> {
+fn finding_input<'a>(f: &'a Finding, display: &'a Finding) -> DigestFindingInput<'a, PlanBaseline> {
     DigestFindingInput {
         id: f.id.as_str(),
-        title: &f.title,
+        title: &display.title,
         severity: f.severity,
         actionability: f.actionability,
         verification_basis: f.verification_basis,
@@ -150,16 +240,12 @@ fn finding_input(f: &Finding) -> DigestFindingInput<'_, PlanBaseline> {
         subject_kind: f.subject.kind,
         subject_name: &f.subject.name,
         db_time_share: f.impact.db_time_share,
-        impact_label: &f.impact.label,
+        impact_label: &display.impact.label,
         check: &f.check,
         queries: f.queries.iter().map(|q| q.id.as_str()).collect(),
         event_count: event_count(f),
         plan_baseline: f.facts.plan_baseline.as_ref(),
     }
-}
-
-fn core_finding_to_digest(f: &Finding) -> DigestFinding {
-    map_finding(portable::finding_item(&finding_input(f), None))
 }
 
 fn absence_assessed(report: &Report, finding: &DigestFinding) -> bool {
@@ -174,23 +260,32 @@ fn absence_assessed(report: &Report, finding: &DigestFinding) -> bool {
 }
 
 fn heaviest_queries(
-    report: &Report,
+    view: &DigestView<'_>,
     active: &[&DigestFindingInput<'_, PlanBaseline>],
     n: usize,
     profile: &Profile,
-) -> Vec<DigestTopQueryOutput> {
-    let s = &report.snapshot;
-    let Some(w) = &s.workload else { return Vec::new() };
-    let candidates = crate::analysis::support::app_queries_with_profile(s, profile)
-        .map(|q| DigestQueryCandidate {
-            query: q,
+) -> culprit_model::error::Result<Vec<DigestTopQueryOutput>> {
+    let s = &view.report.snapshot;
+    let Some(w) = &s.workload else { return Ok(Vec::new()) };
+    let mut display = view.snapshot.queries().iter();
+    let mut originals = s.queries().iter();
+    let mut candidates = Vec::new();
+    for q in crate::analysis::support::app_queries_with_profile(s, profile) {
+        let (_, query) = originals
+            .by_ref()
+            .zip(display.by_ref())
+            .find(|(source, _)| std::ptr::eq(*source, q))
+            .filter(|(_, masked)| masked.id == q.id)
+            .ok_or(culprit_model::EngineRefusal::InvalidSource)?;
+        candidates.push(DigestQueryCandidate {
+            query,
             is_history: crate::analysis::query_is_history(s, q),
             stopped: crate::analysis::query_stopped(s, q).is_some(),
             statement_share: w.statement_share(q),
             statement_mean_ms: w.statement_mean_ms(q),
-        })
-        .collect();
-    portable::heaviest_queries(candidates, active, w.total_time_ms, profile.grammar(), n)
+        });
+    }
+    Ok(portable::heaviest_queries(candidates, active, w.total_time_ms, profile.grammar(), n))
 }
 
 /// The index advisor's plan, capped at `top` per list, with Azure SQL's own recommendations after it.
@@ -282,8 +377,8 @@ fn index_advice(
     portable::compose_index_advice(create, drop, advice.counters, advice.notes, top)
 }
 
-fn deadlocks(report: &Report, previous_at: Option<&str>, top: usize, profile: &Profile) -> DigestDeadlocksOutput {
-    let s = &report.snapshot;
+fn deadlocks(view: &DigestView<'_>, previous_at: Option<&str>, top: usize, profile: &Profile) -> DigestDeadlocksOutput {
+    let s = view.snapshot();
     let missing_note = s.deadlocks.is_none().then(|| {
         s.source_problem(&[culprit_model::coverage::sources::DEADLOCKS]).or_else(|| {
             s.notes
@@ -294,9 +389,14 @@ fn deadlocks(report: &Report, previous_at: Option<&str>, top: usize, profile: &P
                 .map(|n| n.message.to_string())
         })
     });
-    portable::deadlocks(s.deadlocks.as_ref(), missing_note.flatten(), previous_at, top, |statement| {
-        portable::one_line(statement, profile.grammar())
-    })
+    portable::projected_deadlocks(
+        s.deadlocks.as_ref(),
+        view.report.snapshot.deadlocks.as_ref(),
+        missing_note.flatten(),
+        previous_at,
+        top,
+        |statement| portable::one_line(statement, profile.grammar()),
+    )
 }
 
 /// The original retained total, independent of whether its native population can be compared across captures.
@@ -1216,6 +1316,25 @@ mod tests {
             ..Default::default()
         });
         r
+    }
+
+    #[test]
+    fn masked_deadlock_tables_do_not_merge_independent_patterns() {
+        let source = with_deadlocks(vec![
+            deadlock("2026-10-11T11:00:00Z", "opposite-order", &["first.orders"]),
+            deadlock("2026-10-11T10:00:00Z", "opposite-order", &["second.orders"]),
+            deadlock("2026-10-11T09:00:00Z", "opposite-order", &["first.orders"]),
+        ]);
+        let original = source.snapshot.deadlocks.as_ref().unwrap();
+        let mut displayed = original.clone();
+        for deadlock in &mut displayed.deadlocks {
+            deadlock.objects = vec!["….orders".into()];
+        }
+        let result =
+            super::portable::projected_deadlocks(Some(&displayed), Some(original), None, None, 10, str::to_owned);
+        assert_eq!(result.count, Some(3));
+        assert_eq!(result.patterns.iter().map(|p| p.count).collect::<Vec<_>>(), [2, 1]);
+        assert!(result.patterns.iter().all(|pattern| pattern.tables == ["….orders"]));
     }
 
     #[test]

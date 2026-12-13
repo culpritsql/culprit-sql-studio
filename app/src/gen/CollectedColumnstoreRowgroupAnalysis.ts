@@ -3,6 +3,7 @@ import type { CollectedEvidenceContext } from "./CollectedEvidenceContext";
 import type { CollectionDescription } from "./CollectionDescription";
 import type { ColumnstoreRowgroupReport } from "./ColumnstoreRowgroupReport";
 import type { ExportedRecord } from "./ExportedRecord";
+import type { NativeReadContext } from "./NativeReadContext";
 import type { TelemetryRecord } from "./TelemetryRecord";
 
-export type CollectedColumnstoreRowgroupAnalysis = { context: CollectedEvidenceContext<CollectionDescription, ExportedRecord<TelemetryRecord>>, report: ColumnstoreRowgroupReport, };
+export type CollectedColumnstoreRowgroupAnalysis = { context: CollectedEvidenceContext<CollectionDescription, ExportedRecord<TelemetryRecord>>, report: ColumnstoreRowgroupReport<NativeReadContext>, };

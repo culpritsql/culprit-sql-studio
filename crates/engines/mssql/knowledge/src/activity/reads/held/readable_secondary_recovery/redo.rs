@@ -92,7 +92,7 @@ pub async fn read<R: SqlServerSession>(
     }
     Ok(point)
 }
-const SQL: &str = r#"DECLARE /* culprit */ @at datetime2=SYSUTCDATETIME();
+pub(crate) const SQL: &str = r#"DECLARE /* culprit */ @at datetime2=SYSUTCDATETIME();
 SELECT /* culprit */ DB_ID() AS selected_database_id,CONVERT(nvarchar(60),DATABASEPROPERTYEX(DB_NAME(),N'Updateability')) AS updateability,
  CONVERT(varchar(40),@at,126)+'Z' AS observed_at,r.session_id AS redo_session_id,r.request_id AS redo_request_id,
  CONVERT(varchar(40),CAST(r.start_time AS datetime2),126) AS redo_started,r.redo_generation,r.command AS redo_command,

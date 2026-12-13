@@ -3,6 +3,7 @@ import type { CollectedEvidenceContext } from "./CollectedEvidenceContext";
 import type { CollectionDescription } from "./CollectionDescription";
 import type { ExportedRecord } from "./ExportedRecord";
 import type { HyperscaleLogComponentReport } from "./HyperscaleLogComponentReport";
+import type { NativeReadContext } from "./NativeReadContext";
 import type { TelemetryRecord } from "./TelemetryRecord";
 
-export type CollectedHyperscaleLogComponentAnalysis = { context: CollectedEvidenceContext<CollectionDescription, ExportedRecord<TelemetryRecord>>, report: HyperscaleLogComponentReport, };
+export type CollectedHyperscaleLogComponentAnalysis = { context: CollectedEvidenceContext<CollectionDescription, ExportedRecord<TelemetryRecord>>, report: HyperscaleLogComponentReport<NativeReadContext>, };

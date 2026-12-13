@@ -6,7 +6,6 @@ pub use super::cache_entry_memory::bounded_budget as cache_entry_memory;
 pub use super::change_capture::bounded_budget as change_capture;
 pub use super::cleanup::bounded_budget as cleanup;
 pub use super::columnstore_rowgroups::bounded_budget as columnstore_rowgroups;
-pub use super::compilation::bounded_budget as compilation;
 pub use super::compiler_admission::focused_budget as compiler_admission;
 pub use super::counter_capture::memory_failure_budget as memory_failure;
 pub use super::current_execution_profile::bounded_budget as current_execution_profile;
@@ -33,6 +32,7 @@ pub use super::worker_starvation::bounded_budget as worker_starvation;
 pub use crate::jobs::collection_budget as agent_jobs;
 pub use crate::native_failures::collection_budget as extended_events;
 pub use culprit_mssql_knowledge::local_point::database_counter_budget as local_point;
+pub use culprit_mssql_knowledge::query_store::reads::compilation::bounded_budget as compilation;
 pub use culprit_mssql_knowledge::resources::counter_capture::wait_budget as pool_current;
 pub use culprit_mssql_knowledge::resources::counter_capture::wait_budget as wait_counter;
 

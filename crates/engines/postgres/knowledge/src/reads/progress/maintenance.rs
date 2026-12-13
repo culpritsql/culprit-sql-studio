@@ -1,8 +1,9 @@
 //! A bounded search of native per-backend views; no row proves neither absence nor completion.
 use super::{analyze, cluster, index, vacuum};
 use crate::maintenance_progress::PostgresMaintenanceProgressObservation;
-use crate::reads::{native, read::QueryRead, read::Row};
+use crate::reads::native;
 use culprit_model::{ActivityKey, ErrorCode, Result};
+use culprit_protocol::text_query::{QueryRead, Row};
 
 pub(super) use crate::request_work::acquisition::MAINTENANCE_SOURCE as SOURCE;
 

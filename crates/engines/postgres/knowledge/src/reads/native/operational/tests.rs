@@ -1,8 +1,8 @@
 use super::super::metadata::{Metadata, StatementCatalog};
 use super::*;
-use crate::reads::read::Row;
 use culprit_model::{MeasurementScope, ResetMarker, time::canonical_time};
 use culprit_protocol::CollectionStop;
+use culprit_protocol::text_query::Row;
 use std::collections::BTreeMap;
 
 fn metadata(version: u32, extension_info: bool) -> Metadata {

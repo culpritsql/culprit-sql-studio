@@ -6,10 +6,11 @@ use std::collections::HashMap;
 
 use crate::pressure::PressureReading;
 use culprit_model::NativeQueryIdentity;
-use culprit_model::{
-    Coverage, SignalScope, WorkloadKind,
-    catalog::Setting,
-    resources::{Signal, SignalUnit},
+#[cfg(test)]
+use culprit_model::SignalScope;
+use culprit_model::{Coverage, WorkloadKind, catalog::Setting, resources::Signal};
+pub(crate) use culprit_mssql_knowledge::resources::scan_pressure::signals::{
+    compile_signals, connection_reuse_signals,
 };
 use culprit_mssql_knowledge::workload_advice::QueryStoreScope;
 
@@ -123,33 +124,6 @@ async fn database_compiles(reader: &mut Reader<impl NativeRead>) -> culprit_mode
     let Some(r) = rows.first() else { return Ok(Vec::new()) };
     let (Some(compiles), Some(ms)) = (r.f64("compiles"), r.f64("compile_ms")) else { return Ok(Vec::new()) };
     Ok(compile_signals(compiles, ms, &r.string("first_compile"), &r.string("last_compile")))
-}
-
-/// Compiles Query Store retains for this database's user queries, and their elapsed time, first compile to `last`.
-pub(crate) fn compile_signals(compiles: f64, ms: f64, first: &str, last: &str) -> Vec<Signal> {
-    let context = culprit_model::t!("provider.mssql.signal.compiles.context", first = first, last = last);
-    vec![
-        Signal {
-            healthy: Some(context.clone()),
-            ..Signal::new(
-                culprit_model::resources::signal_id::DATABASE_COMPILES,
-                culprit_model::message!("provider.mssql.signal.compiles_recorded"),
-                compiles,
-                SignalUnit::Count,
-                SignalScope::QueryHistory,
-            )
-        },
-        Signal {
-            healthy: Some(context),
-            ..Signal::new(
-                culprit_model::resources::signal_id::DATABASE_COMPILE_TIME,
-                culprit_model::message!("provider.mssql.signal.compile_time"),
-                ms,
-                SignalUnit::Milliseconds,
-                SignalScope::QueryHistory,
-            )
-        },
-    ]
 }
 
 #[derive(Default)]
@@ -390,36 +364,6 @@ async fn files(
         return Err(culprit_protocol::CollectionStop::CancellationUnconfirmed.error());
     }
     rows.map(|rows| crate::storage_io::display(&rows))
-}
-
-/// The login counters count every database on the instance. On Azure SQL Database that instance is the server
-/// process behind the database, shared by its elastic pool: shown for context, labelled as the whole server's and
-/// never graded, since another database's logins would turn this one red.
-pub(crate) fn connection_reuse_signals(logins: Option<f64>, resets: Option<f64>, shared: bool) -> Vec<Signal> {
-    let whole = if shared { "server" } else { "other" };
-    let mut out = Vec::new();
-    if let Some((logins, resets)) = logins.zip(resets)
-        && logins + resets >= 1_000.0
-    {
-        out.push(Signal {
-            healthy: Some(if shared {
-                culprit_model::t!("provider.mssql.signal.shared")
-            } else {
-                culprit_model::t!("provider.mssql.signal.pooled_reuse.healthy")
-            }),
-            ..Signal::new(
-                culprit_model::resources::signal_id::POOLED_REUSE,
-                culprit_model::message!(
-                    "provider.mssql.signal.pooled_reuse",
-                    whole = culprit_model::i18n::MessageValue::keyword(whole)
-                ),
-                resets / (logins + resets) * 100.0,
-                SignalUnit::Percent,
-                SignalScope::Cumulative,
-            )
-        });
-    }
-    out
 }
 
 #[cfg(test)]

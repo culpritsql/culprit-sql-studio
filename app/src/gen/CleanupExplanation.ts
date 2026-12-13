@@ -2,5 +2,6 @@
 import type { CleanupMechanism } from "./CleanupMechanism";
 import type { CleanupReference } from "./CleanupReference";
 import type { Metric } from "./Metric";
+import type { ReportText } from "./ReportText";
 
-export type CleanupExplanation = { reference: CleanupReference, mechanisms: Array<CleanupMechanism>, title: string, explanation: string, metrics: Array<Metric>, investigation: string, verify: string, };
+export type CleanupExplanation = { reference: CleanupReference, mechanisms: Array<CleanupMechanism>, title: ReportText, explanation: ReportText, metrics: Array<Metric>, investigation: ReportText, verify: ReportText, };

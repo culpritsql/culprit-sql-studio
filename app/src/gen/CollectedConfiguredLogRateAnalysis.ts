@@ -3,6 +3,7 @@ import type { CollectedEvidenceContext } from "./CollectedEvidenceContext";
 import type { CollectionDescription } from "./CollectionDescription";
 import type { ConfiguredLogRateReport } from "./ConfiguredLogRateReport";
 import type { ExportedRecord } from "./ExportedRecord";
+import type { NativeReadContext } from "./NativeReadContext";
 import type { TelemetryRecord } from "./TelemetryRecord";
 
-export type CollectedConfiguredLogRateAnalysis = { context: CollectedEvidenceContext<CollectionDescription, ExportedRecord<TelemetryRecord>>, report: ConfiguredLogRateReport, };
+export type CollectedConfiguredLogRateAnalysis = { context: CollectedEvidenceContext<CollectionDescription, ExportedRecord<TelemetryRecord>>, report: ConfiguredLogRateReport<NativeReadContext>, };

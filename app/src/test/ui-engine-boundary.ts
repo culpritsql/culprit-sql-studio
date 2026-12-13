@@ -14,18 +14,31 @@ const productIds = new Set<string>(Object.values(engines).flatMap(({ products })
 const formats = new Set(
   Array.from(readFileSync(join(root, "app/src/gen/PlanFormat.ts"), "utf8").matchAll(/"([^"]+)"/g), (match) => match[1]),
 );
-// A native-only payload belongs in an owner module. The same row type may also
-// be published in a shared family (for example, retained native failures).
-function detailImports(file: "NativeDetail" | "SharedDetail") {
-  const declaration = readFileSync(join(root, `app/src/gen/${file}.ts`), "utf8");
+// Only the detail payload belongs to its engine. Its generic parameters can be
+// shared contracts, such as a collection target or a diagnostic reference.
+function detailPayloads(file: "NativeDetail" | "SharedDetail") {
+  const path = join(root, `app/src/gen/${file}.ts`);
+  const parsed = parseSync(path, readFileSync(path, "utf8"));
+  if (parsed.errors.length) throw new Error(parsed.errors[0]?.message);
   const names = new Set<string>();
-  for (const [, name] of declaration.matchAll(/^import type { (\w+) }/gm)) {
-    if (name) names.add(name);
-  }
+  new Visitor({
+    TSPropertySignature({ key, typeAnnotation }) {
+      if ((key.type === "Literal" ? key.value : key.type === "Identifier" ? key.name : undefined) !== "body") return;
+      const body = typeAnnotation?.typeAnnotation;
+      const payload = body?.type === "TSTypeReference" && body.typeName.type === "Identifier" && body.typeName.name === "Array"
+        ? body.typeArguments?.params[0]
+        : body;
+      if (payload?.type !== "TSTypeReference" || payload.typeName.type !== "Identifier") {
+        throw new Error(`Unexpected detail payload in ${file}`);
+      }
+      names.add(payload.typeName.name);
+    },
+  }).visit(parsed.program);
+  if (!names.size) throw new Error(`No payloads in ${file}`);
   return names;
 }
-const nativeReports = detailImports("NativeDetail");
-for (const name of detailImports("SharedDetail")) nativeReports.delete(name);
+const nativeReports = detailPayloads("NativeDetail");
+for (const name of detailPayloads("SharedDetail")) nativeReports.delete(name);
 const aliases = new Set(["sql server", "postgresql", "timescaledb", "yugabytedb", "azure sql", "mariasql", "tsql", "ysql", "docdb", "showplanxml", "sqlplan"]);
 const nativeSources = new Set(["docdb-activity-history", "query-store", "performance-schema"]);
 const languages = new Set(["StandardSQL", "MSSQL", "PostgreSQL", "MySQL", "MariaSQL", "SQLite"]);

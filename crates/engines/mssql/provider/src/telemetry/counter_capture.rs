@@ -10,6 +10,7 @@ use crate::{
     read::{NativeRead, ReadSession, invalid_data, source_failure},
 };
 use culprit_model::{Error, ErrorCode, ObservationBounds, Result, SharedResourceKind, StateSourceCoverage};
+use culprit_mssql_knowledge::database_identity::profile;
 use culprit_mssql_knowledge::{
     activity::profile::supports_builtin_census,
     database_identity::GovernanceProjection,
@@ -110,14 +111,14 @@ impl<R: NativeRead> CounterReader<R> {
     }
     async fn clock(&mut self) -> Result<String> {
         self.check_transport()?;
-        let clock = native_clock::clock(&mut self.io).await;
+        let clock = native_clock(&mut self.io).await;
         self.settled(clock).map(|(at, _)| at)
     }
     async fn owner(&mut self) -> Result<Identity> {
         if self.point == CounterRead::Waits
             && matches!(&self.subject,CollectionSubject::Shared{resource} if resource.kind==SharedResourceKind::Pool)
         {
-            super::description::ensure_supported(&mut self.io).await?;
+            profile::ensure_supported(&mut self.io).await?;
             let context = crate::resources::pool::CurrentContext::read(&mut self.io).await?;
             let owner = Identity::PoolCurrent(Box::new(context));
             if !self.subject.accepts(&owner.target()) {
@@ -163,9 +164,9 @@ impl<R: NativeRead> CounterReader<R> {
         self.check_transport()?;
         let limit = self.max_rows.min(super::MAX_BUFFERED_FAMILY_ROWS);
         let result = match self.point {
-            CounterRead::MemoryFailures => {
-                crate::oom_events::read(&mut self.io, limit).await.map(|rows| rows.map(CounterRows::MemoryFailures))
-            }
+            CounterRead::MemoryFailures => culprit_mssql_knowledge::memory_failures::reads::read(&mut self.io, limit)
+                .await
+                .map(|rows| rows.map(CounterRows::MemoryFailures)),
             CounterRead::Waits => {
                 let scope = match owner {
                     Identity::PoolCurrent(_) => crate::waits::Scope::ElasticPool,

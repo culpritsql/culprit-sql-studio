@@ -13,8 +13,8 @@ use culprit_model::{
     native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
     time::SourceContinuity,
 };
+use culprit_protocol::SnapshotScope;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
-use culprit_read::SnapshotScope;
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},

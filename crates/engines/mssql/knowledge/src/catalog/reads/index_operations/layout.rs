@@ -67,20 +67,33 @@ pub struct Layout {
 }
 impl Layout {
     pub async fn read<R: SqlServerSession>(reader: &mut R) -> Result<Self> {
-        let presence = Self::column_names()
-            .map(|column| format!("COALESCE(MAX(CASE WHEN c.object_id=@operational_id AND c.name=N'{column}' THEN 1 ELSE 0 END),0) AS {column}"))
-            .collect::<Vec<_>>()
-            .join(",");
-        let sql = format!(
-            "DECLARE @operational_id int=OBJECT_ID(N'{RELATION}'), @indexes_id int=OBJECT_ID(N'sys.indexes');
- SELECT /* culprit */ HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION') AS metadata_visibility,
- COALESCE(MAX(CASE WHEN c.object_id=@indexes_id AND c.name=N'optimize_for_sequential_key' THEN 1 ELSE 0 END),0) AS sequential_option,{presence}
- FROM sys.all_columns c WHERE c.object_id IN (@operational_id,@indexes_id) OPTION(MAXDOP 1)"
-        );
+        let sql = Self::inventory_sql();
         let rows = reader.query(&sql, vec![], 2).await.map_err(ReadError::into_error)?;
         let [row] = rows.as_slice() else { return Err(invalid_data()) };
         Self::decode(row)
     }
+    pub(crate) fn inventory_sql() -> String {
+        let presence = Self::column_names()
+            .map(|column| format!("COALESCE(MAX(CASE WHEN c.object_id=@operational_id AND c.name=N'{column}' THEN 1 ELSE 0 END),0) AS {column}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        format!(
+            "DECLARE @operational_id int=OBJECT_ID(N'{RELATION}'), @indexes_id int=OBJECT_ID(N'sys.indexes');
+ SELECT /* culprit */ HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION') AS metadata_visibility,
+ COALESCE(MAX(CASE WHEN c.object_id=@indexes_id AND c.name=N'optimize_for_sequential_key' THEN 1 ELSE 0 END),0) AS sequential_option,{presence}
+ FROM sys.all_columns c WHERE c.object_id IN (@operational_id,@indexes_id) OPTION(MAXDOP 1)"
+        )
+    }
+
+    #[cfg(feature = "plan-codecs")]
+    pub(crate) fn declared_layouts() -> [Self; 2] {
+        let columns = Self::column_names().map(str::to_owned).collect();
+        let all = Self { columns, sequential_option: true };
+        let mut application = all.clone().for_application();
+        application.sequential_option = false;
+        [all, application]
+    }
+
     fn column_names() -> impl Iterator<Item = &'static str> {
         COUNTERS.iter().map(|(_, column)| *column).chain([
             "database_id",

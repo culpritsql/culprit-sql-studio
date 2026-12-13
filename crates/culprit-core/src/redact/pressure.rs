@@ -53,15 +53,15 @@ pub fn redact_pressure_signal(signal: &mut Signal, profile: &Profile, lookup: &S
         }
         signal.label_message = signal.label.clone().into();
     }
-    if let Some(healthy) = &mut signal.healthy
-        && !healthy.is_empty()
-    {
+    // Source arguments may contain arbitrary text. Only a declared engine explanation is
+    // suitable for publication, even when acquisition has not rendered a display string yet.
+    if signal.healthy_message.take().is_some() || signal.healthy.as_ref().is_some_and(|text| !text.is_empty()) {
         let explanation = crate::engines::native_spec_for_id(profile.id)
             .signal_rules()
             .iter()
             .find(|rule| rule.key == signal.key)
             .and_then(|rule| rule.explain);
-        *healthy = explanation.map_or_else(|| "…".into(), |key| culprit_model::i18n::t(key, &[]));
+        signal.healthy = Some(explanation.map_or_else(|| "…".into(), |key| culprit_model::i18n::t(key, &[])));
     }
 }
 
@@ -167,7 +167,9 @@ mod tests {
                 scope,
             );
             signal.measurement_scope = Some(culprit_model::MeasurementScope::Server);
-            signal.healthy = Some(marker.into());
+            signal.healthy_message =
+                Some(culprit_model::message!("provider.mssql.signal.compiles.context", first = marker, last = marker));
+            signal.healthy = (scope == SignalScope::Sampled).then(|| marker.into());
             super::redact_pressure_signal(&mut signal, profile, &StampLookup::unstamped());
             assert_eq!(signal.label, culprit_model::t!("provider.mssql.signal.plans_compiled", whole = whole));
             assert_eq!(signal.healthy, Some(culprit_model::t!("health.explain.compiles_per_batch")));

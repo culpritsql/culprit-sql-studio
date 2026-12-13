@@ -3,7 +3,7 @@ use super::*;
 use crate::test_support::owned_case::until_cancelled;
 use crate::{
     conn::SessionKind,
-    read::{integer, optional_text, text, value_bytes},
+    read::{integer, optional_text, text},
     test_support::{actual_plans, config, connect},
 };
 
@@ -170,7 +170,7 @@ fn verify_input(
     assert_eq!(template.completed_tasks, 1);
     assert_eq!(template.failures, 0);
     assert_eq!(template.rows_decoded, read.native_rows.to_string());
-    let bytes = raw_rows.iter().map(value_bytes).sum::<usize>();
+    let bytes = raw_rows.iter().map(crate::value::Rec::value_bytes).sum::<usize>();
     assert_eq!(template.charged_value_bytes, bytes.to_string());
     assert!(bytes <= SOURCE_VALUE_BYTES as usize);
     assert!(

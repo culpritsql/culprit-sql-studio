@@ -53,7 +53,7 @@ impl ScriptedSession {
     }
     fn rows(&self, rows: &[Rec]) -> ReadResult<()> {
         for row in rows {
-            let bytes = value_bytes(row);
+            let bytes = row.value_bytes();
             self.admission.charge(bytes).map_err(ReadError::Stopped)?;
             let (_, progress) = self.pending.as_ref().unwrap();
             progress.rows.fetch_add(1, Ordering::Relaxed);

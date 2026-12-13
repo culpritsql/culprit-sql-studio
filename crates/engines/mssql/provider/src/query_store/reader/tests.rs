@@ -40,9 +40,9 @@ async fn runtime_waits_and_display_use_one_bound_native_population_without_a_sec
     assert_eq!(observed_until, "2020-01-01T06:00:03Z");
     assert_eq!(reader.queries(), 5);
     let native_scope = window.parameter();
-    let runtime = &reader.io.calls[2];
-    let waits = &reader.io.calls[3];
-    let verification = &reader.io.calls[4];
+    let runtime = &reader.session().calls[2];
+    let waits = &reader.session().calls[3];
+    let verification = &reader.session().calls[4];
     assert!(runtime.sql.contains(super::super::window_sql::MEMBERSHIP));
     assert!(!runtime.sql.contains("SYSDATETIMEOFFSET()") && !waits.sql.contains("SYSDATETIMEOFFSET()"));
     for query in [runtime, verification] {
@@ -55,7 +55,7 @@ async fn runtime_waits_and_display_use_one_bound_native_population_without_a_sec
     assert!(reader.window(120).await.is_err());
     assert_eq!(reader.queries(), 5, "a different window cannot silently change a reader's population");
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-    assert_eq!(reader.io.closed, 1);
+    assert_eq!(reader.session().closed, 1);
 }
 
 #[tokio::test]
@@ -92,7 +92,7 @@ fn with_recheck(recheck: ReadResult<Vec<Rec>>) -> Reader<FakeRead> {
 
 async fn assert_no_followup_sql(reader: &mut Reader<FakeRead>) {
     let queries = reader.queries();
-    let window = reader.window.as_ref().unwrap();
+    let window = reader.fixture_window().unwrap();
     assert!(!window.retained && window.end.is_none() && window.hours == 0.0);
     assert!(reader.window(60).await.is_err());
     assert!(reader.summary(60).await.is_err());
@@ -107,15 +107,15 @@ async fn failed_and_terminal_rechecks_withdraw_cached_bounds_and_fence_followup_
     for stop in [CollectionStop::TimedOut, CollectionStop::Cancelled, CollectionStop::CancellationUnconfirmed] {
         let mut reader = with_recheck(Err(ReadError::Stopped(stop)));
         if stop == CollectionStop::CancellationUnconfirmed {
-            reader.io.shutdown = SourceShutdown::Unconfirmed;
+            reader.fixture_session_mut().shutdown = SourceShutdown::Unconfirmed;
         }
         reader.window(60).await.unwrap();
         let error = reader.verify_window().await.unwrap_err();
         assert_eq!(CollectionStop::from_error(&error), stop);
         assert_no_followup_sql(&mut reader).await;
-        let expected = reader.io.shutdown;
+        let expected = reader.session().shutdown;
         assert_eq!(reader.close().await, expected);
-        assert_eq!(reader.io.closed, 1);
+        assert_eq!(reader.session().closed, 1);
     }
     for rows in [vec![], vec![row(), row()]] {
         let mut reader = with_recheck(Ok(rows));

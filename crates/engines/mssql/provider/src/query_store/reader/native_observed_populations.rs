@@ -81,12 +81,12 @@ async fn run(directory: &Path, cancellation: &CollectionCancellation) -> Result<
     let started = Instant::now();
     let outcome = AssertUnwindSafe(until_cancelled(cancellation, project(&mut reader, &original))).catch_unwind().await;
     let shutdown = reader.close().await;
-    let quiet = reader.io.is_quiet().await;
+    let quiet = reader.fixture_session_mut().is_quiet().await;
     let written = save_cost_receipt(
         directory,
         "observed-populations-native",
         &json!({
-            "scope":reader.io.scope(),"accounting":reader.io.report(),"source_queries":reader.queries(),
+            "scope":reader.session().scope(),"accounting":reader.session().report(),"source_queries":reader.queries(),
             "projection":outcome.as_ref().ok().and_then(|value|value.as_ref().ok()),
             "error":outcome.as_ref().ok().and_then(|value|value.as_ref().err()).map(|error|error.code),
             "error_detail":outcome.as_ref().ok().and_then(|value|value.as_ref().err()).and_then(|error|error.detail),
@@ -149,7 +149,7 @@ async fn project(reader: &mut Reader<MeasuredRead>, original: &culprit_model::Na
     }
     let (window, verification) = reader.finish_population_batch().await?;
     let final_catalog = reader.population_catalog().ok_or_else(invalid_data)?;
-    let native = reader.native_layout.ok_or_else(invalid_data)?;
+    let native = reader.observed_native_layout()?;
     let template = runtime::summary_sql(
         native.tempdb,
         native.log_bytes,

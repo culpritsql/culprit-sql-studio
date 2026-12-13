@@ -55,7 +55,7 @@ async fn definitions_are_shared_only_for_the_same_native_incarnation_and_payload
     reader.query_definitions(&["3".into()], &identities(&changed), 128).await.unwrap();
     assert_eq!(reader.queries(), 8, "a payload acquired under another bound is not silently substituted");
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-    assert_eq!(reader.io.closed, 1);
+    assert_eq!(reader.session().closed, 1);
 }
 
 #[tokio::test]
@@ -67,7 +67,7 @@ async fn a_conflicting_native_definition_retires_all_cached_rows_before_any_foll
     reader.select_batch_population(Some(&NativeIdentity::new("1"))).await.unwrap();
     let error = reader.query_definitions(&["3".into()], &identities(&original), 256).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
-    assert!(reader.batch.is_none());
+    assert!(!reader.is_population_batch());
     assert!(reader.query_definitions(&["3".into()], &identities(&original), 256).await.is_err());
     assert!(reader.read_rows("SELECT /* culprit */ forbidden after changed binding").await.is_err());
     assert_eq!(reader.queries(), 4);
@@ -111,19 +111,19 @@ async fn a_transport_reconnect_after_native_authority_does_not_inherit_cached_po
     reader.select_batch_population(Some(&NativeIdentity::new("7"))).await.unwrap();
     let error = reader.query_definitions(&["3".into()], &identities(&definition), 256).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
-    assert!(reader.batch.is_none());
+    assert!(!reader.is_population_batch());
     assert_eq!(reader.population_catalog(), Some(&catalog), "raw discovery is retained without enrichment authority");
     assert!(reader.finish_population_batch().await.is_err());
     assert_eq!(reader.queries(), 3, "no payload or copied recheck can authorize the replacement connection");
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-    assert_eq!(reader.io.native.closed, 1);
+    assert_eq!(reader.session().native.closed, 1);
 }
 
 #[tokio::test]
 async fn the_shared_byte_budget_retires_cached_and_native_paths_without_a_per_population_reset() {
     let mut reader = reader(vec![Ok(vec![Rec::of(&[("payload", Val::Text("more than four bytes".into()))])])]);
     reader.prepare_population_batch(1, 60).await.unwrap();
-    reader.batch.as_mut().unwrap().budget = culprit_read::ReadBudget::new(MAX_BATCH_ROWS, 4);
+    reader.limit_fixture_batch_bytes(4);
     reader.select_batch_population(Some(&NativeIdentity::new("1"))).await.unwrap();
     let error = reader.read_rows("SELECT /* culprit */ bounded payload").await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::ByteLimit);

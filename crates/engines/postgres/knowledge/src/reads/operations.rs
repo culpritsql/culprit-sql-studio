@@ -1,10 +1,11 @@
 //! Operational failures and allocation limits from the current database's catalogs and statistics.
 use crate::maintenance::FreezeAge;
-use crate::reads::read::QueryRead;
-use crate::reads::{read::query, sources};
 use crate::scan::ScanOperations;
 use crate::scan_counters::*;
+use crate::scan_sources as sources;
 use culprit_model::Coverage;
+use culprit_protocol::text_query::QueryRead;
+use culprit_protocol::text_query::query;
 
 pub async fn collect(client: &mut impl QueryRead, version: u32, database: &str) -> (ScanOperations, Coverage) {
     let mut coverage = Coverage::default();

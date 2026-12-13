@@ -42,6 +42,25 @@ pub fn index_advice(
     known_findings: Option<&BTreeMap<String, String>>,
     roster: &culprit_model::Roster,
 ) -> Result<()> {
+    project_index_advice(advice, policy, roster, |id, policy| {
+        *id = mask_finding_id_str(id, policy, masker, known_findings);
+    })
+}
+
+/// The digest publisher translates IDs for all linked rows after composition.
+pub(crate) fn digest_advice(
+    advice: &mut culprit_core::IndexAdvice,
+    source: &culprit_core::ResolvedSnapshot<'_>,
+) -> Result<()> {
+    project_index_advice(advice, SqlDisclosure::redacted(source.engine()), source.roster(), |_, _| {})
+}
+
+fn project_index_advice(
+    advice: &mut culprit_core::IndexAdvice,
+    policy: SqlDisclosure,
+    roster: &culprit_model::Roster,
+    project_id: impl Fn(&mut String, SqlDisclosure),
+) -> Result<()> {
     let engine =
         advice.engine.as_ref().ok_or_else(|| culprit_model::error_detail::DeliveryProblem::InvalidContract.error())?;
     let owner = roster.require(engine)?;
@@ -118,7 +137,7 @@ pub fn index_advice(
             *verify = vec![t!("view.advisor.plan_scan.verify_compare")];
         }
         if let Some(finding_id) = finding_id {
-            *finding_id = mask_finding_id_str(finding_id, policy, masker, known_findings);
+            project_id(finding_id, policy);
         }
     }
     for cleanup in cleanups {
@@ -153,7 +172,7 @@ pub fn index_advice(
             *caveats = vec![t!("engine.reporting.index.check_dependencies")];
         }
         if let Some(finding_id) = finding_id {
-            *finding_id = mask_finding_id_str(finding_id, policy, masker, known_findings);
+            project_id(finding_id, policy);
         }
     }
     for table in tables {
@@ -176,7 +195,7 @@ pub fn index_advice(
         *reason = table_reason(*kind);
         *sql = sql.as_ref().map(|text| policy.redact_suggested(text)).transpose()?;
         if let Some(finding_id) = finding_id {
-            *finding_id = mask_finding_id_str(finding_id, policy, masker, known_findings);
+            project_id(finding_id, policy);
         }
     }
     if !notes.is_empty() {

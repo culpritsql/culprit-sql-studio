@@ -1,11 +1,13 @@
-use super::*;
 use crate::{
-    read::{Parameter, ReadResult},
+    read::{NativeRead, Parameter, ReadError, ReadResult},
     resources::test_support::{FakeRead, instance_pressure_row, replace},
     telemetry::history_tests::{authority, native_platform, pressure},
     value::{Rec, Val},
 };
+use culprit_model::ErrorCode;
+use culprit_mssql_knowledge::database_identity::acquisition::DatabaseAcquisition;
 use culprit_mssql_knowledge::session::SqlServerSession;
+use culprit_protocol::CollectionStop;
 use culprit_protocol::SourceShutdown;
 use std::sync::{
     Arc,
@@ -187,7 +189,7 @@ async fn managed_profile_does_not_borrow_a_boxed_major_and_uses_the_existing_ins
     rows.push(Ok(vec![instance_pressure_row()]));
     let mut reader = FakeRead::new(rows);
     let acquisition = DatabaseAcquisition::read(&mut reader, "fixture.invalid", 1433).await.unwrap();
-    assert!(matches!(acquisition.profile, Profile::ManagedInstance));
+    assert_eq!(acquisition.edition(), 8);
     assert!(acquisition.target().database().unwrap().incarnation.is_none());
     acquisition.admit(&mut reader).await.unwrap();
     assert_eq!(reader.calls.len(), 4);

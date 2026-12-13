@@ -24,7 +24,7 @@ async fn readable_but_unsupported_native_profiles_never_dispatch_compilation_sel
         );
         assert_eq!(reader.read_rows("SELECT /* culprit */ 1 AS other_dataset").await.unwrap().len(), 1);
         assert_eq!(reader.queries(), acquired + 1);
-        assert!(reader.io.calls.iter().all(|call| !call.sql.contains("q.count_compiles")));
+        assert!(reader.session().calls.iter().all(|call| !call.sql.contains("q.count_compiles")));
     }
 }
 
@@ -48,7 +48,7 @@ async fn supported_native_profiles_reuse_the_same_query_and_decoder_without_more
         assert_eq!(rows.len(), 1);
         assert!(rows[0].observation().is_valid());
         assert_eq!(reader.queries(), 2);
-        assert_eq!(reader.io.calls[1].sql, crate::query_store::costs::compilation_sql());
+        assert_eq!(reader.session().calls[1].sql, crate::query_store::costs::compilation_sql());
     }
 }
 
@@ -67,13 +67,13 @@ async fn compilation_reads_do_not_require_or_invent_a_runtime_replica_population
         assert_eq!(rows.len(), 1);
         assert!(rows[0].observation().is_valid());
         assert_eq!(reader.queries(), 2);
-        assert_eq!(reader.io.calls[1].sql, crate::query_store::costs::compilation_sql());
+        assert_eq!(reader.session().calls[1].sql, crate::query_store::costs::compilation_sql());
         assert!(reader.population_catalog().is_none(), "compiler metadata does not establish a runtime population");
         assert!(reader.selected_population().unwrap().is_none());
 
         let error = reader.population().await.expect_err("runtime still needs its actual native replica catalog");
         assert_eq!(error.detail, Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::SourceChanged)));
-        assert_eq!(reader.io.calls[2].sql, crate::query_store::catalog_sql::REPLICAS);
+        assert_eq!(reader.session().calls[2].sql, crate::query_store::catalog_sql::REPLICAS);
         assert_eq!(reader.queries(), 3);
         assert!(reader.population_catalog().is_none(), "an empty native catalog never becomes unpartitioned");
         assert!(reader.compilations(&["3".into()]).await.is_err());

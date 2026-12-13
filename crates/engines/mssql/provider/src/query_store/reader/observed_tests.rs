@@ -43,7 +43,7 @@ async fn empty_catalog_uses_one_exact_summary_and_keeps_native_zero_and_unknown_
         reader.verify_window().await.unwrap();
         assert_eq!(reader.queries(), 7);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-        assert_eq!(reader.io.closed, 1);
+        assert_eq!(reader.session().closed, 1);
     }
 }
 
@@ -119,7 +119,7 @@ async fn unavailable_or_oversized_catalog_cannot_take_the_successfully_empty_rou
     ] {
         let mut reader = Reader::new(FakeRead::new(vec![Ok(vec![layout()]), catalog]));
         assert!(reader.summary(60).await.is_err());
-        assert!(!reader.empty_replica_catalog);
+        assert!(!reader.has_empty_replica_catalog());
         assert!(reader.population_catalog().is_none());
         assert_eq!(reader.queries(), 2);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
@@ -165,7 +165,7 @@ async fn a_later_wait_group_cannot_expand_the_original_observed_population() {
     reader.select_batch_population(Some(&NativeIdentity::new("1"))).await.unwrap();
     let error = reader.waits(60, None).await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
-    assert!(reader.summaries.is_none());
+    assert!(!reader.has_cached_summaries());
     let calls = reader.queries();
     assert!(reader.summary(60).await.is_err());
     assert_eq!(reader.queries(), calls);

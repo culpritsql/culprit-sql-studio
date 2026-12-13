@@ -2,10 +2,12 @@
 import type { CollectedEvidenceContext } from "./CollectedEvidenceContext";
 import type { CollectionDescription } from "./CollectionDescription";
 import type { CompletedSpillReport } from "./CompletedSpillReport";
+import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
 import type { ExportedRecord } from "./ExportedRecord";
+import type { NativeReadContext } from "./NativeReadContext";
 import type { TelemetryRecord } from "./TelemetryRecord";
 
 /**
  * Each source keeps its own authenticated capture, clocks, read work and warehouse gaps.
  */
-export type CollectedCompletedSpillAnalysis = { context: CollectedEvidenceContext<CollectionDescription, ExportedRecord<TelemetryRecord>>, definition_context: CollectedEvidenceContext<CollectionDescription, ExportedRecord<TelemetryRecord>> | null, report: CompletedSpillReport, };
+export type CollectedCompletedSpillAnalysis = { context: CollectedEvidenceContext<CollectionDescription, ExportedRecord<TelemetryRecord>>, definition_context: CollectedEvidenceContext<CollectionDescription, ExportedRecord<TelemetryRecord>> | null, report: CompletedSpillReport<DiagnosticEvidenceRef, NativeReadContext>, };

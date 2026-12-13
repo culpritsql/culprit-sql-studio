@@ -104,7 +104,7 @@ WHERE vfs.database_id = 2 AND DB_ID() <> 2"
     )
 }
 
-fn cache() -> String {
+pub fn cache() -> String {
     // database_id=0 is a Hyperscale-only interface. A WHERE predicate is not an execution guard.
     format!(
         "/* culprit */ SELECT {COUNTERS}, CAST(NULL AS nvarchar(128)) AS database_name,

@@ -1,5 +1,6 @@
-use crate::reads::{native, read::QueryRead, read::Row};
+use crate::reads::native;
 use culprit_model::{ErrorCode, ObservationBounds, Result, SharedResourceIdentity, time::canonical_time};
+use culprit_protocol::text_query::{QueryRead, Row};
 use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition};
 
 pub struct Context {

@@ -1,3 +1,4 @@
+use crate::CollectionStop;
 use culprit_model::{Error, Result, t};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -113,5 +114,59 @@ mod tests {
         assert!(!invalid.fits_within(&ceiling));
         assert!(!requested.fits_within(&invalid));
         assert!(!invalid.fits_within(&invalid));
+    }
+}
+
+/// Whole-response bounds are independent of page boundaries and native row representation.
+pub struct ReadBudget {
+    rows: usize,
+    bytes: usize,
+    max_rows: usize,
+    max_bytes: usize,
+}
+impl ReadBudget {
+    pub fn new(max_rows: usize, max_bytes: usize) -> Self {
+        Self { rows: 0, bytes: 0, max_rows, max_bytes }
+    }
+    pub fn row_started(&mut self) -> Result<()> {
+        if self.rows >= self.max_rows {
+            return Err(CollectionStop::RowLimit.error());
+        }
+        self.rows += 1;
+        Ok(())
+    }
+    pub fn charge_values(&mut self, bytes: usize) -> Result<()> {
+        let total = self
+            .bytes
+            .checked_add(bytes)
+            .filter(|total| *total <= self.max_bytes)
+            .ok_or_else(|| CollectionStop::ByteLimit.error())?;
+        self.bytes = total;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::*;
+    #[test]
+    fn response_limits_accumulate_across_pages_and_allow_the_exact_boundary() {
+        let mut budget = ReadBudget::new(2, 10);
+        budget.row_started().unwrap();
+        budget.charge_values(4).unwrap();
+        budget.row_started().unwrap();
+        budget.charge_values(6).unwrap();
+        assert_eq!(CollectionStop::from_error(&budget.row_started().unwrap_err()), CollectionStop::RowLimit);
+        assert_eq!(CollectionStop::from_error(&budget.charge_values(1).unwrap_err()), CollectionStop::ByteLimit);
+    }
+    #[test]
+    fn accounting_overflow_is_a_limit_failure_even_with_the_largest_budget() {
+        let mut budget = ReadBudget::new(1, usize::MAX);
+        budget.charge_values(usize::MAX).unwrap();
+        assert_eq!(CollectionStop::from_error(&budget.charge_values(1).unwrap_err()), CollectionStop::ByteLimit);
+        assert_eq!(
+            CollectionStop::from_error(&ReadBudget::new(0, 0).row_started().unwrap_err()),
+            CollectionStop::RowLimit
+        );
     }
 }

@@ -33,7 +33,7 @@ mod pool_settings;
 pub use pool_settings::PoolSettingsCapture;
 pub(crate) use pool_settings::open as open_pool_settings;
 mod missing_indexes;
-mod native_clock;
+use culprit_mssql_knowledge::session::clock as native_clock;
 pub use missing_indexes::MissingIndexCapture;
 pub(crate) use missing_indexes::open as open_missing_indexes;
 const MAX_BUFFERED_FAMILY_ROWS: usize = 10_000;
@@ -46,7 +46,6 @@ mod columns;
 mod columnstore_rowgroups;
 pub use columnstore_rowgroups::ColumnstoreCapture;
 pub(crate) use columnstore_rowgroups::open as open_columnstore;
-mod compilation;
 mod compiler_admission;
 pub use compiler_admission::CompilerCapture;
 pub(crate) use compiler_admission::open as open_compiler;
@@ -116,15 +115,17 @@ pub use task_space::TaskSpaceCapture;
 pub(crate) use task_space::open as open_task_space;
 mod triggers;
 mod worker_starvation;
-use crate::query_store::decode;
 pub use worker_starvation::WorkerCapture;
 pub(crate) use worker_starvation::open as open_worker;
 pub(crate) mod activity;
-mod cursor;
-mod database_acquisition;
-mod definitions;
+#[cfg(test)]
+#[path = "database_acquisition/tests.rs"]
+mod database_acquisition_tests;
+#[cfg(test)]
+#[path = "definitions/family_tests.rs"]
+mod definition_family_tests;
+#[cfg(test)]
 mod description;
-pub(crate) use description::query_history_identity;
 mod discovery;
 pub(crate) use discovery::discover;
 mod events;
@@ -132,7 +133,6 @@ pub(crate) use events::open as open_deadlocks;
 pub use events::{DeadlockCapture, DeadlockSelection};
 mod foreign_keys;
 mod point;
-mod resource_rows;
 mod resources;
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub use resources::readonly_history_fixture;
@@ -146,7 +146,7 @@ pub(crate) use state::open as open_operational;
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub use state::pool_operational_fixture;
 mod statistics;
-mod subject;
+use culprit_mssql_knowledge::subject;
 mod tables;
 
 mod query_history;

@@ -234,7 +234,7 @@ impl Context {
     }
 }
 
-fn metadata_sql() -> String {
+pub(crate) fn metadata_sql() -> String {
     // Exact known tempdb row and only files selected from observed mapped pages; no file/page enumeration.
     // VIEW DATABASE PERFORMANCE STATE applies on SQL Server2022+, otherwise VIEW DATABASE STATE.
     // https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-views/sys-dm-db-page-info-transact-sql

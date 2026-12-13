@@ -101,11 +101,7 @@ fn reader_with_replies(
     (
         ChangeCaptureReader {
             io,
-            host: "fixture.invalid".into(),
-            port: 1433,
-            limit: bounded.max_snapshot_rows as usize,
-            context: None,
-            family,
+            capture: Capture::new(family, bounded.max_snapshot_rows, "fixture.invalid".into(), 1433),
         },
         trace,
     )
@@ -339,3 +335,18 @@ async fn one_row_budget_preserves_original_status_and_records_each_unread_popula
 }
 
 mod change_feed;
+
+#[tokio::test]
+async fn failed_second_observation_retires_the_first_observation_authority() {
+    let mut rows = replies();
+    rows.insert(9, Err(ReadError::Stopped(CollectionStop::SourceUnavailable)));
+    let (mut reader, _) =
+        reader_with_replies(rows, MssqlChangeCaptureFamily::Cdc, &CollectionBudget::default(), Some(1));
+    reader.observe().await.unwrap();
+    assert!(reader.observe().await.is_err());
+    let queries = reader.query_count();
+    let error = reader.verify().await.unwrap_err();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
+    assert_eq!(reader.query_count(), queries);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}

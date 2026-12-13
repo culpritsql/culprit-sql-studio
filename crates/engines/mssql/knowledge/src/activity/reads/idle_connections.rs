@@ -32,9 +32,9 @@ const RELATION: &str = r#"
  ) candidate
  ) pc"#;
 
-pub fn query(identity: IdentityDetail, availability: Availability, scope: &super::census_scope::CensusScope) -> String {
+pub fn query(identity: IdentityDetail, availability: Availability, database_scope: bool) -> String {
     let select = |columns, relation| {
-        let rows = sql::census_rows(availability, columns, relation, scope);
+        let rows = sql::census_rows(availability, columns, relation, database_scope);
         sql::request_frame_select_with_context(&rows, identity, sql::QueryPolicy::Activity, "")
     };
     format!(

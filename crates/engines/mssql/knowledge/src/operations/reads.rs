@@ -1,4 +1,7 @@
 //! Native operational facts, without localized space names or inferred counter epochs.
+pub mod cdc;
+pub mod change_capture;
+pub mod change_feed;
 pub mod open_transactions;
 pub mod queues;
 pub mod version_store;

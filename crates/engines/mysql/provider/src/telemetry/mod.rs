@@ -33,7 +33,8 @@ use culprit_mysql_knowledge::paged_capture::{
 };
 use culprit_mysql_knowledge::reads::capture::profile::CaptureHost;
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
-use culprit_read::{ClientReadMetrics, NativePagedCapture, ReadBatch, SnapshotRecheck, SnapshotRecord, SnapshotScope};
+use culprit_protocol::{SnapshotRecheck, SnapshotRecord, SnapshotScope};
+use culprit_read::{ClientReadMetrics, NativePagedCapture, ReadBatch};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     sync::Arc,

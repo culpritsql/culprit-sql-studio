@@ -7,7 +7,7 @@ use crate::{
 };
 use culprit_model::Result;
 #[cfg(test)]
-use culprit_mssql_knowledge::resources::managed_instance::{layout, sql};
+use culprit_mssql_knowledge::resources::managed_instance::layout;
 pub(crate) use culprit_mssql_knowledge::resources::reads::history::managed_instance::*;
 use culprit_protocol::CollectionStop;
 

@@ -1,11 +1,12 @@
 //! A bounded database observation on one reader, with the original physical identity confirmed at finish.
+use culprit_mssql_knowledge::plan_cache::reads::summary as cache_summary;
 mod tuning;
 use super::{
     database_observation::{DatabaseObservation, ObservedDatabase},
     subject::{DatabaseAuthority, Identity},
 };
 use crate::{
-    SourceReadMetrics, cache_summary,
+    SourceReadMetrics,
     conn::Pool,
     query_store::tuning::{Kind, Layout, read_kind},
     read::{NativeRead, ReadSession, invalid_data, source_failure, stops_remaining_reads},

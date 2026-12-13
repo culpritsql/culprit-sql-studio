@@ -1,41 +1,14 @@
-//! One bounded native Agent reader serves explicit scan diagnostics and the retained Snapshot owner.
-mod decode;
-mod layout;
-mod native;
-pub(crate) use native::{ReadSubject, capture};
-mod sql;
+//! Driver setup, source settlement and coverage for SQL Server Agent inventory.
 use crate::{
     conn::Pool,
-    read::{
-        NativeRead, Parameter, ReadError, ReadSession, integer, invalid_data, optional_integer, optional_text,
-        stops_remaining_reads, text,
-    },
-    value::Rec,
+    read::{NativeRead, ReadSession, invalid_data},
 };
-use culprit_model::{Coverage, Error, ErrorCode, Result, SharedResourceKind};
+use culprit_model::{Coverage, Result, SharedResourceKind};
 use culprit_mssql_knowledge::agent_jobs::capture::AgentInventory;
+pub(crate) use culprit_mssql_knowledge::agent_jobs::reads::{ReadSubject, bounded_budget, capture, unsupported};
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject, SourceShutdown};
 use culprit_read::NativeFrozenCapture;
 use std::sync::Arc;
-
-const MAX_JOB_ROWS: u32 = 128;
-const MAX_STEP_ROWS: u32 = 256;
-const MAX_HISTORY_ROWS: u32 = 256;
-const MAX_SOURCE_QUERIES: u32 = 13;
-
-pub(crate) fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
-    caller.intersection(&CollectionBudget {
-        page_rows: 64,
-        max_snapshot_rows: culprit_mssql_knowledge::agent_jobs::MAX_ROWS,
-        max_queries: MAX_SOURCE_QUERIES,
-        max_pages: 32,
-        page_bytes: 256 * 1024,
-        total_bytes: 2 * 1024 * 1024,
-        statement_timeout_ms: 1000,
-        total_timeout_ms: 5000,
-        ..Default::default()
-    })
-}
 pub fn collection_budget(caller: &CollectionBudget) -> CollectionBudget {
     ReadSession::budget_including_setup(caller, bounded_budget(caller))
 }
@@ -170,10 +143,6 @@ fn source_coverage(read: &AgentInventory) -> Result<Coverage> {
         }
     }
     Ok(coverage)
-}
-
-pub(crate) fn unsupported() -> Error {
-    Error::new(ErrorCode::Unsupported, culprit_model::t!("view.mssql_agent_jobs.unavailable"))
 }
 
 #[cfg(test)]

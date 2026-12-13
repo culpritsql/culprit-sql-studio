@@ -2,6 +2,7 @@
 import type { CurrentExecutionProfileEvidence } from "./CurrentExecutionProfileEvidence";
 import type { NativeReadContext } from "./NativeReadContext";
 import type { ParallelOperatorContext } from "./ParallelOperatorContext";
+import type { ReportText } from "./ReportText";
 import type { SourceState } from "./SourceState";
 
 /**
@@ -11,4 +12,4 @@ export type CurrentExecutionProfileReport = { context: NativeReadContext, source
 /**
  * Exact operator work and independently checked task state; never an exclusive active-operator verdict.
  */
-parallel_context: ParallelOperatorContext, summary: string, mechanisms: Array<string>, investigation: string, verify: string, limitations: Array<string>, };
+parallel_context: ParallelOperatorContext, summary: string, mechanisms: Array<string>, investigation: ReportText, verify: ReportText, limitations: Array<ReportText>, };

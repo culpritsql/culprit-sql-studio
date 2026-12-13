@@ -24,11 +24,11 @@ impl DatabaseObservation {
         Self::with_owner(owner, reader).await
     }
     pub async fn with_owner<R: NativeRead>(owner: Identity, reader: &mut R) -> Result<Self> {
-        let (from, metadata_visible) = native_clock::clock(reader).await?;
+        let (from, metadata_visible) = native_clock(reader).await?;
         Ok(Self { owner, from, metadata_visible })
     }
     pub async fn finish<R: NativeRead>(self, reader: &mut R) -> Result<ObservedDatabase> {
-        let (until, metadata_visible) = native_clock::clock(reader).await?;
+        let (until, metadata_visible) = native_clock(reader).await?;
         if !self.owner.accepts_observation_bounds(&self.from, &until) {
             return Err(CollectionStop::SourceChanged.error());
         }

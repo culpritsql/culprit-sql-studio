@@ -1,5 +1,7 @@
 //! SQL Server logical/physical database authority and fixed governance projections.
+pub mod acquisition;
 pub mod catalog;
+pub mod profile;
 use crate::resources::log_rates;
 use crate::row::{NativeRow, database_writable, integer, invalid_data, optional_text, text};
 use crate::session::{ReadError, SqlServerSession};
@@ -92,6 +94,12 @@ impl DatabaseAuthority {
             return Err(invalid_data());
         }
         Ok(context)
+    }
+
+    /// Identity of a retained observation includes both the logical database and its physical incarnation.
+    pub fn history_identity(&self, host: &str, port: u16) -> Result<(DatabaseIdentity, String)> {
+        let incarnation = self.physical_incarnation().ok_or_else(invalid_data)?;
+        Ok((self.identity(host, port), incarnation.to_owned()))
     }
 
     pub fn identity(&self, host: &str, port: u16) -> DatabaseIdentity {

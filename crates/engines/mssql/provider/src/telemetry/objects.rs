@@ -1,5 +1,5 @@
 use super::streamed::catalog::CatalogRecipe;
-use crate::{read::NativeRead, recorded, value::Rec};
+use crate::{read::NativeRead, value::Rec};
 use culprit_model::Result;
 use culprit_mssql_knowledge::catalog::capture::{CatalogRead, CatalogRow};
 use culprit_protocol::CollectionBudget;
@@ -12,7 +12,7 @@ impl CatalogRecipe for Objects {
         Ok(())
     }
     fn query(&self, _: &()) -> String {
-        recorded::select_sql(false)
+        culprit_mssql_knowledge::catalog::sql::objects(false)
     }
     fn decode(&self, row: &Rec, _: &()) -> Result<CatalogRow> {
         Ok(CatalogRow::Object(Box::new(culprit_mssql_knowledge::catalog::objects::MssqlCatalogObject::decode(row)?)))

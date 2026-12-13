@@ -7,5 +7,6 @@ import type { PageTaskHolderBound } from "./PageTaskHolderBound";
 import type { PageTaskHolderRelation } from "./PageTaskHolderRelation";
 import type { PageWaitRelation } from "./PageWaitRelation";
 import type { PageWaitRequestState } from "./PageWaitRequestState";
+import type { ReportText } from "./ReportText";
 
-export type PageTaskHolderExplanation = { bound: PageTaskHolderBound, observed_at: string, request_state: PageWaitRequestState, wait_state: PageWaitRelation, relation: PageTaskHolderRelation, task: MssqlPageTaskIdentity | null, request: ActivityKey | null, statement_identity: NativeIdentity | null, statement: DefinitionPayload | null, title: string, explanation: string, investigation: string, verify: string, };
+export type PageTaskHolderExplanation = { bound: PageTaskHolderBound, observed_at: string, request_state: PageWaitRequestState, wait_state: PageWaitRelation, relation: PageTaskHolderRelation, task: MssqlPageTaskIdentity | null, request: ActivityKey | null, statement_identity: NativeIdentity | null, statement: DefinitionPayload | null, title: ReportText, explanation: ReportText, investigation: ReportText, verify: ReportText, };

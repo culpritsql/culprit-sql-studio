@@ -49,6 +49,8 @@ pub mod replication;
 pub mod request_work;
 pub mod resources;
 pub mod row;
+#[cfg(feature = "plan-codecs")]
+pub mod safety;
 pub mod scan;
 pub mod secondary_recovery;
 pub mod session;
@@ -62,6 +64,7 @@ pub mod stale_statistics;
 pub mod statement_family;
 pub mod statement_origin;
 pub mod storage_file_census;
+pub mod subject;
 pub mod suspect_pages;
 pub mod synthesis;
 pub mod worker_queue;

@@ -674,7 +674,7 @@ async fn selected_database_reader_keeps_the_existing_native_template_and_fixed_s
 fn current_activity_frames_keep_current_dmv_filters_and_select_catalog_context_by_original_name() {
     for identity in [IdentityDetail::Endpoint, IdentityDetail::AzureDatabase] {
         let native = sql::metadata(identity, page_server_reads::Availability::Unknown);
-        assert_eq!(native.matches(crate::database_identity::catalog::BINDING).count(), 1);
+        assert_eq!(native.matches(culprit_mssql_knowledge::database_identity::catalog::BINDING).count(), 1);
         assert!(native.contains("FROM sys.databases WHERE name=@culprit_catalog_current_name) AS compatibility_level"));
         assert!(native.contains("FROM (SELECT @culprit_catalog_current_name AS database_name) d"));
         assert!(native.contains("r.database_id=DB_ID()"));

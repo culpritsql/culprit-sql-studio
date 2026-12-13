@@ -137,6 +137,8 @@ pub mod scripted;
 /// The reader can bind and verify observed evidence, but cannot create an approval.
 pub trait ReadBinding: Send + Sync {
     fn ensure_active(&self) -> Result<()>;
+    /// The first held session fixes the generation for discovery, binding and final observation.
+    fn check_connection(&self, generation: Option<u64>) -> Result<()>;
     fn bind_native(&self, context: &crate::NativeReadContext, generation: Option<u64>) -> Result<()>;
     fn verify_final(&self, context: &crate::NativeReadContext, generation: Option<u64>) -> Result<()>;
 }

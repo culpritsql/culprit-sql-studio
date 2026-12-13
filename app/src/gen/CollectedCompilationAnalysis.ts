@@ -2,10 +2,11 @@
 import type { CollectedEvidenceContext } from "./CollectedEvidenceContext";
 import type { CollectionDescription } from "./CollectionDescription";
 import type { CompilationReport } from "./CompilationReport";
+import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
 import type { ExportedRecord } from "./ExportedRecord";
 import type { TelemetryRecord } from "./TelemetryRecord";
 
-export type CollectedCompilationAnalysis = { context: CollectedEvidenceContext<CollectionDescription, ExportedRecord<TelemetryRecord>>, baseline_context?: CollectedEvidenceContext<CollectionDescription, ExportedRecord<TelemetryRecord>>, report: CompilationReport, 
+export type CollectedCompilationAnalysis = { context: CollectedEvidenceContext<CollectionDescription, ExportedRecord<TelemetryRecord>>, baseline_context?: CollectedEvidenceContext<CollectionDescription, ExportedRecord<TelemetryRecord>>, report: CompilationReport<DiagnosticEvidenceRef>, 
 /**
  * Independently authenticated original definitions. Neither its runtime interval nor its client read clocks
  * replace the native compiler acquisition bounds or baseline receipt.

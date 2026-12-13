@@ -84,7 +84,7 @@ fn native_value_bytes(row: &tokio_postgres::Row) -> Result<usize> {
 pub(crate) async fn text_projection(stream: tokio_postgres::RowStream, limit: usize) -> Result<Vec<Row>> {
     use futures_util::TryStreamExt;
     tokio::pin!(stream);
-    let mut budget = culprit_read::ReadBudget::new(limit, culprit_model::limits::MAX_RESULT_BYTES);
+    let mut budget = culprit_protocol::ReadBudget::new(limit, culprit_model::limits::MAX_RESULT_BYTES);
     let mut retained = Ok(Vec::new());
     while let Some(row) = stream.try_next().await.map_err(crate::connect::map_error)? {
         if let Ok(rows) = &mut retained {

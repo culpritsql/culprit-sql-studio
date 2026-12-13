@@ -1,5 +1,5 @@
 //! Six native pool configuration values and the exact database member through which they were observed.
-use super::{description, native_clock};
+use super::native_clock;
 use crate::{
     SourceReadMetrics,
     conn::Pool,
@@ -10,6 +10,7 @@ use crate::{
     },
 };
 use culprit_model::{Result, StateSourceCoverage, time::ObservationWindow};
+use culprit_mssql_knowledge::database_identity::profile;
 use culprit_mssql_knowledge::resources::pool::settings::{
     MSSQL_POOL_SETTINGS_SOURCE, PoolSettingsFrame, bounded_budget, permits_settings_subject,
 };
@@ -66,9 +67,9 @@ impl<R: NativeRead> NativeFrozenCapture for PoolSettingsReader<R> {
     type Work = SourceReadMetrics;
 
     async fn observe(&mut self) -> Result<PoolSettingsFrame> {
-        description::ensure_supported(&mut self.io).await?;
+        profile::ensure_supported(&mut self.io).await?;
         let owner = SettingsContext::read(&mut self.io, &self.subject, &self.host, self.port).await?;
-        let (from, _) = native_clock::clock(&mut self.io).await?;
+        let (from, _) = native_clock(&mut self.io).await?;
         admit_resources(&mut self.io).await.map_err(ReadError::into_error)?;
         let source = MSSQL_POOL_SETTINGS_SOURCE.to_owned();
         let (coverage, values, point) = match read_settings(&mut self.io, &owner, self.limit).await {
@@ -77,7 +78,7 @@ impl<R: NativeRead> NativeFrozenCapture for PoolSettingsReader<R> {
             }
             Err(error) => (source_failure(source, error)?, vec![], None),
         };
-        let (until, _) = native_clock::clock(&mut self.io).await?;
+        let (until, _) = native_clock(&mut self.io).await?;
         let frame = PoolSettingsFrame {
             target: owner.target.clone(),
             window: ObservationWindow {

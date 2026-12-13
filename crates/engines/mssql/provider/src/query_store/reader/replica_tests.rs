@@ -9,6 +9,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_mssql_knowledge::query_store::reads::period_sql;
 
 fn layout() -> Rec {
     replace(
@@ -118,11 +119,16 @@ async fn one_selected_native_group_scopes_runtime_waits_and_trends_to_the_same_f
     assert_eq!(summary[0].moments.executions, 2);
     assert_eq!(summary[0].moments.duration_us, 4000.0);
     assert_eq!(reader.waits(60, Some(&["4".into()])).await.unwrap()[0].total_ms, 40);
-    let (timeline, trends) =
-        crate::timeline::collect(&mut reader, 60, 1.0, Some("2020-01-01T07:00:00Z"), &["3".into()])
-            .await
-            .unwrap()
-            .unwrap();
+    let (timeline, trends) = culprit_mssql_knowledge::query_store::reads::timeline::collect(
+        &mut reader,
+        60,
+        1.0,
+        Some("2020-01-01T07:00:00Z"),
+        &["3".into()],
+    )
+    .await
+    .unwrap()
+    .unwrap();
     assert_eq!(timeline.time_ms, [Some(4.0)]);
     assert_eq!(timeline.executions, [Some(2.0)]);
     assert_eq!(trends["3"].time_ms, [Some(4.0)]);
@@ -130,7 +136,7 @@ async fn one_selected_native_group_scopes_runtime_waits_and_trends_to_the_same_f
     assert_eq!(reader.selected_population().unwrap(), Some(NativeIdentity::new("7")));
     assert_eq!(reader.queries(), 10);
     for index in [3, 4, 6, 7] {
-        let query = &reader.io.calls[index];
+        let query = &reader.session().calls[index];
         let alias = if index == 4 { "ws" } else { "rs" };
         assert!(query.sql.contains(&format!("{alias}.replica_group_id=7")), "{}", query.sql);
         assert!(!query.sql.contains("SYSDATETIMEOFFSET()"));
@@ -142,7 +148,7 @@ async fn one_selected_native_group_scopes_runtime_waits_and_trends_to_the_same_f
             assert!(matches!(query.parameters[0], Parameter::Integer(1)));
         }
     }
-    let waits = &reader.io.calls[4];
+    let waits = &reader.session().calls[4];
     assert!(waits.sql.contains("@ids xml=CONVERT(xml,@P2)"));
     assert!(matches!(&waits.parameters[1], Parameter::Text(plans) if plans.contains("id=\"4\"")));
     assert!(reader.select_population(Some(&NativeIdentity::new("1"))).is_err());
@@ -215,20 +221,20 @@ async fn a_group_disappearing_before_final_verification_retires_the_original_pop
 fn period_comparisons_and_unpartitioned_layouts_use_the_same_native_population_rule() {
     let population = Population::ReplicaGroup(7);
     for sql in [
-        super::super::period_sql::totals_sql("'2020-01-01'", "'2020-01-02'", "'2020-01-03'", population),
-        super::super::period_sql::per_plan_sql("'2020-01-01'", "'2020-01-02'", "'2020-01-03'", population),
+        period_sql::totals_sql("'2020-01-01'", "'2020-01-02'", "'2020-01-03'", population),
+        period_sql::per_plan_sql("'2020-01-01'", "'2020-01-02'", "'2020-01-03'", population),
     ] {
         assert!(sql.contains("AND rs.replica_group_id=7 AND"));
         assert!(sql.contains("SELECT rs.replica_group_id"));
         assert!(sql.contains("GROUP BY replica_group_id"));
     }
-    let coverage = super::super::period_sql::coverage_sql("'2020-01-01'", "'2020-01-02'", population).unwrap();
+    let coverage = period_sql::coverage_sql("'2020-01-01'", "'2020-01-02'", population).unwrap();
     assert!(coverage.contains("EXISTS (SELECT 1 FROM sys.query_store_runtime_stats rs"));
     assert!(coverage.contains("rs.runtime_stats_interval_id=i.runtime_stats_interval_id AND rs.replica_group_id=7"));
     let unpartitioned_coverage =
-        super::super::period_sql::coverage_sql("'2020-01-01'", "'2020-01-02'", Population::Unpartitioned).unwrap();
+        period_sql::coverage_sql("'2020-01-01'", "'2020-01-02'", Population::Unpartitioned).unwrap();
     assert!(!unpartitioned_coverage.contains("sys.query_store_runtime_stats rs"));
-    assert!(super::super::period_sql::coverage_sql("'2020-01-01'", "'2020-01-02'", Population::AllGroups).is_err());
+    assert!(period_sql::coverage_sql("'2020-01-01'", "'2020-01-02'", Population::AllGroups).is_err());
     let unpartitioned = runtime::summary_sql(
         false,
         false,

@@ -34,8 +34,9 @@ use culprit_mysql_knowledge::{
     group_replication::MYSQL_GROUP_REPLICATION_SOURCE, jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE,
     thread_pool::MARIADB_THREAD_POOL_GROUPS,
 };
+use culprit_protocol::SnapshotRecord;
 use culprit_protocol::{CollectionTarget, SourcePartition};
-use culprit_read::{ClientReadMetrics, NativePagedCapture, SnapshotRecord};
+use culprit_read::{ClientReadMetrics, NativePagedCapture};
 
 pub fn prepare_mysql_capture(
     request: &CollectionRequest,

@@ -5,7 +5,7 @@ use crate::secondary_recovery::{MAX_RECOVERY_PROCESSES, RecoveryEndpoint};
 use culprit_model::{ActivityKey, ObservationBounds, time::canonical_time};
 mod sql;
 
-pub async fn read<R: crate::reads::read::QueryRead>(
+pub async fn read<R: culprit_protocol::text_query::QueryRead>(
     reader: &mut R,
     meta: &Metadata,
     focus: &ActivityKey,

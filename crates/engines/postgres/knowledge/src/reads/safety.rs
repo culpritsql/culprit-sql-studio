@@ -38,10 +38,6 @@ impl GuardedRead {
         };
         let mut statements = vec![instance::metadata_sql(catalog), instance::instance_sql(VERSION)?];
         let limit = budget.max_snapshot_rows as usize + 1;
-        let mut selected = || {
-            statements.push(native::activity::actor_query(VERSION, ACTOR_PID, ""));
-            SelectedActor::canonical()
-        };
         match self {
             Self::Activity => statements.push(activity::query_for_version(VERSION, limit)),
             Self::Settings => {
@@ -51,48 +47,44 @@ impl GuardedRead {
             Self::StatementCounters => {
                 statements.push(statements::guarded_counter_template(VERSION, DATABASE_OID, limit)?)
             }
-            Self::Blocking => selected().blocking(&mut statements, budget)?,
-            Self::CurrentRequestWork => {
-                let target = selected();
-                statements.push(
-                    maintenance_progress::selected_sql(
-                        copy::COPY_SOURCE,
-                        copy::COPY_COLUMNS,
-                        &target.database,
-                        &target.actor,
-                    )?
-                    .sql,
-                );
-            }
-            Self::MaintenanceProgress => selected().maintenance(&mut statements)?,
-            Self::SecondaryRecovery => selected().recovery(&mut statements)?,
-            Self::TransactionMetadata => {
-                statements.push(native::activity::actor_query(VERSION, ACTOR_PID, ""));
-                add_transactions(&mut statements, budget)?;
-            }
+            Self::Blocking => ActorTemplates::begin(&mut statements).blocking(budget)?,
+            Self::CurrentRequestWork => ActorTemplates::begin(&mut statements).current_work()?,
+            Self::MaintenanceProgress => ActorTemplates::begin(&mut statements).maintenance()?,
+            Self::SecondaryRecovery => ActorTemplates::begin(&mut statements).recovery()?,
+            Self::TransactionMetadata => ActorTemplates::begin(&mut statements).transactions(budget)?,
         }
         Ok(statements)
     }
 }
 
 /// The native clocks are parameters. Changing the actual session must not change its installed policy.
-struct SelectedActor {
+struct ActorTemplates<'a> {
+    statements: &'a mut Vec<String>,
     database: String,
     actor: ActivityKey,
 }
-impl SelectedActor {
-    fn canonical() -> Self {
+impl<'a> ActorTemplates<'a> {
+    fn begin(statements: &'a mut Vec<String>) -> Self {
+        statements.push(native::activity::actor_query(VERSION, ACTOR_PID, ""));
         let session = NativeActivityIdentity { id: ACTOR_PID.to_string(), generation: "2000-01-01T00:00:00Z".into() };
         let request = NativeActivityIdentity { id: ACTOR_PID.to_string(), generation: "2000-01-01T00:00:01Z".into() };
         Self {
+            statements,
             database: DATABASE_OID.to_string(),
             actor: ActivityKey { session, request: Some(request), transaction: None },
         }
     }
 
-    fn blocking(&self, statements: &mut Vec<String>, budget: &CollectionBudget) -> Result<()> {
+    fn current_work(self) -> Result<()> {
+        let read =
+            maintenance_progress::selected_sql(copy::COPY_SOURCE, copy::COPY_COLUMNS, &self.database, &self.actor)?;
+        self.statements.push(read.sql);
+        Ok(())
+    }
+
+    fn blocking(self, budget: &CollectionBudget) -> Result<()> {
         let pool = native::activity::blocking::capture::detail_budget(budget);
-        statements.extend([
+        self.statements.extend([
             backend_activity::blocking_edges_sql(),
             backend_activity::blocking_owner_context_sql(VERSION, &[ACTOR_PID].into()),
             relation_locks::focused_locks_sql(),
@@ -102,9 +94,9 @@ impl SelectedActor {
         Ok(())
     }
 
-    fn maintenance(&self, statements: &mut Vec<String>) -> Result<()> {
+    fn maintenance(self) -> Result<()> {
         let (db, actor) = (&self.database, &self.actor);
-        statements.extend([
+        self.statements.extend([
             maintenance_progress::index_progress_sql(db, actor)?.sql,
             maintenance_progress::vacuum_progress_sql(db, actor, VERSION)?.sql,
             maintenance_progress::analyze_progress_sql(db, actor, VERSION)?.sql,
@@ -113,7 +105,7 @@ impl SelectedActor {
         Ok(())
     }
 
-    fn recovery(&self, statements: &mut Vec<String>) -> Result<()> {
+    fn recovery(self) -> Result<()> {
         for full_visibility in [false, true] {
             for requested in [false, true] {
                 for state in [false, true] {
@@ -126,25 +118,25 @@ impl SelectedActor {
                         pause,
                         &self.actor,
                     )?;
-                    if !statements.contains(&sql) {
-                        statements.push(sql);
+                    if !self.statements.contains(&sql) {
+                        self.statements.push(sql);
                     }
                 }
             }
         }
         Ok(())
     }
-}
 
-fn add_transactions(statements: &mut Vec<String>, budget: &CollectionBudget) -> Result<()> {
-    let rows = budget.max_snapshot_rows as usize;
-    let backends = rows.min(transaction_metadata::MAX_TRANSACTION_METADATA_BACKENDS);
-    statements.push(transaction_metadata::query(VERSION, ACTOR_PID, backends + 1)?);
-    let retainers = rows.min(retention::MAX_TRANSACTION_METADATA_RETAINERS);
-    for standby in [false, true] {
-        statements.push(retention::read::capture_query(VERSION, standby, retainers + 2)?);
+    fn transactions(self, budget: &CollectionBudget) -> Result<()> {
+        let rows = budget.max_snapshot_rows as usize;
+        let backends = rows.min(transaction_metadata::MAX_TRANSACTION_METADATA_BACKENDS);
+        self.statements.push(transaction_metadata::query(VERSION, ACTOR_PID, backends + 1)?);
+        let retainers = rows.min(retention::MAX_TRANSACTION_METADATA_RETAINERS);
+        for standby in [false, true] {
+            self.statements.push(retention::read::capture_query(VERSION, standby, retainers + 2)?);
+        }
+        let pool = native::transaction_metadata::detail_budget(budget);
+        self.statements.push(activity::detail_query(pool.min(budget.max_sql_bytes as usize)));
+        Ok(())
     }
-    let pool = native::transaction_metadata::detail_budget(budget);
-    statements.push(activity::detail_query(pool.min(budget.max_sql_bytes as usize)));
-    Ok(())
 }

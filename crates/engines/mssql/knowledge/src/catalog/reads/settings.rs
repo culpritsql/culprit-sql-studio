@@ -45,6 +45,11 @@ impl Kind {
         }
     }
 }
+#[cfg(feature = "plan-codecs")]
+pub(crate) fn current_query(kind: Kind) -> String {
+    frame::statement(&query(kind, frame::COLUMNS))
+}
+
 pub fn query(kind: Kind, context_columns: &str) -> String {
     match kind {
         Kind::Database => crate::catalog::reads::database_properties::query_with_context(

@@ -1,5 +1,5 @@
 //! SQL Server native replica identity is decoded by Knowledge.
-pub(crate) use culprit_mssql_knowledge::replica::{ID_EXPRESSION, id};
+use culprit_mssql_knowledge::replica::id;
 
 #[cfg(test)]
 mod tests {

@@ -1,6 +1,7 @@
 //! Identity, observation authority and SQL for native activity reads.
 #[cfg(feature = "plan-codecs")]
 pub mod held;
+pub mod waits;
 use crate::row::{NativeRow, integer, invalid_data, text};
 use culprit_model::plan::digest;
 use culprit_model::time::canonical_time;

@@ -1,6 +1,7 @@
 //! These scripted dispatch controls establish no native CPU/load or source safety qualification.
 use super::*;
-use crate::reads::{progress::test_support, read::QueryRead};
+use crate::reads::progress::test_support;
+use culprit_protocol::text_query::QueryRead;
 
 use culprit_model::time::canonical_time;
 use std::collections::VecDeque;

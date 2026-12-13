@@ -101,21 +101,25 @@ pub fn census_metadata(
     availability: Availability,
     scope: &super::census_scope::CensusScope,
 ) -> String {
-    super::idle_connections::query(identity, availability, scope)
+    census_query(identity, availability, scope.is_database())
+}
+
+pub(crate) fn census_query(identity: IdentityDetail, availability: Availability, database_scope: bool) -> String {
+    super::idle_connections::query(identity, availability, database_scope)
 }
 
 pub fn metadata_rows(availability: Availability, extra_columns: &str, extra_relation: &str) -> String {
-    census_rows(availability, extra_columns, extra_relation, &super::census_scope::CensusScope::Database)
+    census_rows(availability, extra_columns, extra_relation, true)
 }
 
 pub fn census_rows(
     availability: Availability,
     extra_columns: &str,
     extra_relation: &str,
-    scope: &super::census_scope::CensusScope,
+    database_scope: bool,
 ) -> String {
     let columns = request_columns(availability);
-    let scope_basis = if scope.is_database() {
+    let scope_basis = if database_scope {
         "CASE WHEN r.request_id IS NOT NULL THEN CASE WHEN r.database_id=DB_ID() THEN 1
    WHEN roles.blocks_database=1 THEN 4 ELSE 5 END
    WHEN tx.database_id=DB_ID() THEN 2 WHEN s.database_id=DB_ID() THEN 3

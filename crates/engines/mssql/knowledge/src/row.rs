@@ -19,6 +19,17 @@ pub struct NativeRow {
 }
 
 impl NativeRow {
+    /// The same byte charge applies to native delivery, retained pages and population batches.
+    pub fn value_bytes(&self) -> usize {
+        self.columns().fold(0usize, |total, (_, value)| {
+            total.saturating_add(match value {
+                Val::Text(value) => value.len(),
+                Val::Bytes(value) => value.len(),
+                _ => 16,
+            })
+        })
+    }
+
     pub fn new(columns: impl IntoIterator<Item = (impl AsRef<str>, Val)>) -> Self {
         Self { cols: columns.into_iter().map(|(name, value)| (name.as_ref().to_ascii_lowercase(), value)).collect() }
     }

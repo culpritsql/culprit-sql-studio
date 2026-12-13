@@ -4,5 +4,6 @@ import type { ActivityScopeBasis } from "./ActivityScopeBasis";
 import type { DefinitionPayload } from "./DefinitionPayload";
 import type { Metric } from "./Metric";
 import type { NativeIdentity } from "./NativeIdentity";
+import type { ReportText } from "./ReportText";
 
-export type CurrentRequestWorkEntry = { observation_key: string, observed_at: string, actor: ActivityKey, database: string, scope: ActivityScopeBasis, statement_identity: NativeIdentity, statement: DefinitionPayload, title: string, explanation: string, metrics: Array<Metric>, investigation: string, verify: string, };
+export type CurrentRequestWorkEntry = { observation_key: string, observed_at: string, actor: ActivityKey, database: string, scope: ActivityScopeBasis, statement_identity: NativeIdentity, statement: DefinitionPayload, title: string, explanation: ReportText, metrics: Array<Metric>, investigation: ReportText, verify: ReportText, };

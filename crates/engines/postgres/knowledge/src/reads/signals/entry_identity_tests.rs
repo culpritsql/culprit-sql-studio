@@ -1,10 +1,10 @@
 use super::*;
-use crate::reads::read::Row;
 use crate::statements::attach_cost_rows;
 use culprit_model::{
     native_counters::MeasurementValue,
     runtime_measurement::{RuntimeMetricKey, RuntimeMetricUnit},
 };
+use culprit_protocol::text_query::Row;
 use culprit_protocol::{StatementCounter, StatementQueryMetrics};
 
 const SINCE: &str = "2026-01-01T10:00:00Z";

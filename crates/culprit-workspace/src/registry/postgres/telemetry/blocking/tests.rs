@@ -10,10 +10,12 @@ use culprit_model::{
 };
 use culprit_pgwire::rows::Row;
 use culprit_postgres_provider::native_test_support::inspection::{self as native_activity, Context};
+#[cfg(feature = "collector")]
+use culprit_protocol::CollectionStatus;
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::{
-    ActivityPopulation, ActivityWaitOwner, CollectionBudget, CollectionStatus, CollectionSubject, SourcePartition,
-    SourceShutdown, TelemetryStream, TransactionWaitOwner, activity::BlockingClosureStatus,
+    ActivityPopulation, ActivityWaitOwner, CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown,
+    TelemetryStream, TransactionWaitOwner, activity::BlockingClosureStatus,
 };
 use std::collections::VecDeque;
 

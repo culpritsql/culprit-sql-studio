@@ -126,7 +126,7 @@ async fn profile(
 ) -> Result<Reader<MeasuredRead>> {
     let mut reader = Reader::new(io);
     let result = until_cancelled(cancellation, reader.native_layout()).await.and_then(|layout| {
-        if reader.io.report()["preparation"]["native_edition"].as_i64() != Some(layout.edition) {
+        if reader.session().report()["preparation"]["native_edition"].as_i64() != Some(layout.edition) {
             return Err(invalid_data());
         }
         reader.require_compilation_profile()
@@ -203,11 +203,11 @@ async fn measured_snapshot(
 
 async fn settle<T>(reader: &mut Reader<MeasuredRead>, started: Instant, result: &Result<T>) -> Value {
     let shutdown = reader.close().await;
-    let quiet = reader.io.is_quiet().await;
-    json!({"scope":reader.io.scope(),"source_queries":reader.queries(),"error":result.as_ref().err().map(|error|error.code),
+    let quiet = reader.fixture_session_mut().is_quiet().await;
+    json!({"scope":reader.session().scope(),"source_queries":reader.queries(),"error":result.as_ref().err().map(|error|error.code),
         "shutdown":shutdown_state(shutdown),"independently_observed_quiet":quiet.as_ref().ok(),
         "full_profile_including_preparation_and_observer_client_elapsed_ms":started.elapsed().as_secs_f64()*1000.0,
-        "accounting":reader.io.report(),"production_admission":"unqualified","native_cpu_io_cost_qualified":false,
+        "accounting":reader.session().report(),"production_admission":"unqualified","native_cpu_io_cost_qualified":false,
         "native_coverage":"owned boxed endpoint only; Azure SQL collector route remains separately guarded and unqualified",
         "bounds":"TOP limits retained output, not server enumeration or CPU; cache state is uncontrolled",
         "phase_roles":"native layout preparation plus one changed compilation template; all phases remain charged, no subtraction or reset",
@@ -259,14 +259,14 @@ async fn expired_deadline(
     let before = reader.queries();
     let refused = until_cancelled(cancellation, reader.compilations(ids)).await;
     let shutdown = reader.close().await;
-    let quiet = reader.io.is_quiet().await;
+    let quiet = reader.fixture_session_mut().is_quiet().await;
     save_cost_receipt(
         directory,
         "compilation-expired-deadline",
         &json!({
             "error":result.as_ref().err().map(|error|error.code),"source_queries":reader.queries(),
             "followup_refused":refused.is_err(),"shutdown":shutdown_state(shutdown),"independently_observed_quiet":quiet.as_ref().ok(),
-            "exact_template_cancellation_exercised":false,"accounting":reader.io.report(),"production_admission":"unqualified",
+            "exact_template_cancellation_exercised":false,"accounting":reader.session().report(),"production_admission":"unqualified",
         }),
     )?;
     if cancellation.is_cancelled() {
@@ -311,7 +311,7 @@ async fn cancel_template(
     };
     let dropped = completed.is_none();
     let shutdown = reader.close().await;
-    let quiet = reader.io.is_quiet().await;
+    let quiet = reader.fixture_session_mut().is_quiet().await;
     save_cost_receipt(
         directory,
         "compilation-template-cancellation",
@@ -321,7 +321,7 @@ async fn cancel_template(
             "completed_too_fast_to_cancel":completed.as_ref().is_some_and(|result|result.is_ok()),
             "error":completed.as_ref().and_then(|result|result.as_ref().err()).map(|error|error.code),
             "shutdown":shutdown_state(shutdown),"independently_observed_quiet":quiet.as_ref().ok(),
-            "accounting":reader.io.report(),"production_admission":"unqualified",
+            "accounting":reader.session().report(),"production_admission":"unqualified",
             "limitation":"no cancellation qualification from a completed fast template, unrelated request or unobserved start; no SQL delays or operators are added",
         }),
     )?;
@@ -337,7 +337,7 @@ async fn cancel_template(
     }
     assert!(quiet?);
     if shutdown == SourceShutdown::Unconfirmed {
-        assert_no_followup(&mut reader.io).await;
+        assert_no_followup(reader.fixture_session_mut()).await;
     }
     Ok(())
 }

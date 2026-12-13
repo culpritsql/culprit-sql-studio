@@ -1,7 +1,6 @@
-use crate::reads::read::QueryRead;
-use crate::reads::read::Row;
 use crate::retention::{CleanupHorizon, RetentionCoverage, read as cleanup};
 use culprit_model::Result;
+use culprit_protocol::text_query::{QueryRead, Row};
 
 use crate::reads::progress::test_support::{self as fixture, Reader};
 async fn read_retainers(io: &mut Reader, version: u32, standby: bool, limit: usize) -> Result<cleanup::Retainers> {

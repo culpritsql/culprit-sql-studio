@@ -1,11 +1,11 @@
 //! Driver execution for PostgreSQL dated configuration and index changes; SQL and decoding live in Knowledge.
-use crate::reads::read::{QueryRead, query_one};
 use crate::{interactive, scan::CatalogChange};
 use culprit_model::{
     Result,
     period::{epoch, sql_timestamp},
 };
 use culprit_protocol::text_query::ArrayParameter;
+use culprit_protocol::text_query::{QueryRead, query_one};
 
 pub async fn changes(client: &mut impl QueryRead, since: &str) -> Result<Vec<CatalogChange>> {
     let Some(since_t) = epoch(since) else { return Ok(Vec::new()) };

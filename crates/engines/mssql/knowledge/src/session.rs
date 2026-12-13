@@ -3,10 +3,10 @@
 //! The driver controls transport, cancellation and observation. A reader sees the admitted profile,
 //! typed parameters, strict rows and settlement of the original connection.
 use crate::{
-    row::{NativeRow, invalid_data},
+    row::{NativeRow, integer, invalid_data, text},
     sql_parameter::SqlParameter,
 };
-use culprit_model::{Error, ErrorCode, ErrorDetail, Result};
+use culprit_model::{Error, ErrorCode, ErrorDetail, Result, time::canonical_time};
 use culprit_protocol::CollectionStop;
 
 #[derive(Debug)]
@@ -81,8 +81,19 @@ pub trait SqlServerSession: Send {
 const APPLICATION_ROWS: usize = 10_000;
 
 pub async fn rows<R: SqlServerSession>(reader: &mut R, sql: &str) -> Result<Vec<NativeRow>> {
-    let rows = reader.query(sql, vec![], APPLICATION_ROWS + 1).await.map_err(ReadError::into_error)?;
-    if rows.len() > APPLICATION_ROWS {
+    bounded_rows(reader, sql, vec![], APPLICATION_ROWS).await
+}
+
+/// Reserve one lookahead row so that a partial result is never published as a complete read.
+pub async fn bounded_rows(
+    reader: &mut impl SqlServerSession,
+    sql: &str,
+    parameters: Vec<SqlParameter>,
+    limit: usize,
+) -> Result<Vec<NativeRow>> {
+    let lookahead = limit.checked_add(1).ok_or_else(|| CollectionStop::RowLimit.error())?;
+    let rows = reader.query(sql, parameters, lookahead).await.map_err(ReadError::into_error)?;
+    if rows.len() > limit {
         return Err(CollectionStop::RowLimit.error());
     }
     Ok(rows)
@@ -93,4 +104,13 @@ pub async fn one<R: SqlServerSession>(reader: &mut R, sql: &str) -> Result<Nativ
         return Err(invalid_data());
     }
     Ok(rows.remove(0))
+}
+
+pub const CLOCK: &str = r#"SELECT /* culprit */ CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at,
+ HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION') AS metadata_visibility"#;
+
+pub async fn clock<R: SqlServerSession>(reader: &mut R) -> Result<(String, bool)> {
+    let rows = reader.query(CLOCK, vec![], 1).await.map_err(ReadError::into_error)?;
+    let row = rows.first().ok_or_else(invalid_data)?;
+    Ok((canonical_time(&text(row, "observed_at")?)?, integer(row, "metadata_visibility")? == 1))
 }

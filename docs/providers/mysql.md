@@ -99,6 +99,8 @@ When a stopped MySQL receiver using GTID auto-positioning reports that its sourc
 
 ## Limits and evidence
 
+A MySQL scan reads the workload, catalog, settings and server statistics sequentially on one main session. When plan collection is enabled, Culprit can hold the main session open while a separate session runs `EXPLAIN` in the selected database. Optional reads of server errors, scheduled events and session memory run one at a time after the main session closes. They stop if Culprit cannot confirm shutdown of the preceding reader.
+
 - **Independent counter resets**: Digest summaries, latency histograms, table I/O summaries and `slow_log` tables reset independently; Culprit verifies counter continuity before computing rates or deltas and never substitutes `0` when an instrument or consumer is disabled.
 - **Shared instance metrics**: InnoDB redo-log waits, buffer pool counters and host/cloud metrics retain their instance-wide scope rather than being blamed on a single schema's queries.
 - **Background telemetry (`culprit collect`)**: Shares the owned MySQL wire reader with strict statement timeouts, byte budgets and cancellation fencing—exporting exact picosecond counters, catalog fingerprints, persistent blockers and the latest InnoDB deadlock to ADX or ClickHouse without running application SQL. See [collector source coverage](../collector.md#other-provider-source-coverage) and [evidence rules](coverage.md).

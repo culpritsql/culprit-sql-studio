@@ -1,5 +1,6 @@
 //! SQL Server Agent's opt-in read and bounded metadata and history projection.
 
+pub mod reads;
 use std::collections::BTreeMap;
 
 use culprit_model::{Digest, Result, SharedResourceIdentity, SharedResourceKind, StateSourceCoverage, UtcInstant};

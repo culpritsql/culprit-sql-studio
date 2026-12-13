@@ -23,6 +23,10 @@ const FRAME: &str = "DECLARE /* culprit */ @culprit_settings_database_id int=DB_
  @culprit_settings_database_name sysname=DB_NAME(),\
  @culprit_settings_updateability nvarchar(60)=CONVERT(nvarchar(60),DATABASEPROPERTYEX(DB_NAME(),N'Updateability'));";
 
+pub(crate) fn statement(sql: &str) -> String {
+    format!("{FRAME}\n{sql}")
+}
+
 pub(super) async fn read<R: SqlServerSession>(
     reader: &mut R,
     sql: &str,
@@ -33,7 +37,7 @@ pub(super) async fn read<R: SqlServerSession>(
         return Err(CollectionStop::SourceUnavailable.error());
     }
     owner.check_transport(reader.connection_generation())?;
-    let batch = format!("{FRAME}\n{sql}");
+    let batch = statement(sql);
     let mut rows = reader.query(&batch, vec![], limit).await.map_err(ReadError::into_error)?;
     owner.check_transport(reader.connection_generation())?;
     if rows.is_empty() {

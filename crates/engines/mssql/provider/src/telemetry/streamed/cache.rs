@@ -14,7 +14,8 @@ use culprit_mssql_knowledge::{
     },
 };
 use culprit_protocol::{CollectionBudget, CollectionStop, SourcePartition, SourceShutdown};
-use culprit_read::{NativePagedCapture, NativeProfileGuard, ReadBatch, SnapshotRecheck, SnapshotScope};
+use culprit_protocol::{SnapshotRecheck, SnapshotScope};
+use culprit_read::{NativePagedCapture, NativeProfileGuard, ReadBatch};
 use std::{convert::Infallible, sync::Arc};
 
 /// Cache plans carry a row-level database and role witness. Grant statistics are observed on an Azure primary,
@@ -71,7 +72,7 @@ pub(in crate::telemetry) trait CacheRecipe: Send + Sync {
     ) -> Result<Option<Self::Layout>>;
     fn query(&self, layout: &Self::Layout) -> String;
     fn parameters(&self, _: &Self::Layout, limit: usize) -> Result<Vec<Parameter>> {
-        Ok(super::limit_parameter(limit))
+        super::limit_parameter(limit)
     }
     fn decode(&self, row: &Rec, layout: &Self::Layout, origin: PlanInputOrigin<'_>) -> Result<CacheRow>;
     fn observe_batch(&self, _: &[Rec], _: &mut Self::Layout) -> Result<()> {

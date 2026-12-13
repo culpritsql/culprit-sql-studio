@@ -2,7 +2,8 @@
 import type { CollectedEvidenceContext } from "./CollectedEvidenceContext";
 import type { CollectionDescription } from "./CollectionDescription";
 import type { ExportedRecord } from "./ExportedRecord";
+import type { ObservationReadContext } from "./ObservationReadContext";
 import type { TelemetryRecord } from "./TelemetryRecord";
 import type { TempdbMetadataMemoryReport } from "./TempdbMetadataMemoryReport";
 
-export type CollectedTempdbMetadataMemoryAnalysis = { context: CollectedEvidenceContext<CollectionDescription, ExportedRecord<TelemetryRecord>>, report: TempdbMetadataMemoryReport, };
+export type CollectedTempdbMetadataMemoryAnalysis = { context: CollectedEvidenceContext<CollectionDescription, ExportedRecord<TelemetryRecord>>, report: TempdbMetadataMemoryReport<ObservationReadContext>, };

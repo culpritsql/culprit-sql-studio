@@ -1,7 +1,5 @@
 //! Supply one held native reader to a test provider. Only its query results cross this boundary.
-use super::{
-    NativeRead, NativeStreamRead, Output, Parameter, ReadError, ReadOutcome, ReadResult, ReadSession, value_bytes,
-};
+use super::{NativeRead, NativeStreamRead, Output, Parameter, ReadError, ReadOutcome, ReadResult, ReadSession};
 use crate::{
     MssqlProvider,
     read::scripted_input::{FakeRead, traced::ReadTrace},
@@ -248,11 +246,11 @@ impl ReadSession {
             .map_err(|_| ReadError::Stopped(CollectionStop::TimedOut))?;
         script.pending = false;
         let rows = result?;
-        let mut budget = culprit_read::ReadBudget::new(limit, self.budget.page_bytes as usize);
+        let mut budget = culprit_protocol::ReadBudget::new(limit, self.budget.page_bytes as usize);
         for row in &rows {
             budget
                 .row_started()
-                .and_then(|_| budget.charge_values(value_bytes(row)))
+                .and_then(|_| budget.charge_values(row.value_bytes()))
                 .map_err(|error| ReadError::Stopped(CollectionStop::from_error(&error)))?;
         }
         Ok(rows)
@@ -369,7 +367,7 @@ async fn read_scripted(
         return Err(ReadError::Stopped(CollectionStop::InvalidPage));
     };
     stream.begin_stream(&sql, parameters, row_limit).await?;
-    let mut budget = culprit_read::ReadBudget::new(row_limit, byte_limit);
+    let mut budget = culprit_protocol::ReadBudget::new(row_limit, byte_limit);
     loop {
         if output.discarding() {
             return Err(ReadError::Stopped(CollectionStop::Cancelled));
@@ -381,7 +379,7 @@ async fn read_scripted(
             }
             budget.row_started().map_err(|error| ReadError::Stopped(CollectionStop::from_error(&error)))?;
             progress.rows.fetch_add(1, Ordering::Relaxed);
-            let row_bytes = value_bytes(&row);
+            let row_bytes = row.value_bytes();
             progress.bytes.fetch_add(row_bytes as u64, Ordering::Relaxed);
             if let Some(admission) = &admission {
                 admission.charge(row_bytes).map_err(ReadError::Stopped)?;
@@ -684,7 +682,7 @@ mod tests {
     async fn scripted_stream_records_read_metrics_and_honors_profile_ensure_active() {
         let sql = "SELECT /* culprit */ 1 AS payload";
         let rows = vec![text_row("alpha"), text_row("beta")];
-        let expected_bytes: usize = rows.iter().map(value_bytes).sum();
+        let expected_bytes: usize = rows.iter().map(Rec::value_bytes).sum();
         let script = StreamScript {
             generation: Some(1),
             batches: vec![Ok(culprit_read::ReadBatch { rows, complete: true })],

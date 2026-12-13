@@ -12,16 +12,14 @@ mod output;
 pub(crate) mod qualification;
 pub(crate) mod session_work;
 use output::Output;
-pub(crate) use output::{ReadBatch, value_bytes};
+pub(crate) use output::ReadBatch;
 use std::{sync::Arc, time::Duration};
 
 #[cfg(test)]
 use culprit_model::ErrorCode;
 use culprit_model::{Error, Result};
 pub(crate) use culprit_mssql_knowledge::session::SqlServerSession;
-pub(crate) use culprit_mssql_knowledge::session::{
-    ReadError, ReadResult, one, rows, source_failure, stops_remaining_reads,
-};
+pub(crate) use culprit_mssql_knowledge::session::{ReadError, ReadResult, one, source_failure, stops_remaining_reads};
 use culprit_protocol::{CollectionBudget, CollectionStop};
 use futures_util::TryStreamExt;
 use tiberius::{Query, QueryItem};
@@ -690,7 +688,7 @@ async fn read(
         bind_parameter(&mut query, parameter);
     }
     let mut stream = query.query(&mut **client).await.map_err(map_error)?;
-    let mut budget = culprit_read::ReadBudget::new(row_limit, byte_limit);
+    let mut budget = culprit_protocol::ReadBudget::new(row_limit, byte_limit);
     let mut sets = 0;
     let mut plan_decoder = None;
     while let Some(item) = stream.try_next().await.map_err(map_error)? {
@@ -717,7 +715,7 @@ async fn read(
                     decoder.decode(&mut row)?;
                 }
                 progress.rows.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let row_bytes = output::value_bytes(&row);
+                let row_bytes = row.value_bytes();
                 progress.bytes.fetch_add(row_bytes as u64, std::sync::atomic::Ordering::Relaxed);
                 if let Some(admission) = &admission {
                     admission.charge(row_bytes).map_err(ReadError::Stopped)?;
@@ -735,9 +733,8 @@ async fn read(
 }
 
 pub(crate) use culprit_mssql_knowledge::row::{
-    boolean, database_writable, integer, invalid_data, optional_boolean, optional_counter, optional_integer,
-    optional_nonnegative_number, optional_signed_integer, optional_text, require_primary, required_nonnegative_number,
-    signed_integer, text,
+    boolean, integer, invalid_data, optional_boolean, optional_counter, optional_integer, optional_signed_integer,
+    optional_text, require_primary, signed_integer, text,
 };
 
 #[cfg(test)]

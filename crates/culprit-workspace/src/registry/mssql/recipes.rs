@@ -486,7 +486,14 @@ const REGISTRATIONS: &[Registration] = &[
 ];
 
 pub(crate) fn declarations() -> Vec<RecipeDescriptor> {
-    REGISTRATIONS.iter().map(Registration::descriptor).collect()
+    registered_declarations().to_vec()
+}
+
+/// Registrations and their compiled statements are immutable for this binary.
+pub(super) fn registered_declarations() -> &'static [RecipeDescriptor] {
+    static INSTALLED: std::sync::LazyLock<Vec<RecipeDescriptor>> =
+        std::sync::LazyLock::new(|| REGISTRATIONS.iter().map(Registration::descriptor).collect());
+    &INSTALLED
 }
 
 /// Discovery has already observed the native platform. Derive its routes from the same registrations without

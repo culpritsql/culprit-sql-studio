@@ -1,27 +1,27 @@
 //! Stream one original SQL batch and recheck its database, native layout and visibility before publication.
+use culprit_mssql_knowledge::database_identity::profile;
 pub(in crate::telemetry) mod cache;
 pub(in crate::telemetry) mod catalog;
-use super::{compilation::CompilationLayout, description, hyperscale_log_components::read_layout, native_clock};
+use super::native_clock;
 use crate::{
     conn::Pool,
     local_source::Context,
-    read::{
-        NativeRead, NativeStreamRead, Parameter, ReadError, ReadSession, invalid_data, qualification::QualificationRead,
-    },
+    read::{NativeRead, NativeStreamRead, ReadError, ReadSession, invalid_data, qualification::QualificationRead},
 };
 pub use catalog::bounded_budget as catalog_budget;
 use culprit_model::{DatabaseIdentity, ErrorCode, Result};
+use culprit_mssql_knowledge::{
+    query_store::reads::compilation::CompilationLayout, resources::hyperscale_log_components::read_layout,
+    sql_parameter::limit_parameter,
+};
 use culprit_mssql_knowledge::{
     resources::hyperscale_log_components::{COMPONENTS, Layout},
     source_read::logical::{LogicalFocus, LogicalHeader, LogicalRead, LogicalRow},
 };
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeSourceReadScope, SourcePartition, SourceShutdown};
-use culprit_read::{NativePagedCapture, NativeProfileGuard, ReadBatch, SnapshotRecheck, SnapshotScope};
+use culprit_protocol::{SnapshotRecheck, SnapshotScope};
+use culprit_read::{NativePagedCapture, NativeProfileGuard, ReadBatch};
 use std::{convert::Infallible, sync::Arc};
-
-pub(super) fn limit_parameter(limit: usize) -> Vec<Parameter> {
-    vec![Parameter::Integer(limit as i64)]
-}
 
 enum Authority {
     Azure { database: DatabaseIdentity, physical: String },
@@ -145,9 +145,9 @@ impl<R: NativeRead> LogicalReader<R> {
     async fn original_authority(&mut self) -> Result<(Authority, LogicalHeader)> {
         let logical = self.needs_logical_authority();
         if !logical && self.read == LogicalRead::QueryCompilation {
-            description::ensure_supported(&mut self.io).await?;
-            let (database, physical) = description::identity(&mut self.io, &self.host, self.port).await?;
-            let (observed_from, visible) = native_clock::clock(&mut self.io).await?;
+            profile::ensure_supported(&mut self.io).await?;
+            let (database, physical) = profile::identity(&mut self.io, &self.host, self.port).await?;
+            let (observed_from, visible) = native_clock(&mut self.io).await?;
             if !visible {
                 return Err(culprit_mssql_knowledge::catalog::visibility::unavailable());
             }
@@ -161,7 +161,7 @@ impl<R: NativeRead> LogicalReader<R> {
             return Ok((Authority::Azure { database, physical }, header));
         }
         let context = if logical {
-            description::ensure_supported(&mut self.io).await?;
+            profile::ensure_supported(&mut self.io).await?;
             crate::local_source::read_initial(
                 &mut self.io,
                 &self.host,
@@ -184,7 +184,7 @@ impl<R: NativeRead> LogicalReader<R> {
         } else if logical {
             NativeSourceReadScope::from_context(&actual)?;
         }
-        if logical && !native_clock::clock(&mut self.io).await?.1 {
+        if logical && !native_clock(&mut self.io).await?.1 {
             return Err(culprit_mssql_knowledge::catalog::visibility::unavailable());
         }
         let partition =
@@ -221,7 +221,7 @@ impl<R: NativeStreamRead> NativePagedCapture for LogicalReader<R> {
         self.authority.as_ref().ok_or_else(invalid_data)?.admit(&mut self.io).await?;
         let (sql, parameters) = match self.layout.as_ref().ok_or_else(invalid_data)? {
             NativeLayout::Compilation(layout) => layout.statement(self.limit)?,
-            NativeLayout::LogComponents(_) => (COMPONENTS.into(), limit_parameter(self.limit)),
+            NativeLayout::LogComponents(_) => (COMPONENTS.into(), limit_parameter(self.limit)?),
         };
         self.io.begin_stream(&sql, parameters, self.limit).await.map_err(ReadError::into_error)
     }
@@ -250,15 +250,15 @@ impl<R: NativeStreamRead> NativePagedCapture for LogicalReader<R> {
         let logical = self.needs_logical_authority();
         let (observed_until, visible, complete, execution) = match self.authority.as_ref().ok_or_else(invalid_data)? {
             Authority::Azure { database, physical } => {
-                let current = description::identity(&mut self.io, &self.host, self.port).await?;
+                let current = profile::identity(&mut self.io, &self.host, self.port).await?;
                 if database != &current.0 || physical != &current.1 {
                     return Ok(changed());
                 }
-                let (at, visible) = native_clock::clock(&mut self.io).await?;
+                let (at, visible) = native_clock(&mut self.io).await?;
                 (at, visible, visible, None)
             }
             Authority::Local(before) => {
-                let visible = !logical || native_clock::clock(&mut self.io).await?.1;
+                let visible = !logical || native_clock(&mut self.io).await?.1;
                 let after = before.recheck(&mut self.io, &self.host, self.port).await?;
                 let context = match before.completed(&after) {
                     Ok(context) => context,
