@@ -15,6 +15,7 @@ use culprit_model::{
     engine_access::EngineAccess,
     error::Result,
     identity::{BaselineReference, ScanReference},
+    resources::CountBaseline,
 };
 
 pub use baselines::{apply_native_baselines, apply_operations, growth_baseline};
@@ -103,7 +104,7 @@ impl Preparation<'_> {
         }
     }
 
-    fn refresh_counters(&self, snapshot: &mut Snapshot, history: &impl HistoryReader) -> Option<crate::CountBaseline> {
+    fn refresh_counters(&self, snapshot: &mut Snapshot, history: &impl HistoryReader) -> Option<CountBaseline> {
         let current = counters(snapshot)?;
         let prior = match self {
             Self::Scan { previous, .. } => previous.filter(|prior| prior.same_database(snapshot)).and_then(|prior| {
@@ -119,7 +120,7 @@ impl Preparation<'_> {
             Self::Scan { .. } => WorkloadPreparation::Scan { previous: prior.as_ref() },
             Self::Replay => WorkloadPreparation::Replay,
         };
-        preparation.apply(snapshot.workload.as_mut()?, &current, history).map(Into::into)
+        preparation.apply(snapshot.workload.as_mut()?, &current, history)
     }
 }
 
@@ -148,8 +149,8 @@ fn eviction_setting(snapshot: &Snapshot) -> Option<&'static str> {
     crate::engines::native_spec_for_id(&snapshot.server.engine).statement_evictions_setting()
 }
 
-pub fn eviction_comparison(previous: &Snapshot, current: &Snapshot) -> Option<crate::CountBaseline> {
-    crate::CountBaseline::from_setting(previous, current, eviction_setting(current)?)
+pub fn eviction_comparison(previous: &Snapshot, current: &Snapshot) -> Option<CountBaseline> {
+    crate::signals::setting_baseline(previous, current, eviction_setting(current)?)
 }
 
 pub fn index_event(event: &ChangeEvent) -> ages::Evidence<'_> {

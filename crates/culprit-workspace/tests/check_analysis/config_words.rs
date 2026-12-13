@@ -1026,7 +1026,7 @@ fn pg_stat_statements_evictions_since_the_previous_scan() {
         before.taken_at = taken_at.into();
         set(&mut before, "pg_stat_statements.dealloc", dealloc);
         let mut s = s.clone();
-        s.evictions_before = culprit_core::CountBaseline::from_setting(&before, &s, "pg_stat_statements.dealloc");
+        s.evictions_before = culprit_core::signals::setting_baseline(&before, &s, "pg_stat_statements.dealloc");
         s
     };
     // Twenty rounds in the two days since the previous scan; and in the five hours since one.

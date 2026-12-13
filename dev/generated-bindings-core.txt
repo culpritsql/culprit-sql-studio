@@ -55,7 +55,7 @@ CompilationSnapshot.ts
 CompilerAdmissionSnapshot.ts
 Confidence.ts
 ConnectionOutcomeSnapshot.ts ConnectionReview.ts
-ConnectionSecurity.ts ConnectionSecurityInfo.ts ContentionBaseline.ts CountBaseline.ts
+ConnectionSecurity.ts ConnectionSecurityInfo.ts ContentionBaseline.ts
 CurrentExecutionPrerequisite.ts
 CurrentExecutionProfileAnswer.ts CurrentExecutionProfileReport.ts
 CurrentRequestWorkProfile.ts
@@ -181,7 +181,7 @@ SessionActionRoute.ts
 SessionNativeContext.ts
 SettingDefaultSource.ts SettingNature.ts
 SettingObservation.ts SeverityCount.ts Signal.ts SignalStatus.ts SignalUnit.ts
-SizeBaseline.ts Snapshot.ts SnapshotDataset.ts
+Snapshot.ts SnapshotDataset.ts
 SnapshotSelectionFocus.ts SourceAcquisitionSeal.ts
 SourceObservation.ts SourceOverheadCaptureSummary.ts SourceOverheadReport.ts
 SourceReadAnswer.ts SourceReadExecutionScope.ts SourceReadFocus.ts

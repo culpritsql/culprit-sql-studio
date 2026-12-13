@@ -439,10 +439,10 @@ mod telemetry_model {
                 /// pg_stat_statements' eviction rounds an earlier scan counted, set from the scans Culprit keeps: what tells rounds
                 /// since then from old ones, since the count outlives restarts and a higher limit. `None` without an earlier scan
                 /// that read them.
-                pub evictions_before: Option<crate::signals::CountBaseline>,
+                pub evictions_before: Option<culprit_model::resources::CountBaseline>,
                 /// How big each table's data was at an earlier scan of the same database, set from the scans Culprit keeps: what
                 /// tells how fast a table grows. `None` without an earlier scan.
-                pub sizes_before: Option<crate::signals::SizeBaseline>,
+                pub sizes_before: Option<culprit_model::resources::SizeBaseline>,
                 // What became of each source the scan read, separate from informational notes. A source not listed wasn't
                 // recorded: nothing is concluded from it, neither a problem nor a clean result.
                 #[serde(default, skip_serializing_if = "Vec::is_empty")]

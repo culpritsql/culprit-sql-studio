@@ -948,10 +948,21 @@ pub struct SizeBaseline {
 impl SizeBaseline {
     /// Capture the known sizes as one baseline while preserving the original scan reference.
     pub fn from_tables(taken_at: &str, tables: &[TableStat], reference: ScanReference) -> Option<Self> {
-        let tables: BTreeMap<_, _> = tables
-            .iter()
-            .filter_map(|table| Some((table.qualified().to_ascii_lowercase(), table.rows_bytes()?)))
-            .collect();
+        Self::from_sizes(
+            taken_at,
+            tables.iter().filter_map(|table| Some((table.qualified(), table.rows_bytes()?))),
+            reference,
+        )
+    }
+
+    /// Keep a baseline only when at least one table was measured.
+    pub fn from_sizes(
+        taken_at: &str,
+        sizes: impl IntoIterator<Item = (String, f64)>,
+        reference: ScanReference,
+    ) -> Option<Self> {
+        let tables: BTreeMap<_, _> =
+            sizes.into_iter().map(|(table, bytes)| (table.to_ascii_lowercase(), bytes)).collect();
         (!tables.is_empty()).then(|| Self { taken_at: taken_at.into(), tables, reference: Some(reference) })
     }
 
@@ -1067,6 +1078,44 @@ pub enum PopulationIntent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn count_baseline_requires_a_start_change_beyond_clock_tolerance_or_a_shrinking_total() {
+        let start = "2026-03-01T10:00:00Z";
+        let count = |now, later| CountBaseline::between(start, 5.0, now, Some(start), later);
+        for later in [None, Some("unknown"), Some("2026-03-01T10:02:00Z"), Some("2026-03-01T09:58:00Z")] {
+            let baseline = count(6.0, later);
+            assert!(!baseline.restarted);
+            assert_eq!(baseline.count, 5.0);
+        }
+        for baseline in
+            [count(6.0, Some("2026-03-01T10:02:01Z")), count(6.0, Some("2026-03-01T09:57:59Z")), count(4.0, None)]
+        {
+            assert!(baseline.restarted);
+            assert_eq!(baseline.count, 0.0);
+        }
+    }
+
+    #[test]
+    fn size_baseline_keeps_measured_zeros_and_the_whole_row_footprint() {
+        use crate::catalog::table_row_bytes;
+        let taken_at = "2026-03-01T10:00:00Z";
+        let source = ScanReference::dated(taken_at);
+        assert!(SizeBaseline::from_sizes(taken_at, [], source.clone()).is_none());
+        let readings = [
+            ("sales.Orders", table_row_bytes(Some(7.0), Some(7.0), Some(3.0), Some(2.0))),
+            ("sales.Mixed", table_row_bytes(Some(8.0), Some(7.0), None, Some(2.0))),
+            ("sales.Unknown", table_row_bytes(None, None, Some(3.0), None)),
+            ("sales.Empty", table_row_bytes(None, Some(0.0), Some(0.0), None)),
+        ];
+        let sizes = readings.into_iter().filter_map(|(name, bytes)| Some((name.into(), bytes?)));
+        let baseline = SizeBaseline::from_sizes(taken_at, sizes, source.clone()).unwrap();
+        assert_eq!(baseline.reference, Some(source));
+        assert_eq!(baseline.bytes("Sales.ORDERS"), Some(12.0));
+        assert_eq!(baseline.bytes("sales.Mixed"), Some(8.0));
+        assert_eq!(baseline.bytes("sales.Unknown"), None);
+        assert_eq!(baseline.bytes("sales.Empty"), Some(0.0));
+    }
 
     #[test]
     fn log_merge_preserves_exact_counters_and_does_not_infer_timings() {
