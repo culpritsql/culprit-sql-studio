@@ -7,6 +7,7 @@ use culprit_model::{AuthKind, EngineId, error::ErrorCode};
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::CollectionBudget;
 use culprit_protocol::RecipePurpose;
+use culprit_protocol::recipes::RecipeSubject;
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},

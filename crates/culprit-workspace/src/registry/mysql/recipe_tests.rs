@@ -8,6 +8,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mysql_knowledge::{capture_dataset::MysqlCaptureDataset as MysqlDataset, source_question::MysqlQuestion};
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::RecipePurpose;
+use culprit_protocol::recipes::{RecipeSubject, recipe_catalog_is_valid};
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, MAX_BLOCKING_PARTICIPANTS, NativeRecordIdentity, SourcePartition,
     SourceShutdown, connection::ConnectionSpec,

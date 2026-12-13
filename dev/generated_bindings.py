@@ -224,6 +224,8 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     PlanDefinition QueryDefinition
     SourceReadStageState SourceReadStage SourceReadStages
     CollectedWindowComparison
+    BuiltinRecipeSafety RecipeAdmission RecipeCostReceipt RecipeDescriptor RecipeExecutionAdmission
+    RecipeSubject
     HeadKind
 """.split())
 

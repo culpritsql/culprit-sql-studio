@@ -501,6 +501,12 @@ fn export_protocol_declarations() {
     WarehouseWindowQuery::export(&config).unwrap();
     WarehouseWindowView::export(&config).unwrap();
     WindowNativeClock::export(&config).unwrap();
+    recipes::RecipeSubject::export(&config).unwrap();
+    recipes::BuiltinRecipeSafety::<()>::export(&config).unwrap();
+    recipes::RecipeAdmission::<(), (), ()>::export(&config).unwrap();
+    recipes::RecipeCostReceipt::<(), (), ()>::export(&config).unwrap();
+    recipes::RecipeDescriptor::<(), (), ()>::export(&config).unwrap();
+    recipes::RecipeExecutionAdmission::<(), (), ()>::export(&config).unwrap();
     WindowActivityPoint::<()>::export(&config).unwrap();
     WindowWaitDelta::export(&config).unwrap();
     WindowWaitInterval::export(&config).unwrap();

@@ -4,6 +4,7 @@ use culprit_mssql::request_work::page_waits::{
     PageWaitRelation, PageWaitRequestState, PageWaitResolution,
     writers::{MssqlPageWritePlanProof, PageWriterRelation},
 };
+use culprit_protocol::recipes::RecipeSubject;
 
 use super::{
     runtime::Runtime,

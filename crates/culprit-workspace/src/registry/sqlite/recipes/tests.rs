@@ -7,6 +7,7 @@ use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedReso
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::connection::ConnectionSpec;
+use culprit_protocol::recipes::recipe_catalog_is_valid;
 use culprit_protocol::{CollectionBudget, CollectionSubject};
 use std::path::PathBuf;
 

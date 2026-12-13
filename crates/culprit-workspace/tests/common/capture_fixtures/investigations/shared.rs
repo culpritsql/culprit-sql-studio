@@ -1,8 +1,8 @@
 //! The original database generation and the shared execution generation deliberately differ.
 use super::{
     CollectionDescription, DiagnosticActivityRow, DiagnosticInvestigationIntent, ExportedRecord, InvestigationFixture,
-    MeasurementScope, RecipeAdmission, RecipeCostScope, RecipeSubject, SnapshotDataset, SourceObservation,
-    StateSnapshotDescription, TelemetryRecord, investigation_fixture, observe_diagnostic_activity,
+    MeasurementScope, RecipeAdmission, RecipeCostScope, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+    TelemetryRecord, investigation_fixture, observe_diagnostic_activity,
 };
 use culprit_core::telemetry::{
     DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticCaptureDescription, DiagnosticCheckpointPart,
@@ -18,6 +18,7 @@ use culprit_model::{
 };
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
 use culprit_protocol::DiagnosticAnalysisStatus;
+use culprit_protocol::recipes::RecipeSubject;
 use culprit_protocol::{CollectionBudget, DiagnosticEvidenceRef, SourcePartition, collector_fleet::ActivityPolicy};
 use culprit_protocol::{CollectionTarget, SourceWorkState};
 

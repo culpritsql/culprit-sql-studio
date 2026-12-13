@@ -12,7 +12,7 @@ use crate::telemetry::{
     DiagnosticExecutionBinding, DiagnosticFocus, DiagnosticInvestigationIntent, DiagnosticRecoveryProof,
     DiagnosticReport, DiagnosticRevision, DiagnosticScope, DiagnosticSignal, FocusSourceState, FocusedRecipeKind,
     PagedSnapshotDescription, ReadWorkMetrics, RecipeAdmission, RecipeCostReceipt, RecipeCostScope, RecipeDescriptor,
-    RecipeSelector, RecipeSubject, SnapshotDataset, SourceCompletion, SourceProfileAdmission, StateSnapshotDescription,
+    RecipeSelector, SnapshotDataset, SourceCompletion, SourceProfileAdmission, StateSnapshotDescription,
     TelemetryCollection,
 };
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeIdentity, SourceContinuity, StateSourceCoverage};
@@ -28,6 +28,7 @@ use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::ActivityWaitClass;
 use culprit_protocol::NativeSourceReadScope;
 use culprit_protocol::RecipePurpose;
+use culprit_protocol::recipes::RecipeSubject;
 use culprit_protocol::{
     ActivityPopulation, ActivitySnapshotDescription, DiagnosticAnalysisStatus, DiagnosticLifecycle, ReadQueryMetrics,
     SourceReadHeader, collector_fleet::DiagnosticAnalysisIssue,
@@ -534,8 +535,13 @@ fn measured_read_requires_the_exact_execution_scope_before_admission() {
     let first = original_in_epoch(Some("first-process"));
     let later = original_in_epoch(Some("next-process"));
     let (recipe, _) = recipe(&first);
-    let select =
-        |input: Original| RecipeExecutionAdmission::for_source_read(&recipe, &input.execution.into(), &recipe.budget);
+    let select = |input: Original| {
+        RecipeExecutionAdmission::for_scope(
+            &recipe,
+            RecipeCostScope::NativeRead(input.execution.into()),
+            &recipe.budget,
+        )
+    };
     assert!(recipe.is_valid());
     assert_ne!(first.execution, later.execution);
     assert!(select(first).is_ok());

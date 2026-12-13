@@ -5,6 +5,7 @@ use culprit_core::{
     telemetry::*,
 };
 use culprit_model::error::{Error, ErrorCode, Result};
+use culprit_protocol::recipes::RecipeSubject;
 
 use culprit_yugabyte_provider::{
     YugabyteProvider,

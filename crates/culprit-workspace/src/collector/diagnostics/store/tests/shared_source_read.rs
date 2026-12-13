@@ -8,6 +8,7 @@ use culprit_core::telemetry::NativeDataset;
 use culprit_model::{CaptureIdentity, CaptureRevision, identity::SharedResourceKind, plan::digest};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_protocol::recipes::RecipeSubject;
 use culprit_protocol::{CollectionBudget, CollectionTarget, DiagnosticEvidenceRef, SourcePartition, SourceReadHeader};
 fn fixture() -> (CollectionDescription, DiagnosticInvestigationLineage) {
     let (source, rows) = worker_starvation_basis(true);

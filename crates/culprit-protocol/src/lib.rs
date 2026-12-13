@@ -87,6 +87,7 @@ pub use query_history::{
 };
 mod dataset;
 pub use dataset::{DatasetFields, DeclaredDataset, NativeDatasetRules};
+pub mod recipes;
 mod request;
 pub mod request_work;
 pub mod secondary_recovery;

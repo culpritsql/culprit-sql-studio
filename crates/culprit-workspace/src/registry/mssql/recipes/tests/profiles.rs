@@ -41,7 +41,14 @@ fn safety_admission(
             },
             measurement_scope: culprit_model::MeasurementScope::Database,
         };
-        RecipeExecutionAdmission::for_recipe(recipe, &scope, &request.budget).unwrap().scope().clone()
+        RecipeExecutionAdmission::for_scope(
+            recipe,
+            RecipeCostScope::from_diagnostic(&scope, &recipe.selector),
+            &request.budget,
+        )
+        .unwrap()
+        .scope()
+        .clone()
     });
     SourceProfileAdmission::for_builtin(
         digest(b"installed-scripted-sql-read"),

@@ -1,46 +1,23 @@
 //! Immutable targeted questions and source-issued cost approvals. Structural validity is never native admission.
 #[cfg(test)]
-export_bindings!(RecipeCostReceipt, DiagnosticInvestigationIntent, DiagnosticInvestigationLineage,);
+export_bindings!(DiagnosticInvestigationIntent, DiagnosticInvestigationLineage,);
 
 use super::{
     CollectionDescription, CollectionRequest, Deserialize, DiagnosticEpisode, DiagnosticFocus, Error,
-    FocusedRecipeKind, ReadWorkMetrics, RecipeDescriptor, RecipeExecutionAdmission, RecipeSelector, Result, Serialize,
+    FocusedRecipeKind, RecipeDescriptor, RecipeExecutionAdmission, RecipeSelector, Result, Serialize,
     SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, TS, source_read,
 };
 use crate::telemetry::valid_key;
 use culprit_model::ComponentVersion;
 use culprit_model::{error_detail::CollectionStop, plan::digest, valid_digest};
-use culprit_mssql::resources::session_read::NativeReadSettlement;
 use culprit_protocol::RecipePurpose;
-use culprit_protocol::{CollectionBudget, CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef};
+use culprit_protocol::{CollectionBudget, CollectionTarget, DiagnosticCaptureRef};
 mod admission;
 mod execution;
 mod retained;
 mod scope;
 pub use execution::{DiagnosticExecutionBinding, DiagnosticSharedOwner};
 pub use scope::RecipeCostScope;
-
-/// Approval issued by the selected source registration for one measured native context and exact tested budget.
-/// Before native admission, the caller must authenticate `evidence` and run that registration's pure verifier
-/// against the recovered native artifact. Client read metrics alone establish neither native cost nor safety.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-pub struct RecipeCostReceipt {
-    pub recipe_id: String,
-    pub recipe_version: u32,
-    /// Qualification names source work; an incident is required only by an investigation intent.
-    pub purpose: RecipePurpose,
-    pub selector: RecipeSelector,
-    pub scope: RecipeCostScope,
-    /// Exact native-reader/qualification authority identity supplied by the selected registration.
-    pub component: ComponentVersion,
-    pub tested_budget: CollectionBudget,
-    /// An independently authenticated native-cost artifact, interpreted only by that source's pure verifier.
-    pub evidence: DiagnosticEvidenceRef,
-    /// Successful, settled client accounting for that experiment; it is not a native CPU/I/O measurement.
-    pub read_metrics: ReadWorkMetrics,
-}
 
 /// One immutable focused question for an episode. Route/admission ownership stays with the scheduler.
 /// The selected registration's authenticated cost verifier remains mandatory even when every relation here matches.

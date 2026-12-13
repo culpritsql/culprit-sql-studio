@@ -100,7 +100,9 @@ async fn safety_profile_guard_enforces_exact_budget_and_refuses_revoked_executio
     let registration = crate::registry::registration(engine_ids::MSSQL).unwrap();
     let recipe =
         registration.telemetry_recipes().iter().find(|recipe| recipe.id == "mssql.current-execution-profile").unwrap();
-    let admission = RecipeExecutionAdmission::for_source_read(recipe, &execution, &recipe.budget).unwrap();
+    let admission =
+        RecipeExecutionAdmission::for_scope(recipe, RecipeCostScope::NativeRead(execution.clone()), &recipe.budget)
+            .unwrap();
     let RecipeAdmission::BuiltinSafety(policy) = &recipe.admission else {
         panic!("registered execution profile safety")
     };

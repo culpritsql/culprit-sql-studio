@@ -1,62 +1,9 @@
 //! Validate native qualification and bind one immutable question to an eligible episode.
 use super::{
     CollectionBudget, ComponentVersion, DiagnosticEpisode, DiagnosticExecutionBinding, DiagnosticFocus,
-    DiagnosticInvestigationIntent, DiagnosticSharedOwner, NativeReadSettlement, ReadWorkMetrics, RecipeCostReceipt,
-    RecipeCostScope, RecipeDescriptor, RecipeExecutionAdmission, RecipeSelector, Result, SourceReadExecutionScope,
-    SourceReadFocus, SourceReadQuestion, hash, invalid, valid_key,
+    DiagnosticInvestigationIntent, DiagnosticSharedOwner, RecipeCostScope, RecipeDescriptor, RecipeExecutionAdmission,
+    Result, SourceReadExecutionScope, SourceReadFocus, invalid,
 };
-use culprit_protocol::RecipePurpose;
-
-impl RecipeCostReceipt {
-    /// Validate bounded identity and accounting only. This does not authenticate or approve the native artifact.
-    pub fn is_valid(&self) -> bool {
-        valid_key(&self.recipe_id)
-            && self.recipe_version > 0
-            && self.selector.is_valid()
-            && match self.purpose {
-                RecipePurpose::Baseline => {
-                    matches!(&self.scope, RecipeCostScope::NativeRead(_) | RecipeCostScope::SharedResource { .. })
-                        && matches!(&self.selector,
-                            RecipeSelector::Collection(collection) if !collection.is_local_output())
-                }
-                RecipePurpose::Investigation => self.investigation_selector_is_valid(),
-            }
-            && self.scope.is_valid()
-            && self.scope.native_epoch().is_some()
-            && self.scope.partition().is_qualified()
-            && self.component.identifies_build()
-            && self.evidence.is_valid()
-            && settled_accounting(&self.read_metrics, &self.tested_budget)
-    }
-
-    fn investigation_selector_is_valid(&self) -> bool {
-        match (&self.scope, &self.selector) {
-            (RecipeCostScope::NativeRead(_), selector) => {
-                SourceReadQuestion::all().any(|question| *selector == question.selector())
-            }
-            (_, RecipeSelector::Focused(kind)) => kind.allows_cost_receipt(),
-            _ => false,
-        }
-    }
-
-    pub fn key(&self) -> Result<String> {
-        if !self.is_valid() {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        hash(&("recipe-cost-receipt-v2", self))
-    }
-
-    /// Check the declared context of the focused investigation without granting authority or live admission.
-    pub fn matches_recipe(&self, recipe: &RecipeDescriptor) -> bool {
-        self.is_valid()
-            && self.recipe_id == recipe.id
-            && self.recipe_version == recipe.version
-            && recipe.purpose == self.purpose
-            && recipe.selector == self.selector
-            && recipe.subjects.iter().any(|subject| subject.accepts(&self.scope.subject()))
-            && self.tested_budget.fits_within(&recipe.budget)
-    }
-}
 
 impl DiagnosticInvestigationIntent {
     /// Assemble a structurally related question. The caller still owns parent/cost authentication, the selected
@@ -68,7 +15,11 @@ impl DiagnosticInvestigationIntent {
         component: &ComponentVersion,
         caller_budget: &CollectionBudget,
     ) -> Result<Self> {
-        let qualification = RecipeExecutionAdmission::for_recipe(recipe, &episode.scope, caller_budget)?;
+        let qualification = RecipeExecutionAdmission::for_scope(
+            recipe,
+            RecipeCostScope::from_diagnostic(&episode.scope, &recipe.selector),
+            caller_budget,
+        )?;
         Self::admitted(
             episode,
             recipe,
@@ -91,7 +42,8 @@ impl DiagnosticInvestigationIntent {
         caller_budget: &CollectionBudget,
     ) -> Result<Self> {
         let execution = execution.into();
-        let qualification = RecipeExecutionAdmission::for_source_read(recipe, &execution, caller_budget)?;
+        let qualification =
+            RecipeExecutionAdmission::for_scope(recipe, RecipeCostScope::NativeRead(execution.clone()), caller_budget)?;
         Self::admitted(
             episode,
             recipe,
@@ -112,7 +64,8 @@ impl DiagnosticInvestigationIntent {
         caller_budget: &CollectionBudget,
         owner: DiagnosticSharedOwner<'_>,
     ) -> Result<Self> {
-        let qualification = RecipeExecutionAdmission::for_shared(recipe, owner.source, caller_budget)?;
+        let qualification =
+            RecipeExecutionAdmission::for_scope(recipe, RecipeCostScope::from_shared(owner.source)?, caller_budget)?;
         let intent = Self::admitted(
             episode,
             recipe,
@@ -172,18 +125,4 @@ impl DiagnosticInvestigationIntent {
             && *component == *self.qualification.component()
             && self.budget.fits_within(caller_budget)
     }
-}
-
-fn settled_accounting(metrics: &ReadWorkMetrics, budget: &CollectionBudget) -> bool {
-    metrics
-        .native_session_work
-        .as_ref()
-        .is_none_or(|work| work.is_valid() && work.settlement() == NativeReadSettlement::Quiescent)
-        && culprit_read::client_cost_fits(
-            metrics.connection_work.as_deref(),
-            metrics.active_tasks,
-            metrics.untracked_tasks,
-            &metrics.templates,
-            budget,
-        )
 }
