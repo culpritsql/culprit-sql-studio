@@ -33,7 +33,7 @@ pub trait PlanVariantTiming: VariantIdentity {
     fn first_seen(&self) -> Option<&str>;
 }
 
-impl PlanVariantTiming for PlanVariant {
+impl<R> PlanVariantTiming for PlanVariant<R> {
     fn executions(&self) -> f64 {
         self.executions
     }
