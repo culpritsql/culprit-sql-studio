@@ -6,6 +6,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable},
     time::canonical_time,
 };
+use culprit_mssql::plan_cache::definitions::scope::cached_relational_inputs_match;
 use culprit_mssql::plan_cache::runtime::CachedRuntimeMetric;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 
@@ -190,7 +191,7 @@ async fn retained_input_binding_uses_the_original_stream_descriptor_and_still_re
             .relational_input_proof
             .as_ref()
             .expect("the same native scope must reach the decoder before privacy removes namespace");
-        assert!(culprit_core::telemetry::cached_relational_inputs_match(proof, &initial, definition));
+        assert!(cached_relational_inputs_match(proof, &initial, definition));
         if changed {
             let error = source.finish().await.unwrap_err();
             assert_eq!(
@@ -201,7 +202,7 @@ async fn retained_input_binding_uses_the_original_stream_descriptor_and_still_re
         } else {
             let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
             assert!(
-                culprit_core::telemetry::cached_relational_inputs_match(proof, &completed, definition),
+                cached_relational_inputs_match(proof, &completed, definition),
                 "final clocks and row counts do not replace the original native scope"
             );
             let plan =

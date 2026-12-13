@@ -4,7 +4,6 @@ use crate::telemetry::NativeDataset;
 use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
-use super::{bind_cached_definition, bind_retained_definition};
 use crate::{
     Observation, ObservationBody,
     facts::{EngineFact, MssqlFact},
@@ -115,12 +114,12 @@ where
                 (record, complete)
             }
             (CacheRead::Definitions, CacheRow::Definition(read)) => {
-                let definition = bind_cached_definition(*read, Some(source))?;
+                let definition = read.bind(source)?;
                 let complete = definition.is_complete_scope();
                 (object(name, MssqlFact::MssqlCachedDefinition(Box::new(definition)))?, complete)
             }
             (CacheRead::RetainedPlans, CacheRow::Retained(read)) => {
-                let definition = bind_retained_definition(*read, Some(source))?;
+                let definition = read.bind(source)?;
                 let complete = definition.is_complete_scope();
                 (object(name, MssqlFact::MssqlRetainedPlan(Box::new(definition)))?, complete)
             }

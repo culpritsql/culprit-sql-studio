@@ -12,7 +12,7 @@ use serde::{
 use std::fmt;
 pub const MAX_MSSQL_RELATIONAL_INPUT_BINDINGS: usize = 64;
 pub const MAX_MSSQL_RELATIONAL_INPUT_PROOF_BYTES: usize = 8 * 1024;
-pub const MSSQL_RELATIONAL_INPUT_SCOPE_DOMAIN: &str = "mssql-relational-input-scope-v1";
+pub(super) const MSSQL_RELATIONAL_INPUT_SCOPE_DOMAIN: &str = "mssql-relational-input-scope-v1";
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
@@ -33,7 +33,7 @@ pub struct MssqlRelationalInputProof {
 }
 
 impl MssqlRelationalInputProof {
-    pub fn for_cached_scope(
+    pub(super) fn for_cached_scope(
         source_scope: String,
         definition: &MssqlCachedDefinition,
         bindings: Vec<MssqlRelationalInputBinding>,
@@ -50,7 +50,7 @@ impl MssqlRelationalInputProof {
         })
     }
 
-    pub fn for_retained_scope(
+    pub(super) fn for_retained_scope(
         source_scope: String,
         definition: &MssqlRetainedPlanDefinition,
         bindings: Vec<MssqlRelationalInputBinding>,

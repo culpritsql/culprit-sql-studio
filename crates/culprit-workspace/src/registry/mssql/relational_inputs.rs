@@ -1,6 +1,7 @@
 //! A source-owned proof may honestly lack runtime values. Its canonical XML preserves attribute presence
 //! after value redaction; STATISTICS XML from another acquisition never fills those absent attributes.
 
+use culprit_mssql::plan_cache::definitions::scope::bind_retained_parameter_context;
 use culprit_mssql::plan_cache::definitions::{MssqlCachedPayload, MssqlRetainedPlanDefinition};
 
 use crate::capture_fixtures::object_definitions::tvp_loops::{TvpLoopCase, tvp_loop_evidence};
@@ -220,8 +221,7 @@ fn borrowed_runtime_claim_is_refused_even_if_a_structural_proof_digest_is_recomp
     context.parameters[0].runtime = PlanParameterValueState::Recorded;
     context.parameters[0].comparison = PlanParameterComparison::DifferentRepresentation;
     context.parameters[0].integer_values_equal = Some(false);
-    definition.parameter_context_proof =
-        Some(culprit_core::telemetry::bind_retained_parameter_context(&source, &definition, context).unwrap());
+    definition.parameter_context_proof = Some(bind_retained_parameter_context(&source, &definition, context).unwrap());
     assert!(definition.is_valid(), "a content digest alone is not native attribute evidence");
     let error =
         culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&definition, &source).unwrap_err();
@@ -236,8 +236,7 @@ fn borrowed_compiled_claim_is_rejected_by_the_production_parser_even_with_a_reco
     context.parameters[0].compiled = PlanParameterValueState::Recorded;
     context.parameters[0].comparison = PlanParameterComparison::DifferentRepresentation;
     context.parameters[0].integer_values_equal = Some(false);
-    definition.parameter_context_proof =
-        Some(culprit_core::telemetry::bind_retained_parameter_context(&source, &definition, context).unwrap());
+    definition.parameter_context_proof = Some(bind_retained_parameter_context(&source, &definition, context).unwrap());
     assert!(definition.is_valid());
     let error =
         culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&definition, &source).unwrap_err();
@@ -257,7 +256,7 @@ fn a_false_absence_claim_cannot_hide_either_present_native_value_attribute() {
         context.parameters[0].comparison = PlanParameterComparison::Unavailable;
         context.parameters[0].integer_values_equal = None;
         definition.parameter_context_proof =
-            Some(culprit_core::telemetry::bind_retained_parameter_context(&source, &definition, context).unwrap());
+            Some(bind_retained_parameter_context(&source, &definition, context).unwrap());
         assert!(definition.is_valid());
         let error =
             culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&definition, &source).unwrap_err();

@@ -1,17 +1,17 @@
 use super::{bind_retained_row, insights_for, mssql_owner, retained_base_row, roster};
-use culprit_core::{
-    analysis::mssql_plan_capture::{
-        CachedInputContext, PlanInputOrigin, original_statement_evidence, parse_cached_statement,
-        parse_retained_definition,
-    },
-    telemetry::*,
-};
+use culprit_core::{analysis::mssql_plan_capture::parse_retained_definition, telemetry::*};
 use culprit_model::{CaptureIdentity, error_detail::DeliveryProblem};
 use culprit_model::{
     error::ErrorDetail,
     plan::facts::{PlanParameterComparison as Comparison, PlanParameterIssue as Issue},
 };
 use culprit_mssql::plan_cache::definitions::MssqlRetainedPlanDefinition;
+use culprit_mssql::plan_cache::definitions::scope::{
+    bind_retained_parameter_context, parameter_context_matches_source,
+};
+use culprit_mssql::plan_capture::{
+    CachedInputContext, PlanInputOrigin, original_statement_evidence, parse_cached_statement,
+};
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql_provider::native_test_support::scripted::replace;
 use culprit_protocol::{CollectionBudget, SourcePartition};
@@ -52,7 +52,7 @@ async fn original_scalar_facts_and_node_access_are_identical_interactive_and_off
  {
     let (source, definition) = decode(Some(SQL), XML).await;
     let proof = definition.parameter_context_proof.as_ref().unwrap();
-    assert!(culprit_core::telemetry::parameter_context_matches_source(proof, &source, &definition));
+    assert!(parameter_context_matches_source(proof, &source, &definition));
     assert_eq!(proof.context.parameters[0].comparison, Comparison::DifferentRepresentation);
     assert_eq!(proof.context.uses[0].node_id, 7);
     let original = parse_cached_statement(
@@ -61,7 +61,7 @@ async fn original_scalar_facts_and_node_access_are_identical_interactive_and_off
             statement: &definition.context,
             module_parameters: None,
             text: Some(SQL),
-            origin: PlanInputOrigin::OriginalCapture { source: &source },
+            origin: PlanInputOrigin::OriginalCapture { target: &source.target, partition: &source.partition },
         },
     )
     .unwrap();
@@ -92,7 +92,7 @@ async fn missing_or_different_original_statement_never_gets_scalar_proof_from_a_
                 statement: &definition.context,
                 module_parameters: None,
                 text: sql,
-                origin: PlanInputOrigin::OriginalCapture { source: &source },
+                origin: PlanInputOrigin::OriginalCapture { target: &source.target, partition: &source.partition },
             },
         )
         .unwrap();
@@ -127,8 +127,7 @@ async fn content_binding_cannot_replace_the_native_access_relationship_even_with
     let (source, mut definition) = decode(Some(SQL), XML).await;
     let mut facts = definition.parameter_context_proof.take().unwrap().context;
     facts.uses[0].node_id = 8;
-    definition.parameter_context_proof =
-        Some(culprit_core::telemetry::bind_retained_parameter_context(&source, &definition, facts).unwrap());
+    definition.parameter_context_proof = Some(bind_retained_parameter_context(&source, &definition, facts).unwrap());
     assert!(definition.is_valid(), "structural content binding is separate from native parser qualification");
     let error = parse_retained_definition(&definition, &source).unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
@@ -142,7 +141,7 @@ async fn native_xml_attribute_whitespace_keeps_original_parameter_proof_through_
     let (source, definition) = decode(Some(&sql), &xml).await;
     let original_proof =
         definition.parameter_context_proof.clone().expect("original native statement is exactly bound");
-    assert!(culprit_core::telemetry::parameter_context_matches_source(&original_proof, &source, &definition));
+    assert!(parameter_context_matches_source(&original_proof, &source, &definition));
     let original_native_sha = definition.batch_plan.native_sha256.clone();
     let record = TelemetryRecord::ObjectDefinition(
         ObjectDefinitionRecord::new(
@@ -174,7 +173,7 @@ async fn native_xml_attribute_whitespace_keeps_original_parameter_proof_through_
     };
     assert_eq!(retained.parameter_context_proof.as_ref(), Some(&original_proof));
     assert_eq!(retained.batch_plan.native_sha256, original_native_sha);
-    assert!(culprit_core::telemetry::parameter_context_matches_source(&original_proof, &source, retained));
+    assert!(parameter_context_matches_source(&original_proof, &source, retained));
     let restored = parse_retained_definition(retained, &source).unwrap();
     assert_eq!(restored.facts().parameter_context.as_ref(), Some(&original_proof.context));
     assert_eq!(restored.root.facts().access_rows.unwrap().actual_total, Some(10000.0));
@@ -212,7 +211,7 @@ async fn full_batch_scalar_proof_survives_redaction_and_original_payload_restore
     );
     let (source, definition) = bind_retained_row(row, CollectionBudget::default()).await.unwrap();
     let proof = definition.parameter_context_proof.as_ref().unwrap();
-    assert!(culprit_core::telemetry::parameter_context_matches_source(proof, &source, &definition));
+    assert!(parameter_context_matches_source(proof, &source, &definition));
     assert_eq!(proof.context.parameters[0].integer_values_equal, Some(false));
     assert!(proof.context.issues.contains(&Issue::UnsupportedUse));
     assert!(proof.context.uses.is_empty());
@@ -222,7 +221,7 @@ async fn full_batch_scalar_proof_survives_redaction_and_original_payload_restore
             statement: &definition.context,
             module_parameters: definition.module_parameters.as_ref(),
             text: Some(FRAGMENT),
-            origin: PlanInputOrigin::OriginalCapture { source: &source },
+            origin: PlanInputOrigin::OriginalCapture { target: &source.target, partition: &source.partition },
         },
     )
     .unwrap()
@@ -239,10 +238,6 @@ async fn full_batch_scalar_proof_survives_redaction_and_original_payload_restore
     assert!(!safe_facts.contains("ParameterCompiledValue") && !safe_facts.contains("ParameterRuntimeValue"));
     let mut changed = definition.clone();
     changed.context.identity.plan_generation = "9".into();
-    assert!(!culprit_core::telemetry::parameter_context_matches_source(
-        changed.parameter_context_proof.as_ref().unwrap(),
-        &source,
-        &changed
-    ));
+    assert!(!parameter_context_matches_source(changed.parameter_context_proof.as_ref().unwrap(), &source, &changed));
     assert!(parse_retained_definition(&changed, &source).is_err());
 }

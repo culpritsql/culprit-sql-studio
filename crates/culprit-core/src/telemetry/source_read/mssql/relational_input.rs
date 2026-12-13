@@ -5,10 +5,11 @@ use super::{MssqlPrerequisite, TelemetryRecord};
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
     CollectionDescription, ExportedRecord, ObjectDefinitionFact, SnapshotDataset, SourceReadFocus,
-    SourceReadPrerequisite, SourceReadQuestion, retained_plan_proofs_match,
+    SourceReadPrerequisite, SourceReadQuestion,
 };
 use culprit_model::ObservationBounds;
 use culprit_model::error::Result;
+use culprit_mssql::plan_cache::definitions::scope::retained_plan_proofs_match;
 use culprit_mssql::source_read::relational_input::{
     RelationalInputAnswer, RelationalInputGap, RelationalInputSelection,
 };

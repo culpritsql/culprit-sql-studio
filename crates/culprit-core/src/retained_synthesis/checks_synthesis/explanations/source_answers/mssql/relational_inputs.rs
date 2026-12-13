@@ -4,6 +4,9 @@ use crate::retained_synthesis::checks_synthesis::IncidentReferences;
 use crate::telemetry::{ObjectDefinitionFact, SnapshotDataset};
 use crate::{DerivedIncidentQuery, DerivedQueryIdentity};
 use culprit_model::locate_error;
+use culprit_mssql::plan_cache::definitions::scope::{
+    parameter_context_matches_source, retained_relational_inputs_match,
+};
 use culprit_mssql::source_read::relational_input::{RelationalInputAnswer, RelationalInputSelection};
 use culprit_mssql::synthesis::relational_inputs::{MssqlParameterMechanism, explain_relational_and_parameter_insights};
 use culprit_plans::insights::{RetainedParameterMechanism, retained_parameter_mechanism_in};
@@ -46,12 +49,12 @@ pub fn append(
         explanation.add_limitation(limitation.explanation.into_message());
     }
     if let Some(proof) = input_proof
-        && !crate::telemetry::retained_relational_inputs_match(proof, original.source(), native)
+        && !retained_relational_inputs_match(proof, original.source(), native)
     {
         return Err(locate_error!(invalid()));
     }
     if let Some(proof) = &native.parameter_context_proof
-        && !crate::telemetry::parameter_context_matches_source(proof, original.source(), native)
+        && !parameter_context_matches_source(proof, original.source(), native)
     {
         return Err(locate_error!(invalid()));
     }
