@@ -4,6 +4,18 @@ use culprit_protocol::ReferenceCoverage;
 
 type Original = (CollectionDescription, Vec<TelemetryRecord>);
 
+/// A complete follow-up inventory has its own identity and retains the original scope.
+pub(crate) fn empty_inventory_after(
+    original: &culprit_protocol::DiagnosticEvidenceRef,
+) -> culprit_protocol::DiagnosticCaptureRef {
+    let mut next = original.capture_ref();
+    next.capture.observation_id.push_str("-empty-inventory");
+    let revision = next.capture.revision.as_mut().expect("a qualified original");
+    revision.sequence = revision.sequence.parse::<u64>().unwrap().checked_add(1).unwrap().to_string();
+    next.manifest_sha256 = culprit_model::plan::digest(next.capture.observation_id.as_bytes());
+    next
+}
+
 macro_rules! sample {
     ($name:ident, $ty:ty) => {
         pub(crate) fn $name() -> $ty {

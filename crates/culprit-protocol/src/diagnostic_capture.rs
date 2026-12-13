@@ -6,8 +6,9 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    CollectionTarget, DiagnosticCaptureRef, MAX_DIAGNOSTIC_EPISODES, SourcePartition, canonical_time,
-    custody::digest_value, diagnostic_revision::RevisionEvidence, invalid_page,
+    CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_DIAGNOSTIC_EPISODES, NativeRecordIdentity,
+    SourcePartition, canonical_time, custody::digest_value, diagnostic_revision::RevisionEvidence, invalid_page,
+    replication_pressure::ReplicationPressurePoint,
 };
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,6 +52,75 @@ pub enum DiagnosticInputIneligibility {
     HistoricalNamespaceUnavailable,
     UnsupportedSource,
     InvalidSource,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum DiagnosticRecoveryProof {
+    CompleteScope {
+        capture: DiagnosticCaptureRef,
+    },
+    ObservedHealthySubject {
+        observation: Box<DiagnosticEvidenceRef>,
+        capture: DiagnosticCaptureRef,
+        observed_at: culprit_model::UtcInstant,
+    },
+    ReplicationGaugeReturned {
+        capture: DiagnosticCaptureRef,
+        observed_at: culprit_model::UtcInstant,
+        point: Box<ReplicationPressurePoint>,
+    },
+    FocusedParticipantGone {
+        capture: DiagnosticCaptureRef,
+        parent: Box<DiagnosticEvidenceRef>,
+    },
+}
+impl DiagnosticRecoveryProof {
+    pub fn capture(&self) -> &DiagnosticCaptureRef {
+        match self {
+            Self::CompleteScope { capture }
+            | Self::ObservedHealthySubject { capture, .. }
+            | Self::ReplicationGaugeReturned { capture, .. }
+            | Self::FocusedParticipantGone { capture, .. } => capture,
+        }
+    }
+    pub fn observation(&self) -> Option<&DiagnosticEvidenceRef> {
+        match self {
+            Self::ObservedHealthySubject { observation, .. } => Some(observation),
+            Self::ReplicationGaugeReturned { point, .. } => Some(&point.reference),
+            _ => None,
+        }
+    }
+    /// A positive observation cannot also witness its own disappearance, even under a different manifest.
+    pub fn qualifies(&self, original: &DiagnosticEvidenceRef) -> bool {
+        let capture = self.capture();
+        if !original.is_valid() || !capture.is_valid() || capture.capture == original.capture {
+            return false;
+        }
+        match self {
+            Self::CompleteScope { .. } => capture.source_scope_id == original.source_scope_id,
+            Self::ObservedHealthySubject { observation, .. } => {
+                capture.source_scope_id == original.source_scope_id
+                    && observation.is_valid()
+                    && observation.capture_ref() == *capture
+                    && observation.native_key == original.native_key
+            }
+            Self::ReplicationGaugeReturned { point, .. } => {
+                capture.source_scope_id == original.source_scope_id
+                    && point.reference.is_valid()
+                    && point.reference.capture_ref() == *capture
+            }
+            Self::FocusedParticipantGone { parent, .. } => {
+                parent.is_valid()
+                    && parent.capture != capture.capture
+                    && parent.source_scope_id == original.source_scope_id
+                    && matches!(&parent.native_key, NativeRecordIdentity::Activity(_))
+                    && parent.native_key == original.native_key
+            }
+        }
+    }
 }
 
 impl SourcePartition {

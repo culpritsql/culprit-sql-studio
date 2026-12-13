@@ -170,7 +170,9 @@ fn actual_wait_survives_resolution_and_completion_retires_the_single_owed_questi
     let value = original_log_wait();
     let mut enrolled = value.episode.enroll_source_read(value.focus.clone()).unwrap();
     enrolled.lifecycle = DiagnosticLifecycle::Resolved;
-    enrolled.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: value.episode.first.capture_ref() });
+    enrolled.recovery = Some(DiagnosticRecoveryProof::CompleteScope {
+        capture: crate::test_support::captures::empty_inventory_after(&value.episode.first),
+    });
     assert!(enrolled.is_valid());
     assert!(enrolled.has_owed_question(), "recovery does not erase the original incident");
     let collecting = enrolled.transition_source_read(&value.focus, SourceReadStageState::Collecting).unwrap();

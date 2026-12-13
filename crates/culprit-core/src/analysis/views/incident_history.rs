@@ -286,7 +286,7 @@ fn recorded_reasons(revision: &DiagnosticRevision, predecessor_selected: bool) -
         if let Some(DiagnosticRecoveryProof::ReplicationGaugeReturned { observed_at, point, .. }) = &episode.recovery {
             reasons.push(message!(
                 "incident.trend.recovered",
-                at = MessageValue::Timestamp(observed_at.clone()),
+                at = MessageValue::Timestamp(observed_at.to_string()),
                 value = trigger.gauge.typed_value(point.value.get())
             ));
         }

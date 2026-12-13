@@ -336,6 +336,13 @@ async fn sustained_channel_lag_survives_delayed_analysis_and_replays_positive_re
             assert_eq!(revision.episode.lifecycle, DiagnosticLifecycle::Resolved);
             assert!(revision.is_valid());
             assert_eq!(revision.inputs.first(), Some(&revision.episode.latest));
+            let mut premature = revision.episode.clone();
+            let Some(DiagnosticRecoveryProof::ReplicationGaugeReturned { observed_at, .. }) = &mut premature.recovery
+            else {
+                unreachable!()
+            };
+            *observed_at = culprit_model::UtcInstant::parse("2019-12-31T23:59:59Z").unwrap();
+            assert!(!premature.is_valid(), "a saved recovery predating the last observation is invalid");
             let trigger = revision.episode.signal.replication_pressure().unwrap();
             verify_pressure_recovery(trigger, point);
             let measurements = trigger.points().into_iter().chain([point.as_ref()]);

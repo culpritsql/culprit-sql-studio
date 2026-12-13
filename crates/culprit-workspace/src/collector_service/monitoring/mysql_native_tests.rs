@@ -230,7 +230,7 @@ async fn prove(fixture: &mut BlockingFixture, completion: Completion) {
             let recovered = recovery_original.as_ref().unwrap();
             assert_eq!(proof.capture(), &recovered.original);
             assert_eq!(proof.capture().capture, *events[3].capture.as_ref().unwrap());
-            assert!(proof.matches_source(&history.latest, &recovered.source, &recovered.original));
+            assert!(history.latest.accepts_recovery(proof, &recovered.source, &recovered.original, None));
         }
     }
     let incidents = Box::pin(synthesis.drain(&mut outbox, &mut archive, &fixture.cancellation)).await.unwrap();
