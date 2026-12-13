@@ -252,11 +252,13 @@ pub fn create_filtered_index_sql_in(
     )
 }
 
-pub fn counter_days(snapshot: &Snapshot) -> Option<f64> {
+#[cfg(test)]
+pub(crate) fn counter_days(snapshot: &Snapshot) -> Option<f64> {
     culprit_check_kit::settings::counter_days(snapshot.pressure.as_ref().and_then(|pressure| pressure.uptime_hours))
 }
 
-pub fn how_many_in(
+#[cfg(test)]
+pub(crate) fn how_many_in(
     snapshot: &Snapshot,
     total: f64,
     days: f64,
