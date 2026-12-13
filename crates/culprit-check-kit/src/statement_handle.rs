@@ -106,6 +106,10 @@ impl TableTarget {
         Self { database: database.to_owned(), schema: schema.to_owned(), table: table.to_owned(), unambiguous }
     }
 
+    pub fn schema_table(&self) -> (&str, &str) {
+        (&self.schema, &self.table)
+    }
+
     /// Match decoded identifiers without losing quoted dots or treating a foreign catalog as local.
     /// A single name still requires an unambiguous entry in the admitted catalog.
     pub fn matches_parts(&self, parts: &[impl AsRef<str>]) -> bool {

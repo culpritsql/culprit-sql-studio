@@ -1,10 +1,7 @@
 //! One row decoded from the active native snapshot query, before host publication.
 
 use crate::{
-    catalog::Kind as CatalogKind,
-    digest_history::{DigestCounters, DigestDefinition},
-    reads::Flavor,
-    settings::GlobalVariableReading,
+    catalog::Kind as CatalogKind, digest_history::DigestDefinition, reads::Flavor, settings::GlobalVariableReading,
 };
 use culprit_model::{DatabaseIdentity, native_counters::NativeCounterSet};
 use culprit_protocol::NativeReadContext;
@@ -40,7 +37,7 @@ pub enum MysqlSnapshotRow {
     Catalog(CatalogKind, culprit_model::catalog::CatalogEvidence),
     Replication(NativeCounterSet),
     Operational(NativeCounterSet),
-    StatementCounters(DigestCounters),
+    StatementCounters(Box<culprit_protocol::StatementCounterSample>),
     StatementDefinition(DigestDefinition),
     Setting(GlobalVariableReading),
 }

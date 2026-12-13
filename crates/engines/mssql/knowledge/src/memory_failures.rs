@@ -18,7 +18,7 @@ mod read;
 pub use read::{NATIVE_OBJECT, PLATFORM_SQL, history_sql, qualify_read_error};
 
 mod meaning;
-pub use meaning::{MemoryFailureMeaning, explain};
+pub use meaning::explain;
 
 pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
     culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.memory_failures.title"));

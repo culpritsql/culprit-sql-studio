@@ -4,8 +4,6 @@ use culprit_model::i18n::ReportText;
 use culprit_model::{error_detail::CollectionStop, identity::BlockingRequestState};
 
 pub(crate) trait MssqlReportFact {
-    fn native_failure_descriptor(&self)
-    -> Option<crate::analysis::views::native_failures::NativeFailureDescriptor<'_>>;
     fn request_work_entry(
         &self,
         context: &culprit_protocol::NativeReadContext,
@@ -26,32 +24,6 @@ pub(crate) trait MssqlReportFact {
 }
 
 impl MssqlReportFact for MssqlFact {
-    fn native_failure_descriptor(
-        &self,
-    ) -> Option<crate::analysis::views::native_failures::NativeFailureDescriptor<'_>> {
-        use crate::analysis::views::native_failures::{NativeFailureDescriptor, explanation_entry};
-        let Self::ExtendedEvents(evidence) = self else { return None };
-        Some(NativeFailureDescriptor {
-            source: &evidence.source,
-            has_resource: evidence.resource.is_some(),
-            is_valid: evidence.is_valid(),
-            engine_limitations: culprit_mssql::native_failures::limitations(
-                !evidence.observations.is_empty(),
-                evidence.observations.iter().any(|row| row.timestamp_utc.is_none()),
-            ),
-            entries: evidence
-                .observations
-                .iter()
-                .map(|row| {
-                    let (title, explanation, investigation) = culprit_mssql::native_failures::explanation(&row.kind);
-                    let mut entry = explanation_entry(row.position, title, explanation, investigation);
-                    entry.title_message = Some(entry.title.message());
-                    entry
-                })
-                .collect(),
-        })
-    }
-
     fn request_work_entry(
         &self,
         context: &culprit_protocol::NativeReadContext,

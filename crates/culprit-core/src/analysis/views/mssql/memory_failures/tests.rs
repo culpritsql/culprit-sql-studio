@@ -1,9 +1,21 @@
-use super::{MemoryFailureSnapshot, SourceOutcome, explain};
 use culprit_model::MeasurementScope;
+use culprit_model::SourceOutcome;
 use culprit_model::coverage::SourceState;
 use culprit_model::t;
 use culprit_mssql::memory_failures::MemoryFailureJsonDocument;
+use culprit_mssql::memory_failures::MemoryFailureSnapshot;
 use culprit_mssql::memory_failures::MssqlOutOfMemoryObservation;
+
+fn explain(
+    evidence: &MemoryFailureSnapshot,
+    source: Option<&SourceOutcome>,
+) -> culprit_model::Result<crate::RetainedFailureReport> {
+    culprit_mssql::memory_failures::explain(
+        evidence,
+        source,
+        crate::telemetry::diagnostic_original_input_qualification(None),
+    )
+}
 
 fn observation(position: u32, cause: u8) -> MssqlOutOfMemoryObservation {
     MssqlOutOfMemoryObservation {

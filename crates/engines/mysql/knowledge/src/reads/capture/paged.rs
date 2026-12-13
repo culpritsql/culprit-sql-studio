@@ -100,6 +100,7 @@ impl Recipe {
                 kind.decode(row, database, flavor, meta.member.as_ref()).map(MysqlSnapshotRow::Operational)
             }
             Self::Statements => native::statements::counters(row, layout.ok_or_else(native::invalid)?, database)
+                .map(Box::new)
                 .map(MysqlSnapshotRow::StatementCounters),
             Self::Definitions => native::statements::definition(row, database, budget.max_sql_bytes as usize, grammar)
                 .map(MysqlSnapshotRow::StatementDefinition),

@@ -299,7 +299,7 @@ fn grouped<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{Kind, NativeCatalogCounters, NativeCatalogDefinition, Row, TableEngines, foreign_keys, sequences};
+    use super::{Kind, NativeCatalogDefinition, Row, TableEngines, foreign_keys, sequences};
     use crate::catalog::CatalogRow;
     use culprit_model::{Counter, NativeIdentity, native_counters::MeasurementValue};
 

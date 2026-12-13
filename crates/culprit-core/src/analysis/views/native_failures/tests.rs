@@ -1,5 +1,6 @@
-use super::{SourceOutcome, SourceState, explain, primary_source, t};
+use super::{SourceOutcome, explain, primary_source, t};
 use crate::facts::{EngineFact, MssqlFact, MysqlFact, PostgresFact};
+use culprit_model::SourceState;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_mssql::native_failures::extended_events::MssqlExtendedEventsSnapshot;
 use culprit_mssql_portable::plan::{MssqlExtendedEventKind, MssqlExtendedEventObservation};

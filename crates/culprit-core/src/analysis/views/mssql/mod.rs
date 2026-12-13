@@ -19,7 +19,10 @@ pub mod indexed_views;
 pub mod instance_resources;
 pub mod managed_instance_resources;
 pub mod memory_clerks;
-pub mod memory_failures;
+#[cfg(test)]
+mod memory_failures {
+    mod tests;
+}
 pub mod output_grant_retention;
 pub mod page_server_reads;
 pub mod page_waits;

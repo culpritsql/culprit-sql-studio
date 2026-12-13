@@ -24,6 +24,26 @@ pub struct RetainedFailureReport<Source> {
 use culprit_model::sections::RetainedFailureExplanation;
 
 impl<Source> RetainedFailureReport<Source> {
+    pub fn new(
+        incident_input: DiagnosticInputQualification<Source>,
+        source: Option<&culprit_model::SourceOutcome>,
+        title: ReportText,
+        summary: String,
+        limitations: Vec<ReportText>,
+        entries: Vec<RetainedFailureExplanation>,
+    ) -> Self {
+        Self {
+            incident_input_explanation: incident_input.explanation(),
+            incident_input,
+            source_state: source.map(|source| source.state),
+            source_reason: source.and_then(culprit_model::SourceOutcome::report_reason),
+            title,
+            summary,
+            limitations,
+            entries,
+        }
+    }
+
     /// The authenticated original header qualifies incident grouping only; raw failure evidence remains independent.
     pub fn qualify_incident_input(&mut self, qualification: DiagnosticInputQualification<Source>) {
         self.incident_input = qualification;

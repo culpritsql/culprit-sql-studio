@@ -105,8 +105,6 @@ pub(super) trait PostgresRecords {
         snapshot: &StateSnapshotDescription,
         request: &CollectionRequest,
     ) -> bool;
-    fn native_failure_descriptor(&self)
-    -> Option<crate::analysis::views::native_failures::NativeFailureDescriptor<'_>>;
     fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)>;
     fn request_work_entry(
         &self,
@@ -302,33 +300,6 @@ impl PostgresRecords for PostgresFact {
             ) => timescale_metadata_matches_source(metadata, source, snapshot),
             _ => false,
         }
-    }
-
-    fn native_failure_descriptor(
-        &self,
-    ) -> Option<crate::analysis::views::native_failures::NativeFailureDescriptor<'_>> {
-        use crate::analysis::views::native_failures::{NativeFailureDescriptor, explanation_entry};
-        let PostgresFact::LogFailures(evidence) = self else { return None };
-        Some(NativeFailureDescriptor {
-            source: &evidence.source,
-            has_resource: evidence.resource.is_some(),
-            is_valid: evidence.is_valid(),
-            engine_limitations: culprit_postgres_knowledge::native_failures::limitations(
-                !evidence.observations.is_empty(),
-                evidence.observations.iter().any(|row| row.timestamp_utc.is_none()),
-            ),
-            entries: evidence
-                .observations
-                .iter()
-                .map(|row| {
-                    let (title, explanation, investigation) = culprit_postgres_knowledge::native_failures::explanation(
-                        row.kind(),
-                        row.deadlock.as_ref().map(|graph| graph.pattern),
-                    );
-                    explanation_entry(row.position, title, explanation, investigation)
-                })
-                .collect(),
-        })
     }
 
     fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)> {

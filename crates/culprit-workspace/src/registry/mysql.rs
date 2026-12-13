@@ -353,9 +353,8 @@ mod tests {
 
     #[test]
     fn retained_digest_definition_without_text_has_no_origin_or_template() {
-        use culprit_core::{
-            read_adapter::bind_mysql_digest_definition,
-            telemetry::{CollectionDescription, PagedSnapshotDescription, SnapshotDataset, SourceObservation},
+        use culprit_core::telemetry::{
+            CollectionDescription, PagedSnapshotDescription, SnapshotDataset, SourceObservation,
         };
         use culprit_model::workload::StatementOrigin;
         use culprit_model::{
@@ -383,14 +382,12 @@ mod tests {
         };
         for (bytes, reason) in [(None, PayloadUnavailable::Missing), (Some("1025"), PayloadUnavailable::Oversized)] {
             let sql = DefinitionPayload::Unavailable { reason };
-            let bound = bind_mysql_digest_definition(
-                DigestDefinition {
-                    identity: identity.clone(),
-                    sql: sql.clone(),
-                    source_text_bytes: bytes.map(str::to_owned),
-                },
-                &source,
-            )
+            let bound = DigestDefinition {
+                identity: identity.clone(),
+                sql: sql.clone(),
+                source_text_bytes: bytes.map(str::to_owned),
+            }
+            .bind(&source)
             .unwrap();
             assert!(bound.is_valid());
             assert_eq!(bound.sql, sql);
@@ -398,49 +395,6 @@ mod tests {
             assert!(bound.monitoring_template_id.is_none());
             assert_eq!(bound.source_text_bytes.as_deref(), bytes);
         }
-    }
-
-    #[test]
-    fn retained_digest_binding_keeps_exact_counts_without_claiming_an_epoch_or_full_scope() {
-        use culprit_core::read_adapter::bind_mysql_digest_counters;
-        use culprit_model::{
-            MeasurementScope, NativeQueryIdentity, ResetMarker,
-            runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit, StatementCounter},
-        };
-        use culprit_mysql_knowledge::digest_history::DigestCounters;
-        let identity = NativeQueryIdentity {
-            query_id: "0123456789abcdef0123456789abcdef".into(),
-            qualifiers: [("schema".into(), "warehouse".into())].into(),
-        };
-        let totals = [
-            (RuntimeMetricKey::Executions, "17"),
-            (RuntimeMetricKey::Errors, "9007199254740993"),
-            (RuntimeMetricKey::Warnings, "0"),
-            (RuntimeMetricKey::TemporaryTables, "18446744073709551615"),
-            (RuntimeMetricKey::TemporaryDiskTables, "0"),
-            (RuntimeMetricKey::SortMergePasses, "9007199254740993"),
-        ]
-        .into_iter()
-        .map(|(key, value)| StatementCounter {
-            key,
-            unit: RuntimeMetricUnit::Count,
-            total: MeasurementValue::Integer(value.into()),
-        })
-        .collect::<Vec<_>>();
-        let bound = bind_mysql_digest_counters(DigestCounters {
-            identity: identity.clone(),
-            observed_at: "2020-01-01T12:00:00.123456Z".into(),
-            totals: totals.clone(),
-        })
-        .unwrap();
-        assert_eq!(bound.identity, identity);
-        assert_eq!(bound.totals, totals);
-        assert_eq!(bound.member, None);
-        assert_eq!(bound.scope, MeasurementScope::Database);
-        assert_eq!(bound.reset, ResetMarker::Unknown);
-        let outcomes = bound.outcomes(None::<()>).unwrap();
-        assert_eq!(outcomes.errors.as_deref(), Some("9007199254740993"));
-        assert_eq!(outcomes.warnings.as_deref(), Some("0"));
     }
 
     #[test]

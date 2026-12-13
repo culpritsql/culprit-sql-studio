@@ -7,7 +7,7 @@ use super::{
 use crate::{
     RetainedFailureReport,
     collected_resource_analysis::CollectedRetainedFailureAnalysis,
-    facts::{EngineFact, MssqlFact, native_failure_rows},
+    facts::{EngineFact, native_failure_rows},
     telemetry::{CollectionDescription, NativeDataset},
 };
 use culprit_evidence::original_projection::{admit_records_in, validate_native_records};
@@ -113,15 +113,16 @@ impl<'a> Buffer<'a> {
         let start = native.observed_from.clone();
         let end = native.observed_until.clone();
         let rows = input.into_rows();
-        let mut report = match self {
+        let input = crate::telemetry::diagnostic_original_input_qualification(Some(source));
+        match self {
             Self::Memory(resource) => {
                 let failures = native_failure_rows(rows, |fact| {
-                    let EngineFact::Mssql(MssqlFact::MssqlOutOfMemory(row)) = fact else { return None };
-                    Some(row.as_ref())
+                    let EngineFact::Mssql(native) = fact else { return None };
+                    native.memory_failure_point()
                 })?;
                 let snapshot = MemoryFailureSnapshot::from_observations(name, start, end, resource.clone(), failures)
                     .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
-                crate::analysis::memory_failures::explain(&snapshot, Some(&outcome))?
+                culprit_mssql::memory_failures::explain(&snapshot, Some(&outcome), input)
             }
             Self::Events(resource) => {
                 let evidence = EngineFact::native_failures_from_observations(
@@ -133,10 +134,8 @@ impl<'a> Buffer<'a> {
                     rows,
                 )
                 .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
-                crate::analysis::native_failures::explain(&evidence, Some(&outcome))?
+                crate::analysis::native_failures::explain_qualified(&evidence, Some(&outcome), input)
             }
-        };
-        report.qualify_incident_input(crate::telemetry::diagnostic_original_input_qualification(Some(source)));
-        Ok(report)
+        }
     }
 }
