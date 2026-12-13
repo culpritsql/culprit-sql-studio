@@ -4,6 +4,7 @@ use super::{
     DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticFocusUpdate, DiagnosticInvestigationIntent, DiagnosticReport,
     DiagnosticRevision, ReferencedObservation, Result, TelemetryRecord, invalid,
 };
+use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{ActivityRequestMemoryFocusResult, ExecutionGrantObservation, MAX_DIAGNOSTIC_INPUTS};
 use culprit_mssql::request_work::memory::{MAX_REQUEST_MEMORY_OBSERVATIONS, receipts::GrantReceipts};
 use culprit_mssql_portable::reports::focus::FocusSourceState;
@@ -84,10 +85,10 @@ pub fn analyze_diagnostic_memory(
                     next.analysis = DiagnosticAnalysisStatus::Unresolved;
                     next.issue = Some(DiagnosticAnalysisIssue::BudgetExhausted);
                 } else {
-                    next.report = Some(DiagnosticReport::RequestMemory {
+                    next.report = Some(DiagnosticReport::Native(NativeDiagnosticReport::RequestMemory {
                         observation: receipts.subject().clone(),
                         peers: receipts.peers().cloned().collect(),
-                    });
+                    }));
                     next.analysis = DiagnosticAnalysisStatus::Analyzed;
                     next.issue = None;
                 }

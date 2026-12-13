@@ -1,6 +1,7 @@
 //! A second native question starts from the sealed page and original actor frame, never a later same-ID actor.
 
 use super::*;
+use culprit_core::telemetry::NativeDiagnosticReport;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_protocol::{DiagnosticEvidenceRef, collector_fleet::DiagnosticAnalysisIssue};
@@ -20,7 +21,7 @@ impl EvidencePlanner<'_> {
         if matches!(episode.signal, DiagnosticSignal::PageTaskWait { .. }) {
             return self.task_holders(outbox, target, episode).await;
         }
-        if let Some(DiagnosticReport::PageWait { observation, .. }) = &episode.report {
+        if let Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait { observation, .. })) = &episode.report {
             return self.page_writers(outbox, target, episode, observation).await;
         }
         if question.selector().requires_original_population() {

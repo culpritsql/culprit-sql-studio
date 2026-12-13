@@ -20,15 +20,12 @@ use culprit_model::{
     time::{ObservationBounds, canonical_time},
     valid_digest,
 };
-use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
-use culprit_mssql::request_work::memory::receipts::GrantReceipts;
-use culprit_mssql::request_work::page_waits::{
-    MssqlPageTaskWait, capture::ActivityRequestSelector, writers::MAX_PAGE_WAIT_WRITER_CANDIDATES,
-};
+pub type NativeDiagnosticReport = culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
+use culprit_mssql::request_work::page_waits::{MssqlPageTaskWait, capture::ActivityRequestSelector};
 use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataWait;
 use culprit_protocol::{
-    ActivityCondition, CollectionTarget, MAX_BLOCKING_PARTICIPANTS, NativeReadContext, NativeRecordIdentity,
-    SourcePartition, TelemetryStream, collector_fleet::ActivityPolicy,
+    ActivityCondition, CollectionTarget, NativeReadContext, NativeRecordIdentity, SourcePartition, TelemetryStream,
+    collector_fleet::ActivityPolicy,
 };
 mod episode;
 pub use episode::diagnostic_baseline_can_resolve;
@@ -45,7 +42,8 @@ pub use originals::{
     mysql_purged_gtids_from_observation, original_revision,
 };
 
-pub const MAX_DIAGNOSTIC_INPUTS: usize = 256;
+use culprit_protocol::DiagnosticInputs;
+pub use culprit_protocol::MAX_DIAGNOSTIC_INPUTS;
 pub const DIAGNOSTIC_CONTROLLER_VERSION: u32 = 21;
 pub use culprit_protocol::source_observation::DIAGNOSTICS_SOURCE;
 
@@ -569,31 +567,11 @@ pub enum DiagnosticReport {
         observation: DiagnosticEvidenceRef,
         participants: Vec<DiagnosticEvidenceRef>,
     },
-    PageWait {
-        observation: DiagnosticEvidenceRef,
-        blocking_contexts: Vec<DiagnosticEvidenceRef>,
-    },
-    PageWaitWriters {
-        observation: DiagnosticEvidenceRef,
-        page: Box<DiagnosticEvidenceRef>,
-        candidates: Vec<DiagnosticEvidenceRef>,
-        blocking_contexts: Vec<DiagnosticEvidenceRef>,
-    },
-    PageTaskHolders {
-        observation: DiagnosticEvidenceRef,
-        page: Box<DiagnosticEvidenceRef>,
-        parent: Box<DiagnosticEvidenceRef>,
-    },
-    RequestMemory {
-        observation: DiagnosticEvidenceRef,
-        peers: Vec<DiagnosticEvidenceRef>,
-    },
-    CompilationAdmission {
-        report: Box<CompilationAdmissionReport>,
-    },
     CurrentRequestWork {
         observation: DiagnosticEvidenceRef,
     },
+    #[serde(untagged)]
+    Native(NativeDiagnosticReport),
 }
 impl DiagnosticReport {
     pub fn original_verdict(&self) -> Option<OriginalObservationVerdict> {
@@ -653,27 +631,32 @@ impl DiagnosticReport {
         row: &crate::Observation,
     ) -> bool {
         match self {
-            Self::PageWaitWriters { .. } | Self::PageTaskHolders { .. } => {
+            Self::Native(NativeDiagnosticReport::PageWaitWriters { .. })
+            | Self::Native(NativeDiagnosticReport::PageTaskHolders { .. }) => {
                 self.matches_page_result(Some(episode), source, row)
             }
-            Self::CompilationAdmission { .. } => source.focused_compilation_admission().is_some_and(|result| {
-                row.body.compiler_waiter().is_some()
-                    && episode.matches_compilation_admission_focus(&result.focus)
-                    && result.focus.matches_capture_scope(source)
-                    && result.accepts_observation(row)
-            }),
-            Self::PageWait { .. } => source.focused_page_wait().is_some_and(|result| {
+            Self::Native(NativeDiagnosticReport::CompilationAdmission { .. }) => {
+                source.focused_compilation_admission().is_some_and(|result| {
+                    row.body.compiler_waiter().is_some()
+                        && episode.matches_compilation_admission_focus(&result.focus)
+                        && result.focus.matches_capture_scope(source)
+                        && result.accepts_observation(row)
+                })
+            }
+            Self::Native(NativeDiagnosticReport::PageWait { .. }) => source.focused_page_wait().is_some_and(|result| {
                 let Some(page) = row.body.page_wait() else { return false };
                 episode.matches_page_wait_focus(&result.focus)
                     && result.focus.matches_capture_scope(source)
                     && result.accepts_observation(page)
             }),
-            Self::RequestMemory { .. } => source.focused_request_memory_result().is_some_and(|(_, result)| {
-                let Some(grant) = row.body.execution_grant() else { return false };
-                episode.matches_request_memory_focus(&result.focus)
-                    && result.focus.matches_capture_scope(source)
-                    && result.is_subject(grant)
-            }),
+            Self::Native(NativeDiagnosticReport::RequestMemory { .. }) => {
+                source.focused_request_memory_result().is_some_and(|(_, result)| {
+                    let Some(grant) = row.body.execution_grant() else { return false };
+                    episode.matches_request_memory_focus(&result.focus)
+                        && result.focus.matches_capture_scope(source)
+                        && result.is_subject(grant)
+                })
+            }
             _ => false,
         }
     }
@@ -687,7 +670,7 @@ impl DiagnosticReport {
         use culprit_mssql::page_wait_blocking::agrees_with_originals;
 
         match self {
-            Self::PageWaitWriters { page, candidates, .. } => {
+            Self::Native(NativeDiagnosticReport::PageWaitWriters { page, candidates, .. }) => {
                 let (Some(focus), Some(point)) = (source.page_wait_writer_focus(), row.body.page_wait_writers()) else {
                     return false;
                 };
@@ -700,7 +683,7 @@ impl DiagnosticReport {
                     )
                     && source.snapshot_read_context().is_ok_and(|context| focus.accepts_observation(&context, point))
             }
-            Self::PageTaskHolders { page, parent, .. } => {
+            Self::Native(NativeDiagnosticReport::PageTaskHolders { page, parent, .. }) => {
                 let (Some(focus), Some(point)) = (source.page_task_holder_focus(), row.body.page_task_holders()) else {
                     return false;
                 };
@@ -732,116 +715,48 @@ impl DiagnosticReport {
         .then_some(row)
     }
 
-    pub fn evidence(&self) -> &DiagnosticEvidenceRef {
+    fn inputs(&self) -> DiagnosticInputs<'_> {
         match self {
-            Self::OriginalObservation { observation, .. }
-            | Self::Blocking { observation, .. }
-            | Self::PageWait { observation, .. }
-            | Self::PageWaitWriters { observation, .. }
-            | Self::PageTaskHolders { observation, .. }
-            | Self::RequestMemory { observation, .. }
-            | Self::CurrentRequestWork { observation } => observation,
-            Self::CompilationAdmission { report } => &report.observation,
+            Self::OriginalObservation { observation, peers, .. } => {
+                DiagnosticInputs::from_observation(observation, peers)
+            }
+            Self::Blocking { observation, participants } => {
+                DiagnosticInputs::from_observation(observation, participants)
+            }
+            Self::CurrentRequestWork { observation } => DiagnosticInputs::from_observation(observation, &[]),
+            Self::Native(report) => report.inputs(),
         }
-    }
-    /// Every raw row used by this explanation participates in pinning, validation and immutable history.
-    pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
-        let (page, secondary, contexts) = match self {
-            Self::Blocking { participants, .. } => (None, participants.as_slice(), &[][..]),
-            Self::PageWait { blocking_contexts, .. } => (None, blocking_contexts.as_slice(), &[][..]),
-            Self::PageWaitWriters { page, candidates, blocking_contexts, .. } => {
-                (Some(page.as_ref()), candidates.as_slice(), blocking_contexts.as_slice())
-            }
-            Self::PageTaskHolders { page, parent, .. } => {
-                (Some(page.as_ref()), std::slice::from_ref(parent.as_ref()), &[][..])
-            }
-            Self::RequestMemory { peers, .. } => (None, peers.as_slice(), &[][..]),
-            Self::CompilationAdmission { report } => (None, report.gateways.as_slice(), &[][..]),
-            Self::OriginalObservation { peers, .. } => (None, peers.as_slice(), &[][..]),
-            Self::CurrentRequestWork { .. } => (None, &[][..], &[][..]),
-        };
-        let mut seen = Vec::new();
-        std::iter::once(self.evidence()).chain(page).chain(secondary).chain(contexts).filter(move |reference| {
-            if seen.contains(reference) {
-                false
-            } else {
-                seen.push(*reference);
-                true
-            }
-        })
-    }
-    pub fn is_valid(&self) -> bool {
-        self.reference_roles_are_valid()
-            && self.references().count() <= MAX_DIAGNOSTIC_INPUTS
-            && DiagnosticEvidenceRef::are_distinct(self.references())
-            && match self {
-                Self::Blocking { .. } => matches!(self.evidence().native_key, NativeRecordIdentity::Activity(_)),
-                Self::OriginalObservation { .. } => matches!(
-                    self.evidence().native_key,
-                    NativeRecordIdentity::Operational { .. }
-                        | NativeRecordIdentity::Replication { .. }
-                        | NativeRecordIdentity::Runtime(_)
-                        | NativeRecordIdentity::Deadlock { .. }
-                ),
-                _ => matches!(self.evidence().native_key, NativeRecordIdentity::Operational { .. }),
-            }
     }
 
-    fn reference_roles_are_valid(&self) -> bool {
-        match self {
-            Self::Blocking { participants, .. } => {
-                self.evidence().stream == TelemetryStream::ActivityObservations
-                    && participants.len() < MAX_BLOCKING_PARTICIPANTS as usize
-                    && DiagnosticEvidenceRef::are_distinct(participants)
-                    && participants.iter().all(|reference| {
-                        reference.stream == TelemetryStream::ActivityObservations
-                            && matches!(reference.native_key, NativeRecordIdentity::Activity(_))
-                            && reference.capture_ref() == self.evidence().capture_ref()
-                            && reference != self.evidence()
-                    })
+    pub fn evidence(&self) -> &DiagnosticEvidenceRef {
+        self.inputs().observation
+    }
+
+    /// Every contributing row participates in pinning, validation and immutable history.
+    pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
+        self.inputs().references()
+    }
+
+    pub fn is_valid(&self) -> bool {
+        let inputs = self.inputs();
+        let correct_roles = match self {
+            Self::Blocking { .. } => inputs.valid_blocking_population(),
+            Self::OriginalObservation { .. } => {
+                inputs.same_stream_participants()
+                    && matches!(
+                        inputs.observation.native_key,
+                        NativeRecordIdentity::Operational { .. }
+                            | NativeRecordIdentity::Replication { .. }
+                            | NativeRecordIdentity::Runtime(_)
+                            | NativeRecordIdentity::Deadlock { .. }
+                    )
             }
-            Self::OriginalObservation { peers, .. } => {
-                peers.len() < MAX_DIAGNOSTIC_INPUTS
-                    && DiagnosticEvidenceRef::are_distinct(peers)
-                    && !peers.contains(self.evidence())
-                    && peers.iter().all(|peer| {
-                        peer.capture_ref() == self.evidence().capture_ref() && peer.stream == self.evidence().stream
-                    })
+            Self::CurrentRequestWork { .. } => {
+                matches!(inputs.observation.native_key, NativeRecordIdentity::Operational { .. })
             }
-            Self::CurrentRequestWork { .. } => true,
-            Self::PageWait { blocking_contexts, .. } => {
-                blocking_contexts.len() <= culprit_mssql::page_wait_blocking::MAX_PAGE_WAIT_BLOCKING_CONTEXTS
-                    && DiagnosticEvidenceRef::are_distinct(blocking_contexts)
-                    && blocking_contexts
-                        .iter()
-                        .all(|reference| reference.stream == TelemetryStream::ActivityObservations)
-            }
-            Self::PageWaitWriters { page, candidates, blocking_contexts, .. } => {
-                page.stream == TelemetryStream::OperationalSamples
-                    && matches!(page.native_key, NativeRecordIdentity::Operational { .. })
-                    && page.as_ref() != self.evidence()
-                    && (1..=MAX_PAGE_WAIT_WRITER_CANDIDATES).contains(&candidates.len())
-                    && DiagnosticEvidenceRef::are_distinct(candidates)
-                    && blocking_contexts.len() <= culprit_mssql::page_wait_blocking::MAX_PAGE_WAIT_BLOCKING_CONTEXTS
-                    && DiagnosticEvidenceRef::are_distinct(blocking_contexts)
-                    && candidates.iter().chain(blocking_contexts).all(|reference| {
-                        reference.stream == TelemetryStream::ActivityObservations
-                            && reference.capture_ref() == candidates[0].capture_ref()
-                    })
-            }
-            Self::PageTaskHolders { page, parent, .. } => {
-                page.stream == TelemetryStream::OperationalSamples
-                    && matches!(page.native_key, NativeRecordIdentity::Operational { .. })
-                    && parent.stream == TelemetryStream::ActivityObservations
-                    && matches!(parent.native_key, NativeRecordIdentity::Activity(_))
-                    && page.as_ref() != self.evidence()
-                    && parent.as_ref() != self.evidence()
-            }
-            Self::CompilationAdmission { report } => report.is_valid(),
-            Self::RequestMemory { observation, peers } => {
-                peers.len() < MAX_DIAGNOSTIC_INPUTS && GrantReceipts::valid_report(observation, peers)
-            }
-        }
+            Self::Native(report) => report.roles_are_valid(),
+        };
+        correct_roles && inputs.originals_agree()
     }
 
     /// The writer point contains one complete admitted roster. Original page and Activity receipts are separate
@@ -851,7 +766,7 @@ impl DiagnosticReport {
         source: &CollectionDescription,
         rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a crate::Observation)>,
     ) -> bool {
-        matches!(self, Self::PageWaitWriters { .. })
+        matches!(self, Self::Native(NativeDiagnosticReport::PageWaitWriters { .. }))
             && self.selected_observation(source, rows).is_some_and(|row| self.matches_page_result(None, source, row))
     }
 
@@ -860,7 +775,7 @@ impl DiagnosticReport {
         source: &CollectionDescription,
         rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a crate::Observation)>,
     ) -> bool {
-        matches!(self, Self::PageTaskHolders { .. })
+        matches!(self, Self::Native(NativeDiagnosticReport::PageTaskHolders { .. }))
             && self.selected_observation(source, rows).is_some_and(|row| self.matches_page_result(None, source, row))
     }
 
@@ -869,7 +784,7 @@ impl DiagnosticReport {
         source: &CollectionDescription,
         rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a crate::Observation)>,
     ) -> bool {
-        let Self::CompilationAdmission { report } = self else { return false };
+        let Self::Native(NativeDiagnosticReport::CompilationAdmission { report }) = self else { return false };
         source.focused_compilation_admission().is_some_and(|result| result.matches_report(report, rows))
     }
 
@@ -879,7 +794,7 @@ impl DiagnosticReport {
         source: &CollectionDescription,
         rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a ExecutionGrantObservation)>,
     ) -> bool {
-        let Self::RequestMemory { observation, peers } = self else { return false };
+        let Self::Native(NativeDiagnosticReport::RequestMemory { observation, peers }) = self else { return false };
         self.is_valid()
             && source
                 .request_memory_input(rows)

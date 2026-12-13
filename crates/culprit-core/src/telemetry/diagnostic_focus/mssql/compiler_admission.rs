@@ -5,6 +5,7 @@ use super::{
     DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticRevision, ReferencedObservation, Result,
     SourceObservation, TelemetryRecord, invalid,
 };
+use crate::telemetry::NativeDiagnosticReport;
 use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_protocol::CollectionTarget;
 
@@ -56,7 +57,9 @@ pub fn analyze_diagnostic_compilation_admission(
             && intent.is_none_or(|intent| intent.matches_episode(before))
         {
             if let Some(report) = &report {
-                next.report = Some(DiagnosticReport::CompilationAdmission { report: Box::new(report.clone()) });
+                next.report = Some(DiagnosticReport::Native(NativeDiagnosticReport::CompilationAdmission {
+                    report: Box::new(report.clone()),
+                }));
                 next.analysis = if snapshot.sources.iter().all(|source| source.complete_scope) {
                     DiagnosticAnalysisStatus::Analyzed
                 } else {

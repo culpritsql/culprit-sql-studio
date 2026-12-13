@@ -1,5 +1,6 @@
 use super::*;
 use crate::collector::fleet::investigations::tests::page_writers;
+use culprit_core::telemetry::NativeDiagnosticReport;
 use culprit_model::plan::digest;
 use culprit_protocol::{SourcePartition, batch_id};
 use culprit_read::cancellation::CollectionCancellation;
@@ -10,7 +11,9 @@ async fn mapped_episode(harness: &Harness) -> DiagnosticEpisode {
         .checkpoints
         .into_iter()
         .flat_map(|checkpoint| checkpoint.episodes)
-        .find(|episode| matches!(episode.report, Some(DiagnosticReport::PageWait { .. })))
+        .find(|episode| {
+            matches!(episode.report, Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait { .. })))
+        })
         .unwrap()
 }
 
@@ -30,7 +33,10 @@ async fn a_mapping_receipt_and_original_frame_are_authenticated_before_the_write
         execution_owners: BTreeMap::new(),
     };
     let mut forged = original.clone();
-    let Some(DiagnosticReport::PageWait { observation, .. }) = &mut forged.report else { panic!() };
+    let Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait { observation, .. })) = &mut forged.report
+    else {
+        panic!()
+    };
     observation.payload_sha256 = digest(b"different mapped page receipt");
     let result = evidence
         .focus(
@@ -53,7 +59,10 @@ async fn a_mapping_receipt_and_original_frame_are_authenticated_before_the_write
 async fn unavailable_archived_page_evidence_withholds_the_optional_stage_without_native_work() {
     let mut harness = page_writers::mapped_harness().await;
     let mut episode = mapped_episode(&harness).await;
-    let Some(DiagnosticReport::PageWait { observation, .. }) = &mut episode.report else { panic!() };
+    let Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait { observation, .. })) = &mut episode.report
+    else {
+        panic!()
+    };
     observation.capture.observation_id = "unavailable-original-page-capture".into();
     observation.batch_id = batch_id(&observation.capture.observation_id, observation.stream).unwrap();
     assert!(episode.is_valid());

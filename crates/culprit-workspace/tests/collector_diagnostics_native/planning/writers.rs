@@ -3,6 +3,7 @@ use crate::capture_fixtures::investigations::investigation_fixture;
 use crate::capture_fixtures::page_writers::PageWriterCase;
 use crate::capture_fixtures::page_writers::page_writer_fixture;
 use culprit_core::telemetry::NativeDataset;
+use culprit_core::telemetry::NativeDiagnosticReport;
 use culprit_model::{coverage::StateSourceCoverage, wait_resources::WaitResourceKind};
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState, PageWaitResolution};
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -173,7 +174,7 @@ async fn writer_eligibility_uses_the_same_native_page_contract_before_explaining
         assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Deferred);
         assert_eq!(episode.issue.as_ref(), Some(&expected));
         assert_eq!(episode.lifecycle, DiagnosticLifecycle::Active);
-        assert!(matches!(episode.report, Some(DiagnosticReport::PageWait { .. })));
+        assert!(matches!(episode.report, Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait { .. }))));
         assert!(episode.recovery.is_none());
         assert_eq!(harness.calls.counts(), native_calls, "declarations never construct a native source");
     }
