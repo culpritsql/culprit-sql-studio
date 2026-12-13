@@ -2,6 +2,9 @@
 //! The caller owns receipt authentication and the source-specific test for native history.
 use super::{OriginalProjection, OriginalProjectionTypes, invalid};
 use chrono::{DateTime, FixedOffset};
+use culprit_model::derived_diagnosis::{
+    CollectedAnalysisLimitation, CollectedQueryInput, CollectedQueryPopulation, runtime::CapturedTotals,
+};
 use culprit_model::{Result, error_detail::DeliveryProblem, locate_error, plan::JsonSizeError};
 use culprit_protocol::{
     CapturedRange, MAX_COLLECTED_WINDOW_INPUT_BYTES, MAX_COLLECTED_WINDOW_INPUTS, MAX_COLLECTED_WINDOW_ROWS,
@@ -10,11 +13,23 @@ use culprit_protocol::{
 use serde::Serialize;
 use std::ops::Range;
 
+pub mod comparison;
 mod revisions;
 pub use revisions::WindowSelection;
 
 #[cfg(test)]
 mod tests;
+
+/// One admitted execution population. The caller retains its concrete workload,
+/// including native plan attachments, through both period and whole-window merges.
+pub struct PreparedPopulation<W> {
+    pub population: CollectedQueryPopulation,
+    pub totals: Option<CapturedTotals>,
+    pub query_inputs: Vec<CollectedQueryInput>,
+    pub workload: Option<W>,
+    pub partial: bool,
+    pub limitations: Vec<CollectedAnalysisLimitation>,
+}
 
 pub struct WindowRequest<'a> {
     requested: &'a PublishedResourceWindow,

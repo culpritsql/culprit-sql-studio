@@ -4,9 +4,7 @@ use crate::evidence::EvidenceCapture;
 use crate::evidence::NativeProjection;
 use crate::{SNAPSHOT_FORMAT, SnapshotDraft as Snapshot, Workload, collected_analysis::*, source_id};
 use culprit_evidence::original_projection::OriginalProjection;
-use culprit_model::derived_diagnosis::{
-    CollectedAnalysisLimit, CollectedAnalysisLimitation, CollectedQueryInput, CollectedQueryPopulation,
-};
+use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation, CollectedQueryPopulation};
 use culprit_model::{
     CollectorNote, Environment,
     analysis_provenance::AnalysisOrigin,
@@ -188,14 +186,8 @@ fn output_size_error(error: JsonSizeError) -> culprit_model::error::Error {
     }
 }
 
-struct PreparedPopulation {
-    population: CollectedQueryPopulation,
-    totals: Option<CapturedTotals>,
-    query_inputs: Vec<CollectedQueryInput>,
-    workload: Option<Workload>,
-    partial: bool,
-    limitations: Vec<CollectedAnalysisLimitation>,
-}
+type PreparedPopulation = culprit_evidence::original_projection::window::PreparedPopulation<Workload>;
+
 fn prepare_population(
     capture: &dyn OriginalProjection<NativeProjection>,
     definitions: &validation::Definitions<'_>,
