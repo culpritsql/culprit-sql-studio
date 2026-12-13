@@ -75,8 +75,16 @@ pub(crate) type CaptureRegistration =
 #[derive(Clone, Copy)]
 pub(crate) enum ReadProjection {
     Operational(&'static dyn OperationalProjection),
-    Selected { kind: LocalCaptureAnalysisKind, project: fn(&CapturedOperationalRead) -> Result<LocalSnapshotReport> },
-    Catalog { project: CatalogProjection, section: CatalogSection, setting: SettingProjection },
+    Selected {
+        kind: LocalCaptureAnalysisKind,
+        publish: fn(&CollectionDescription) -> Result<serde_json::Value>,
+        project: fn(&CapturedOperationalRead) -> Result<LocalSnapshotReport>,
+    },
+    Catalog {
+        project: CatalogProjection,
+        section: CatalogSection,
+        setting: SettingProjection,
+    },
 }
 
 static BUILTIN_READS: &[CaptureRegistration] = &[
@@ -144,12 +152,31 @@ impl<'a> DeclaredCapture<'a> {
 }
 
 pub(crate) fn check_declared_row(source: &CollectionDescription, record: &TelemetryRecord) -> Result<()> {
-    if let Some(read) = DeclaredCapture::from_description(source)?
+    let declared = DeclaredCapture::from_description(source)?;
+    if let Some(read) = &declared
+        && matches!(read.registration.meaning, ReadProjection::Selected { .. })
+    {
+        return read.check_record(record);
+    }
+    if matches!(record, TelemetryRecord::Operational(row) if matches!(row.body, crate::ObservationBody::DeclaredSample(_)))
+    {
+        return Err(culprit_model::locate_error!(
+            culprit_protocol::CollectionStop::InvalidPage.error(),
+            "telemetry.export.declared_sample_matches_source"
+        ));
+    }
+    if let Some(read) = declared
         && read.registration.plain_records
     {
         read.check_record(record)?;
     }
     Ok(())
+}
+
+pub(crate) fn selected_publication(source: &CollectionDescription) -> Result<Option<serde_json::Value>> {
+    let Some(read) = DeclaredCapture::from_description(source)? else { return Ok(None) };
+    let ReadProjection::Selected { publish, .. } = read.registration.meaning else { return Ok(None) };
+    publish(source).map(Some)
 }
 
 /// Only selected-report declarations can use this path. They do not populate a scan or imply scan coverage.
@@ -158,7 +185,7 @@ pub(crate) fn project_selected_report(
     requested: LocalCaptureAnalysisKind,
 ) -> Result<Option<LocalSnapshotReport>> {
     let Some(declared) = DeclaredCapture::from_description(&read.description)? else { return Ok(None) };
-    let ReadProjection::Selected { kind, project } = declared.registration.meaning else { return Ok(None) };
+    let ReadProjection::Selected { kind, project, .. } = declared.registration.meaning else { return Ok(None) };
     if requested != kind {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }

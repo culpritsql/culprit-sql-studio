@@ -771,6 +771,103 @@ impl<
         if let Self::CurrentRequestWork(point) = self { Some(&point.statement) } else { None }
     }
 
+    /// Only the retained window and its public limitations belong in analytical coverage.
+    pub fn published_history<'a>(
+        &'a self,
+        header: &culprit_protocol::SampleHistoryHeader,
+    ) -> culprit_model::Result<impl Serialize + 'a> {
+        use crate::publication::PublishedHistory;
+        use culprit_protocol::SampleHistoryHeader;
+        Ok(match (header, self) {
+            (SampleHistoryHeader::Retained(retained), Self::MssqlReadableResources(value))
+                if retained == &value.history =>
+            {
+                PublishedHistory::MssqlReadableResourcesContext {
+                    history: &value.history,
+                    observed_role: value.observed_role,
+                    limitations: value.limitations(),
+                }
+            }
+            (
+                SampleHistoryHeader::BoundedSource { from, until, observed_at, coverage },
+                Self::MssqlManagedInstanceResourcesScope(history),
+            ) if from == &history.from
+                && until == &history.until
+                && observed_at == &history.observed_at
+                && coverage == &history.coverage =>
+            {
+                PublishedHistory::MssqlManagedInstanceResources {
+                    from: &history.from,
+                    until: &history.until,
+                    observed_at: &history.observed_at,
+                    native_engine_edition: history.native_engine_edition,
+                    coverage: &history.coverage,
+                    native_rows: history.native_rows,
+                    layout: &history.layout,
+                }
+            }
+            _ => return Err(culprit_model::error_detail::DeliveryProblem::Integrity.error()),
+        })
+    }
+
+    /// The host binds only its own request-focus types. Declared captures are published
+    /// through their selected registration, never through an unattached native scope.
+    pub fn published_snapshot<'a, D: Serialize>(
+        &'a self,
+        snapshot: &'a culprit_protocol::StateSnapshotDescription<D>,
+    ) -> culprit_model::Result<Option<impl Serialize + 'a>> {
+        use crate::columnstore_rowgroups::ColumnstoreSelection;
+        use crate::operations::full_text_populations::FullTextSelection;
+        use crate::publication::{LocalPointKind, PublishedSnapshot};
+        Ok(Some(match self {
+            Self::PageWaitTargetsScope { database_writable, original_activity } => {
+                PublishedSnapshot::PageWaitTargetsContext {
+                    snapshot,
+                    database_writable: *database_writable,
+                    original_activity_key: original_activity.as_ref().map(DiagnosticCaptureRef::key).transpose()?,
+                }
+            }
+            Self::DatabasePerformanceCountersScope { database_writable, .. } => PublishedSnapshot::LocalPoint(
+                LocalPointKind::DatabasePerformanceCountersContext.with_snapshot(snapshot, *database_writable),
+            ),
+            Self::MssqlReplicationScope { database_writable, .. } => {
+                PublishedSnapshot::LocalPoint(LocalPointKind::Replication.with_snapshot(snapshot, *database_writable))
+            }
+            Self::BackupHistoryScope { scope, database_writable } => {
+                PublishedSnapshot::BackupHistory { snapshot, scope, database_writable: *database_writable }
+            }
+            Self::MssqlAgentJobsScope { metadata } => PublishedSnapshot::MssqlAgentJobs { snapshot, metadata },
+            Self::MssqlPoolCurrentScope { .. } => PublishedSnapshot::MssqlPoolCurrentContext { snapshot },
+            Self::MssqlPoolSettingsScope { .. } => PublishedSnapshot::MssqlPoolSettingsContext { snapshot },
+            Self::TableMemoryScope { target, metadata, database_writable } => PublishedSnapshot::TableMemoryContext {
+                snapshot,
+                target_key: target.key()?,
+                metadata,
+                database_writable: *database_writable,
+            },
+            Self::ColumnstoreRowgroupsScope { target, index_type, database_writable } => {
+                PublishedSnapshot::ColumnstoreRowgroupsContext {
+                    snapshot,
+                    target_key: target.key()?,
+                    index_type: *index_type,
+                    database_writable: *database_writable,
+                }
+            }
+            Self::FullTextPopulationsScope { target, metadata, database_writable } => {
+                PublishedSnapshot::FullTextPopulationsContext {
+                    snapshot,
+                    metadata,
+                    target_key: target.key()?,
+                    database_writable: *database_writable,
+                }
+            }
+            Self::CacheEntryMemoryScope { focus } => {
+                PublishedSnapshot::CacheEntryMemoryContext { snapshot, focus_key: focus.key()? }
+            }
+            _ => return Ok(None),
+        }))
+    }
+
     pub fn is_jobs_scope(&self) -> bool {
         matches!(self, Self::MssqlAgentJobsScope { .. })
     }

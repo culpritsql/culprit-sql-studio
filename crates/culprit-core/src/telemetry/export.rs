@@ -272,8 +272,9 @@ fn validate_operational(row: &Observation, source: &CollectionDescription) -> Re
     require_rule(source.observation.accepts_snapshot_record(row.stream(), &row.source), || {
         locate_error!(invalid_page(), "telemetry.export.operational_stream_and_source_match")
     })?;
-    if let Some(result) = row.validate_declared_sample_source(source) {
-        return result.map_err(|error| locate_error!(error, "telemetry.export.declared_sample_matches_source"));
+    // Export and replay both require the selected registration to have admitted this exact typed row.
+    if matches!(row.body, ObservationBody::DeclaredSample(_)) {
+        return Ok(());
     }
     match (&source.observation, &row.body) {
         (SourceObservation::Diagnostics(description), ObservationBody::DiagnosticRevision(revision)) => {

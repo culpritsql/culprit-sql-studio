@@ -10,7 +10,7 @@ mod database_counter_tests {
             crate::capture_fixtures::performance_counters::database::database_performance_counter_evidence(
                 crate::capture_fixtures::performance_counters::database::DatabasePerformanceCounterCase::Exact,
             );
-        let public = observation(&source.observation).unwrap();
+        let public = observation(&source).unwrap();
         assert_eq!(public["kind"], "database-performance-counters-context");
         assert_eq!(public["data"]["database_writable"], true);
         assert_eq!(public["data"]["snapshot"]["records"], 1);
@@ -35,7 +35,7 @@ mod suspect_page_tests {
     fn each_retained_history_state_has_a_curated_header_without_private_native_authority() {
         for case in SuspectPageHistoryCase::ALL {
             let (source, _) = crate::capture_fixtures::suspect_pages::suspect_page_history_evidence(case);
-            let public = observation(&source.observation).unwrap();
+            let public = observation(&source).unwrap();
             assert_eq!(public["kind"], "suspect-pages-context");
             assert_eq!(
                 public["data"]["snapshot"],
@@ -66,8 +66,8 @@ mod suspect_page_tests {
             );
         let (history, _) =
             crate::capture_fixtures::suspect_pages::suspect_page_history_evidence(SuspectPageHistoryCase::Active);
-        let counter = observation(&counter.observation).unwrap();
-        let history = observation(&history.observation).unwrap();
+        let counter = observation(&counter).unwrap();
+        let history = observation(&history).unwrap();
         assert_eq!(counter["kind"], "database-performance-counters-context");
         assert_eq!(history["kind"], "suspect-pages-context");
         assert_ne!(counter["data"]["snapshot"]["dataset"], history["data"]["snapshot"]["dataset"]);
@@ -99,7 +99,7 @@ mod table_memory_tests {
             else {
                 panic!()
             };
-            let public = observation(&source.observation).unwrap();
+            let public = observation(&source).unwrap();
             assert_eq!(public["kind"], "table-memory-context");
             assert_eq!(public["data"]["target_key"], target.key().unwrap());
             assert_eq!(public["data"]["metadata"], serde_json::to_value(metadata).unwrap());
@@ -127,7 +127,7 @@ mod group_replication_tests {
     fn native_group_context_publication_keeps_counts_and_layout_but_withholds_native_group_and_process_proof() {
         for case in crate::capture_fixtures::group_replication::GroupReplicationCase::ALL {
             let (source, _) = crate::capture_fixtures::group_replication::group_replication_evidence(case);
-            let public = observation(&source.observation).unwrap();
+            let public = observation(&source).unwrap();
             assert_eq!(public["kind"], "group-replication-context");
             assert_eq!(
                 public["data"]["snapshot"],
@@ -154,7 +154,7 @@ mod hyperscale_tests {
             crate::capture_fixtures::replication::ReplicationCase::MssqlHyperscaleUnavailable,
         ] {
             let (source, _) = crate::capture_fixtures::replication::replication_evidence(case);
-            let public = observation(&source.observation).unwrap();
+            let public = observation(&source).unwrap();
             assert_eq!(public["kind"], "mssql-replication-context");
             assert_eq!(
                 public["data"]["snapshot"],
@@ -174,7 +174,7 @@ mod galera_tests {
     fn native_group_context_publication_keeps_counts_and_layout_but_withholds_native_group_and_process_proof() {
         for case in crate::capture_fixtures::galera::GaleraCase::ALL {
             let (source, _) = crate::capture_fixtures::galera::galera_evidence(case);
-            let public = observation(&source.observation).unwrap();
+            let public = observation(&source).unwrap();
             assert_eq!(public["kind"], "galera-context");
             assert_eq!(
                 public["data"]["snapshot"],
@@ -201,7 +201,7 @@ mod pool_settings_tests {
         let (source, _) = crate::capture_fixtures::pool_settings::pool_settings_evidence(
             crate::capture_fixtures::pool_settings::PoolSettingsCase::Exact,
         );
-        let value = observation(&source.observation).unwrap();
+        let value = observation(&source).unwrap();
         assert_eq!(value["kind"], "mssql-pool-settings-context");
         assert!(value["data"].get("membership").is_none());
         assert_eq!(value["data"]["snapshot"], serde_json::to_value(source.observation.snapshot().unwrap()).unwrap());
@@ -213,7 +213,9 @@ mod pool_settings_tests {
 mod pool_operational_tests;
 
 mod readable_resource_tests {
-    use culprit_mssql::resources::readable_history::MssqlReadableResourceHistory;
+    use culprit_mssql::resources::readable_history::{
+        MSSQL_READABLE_RESOURCE_HISTORY_SOURCE, MssqlReadableResourceHistory,
+    };
 
     use culprit_protocol::{NativeReadContext, SampleHistoryDescription, SourcePartition};
 
@@ -242,7 +244,7 @@ mod readable_resource_tests {
             culprit_core::facts::MssqlFact::MssqlReadableResources(Box::new(MssqlReadableResourceHistory {
                 history,
                 current_reader: Box::new(NativeReadContext {
-                    target: database.into(),
+                    target: database.clone().into(),
                     partition: SourcePartition::InstanceLocal { member: None, epoch: Some("a".repeat(64)) },
                     observed_from: "2020-01-01T06:02:00Z".into(),
                     observed_until: "2020-01-01T06:02:00Z".into(),
@@ -251,7 +253,14 @@ mod readable_resource_tests {
                 observed_role: None,
             })),
         );
-        let public = observation(&native).unwrap();
+        let source = CollectionDescription {
+            target: database.into(),
+            partition: SourcePartition::Target,
+            source: MSSQL_READABLE_RESOURCE_HISTORY_SOURCE.into(),
+            continuity: culprit_model::SourceContinuity::Unverified,
+            observation: native,
+        };
+        let public = observation(&source).unwrap();
         assert_eq!(public["kind"], "mssql-readable-resources-context");
         assert!(public["data"]["observed_role"].is_null());
         assert_eq!(public["data"]["limitations"].as_array().unwrap().len(), 4);
@@ -273,7 +282,7 @@ mod collector_connection_tests {
             crate::capture_fixtures::collector_connections::CollectorConnectionCase::MissingRecorder,
         );
         let SourceObservation::CollectorConnection(original) = &source.observation else { panic!() };
-        let public = observation(&source.observation).unwrap();
+        let public = observation(&source).unwrap();
         assert_eq!(public["kind"], "collector-connection-context");
         assert_eq!(public["data"]["attempt"], serde_json::to_value(&original.attempt).unwrap());
         assert_eq!(public["data"]["snapshot_sha256"], original.snapshot_sha256);

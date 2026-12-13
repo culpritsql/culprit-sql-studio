@@ -117,7 +117,7 @@ pub(crate) use mssql::{
     backup_history_point_fits_source, component_fits_source, component_read, database_file_fits_source,
     database_properties_point_fits_source, instance_resource_point_fits_source, pool_accepts_operational,
     pool_authority_matches_snapshot, qualified_backup_original, qualified_columnstore_original,
-    request_grant_fits_source, retained_suspect_pages_from_captured,
+    request_grant_fits_source, retained_suspect_pages_from_captured, selected_suspect_pages_description,
 };
 pub use mssql::{
     cdc_point_fits_source, change_feed_point_fits_source, database_properties_read, full_text_point_fits_source,
