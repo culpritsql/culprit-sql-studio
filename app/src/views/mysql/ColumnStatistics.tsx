@@ -1,6 +1,6 @@
 import { TableFact } from "../../components/EvidenceLayout";
 import { t } from "../../lib/i18n";
-import type { TableSignalProps } from "../engine-registry";
+import type { TableSignalProps } from "../../components/BeyondTime";
 
 export function ColumnStatistics({ report, table }: TableSignalProps) {
   const { histograms } = report.snapshot;

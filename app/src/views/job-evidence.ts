@@ -5,7 +5,7 @@ import type { JobEntry } from "../gen/JobEntry";
 import type { JobExecutionTime } from "../gen/JobExecutionTime";
 import type { ObservationBody } from "../gen/ObservationBody";
 import type { Snapshot } from "../gen/Snapshot";
-import { adapterFor, admittedAdapters } from "../lib/engine-adapters";
+import { adapterFor, firstAvailable } from "../lib/engine-adapters";
 import { type FactReader, firstNativeObservation } from "../lib/observations";
 import * as readers from "./job-readers";
 
@@ -32,9 +32,5 @@ export function matchNativeJobEntry(entry: JobEntry, body: ObservationBody): boo
 }
 
 export function renderNativeJobExecutionTime(time: JobExecutionTime): ReactNode | null {
-  for (const reader of admittedAdapters(readers)) {
-    const rendered = reader.executionTime?.(time);
-    if (rendered != null) return rendered;
-  }
-  return null;
+  return firstAvailable(readers, (reader) => reader.executionTime?.(time));
 }

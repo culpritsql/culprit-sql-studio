@@ -5,9 +5,9 @@ import type { ConfiguredLogRateReport } from "./reports";
 import type { Report } from "../../gen/Report";
 import { SOURCE_IDS } from "../../lib/health-sources";
 import { t } from "../../lib/i18n";
-import type { HealthEvidenceSection } from "../engine-registry";
+import type { HealthSection } from "../../components/Health";
 
-export function configuredLogRateHealth(report: Report): HealthEvidenceSection {
+export function configuredLogRateHealth(report: Report): HealthSection {
   const rates = sectionBody(report, "shared", "configured_log_rates");
   const read = report.snapshot.pressure?.configured_log_rates;
   const issue = observationReadIssue(SOURCE_IDS.CONFIGURED_LOG_RATES, report.snapshot.sources ?? []);

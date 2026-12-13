@@ -12,10 +12,8 @@ import type { JobsReport } from "../gen/JobsReport";
 import type { Report } from "../gen/Report";
 import { fromNativeFailureFact, matchNativeFailureRow } from "./failure-evidence";
 import { fromNativeJobsFact, matchNativeJobEntry, renderNativeJobExecutionTime, resolveNativeJobsHeader } from "./job-evidence";
-import {
-  engineViews, hasNativeOperationalHealth, matchNativeCleanupFact,
-  NativeOperationalHealthCards, NativeOperationalHealthDetails, NativeOperationalHealthLeadCards,
-} from "./engine-registry";
+import { enginePanels, NativeOperationalHealthCards, NativeOperationalHealthDetails, NativeOperationalHealthLeadCards } from "./engine-panels";
+import { hasNativeOperationalHealth, matchNativeCleanupFact } from "./health-evidence";
 
 type RawJobs = JobsViewEvidence | EngineFact;
 const jobsRead = (evidence: RawJobs) => "engine" in evidence ? fromNativeJobsFact(evidence) : evidence;
@@ -64,7 +62,7 @@ export function OperationalHealth({ report }: { report: Report }) {
 }
 
 export function TableSignalFacts(props: TableSignalProps) {
-  const { SchemaTableFacts: Facts, SchemaColumnStatistics: Statistics } = engineViews(props.report.snapshot.server.engine) ?? {};
+  const { SchemaTableFacts: Facts, SchemaColumnStatistics: Statistics } = enginePanels(props.report.snapshot.server.engine) ?? {};
   return <TableFrame {...props}
     facts={Facts && <Facts {...props} />}
     statistics={Statistics && <Statistics {...props} />}
@@ -72,6 +70,6 @@ export function TableSignalFacts(props: TableSignalProps) {
 }
 
 export function SignalEvidence(props: FindingEvidenceProps) {
-  const Panel = engineViews(props.report.snapshot.server.engine)?.FindingEvidence;
+  const Panel = enginePanels(props.report.snapshot.server.engine)?.FindingEvidence;
   return <SignalFrame {...props} nativeEvidence={Panel && <Panel {...props} />} />;
 }

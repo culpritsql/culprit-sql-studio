@@ -18,12 +18,15 @@ import { t } from "../lib/i18n";
 import { extractNativeFailures, fromNativeFailureFact, matchNativeFailureRow } from "./failure-evidence";
 import { extractNativeJobs, fromNativeJobsFact, matchNativeJobEntry, renderNativeJobExecutionTime, resolveNativeJobsHeader } from "./job-evidence";
 import {
-  archiveLookupPanels, archivePanels, extractNativeActivityHistory, extractNativeCleanupReads,
-  extractNativeSessionMemory, hasNativeHealthEvidence, hasNativeHealthReadIssue, hasNativeInstanceResourceOriginals,
-  engineViews, hasNativeOperationalHealth, hasNativeTerminationHistory, healthLeadPanelFor, matchNativeCleanupFact,
-  NativeHealthPanels, NativeOperationalHealthCards, NativeOperationalHealthDetails, NativeOperationalHealthLeadCards,
-  NativeQueryWork, NativeSchemaIndexRows, NativeSchemaTableHeaderPanels, resolveNativeNodeHealthSummary,
-} from "./engine-registry";
+  archiveLookupPanels, archivePanels, enginePanels, healthLeadPanelFor, NativeHealthPanels,
+  NativeOperationalHealthCards, NativeOperationalHealthDetails, NativeOperationalHealthLeadCards,
+  NativeQueryWork, NativeSchemaIndexRows, NativeSchemaTableHeaderPanels,
+} from "./engine-panels";
+import {
+  extractNativeActivityHistory, extractNativeCleanupReads, extractNativeSessionMemory, hasNativeHealthEvidence,
+  hasNativeHealthReadIssue, hasNativeInstanceResourceOriginals, hasNativeOperationalHealth,
+  hasNativeTerminationHistory, matchNativeCleanupFact, resolveNativeNodeHealthSummary,
+} from "./health-evidence";
 
 const engine = "eighth" as Engine;
 const snapshot = partial<Snapshot>({ server: { engine }, observations: [], sources: [] });
@@ -78,7 +81,7 @@ test("registry lookup cannot alter published entries, product assets or panels",
   const product = productUi("postgres", "TimescaleDB 2.31")!;
   const logo = product.logo;
   expect(Reflect.set(product, "logo", "changed")).toBe(false);
-  expect(Reflect.set(engineViews("postgres")!, "CountedDeadlockDetails", undefined)).toBe(false);
+  expect(Reflect.set(enginePanels("postgres")!, "CountedDeadlockDetails", undefined)).toBe(false);
   expect(engineBadgeLogo("postgres", "timescale")).toBe(logo);
   expect(engineBadgeLogo("mysql", "timescale")).toBeUndefined();
   expect(engineBadgeLogo("postgres", "mariadb")).toBeUndefined();
@@ -125,10 +128,10 @@ test("query measures retain portable counters without registered native selector
 test("archive panels retain their order when the roster begins with an unregistered engine", async () => {
   const archiveOrder = archivePanels().map(([id]) => id);
   expect(archiveOrder.length).toBeGreaterThan(0);
-  const isolatedModule = "./engine-registry.tsx?unregistered-roster";
+  const isolatedModule = "./engine-panels.tsx?unregistered-roster";
   ENGINES.unshift(engine);
   try {
-    const isolated: typeof import("./engine-registry") = await import(isolatedModule);
+    const isolated: typeof import("./engine-panels") = await import(isolatedModule);
     expect(isolated.archivePanels().map(([id]) => id)).toEqual(archiveOrder);
     expect(productUi(engine)).toBeUndefined();
     expect(productUi("constructor" as Engine)).toBeUndefined();
@@ -140,9 +143,9 @@ test("archive panels retain their order when the roster begins with an unregiste
 test("an admitted engine can have a complete profile and an empty native registry", () => {
   withSeventhProfile(() => {
     expect(admitEngine(seventh)?.label).toBe("Seventh");
-    expect(engineViews(seventh)).toEqual({});
+    expect(enginePanels(seventh)).toEqual({});
     expect(productUi(seventh)).toBeUndefined();
     expect(healthLeadPanelFor(seventh)).toBeUndefined();
-    expect(engineViews(engine)).toBeUndefined();
+    expect(enginePanels(engine)).toBeUndefined();
   });
 });

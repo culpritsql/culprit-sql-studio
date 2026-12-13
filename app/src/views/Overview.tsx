@@ -1,6 +1,6 @@
 import { sectionBody } from "../lib/report-sections";
 import { extractNativeJobs } from "./job-evidence";
-import { extractNativeActivityHistory, resolveNativeNodeHealthSummary } from "./engine-registry";
+import { extractNativeActivityHistory, resolveNativeNodeHealthSummary } from "./health-evidence";
 import { JobComparisonContext } from "./report-evidence";
 import { GitCompareArrows, Search } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";

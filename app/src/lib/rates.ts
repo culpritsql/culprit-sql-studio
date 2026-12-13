@@ -1,5 +1,5 @@
 import type { Capability } from "../gen/Capability";
-import { admittedAdapters } from "./engine-adapters";
+import { firstAvailable } from "./engine-adapters";
 import * as readNotes from "./providers/workload";
 import type { QueryStat } from "../gen/QueryStat";
 import type { StatementAssessment } from "../gen/StatementAssessment";
@@ -22,11 +22,7 @@ export function workloadSource(w: Workload): string {
 
 export function workloadReadNote(capability: Capability | null | undefined): string | undefined {
   if (!capability) return undefined;
-  for (const readNote of admittedAdapters(readNotes)) {
-    const note = readNote(capability);
-    if (note !== undefined) return note;
-  }
-  return undefined;
+  return firstAvailable(readNotes, (readNote) => readNote(capability)) ?? undefined;
 }
 
 export type Honest = {

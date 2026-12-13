@@ -15,3 +15,11 @@ export function* admittedAdapters<T>(adapters: EngineAdapters<T>) {
     if (adapter !== undefined) yield adapter;
   }
 }
+
+export function firstAvailable<T, R>(adapters: EngineAdapters<T>, read: (adapter: T) => R | null | undefined): R | null {
+  for (const adapter of admittedAdapters(adapters)) {
+    const value = read(adapter);
+    if (value != null) return value;
+  }
+  return null;
+}

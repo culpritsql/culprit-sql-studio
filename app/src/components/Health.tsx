@@ -91,7 +91,7 @@ export type HealthTabProps = {
   engine?: Engine;
 };
 
-type HealthSection = { hasEvidence: boolean; content: ReactNode };
+export type HealthSection = { hasEvidence: boolean; content: ReactNode };
 export type HealthPresentation = {
   lead?: ReactNode;
   panels?: ReactNode;

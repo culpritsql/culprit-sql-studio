@@ -1,21 +1,10 @@
-import type { FreezeAge } from "../../gen/FreezeAge";
 import type { Report } from "../../gen/Report";
-import type { Snapshot } from "../../gen/Snapshot";
 import { count } from "../../lib/format";
 import { t } from "../../lib/i18n";
-import type { NativeEngineViews } from "../engine-registry";
+import type { EnginePanels } from "../engine-panels";
 import { CountedDeadlockDetails } from "./CountedDeadlockDetails";
 import { TableSignalFacts } from "./TableSignalFacts";
-
-export function postgresMultixacts(snapshot: Pick<Snapshot, "observations">): FreezeAge[] {
-  const out: FreezeAge[] = [];
-  for (const obs of snapshot.observations ?? []) {
-    if (obs.body.kind === "engine" && obs.body.data.engine === "postgres" && obs.body.data.fact.kind === "multixact-freeze-age") {
-      out.push(obs.body.data.fact.data);
-    }
-  }
-  return out;
-}
+import { postgresMultixacts } from "./health";
 
 function PostgresOperationalHealthDetails({ report }: { report: Report }) {
   const raw = postgresMultixacts(report.snapshot);
@@ -32,9 +21,8 @@ function PostgresOperationalHealthDetails({ report }: { report: Report }) {
   </details>;
 }
 
-export const postgresViews: NativeEngineViews = {
+export const panels = Object.freeze<EnginePanels>({
   CountedDeadlockDetails,
   SchemaTableFacts: TableSignalFacts,
-  hasOperationalHealth: (report: Report) => postgresMultixacts(report.snapshot).length > 0,
   OperationalHealthDetails: PostgresOperationalHealthDetails,
-};
+});
