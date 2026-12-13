@@ -1,6 +1,6 @@
 use super::{YugabyteBinding, YugabyteProvider};
 use culprit_core::TelemetryProvider;
-use culprit_core::{Provider, telemetry::*};
+use culprit_core::{ProviderReads, telemetry::*};
 use culprit_model::error::ErrorCode;
 use culprit_model::{
     CaptureIdentity,

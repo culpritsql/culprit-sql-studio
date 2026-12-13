@@ -626,4 +626,4 @@ pub(super) fn rows(records: &[ExportedRecord]) -> Vec<ReplicationObservation> {
         .collect()
 }
 
-use culprit_core::Provider as _;
+use culprit_core::ProviderReads as _;
