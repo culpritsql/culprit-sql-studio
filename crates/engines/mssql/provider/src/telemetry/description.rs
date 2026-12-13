@@ -136,15 +136,6 @@ pub(super) async fn identity<R: NativeRead>(
 
 /// Query Store history is a logical-database authority replicated to readable members. Reading it does not
 /// authorize replica-local operational sources or establish that this member captured the retained executions.
-pub(crate) async fn query_history_identity<R: NativeRead>(
-    session: &mut R,
-    host: &str,
-    port: u16,
-) -> Result<(DatabaseIdentity, String)> {
-    let context = database_context(session, host, port).await?;
-    Ok((context.database, context.physical_incarnation))
-}
-
 pub(super) struct DatabaseContext {
     pub database: DatabaseIdentity,
     pub physical_incarnation: String,
@@ -162,26 +153,13 @@ pub(super) async fn identity_detail<R: NativeRead>(
     resolved_database_context(read, host, port)
 }
 
-async fn database_context<R: NativeRead>(session: &mut R, host: &str, port: u16) -> Result<DatabaseContext> {
-    let context = crate::database_identity::read_azure(session).await?;
-    resolved_database_context(
-        crate::database_identity::GovernanceRead { context, configured_log_rates: Ok(None) },
-        host,
-        port,
-    )
-}
-
 fn resolved_database_context(
     read: crate::database_identity::GovernanceRead,
     host: &str,
     port: u16,
 ) -> Result<DatabaseContext> {
-    let context = read.context;
-    Ok(DatabaseContext {
-        database: context.identity(host, port),
-        physical_incarnation: context.physical_incarnation().ok_or_else(malformed)?.to_owned(),
-        configured_log_rates: read.configured_log_rates,
-    })
+    let (database, physical_incarnation) = read.context.history_identity(host, port)?;
+    Ok(DatabaseContext { database, physical_incarnation, configured_log_rates: read.configured_log_rates })
 }
 
 async fn plan_upper_bound<R: NativeRead>(session: &mut R) -> Result<i64> {
@@ -235,7 +213,11 @@ mod tests {
             ("updateability", Val::Text("READ_ONLY".into())),
         ]);
         let mut history = FakeRead::new(vec![Ok(vec![row.clone()])]);
-        let (database, physical) = query_history_identity(&mut history, "fixture.invalid", 1433).await.unwrap();
+        let (database, physical) = crate::database_identity::read_azure(&mut history)
+            .await
+            .unwrap()
+            .history_identity("fixture.invalid", 1433)
+            .unwrap();
         assert_eq!(database.incarnation.as_deref(), Some("logical"));
         assert_eq!(physical, "physical");
         assert_eq!(history.calls.len(), 1);

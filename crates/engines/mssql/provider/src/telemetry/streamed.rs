@@ -147,7 +147,7 @@ impl<R: NativeRead> LogicalReader<R> {
         if !logical && self.read == LogicalRead::QueryCompilation {
             description::ensure_supported(&mut self.io).await?;
             let (database, physical) = description::identity(&mut self.io, &self.host, self.port).await?;
-            let (observed_from, visible) = native_clock::clock(&mut self.io).await?;
+            let (observed_from, visible) = native_clock(&mut self.io).await?;
             if !visible {
                 return Err(culprit_mssql_knowledge::catalog::visibility::unavailable());
             }
@@ -184,7 +184,7 @@ impl<R: NativeRead> LogicalReader<R> {
         } else if logical {
             NativeSourceReadScope::from_context(&actual)?;
         }
-        if logical && !native_clock::clock(&mut self.io).await?.1 {
+        if logical && !native_clock(&mut self.io).await?.1 {
             return Err(culprit_mssql_knowledge::catalog::visibility::unavailable());
         }
         let partition =
@@ -254,11 +254,11 @@ impl<R: NativeStreamRead> NativePagedCapture for LogicalReader<R> {
                 if database != &current.0 || physical != &current.1 {
                     return Ok(changed());
                 }
-                let (at, visible) = native_clock::clock(&mut self.io).await?;
+                let (at, visible) = native_clock(&mut self.io).await?;
                 (at, visible, visible, None)
             }
             Authority::Local(before) => {
-                let visible = !logical || native_clock::clock(&mut self.io).await?.1;
+                let visible = !logical || native_clock(&mut self.io).await?.1;
                 let after = before.recheck(&mut self.io, &self.host, self.port).await?;
                 let context = match before.completed(&after) {
                     Ok(context) => context,

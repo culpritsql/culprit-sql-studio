@@ -1,22 +1,20 @@
 //! Native capability, body and final checks share the caller's single ReadSession.
 use super::*;
-use culprit_model::{Digest, StateSourceCoverage, UtcInstant};
-use culprit_mssql_knowledge::read_contract;
-use culprit_mssql_knowledge::{
-    AzureDatabaseAuthority, SqlServerVersion,
-    agent_jobs::{
-        self, AgentAuthority, AgentRow, MAX_SERVICES as MAX_MSSQL_AGENT_SERVICES, MssqlAgentAccess, MssqlAgentContext,
-        MssqlAgentContextBound, MssqlAgentJobsMetadata, MssqlAgentMetadataRecheck, MssqlAgentObject,
-        MssqlAgentVisibility, capture::AgentInventory,
-    },
-    declared_read::ReadRoute,
+use crate::agent_jobs::capture::AgentInventory;
+use crate::agent_jobs::{
+    AgentAuthority, AgentRow, MAX_SERVICES as MAX_MSSQL_AGENT_SERVICES, MssqlAgentAccess, MssqlAgentContext,
+    MssqlAgentContextBound, MssqlAgentJobsMetadata, MssqlAgentMetadataRecheck, MssqlAgentObject, MssqlAgentVisibility,
 };
+use crate::declared_read::ReadRoute;
+use crate::read_contract;
+use crate::{AzureDatabaseAuthority, SqlServerVersion, agent_jobs};
+use culprit_model::{Digest, StateSourceCoverage, UtcInstant};
 use culprit_protocol::{
     CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, NativeReadContext, Sample, SourcePartition,
 };
 
 #[derive(Clone, Copy)]
-pub(crate) enum ReadSubject<'a> {
+pub enum ReadSubject<'a> {
     Selected(&'a CollectionSubject),
     Connected,
 }
@@ -36,7 +34,7 @@ impl<'a> ReadSubject<'a> {
         }
     }
 }
-pub(crate) async fn capture<R: NativeRead>(
+pub async fn capture<R: SqlServerSession>(
     io: &mut R,
     subject: ReadSubject<'_>,
     budget: &CollectionBudget,
@@ -80,7 +78,7 @@ pub(crate) async fn capture<R: NativeRead>(
         let read = not_applicable(target, partition, from, until, version);
         return verify_declared(read, subject, original_authority, instance_authority(&after)?);
     }
-    crate::resources::admit_instance_resources(io).await.map_err(ReadError::into_error)?;
+    crate::resources::reads::instance_admission::admit_instance_resources(io).await.map_err(ReadError::into_error)?;
     let initial = layout::read(io, edition, before.major).await;
     let (mut metadata, initial_error) = match initial {
         Ok(metadata) => (metadata, None),
@@ -94,7 +92,7 @@ pub(crate) async fn capture<R: NativeRead>(
             (layout::unavailable(edition, before.major, access), Some(error.code))
         }
     };
-    crate::resources::admit_instance_resources(io).await.map_err(ReadError::into_error)?;
+    crate::resources::reads::instance_admission::admit_instance_resources(io).await.map_err(ReadError::into_error)?;
     let mut rows = Vec::new();
     let mut sources = Vec::new();
     let context_before =
@@ -229,7 +227,7 @@ impl Family {
             Self::History => MAX_HISTORY_ROWS,
         }
     }
-    fn decode(self, row: &Rec) -> Result<AgentRow> {
+    fn decode(self, row: &NativeRow) -> Result<AgentRow> {
         match self {
             Self::Jobs => decode::job(row),
             Self::Steps => decode::step(row),
@@ -237,7 +235,7 @@ impl Family {
         }
     }
 }
-async fn read_family<R: NativeRead>(
+async fn read_family<R: SqlServerSession>(
     io: &mut R,
     metadata: &MssqlAgentJobsMetadata,
     family: Family,
@@ -258,11 +256,11 @@ async fn read_family<R: NativeRead>(
         Family::Steps => sql::STEPS.into(),
         Family::History => sql::HISTORY.into(),
     };
-    let mut parameters = vec![Parameter::Integer(i64::from(limit) + 1)];
+    let mut parameters = vec![SqlParameter::Integer(i64::from(limit) + 1)];
     if family == Family::Jobs
         && let Some(session) = session
     {
-        parameters.push(Parameter::Integer(session.session_id.parse().map_err(|_| invalid_data())?));
+        parameters.push(SqlParameter::Integer(session.session_id.parse().map_err(|_| invalid_data())?));
     }
     let result =
         io.query(&query, parameters, limit as usize + 1).await.map_err(ReadError::into_error).and_then(|rows| {
@@ -315,7 +313,7 @@ impl ContextRead {
         if let Self::Failed(code) = self { Some(*code) } else { None }
     }
 }
-async fn read_context<R: NativeRead>(
+async fn read_context<R: SqlServerSession>(
     io: &mut R,
     metadata: &MssqlAgentJobsMetadata,
     bound: MssqlAgentContextBound,
@@ -383,15 +381,16 @@ fn unavailable_source(source: &str, access: MssqlAgentAccess) -> StateSourceCove
 fn terminal(error: &Error) -> bool {
     stops_remaining_reads(error) || CollectionStop::from_error(error) == CollectionStop::RowLimit
 }
-async fn azure_not_applicable<R: NativeRead>(
+async fn azure_not_applicable<R: SqlServerSession>(
     io: &mut R,
     host: &str,
     port: u16,
     before: crate::instance::Observation,
     subject: ReadSubject<'_>,
 ) -> Result<AgentInventory> {
-    let (database, physical) = crate::telemetry::query_history_identity(io, host, port).await?;
-    let (after_database, after_physical) = crate::telemetry::query_history_identity(io, host, port).await?;
+    let (database, physical) = crate::database_identity::read_azure(io).await?.history_identity(host, port)?;
+    let (after_database, after_physical) =
+        crate::database_identity::read_azure(io).await?.history_identity(host, port)?;
     let after = crate::instance::observe(io).await?;
     if before.edition != after.edition
         || before.major != after.major
@@ -430,7 +429,7 @@ fn not_applicable(
     }
 }
 
-fn ensure_generation<R: NativeRead>(io: &R, original: Option<u64>) -> Result<()> {
+fn ensure_generation<R: SqlServerSession>(io: &R, original: Option<u64>) -> Result<()> {
     if original.is_some() && original != io.connection_generation() {
         return Err(CollectionStop::SourceChanged.error());
     }

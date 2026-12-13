@@ -683,7 +683,7 @@ async fn selected_operational_properties_share_the_first_clock_dispatch_and_keep
     assert_eq!(point.catalog_read_only, Some(false));
     assert_eq!(source.trace.calls().iter().filter(|call| call.sql == crate::database_properties::query()).count(), 1);
     assert_eq!(
-        source.trace.calls().iter().filter(|call| call.sql == crate::telemetry::native_clock::CLOCK).count(),
+        source.trace.calls().iter().filter(|call| call.sql == culprit_mssql_knowledge::session::CLOCK).count(),
         1,
         "only final clock remains the ordinary clock statement"
     );

@@ -1,4 +1,5 @@
 //! Snapshot orchestration: collect independent sources concurrently and account for their coverage once.
+use culprit_mssql_knowledge::plan_cache::reads::advice;
 
 use std::future::Future;
 use std::time::Instant;
@@ -8,7 +9,7 @@ use culprit_model::{
 };
 
 use crate::{
-    MssqlProvider, advice, operations, pressure,
+    MssqlProvider, operations, pressure,
     probe::{self, Probe, QueryStoreProbe},
     read::{NativeRead, ReadSession},
     resources, signals, sources, workload,

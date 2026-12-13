@@ -125,7 +125,7 @@ impl<R: NativeRead> NativeFrozenCapture for ProcessorReader<R> {
             .connection_generation()
             .filter(|value| *value > 0)
             .ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
-        let (from, _) = native_clock::clock(&mut self.io).await?;
+        let (from, _) = native_clock(&mut self.io).await?;
         let mut sources = Vec::new();
         let mut populations = Vec::new();
         let mut remaining = self.max_rows;
@@ -145,7 +145,7 @@ impl<R: NativeRead> NativeFrozenCapture for ProcessorReader<R> {
             };
             sources.push(coverage);
         }
-        let (until, _) = native_clock::clock(&mut self.io).await?;
+        let (until, _) = native_clock(&mut self.io).await?;
         let context = NativeReadContext {
             target: culprit_protocol::CollectionTarget::Shared(owner.identity.clone()),
             partition: SourcePartition::InstanceLocal {

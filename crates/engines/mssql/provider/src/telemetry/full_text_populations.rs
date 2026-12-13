@@ -106,7 +106,7 @@ impl<R: NativeRead> NativeFrozenCapture for PopulationReader<R> {
         }
         .map_err(ReadError::into_error)?;
         let read = native::read(&mut self.io, &self.target, self.limit, permission).await?;
-        let (until, _) = native_clock::clock(&mut self.io).await?;
+        let (until, _) = native_clock(&mut self.io).await?;
         let bounds =
             ObservationBounds::new(&before.activity.at, &until).ok_or_else(|| CollectionStop::SourceChanged.error())?;
         if !bounds.contains(&read.point.metadata.observed_at) {
