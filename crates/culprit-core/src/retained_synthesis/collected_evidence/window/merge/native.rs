@@ -19,7 +19,7 @@ impl<'a> NativeInputs<'a> {
             _ => None,
         };
         for &original in originals {
-            let native = populations::PopulationIndex::new(original, requested)?;
+            let native = populations::index(original, requested)?;
             for &(_, row) in &native.rows(population)?.runtime {
                 let key = native_query_key(
                     original.source(),

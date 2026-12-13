@@ -14,6 +14,7 @@ use serde::Serialize;
 use std::ops::Range;
 
 pub mod comparison;
+pub mod populations;
 mod revisions;
 pub mod sections;
 pub use revisions::WindowSelection;

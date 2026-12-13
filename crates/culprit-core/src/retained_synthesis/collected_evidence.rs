@@ -154,15 +154,14 @@ fn analyze_original_with_limit(
     inspect: &mut dyn FnMut(&crate::Report) -> Result<()>,
 ) -> Result<Vec<CollectedQueryAnalysisResult>> {
     let database = validation::capture(capture)?;
-    let selected = populations::PopulationIndex::new(capture, population)?;
+    let selected = populations::index(capture, population)?;
     let definitions = validation::Definitions::new(capture)?;
     policy.catalogs.require_primary(capture)?;
     let engine = RetainedAccess::resolve(roster, capture.source().target.engine())?;
     let mut results = Vec::new();
     let mut retained = 0usize;
-    for population in selected.selected() {
-        let prepared =
-            prepare_population(capture, &definitions, population.clone(), selected.rows(population)?, engine)?;
+    for rows in selected.populations() {
+        let prepared = prepare_population(capture, &definitions, rows, engine)?;
         let result = finish_population(capture, &database, prepared, policy, engine, inspect)?;
         let comma = usize::from(!results.is_empty());
         let remaining = limit
@@ -190,10 +189,10 @@ type PreparedPopulation = culprit_evidence::original_projection::window::Prepare
 fn prepare_population(
     capture: &dyn OriginalProjection<NativeProjection>,
     definitions: &validation::Definitions<'_>,
-    population: CollectedQueryPopulation,
     rows: &populations::NativeRows<'_>,
     engine: RetainedAccess<'_>,
 ) -> Result<PreparedPopulation> {
+    let population = rows.population.clone();
     let mut limitations = vec![
         limit(None, CollectedAnalysisLimit::MissingCurrentServerMetadata),
         limit(None, CollectedAnalysisLimit::MissingSchema),

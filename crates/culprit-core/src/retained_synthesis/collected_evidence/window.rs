@@ -104,13 +104,12 @@ fn analyze_admitted(
             .map(|index| catalog_input(originals[usize::from(*index)]))
             .collect::<Result<Vec<_>>>()?;
         let definitions = validation::Definitions::new(original)?;
-        let native = populations::PopulationIndex::new(original, None)?;
-        for population in native.selected() {
-            if *population == CollectedQueryPopulation::Unknown {
+        let native = populations::index(original, None)?;
+        for rows in native.populations() {
+            if rows.population == CollectedQueryPopulation::Unknown {
                 output.gaps.push(CollectedWindowGap::UnknownPopulation { original: original.original().clone() });
             }
-            let prepared =
-                prepare_population(original, &definitions, population.clone(), native.rows(population)?, engine)?;
+            let prepared = prepare_population(original, &definitions, rows, engine)?;
             populations.include(
                 original,
                 history,
