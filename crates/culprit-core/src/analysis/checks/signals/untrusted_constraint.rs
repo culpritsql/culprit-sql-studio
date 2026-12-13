@@ -46,22 +46,21 @@ mod tests {
     use culprit_postgres_portable::PROFILE as RELATIONAL;
     use culprit_sqlite_portable::PROFILE as FILE;
 
+    const fn borrow_check_switches(owner: &Profile, other: &Profile) -> CapabilityProfile {
+        let refusal = &owner.capabilities.refusal_fallback;
+        CapabilityProfile {
+            check_support: other.capabilities.check_support,
+            refusal_fallback: culprit_model::profile::RefusalKeys { message: refusal.message, hint: refusal.hint },
+            ..*owner.capabilities
+        }
+    }
+
     #[test]
     fn constraint_checks_follow_validation_support_independently_of_query_families() {
-        static VALIDATION_ONLY: Profile = Profile {
-            capabilities: &CapabilityProfile {
-                check_support: FILE.capabilities.check_support,
-                ..*RELATIONAL.capabilities
-            },
-            ..RELATIONAL
-        };
-        static OTHER_CHECKS_ONLY: Profile = Profile {
-            capabilities: &CapabilityProfile {
-                check_support: RELATIONAL.capabilities.check_support,
-                ..*FILE.capabilities
-            },
-            ..FILE
-        };
+        static VALIDATION_ONLY: Profile =
+            Profile { capabilities: &borrow_check_switches(&RELATIONAL, &FILE), ..RELATIONAL };
+        static OTHER_CHECKS_ONLY: Profile =
+            Profile { capabilities: &borrow_check_switches(&FILE, &RELATIONAL), ..FILE };
         let roster = Roster::new([&VALIDATION_ONLY, &OTHER_CHECKS_ONLY], &[]).unwrap();
         let info = untrusted_constraint_info(crate::CheckEngines::Admitted(&roster));
         assert_eq!(info.engines, vec![VALIDATION_ONLY.id.clone()]);
