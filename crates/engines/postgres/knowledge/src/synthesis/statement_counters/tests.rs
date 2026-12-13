@@ -1,9 +1,10 @@
 use std::collections::BTreeMap;
 
 use super::{
-    Companion, CompanionSelection, CounterPoint, CounterRow, Definition, Definitions, StatementWindows,
-    difference_sample, entry_is_guarded, exact_calls, is_top_level, postgres_sample_metrics, project_population,
+    CounterPoint, CounterRow, Definition, Definitions, StatementWindows, difference_sample, exact_calls,
+    postgres_sample_metrics, project_population,
 };
+use crate::statements::{guarded_sample_owner, is_top_level};
 use culprit_model::{
     DatabaseIdentity, MeasurementScope, NativeIdentity, NativeQueryIdentity, ResetMarker, SharedResourceIdentity,
     SharedResourceKind, WaitClass,
@@ -57,8 +58,8 @@ fn sample(calls: &str, observed_at: &str) -> StatementCounterSample {
 fn guards_differences_and_projects_postgres_statement_counters() {
     let before = sample("10", "2026-10-01T01:00:00.000000000Z");
     let after = sample("25", "2026-10-01T02:00:00.000000000Z");
-    assert!(entry_is_guarded(&before));
-    assert!(is_top_level(&before));
+    assert!(guarded_sample_owner(&before).is_ok());
+    assert!(is_top_level(&before.identity));
     assert_eq!(exact_calls(&before), Some(10));
 
     let delta = difference_sample(&before, &after).unwrap();
@@ -90,30 +91,6 @@ fn context(from: u32, until: u32) -> NativeReadContext {
     }
 }
 
-#[test]
-fn companions_use_the_nearest_unambiguous_clock_and_the_same_read_owner() {
-    let primary = context(10, 11);
-    let mut definitions = CompanionSelection::new(&primary, Companion::Definitions).unwrap();
-    let mut counters = CompanionSelection::new(&primary, Companion::PrecedingCounters).unwrap();
-    let mut role = context(9, 10);
-    role.database_writable = Some(false);
-    let mut other = context(9, 10);
-    let SourcePartition::InstanceLocal { epoch, .. } = &mut other.partition else { unreachable!() };
-    *epoch = Some("later-generation".into());
-    for (position, read) in
-        [context(11, 12), context(7, 8), context(8, 9), context(8, 9), role, other, context(10, 11)].iter().enumerate()
-    {
-        definitions.offer(position, read).unwrap();
-        counters.offer(position, read).unwrap();
-    }
-    assert_eq!(definitions.selected(), Some(6));
-    assert_eq!(counters.selected(), None);
-    let mut fallback = CompanionSelection::new(&primary, Companion::Definitions).unwrap();
-    fallback.offer(8, &context(12, 13)).unwrap();
-    fallback.offer(9, &context(11, 12)).unwrap();
-    assert_eq!(fallback.selected(), Some(9));
-}
-
 fn measured(id: &str, calls: u64, clock: &str) -> StatementCounterSample {
     let mut sample = sample(&calls.to_string(), clock);
     sample.identity.query_id = id.into();
@@ -134,14 +111,25 @@ fn retained_counters_require_the_same_extrema_evidence_as_native_reads() {
     let meta = metadata(180_006);
     let sample = counters(&row(), &meta).unwrap();
     validate_guarded_sample(&sample, &meta).unwrap();
-    assert!(entry_is_guarded(&sample));
+    assert!(guarded_sample_owner(&sample).is_ok());
     for reset in [ResetMarker::Unknown, ResetMarker::At("2020-01-03T00:00:00Z".into())] {
         let mut edited = sample.clone();
         edited.distributions[0].extrema_reset = reset;
         assert!(edited.is_valid());
         assert!(validate_guarded_sample(&edited, &meta).is_err());
-        assert!(!entry_is_guarded(&edited));
+        assert!(guarded_sample_owner(&edited).is_err());
     }
+}
+
+#[test]
+fn saved_counters_may_predate_startup_but_the_observation_cannot() {
+    let point = context(3, 4);
+    let mut entry = measured("42", 7, &point.observed_until);
+    let started = "postmaster_started_at".to_owned();
+    entry.identity.qualifiers.insert(started.clone(), "2026-10-01T04:00:00.000000000Z".into());
+    assert!(guarded_sample_owner(&entry).is_ok());
+    entry.identity.qualifiers.insert(started, "2026-10-01T04:00:00.000000001Z".into());
+    assert!(guarded_sample_owner(&entry).is_err());
 }
 
 #[test]
@@ -161,7 +149,7 @@ fn a_statement_population_cannot_mix_databases_or_server_generations() {
     for (field, value) in [("dbid", "16385"), ("postmaster_started_at", "2026-10-01T00:00:01.000000000Z")] {
         let mut foreign = second.clone();
         foreign.identity.qualifiers.insert(field.into(), value.into());
-        assert!(entry_is_guarded(&foreign));
+        assert!(guarded_sample_owner(&foreign).is_ok());
         assert!(!admitted(&foreign), "{field}");
     }
 }

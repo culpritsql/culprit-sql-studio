@@ -1,9 +1,10 @@
 //! A measured PostgreSQL statement population over guarded points and exact SQL definitions.
 //! The caller owns receipt validation and binding to its concrete snapshot and report.
 use super::{
-    MAX_EXACT_COUNT, exact_calls, is_top_level, postgres_sample_metrics,
+    MAX_EXACT_COUNT, exact_calls, postgres_sample_metrics,
     window::{CounterPoint, Definition, Definitions, SOURCE, StatementWindows, entry_key},
 };
+use crate::statements::is_top_level;
 use culprit_model::{
     NativeQueryIdentity, Result, WaitClass, WorkloadKind,
     derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation},
@@ -46,7 +47,7 @@ pub fn project_population<'a>(
     let mut queries = Vec::new();
     let mut evidence = Vec::new();
 
-    for row in primary.rows.iter().filter(|row| is_top_level(row.sample)) {
+    for row in primary.rows.iter().filter(|row| is_top_level(&row.sample.identity)) {
         let key = entry_key(&row.sample.identity);
         let joined = definitions.entries.get(&key);
         if joined.is_some_and(|def| def.origin.excludes_application_work()) {
