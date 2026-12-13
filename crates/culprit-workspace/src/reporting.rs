@@ -4,6 +4,7 @@
 use crate::{ReportSummary, analysis, export, redaction_ingress::RedactionIngress, reports, store::Paths};
 use culprit_core::analysis::DigestView;
 use culprit_core::{Check, CheckEngines, Drift, Report, ResolvedReport, ResolvedSnapshot, SnapshotDraft as Snapshot};
+use culprit_model::reports::advice::IndexAdvice;
 use culprit_model::{
     EngineRefusal, Roster,
     engine_access::{CheckPlans, EngineAccess},
@@ -654,7 +655,7 @@ impl Reports<'_> {
     }
 
     /// Run the advisor against the selected saved scan. Exact display selections include query previews.
-    pub fn index_advice(&self, name: &str, target: ReportTarget<'_>) -> Result<culprit_core::IndexAdvice> {
+    pub fn index_advice(&self, name: &str, target: ReportTarget<'_>) -> Result<IndexAdvice> {
         let report = self.selected(name, target)?.ok_or_else(|| no_saved_report(name))?;
         let (engine, plans) = self.view_scope(&report)?;
         let mut advice = culprit_core::analysis::index_advice_in(&report, engine, plans)?;
@@ -665,7 +666,7 @@ impl Reports<'_> {
     }
 
     /// The index advisor's plan for a report already in hand (a saved file, a fixture).
-    pub fn index_advice_for_report(&self, report: Report) -> Result<culprit_core::IndexAdvice> {
+    pub fn index_advice_for_report(&self, report: Report) -> Result<IndexAdvice> {
         resolve_report(&report, self.roster)?;
         let input: analysis::Input = report.into();
         let engine = self.roster.require(&input.snapshot.server.engine)?;

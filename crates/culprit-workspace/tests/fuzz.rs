@@ -700,23 +700,23 @@ mod leak {
             Ok(changes)
         });
 
-        let advice = culprit_core::IndexAdvice {
+        let advice = culprit_model::reports::advice::IndexAdvice {
             connection: "shop".into(),
             engine: Some(engine.clone()),
             taken_at: "2026-01-01T00:00:00Z".into(),
             counters: format!("counters {VALUE}"),
             notes: vec![format!("note {VALUE}")],
-            candidates: vec![culprit_core::IndexCandidate {
+            candidates: vec![culprit_model::reports::advice::IndexCandidate {
                 schema: SCHEMA.into(),
                 table: TABLE.into(),
                 keys: vec![COLUMN.into()],
                 include: vec![],
-                source: culprit_core::CandidateSource::PlanScan,
+                source: culprit_model::reports::advice::CandidateSource::PlanScan,
                 reason: format!("because {VALUE}"),
                 sql: Some(culprit_model::SuggestedSql::user_statement(sql)),
                 filter: Some(format!("{COLUMN} = '{VALUE}'")),
                 widens: None,
-                queries: vec![culprit_core::AdviceQuery {
+                queries: vec![culprit_model::reports::advice::AdviceQuery {
                     id: "q".into(),
                     text: sql.into(),
                     share: None,
