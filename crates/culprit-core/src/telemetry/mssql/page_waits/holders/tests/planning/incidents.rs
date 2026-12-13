@@ -210,6 +210,31 @@ fn missing_original_authority_or_rows_stays_unavailable_without_becoming_an_empt
 }
 
 #[test]
+fn a_task_point_needs_the_original_activity_scope_and_an_independent_page_capture() {
+    let update = observe(&Scenario::new(), None).unwrap();
+    let original = &update.checkpoint.episodes[0];
+    assert!(original.is_valid());
+
+    for same_capture in [false, true] {
+        let mut changed = original.clone();
+        let DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { parent, page, .. }) = &mut changed.signal
+        else {
+            panic!()
+        };
+        if same_capture {
+            parent.capture = page.capture.clone();
+            parent.batch_id = culprit_protocol::batch_id(&parent.capture.observation_id, parent.stream).unwrap();
+        } else {
+            parent.source_scope_id = digest(b"a-different-activity-frame");
+        }
+        assert!(parent.is_valid());
+        changed.id = changed.expected_id().unwrap();
+        assert_ne!(changed.id, original.id);
+        assert!(!changed.is_valid(), "same_capture={same_capture}");
+    }
+}
+
+#[test]
 fn exact_page_payload_and_original_task_statement_member_and_role_are_not_replaceable() {
     let scenario = Scenario::new();
     let update = observe(&scenario, None).unwrap();

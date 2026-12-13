@@ -4,7 +4,6 @@ use culprit_model::error::Result;
 use culprit_model::{CaptureIdentity, time::canonical_time};
 use serde::Serialize;
 
-pub(super) use culprit_model::parse_utc_instant;
 use culprit_protocol::{EXPORT_FORMAT_VERSION, REPRESENTATION_VERSION, batch_id};
 
 impl CollectionDescription {
