@@ -28,6 +28,7 @@ use culprit_model::{
     valid_digest,
 };
 use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
+use culprit_mssql::request_work::memory::receipts::GrantReceipts;
 use culprit_mssql::request_work::page_waits::{
     MssqlPageTaskWait, capture::ActivityRequestSelector, writers::MAX_PAGE_WAIT_WRITER_CANDIDATES,
 };
@@ -36,7 +37,6 @@ use culprit_protocol::{
     ActivityCondition, CollectionTarget, MAX_BLOCKING_PARTICIPANTS, NativeReadContext, NativeRecordIdentity,
     SourcePartition, TelemetryStream, collector_fleet::ActivityPolicy,
 };
-use std::collections::BTreeSet;
 mod episode;
 pub use episode::diagnostic_baseline_can_resolve;
 mod mssql;
@@ -903,14 +903,8 @@ impl DiagnosticReport {
                     && parent.as_ref() != self.evidence()
             }
             Self::CompilationAdmission { report } => report.is_valid(),
-            Self::RequestMemory { peers, .. } => {
-                peers.len() < MAX_DIAGNOSTIC_INPUTS
-                    && DiagnosticEvidenceRef::are_distinct(peers)
-                    && !peers.contains(self.evidence())
-                    && peers.iter().all(|reference| {
-                        reference.capture_ref() == self.evidence().capture_ref()
-                            && matches!(reference.native_key, NativeRecordIdentity::Operational { .. })
-                    })
+            Self::RequestMemory { observation, peers } => {
+                peers.len() < MAX_DIAGNOSTIC_INPUTS && GrantReceipts::valid_report(observation, peers)
             }
         }
     }
@@ -951,16 +945,10 @@ impl DiagnosticReport {
         rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a ExecutionGrantObservation)>,
     ) -> bool {
         let Self::RequestMemory { observation, peers } = self else { return false };
-        let Some((_, result)) = source.observation.focused_request_memory_result() else { return false };
-        let rows = rows.into_iter().collect::<Vec<_>>();
-        let mut references = BTreeSet::new();
         self.is_valid()
-            && rows.len() == peers.len() + 1
-            && result.matches_observations(rows.iter().map(|(_, row)| *row))
-            && rows.iter().all(|(reference, row)| {
-                reference.key().is_ok_and(|key| references.insert(key))
-                    && if result.is_subject(row) { *reference == observation } else { peers.contains(reference) }
-            })
+            && source
+                .request_memory_input(rows)
+                .is_ok_and(|(_, receipts)| receipts.is_some_and(|receipts| receipts.matches(observation, peers)))
     }
 
     pub fn matches_current_request_work_input<'a>(

@@ -337,6 +337,41 @@ fn a_larger_plugin_roster_preserves_raw_evidence_and_records_explicit_analysis_b
 }
 
 #[test]
+fn restored_grant_peers_keep_their_own_receipt_and_original_metrics_in_any_order() {
+    let baseline = observe(&memory_frame(1, vec![memory_actor()], true), None);
+    let (source, _, rows) = with_peers(focus(&baseline), 2);
+    let report = DiagnosticReport::RequestMemory {
+        observation: rows[2].0.clone(),
+        peers: vec![rows[0].0.clone(), rows[1].0.clone()],
+    };
+    assert!(report.matches_request_memory_input(&source, rows.iter().rev().map(|(receipt, row)| (receipt, row))));
+    let mut changed = rows[0].1.clone();
+    changed.wait_ms = Some("10000".into());
+    assert!(changed.is_valid());
+    assert_eq!(changed.key().unwrap(), rows[0].1.key().unwrap());
+    for (first, second) in [(&rows[1].1, &rows[0].1), (&changed, &rows[1].1)] {
+        assert!(!report.matches_request_memory_input(
+            &source,
+            [(&rows[0].0, first), (&rows[1].0, second), (&rows[2].0, &rows[2].1)],
+        ));
+    }
+}
+
+#[test]
+fn focused_grant_receipts_cannot_claim_a_position_outside_their_read() {
+    let baseline = observe(&memory_frame(1, vec![memory_actor()], true), None);
+    let (source, input, mut rows) = with_peers(focus(&baseline), 1);
+    rows[0].0.row_ordinal = rows.len() as u32;
+    assert!(rows[0].0.is_valid());
+    let native =
+        rows.iter().map(|(reference, observation)| DiagnosticMemoryRow { reference, observation }).collect::<Vec<_>>();
+    assert!(
+        analyze_diagnostic_memory(&source, &input, &native, &baseline.checkpoint, "2020-01-01T01:00:00Z", None)
+            .is_err()
+    );
+}
+
+#[test]
 fn peer_only_missing_duplicate_foreign_clock_source_or_resource_cannot_close_a_focused_input() {
     let baseline = observe(&memory_frame(1, vec![memory_actor()], true), None);
     let (source, _, rows) = with_peers(focus(&baseline), 1);
