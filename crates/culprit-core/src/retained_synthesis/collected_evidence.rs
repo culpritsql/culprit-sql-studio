@@ -3,6 +3,7 @@
 use crate::evidence::EvidenceCapture;
 use crate::evidence::{NativeProjection, NativeRange};
 use crate::{SNAPSHOT_FORMAT, SnapshotDraft as Snapshot, Workload, collected_analysis::*, source_id};
+use culprit_evidence::original_projection::analysis::{AnalysisBudget, MAX_RETAINED_ANALYSIS_BYTES};
 use culprit_evidence::original_projection::window::history::index::{HistoryInput, QueryHistory};
 use culprit_evidence::original_projection::{OriginalProjection, coverage::RetainedCoverage};
 use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation};
@@ -11,7 +12,6 @@ use culprit_model::{
     analysis_provenance::AnalysisOrigin,
     coverage::{SourceOutcome, SourceState},
     locate_error,
-    plan::{JsonSizeError, json_size},
 };
 use culprit_model::{Result, Roster, derived_diagnosis::runtime::CapturedTotals, error_detail::DeliveryProblem};
 use culprit_mssql::query_store::page_server_reads::retained_summary;
@@ -33,8 +33,6 @@ mod tests;
 pub mod window;
 use crate::retained_synthesis::retained_access::RetainedAccess;
 pub use window::analyze_window_with_in;
-
-pub const MAX_RETAINED_ANALYSIS_BYTES: usize = 256 * 1024 * 1024;
 
 /// Analyze one explicitly selected capture. This cannot merge overlapping captures, source epochs or databases.
 pub fn analyze_in(
@@ -61,10 +59,10 @@ pub fn analyze_with_limit_in(
         requested_population: population.cloned(),
         analyses: Vec::new(),
     };
-    let retained = json_size(&analysis, limit).map_err(output_size_error)?;
+    let budget = AnalysisBudget::for_capture(&analysis, limit)?;
     analysis.analyses = analyze_original_with_limit(
         &input.index(population)?,
-        limit - retained,
+        budget,
         &AnalysisPolicy {
             analysis_key: capture.range_id(),
             pipeline,
@@ -110,7 +108,7 @@ pub(super) fn analyze_history(
 ) -> Result<Vec<CollectedQueryAnalysisResult>> {
     analyze_original_with_limit(
         history,
-        MAX_RETAINED_ANALYSIS_BYTES - 2,
+        AnalysisBudget::for_populations(),
         &AnalysisPolicy { analysis_key, pipeline, origin: AnalysisOrigin::RetainedInput, catalogs },
         roster,
         inspect,
@@ -141,7 +139,7 @@ pub fn settings_snapshot_in(
 }
 fn analyze_original_with_limit(
     history: &QueryHistory<'_, NativeRange>,
-    limit: usize,
+    budget: AnalysisBudget,
     policy: &AnalysisPolicy<'_>,
     roster: &Roster,
     inspect: &mut dyn FnMut(&crate::Report) -> Result<()>,
@@ -149,29 +147,11 @@ fn analyze_original_with_limit(
     let capture = history.original();
     policy.catalogs.require_primary(capture)?;
     let engine = RetainedAccess::resolve(roster, capture.source().target.engine())?;
-    let mut results = Vec::new();
-    let mut retained = 0usize;
-    for prepared in history.prepare(|text| engine.parse(text), retained_summary) {
-        let result = finish_population(capture, history.database(), prepared?, policy, engine, inspect)?;
-        let comma = usize::from(!results.is_empty());
-        let remaining = limit
-            .checked_sub(retained)
-            .and_then(|remaining| remaining.checked_sub(comma))
-            .ok_or_else(|| output_size_error(JsonSizeError::LimitExceeded))?;
-        let bytes = json_size(&result, remaining).map_err(output_size_error)?;
-        retained += comma + bytes;
-        results.push(result);
-    }
-    Ok(results)
-}
-
-fn output_size_error(error: JsonSizeError) -> culprit_model::error::Error {
-    match error {
-        JsonSizeError::LimitExceeded => DeliveryProblem::Capacity
-            .error()
-            .with_hint(culprit_model::t!("engine.collected_analysis.output_limit_hint")),
-        JsonSizeError::Serialization => locate_error!(DeliveryProblem::Integrity.error()),
-    }
+    budget.collect(
+        history
+            .prepare(|text| engine.parse(text), retained_summary)
+            .map(|prepared| finish_population(capture, history.database(), prepared?, policy, engine, inspect)),
+    )
 }
 
 type PreparedPopulation = culprit_evidence::original_projection::window::PreparedPopulation<Workload>;
