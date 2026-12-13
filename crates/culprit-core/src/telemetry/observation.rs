@@ -740,7 +740,7 @@ impl SourceObservation {
         Ok(match self {
             Self::QueryHistory(history) => TelemetryRange::NativeInterval { interval: history.interval.clone() },
             Self::SampleHistory { header, scope } => {
-                if scope.as_ref().is_some_and(|scope| !scope.is_sample_history_scope(header))
+                if scope.as_ref().is_some_and(|scope| scope.scoped_history(header).is_none())
                     || (matches!(header, SampleHistoryHeader::BoundedSource { .. }) && scope.is_none())
                 {
                     return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
@@ -791,7 +791,11 @@ impl SourceObservation {
     fn bound_sample_header(&self) -> Option<&SampleHistoryHeader> {
         match self {
             Self::SampleHistory { header: header @ SampleHistoryHeader::Retained(_), scope: None } => Some(header),
-            Self::SampleHistory { header, scope: Some(scope) } if scope.is_valid_sample_header(header) => Some(header),
+            Self::SampleHistory { header, scope: Some(scope) }
+                if scope.scoped_history(header).is_some_and(|history| history.is_valid()) =>
+            {
+                Some(header)
+            }
             _ => None,
         }
     }
@@ -817,7 +821,11 @@ impl SourceObservation {
             Self::SampleHistory { header: SampleHistoryHeader::BoundedSource { .. }, scope: None } => {
                 Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
             }
-            Self::SampleHistory { header, scope: Some(scope) } => scope.sample_coverage_state(header).map(Some),
+            Self::SampleHistory { header, scope: Some(scope) } => scope
+                .scoped_history(header)
+                .ok_or_else(|| CollectionStop::InvalidPage.error())?
+                .coverage_state()
+                .map(Some),
             _ => self.snapshot().map(StateSnapshotDescription::coverage_state).transpose(),
         }
     }
@@ -854,7 +862,9 @@ impl SourceObservation {
                 history.covers_request()
             }
             Self::SampleHistory { header: SampleHistoryHeader::BoundedSource { .. }, scope: None } => false,
-            Self::SampleHistory { header, scope: Some(scope) } => scope.sample_covers_request(header),
+            Self::SampleHistory { header, scope: Some(scope) } => {
+                scope.scoped_history(header).is_some_and(|history| history.covers_request())
+            }
             // This proves a complete retained-source read; historical completeness is a separate explicit fact.
             Self::EventHistory { scope: None, .. } => true,
             Self::EventHistory { scope: Some(_), .. } => false,
@@ -1019,7 +1029,7 @@ impl CollectionDescription {
         let SampleHistoryHeader::BoundedSource { coverage, .. } = header else {
             return None;
         };
-        scope.is_valid_sample_scope(self, header).then_some(coverage.records)
+        scope.source_history(self, header).is_some().then_some(coverage.records)
     }
 
     /// Validate one row against an already qualified source description. Collection admission, manifest reopening

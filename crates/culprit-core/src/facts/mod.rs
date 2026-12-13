@@ -22,8 +22,9 @@ use crate::telemetry::{MssqlDefinitionFact, MssqlFocusFact};
 use clickhouse::CaptureEnvelope;
 pub(crate) use clickhouse::ClickHouseInvestigationSelection;
 use culprit_clickhouse_knowledge::evidence::ClickhouseFact;
-use culprit_protocol::CollectionStop;
+use culprit_mssql::resources::history::scope::ScopedHistory;
 use culprit_protocol::redact::FactShareDisposition;
+use culprit_protocol::{CollectionStop, SampleHistoryHeader};
 use culprit_sqlite_knowledge::evidence::SqliteFact;
 use culprit_yugabyte_knowledge::evidence::YugabyteFact;
 pub use mssql::MssqlFact;
@@ -501,69 +502,31 @@ impl EngineFact {
         }
     }
 
-    pub(crate) fn is_sample_history_scope(&self, header: &culprit_protocol::SampleHistoryHeader) -> bool {
+    pub(crate) fn scoped_history(&self, header: &SampleHistoryHeader) -> Option<ScopedHistory<'_>> {
         match self {
-            Self::Mssql(fact) => fact.is_sample_history_scope(header),
-            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
+            Self::Mssql(fact) => fact.scoped_history(header),
+            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
         }
     }
 
-    pub(crate) fn is_valid_sample_header(&self, header: &culprit_protocol::SampleHistoryHeader) -> bool {
-        match self {
-            Self::Mssql(fact) => fact.is_valid_sample_header(header),
-            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
-        }
-    }
-
-    pub(crate) fn sample_covers_request(&self, header: &culprit_protocol::SampleHistoryHeader) -> bool {
-        match self {
-            Self::Mssql(fact) => fact.sample_covers_request(header),
-            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
-        }
-    }
-
-    pub(crate) fn sample_identity_is_capture_local(&self, header: &culprit_protocol::SampleHistoryHeader) -> bool {
-        match self {
-            Self::Mssql(fact) => fact.sample_identity_is_capture_local(header),
-            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
-        }
-    }
-
-    pub fn is_valid_sample_scope(
+    pub(crate) fn source_history(
         &self,
         source: &crate::telemetry::CollectionDescription,
-        header: &culprit_protocol::SampleHistoryHeader,
-    ) -> bool {
-        match self {
-            Self::Mssql(fact) => fact.is_valid_sample_scope(source, header),
-            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
-        }
-    }
-
-    pub(crate) fn sample_coverage_state(
-        &self,
-        header: &culprit_protocol::SampleHistoryHeader,
-    ) -> culprit_model::error::Result<culprit_model::coverage::SourceState> {
-        match self {
-            Self::Mssql(fact) => fact.sample_coverage_state(header),
-            Self::Postgres(_) => Err(culprit_model::error_detail::CollectionStop::InvalidPage.error()),
-            Self::Mysql(_) => Err(culprit_model::error_detail::CollectionStop::InvalidPage.error()),
-            Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => {
-                Err(culprit_model::error_detail::CollectionStop::InvalidPage.error())
-            }
-        }
+        header: &SampleHistoryHeader,
+    ) -> Option<ScopedHistory<'_>> {
+        self.scoped_history(header).filter(|history| {
+            history.matches_source(&source.target, &source.partition, &source.continuity, &source.source)
+        })
     }
 
     pub(crate) fn accepts_resource_sample(
         &self,
         source: &crate::telemetry::CollectionDescription,
-        header: &culprit_protocol::SampleHistoryHeader,
+        header: &SampleHistoryHeader,
         row: &crate::telemetry::ResourceMeasurement,
     ) -> bool {
-        match self {
-            Self::Mssql(fact) => fact.accepts_resource_sample(source, header, row),
-            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
-        }
+        matches!(self.source_history(source, header), Some(ScopedHistory::Readable(reader))
+            if crate::telemetry::readable_resource_accepts(reader, row))
     }
 
     pub(crate) fn is_valid_focused_blocking_scope(

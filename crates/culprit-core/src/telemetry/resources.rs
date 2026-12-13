@@ -20,11 +20,11 @@ use {
 
 pub(in crate::telemetry) mod mssql;
 use culprit_mssql::resources::managed_instance::MssqlManagedInstanceResourceSample;
+pub(crate) use mssql::readable_resource_accepts;
 pub use mssql::{
     CapturedManagedInstanceResourceRead, MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, RecordedManagedInstanceResourceRead,
     managed_instance_observation, readable_resource_observation,
 };
-pub(crate) use mssql::{managed_instance_history_matches, readable_resource_accepts};
 
 use culprit_model::resources::{DataIoAccounting, ResourceMetricSample};
 
@@ -122,7 +122,7 @@ impl ResourceSampleRecord {
     pub(super) fn record_id(&self, source: &CollectionDescription, capture: &CaptureIdentity) -> Result<String> {
         match &source.observation {
             SourceObservation::SampleHistory { header, scope: Some(scope) }
-                if scope.sample_identity_is_capture_local(header) =>
+                if scope.scoped_history(header).is_some_and(|history| history.capture_local()) =>
             {
                 // A captured view of an unknown historical member cannot identify a native execution.
                 source.scoped_id("readable-resource-observation-v1", &(capture, self.at()))

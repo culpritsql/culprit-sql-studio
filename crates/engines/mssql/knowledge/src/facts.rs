@@ -771,43 +771,28 @@ impl<
         if let Self::CurrentRequestWork(point) = self { Some(&point.statement) } else { None }
     }
 
+    /// Range, source validation and publication all require the same native header.
+    pub fn scoped_history(
+        &self,
+        header: &culprit_protocol::SampleHistoryHeader,
+    ) -> Option<crate::resources::history::scope::ScopedHistory<'_>> {
+        use crate::resources::history::scope::ScopedHistory;
+        let scope = match self {
+            Self::MssqlReadableResources(history) => ScopedHistory::Readable(history),
+            Self::MssqlManagedInstanceResourcesScope(history) => ScopedHistory::Managed(history),
+            _ => return None,
+        };
+        scope.matches_header(header).then_some(scope)
+    }
+
     /// Only the retained window and its public limitations belong in analytical coverage.
     pub fn published_history<'a>(
         &'a self,
         header: &culprit_protocol::SampleHistoryHeader,
     ) -> culprit_model::Result<impl Serialize + 'a> {
-        use crate::publication::PublishedHistory;
-        use culprit_protocol::SampleHistoryHeader;
-        Ok(match (header, self) {
-            (SampleHistoryHeader::Retained(retained), Self::MssqlReadableResources(value))
-                if retained == &value.history =>
-            {
-                PublishedHistory::MssqlReadableResourcesContext {
-                    history: &value.history,
-                    observed_role: value.observed_role,
-                    limitations: value.limitations(),
-                }
-            }
-            (
-                SampleHistoryHeader::BoundedSource { from, until, observed_at, coverage },
-                Self::MssqlManagedInstanceResourcesScope(history),
-            ) if from == &history.from
-                && until == &history.until
-                && observed_at == &history.observed_at
-                && coverage == &history.coverage =>
-            {
-                PublishedHistory::MssqlManagedInstanceResources {
-                    from: &history.from,
-                    until: &history.until,
-                    observed_at: &history.observed_at,
-                    native_engine_edition: history.native_engine_edition,
-                    coverage: &history.coverage,
-                    native_rows: history.native_rows,
-                    layout: &history.layout,
-                }
-            }
-            _ => return Err(culprit_model::error_detail::DeliveryProblem::Integrity.error()),
-        })
+        self.scoped_history(header)
+            .map(|scope| scope.published())
+            .ok_or_else(|| culprit_model::error_detail::DeliveryProblem::Integrity.error())
     }
 
     /// The host binds only its own request-focus types. Declared captures are published

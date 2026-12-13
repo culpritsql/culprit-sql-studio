@@ -311,12 +311,12 @@ pub use replication_trends::{
     ReplicationPressurePoint, ReplicationPressureTrigger, ReplicationReadings, replication_scope_complete,
     replication_trend_context,
 };
+pub(crate) use resources::readable_resource_accepts;
 pub use resources::{
     CapturedManagedInstanceResourceRead, MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, NativeResourceReplicaRole,
     RecordedManagedInstanceResourceRead, ResourceMeasurement, ResourceSampleRecord, managed_instance_observation,
     readable_resource_observation,
 };
-pub(crate) use resources::{managed_instance_history_matches, readable_resource_accepts};
 pub use retained_actual::RetainedActualPlan;
 pub use retained_plans::NativeRetainedPlan;
 pub use runtime::{RuntimeMeasurement, RuntimeMeasurementExt};
