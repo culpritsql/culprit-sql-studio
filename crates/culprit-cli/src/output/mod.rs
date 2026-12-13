@@ -136,7 +136,8 @@ fn report_json<'a>(report: &'a Report, report_path: Option<&'a Path>) -> impl se
 pub struct Out {
     pub(super) format: Format,
     color: bool,
-    documents: std::sync::Mutex<Box<dyn Write + Send>>,
+    #[cfg(test)]
+    capture: Option<std::fs::File>,
 }
 
 pub(super) struct Style(&'static str);
@@ -151,16 +152,25 @@ pub(super) const GREEN: Style = Style("32");
 impl Out {
     pub fn new(format: Format) -> Out {
         let color = format == Format::Text && std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
-        Self::with_writer(format, color, std::io::stdout())
+        Self {
+            format,
+            color,
+            #[cfg(test)]
+            capture: None,
+        }
     }
 
-    pub(super) fn with_writer(format: Format, color: bool, writer: impl Write + Send + 'static) -> Self {
-        Self { format, color, documents: std::sync::Mutex::new(Box::new(writer)) }
+    #[cfg(test)]
+    pub(super) fn plain(format: Format, capture: Option<std::fs::File>) -> Self {
+        Self { format, color: false, capture }
     }
 
     pub(super) fn document(&self, render: impl FnOnce(&mut dyn Write)) {
-        let mut writer = self.documents.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        render(writer.as_mut());
+        #[cfg(test)]
+        if let Some(mut file) = self.capture.as_ref() {
+            return render(&mut file);
+        }
+        render(&mut std::io::stdout().lock());
     }
 
     pub(super) fn paint(&self, style: Style, text: &str) -> String {

@@ -34,7 +34,7 @@ impl SavedWorkspace {
                 .with_secrets(self.store.clone())
                 .unwrap();
         let mut document = tempfile::tempfile().unwrap();
-        let out = Out::with_writer(cli.format.unwrap_or(crate::Format::Json), false, document.try_clone().unwrap());
+        let out = Out::plain(cli.format.unwrap_or(crate::Format::Json), Some(document.try_clone().unwrap()));
         assert_eq!(dispatch(cli.command, workspace, &out).await.unwrap(), 0, "{arguments:?}");
         document.rewind().unwrap();
         let mut rendered = String::new();
