@@ -253,6 +253,19 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_distinct_owner_limit_applies_to_the_whole_selection() {
+        let mut owners = OriginalOwners::default();
+        for index in 0..culprit_model::engine_owners::MAX_DISTINCT_OWNERS {
+            let id: EngineId = serde_json::from_value(serde_json::json!(format!("fixture-{index}"))).unwrap();
+            owners.inspect(&id).unwrap();
+            owners.inspect(&id).unwrap();
+        }
+        let error = owners.inspect(&EngineId::from_static("extra-owner")).unwrap_err();
+        let expected = culprit_model::Error::from(EngineRefusal::InvalidSource);
+        assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(expected).unwrap());
+    }
+
     struct NestedRow(u16);
 
     impl EngineOwners<EngineId> for NestedRow {

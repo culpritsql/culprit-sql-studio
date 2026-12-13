@@ -2,7 +2,6 @@ use super::fixture::Fixture;
 use culprit_protocol::TelemetryStream;
 
 use crate::capture_fixtures::database_properties::DatabasePropertiesCase;
-use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_model::coverage::SourceState;
@@ -23,12 +22,7 @@ async fn database_properties_replay_keeps_original_native_namespace_codes_unknow
         assert_eq!(analysis.report.read_complete, Some(true));
         let read = culprit_core::telemetry::database_properties_read(
             &source,
-            rows.into_iter()
-                .map(|row| {
-                    let TelemetryRecord::Operational(row) = row else { panic!() };
-                    row
-                })
-                .collect(),
+            rows.iter().map(|record| record.operational().unwrap()),
             true,
         )
         .unwrap();

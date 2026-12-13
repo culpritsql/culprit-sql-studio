@@ -47,7 +47,7 @@ fn read() -> DatabasePropertiesRead {
             Box::new(point),
         ))),
     );
-    database_properties_read(&source(), vec![row], true).unwrap()
+    database_properties_read(&source(), [&row], true).unwrap()
 }
 
 #[test]

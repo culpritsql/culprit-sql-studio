@@ -17,15 +17,15 @@ use culprit_evidence::reader_contract::{FleetReadFailure, FleetRequestTask};
 use culprit_evidence::{
     analytical::evidence::{EvidenceCapture, EvidenceCaptureMetadata},
     delivery::object_store::TypedRecoveryReader,
-    original_projection::context::read_metrics,
+    original_projection::{OriginalOwners, context::read_metrics},
     reader_contract::{
         WarehouseFleetReader, WarehouseFleetTask,
         archive::{ArchiveSource, ArchivedChange, ArchivedFinding, ArchivedIncident, ArchivedRow},
     },
 };
 use culprit_model::{
-    ErrorDetail, Result, Roster, SharedResourceKind, derived_diagnosis::DerivedOutputCoverage,
-    error_detail::DeliveryProblem, serialization::JsonSizeError, t,
+    ErrorDetail, Result, SharedResourceKind, derived_diagnosis::DerivedOutputCoverage, error_detail::DeliveryProblem,
+    serialization::JsonSizeError, t,
 };
 use culprit_protocol::{
     DiagnosticLifecycle, EvidenceGapReason, IncidentDatabaseSelector, MAX_DERIVED_OUTPUT_BYTES,
@@ -50,14 +50,13 @@ impl<D: ArchiveDomain> FleetOriginal<D> {
         }
     }
 
-    fn admit(&self, roster: &Roster) -> Result<()> {
-        roster.admit_value(self.source())?;
-        if let Self::Derived(capture) = self {
-            for row in capture.records() {
-                roster.admit_value(&row.row().record)?;
+    fn inspect(&self, owners: &mut OriginalOwners) -> Result<()> {
+        match self {
+            Self::Derived(capture) => {
+                owners.include(capture.source(), capture.records().iter().map(|record| record.row()))
             }
+            Self::Raw(metadata) => owners.inspect(metadata.source()),
         }
-        Ok(())
     }
 }
 
@@ -225,10 +224,12 @@ async fn evaluate_fleet<D: ArchiveDomain>(
     let metadata_work = accounting.work()?;
     metrics.proof_bytes = metrics.proof_bytes.checked_add(metadata_work.bytes).ok_or_else(capacity)?;
 
+    let mut owners = OriginalOwners::default();
     for (_, _, original) in &originals {
         fence.check()?;
-        original.admit(service.roster())?;
+        original.inspect(&mut owners)?;
     }
+    owners.admit(service.roster())?;
     let verified_rows = originals
         .iter()
         .map(|(hint, selector, original)| {

@@ -69,24 +69,6 @@ pub(super) fn request_memory(read: &CapturedOperationalRead, access: EngineAcces
     Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::RequestMemory(Box::new(report))))
 }
 
-pub(super) fn configured_log_rates(read: &CapturedOperationalRead) -> Result<LocalSnapshotReport> {
-    let coverage = required_source(read, CONFIGURED_LOG_RATES_SOURCE)?;
-    let point = match rows_for(read, coverage).as_slice() {
-        [] => None,
-        [row] => match &row.body {
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                crate::facts::MssqlFact::ConfiguredLogRateLimits(point),
-            )) => Some(point.as_ref().clone()),
-            _ => return Err(locate_error!(invalid())),
-        },
-        _ => return Err(locate_error!(invalid())),
-    };
-    let native = configured_log_rate_read(&read.description, point)?;
-    Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::ConfiguredLogRates(Box::new(
-        culprit_mssql::configured_log_rates::explain(&native, read.read_complete)?,
-    ))))
-}
-
 use crate::local_capture_analysis::MssqlCaptureAnalysis;
 
 fn recorded_tables(
@@ -152,7 +134,7 @@ impl MssqlCaptureAnalysis {
             ))),
             MssqlCaptureAnalysis::DatabaseProperties => {
                 required_source(read, DATABASE_PROPERTIES_SOURCE)?;
-                let native = database_properties_read(source, read.observations.clone(), read.read_complete)?;
+                let native = database_properties_read(source, &read.observations, read.read_complete)?;
                 Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::DatabaseProperties(Box::new(
                     culprit_mssql::catalog::database_properties::explain(&native, access.resolved())?,
                 ))))
@@ -170,7 +152,13 @@ impl MssqlCaptureAnalysis {
                     })?,
                 ))))
             }
-            MssqlCaptureAnalysis::ConfiguredLogRates => configured_log_rates(read),
+            MssqlCaptureAnalysis::ConfiguredLogRates => {
+                required_source(read, CONFIGURED_LOG_RATES_SOURCE)?;
+                let native = configured_log_rate_read(source, &read.observations, read.read_complete)?;
+                Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::ConfiguredLogRates(Box::new(
+                    culprit_mssql::configured_log_rates::explain(&native, read.read_complete)?,
+                ))))
+            }
             MssqlCaptureAnalysis::TableMemory => Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::TableMemory(
                 Box::new(culprit_core::telemetry::table_memory_from_capture(read)?),
             ))),

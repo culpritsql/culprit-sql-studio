@@ -10,8 +10,7 @@ pub fn database_properties_in(
     roster: &culprit_model::Roster,
 ) -> Result<CollectedResourceAnalysis<Box<DatabasePropertiesReport>>> {
     let input = CapturedState::selected(capture, SnapshotDataset::Operational, DATABASE_PROPERTIES_SOURCE)?;
-    let rows = input.into_rows().into_iter().cloned().collect();
-    let read = database_properties_read(capture.source(), rows, capture.is_read_complete())
+    let read = database_properties_read(capture.source(), input.into_rows(), capture.is_read_complete())
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     let engine = roster.require(&capture.source().target.engine())?;
     let report = culprit_mssql::catalog::database_properties::explain(&read, engine)

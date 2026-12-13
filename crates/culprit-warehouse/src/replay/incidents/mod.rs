@@ -253,21 +253,25 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
     }
 
     fn admit_retained(&self) -> Result<()> {
-        self.session.check()?;
-        let roster = self.session.roster();
+        let mut owners = culprit_evidence::original_projection::OriginalOwners::default();
         for metadata in self.metadata.values() {
-            roster.admit_value(metadata.source())?;
+            self.session.check()?;
+            owners.inspect(metadata.source())?;
         }
         for incident in self.incidents.values() {
-            roster.admit_value(incident)?;
+            self.session.check()?;
+            owners.inspect(incident)?;
         }
         for revision in self.revisions.values() {
-            roster.admit_value(&revision.row)?;
+            self.session.check()?;
+            owners.inspect(&revision.row)?;
         }
         for analysis in self.analyses.values() {
-            roster.admit_value(analysis)?;
+            self.session.check()?;
+            owners.inspect(analysis)?;
         }
-        Ok(())
+        self.session.check()?;
+        owners.admit(self.session.roster())
     }
 
     async fn authenticate_ancestry(&mut self) -> Result<Vec<EvidenceRelationship>> {
