@@ -28,6 +28,10 @@ impl QuerySource<'_> {
         })
     }
 
+    pub fn qualifies_population(self, population: &CollectedQueryPopulation) -> bool {
+        self.qualified() && *population != CollectedQueryPopulation::Unknown
+    }
+
     pub(super) fn scoped_id(&self, domain: &str, identity: &impl serde::Serialize) -> Result<String> {
         if !self.partition.is_valid_for(self.target) {
             return Err(locate_error!(invalid()));

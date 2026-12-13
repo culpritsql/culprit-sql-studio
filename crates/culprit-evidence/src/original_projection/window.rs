@@ -16,6 +16,7 @@ use std::ops::Range;
 
 pub mod comparison;
 pub mod history;
+pub mod identity;
 pub mod merge;
 pub mod populations;
 mod revisions;

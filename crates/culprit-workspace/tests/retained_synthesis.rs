@@ -139,6 +139,7 @@ async fn retained_plan_coverage_belongs_to_the_declaring_engine_without_losing_p
     use culprit_core::retained_synthesis::collected_evidence::{
         analyze_original_for_findings, catalogs::CatalogContext,
     };
+    use culprit_evidence::analytical::evidence::{EvidenceReadBudget, RecoveryPayloadBudget};
     use culprit_model::{Capability, coverage::SourceState};
     use culprit_mssql::plan_capture::cache::RETAINED_PLANS_SOURCE;
     use culprit_portable_roster::engine_ids;
@@ -146,20 +147,37 @@ async fn retained_plan_coverage_belongs_to_the_declaring_engine_without_losing_p
     for (engine, expected) in [(engine_ids::MSSQL, Some(SourceState::Partial)), (engine_ids::POSTGRES, None)] {
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
         let (mut source, mut rows) = case(6, Some("controlled-native-database-epoch"));
-        if engine == engine_ids::MSSQL {
-            let CollectionTarget::Database(database) = &mut source.target else { panic!() };
-            database.engine = engine.clone();
-            for row in &mut rows {
-                if let TelemetryRecord::PlanDefinition(plan) = row {
-                    plan.plan = culprit_core::telemetry::plan_in(
-                        include_str!("insights/mssql-loops.sqlplan"),
-                        roster.require(&engine).unwrap().plan_policy(),
-                    );
-                }
+        let CollectionTarget::Database(database) = &mut source.target else { panic!() };
+        database.engine = engine.clone();
+        let native_plan = if engine == engine_ids::MSSQL {
+            include_str!("insights/mssql-loops.sqlplan")
+        } else {
+            include_str!("insights/pg-heap-fetches.json")
+        };
+        let owner = roster.require(&engine).unwrap();
+        for row in &mut rows {
+            if let TelemetryRecord::PlanDefinition(plan) = row {
+                plan.plan = culprit_core::telemetry::plan_in(native_plan, owner.plan_policy());
+                assert!(plan.plan.is_available(), "{engine:?}");
             }
-            rebind(&source, &mut rows);
         }
-        let capture = capture(source, rows, 1).await;
+        rebind(&source, &mut rows);
+        // Full plan text is stored in recovery. A projection-only read cannot exercise plan coverage.
+        let capture = ReadOnlyFixture::capture_selected_with_budget(
+            source,
+            rows,
+            1,
+            "2020-01-02T12:00:00Z",
+            &[
+                EvidenceFamily::QueryRuntime,
+                EvidenceFamily::QueryWaits,
+                EvidenceFamily::QueryDefinitions,
+                EvidenceFamily::PlanDefinitions,
+            ],
+            EvidenceReadBudget { recovery_payloads: Some(RecoveryPayloadBudget::default()), ..Default::default() },
+        )
+        .await;
+        assert!(capture.is_read_complete(), "{engine:?}: {:?}", capture.gaps());
         let mut inspected = false;
         analyze_original_for_findings(
             &capture.verified_original().unwrap(),
@@ -170,7 +188,8 @@ async fn retained_plan_coverage_belongs_to_the_declaring_engine_without_losing_p
             &mut |report| {
                 let snapshot = &report.snapshot;
                 assert_eq!(snapshot.server.engine, engine);
-                assert!(snapshot.workload.as_ref().unwrap().queries[0].plan.is_some());
+                let selected = snapshot.workload.as_ref().unwrap().queries[0].plan.as_ref().unwrap();
+                assert_eq!(selected.engine, engine);
                 assert!(snapshot.server.capabilities.contains(&Capability::QueryPlans));
                 assert_eq!(snapshot.source_outcome(RETAINED_PLANS_SOURCE).map(|row| row.state), expected);
                 inspected = true;

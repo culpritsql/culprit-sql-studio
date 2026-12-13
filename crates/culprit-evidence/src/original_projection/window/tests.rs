@@ -142,3 +142,46 @@ fn rows_are_charged_across_sources_before_deduplication_and_cancellation_stops_s
     assert_eq!(visits.get(), 4);
     assert_eq!(cancelled.detail, CollectionStop::Cancelled.error().detail);
 }
+
+fn section_input(sequence: &str, from: &str, until: &str) -> culprit_protocol::CollectedWindowInput {
+    culprit_protocol::CollectedWindowInput {
+        original: receipt(sequence, "owner", "1", sequence),
+        interval: TelemetryInterval { native_id: sequence.into(), from: from.into(), until: until.into() },
+        runtime_rows: Some(1),
+        wait_rows: None,
+        read_complete: true,
+        queries: Vec::new(),
+    }
+}
+
+#[test]
+fn section_identity_binds_exact_receipts_and_records_both_uncovered_native_edges() {
+    use super::{comparison::RULES_VERSION, identity::SectionIdentity};
+    use culprit_model::derived_diagnosis::CollectedQueryPopulation::Unpartitioned;
+    let left = "2026-03-01T04:00:00.000000001Z";
+    let right = "2026-03-01T04:59:59.999999999Z";
+    let mut inputs =
+        [section_input("1", left, "2026-03-01T04:30:00Z"), section_input("2", "2026-03-01T05:30:00+01:00", right)];
+    let identity = SectionIdentity::from_inputs(Unpartitioned, &inputs, &[]).unwrap();
+    let mut gaps = Vec::new();
+    let id = identity.analysis_id(None, RULES_VERSION, &window(), &mut gaps).unwrap();
+    assert_eq!(gaps.len(), 2);
+    for (gap, (from, until)) in gaps.iter().zip([(START, left), (right, END)]) {
+        let CollectedWindowGap::SectionDoesNotCoverWindow { analysis_id, scope_id, population, window } = gap else {
+            panic!()
+        };
+        assert_eq!(analysis_id, &id);
+        assert_eq!(scope_id, &inputs[0].original.source_scope_id);
+        assert_eq!(population, &Unpartitioned);
+        assert_eq!((window.from.as_str(), window.until.as_str()), (from, until));
+    }
+    inputs[1].original.manifest_sha256 = "c".repeat(64);
+    let revised = SectionIdentity::from_inputs(Unpartitioned, &inputs, &[]).unwrap();
+    assert_ne!(identity.analysis_key, revised.analysis_key);
+    assert_ne!(id, revised.analysis_id(None, RULES_VERSION, &window(), &mut Vec::new()).unwrap());
+    inputs[1].original.source_scope_id = "d".repeat(64);
+    assert!(SectionIdentity::from_inputs(Unpartitioned, &inputs, &[]).is_err());
+    inputs[1].original.source_scope_id = inputs[0].original.source_scope_id.clone();
+    inputs[1].interval.from = "2026-03-01T04:30:00.000000001Z".into();
+    assert!(SectionIdentity::from_inputs(Unpartitioned, &inputs, &[]).is_err());
+}
