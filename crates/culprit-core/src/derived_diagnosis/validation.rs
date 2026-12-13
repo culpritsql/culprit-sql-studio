@@ -14,7 +14,9 @@ use culprit_protocol::{
     ActivityWaitOwner, DiagnosticEvidenceRef, NativeRecordIdentity,
     derived_diagnosis::{
         DerivedCause, DerivedDiagnosisDescription, DerivedQuery,
-        validation::{valid_context, valid_prose, valid_receipts, valid_sql_payload, within_record_limit},
+        validation::{
+            valid_context, valid_history_statement, valid_prose, valid_receipts, valid_sql_payload, within_record_limit,
+        },
     },
 };
 
@@ -49,7 +51,10 @@ impl DerivedIncidentQuery {
                         && database.as_deref().is_none_or(|value| value.len() <= 512)
                 }
                 DerivedQueryIdentity::QueryHistory { query, plan } => {
-                    query.is_valid() && plan.as_ref().is_none_or(|plan| plan.is_valid() && plan.query == *query)
+                    query.is_valid()
+                        && plan.as_ref().is_none_or(|plan| plan.is_valid() && plan.query == *query)
+                        && self.caller.is_none()
+                        && valid_history_statement(&self.sql, &self.evidence)
                 }
                 DerivedQueryIdentity::StatementCounters(query) => {
                     query.is_valid() && self.caller.is_none() && self.causal_role.is_none()

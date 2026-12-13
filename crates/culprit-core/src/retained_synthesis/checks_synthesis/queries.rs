@@ -5,13 +5,10 @@ use super::{
 use crate::evidence::{NativeProjection, NativeRange};
 use crate::telemetry::StatementCounterEvidence as _;
 use culprit_evidence::original_projection::{
-    OriginalProjection, finding::FindingEvidence, window::history::index::HistoryInput,
+    OriginalProjection, finding::FindingEvidence, references::reference_at, window::history::index::HistoryInput,
 };
 use culprit_model::locate_error;
-use culprit_model::{
-    identity::{NativePlanIdentity, NativeQueryIdentity},
-    plan::{DefinitionPayload, PayloadUnavailable},
-};
+use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_protocol::{DiagnosticEvidenceRef, IncidentDatabaseSelector};
 
 pub(super) fn findings(
@@ -66,9 +63,9 @@ pub fn from_record(
     position: usize,
 ) -> Result<Option<DerivedIncidentQuery>> {
     let record = original.records().get(position).ok_or_else(|| locate_error!(invalid()))?;
-    let reference = original.reference(position)?;
     match &record.row().record {
         TelemetryRecord::Activity(observation) => {
+            let reference = reference_at(original, position)?;
             let rows = original
                 .records()
                 .iter()
@@ -101,28 +98,16 @@ pub fn from_record(
             identity: Some(DerivedQueryIdentity::StatementCounters(sample.identity.clone())),
             sql: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
             caller: None,
-            evidence: vec![reference],
+            evidence: vec![reference_at(original, position)?],
         })),
-        TelemetryRecord::QueryRuntime(runtime) => {
-            let Some(query) = &runtime.key.references.query else { return Ok(None) };
-            let native =
-                NativeQueryIdentity { query_id: query.native.id.clone(), qualifiers: query.native.qualifiers.clone() };
-            let plan = runtime.key.references.plan.as_ref().map(|plan| NativePlanIdentity {
-                plan_id: plan.native.id.clone(),
-                query: native.clone(),
-                qualifiers: plan.native.qualifiers.clone(),
-            });
+        TelemetryRecord::QueryRuntime(_) => {
             let history = HistoryInput::<NativeRange>::require(original)?.index(None)?;
-            let definition = history.query(&runtime.key.references)?;
-            let sql = definition
-                .map(|definition| definition.sql.clone())
-                .unwrap_or(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
-            Ok(Some(DerivedIncidentQuery {
+            Ok(history.incident_statement(position)?.map(|statement| DerivedIncidentQuery {
                 causal_role: None,
-                identity: Some(DerivedQueryIdentity::QueryHistory { query: native, plan }),
-                sql,
+                identity: Some(DerivedQueryIdentity::QueryHistory { query: statement.query, plan: statement.plan }),
+                sql: statement.sql,
                 caller: None,
-                evidence: vec![reference],
+                evidence: statement.evidence,
             }))
         }
         _ => Ok(None),
