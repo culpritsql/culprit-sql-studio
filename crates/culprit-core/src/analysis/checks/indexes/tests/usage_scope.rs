@@ -121,6 +121,47 @@ fn local_or_unknown_usage_is_unassessed_and_cannot_authorize_advisor_disable_sql
 }
 
 #[test]
+fn both_unused_requires_observed_zero_and_a_full_week_for_both_indexes_in_either_order() {
+    let mut snapshot = snapshot();
+    snapshot.set_index_usage_scope(Some(IndexUsageScope::AllReadMembers));
+    let narrow = snapshot.indexes[0].clone();
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+    let owner = roster.require(&snapshot.server.engine).unwrap();
+    let mut report = crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
+    let access = culprit_model::engine_access::EngineAccess::admitted(owner);
+    let plans = crate::CheckEngines::Admitted(&roster).plans();
+    for exact in [true, false] {
+        let mut keeper = narrow.clone();
+        keeper.name = "ix_keeper".into();
+        if !exact {
+            keeper.columns.push("region".into());
+        }
+        let shape = if exact { CleanupKind::Duplicate } else { CleanupKind::Prefix };
+        for (reads, created, expected) in [
+            (Some(0.0), None, CleanupKind::Unused),
+            (None, None, shape),
+            (Some(0.0), Some("2026-10-10T12:00:00Z"), shape),
+        ] {
+            let mut covered = narrow.clone();
+            covered.reads = reads;
+            covered.created_at_latest = created.map(str::to_owned);
+            report.snapshot.indexes = vec![covered, keeper.clone()];
+            for _ in 0..2 {
+                let advice = crate::analysis::index_advice_in(&report, access, plans).unwrap();
+                let action = advice.cleanups.iter().find(|action| action.index == narrow.name).unwrap();
+                assert_eq!(action.other.as_deref(), Some(keeper.name.as_str()));
+                assert_eq!(action.kind, expected, "exact {exact}, reads {reads:?}, latest creation {created:?}");
+                assert!(
+                    crate::test_support::granted_suggested(access.profile(), action.sql.as_ref())
+                        .is_some_and(|sql| sql.contains("DISABLE"))
+                );
+                report.snapshot.indexes.reverse();
+            }
+        }
+    }
+}
+
+#[test]
 fn local_zero_or_rare_usage_cannot_fall_through_to_overlapping_index_disable_advice() {
     for reads in [0.0, 5.0] {
         let mut snapshot = snapshot();
