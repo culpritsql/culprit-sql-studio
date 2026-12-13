@@ -1,16 +1,13 @@
 //! Public Jobs projection applies the admitted owner's publication policy to qualified rows.
 
-use std::collections::BTreeMap;
-
-use crate::{JobExecution, JobExecutionTime, JobsReport, ResolvedSnapshot};
+use crate::{JobsReport, ResolvedSnapshot};
 use culprit_check_kit::{
     Contributions,
     sections::{JOBS_SECTION_ID, JobsContent},
 };
 use culprit_model::{
-    Engine, EngineRefusal, JobEntryRow, JobState, JobsSection, LocalizedText, Result, SectionProvenance, UtcInstant,
+    Engine, EngineRefusal, JobEntryRow, JobsSection, LocalizedText, Result, SectionProvenance, UtcInstant,
 };
-use culprit_model::{JobExecutionStatus, reports::jobs::JobExecutionPlacement};
 
 pub(crate) fn bind_contribution(
     source: ResolvedSnapshot<'_>,
@@ -86,43 +83,4 @@ fn public_content(report: &JobsReport) -> JobsContent<JobEntryRow> {
         limitations: report.limitations.iter().map(|line| LocalizedText::new(line.message())).collect(),
         rows: report.entries.iter().map(|entry| entry.row.clone()).collect(),
     }
-}
-
-pub(super) fn place_executions(report: &mut JobsReport) -> Result<()> {
-    let by_observation = execution_index(&report.executions.entries);
-    for entry in &mut report.entries {
-        let row = &mut entry.row;
-        let key = (row.source.as_str(), row.observation_key.as_str());
-        if let Some(Some(execution)) = by_observation.get(&key) {
-            (row.state, row.occurred_at) = placement(execution)?;
-        }
-    }
-    Ok(())
-}
-
-fn execution_index(entries: &[JobExecution]) -> BTreeMap<(&str, &str), Option<&JobExecution>> {
-    let mut exact = BTreeMap::new();
-    for entry in entries {
-        let key = (entry.reference.source.as_str(), entry.reference.observation_key.as_str());
-        exact.entry(key).and_modify(|previous| *previous = None).or_insert(Some(entry));
-    }
-    exact
-}
-
-fn placement(execution: &JobExecution) -> Result<(Option<JobState>, Option<UtcInstant>)> {
-    if execution.placement == JobExecutionPlacement::AmbiguousNativeIdentity {
-        return Ok((None, None));
-    }
-    let occurred = match (&execution.placement, &execution.time) {
-        (JobExecutionPlacement::Utc, JobExecutionTime::Utc { started_at, .. }) => Some(UtcInstant::parse(started_at)?),
-        _ => None,
-    };
-    let state = match execution.status {
-        JobExecutionStatus::Failed => Some(JobState::Failed),
-        JobExecutionStatus::Succeeded => Some(JobState::Succeeded),
-        JobExecutionStatus::Cancelled => Some(JobState::Cancelled),
-        JobExecutionStatus::InProgress => Some(JobState::Running),
-        JobExecutionStatus::Retry | JobExecutionStatus::Unknown => None,
-    };
-    Ok((state, occurred))
 }

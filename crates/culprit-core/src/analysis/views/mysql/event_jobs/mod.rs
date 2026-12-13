@@ -1,4 +1,4 @@
-use crate::analysis::views::jobs::executions::{JobsReadDescriptor, reference};
+use crate::analysis::views::jobs::executions::{RecordedExecutions, reference};
 use crate::analysis::views::jobs::{invalid, outcome};
 use crate::{
     JobEntry, JobEntryKind, JobExecution, JobExecutionDiagnostics, JobExecutionIdentity, JobExecutionProjection,
@@ -15,28 +15,18 @@ pub(crate) mod executions;
 pub(crate) mod mysql_events;
 
 impl crate::analysis::views::jobs::NativeSchedule for MysqlEventsSnapshot {
-    fn descriptor(&self, read_complete: bool) -> JobsReadDescriptor<'_> {
+    fn executions(&self, read_complete: bool) -> Result<RecordedExecutions<'_>> {
         let namespace_bytes = serde_json::to_vec(&(MYSQL_SCHEDULED_EVENTS_SOURCE, self.metadata.layout))
-            .map_err(|_| locate_error!(invalid()));
-        JobsReadDescriptor {
-            primary_source: MYSQL_SCHEDULED_EVENTS_SOURCE,
-            context: &self.context,
-            sources: &self.sources,
-            observations: &self.observations,
+            .map_err(|_| locate_error!(invalid()))?;
+
+        RecordedExecutions::bind(
+            &self.context,
+            &self.sources,
+            &self.observations,
             read_complete,
-            namespace_bytes,
-            collect_entries: Box::new(move |acquisition| {
-                let mut out = Vec::new();
-                for row in &self.observations {
-                    if let Some(entry) =
-                        executions::entry(row, acquisition, self.metadata.session_time_zone.as_deref())?
-                    {
-                        out.push(entry);
-                    }
-                }
-                Ok(out)
-            }),
-        }
+            &namespace_bytes,
+            |row, acquisition| executions::entry(row, acquisition, self.metadata.session_time_zone.as_deref()),
+        )
     }
 
     fn explain(

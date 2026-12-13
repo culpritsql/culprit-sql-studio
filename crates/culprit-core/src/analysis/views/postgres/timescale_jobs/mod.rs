@@ -1,4 +1,4 @@
-use crate::analysis::views::jobs::executions::{JobsReadDescriptor, reference};
+use crate::analysis::views::jobs::executions::{RecordedExecutions, reference};
 use crate::analysis::views::jobs::invalid;
 use crate::{
     JobEntry, JobEntryKind, JobExecution, JobExecutionDiagnostics, JobExecutionIdentity, JobExecutionProjection,
@@ -12,31 +12,23 @@ pub(crate) mod executions;
 use culprit_postgres_knowledge::timescale::jobs::ScheduleEntry;
 
 impl crate::analysis::views::jobs::NativeSchedule for TimescaleJobsSnapshot {
-    fn descriptor(&self, read_complete: bool) -> JobsReadDescriptor<'_> {
+    fn executions(&self, read_complete: bool) -> Result<RecordedExecutions<'_>> {
         let namespace_bytes = serde_json::to_vec(&(
             TIMESCALE_JOBS_SOURCE,
             &self.metadata.extension,
             self.metadata.run_view,
             self.metadata.run_view.and_then(|view| self.metadata.view(view)),
         ))
-        .map_err(|_| locate_error!(invalid()));
-        JobsReadDescriptor {
-            primary_source: TIMESCALE_JOBS_SOURCE,
-            context: &self.context,
-            sources: &self.sources,
-            observations: &self.observations,
+        .map_err(|_| locate_error!(invalid()))?;
+
+        RecordedExecutions::bind(
+            &self.context,
+            &self.sources,
+            &self.observations,
             read_complete,
-            namespace_bytes,
-            collect_entries: Box::new(move |acquisition| {
-                let mut out = Vec::new();
-                for row in &self.observations {
-                    if let Some(entry) = executions::entry(row, acquisition)? {
-                        out.push(entry);
-                    }
-                }
-                Ok(out)
-            }),
-        }
+            &namespace_bytes,
+            executions::entry,
+        )
     }
 
     fn explain(
