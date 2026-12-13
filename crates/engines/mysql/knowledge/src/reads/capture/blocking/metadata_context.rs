@@ -5,6 +5,7 @@ use crate::metadata_locks::{
 };
 use crate::reads::native::locks::metadata_context as tickets;
 use culprit_protocol::activity::{LockWait, MAX_ACTIVITY_LOCK_RESOURCES};
+use std::collections::BTreeSet;
 
 pub(super) async fn observe<R: QueryRead>(
     reader: &mut R,

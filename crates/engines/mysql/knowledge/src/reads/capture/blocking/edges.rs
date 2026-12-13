@@ -4,6 +4,7 @@ use crate::reads::native::locks::selected::{self, Edge, Family};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_protocol::activity::ActivityWaitOwner;
 use culprit_protocol::activity::{ActivityWait, LockWait, bounded_context_for};
+use std::collections::BTreeSet;
 
 pub(super) struct Roster {
     edges: Vec<Edge>,
