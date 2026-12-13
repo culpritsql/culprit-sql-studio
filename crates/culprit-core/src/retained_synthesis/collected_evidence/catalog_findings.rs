@@ -2,14 +2,16 @@
 //! checks without requiring a QueryHistory or StatementCounters capture.
 use super::{
     AnalysisOrigin, AnalysisPolicy, OriginalProjection, Result, RetainedAccess, Roster, catalogs,
-    finish_retained_report, invalid, limit,
+    finish_retained_report, invalid,
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::evidence::NativeProjection;
 use crate::{Report, telemetry::*};
+use culprit_evidence::original_projection::analysis::report_limitations;
 use culprit_evidence::original_projection::catalog::provenance::CatalogProvenance;
-use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation};
+use culprit_model::derived_diagnosis::CollectedAnalysisLimitation;
 use culprit_model::{Capability, derived_diagnosis::DerivedContextIssue, locate_error};
+use culprit_protocol::derived_diagnosis::DerivedFindingScope;
 
 pub struct RetainedCatalogAnalysis {
     pub report: Report,
@@ -52,11 +54,6 @@ pub fn analyze_catalog_originals_in(
         RetainedAccess::bind(roster, owner, database.engine.clone())
     })?;
 
-    let mut limitations = vec![
-        limit(None, CollectedAnalysisLimit::MissingCurrentServerMetadata),
-        limit(None, CollectedAnalysisLimit::MissingSettings),
-        limit(None, CollectedAnalysisLimit::MissingResourceMeasurements),
-    ];
     let analysis_key = primary.original().key()?;
     let empty_catalogs = catalogs::CatalogContext::default();
     let policy = AnalysisPolicy {
@@ -70,9 +67,7 @@ pub fn analyze_catalog_originals_in(
 
     context.apply(&mut snapshot);
     let projected_datasets = context.projected_datasets();
-    if context.settings_complete() {
-        limitations.retain(|limitation| limitation.reason != CollectedAnalysisLimit::MissingSettings);
-    }
+    let mut limitations = report_limitations(&DerivedFindingScope::Catalog, context.settings_complete());
 
     // Grant structural schema/statistics capabilities only when complete datasets were admitted.
     // IndexUsage remains withheld so a point catalog capture never claims 7-day multi-replica index absence.

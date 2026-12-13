@@ -11,6 +11,7 @@ use culprit_protocol::{DiagnosticCaptureRef, ReferenceCoverage};
 use culprit_protocol::{EvidenceGap, MAX_SYNTHESIS_CAPTURES, ReplaySource};
 
 pub mod activity;
+pub mod analysis;
 pub mod catalog;
 pub mod context;
 pub mod coverage;
