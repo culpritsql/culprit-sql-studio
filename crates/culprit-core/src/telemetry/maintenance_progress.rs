@@ -10,6 +10,11 @@ mod yugabyte;
 pub use yugabyte::bind_yugabyte_maintenance;
 pub(crate) use yugabyte::yugabyte_maintenance_matches;
 
+/// An empty native result and a missing warehouse body carry no row that can identify the owner.
+pub(super) fn supports_target(target: &culprit_protocol::CollectionTarget) -> bool {
+    [postgres::ENGINE, yugabyte::ENGINE].contains(&target.engine())
+}
+
 pub(crate) fn maintenance_fits_source(
     source: &CollectionDescription,
     matches_result: impl FnOnce(&NativeReadContext, &FocusedRequestResult) -> bool,
@@ -47,7 +52,7 @@ impl culprit_postgres_knowledge::family::maintenance_progress::ProgressCapture<c
             records: coverage.records,
             sources: vec![coverage.clone()],
         };
-        self.is_valid_header(&header) && self.is_valid_for(context)
+        supports_target(&context.target) && self.is_valid_header(&header) && self.is_valid_for(context)
     }
 
     fn accepts_point(&self, context: &NativeReadContext, source: &str, row: &crate::Observation) -> bool {
