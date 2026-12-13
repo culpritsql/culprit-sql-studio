@@ -212,3 +212,45 @@ pub(super) fn qualified_caller(
         evidence: evidence.clone(),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::retained_synthesis::collected_evidence::analyze_in;
+    use crate::test_support::captures::{self, ReadOnlyFixture};
+    use culprit_evidence::analytical::evidence::EvidenceFamily;
+    use culprit_model::finding::QueryRef;
+
+    #[tokio::test]
+    async fn one_resolved_query_does_not_establish_a_single_origin_for_a_multi_query_finding() {
+        let (source, rows) = captures::orders_history();
+        let capture = ReadOnlyFixture::capture_selected(
+            source,
+            rows,
+            470,
+            "2020-01-01T12:00:00Z",
+            &[
+                EvidenceFamily::QueryDefinitions,
+                EvidenceFamily::PlanDefinitions,
+                EvidenceFamily::QueryRuntime,
+                EvidenceFamily::QueryWaits,
+            ],
+        )
+        .await;
+        let original = capture.verified_original().unwrap();
+        let pipeline = crate::analysis::Pipeline::builtin();
+        let analyses = analyze_in(&capture, None, &pipeline, &culprit_portable_roster::builtin_roster()).unwrap();
+        let analysis = &analyses.analyses[0];
+        let query = &analysis.query_inputs[0];
+        let (_, row) = captures::finding();
+        let mut finding = row.finding;
+        let link = |id: &str| QueryRef { id: id.into(), plan_node: None, note: None };
+        finding.queries = vec![link(&query.query_id)];
+        let known = super::finding_query(&original, analysis, &finding).unwrap().unwrap();
+        assert_eq!(known.identity.query_id, query.references.query.as_ref().unwrap().native.id);
+        let proofs = super::finding_references(&original, analysis, &finding).unwrap();
+        assert!(!proofs.is_empty());
+        finding.queries.push(link("absent-from-this-population"));
+        assert_eq!(super::finding_references(&original, analysis, &finding).unwrap(), proofs);
+        assert!(super::finding_query(&original, analysis, &finding).unwrap().is_none());
+    }
+}
