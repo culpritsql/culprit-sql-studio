@@ -10,6 +10,7 @@ use culprit_model::{
 
 pub mod database_time;
 pub mod deadlocks;
+pub mod evidence;
 pub mod findings;
 pub mod health;
 pub mod indexes;

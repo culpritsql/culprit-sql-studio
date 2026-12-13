@@ -4,14 +4,12 @@
 use culprit_checks::views::dashboard::signal_tiles::coherent_latency;
 use culprit_checks::views::dashboard::signal_tiles::{
     self as portable, ConnectionsTileInput, FailuresTileInput, LockedCheckSummary, ReplicationTileInput,
-    StatisticsTileInput, StorageTileInput, TileFindingRef,
+    StatisticsTileInput, StorageTileInput,
 };
-use culprit_model::finding::DashboardSignalSlot;
 use culprit_model::reports::dashboard::{Tile, TileStatus};
 use culprit_model::{Capability, Profile};
 
-use super::{Report, Snapshot, app_queries_with_profile, check_query_plan};
-use crate::Finding;
+use super::{DashboardFindings, Report, Snapshot, app_queries_with_profile, check_query_plan};
 use culprit_checks::views::dashboard::family_in;
 #[cfg(test)]
 use culprit_checks::views::dashboard::severity_status;
@@ -25,16 +23,6 @@ use culprit_model::{
 #[cfg(test)]
 mod io_tests;
 
-/// The worst finding of one dashboard signal slot, for a tile that leads with it.
-pub(crate) fn worst_finding(report: &Report, slot: DashboardSignalSlot) -> Option<&Finding> {
-    report
-        .findings
-        .iter()
-        .filter(|f| f.facts.signal_slot == Some(slot) && f.is_actionable())
-        .rev()
-        .max_by_key(|f| f.severity)
-}
-
 /// A source problem or collector's note, when it explains why a tile has nothing to show.
 pub(super) fn collector_note(s: &Snapshot, names: &[&str]) -> Option<String> {
     s.source_problem(names).or_else(|| {
@@ -45,18 +33,7 @@ pub(super) fn collector_note(s: &Snapshot, names: &[&str]) -> Option<String> {
     })
 }
 
-fn finding_ref(f: &Finding) -> TileFindingRef<'_> {
-    TileFindingRef {
-        id: f.id.as_str(),
-        title: &f.title,
-        severity: f.severity,
-        actionable: f.is_actionable(),
-        fix_sql: f.fix.as_ref().and_then(|fix| fix.sql.as_ref()),
-    }
-}
-
-pub(super) fn storage(report: &Report, profile: &Profile) -> Tile {
-    let s = &report.snapshot;
+pub(super) fn storage(s: &Snapshot, findings: &DashboardFindings<'_>, profile: &Profile) -> Tile {
     let family = family_in(&s.server, profile);
     let recorded = s.pressure.as_ref().map_or(&[][..], |pressure| pressure.files.as_slice());
     let missing_reason = profile.missing_storage_latency_reason(
@@ -64,14 +41,6 @@ pub(super) fn storage(report: &Report, profile: &Profile) -> Tile {
         s.server.has(Capability::PerformanceSchema),
         family,
     );
-    let file_severity = |reference: &culprit_model::resources::FileReference| {
-        report
-            .findings
-            .iter()
-            .filter(|finding| finding.is_actionable() && finding.facts.storage_files.contains(reference))
-            .map(|finding| finding.severity)
-            .max()
-    };
     portable::storage(StorageTileInput {
         files: recorded,
         identities: culprit_model::resources::StorageIdentities::new(&s.server.database, s.redaction_stamps.as_ref()),
@@ -79,18 +48,17 @@ pub(super) fn storage(report: &Report, profile: &Profile) -> Tile {
         profile,
         missing_reason,
         collector_note: collector_note(s, &[crate::source_id::FILE_LATENCY, "storage", "files", "signals"]),
-        worst_finding: worst_finding(report, DashboardSignalSlot::SlowStorage).map(finding_ref),
-        file_severity: &file_severity,
+        findings,
     })
 }
 
 pub(super) fn connections(
-    report: &Report,
+    s: &Snapshot,
+    findings: &DashboardFindings<'_>,
     owner: culprit_model::ResolvedEngine,
     profile: &Profile,
     policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
 ) -> Tile {
-    let s = &report.snapshot;
     let detail_signal_keys = policies.connection_detail_signals_for(owner);
     portable::connections(ConnectionsTileInput {
         signals: s.pressure.as_ref().map(|p| p.signals.as_slice()),
@@ -100,26 +68,19 @@ pub(super) fn connections(
             s,
             &[crate::source_id::CONNECTIONS, crate::source_id::LOGINS, crate::source_id::SESSIONS],
         ),
-        worst_finding: worst_finding(report, DashboardSignalSlot::ConnectionChurn).map(finding_ref),
+        findings,
         detail_signal_keys,
     })
 }
 
-pub(super) fn replication(report: &Report, empty_status: TileStatus, empty_message: &str, profile: &Profile) -> Tile {
-    let s = &report.snapshot;
+pub(super) fn replication(
+    s: &Snapshot,
+    findings: &DashboardFindings<'_>,
+    empty_status: TileStatus,
+    empty_message: &str,
+    profile: &Profile,
+) -> Tile {
     let replicas = s.pressure.as_ref().map(|p| p.replicas.as_slice()).unwrap_or_default();
-    let replica_severity = |name: &str| {
-        report
-            .findings
-            .iter()
-            .filter(|f| {
-                f.facts.signal_slot == Some(DashboardSignalSlot::ReplicaLag)
-                    && f.is_actionable()
-                    && f.subject.name == name
-            })
-            .map(|f| f.severity)
-            .max()
-    };
     portable::replication(ReplicationTileInput {
         replicas,
         server: &s.server,
@@ -127,50 +88,32 @@ pub(super) fn replication(report: &Report, empty_status: TileStatus, empty_messa
         empty_status,
         empty_message,
         collector_note: collector_note(s, &[crate::source_id::REPLICATION]),
-        worst_finding: worst_finding(report, DashboardSignalSlot::ReplicaLag).map(finding_ref),
-        replica_severity: &replica_severity,
+        findings,
     })
 }
 
-pub(super) fn failures(report: &Report, profile: &Profile) -> Tile {
-    let s = &report.snapshot;
+pub(super) fn failures(s: &Snapshot, findings: &DashboardFindings<'_>, profile: &Profile) -> Tile {
     if let Some(tile) = culprit_yugabyte_knowledge::dashboard::terminations(s.termination_history(), &s.sources) {
         return tile;
     }
-    if s.log_failures().next().is_some() {
-        let total: f64 = s.log_failures().map(|f| f.count).sum();
-        let found: Vec<TileFindingRef<'_>> = report
-            .findings
-            .iter()
-            .filter(|f| f.facts.signal_slot == Some(DashboardSignalSlot::LoggedErrors))
-            .map(finding_ref)
-            .collect();
-        return portable::logged_errors_tile(total, &found);
+    let mut failures = s.log_failures().peekable();
+    if failures.peek().is_some() {
+        return portable::logged_errors_tile(failures.map(|f| f.count).sum(), findings);
     }
     let counted_queries =
         app_queries_with_profile(s, profile).filter_map(|q| q.costs.as_ref()?.unfinished().map(|u| (q, u))).collect();
-    let finding_for_query = |query_id: &str| {
-        report
-            .findings
-            .iter()
-            .find(|f| {
-                f.facts.signal_slot == Some(DashboardSignalSlot::FailingQuery)
-                    && f.queries.iter().any(|r| r.id == query_id)
-            })
-            .map(finding_ref)
-    };
     portable::failures(FailuresTileInput {
         workload: s.workload.as_ref(),
         server: &s.server,
         profile,
         counted_queries,
-        worst_finding: worst_finding(report, DashboardSignalSlot::FailingQuery).map(finding_ref),
-        finding_for_query: &finding_for_query,
+        findings,
     })
 }
 
 pub(super) fn statistics(
     report: &Report,
+    findings: &DashboardFindings<'_>,
     owner: culprit_model::ResolvedEngine,
     plans: Option<culprit_model::engine_access::CheckPlans<'_>>,
 ) -> Tile {
@@ -181,12 +124,6 @@ pub(super) fn statistics(
     } else {
         0
     };
-    let stats_findings: Vec<TileFindingRef<'_>> = report
-        .findings
-        .iter()
-        .filter(|f| f.facts.cause == Some(culprit_model::finding::FindingCause::StatisticsCapture))
-        .map(finding_ref)
-        .collect();
     let locked: Vec<LockedCheckSummary<'_>> =
         report.locked.iter().map(|l| LockedCheckSummary { title: &l.check.title, missing: &l.missing }).collect();
     portable::statistics(StatisticsTileInput {
@@ -194,7 +131,7 @@ pub(super) fn statistics(
         workload: s.workload.as_ref(),
         profile,
         planned_count,
-        stats_findings: &stats_findings,
+        findings,
         locked: &locked,
         storage_full_warning: crate::native_spec(owner).statistics_storage_warning(&s.settings),
         slow_log_note: collector_note(s, &[culprit_model::coverage::sources::WORKLOAD]),
