@@ -459,20 +459,17 @@ async fn complete_current_sets(server: &Server, catalog: &SchemaCatalog) {
         0,
         "a published successful-empty head closes the prior activity set across native epochs"
     );
-    let counters =
-        Scenario::new(server, crate::common::adapter::waits(destination, catalog.digest(), 6, false, true)).await;
+    let counters = Scenario::new(server, crate::common::waits(destination, catalog.digest(), 6, false, true)).await;
     counters.complete().await;
     assert_eq!(server.count("CulpritWaitCountersV1Current", &counters.range, true).await, 1);
-    let partial =
-        Scenario::new(server, crate::common::adapter::waits(destination, catalog.digest(), 7, true, false)).await;
+    let partial = Scenario::new(server, crate::common::waits(destination, catalog.digest(), 7, true, false)).await;
     partial.complete().await;
     assert_eq!(
         server.count("CulpritWaitCountersV1Current", &counters.range, true).await,
         1,
         "partial visibility never replaces a complete head"
     );
-    let empty =
-        Scenario::new(server, crate::common::adapter::waits(destination, catalog.digest(), 8, true, true)).await;
+    let empty = Scenario::new(server, crate::common::waits(destination, catalog.digest(), 8, true, true)).await;
     empty.complete().await;
     assert_eq!(server.count("CulpritWaitCountersV1Current", &counters.range, true).await, 0);
 }

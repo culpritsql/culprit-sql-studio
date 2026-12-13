@@ -40,6 +40,7 @@ fn capture(id: &str, sequence: &str) -> CaptureIdentity {
 pub fn relational_input_question_fixture(case: TvpLoopCase) -> RelationalInputQuestionFixture {
     fixture(case, None)
 }
+#[cfg(test)]
 pub fn relational_input_question_fixture_for_owner(
     case: TvpLoopCase,
     owner: &NativeReadContext,
@@ -245,6 +246,11 @@ pub fn relational_input_result_evidence_cases() -> Vec<(CollectionDescription, V
         .into_iter()
         .map(|case| {
             let fixture = relational_input_question_fixture(case);
+            // The selected records must still trace back to the captured activity and its follow-up.
+            assert_eq!(fixture.episode.scope, DiagnosticScope::from_source(&fixture.activity_source).unwrap());
+            assert_eq!(fixture.episode.first.capture, fixture.activity_row.capture);
+            assert_eq!(*fixture.focus.basis, fixture.work_ref);
+            assert!(fixture.focus.matches_original_structure(&fixture.work_source, &fixture.work_row));
             (fixture.source, fixture.records)
         })
         .collect()

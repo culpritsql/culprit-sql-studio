@@ -122,3 +122,28 @@ pub(crate) fn shared_operational_capture(destination: &str, schema: &str) -> Rec
     let (source, records) = shared_operational();
     Recovery::capture(destination, schema, source, records, 30_001)
 }
+
+#[cfg(feature = "evidence")]
+pub(crate) fn waits(destination: &str, schema: &str, sequence: u64, empty: bool, complete: bool) -> Recovery {
+    let (mut manifest, _) = fixture();
+    manifest.source.source = "wait-counters".into();
+    manifest.source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
+        dataset: SnapshotDataset::Mssql(MssqlDataset::WaitCounters),
+        observed_from: "2020-01-01T12:00:00Z".into(),
+        observed_until: "2020-01-01T12:00:01Z".into(),
+        records: u32::from(!empty),
+        sources: vec![StateSourceCoverage::observed("native-waits".into(), u32::from(!empty), complete)],
+    });
+    let row = TelemetryRecord::WaitCounter(WaitCounterObservation {
+        mechanism: None,
+        source: "native-waits".into(),
+        wait_type: "LCK_M_X".into(),
+        scope: culprit_model::MeasurementScope::Database,
+        reset: culprit_model::ResetMarker::Unknown,
+        waiting_tasks_count: "9007199254740993".into(),
+        wait_time_ms: "9223372036854775807".into(),
+        signal_wait_time_ms: "0".into(),
+        max_wait_time_ms: "7".into(),
+    });
+    Recovery::capture(destination, schema, manifest.source, if empty { vec![] } else { vec![row] }, sequence)
+}

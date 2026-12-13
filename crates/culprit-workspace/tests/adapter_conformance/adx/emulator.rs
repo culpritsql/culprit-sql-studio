@@ -278,8 +278,7 @@ async fn functional_contract_and_canonical_sets() {
     empty.publish(&emulator).await;
     assert_eq!(emulator.count("CulpritActivityV1Current", &active.range, true).await, 0);
     let counter =
-        Scenario::new(crate::common::adapter::waits("adx:test", catalog.digest(), 6, false, true), emulator.clone())
-            .await;
+        Scenario::new(crate::common::waits("adx:test", catalog.digest(), 6, false, true), emulator.clone()).await;
     counter.dispatch(&emulator).await;
     counter.publish(&emulator).await;
     assert_eq!(emulator.count("CulpritWaitCountersV1Current", &counter.range, true).await, 1);
@@ -293,14 +292,12 @@ async fn functional_contract_and_canonical_sets() {
         vec![vec![json!("9007199254740993"), json!("9223372036854775807"), json!("unknown")]]
     );
     let partial =
-        Scenario::new(crate::common::adapter::waits("adx:test", catalog.digest(), 7, true, false), emulator.clone())
-            .await;
+        Scenario::new(crate::common::waits("adx:test", catalog.digest(), 7, true, false), emulator.clone()).await;
     partial.dispatch(&emulator).await;
     partial.publish(&emulator).await;
     assert_eq!(emulator.count("CulpritWaitCountersV1Current", &counter.range, true).await, 1);
     let cleared =
-        Scenario::new(crate::common::adapter::waits("adx:test", catalog.digest(), 8, true, true), emulator.clone())
-            .await;
+        Scenario::new(crate::common::waits("adx:test", catalog.digest(), 8, true, true), emulator.clone()).await;
     cleared.dispatch(&emulator).await;
     cleared.publish(&emulator).await;
     assert_eq!(emulator.count("CulpritWaitCountersV1Current", &counter.range, true).await, 0);
