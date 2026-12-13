@@ -30,7 +30,8 @@ fn reload(saved: Value) -> culprit_model::Result<SectionSet> {
 
 #[test]
 fn a_typed_detail_title_is_bound_and_checked_across_display_only_replay() {
-    let owner = crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL);
+    let selected = culprit_portable_roster::builtin_roster().resolve(&origin().engine).unwrap();
+    let owner = culprit_model::engine_access::EngineAccess::admitted(selected);
     let tasks = crate::analysis::task_space::explain(&[], None, owner).unwrap();
     let report = NativeDetail::TaskSpace(Box::new(tasks)).bind(origin()).unwrap();
     let title = message!("view.task_space.title");
