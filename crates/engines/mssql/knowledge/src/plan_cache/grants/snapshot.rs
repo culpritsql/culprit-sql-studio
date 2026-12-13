@@ -6,6 +6,22 @@ use culprit_model::{CaptureIdentity, Result, StateSourceCoverage, plan::digest};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionStop, DatasetFields, RetainedRecord, SourcePartition};
 use serde::Serialize;
+use std::collections::HashMap;
+
+/// Index the original identity before opening any descriptor. A conflicting copy with a
+/// different clock, invalid header or missing rows still makes the same receipt ambiguous.
+/// A full report requires every receipt. A diagnosis may use other independent captures.
+pub(crate) fn retained_reads<'a, Source: StatementSource + 'a>(
+    snapshots: impl IntoIterator<Item = &'a StatementGrantSnapshot<Source>>,
+) -> impl Iterator<Item = Result<RetainedGrantRead<'a>>> {
+    let mut captures = HashMap::new();
+    for snapshot in snapshots {
+        captures.entry(&snapshot.capture).and_modify(|slot| *slot = None).or_insert(Some(snapshot));
+    }
+    captures.into_values().map(|snapshot| {
+        snapshot.ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?.retained_read()
+    })
+}
 
 impl<Source: StatementSource> StatementGrantSnapshot<Source> {
     pub fn is_valid(&self) -> bool {
@@ -36,7 +52,7 @@ impl<Source: StatementSource> StatementGrantSnapshot<Source> {
         row.entry_key(&self.scope_key()?)
     }
 
-    pub fn retained_read(&self) -> Result<RetainedGrantRead<'_>> {
+    fn retained_read(&self) -> Result<RetainedGrantRead<'_>> {
         let (header, coverage) = self.header()?;
         let snapshot_key = header.grant_read_key(&self.capture)?;
         let qualified = header.partition.is_qualified();

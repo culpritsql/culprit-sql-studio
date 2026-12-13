@@ -345,7 +345,7 @@ fn matching_foreign_database_and_member_do_not_own_sql_server_grants() {
     assert!(!foreign.is_valid_read(false));
     assert!(foreign.key().is_err());
     assert!(foreign.scope_key().is_err());
-    assert!(foreign.retained_read().is_err());
+    assert!(crate::analysis::statement_grants::explain(std::slice::from_ref(&foreign), &[]).is_err());
 }
 
 #[test]
@@ -361,7 +361,7 @@ fn a_relabelled_grant_header_or_shared_target_cannot_authorize_cached_sql() {
         assert!(!invalid.is_valid_read(false));
         assert!(invalid.key().is_err());
         assert!(invalid.scope_key().is_err());
-        assert!(invalid.retained_read().is_err());
+        assert!(crate::analysis::statement_grants::explain(std::slice::from_ref(&invalid), &[]).is_err());
     }
 }
 

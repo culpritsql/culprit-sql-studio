@@ -14,7 +14,7 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-mod snapshot;
+pub(crate) mod snapshot;
 
 /// Independent original reads are retained separately, including source coverage and native observation bounds.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
@@ -63,7 +63,7 @@ impl StatementGrantRead {
 }
 
 /// One original cache read, carrying both the capture key and the namespace for comparing entries across reads.
-pub struct RetainedGrantRead<'a> {
+pub(crate) struct RetainedGrantRead<'a> {
     pub(crate) capture: &'a CaptureIdentity,
     pub(crate) snapshot_key: String,
     pub(crate) scope_key: String,

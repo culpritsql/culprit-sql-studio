@@ -13,11 +13,7 @@ pub fn explain_read(
     sources: &[SourceOutcome],
     read_complete: bool,
 ) -> Result<StatementGrantReport> {
-    culprit_mssql::plan_cache::grants_report::explain(
-        snapshots.iter().map(StatementGrantSnapshot::retained_read),
-        sources,
-        read_complete,
-    )
+    culprit_mssql::plan_cache::grants_report::explain(snapshots, sources, read_complete)
 }
 
 #[cfg(test)]
