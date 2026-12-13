@@ -1499,6 +1499,7 @@ async fn provider_defaults_preserve_canonical_refusals_and_hints() {
         "Quick table previews aren't available with this provider",
         Some("Open the query in the SQL editor for this connection"),
     );
+    check(provider.lock_waits().await, "This provider cannot report which locks waiting sessions requested.", None);
     check(provider.query_progress("42", false).await, "PostgreSQL can't report a running statement's progress", None);
     check(
         provider.interrupt_session(&target, culprit_model::SessionAction::Cancel).await,

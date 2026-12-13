@@ -1,6 +1,7 @@
 {
   "_meta": {},
   "provider.interrupt_session.unsupported": "{engine} sessions can't be ended from Culprit",
+  "provider.lock_waits.unsupported": "This provider cannot report which locks waiting sessions requested.",
   "provider.optional_source.unreported": "The scan requested these diagnostic records, but the provider did not report whether it could read them. The absence of failures is not established.",
   "provider.preview.hint": "Open the query in the SQL editor for this connection",
   "provider.preview.unsupported": "Quick table previews aren't available with this provider",

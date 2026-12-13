@@ -2146,6 +2146,7 @@ keys = [
 fragment = "crates/culprit-core/locales/provider-contract"
 keys = [
   "provider.interrupt_session.unsupported",
+  "provider.lock_waits.unsupported",
   "provider.optional_source.unreported",
   "provider.preview.hint",
   "provider.preview.unsupported",
