@@ -92,11 +92,14 @@ export function applyApiLanguage(code: string): Promise<void> {
   return languageApplication;
 }
 
-export async function api(): Promise<Api> {
+/** A retired read must not start an operation after waiting for module or language loading. */
+export async function api(signal?: AbortSignal): Promise<Api> {
+  signal?.throwIfAborted();
   const client = await loadApi();
   for (;;) {
     const applying = languageApplication;
     await applying;
+    signal?.throwIfAborted();
     if (applying === languageApplication) return client;
   }
 }

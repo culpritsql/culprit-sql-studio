@@ -5,6 +5,8 @@ import type { Changes } from "../gen/Changes";
 import { AroundThen, PeriodStrip, chartEvents } from "../components/ChangeTimeline";
 import { partial } from "../test/fixtures";
 import { t } from "./i18n";
+import { eventRange, eventResults } from "./events";
+import { ResourceFailure } from "../components/ResourceFailure";
 
 function recorded(): ChangeEvent {
   return {
@@ -60,4 +62,31 @@ test("imported native XML events retain explicit artifact provenance and plain t
   expect(html).not.toContain(t("ui.change_timeline.dated_by_database"));
   expect(html).toContain("raw &lt;script&gt;event-canary()&lt;/script&gt;");
   expect(chartEvents([event])[0]!.kind).toBe("native-event");
+});
+
+test("an event scope requires a connection and a valid range before rounding to minutes", () => {
+  expect(eventRange(null, 10, 20)).toBeNull();
+  expect(eventRange("orders", Number.NaN, 30_000)).toBeNull();
+  expect(eventRange("orders", 60_001, 60_000)).toBeNull();
+  expect(eventRange("orders", 60_001, 60_001)).toBeNull();
+  expect(eventRange("orders", 60_001, 120_001)).toEqual({
+    connection: "orders", start: "1970-01-01T00:01:00.000Z", end: "1970-01-01T00:03:00.000Z",
+  });
+});
+
+test("local events survive a failed cloud read alongside its public error, and clear on replacement", () => {
+  const local = { connection: "orders", start: "first", end: "last", events: [recorded()], notes: [] };
+  const full = { ...local, events: [recorded(), recorded()] };
+  const ready = { status: "ready" as const, value: local };
+  const loading = { status: "loading" as const };
+  const error = { code: "internal" as const, message: "Cloud history <unavailable>", hint: null };
+  const failure = { status: "error" as const, error };
+  expect(eventResults(ready, loading)).toEqual({ log: local, error: null });
+  expect(eventResults(ready, failure)).toEqual({ log: local, error });
+  expect(eventResults(failure, { status: "ready", value: full })).toEqual({ log: full, error: null });
+  expect(eventResults(loading, { status: "idle" })).toEqual({ log: null, error: null });
+  expect(eventResults(failure, loading)).toEqual({ log: null, error });
+  const html = renderToStaticMarkup(<ResourceFailure error={error} retry={() => {}} />);
+  expect(html).toContain("Cloud history &lt;unavailable&gt;");
+  expect(html).toContain(t("ui.common.try_again"));
 });

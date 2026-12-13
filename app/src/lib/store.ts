@@ -190,6 +190,7 @@ export function useStore<T>(select: (s: State) => T): T {
       return () => listeners.delete(cb);
     },
     () => select(state),
+    () => select(state),
   );
 }
 

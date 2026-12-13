@@ -3,9 +3,10 @@ import type { Dashboard as DashboardModel } from "../../gen/Dashboard";
 import type { DashboardLive } from "../../gen/DashboardLive";
 import type { LiveState } from "../../gen/LiveState";
 import type { Tile } from "../../gen/Tile";
-import { api, errorMessage, type ApiError } from "../../lib/api";
+import { api, type ApiError } from "../../lib/api";
 import { dateLocale } from "../../lib/format";
 import { t } from "../../lib/i18n";
+import { observeResource } from "../../lib/use-resource";
 import { openLive } from "../Live";
 import { Frame, metricText, metricValue } from "./Tiles";
 
@@ -27,8 +28,8 @@ export type LiveNow = {
 
 /** Sessions right now, read every few seconds while the window is visible; never for an engine without sessions. */
 export function useLiveNow(connection: string, enabled: boolean, selection: [DashboardModel, string | null] | null, scope: string): LiveNow {
-  const [read, setRead] = useState<{ scope: string; view: DashboardLive | null; error: ApiError | null; history: Sample[] } | null>(null);
-  const current = read?.scope === scope ? read : null;
+  const [read, setRead] = useState<{ scope: string; selection: typeof selection; view: DashboardLive | null; error: ApiError | null; history: Sample[] } | null>(null);
+  const current = read?.scope === scope && read.selection === selection ? read : null;
   const state = current?.view?.live ?? null;
   const error = current?.error ?? current?.view?.error ?? null;
   const [hidden, setHidden] = useState(() => typeof document !== "undefined" && document.hidden);
@@ -54,34 +55,40 @@ export function useLiveNow(connection: string, enabled: boolean, selection: [Das
     if (!enabled || !selection || (hidden && hasRead.current)) return;
     const [dashboard, binding] = selection;
     if (!binding || refusedBinding.current === binding) return;
-    let cancelled = false;
+    let retire: (() => void) | undefined;
     let timer: ReturnType<typeof setTimeout>;
-    const tick = async () => {
-      try {
-        const next = await (await api()).dashboardLive(connection, dashboard, binding);
-        if (cancelled) return;
-        const tile = next.dashboard.tiles.find((t) => t.key === "now");
-        const active = tile?.metrics.find((m) => m.key === "active")?.value;
-        const blocked = tile?.metrics.find((m) => m.key === "blocked")?.value ?? null;
-        setRead((old) => {
-          const previous = old?.scope === scope ? old.history : [];
-          const history = next.live && active != null ? [...previous.slice(-(HISTORY - 1)), { at: Date.now(), active, blocked }] : previous;
-          return { scope, view: next, error: null, history };
-        });
-        if (next.error?.code === "unsupported") return;
-      } catch (e) {
-        const error = errorMessage(e);
-        if (!cancelled) setRead((old) => ({ scope, view: null, error, history: old?.scope === scope ? old.history : [] }));
-        if (error.code === "unsupported" || error.code === "invalid_input" || error.code === "not_found") {
-          if (!cancelled) refusedBinding.current = binding;
-          return;
+    const tick = () => {
+      retire?.();
+      retire = observeResource(binding, async (key, signal) =>
+        (await api(signal)).dashboardLive(connection, dashboard, key), (response) => {
+        if (response.status === "error") {
+          const { error } = response;
+          setRead((old) => ({
+            scope, selection, view: null, error,
+            history: old?.selection === selection ? old.history : [],
+          }));
+          if (error.code === "unsupported" || error.code === "invalid_input" || error.code === "not_found") {
+            refusedBinding.current = binding;
+            return;
+          }
+        } else {
+          const next = response.value;
+          const tile = next.dashboard.tiles.find((t) => t.key === "now");
+          const active = tile?.metrics.find((m) => m.key === "active")?.value;
+          const blocked = tile?.metrics.find((m) => m.key === "blocked")?.value ?? null;
+          setRead((old) => {
+            const previous = old?.selection === selection ? old.history : [];
+            const history = next.live && active != null ? [...previous.slice(-(HISTORY - 1)), { at: Date.now(), active, blocked }] : previous;
+            return { scope, selection, view: next, error: null, history };
+          });
+          if (next.error?.code === "unsupported") return;
         }
-      }
-      if (!cancelled && !document.hidden) timer = setTimeout(tick, REFRESH_MS);
+        if (!document.hidden) timer = setTimeout(tick, REFRESH_MS);
+      });
     };
     tick();
     return () => {
-      cancelled = true;
+      retire?.();
       clearTimeout(timer);
     };
   }, [connection, hidden, enabled, selection, scope]);
