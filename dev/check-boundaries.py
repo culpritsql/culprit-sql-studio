@@ -1699,7 +1699,7 @@ def frozen_projection_mapper(projection, binding, frame):
     return ""
 
 
-def projects_recovery_point(projection, mapper, frame, dataset, source_owner):
+def projects_recovery_point(projection, mapper, frame, dataset, source_owner, union_binding, knowledge):
     """Follow the acquired point into the returned source description and its original native record."""
     parameter = re.search(rf"\bfn {mapper}\(\s*(\w+):\s*{frame}\b", projection)
     if not parameter:
@@ -1723,15 +1723,19 @@ def projects_recovery_point(projection, mapper, frame, dataset, source_owner):
         return False
     # Trace the actual From impl into the verified native window. A sibling point or a
     # separately constructed record cannot authenticate the frame the provider returned.
+    point_type = rf"crate::telemetry::{typed[1]}"
     conversion = re.search(
-        rf"\bimpl From<{typed[1]}> for EngineFact\s*\{{\s*fn from\((\w+):\s*{typed[1]}\)\s*->\s*Self\s*\{{"
-        rf"\s*(\w+)Fact::{dataset}\(Box::new\(\1\)\)\.into\(\)\s*\}}", source_owner
+        rf"\bimpl From<{point_type}> for EngineFact\s*\{{\s*fn from\((\w+):\s*{point_type}\)\s*->\s*Self\s*\{{"
+        rf"\s*(\w+)Fact::{dataset}\(Box::new\(\1\)\)\.into\(\)\s*\}}", union_binding
     )
     if not conversion:
         return False
     owner = conversion[2]
     window = rust_function_body(source_owner, "recovery_window")
-    if not re.search(rf"Self::{owner}\({owner}Fact::{dataset}\((\w+)\)\)\s*=>\s*\1\.verified_window\(\)", window):
+    if not re.search(rf"Self::{owner}\((\w+)\)\s*=>\s*\1\.recovery_window\(\)", window):
+        return False
+    native_window = rust_function_body(knowledge, "recovery_window")
+    if not re.search(rf"Self::{dataset}\((\w+)\)\s*=>\s*\1\.verified_window\(\)", native_window):
         return False
     source = rust_function_body(source_owner, method)
     member = re.search(rf"\bfn {method}\(\s*(\w+):\s*impl Into<EngineFact>,", source_owner)
@@ -1797,8 +1801,10 @@ def installed_frozen_datasets(root, engine, rust):
                 continue
             emission = rf"\bStateSnapshotDescription\s*\{{\s*dataset:\s*SnapshotDataset::{dataset}\b"
             if (re.search(emission, rust_function_body(projection, mapper))
-                    or projects_recovery_point(projection, mapper, frame, dataset,
-                                              syntax(telemetry.with_suffix(".rs")))):
+                    or projects_recovery_point(
+                        projection, mapper, frame, dataset, syntax(telemetry.with_suffix(".rs")),
+                        syntax(owners.with_suffix(".rs")), syntax(provider.parents[1] / "knowledge/src/facts.rs"),
+                    )):
                 found.add(dataset)
                 break
     return found
