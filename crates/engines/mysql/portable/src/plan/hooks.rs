@@ -10,30 +10,14 @@ use culprit_model::plan::{
     PlanNode, PortablePlan, SCAN_ROWS, subtree_share,
 };
 use culprit_model::sql::{clean_identifier, split_top_level_and as top_level_and};
-use culprit_model::{PlanPolicy, PlanRuleId, PlanTemporaryTableUse, Result, Severity, format, t};
+use culprit_model::{PlanPolicy, PlanTemporaryTableUse, Result, Severity, format, t};
 
-use super::OwnerFacts;
+use super::{MysqlPlanRule, OwnerFacts};
 
 const MANY_ROWS: f64 = SCAN_ROWS;
 
 pub(super) static CONTRIBUTIONS: PlanContributions<OwnerFacts> =
     PlanContributions { compare_runtime_inputs: None, insights, view: |_, _, _| Ok(()) };
-
-enum MysqlPlanRule {
-    JoinBuffer,
-    TemporarySort,
-    IndexIgnored,
-}
-
-impl MysqlPlanRule {
-    fn id(self) -> PlanRuleId {
-        PlanRuleId::from_static(match self {
-            Self::JoinBuffer => "join-buffer",
-            Self::TemporarySort => "temp-table-sort",
-            Self::IndexIgnored => "index-ignored",
-        })
-    }
-}
 
 fn insights(input: ContributionInput<'_>, _: Option<&OwnerFacts>, out: &mut Vec<PlanInsight>) -> Result<()> {
     let cx = Context::new(input);

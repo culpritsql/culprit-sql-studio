@@ -162,6 +162,7 @@ pub mod interactive;
 pub mod memory;
 pub mod operational;
 pub mod plan_capture;
+pub mod plan_labels;
 pub mod plan_tables;
 pub mod probe;
 pub(crate) use family::row_helpers;

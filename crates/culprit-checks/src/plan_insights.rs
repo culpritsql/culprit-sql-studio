@@ -1,10 +1,13 @@
 //! Group admitted plan observations by problem and target and grade their measured workload impact.
 
+use std::cell::OnceCell;
+
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, ImpactEvidence, Scan, ScoreBasis, Verdict,
     Wording, Words,
+    engine_policy::AnalysisPolicies,
     evidence::{severity_for_amount, severity_for_share, severity_for_workload_time},
-    plan_rule_labels::{RuleLabel, label_with},
+    plan_rule_labels::InsightRole,
     share_score,
     statement_handle::Handle,
     workload_finding::{QueryImpact, number, query_impact},
@@ -13,9 +16,10 @@ use culprit_model::finding::{
     Category, Confidence, ElapsedTimeExplanation, FindingCause, FindingFacts, FindingRole, NothingToCheck, QueryRef,
     Subject, SubjectKind, WorkloadDependency,
 };
-use culprit_model::plan::PlanInsight;
+use culprit_model::plan::{PlanInsight, PlanKind, PortablePlan};
 use culprit_model::workload::{QueryStat, Workload};
 use culprit_model::{Capability, CheckId, EngineOwners, EngineRefusal, Fix, Result, Severity, Unit, format, key, t};
+use culprit_model::{Engine, EngineId, i18n};
 
 pub const MIN_SHARE: f64 = 0.01;
 
@@ -29,37 +33,76 @@ pub fn material_plan_share<P, C, V, W>(
 #[derive(Clone, EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub struct PlanInsightReading {
-    pub position: usize,
-    pub insight: PlanInsight,
-    pub plan_share: Option<f64>,
-    pub step: Option<u32>,
-    pub object: Option<String>,
-    pub cause: Option<FindingCause>,
-    pub table_gone: bool,
-    pub actual: bool,
-    pub weighed: bool,
+    owner: EngineId,
+    position: usize,
+    insight: PlanInsight,
+    label: i18n::CatalogKey<'static>,
+    plan_share: Option<f64>,
+    step: Option<u32>,
+    object: Option<String>,
+    cause: Option<FindingCause>,
+    table_gone: bool,
+    actual: bool,
+    weighed: bool,
+}
+
+impl PlanInsightReading {
+    /// Resolve evidence against the scan owner before requesting catalog qualification.
+    /// The projected owner is checked again by Scan::contribution when reopened.
+    pub fn from_plan(
+        owner: Engine,
+        policies: &AnalysisPolicies,
+        position: usize,
+        plan: &PortablePlan,
+        qualify: impl FnOnce() -> Vec<(PlanInsight, Option<f64>)>,
+    ) -> impl Iterator<Item = Self> {
+        let observations = if plan.engine == owner.id() { qualify() } else { Vec::new() };
+        let policy = policies.plan_for_engine(owner);
+        let nodes = OnceCell::new();
+        let weighed = OnceCell::new();
+        observations.into_iter().filter_map(move |(insight, plan_share)| {
+            let rule = policy.insight(&insight.rule)?;
+            let cause = match rule.role {
+                InsightRole::Covered => return None,
+                InsightRole::Cause(cause) => Some(cause),
+                InsightRole::Standalone | InsightRole::TimedRoot | InsightRole::KeyLookup => None,
+            };
+            let whole_plan = insight.fixed_weight || rule.role == InsightRole::TimedRoot;
+            let step = insight.nodes.first().copied().filter(|id| *id != plan.root.id || !whole_plan);
+            let object = step
+                .and_then(|id| nodes.get_or_init(|| plan.nodes()).iter().find(|node| node.id == id)?.object.clone());
+            let table_gone = culprit_plans::insights::table_gone(plan, &insight).is_some();
+            Some(Self {
+                owner: plan.engine.clone(),
+                position,
+                insight,
+                label: rule.label,
+                plan_share,
+                step,
+                object,
+                cause,
+                table_gone,
+                actual: plan.kind == PlanKind::Actual,
+                weighed: *weighed.get_or_init(|| plan.weighed()),
+            })
+        })
+    }
 }
 
 pub struct PlanInsightsDiagnosis {
     declaration: CheckDecl,
     readings: Contributed<Vec<PlanInsightReading>>,
     handle: fn(&QueryStat) -> Handle,
-    owner_rule_labels: &'static [RuleLabel],
 }
 
 impl PlanInsightsDiagnosis {
-    pub fn bind(
-        id: CheckId,
-        readings: Contributed<Vec<PlanInsightReading>>,
-        handle: fn(&QueryStat) -> Handle,
-        owner_rule_labels: &'static [RuleLabel],
-    ) -> Self {
+    pub fn bind(id: CheckId, readings: Contributed<Vec<PlanInsightReading>>, handle: fn(&QueryStat) -> Handle) -> Self {
         let mut declaration = CheckDecl::new(id, Category::Queries);
         declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().btree_duplicate_or_fk);
         declaration.capabilities = &[Capability::QueryPlans];
         declaration.refine_role = Some(FindingRole::PlanInsights);
         declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::AtOwnSeverity);
-        Self { declaration, readings, handle, owner_rule_labels }
+        Self { declaration, readings, handle }
     }
 }
 
@@ -141,7 +184,7 @@ impl Diagnosis for PlanInsightsDiagnosis {
     }
 
     fn word(&self, _: &Wording<'_>, case: &InsightGroup<'_>) -> Words {
-        words(case, (self.handle)(case.query), label_with(&case.first.insight.rule, self.owner_rule_labels))
+        words(case, (self.handle)(case.query), i18n::t(case.first.label, &[]))
     }
 }
 

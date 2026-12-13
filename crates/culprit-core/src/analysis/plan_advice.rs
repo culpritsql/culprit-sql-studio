@@ -2,8 +2,10 @@
 //! visible when cheap or historical; urgency and executable changes require current supporting evidence.
 
 use culprit_check_kit::index_remedy::{IndexShape, MAX_INCLUDE};
+use culprit_check_kit::plan_rule_labels::InsightRole;
 use culprit_check_kit::predicate_columns::predicate_columns;
 use culprit_checks::indexes::filtered_scan::{plan_target_in, relation_target_in};
+use culprit_model::finding::FindingCause;
 
 use crate::analysis::plan_presentation::PlanInput;
 use crate::{QueryStat, SnapshotDraft as Snapshot};
@@ -156,7 +158,7 @@ pub fn query_plan_insights_with_policies(
 }
 
 /// Catalog safety is also used during detection, before the pipeline decides whether a finding is history.
-pub(crate) fn catalog_insights_with_policies(
+fn catalog_insights_with_policies(
     snapshot: &Snapshot,
     query: &QueryStat,
     input: PlanInput<'_>,
@@ -172,6 +174,30 @@ pub(crate) fn catalog_insights_with_policies(
         qualify_catalog_insight(snapshot, query, input, engine, policies, insight);
     }
     found
+}
+
+/// Keep the working step and lookup evidence from the same admitted plan pass.
+pub(crate) fn working_lookup(
+    snapshot: &Snapshot,
+    query: &QueryStat,
+    input: PlanInput<'_>,
+    engine: EngineAccess,
+    policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
+) -> Option<PlanInsight> {
+    engine.require_owner(input.policy().id).ok()?;
+    let policy = policies.plan_for_engine(engine.resolved());
+    if !policy.insight_rules.iter().any(|rule| rule.role == InsightRole::KeyLookup)
+        || native_statistics_note(input, &query.text, policies).is_some()
+    {
+        return None;
+    }
+    let working = culprit_plans::insights::working_step_in(input.portable())?;
+    let mut lookup = crate::analysis::plan_presentation::insights_in(input).ok()?.items.into_iter().find(|item| {
+        policy.insight(&item.rule).is_some_and(|rule| rule.role == InsightRole::KeyLookup)
+            && item.nodes.contains(&working.id)
+    })?;
+    qualify_catalog_insight(snapshot, query, input, Some(engine), policies, &mut lookup);
+    Some(lookup)
 }
 
 pub(crate) fn catalog_insights_with_shares_in(
@@ -212,20 +238,19 @@ fn qualify_catalog_insight(
         i.fix = message!("view.plan_advice.index.definitions_unavailable").into();
         return;
     }
-    let plan_spec = crate::engines::native_spec_for_id(input.policy().id);
-    if plan_spec.key_lookup_rule().as_ref() == Some(&i.rule) {
-        lookup_advice(snapshot, query, plan, i, engine, input.policy());
-        return;
-    }
-    let plan_policy = policies.plan_for_policy(input.policy());
-    let request = match &i.rule {
-        rule if plan_policy.missing_index_hint_rule.as_ref() == Some(rule) => i.index_hint.as_ref().and_then(|hint| {
+    let Some(rule) = policies.plan_for_policy(input.policy()).insight(&i.rule) else { return };
+    let request = match rule.role {
+        InsightRole::KeyLookup => {
+            lookup_advice(snapshot, query, plan, i, engine, input.policy());
+            return;
+        }
+        InsightRole::Cause(FindingCause::IndexRequest) => i.index_hint.as_ref().and_then(|hint| {
             let (schema, table) = relation_target_in(&snapshot.server.database, hint.target.as_ref()?)?;
             let columns =
                 |items: &[culprit_model::SqlIdent]| items.iter().map(|column| column.as_str().to_owned()).collect();
             Some((schema, table, columns(&hint.equality), columns(&hint.inequality), columns(&hint.include)))
         }),
-        rule if *rule == culprit_model::PortablePlanRule::ScanFilter.id() => {
+        InsightRole::Covered if i.rule == culprit_model::PortablePlanRule::ScanFilter.id() => {
             i.nodes.first().and_then(|id| plan.nodes().into_iter().find(|n| n.id == *id)).and_then(|n| {
                 let (s, t) = plan_target_in(&snapshot.server.database, input.policy().plan, n)?;
                 let combined = culprit_checks::plan_advice::scan_filter_predicate(n)?;

@@ -1,40 +1,103 @@
-//! Display labels for portable plan rules, extended by engine-declared rule labels at call sites.
+//! The plan check consumes labels and evidence roles from the same declaration.
+use culprit_model::finding::FindingCause;
 use culprit_model::plan::{PlanRuleId, PortablePlanRule};
 use culprit_model::{catalog_key, i18n};
 
-/// Mapping from a plan rule identifier to its localized display label key.
+/// Short labels used for dashboard summaries.
 pub type RuleLabel = (PlanRuleId, i18n::CatalogKey<'static>);
 
-/// Display labels for the engine-independent [`PortablePlanRule`] set.
-pub const PORTABLE_LABELS: &[RuleLabel] = &[
-    (PortablePlanRule::DeepPagination.id(), catalog_key!("insight.deep_pagination.rule")),
-    (PortablePlanRule::CrossTableOr.id(), catalog_key!("insight.cross_table_or.rule")),
-    (PortablePlanRule::ScanFilter.id(), catalog_key!("insight.scan_filter.rule")),
-    (PortablePlanRule::NonSargable.id(), catalog_key!("insight.non_sargable.rule")),
-    (PortablePlanRule::LeadingWildcard.id(), catalog_key!("insight.leading_wildcard.rule")),
-    (PortablePlanRule::NotIn.id(), catalog_key!("insight.not_in.rule")),
-    (PortablePlanRule::ParallelSkew.id(), catalog_key!("insight.parallel_skew.rule")),
-    (PortablePlanRule::Spill.id(), catalog_key!("insight.spill.rule")),
-    (PortablePlanRule::Misestimate.id(), catalog_key!("insight.misestimate.rule")),
-    (PortablePlanRule::RelationalInputAccess.id(), catalog_key!("insight.relational_input_access.rule")),
-    (PortablePlanRule::ParameterContext.id(), catalog_key!("insight.parameter_context.rule")),
-    (PortablePlanRule::NestedLoops.id(), catalog_key!("insight.nested_loops.rule")),
-    (PortablePlanRule::BigSort.id(), catalog_key!("insight.big_sort.rule")),
-    (PortablePlanRule::NoJoinPredicate.id(), catalog_key!("insight.no_join_predicate.rule")),
-    (PortablePlanRule::SlowCompile.id(), catalog_key!("insight.slow_compile.rule")),
-    (PortablePlanRule::CorrelatedSubquery.id(), catalog_key!("insight.correlated_subquery.rule")),
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InsightRole {
+    Standalone,
+    /// Another check already produces the finding for this evidence.
+    Covered,
+    /// A time measured for the whole plan, independent of any step's share.
+    TimedRoot,
+    /// The catalog can qualify lookup work and its possible covering columns.
+    KeyLookup,
+    /// A contributing cause used when combining findings for the same subject.
+    Cause(FindingCause),
+}
+
+pub struct InsightRule {
+    pub id: PlanRuleId,
+    pub label: i18n::CatalogKey<'static>,
+    pub role: InsightRole,
+}
+
+impl InsightRule {
+    pub const fn new(id: PlanRuleId, label: i18n::CatalogKey<'static>, role: InsightRole) -> Self {
+        Self { id, label, role }
+    }
+}
+
+pub(crate) const PORTABLE_RULES: &[InsightRule] = &[
+    InsightRule::new(
+        PortablePlanRule::DeepPagination.id(),
+        catalog_key!("insight.deep_pagination.rule"),
+        InsightRole::Standalone,
+    ),
+    InsightRule::new(
+        PortablePlanRule::CrossTableOr.id(),
+        catalog_key!("insight.cross_table_or.rule"),
+        InsightRole::Standalone,
+    ),
+    InsightRule::new(PortablePlanRule::ScanFilter.id(), catalog_key!("insight.scan_filter.rule"), InsightRole::Covered),
+    InsightRule::new(
+        PortablePlanRule::NonSargable.id(),
+        catalog_key!("insight.non_sargable.rule"),
+        InsightRole::Cause(FindingCause::PredicateRewrite),
+    ),
+    InsightRule::new(
+        PortablePlanRule::LeadingWildcard.id(),
+        catalog_key!("insight.leading_wildcard.rule"),
+        InsightRole::Cause(FindingCause::PredicateRewrite),
+    ),
+    InsightRule::new(PortablePlanRule::NotIn.id(), catalog_key!("insight.not_in.rule"), InsightRole::Standalone),
+    InsightRule::new(
+        PortablePlanRule::ParallelSkew.id(),
+        catalog_key!("insight.parallel_skew.rule"),
+        InsightRole::Standalone,
+    ),
+    InsightRule::new(PortablePlanRule::Spill.id(), catalog_key!("insight.spill.rule"), InsightRole::Covered),
+    InsightRule::new(
+        PortablePlanRule::Misestimate.id(),
+        catalog_key!("insight.misestimate.rule"),
+        InsightRole::Standalone,
+    ),
+    InsightRule::new(
+        PortablePlanRule::RelationalInputAccess.id(),
+        catalog_key!("insight.relational_input_access.rule"),
+        InsightRole::Standalone,
+    ),
+    InsightRule::new(
+        PortablePlanRule::ParameterContext.id(),
+        catalog_key!("insight.parameter_context.rule"),
+        InsightRole::Standalone,
+    ),
+    InsightRule::new(
+        PortablePlanRule::NestedLoops.id(),
+        catalog_key!("insight.nested_loops.rule"),
+        InsightRole::Standalone,
+    ),
+    InsightRule::new(
+        PortablePlanRule::BigSort.id(),
+        catalog_key!("insight.big_sort.rule"),
+        InsightRole::Cause(FindingCause::Sort),
+    ),
+    InsightRule::new(
+        PortablePlanRule::NoJoinPredicate.id(),
+        catalog_key!("insight.no_join_predicate.rule"),
+        InsightRole::Covered,
+    ),
+    InsightRule::new(
+        PortablePlanRule::SlowCompile.id(),
+        catalog_key!("insight.slow_compile.rule"),
+        InsightRole::TimedRoot,
+    ),
+    InsightRule::new(
+        PortablePlanRule::CorrelatedSubquery.id(),
+        catalog_key!("insight.correlated_subquery.rule"),
+        InsightRole::Standalone,
+    ),
 ];
-
-/// Render a plan rule's label using engine-owned labels first, then portable rule labels, then the raw ID.
-pub fn label_with(rule: &PlanRuleId, owner_labels: &[RuleLabel]) -> String {
-    owner_labels
-        .iter()
-        .chain(PORTABLE_LABELS.iter())
-        .find(|(id, _)| id == rule)
-        .map_or_else(|| rule.to_string(), |(_, key)| i18n::t(key, &[]))
-}
-
-/// Render a portable plan rule's label without engine-specific rule extensions.
-pub fn portable_label(rule: &PlanRuleId) -> String {
-    label_with(rule, &[])
-}

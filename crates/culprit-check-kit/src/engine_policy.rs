@@ -7,15 +7,15 @@ use culprit_model::finding::BriefRules;
 use culprit_model::plan::PlanRuleId;
 use culprit_model::{Engine, EngineId, PlanPolicy, RosterBuildError};
 
-use crate::plan_rule_labels::RuleLabel;
+use crate::plan_rule_labels::{InsightRule, PORTABLE_RULES, RuleLabel};
 
 /// Engine-declared plan-advice and plan-catalog enrichment decisions.
 #[derive(Clone)]
 pub struct PlanAnalysisPolicy {
     /// Engine-specific plan rules downgraded when the enclosing statement is historical or immaterial.
     pub advice_downgrade_rules: &'static [PlanRuleId],
-    /// Engine-specific plan rule whose missing-index hint is enriched against the snapshot's catalog.
-    pub missing_index_hint_rule: Option<PlanRuleId>,
+    /// Only these additional rules can contribute native interpretations to findings.
+    pub insight_rules: &'static [InsightRule],
     /// Operation name stamped on plans that represent an engine-native statistics-maintenance statement.
     pub statistics_maintenance_operation: fn(&str) -> Option<&'static str>,
     /// Whether catalog enrichment recomputes implicit-conversion context from current column types.
@@ -29,12 +29,20 @@ pub struct PlanAnalysisPolicy {
 impl PlanAnalysisPolicy {
     pub const DEFAULT: Self = Self {
         advice_downgrade_rules: &[],
-        missing_index_hint_rule: None,
+        insight_rules: &[],
         statistics_maintenance_operation: |_| None,
         checks_changed_columns: false,
         expands_possible_keys: false,
         hypertable_chunk_table_kind: None,
     };
+
+    /// Unknown and ambiguous declarations have no authority to produce a finding.
+    /// This also rejects a native declaration shadowing a portable rule.
+    pub fn insight(&self, id: &PlanRuleId) -> Option<&'static InsightRule> {
+        let mut matches = PORTABLE_RULES.iter().chain(self.insight_rules).filter(|rule| &rule.id == id);
+        let rule = matches.next()?;
+        matches.next().is_none().then_some(rule)
+    }
 
     pub fn statistics_maintenance_operation(&self, statement: &str) -> Option<&'static str> {
         (self.statistics_maintenance_operation)(statement)
@@ -216,14 +224,19 @@ impl AnalysisPolicies {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plan_rule_labels::InsightRole;
     use crate::tests::profile::engine as fixture_engine;
-    use culprit_model::Roster;
+    use culprit_model::{PortablePlanRule, Roster, catalog_key, finding::FindingCause};
 
     static SEVENTH_ID: EngineId = EngineId::from_static("seventh");
     static SEVENTH_DOWNGRADE: [PlanRuleId; 1] = [PlanRuleId::from_static("seventh-downgrade")];
     static SEVENTH_PLAN: PlanAnalysisPolicy = PlanAnalysisPolicy {
         advice_downgrade_rules: &SEVENTH_DOWNGRADE,
-        missing_index_hint_rule: Some(PlanRuleId::from_static("seventh-missing-index")),
+        insight_rules: &[InsightRule::new(
+            PlanRuleId::from_static("seventh-missing-index"),
+            catalog_key!("insight.missing_index_hint.rule"),
+            InsightRole::Cause(FindingCause::IndexRequest),
+        )],
         statistics_maintenance_operation: |sql| sql.starts_with("REFRESH STATS").then_some("Refresh Stats"),
         checks_changed_columns: true,
         expands_possible_keys: true,
@@ -240,6 +253,34 @@ mod tests {
     };
 
     #[test]
+    fn ambiguous_and_unknown_insight_declarations_cannot_create_findings() {
+        static CONFLICTS: PlanAnalysisPolicy = PlanAnalysisPolicy {
+            insight_rules: &[
+                InsightRule::new(
+                    PortablePlanRule::Spill.id(),
+                    catalog_key!("insight.spill.rule"),
+                    InsightRole::Standalone,
+                ),
+                InsightRule::new(
+                    PlanRuleId::from_static("duplicate"),
+                    catalog_key!("insight.spill.rule"),
+                    InsightRole::Covered,
+                ),
+                InsightRule::new(
+                    PlanRuleId::from_static("duplicate"),
+                    catalog_key!("insight.spill.rule"),
+                    InsightRole::Standalone,
+                ),
+            ],
+            ..PlanAnalysisPolicy::DEFAULT
+        };
+        assert!(CONFLICTS.insight(&PortablePlanRule::Spill.id()).is_none());
+        assert!(CONFLICTS.insight(&PlanRuleId::from_static("duplicate")).is_none());
+        assert!(CONFLICTS.insight(&PlanRuleId::from_static("unknown")).is_none());
+        assert_eq!(CONFLICTS.insight(&PortablePlanRule::SlowCompile.id()).unwrap().role, InsightRole::TimedRoot);
+    }
+
+    #[test]
     fn custom_engine_supplies_plan_and_brief_policies_without_core_dispatch() {
         let base_engine = fixture_engine();
         let profile = Box::leak(Box::new(culprit_model::Profile {
@@ -253,7 +294,8 @@ mod tests {
         let policies = AnalysisPolicies::new([&SEVENTH_POLICY as &dyn EngineAnalysisPolicyProvider]).unwrap();
         let plan = policies.plan_for_engine(admitted);
         assert_eq!(plan.advice_downgrade_rules, &SEVENTH_DOWNGRADE);
-        assert_eq!(plan.missing_index_hint_rule, Some(PlanRuleId::from_static("seventh-missing-index")));
+        let hint = PlanRuleId::from_static("seventh-missing-index");
+        assert_eq!(plan.insight(&hint).unwrap().role, InsightRole::Cause(FindingCause::IndexRequest));
         assert_eq!(plan.statistics_maintenance_operation("REFRESH STATS t"), Some("Refresh Stats"));
         assert_eq!(plan.statistics_maintenance_operation("SELECT 1"), None);
         assert!(plan.checks_changed_columns);
@@ -269,7 +311,8 @@ mod tests {
         // Unregistered engines receive neutral defaults cleanly.
         let default_plan = policies.plan_for_engine(base_engine);
         assert!(default_plan.advice_downgrade_rules.is_empty());
-        assert!(default_plan.missing_index_hint_rule.is_none());
+        assert!(default_plan.insight(&hint).is_none());
+        assert_eq!(default_plan.insight(&PortablePlanRule::ScanFilter.id()).unwrap().role, InsightRole::Covered);
         assert!(!default_plan.checks_changed_columns);
         assert!(!default_plan.expands_possible_keys);
         assert!(default_plan.hypertable_chunk_table_kind.is_none());
