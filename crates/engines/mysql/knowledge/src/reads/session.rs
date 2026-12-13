@@ -20,6 +20,28 @@ impl Target<'_> {
     }
 }
 
+/// A scan owns the scope and budget of each read. The driver creates lazy, separately settled sessions.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    Server,
+    Database,
+}
+
+pub trait SessionHost: Sync + Send {
+    type Reader: QueryRead + culprit_protocol::SettledSession;
+
+    fn target(&self) -> Target<'_>;
+    fn owner(&self) -> culprit_model::ResolvedEngine;
+    fn flavor(&self) -> super::Flavor;
+    fn version(&self) -> Option<&str>;
+    fn application(self: &std::sync::Arc<Self>, scope: Scope) -> Self::Reader;
+    fn bounded(self: &std::sync::Arc<Self>, budget: culprit_protocol::CollectionBudget) -> Self::Reader;
+}
+
+pub async fn confirmed_result<T>(reader: &mut impl culprit_protocol::SettledSession, result: Result<T>) -> Result<T> {
+    culprit_protocol::confirm_shutdown(reader.settle_session().await, result)
+}
+
 /// The host owns the connection, deadlines, cancellation and confirmed shutdown.
 pub trait QueryRead: Send {
     /// Only a currently owned original client may supply this process-local acquisition generation.

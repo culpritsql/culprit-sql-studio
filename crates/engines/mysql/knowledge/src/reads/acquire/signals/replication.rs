@@ -1,11 +1,11 @@
 //! Provisional scan projection of the same bounded SHOW rows used by retained collection.
-use crate::{connect::Flavor, native, read::QueryRead, sources};
+use crate::scan::ChannelRead;
+use crate::{reads::Flavor, reads::native, reads::session::QueryRead, reads::sources};
 use culprit_model::{Coverage, Error, Result, StateSourceCoverage};
-use culprit_mysql_knowledge::scan::ChannelRead;
 use culprit_protocol::{CollectionStop, ObservationReadContext, SourceShutdown};
 use std::time::SystemTime;
 
-pub(crate) struct Reading {
+pub struct Reading {
     pub point: ChannelRead,
     pub error: Option<Error>,
 }
@@ -33,7 +33,7 @@ pub(super) async fn read(reader: &mut impl QueryRead, flavor: Flavor, version: &
     point.is_valid().then_some(Reading { point, error }).ok_or_else(native::invalid)
 }
 
-pub(crate) fn settle(reading: Result<Reading>, shutdown: SourceShutdown) -> (Option<ChannelRead>, Coverage) {
+pub fn settle(reading: Result<Reading>, shutdown: SourceShutdown) -> (Option<ChannelRead>, Coverage) {
     let mut coverage = Coverage::default();
     let point = match reading {
         Ok(mut reading) => {

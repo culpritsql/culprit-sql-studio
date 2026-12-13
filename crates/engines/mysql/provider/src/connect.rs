@@ -144,11 +144,7 @@ pub fn parsed_tls_uses_configured_ca(spec: &ConnectionSpec) -> Result<bool> {
         .is_some_and(|options| options.disable_built_in_roots() && !options.root_certs().is_empty()))
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Scope {
-    Server,
-    Database,
-}
+pub use culprit_mysql_knowledge::reads::session::Scope;
 
 pub struct Connector {
     pub(crate) owner: ResolvedEngine,
@@ -166,6 +162,29 @@ pub struct Connector {
     pub(crate) fence: culprit_read::ReadFence,
     pub(crate) observation: Option<Arc<dyn culprit_read::ReaderObserver>>,
     profile: Option<NativeProfile>,
+}
+
+impl culprit_mysql_knowledge::reads::session::SessionHost for Connector {
+    type Reader = crate::read::ReadSession;
+
+    fn target(&self) -> culprit_mysql_knowledge::reads::session::Target<'_> {
+        self.target()
+    }
+    fn owner(&self) -> ResolvedEngine {
+        self.owner
+    }
+    fn flavor(&self) -> Flavor {
+        self.flavor()
+    }
+    fn version(&self) -> Option<&str> {
+        self.version()
+    }
+    fn application(self: &Arc<Self>, scope: Scope) -> Self::Reader {
+        Self::Reader::application(self.clone(), scope)
+    }
+    fn bounded(self: &Arc<Self>, budget: culprit_protocol::CollectionBudget) -> Self::Reader {
+        Self::Reader::new(self.clone(), budget, Scope::Server)
+    }
 }
 
 impl Connector {

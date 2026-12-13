@@ -104,7 +104,7 @@ pub(super) struct Reply<T = Vec<Rec>> {
     result: Result<T>,
     shutdown: SourceShutdown,
 }
-pub(crate) struct ReadSession {
+pub struct ReadSession {
     connector: Arc<Connector>,
     scope: Scope,
     peer: Option<Peer>,
@@ -225,6 +225,9 @@ impl ReadSession {
 }
 #[async_trait::async_trait]
 impl SettledSession for ReadSession {
+    fn generation(&self) -> Option<u64> {
+        self.connection_generation()
+    }
     async fn settle_session(&mut self) -> SourceShutdown {
         ReadSession::close(self).await
     }

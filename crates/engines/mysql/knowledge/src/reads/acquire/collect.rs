@@ -1,11 +1,17 @@
 //! Snapshot orchestration: collect independent source groups and account for their coverage once.
-use crate::{
+use super::{
     catalog::{columns, foreign_keys, indexes, measure_innodb_catalog, replica_role, settings, tables},
-    connect::{Connector, Scope},
     probe::probe,
-    read::{OwnedRead, ReadSession},
-    sources,
     workload::collect_workload,
+};
+use crate::reads::{
+    session::{QueryRead, Scope, SessionHost},
+    sources,
+};
+use crate::scan::{
+    MysqlAcquisition,
+    signals::{PS_GRANT, statement_permission_hint},
+    statement_outcomes::StatementOutcomeRead,
 };
 use culprit_model::{
     Capability, Coverage, DatabaseIdentity, Error, ErrorCode, ErrorDetail, MissingCapability, Result, SourceState,
@@ -14,61 +20,60 @@ use culprit_model::{
     snapshot::{Environment, SnapshotBase, SnapshotBaseFields},
 };
 use culprit_model::{WorkloadKind, snapshot_options::SnapshotOptions};
-use culprit_mysql_knowledge::scan::{
-    MysqlAcquisition,
-    signals::{PS_GRANT, statement_permission_hint},
-    statement_outcomes::StatementOutcomeRead,
-};
+use culprit_protocol::SettledSession;
 use culprit_protocol::{CollectionStop, SourceShutdown};
 use std::time::Instant;
 
+pub type ScanEventWireValidation =
+    fn(&crate::jobs::EventAcquisition, &culprit_protocol::CollectionBudget) -> Result<()>;
+
 /// Collect a full snapshot. Each collector that fails becomes a note; only an unreachable server is an error.
 pub async fn acquire(
-    connector: &std::sync::Arc<Connector>,
+    host: &std::sync::Arc<impl SessionHost>,
     environment: Environment,
     connection: &str,
     options: &SnapshotOptions,
-    validate_event_wire: crate::ScanEventWireValidation,
+    validate_event_wire: ScanEventWireValidation,
 ) -> Result<MysqlAcquisition> {
-    let reader = ReadSession::application(connector.clone(), Scope::Server);
-    acquire_with_event_validation(connector, environment, connection, options, reader, validate_event_wire).await
+    let reader = host.application(Scope::Server);
+    acquire_with_event_validation(host, environment, connection, options, reader, validate_event_wire).await
 }
 
 #[cfg(any(test, feature = "native-test-support"))]
-pub(crate) async fn acquire_with_reader(
-    connector: &std::sync::Arc<Connector>,
+pub async fn acquire_with_reader(
+    host: &std::sync::Arc<impl SessionHost>,
     environment: Environment,
     connection: &str,
     options: &SnapshotOptions,
-    reader: impl OwnedRead,
+    reader: impl QueryRead + SettledSession,
 ) -> Result<MysqlAcquisition> {
-    acquire_with_event_validation(connector, environment, connection, options, reader, |_, _| {
+    acquire_with_event_validation(host, environment, connection, options, reader, |_, _| {
         unreachable!("these scripted scans have no scheduled-event capture")
     })
     .await
 }
 
 async fn acquire_with_event_validation(
-    connector: &std::sync::Arc<Connector>,
+    host: &std::sync::Arc<impl SessionHost>,
     environment: Environment,
     connection: &str,
     options: &SnapshotOptions,
-    mut reader: impl OwnedRead,
-    validate_event_wire: crate::ScanEventWireValidation,
+    mut reader: impl QueryRead + SettledSession,
+    validate_event_wire: ScanEventWireValidation,
 ) -> Result<MysqlAcquisition> {
     options.require_default_workload_population()?;
     let started = Instant::now();
-    let probe = match probe(&mut reader, connector.target()).await {
+    let probe = match probe(&mut reader, host.target()).await {
         Ok(probe) => probe,
-        Err(error) => return crate::read::confirmed_result(&mut reader, Err(error)).await,
+        Err(error) => return crate::reads::session::confirmed_result(&mut reader, Err(error)).await,
     };
     let taken_at = match UtcInstant::parse(&probe.now) {
         Ok(taken_at) => taken_at,
-        Err(error) => return crate::read::confirmed_result(&mut reader, Err(error)).await,
+        Err(error) => return crate::reads::session::confirmed_result(&mut reader, Err(error)).await,
     };
     let db = probe.database.clone();
     // Metadata readers share one native owner. A scan does not multiply pressure with parallel source connections.
-    let workload = collect_workload(&mut reader, connector, &probe, options).await;
+    let workload = collect_workload(&mut reader, host, &probe, options).await;
     let tables_result = tables(&mut reader, &db).await;
     let columns_result = columns(&mut reader, &db).await;
     let indexes_result = indexes(&mut reader, &db, &probe).await;
@@ -82,17 +87,17 @@ async fn acquire_with_event_validation(
             scope: "server".into(),
         });
     }
-    let waits_result = crate::pressure::waits(&mut reader).await;
-    let (pressure, pressure_coverage) = crate::pressure::collect(&mut reader).await;
+    let waits_result = crate::reads::acquire::pressure::waits(&mut reader).await;
+    let (pressure, pressure_coverage) = crate::reads::acquire::pressure::collect(&mut reader).await;
 
-    let mut server = probe.server_info(connector.owner.spec());
+    let mut server = probe.server_info(host.owner().spec());
     // What the sources could read, starting from what the probe found (`Coverage`).
     let mut coverage = Coverage::with(std::mem::take(&mut server.capabilities), std::mem::take(&mut server.missing));
     if options.collect_shared_resources {
-        coverage.shared_resource_details_unavailable_in(connector.owner.label());
+        coverage.shared_resource_details_unavailable_in(host.owner().label());
     }
     if options.collect_request_memory {
-        coverage.request_memory_unavailable_in(connector.owner.label());
+        coverage.request_memory_unavailable_in(host.owner().label());
     }
 
     let mut source_waits = Vec::new();
@@ -193,8 +198,7 @@ async fn acquire_with_event_validation(
     server.capabilities = have;
     server.missing = missing;
 
-    let identity =
-        DatabaseIdentity::server(culprit_mysql_knowledge::ID, &server.database, &connector.host, connector.port, None);
+    let identity = DatabaseIdentity::server(crate::ID, &server.database, host.target().host, host.target().port, None);
     let mut base = SnapshotBaseFields {
         id: probe.now.replace(['-', ':'], ""),
         connection: connection.into(),
@@ -225,9 +229,11 @@ async fn acquire_with_event_validation(
         notes,
         sources,
     };
-    let readings = crate::signals::collect(&mut reader, &probe, &mut base, workload.as_mut(), identity.into()).await;
+    let readings =
+        crate::reads::acquire::signals::collect(&mut reader, &probe, &mut base, workload.as_mut(), identity.into())
+            .await;
     measure_innodb_catalog(&mut reader, &probe, &mut base.tables, &mut base.indexes).await;
-    let shutdown = reader.close().await;
+    let shutdown = reader.settle_session().await;
     if shutdown != SourceShutdown::Quiescent {
         statement_work =
             StatementOutcomeRead::unavailable(ErrorCode::QueryFailed, Some(CollectionStop::CancellationUnconfirmed));
@@ -238,16 +244,17 @@ async fn acquire_with_event_validation(
     // Each optional read has its own bounds and custody. Uncertain ordinary shutdown prevents a new operation.
     if shutdown == SourceShutdown::Quiescent {
         let (failures, coverage) =
-            crate::native_failures::collect(connector.clone(), options.collect_native_failures, &probe).await;
+            crate::reads::acquire::native_failures::collect(host.clone(), options.collect_native_failures, &probe)
+                .await;
         originals.error_log = failures;
         record_coverage(&mut base, coverage);
         if options.collect_native_failures {
-            let (events, coverage) = crate::jobs::collect(connector.clone(), validate_event_wire).await;
+            let (events, coverage) = crate::reads::acquire::events::collect(host.clone(), validate_event_wire).await;
             originals.events = events;
             record_coverage(&mut base, coverage);
         }
         let (memory, coverage) =
-            crate::session_memory::collect(connector.clone(), options.collect_session_memory, &probe).await;
+            crate::reads::acquire::session_memory::collect(host.clone(), options.collect_session_memory, &probe).await;
         originals.session_memory = memory;
         record_coverage(&mut base, coverage);
     } else {
@@ -268,7 +275,7 @@ async fn acquire_with_event_validation(
     MysqlAcquisition::new(SnapshotBase::assemble(base, Coverage::default())?, originals, shutdown)
 }
 
-pub(crate) fn record_coverage(base: &mut SnapshotBaseFields, coverage: Coverage) {
+pub fn record_coverage(base: &mut SnapshotBaseFields, coverage: Coverage) {
     coverage.apply_to(&mut base.server, &mut base.notes, &mut base.sources);
 }
 
@@ -302,7 +309,7 @@ fn statement_error(error: Error, performance_schema: bool, grant_target: Option<
 }
 
 #[cfg(any(test, feature = "native-test-support"))]
-pub(crate) mod scan_fixture;
+pub mod scan_fixture;
 
 #[cfg(test)]
 mod tests {
@@ -310,87 +317,93 @@ mod tests {
 
     use super::scan_fixture::{ScanReader, fixture_route};
 
-    #[tokio::test]
-    async fn live_acquisition_keeps_exact_native_points_and_fences_uncertain_shutdown() {
-        use std::sync::{
-            Arc,
-            atomic::{AtomicUsize, Ordering},
-        };
-        let route = fixture_route();
-        for shutdown in [SourceShutdown::Quiescent, SourceShutdown::Unconfirmed] {
-            let confirmed = shutdown == SourceShutdown::Quiescent;
-            let options = SnapshotOptions {
-                plans: 0,
-                collect_native_failures: !confirmed,
-                collect_session_memory: !confirmed,
-                ..Default::default()
+    #[test]
+    fn live_acquisition_keeps_exact_native_points_and_fences_uncertain_shutdown() {
+        crate::reads::testing::complete(async {
+            use std::sync::{
+                Arc,
+                atomic::{AtomicUsize, Ordering},
             };
-            let closes = Arc::new(AtomicUsize::new(0));
-            let (base, originals, recorded_shutdown) = acquire_with_reader(
-                &route,
+            let route = fixture_route();
+            for shutdown in [SourceShutdown::Quiescent, SourceShutdown::Unconfirmed] {
+                let confirmed = shutdown == SourceShutdown::Quiescent;
+                let options = SnapshotOptions {
+                    plans: 0,
+                    collect_native_failures: !confirmed,
+                    collect_session_memory: !confirmed,
+                    ..Default::default()
+                };
+                let closes = Arc::new(AtomicUsize::new(0));
+                let (base, originals, recorded_shutdown) = acquire_with_reader(
+                    &route,
+                    Environment::Local,
+                    "example",
+                    &options,
+                    ScanReader { shutdown, deny_waits: true, closes: closes.clone() },
+                )
+                .await
+                .unwrap()
+                .into_parts();
+                assert_eq!(closes.load(Ordering::SeqCst), 1);
+                assert_eq!(recorded_shutdown, shutdown);
+                assert_eq!(base.fields().taken_at.as_str(), "2026-03-04T12:00:00Z");
+                assert_eq!(base.fields().identity.as_ref().unwrap().database, "shop");
+                assert_eq!(base.source_outcome(sources::WAITS.name).unwrap().state, SourceState::Unavailable);
+                let channels = originals.channels.unwrap();
+                let connections = originals.connections.unwrap();
+                assert!(channels.is_valid() && connections.is_valid());
+                if confirmed {
+                    assert_eq!(channels.replicas()[0].lag_seconds, Some(30.0));
+                    assert_eq!(
+                        channels.channels[0]
+                            .counters
+                            .iter()
+                            .find(|counter| counter.key == "received-source-log-position")
+                            .unwrap()
+                            .value
+                            .integer(),
+                        Some(9_007_199_254_740_993)
+                    );
+                    assert_eq!(connections.counters[0].counters[0].value.integer(), Some(0));
+                    assert_eq!(connections.source.state, SourceState::Partial);
+                } else {
+                    assert!(
+                        channels.replicas().is_empty()
+                            && channels.channels.is_empty()
+                            && connections.counters.is_empty()
+                    );
+                    assert_eq!(channels.source.stopped, Some(CollectionStop::CancellationUnconfirmed));
+                    assert_eq!(connections.source.stopped, Some(CollectionStop::CancellationUnconfirmed));
+                    for source in [&sources::NATIVE_FAILURES, &sources::SCHEDULED_EVENTS, &sources::SESSION_MEMORY] {
+                        assert_eq!(base.source_outcome(source.name).unwrap().state, SourceState::Unavailable);
+                    }
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn portable_scan_preserves_the_native_table_wait_label_for_host_binding() {
+        crate::reads::testing::complete(async {
+            let options = SnapshotOptions { plans: 0, top_queries: 7, ..Default::default() };
+            let (base, originals, shutdown) = acquire_with_reader(
+                &fixture_route(),
                 Environment::Local,
                 "example",
                 &options,
-                ScanReader { shutdown, deny_waits: true, closes: closes.clone() },
+                ScanReader { shutdown: SourceShutdown::Quiescent, deny_waits: false, closes: Default::default() },
             )
             .await
             .unwrap()
             .into_parts();
-            assert_eq!(closes.load(Ordering::SeqCst), 1);
-            assert_eq!(recorded_shutdown, shutdown);
-            assert_eq!(base.fields().taken_at.as_str(), "2026-03-04T12:00:00Z");
-            assert_eq!(base.fields().identity.as_ref().unwrap().database, "shop");
-            assert_eq!(base.source_outcome(sources::WAITS.name).unwrap().state, SourceState::Unavailable);
-            let channels = originals.channels.unwrap();
-            let connections = originals.connections.unwrap();
-            assert!(channels.is_valid() && connections.is_valid());
-            if confirmed {
-                assert_eq!(channels.replicas()[0].lag_seconds, Some(30.0));
-                assert_eq!(
-                    channels.channels[0]
-                        .counters
-                        .iter()
-                        .find(|counter| counter.key == "received-source-log-position")
-                        .unwrap()
-                        .value
-                        .integer(),
-                    Some(9_007_199_254_740_993)
-                );
-                assert_eq!(connections.counters[0].counters[0].value.integer(), Some(0));
-                assert_eq!(connections.source.state, SourceState::Partial);
-            } else {
-                assert!(
-                    channels.replicas().is_empty() && channels.channels.is_empty() && connections.counters.is_empty()
-                );
-                assert_eq!(channels.source.stopped, Some(CollectionStop::CancellationUnconfirmed));
-                assert_eq!(connections.source.stopped, Some(CollectionStop::CancellationUnconfirmed));
-                for source in [&sources::NATIVE_FAILURES, &sources::SCHEDULED_EVENTS, &sources::SESSION_MEMORY] {
-                    assert_eq!(base.source_outcome(source.name).unwrap().state, SourceState::Unavailable);
-                }
-            }
-        }
-    }
-
-    #[tokio::test]
-    async fn portable_scan_preserves_the_native_table_wait_label_for_host_binding() {
-        let options = SnapshotOptions { plans: 0, top_queries: 7, ..Default::default() };
-        let (base, originals, shutdown) = acquire_with_reader(
-            &fixture_route(),
-            Environment::Local,
-            "example",
-            &options,
-            ScanReader { shutdown: SourceShutdown::Quiescent, deny_waits: false, closes: Default::default() },
-        )
-        .await
-        .unwrap()
-        .into_parts();
-        assert_eq!(shutdown, SourceShutdown::Quiescent);
-        assert_eq!(base.fields().scan_request.as_ref().unwrap().top_queries, 7);
-        let wait = &base.fields().waits[0];
-        assert_eq!(wait.category, None);
-        assert_eq!(originals.wait_categories.get(&0).map(String::as_str), Some("Table IO"));
-        assert_eq!(wait.wait_ms, Some(10.0));
-        assert_eq!(wait.tasks, Some(2.0));
+            assert_eq!(shutdown, SourceShutdown::Quiescent);
+            assert_eq!(base.fields().scan_request.as_ref().unwrap().top_queries, 7);
+            let wait = &base.fields().waits[0];
+            assert_eq!(wait.category, None);
+            assert_eq!(originals.wait_categories.get(&0).map(String::as_str), Some("Table IO"));
+            assert_eq!(wait.wait_ms, Some(10.0));
+            assert_eq!(wait.tasks, Some(2.0));
+        });
     }
 
     #[test]
@@ -410,7 +423,7 @@ mod tests {
             assert_eq!(outcome.state, SourceState::Unavailable);
             assert_eq!(outcome.reason_text(), Some("native permission denied"));
             let (context, source, points) = counters.into_parts();
-            assert_eq!(source.source, crate::native::statements::SOURCE);
+            assert_eq!(source.source, crate::reads::native::statements::SOURCE);
             assert_eq!(
                 source.error_code,
                 Some(if instrumented { ErrorCode::PermissionDenied } else { ErrorCode::Unsupported })

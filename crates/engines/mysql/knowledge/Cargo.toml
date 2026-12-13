@@ -10,9 +10,13 @@ publish.workspace = true
 doctest = false
 
 [features]
-native-test-support = []
+native-test-support = ["dep:async-trait"]
+
+[dev-dependencies]
+async-trait.workspace = true
 
 [dependencies]
+async-trait = {workspace=true,optional=true}
 chrono.workspace = true
 culprit-check-kit.workspace = true
 culprit-plans.workspace = true

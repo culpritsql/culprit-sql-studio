@@ -6,27 +6,27 @@ mod replication;
 
 use std::collections::HashMap;
 
-use crate::rows::Value;
-use culprit_model::{
-    Coverage, Result, SnapshotBaseFields,
-    catalog::{ColumnHistogram, Setting, TableStat},
-    resources::FileIo,
-    workload::{QueryStat, Workload},
-};
-use culprit_mysql_knowledge::scan::{
+use crate::reads::session::Value;
+use crate::scan::{
     ScanOperations, ScanOriginals, needs_replica_privilege,
     signals::{
         self as declared, FILE_IO_SQL, HISTORY_ERROR_TABLES, SERVER_VARIABLE_NAMES, TABLE_PARTITIONS_SQL,
         TABLE_TRIGGERS_SQL, UNENCRYPTED_TCP_SESSIONS_SQL,
     },
 };
+use culprit_model::{
+    Coverage, Result, SnapshotBaseFields,
+    catalog::{ColumnHistogram, Setting, TableStat},
+    resources::FileIo,
+    workload::{QueryStat, Workload},
+};
 use culprit_protocol::{CollectionTarget, SourceShutdown};
 
 use crate::probe::Probe;
-use crate::rows::{query, query_with};
-use crate::sources;
+use crate::reads::session::{query, query_with};
+use crate::reads::sources;
 
-pub(crate) struct Readings {
+pub struct Readings {
     operations: ScanOperations,
     replication: Result<replication::Reading>,
     connections: Result<connection_outcomes::Reading>,
@@ -34,7 +34,7 @@ pub(crate) struct Readings {
 }
 
 impl Readings {
-    pub(crate) fn settle(self, base: &mut SnapshotBaseFields, shutdown: SourceShutdown) -> ScanOriginals {
+    pub fn settle(self, base: &mut SnapshotBaseFields, shutdown: SourceShutdown) -> ScanOriginals {
         let (channels, coverage) = replication::settle(self.replication, shutdown);
         super::collect::record_coverage(base, coverage);
         let (connections, coverage) = connection_outcomes::settle(self.connections, shutdown);
@@ -55,16 +55,16 @@ impl Readings {
 }
 
 /// Read on the caller's session. Native channel and connection results remain provisional until shutdown.
-pub(crate) async fn collect(
-    conn: &mut impl crate::read::QueryRead,
+pub async fn collect(
+    conn: &mut impl crate::reads::session::QueryRead,
     probe: &Probe,
     base: &mut SnapshotBaseFields,
     workload: Option<&mut Workload>,
     target: CollectionTarget,
 ) -> Readings {
     let mut coverage = Coverage::default();
-    let mariadb = probe.flavor == crate::connect::Flavor::Mariadb;
-    let (operations, operations_coverage) = crate::operations::collect(conn, probe).await;
+    let mariadb = probe.flavor == crate::reads::Flavor::Mariadb;
+    let (operations, operations_coverage) = crate::reads::acquire::operations::collect(conn, probe).await;
     super::collect::record_coverage(base, operations_coverage);
     if probe.performance_schema
         && let Some(workload) = workload
@@ -115,7 +115,7 @@ pub(crate) async fn collect(
 }
 
 async fn attach_errors(
-    conn: &mut impl crate::read::QueryRead,
+    conn: &mut impl crate::reads::session::QueryRead,
     database: &str,
     queries: &mut [QueryStat],
 ) -> culprit_model::Result<()> {
@@ -139,36 +139,45 @@ async fn attach_errors(
     Ok(())
 }
 
-async fn files(conn: &mut impl crate::read::QueryRead) -> culprit_model::Result<Vec<FileIo>> {
+async fn files(conn: &mut impl crate::reads::session::QueryRead) -> culprit_model::Result<Vec<FileIo>> {
     let rows = query(conn, FILE_IO_SQL).await?;
     Ok(declared::decode_file_io(&rows))
 }
 
-async fn server_variables(conn: &mut impl crate::read::QueryRead) -> culprit_model::Result<HashMap<String, String>> {
-    Ok(crate::vars::variables(conn, SERVER_VARIABLE_NAMES).await?.into_iter().collect())
+async fn server_variables(
+    conn: &mut impl crate::reads::session::QueryRead,
+) -> culprit_model::Result<HashMap<String, String>> {
+    Ok(crate::reads::variables::variables(conn, SERVER_VARIABLE_NAMES).await?.into_iter().collect())
 }
 
-async fn unencrypted_tcp_sessions(conn: &mut impl crate::read::QueryRead, database: &str) -> Option<u64> {
+async fn unencrypted_tcp_sessions(conn: &mut impl crate::reads::session::QueryRead, database: &str) -> Option<u64> {
     let rows = query_with(conn, UNENCRYPTED_TCP_SESSIONS_SQL, vec![Value::from(database.to_string())]).await.ok()?;
     rows.first()?.unsigned("unencrypted_sessions").ok().flatten()
 }
 
 async fn histograms(
-    conn: &mut impl crate::read::QueryRead,
+    conn: &mut impl crate::reads::session::QueryRead,
     database: &str,
-    flavor: crate::connect::Flavor,
+    flavor: crate::reads::Flavor,
     version: &str,
 ) -> culprit_model::Result<Option<Vec<ColumnHistogram>>> {
     if !declared::histograms_supported(flavor, version) {
         return Ok(None);
     }
-    let rows =
-        query_with(conn, &crate::native::catalog::histogram_query(flavor), vec![Value::from(database.to_string())])
-            .await?;
+    let rows = query_with(
+        conn,
+        &crate::reads::native::catalog::histogram_query(flavor),
+        vec![Value::from(database.to_string())],
+    )
+    .await?;
     Ok(Some(declared::decode_histograms(&rows)))
 }
 
-async fn attach_table_metadata(conn: &mut impl crate::read::QueryRead, database: &str, tables: &mut [TableStat]) {
+async fn attach_table_metadata(
+    conn: &mut impl crate::reads::session::QueryRead,
+    database: &str,
+    tables: &mut [TableStat],
+) {
     if let Ok(rows) = query_with(conn, TABLE_TRIGGERS_SQL, vec![Value::from(database.to_string())]).await {
         declared::attach_table_triggers(&rows, tables);
     }
