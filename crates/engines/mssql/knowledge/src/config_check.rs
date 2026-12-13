@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, MetricEvidence, MetricValue, Scan, Verdict, Wording,
     Words,
-    evidence::{Requirement, query_stopped, ran_once, severity_for_workload_time},
+    evidence::{Requirement, query_is_history, severity_for_workload_time},
     settings::{setting_change, setting_decision, setting_words},
     workload_finding::{number as numeric, rate_per_day_of},
 };
@@ -417,10 +417,7 @@ fn waiting_reads<'s>(base: &'s SnapshotBase, input: &MssqlConfigInput) -> (Vec<&
             [q] if !steady => workload.map(|w| ReadWindow::Cadence(w.cadence(q))),
             _ => None,
         });
-    let stopped = !reads.is_empty()
-        && reads
-            .iter()
-            .all(|q| ran_once(q) || workload.is_some_and(|w| query_stopped(w, q, input.workload_complete).is_some()));
+    let stopped = !reads.is_empty() && reads.iter().all(|q| query_is_history(workload, q, input.workload_complete));
     let read_count = reads.len();
     (reads, WaitingReads { read_count, steady, when, stopped })
 }

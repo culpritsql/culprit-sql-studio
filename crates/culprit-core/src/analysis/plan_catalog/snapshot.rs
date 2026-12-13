@@ -2,8 +2,9 @@
 
 use crate::{IndexStat, QueryStat, ResolvedSnapshot, SnapshotDraft as Snapshot, engines::PlanView};
 use culprit_check_kit::engine_policy::AnalysisPolicies;
-use culprit_checks::plan_catalog::{catalog_columns, parallel_settings as extract_parallel_settings, query_stopped};
-use culprit_model::format;
+use culprit_checks::plan_catalog::{
+    catalog_columns, parallel_settings as extract_parallel_settings, stopped_for_catalog,
+};
 use culprit_model::{ParallelCatalogSettings, PlanCatalogNumbers, catalog::ColumnInfo};
 use culprit_portable_roster::BuiltinPlan as Plan;
 
@@ -184,16 +185,14 @@ pub fn mark_snapshot_in(snapshot: ResolvedSnapshot<'_>) -> culprit_model::Resolv
         snapshot.engine().plan_policy().catalog_numbers(),
         policies,
     );
-    let end = snapshot
-        .wire()
-        .workload
-        .as_ref()
-        .and_then(|workload| workload.window_end.as_deref().and_then(format::epoch_seconds));
+    let workload = snapshot.wire().workload.as_ref();
+    let complete =
+        workload.is_some_and(|w| culprit_check_kit::evidence::complete_workload(w, &snapshot.wire().sources));
     Ok(rows
         .into_iter()
         .map(|row| {
             let (query, view) = row?;
-            let stopped = query_stopped(end, query.last_seen.as_deref());
+            let stopped = workload.is_some_and(|w| stopped_for_catalog(w, query, complete));
             let input = PlanInput::for_policy(view.wire().portable(), view.policy());
             let mut plan = view.wire().clone();
             mark_query_for(&mut plan, &query.text, view.policy(), policies);

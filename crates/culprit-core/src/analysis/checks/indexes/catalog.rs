@@ -53,9 +53,9 @@ pub(crate) fn table_gone<P, C, V, W>(
     statements: &[&QueryStat<P, C, V, W>],
 ) -> bool {
     culprit_checks::indexes::table_gone(table, snapshot.tables.iter().map(|t| t.name.as_str()), || {
-        let missing = snapshot.workload_absence_problem().is_some();
+        let complete = workload.is_some_and(|w| culprit_check_kit::evidence::complete_workload(w, &snapshot.sources));
         !statements.is_empty()
-            && statements.iter().all(|q| culprit_checks::refine::query_is_history(workload, missing, q))
+            && statements.iter().all(|q| culprit_check_kit::evidence::query_is_history(workload, q, complete))
     })
 }
 

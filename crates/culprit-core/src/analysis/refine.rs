@@ -3,9 +3,8 @@
 use std::sync::Arc;
 
 use crate::{Finding, FindingFacts, QueryStat, SnapshotDraft as Snapshot};
+use culprit_check_kit::evidence::{self, complete_workload};
 use culprit_check_kit::maintenance::RetentionSlotProof;
-#[cfg(test)]
-use culprit_checks::refine::longest_return;
 use culprit_checks::refine::{
     BUILTIN_POLICIES, PortableFacts, RefinableFinding, RefineContext, RefineHost, RefinePolicy, RefineQueryCosts,
     RefineSnapshot, RefineTable, RefinementInputs,
@@ -120,7 +119,7 @@ pub(super) fn core_snapshot<'a>(
         sizes_before,
         taken_at: snapshot.taken_at.as_str(),
         workload: snapshot.workload.as_ref(),
-        workload_absence_problem: snapshot.workload_absence_problem().is_some(),
+        workload_absence_problem: snapshot.workload.as_ref().is_some_and(|w| !complete_workload(w, &snapshot.sources)),
     }
 }
 
@@ -250,21 +249,22 @@ pub(crate) fn rules() -> Vec<Arc<dyn Refine>> {
     BUILTIN_POLICIES.iter().map(|&policy| Arc::new(PolicyRule(policy)) as Arc<dyn Refine>).collect()
 }
 
-pub(crate) fn query_stopped(snapshot: &Snapshot, q: &QueryStat) -> Option<(f64, String)> {
-    culprit_checks::refine::query_stopped(snapshot.workload.as_ref(), snapshot.workload_absence_problem().is_some(), q)
+pub(crate) fn query_stopped<'q>(snapshot: &Snapshot, q: &'q QueryStat) -> Option<(f64, &'q str)> {
+    let workload = snapshot.workload.as_ref()?;
+    evidence::query_stopped(workload, q, complete_workload(workload, &snapshot.sources))
 }
 
 pub(crate) fn all_stopped(snapshot: &Snapshot, queries: &[&QueryStat]) -> bool {
-    culprit_checks::refine::all_stopped(
-        snapshot.workload.as_ref(),
-        snapshot.workload_absence_problem().is_some(),
-        queries,
-    )
+    snapshot
+        .workload
+        .as_ref()
+        .is_some_and(|w| evidence::all_stopped(w, queries, complete_workload(w, &snapshot.sources)))
 }
 
 #[cfg(test)]
-fn query_quiet(snapshot: &Snapshot, q: &QueryStat) -> Option<(f64, String)> {
-    culprit_checks::refine::query_quiet(snapshot.workload.as_ref(), snapshot.workload_absence_problem().is_some(), q)
+fn query_quiet<'q>(snapshot: &Snapshot, q: &'q QueryStat) -> Option<(f64, &'q str)> {
+    let workload = snapshot.workload.as_ref()?;
+    evidence::shared_silence(workload, &[q], complete_workload(workload, &snapshot.sources))
 }
 
 pub(crate) fn query_successor_in<'a>(
@@ -283,11 +283,8 @@ pub(crate) fn query_successor_in<'a>(
 }
 
 pub(crate) fn query_is_history(snapshot: &Snapshot, q: &QueryStat) -> bool {
-    culprit_checks::refine::query_is_history(
-        snapshot.workload.as_ref(),
-        snapshot.workload_absence_problem().is_some(),
-        q,
-    )
+    let workload = snapshot.workload.as_ref();
+    evidence::query_is_history(workload, q, workload.is_some_and(|w| complete_workload(w, &snapshot.sources)))
 }
 
 #[cfg(test)]
@@ -337,21 +334,28 @@ fn absorb(snapshot: &Snapshot, findings: &mut Vec<Finding>, into: usize, from: u
 #[cfg(test)]
 mod tests {
     use super::{
-        Finding, FindingCause, QueryStat, RefineFixture, Snapshot, SubjectKind, explained_heavy_query, longest_return,
-        queries, stopped_running,
+        Finding, FindingCause, QueryStat, RefineFixture, Snapshot, SubjectKind, explained_heavy_query, queries,
+        query_quiet, stopped_running,
     };
     use crate::analysis::support::{finding, subject};
     use culprit_model::finding::{Category, QueryRef};
 
     #[test]
     fn a_missing_execution_sample_interrupts_an_observed_pause() {
-        let snapshot = fixture("mssql-demo.json");
-        let workload = snapshot.workload.as_ref().unwrap();
+        let mut snapshot = fixture("mssql-demo.json");
+        let workload = snapshot.workload.as_mut().unwrap();
+        workload.window_end = Some("2026-03-04T10:00:00Z".into());
+        workload.window_hours = Some(72.0);
+        let timeline = workload.timeline.as_mut().unwrap();
+        timeline.starts = (0..4).map(|h| format!("2026-03-01T{:02}:00:00Z", 10 + h)).collect();
         let mut query = workload.queries[0].clone();
+        query.first_seen = Some("2026-03-01T10:00:00Z".into());
+        query.last_seen = Some("2026-03-04T07:00:00Z".into());
+        query.executions = 10_000.0;
         query.trend.as_mut().unwrap().executions = vec![Some(1.0), None, Some(0.0), Some(1.0)];
-        assert_eq!(longest_return(&query, workload), None);
+        assert!(query_quiet(&snapshot, &query).is_some());
         query.trend.as_mut().unwrap().executions[1] = Some(0.0);
-        assert!(longest_return(&query, workload).is_some());
+        assert!(query_quiet(&snapshot, &query).is_none());
     }
 
     fn fixture(name: &str) -> Snapshot {

@@ -9,7 +9,8 @@ use culprit_model::plan::{
     INDEX_KIND, NativePlanFacts, NodeKind, PlanChangedColumn, PlanIndexColumns, PlanNode, PlanRelationName, PlanWire,
     SqlIdent,
 };
-use culprit_model::{EngineId, ParallelCatalogSettings, PlanPolicy, format};
+use culprit_model::workload::{QueryStat, Workload};
+use culprit_model::{EngineId, ParallelCatalogSettings, PlanPolicy};
 use culprit_plans::insights::predicates::{column_reference, convert_calls, is_column_operand, same_type};
 pub use culprit_plans::insights::{
     CHANGED_SINCE_CAPTURE, COST_THRESHOLD, DATABASE_MAXDOP, LIMIT_ROWS, SERVER_MAXDOP, TABLE_GONE, TABLE_INDEXES,
@@ -354,8 +355,15 @@ pub fn typed_catalog_match(name: &PlanRelationName, schema: &str, table: &str) -
         && name.schema.as_ref().is_none_or(|part| part.as_str().eq_ignore_ascii_case(schema))
 }
 
-pub fn query_stopped(window_end: Option<f64>, last_seen: Option<&str>) -> bool {
-    window_end.zip(last_seen.and_then(format::epoch_seconds)).is_some_and(|(end, last)| end - last >= 86_400.0)
+/// A missing table claim also requires a full day since the statement last ran.
+pub fn stopped_for_catalog<P, C, V, W>(
+    workload: &Workload<P, C, V, W>,
+    query: &QueryStat<P, C, V, W>,
+    complete: bool,
+) -> bool {
+    const CATALOG_SILENCE_SECONDS: f64 = 86_400.0;
+    culprit_check_kit::evidence::query_stopped(workload, query, complete)
+        .is_some_and(|(seconds, _)| seconds >= CATALOG_SILENCE_SECONDS)
 }
 
 pub fn catalog_columns(columns: &[ColumnInfo]) -> Vec<CatalogColumn<'_>> {

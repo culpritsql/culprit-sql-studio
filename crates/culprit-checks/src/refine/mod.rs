@@ -14,14 +14,14 @@ pub mod writes;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use culprit_check_kit::evidence::ran_once as kit_ran_once;
+use culprit_check_kit::evidence::query_is_history;
 use culprit_check_kit::evidence::requirements::workload_absence_problem;
 use culprit_check_kit::maintenance::RetentionSlotProof;
 use culprit_check_kit::settings::parse_epoch_seconds;
 use culprit_check_kit::statement_handle::{
     Handle, app_queries_with_profile, first_verb, statement_handle_of, write_target_in,
 };
-use culprit_check_kit::workload_finding::{query_impact, slow_log_only};
+use culprit_check_kit::workload_finding::query_impact;
 use culprit_model::catalog::{ColumnInfo, TableStat};
 use culprit_model::dialect::GrammarProfile;
 use culprit_model::finding::{
@@ -800,69 +800,6 @@ pub(crate) fn table_leaf_for_grammar(name: &str, grammar: &GrammarProfile) -> St
     unquote_ident_for_grammar(name, grammar).rsplit('.').next().unwrap_or(name).to_ascii_lowercase()
 }
 
-/// A query that stopped running long before the window ended was most likely changed or fixed by a deploy.
-pub fn query_stopped<P, C, V, W>(
-    workload: Option<&Workload<P, C, V, W>>,
-    workload_absence_problem: bool,
-    q: &QueryStat<P, C, V, W>,
-) -> Option<(f64, String)> {
-    let workload = workload?;
-    culprit_check_kit::evidence::query_stopped(workload, q, !workload_absence_problem)
-        .map(|(silence, last)| (silence, last.to_owned()))
-}
-
-/// Whether every statement in `queries` stopped running.
-pub fn all_stopped<P, C, V, W>(
-    workload: Option<&Workload<P, C, V, W>>,
-    workload_absence_problem: bool,
-    queries: &[&QueryStat<P, C, V, W>],
-) -> bool {
-    !queries.is_empty() && queries.iter().all(|q| query_stopped(workload, workload_absence_problem, q).is_some())
-}
-
-/// Silence of 20 typical intervals (at least an hour) before the window ends, out of the query's own rhythm.
-pub fn query_quiet<P, C, V, W>(
-    workload: Option<&Workload<P, C, V, W>>,
-    workload_absence_problem: bool,
-    q: &QueryStat<P, C, V, W>,
-) -> Option<(f64, String)> {
-    const QUIET_INTERVALS: f64 = 20.0;
-    const MIN_QUIET_SECONDS: f64 = 3600.0;
-    // A day and a bit: long enough that a nightly job would have come back.
-    const DAILY_SECONDS: f64 = 26.0 * 3600.0;
-    // One run has no rhythm to stop: that's `ran_once`, not a deploy. A slow-only log keeps only slow runs.
-    if ran_once(q) || slow_log_only(workload) || workload_absence_problem {
-        return None;
-    }
-    let workload = workload?;
-    let end = workload.window_end.as_deref().and_then(parse_epoch_seconds)?;
-    let span = workload.measurement_hours()? * 3600.0;
-    let window_start = end - span;
-    let last_text = q.last_seen.clone()?;
-    let last = parse_epoch_seconds(&last_text)?;
-    let first = q.first_seen.as_deref().and_then(parse_epoch_seconds).unwrap_or(window_start);
-    let interval = (last - first).max(1.0) / q.executions.max(1.0);
-    let silence = end - last;
-    if silence < (interval * QUIET_INTERVALS).max(MIN_QUIET_SECONDS) {
-        return None;
-    }
-    let bucket = workload
-        .timeline
-        .as_ref()
-        .and_then(|t| Some(parse_epoch_seconds(t.starts.get(1)?)? - parse_epoch_seconds(t.starts.first()?)?))
-        .unwrap_or(900.0);
-    let began_inside = first - window_start > bucket.max(900.0);
-    if began_inside && (last - first) < span * 0.5 && silence < DAILY_SECONDS {
-        return None;
-    }
-    if let Some(gap) = longest_return(q, workload)
-        && silence <= gap
-    {
-        return None;
-    }
-    Some((silence, last_text))
-}
-
 /// Pre-indexed catalog table lookup avoiding quadratic table scans across findings.
 pub(crate) struct TableCatalogIndex {
     qualified: HashMap<(String, String), usize>,
@@ -929,7 +866,7 @@ impl<'a, P: RefinePlan, C, V, W> WriteSuccessorIndex<'a, QueryStat<P, C, V, W>> 
         for (idx, o) in snapshot.queries().iter().enumerate() {
             if o.executions <= 0.0
                 || o.text.len() > MAX_REFINE_SQL_BYTES
-                || query_is_history(snapshot.workload, snapshot.workload_absence_problem, o)
+                || query_is_history(snapshot.workload, o, !snapshot.workload_absence_problem)
                 || culprit_check_kit::statement_handle::is_monitoring_with(&o.text, is_monitoring_text, || {
                     monitoring_policy
                 })
@@ -1054,7 +991,7 @@ pub fn try_query_successor_in<'a, P: RefinePlan, C, V, W, Tb: RefineTable>(
             o.id != q.id
                 && o.executions > 0.0
                 && o.text.len() <= MAX_REFINE_SQL_BYTES
-                && !query_is_history(snapshot.workload, snapshot.workload_absence_problem, o)
+                && !query_is_history(snapshot.workload, o, !snapshot.workload_absence_problem)
         })
         .filter(|o| first_verb(main_statement(&o.text)).is_some_and(|(_, v)| v == verb))
         .filter(|o| writes_table_portable(o, plans, grammar, table.schema(), table.name()))
@@ -1066,44 +1003,6 @@ pub fn try_query_successor_in<'a, P: RefinePlan, C, V, W, Tb: RefineTable>(
         })
         .max_by(|a, b| a.executions.total_cmp(&b.executions));
     Ok(best)
-}
-
-/// A statement seen once in the window.
-pub fn ran_once<P, C, V, W>(query: &QueryStat<P, C, V, W>) -> bool {
-    kit_ran_once(query)
-}
-
-/// Whether a statement's cost is behind it: it stopped running, or it ran once.
-pub fn query_is_history<P, C, V, W>(
-    workload: Option<&Workload<P, C, V, W>>,
-    workload_absence_problem: bool,
-    q: &QueryStat<P, C, V, W>,
-) -> bool {
-    ran_once(q) || query_stopped(workload, workload_absence_problem, q).is_some()
-}
-
-/// The longest stretch of empty timeline buckets the query came back after, widened by the two partial buckets around
-/// it. `None` when it never paused for a whole bucket.
-pub fn longest_return<P, C, V, W>(q: &QueryStat<P, C, V, W>, workload: &Workload<P, C, V, W>) -> Option<f64> {
-    let trend = q.trend.as_ref()?;
-    let timeline = workload.timeline.as_ref()?;
-    let at = |i: usize| timeline.starts.get(i).and_then(|s| parse_epoch_seconds(s));
-    let width = at(1)? - at(0)?;
-    let mut last_active = None;
-    let mut longest_empty = 0;
-    for (i, sample) in trend.executions.iter().enumerate() {
-        match sample {
-            Some(runs) if *runs > 0.0 => {
-                if let Some(last) = last_active {
-                    longest_empty = longest_empty.max(i - last - 1);
-                }
-                last_active = Some(i);
-            }
-            None => last_active = None,
-            _ => {}
-        }
-    }
-    (longest_empty > 0).then(|| (longest_empty + 2) as f64 * width)
 }
 
 /// A finding is about queries when its subject is one or its check declares statement dependence.
@@ -1187,13 +1086,6 @@ pub fn try_creates_something(sql: &str, grammar: &GrammarProfile) -> std::result
     Ok(has_alter_target && has_alter_action)
 }
 
-/// Whether a statement's last run is only the oldest of Culprit's scans that tracked it.
-pub fn last_ran_by_first_scan<P, C, V, W>(workload: &Workload<P, C, V, W>, last: &str) -> bool {
-    let first = workload.timeline.as_ref().and_then(|t| t.starts.first()).and_then(|s| parse_epoch_seconds(s));
-    !workload.is_windowed()
-        && first.zip(parse_epoch_seconds(last)).is_some_and(|(first, last)| (first - last).abs() < 1.0)
-}
-
 /// Whether the index a missing-index request creates (`missing_keys`, in its DDL's order) serves a scan filtering on
 /// `scan_keys`: the index leads with a column the scan filters on.
 pub fn missing_index_serves_scan(missing_keys: &[String], scan_keys: &[String]) -> bool {
@@ -1246,7 +1138,7 @@ pub(crate) fn try_table_gone_indexed<P: RefinePlan, C, V, W, Tb: RefineTable>(
     Ok(!table_index.is_empty()
         && !exists
         && !statements.is_empty()
-        && statements.iter().all(|q| query_is_history(snapshot.workload, snapshot.workload_absence_problem, q)))
+        && statements.iter().all(|q| query_is_history(snapshot.workload, q, !snapshot.workload_absence_problem)))
 }
 
 #[cfg(test)]

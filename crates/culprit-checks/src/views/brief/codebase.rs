@@ -84,7 +84,7 @@ fn word_codebase<P, C, V, W, Facts: PortableFacts>(
     profile: &Profile,
 ) -> String {
     let CodebaseInputs { connection, workload, statements, app, sql, waited, owner_rules } = input;
-    let once = !finding.inactive && !app.is_empty() && app.iter().all(|q| crate::refine::ran_once(q));
+    let once = !finding.inactive && !app.is_empty() && app.iter().all(|q| culprit_check_kit::evidence::ran_once(q));
     if !finding.inactive && !finding.is_actionable() && !once {
         let diagnostic =
             sql.starts_diagnostic_session.then_some(owner_rules.diagnostic_session_notice).flatten().unwrap_or("");
@@ -107,7 +107,7 @@ fn word_codebase<P, C, V, W, Facts: PortableFacts>(
             .last_seen
             .as_deref()
             .zip(workload)
-            .is_some_and(|(last, w)| crate::refine::last_ran_by_first_scan(w, last));
+            .is_some_and(|(last, w)| culprit_check_kit::evidence::last_ran_by_first_scan(w, last));
         said.push(format!(
             "{} Before changing anything, find the code that sends them today: if it no longer does, or no longer has \
              the problem, there is nothing to do.",
