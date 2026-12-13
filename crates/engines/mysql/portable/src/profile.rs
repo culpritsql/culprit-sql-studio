@@ -28,6 +28,10 @@ use culprit_model::{
 };
 #[cfg(feature = "native-profile")]
 use culprit_model::{Result, SignalScope, WaitScope};
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
 
 use crate::{ID, Mysql};
 
@@ -1113,16 +1117,16 @@ fn added_index(tokens: &[Token<'_>]) -> Result<Option<MaintenanceKind>> {
     Ok(Some(MaintenanceKind::IndexCreate))
 }
 
-fn non_sargable_advice(input: culprit_model::NonSargableAdviceInput<'_>) -> String {
+fn non_sargable_advice(input: culprit_model::NonSargableAdviceInput<'_>) -> Message {
     if is_mariadb_plan(&MARIADB_PRODUCT, input.flavor, input.server_version) {
-        culprit_model::t!(
+        message!(
             "insight.non_sargable.fix.mariadb",
             column = input.column,
             table = input.table,
             function = input.function
         )
     } else {
-        culprit_model::t!(
+        message!(
             "insight.non_sargable.fix.mysql",
             column = input.column,
             table = input.table,
@@ -1131,8 +1135,8 @@ fn non_sargable_advice(input: culprit_model::NonSargableAdviceInput<'_>) -> Stri
     }
 }
 
-fn leading_wildcard_wording(_: &str, _: &str) -> String {
-    culprit_model::t!("insight.leading_wildcard.fix.mysql")
+fn leading_wildcard_wording(_: bool, _: &str) -> Message {
+    message!("insight.leading_wildcard.fix.mysql")
 }
 
 static QUERY_WORK: culprit_model::PlanQueryWork = culprit_model::PlanQueryWork {
@@ -1164,18 +1168,18 @@ fn not_in_subquery(node: &culprit_model::plan::PlanNode) -> Option<Vec<&culprit_
     (per_row && node.facts().anti_join != Some(true)).then(|| node.children.iter().collect())
 }
 
-fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<culprit_model::AdviceSql>) {
+fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (Message, Option<culprit_model::AdviceSql>) {
     let table = input.table_label();
     let mariadb = is_mariadb_plan(&MARIADB_PRODUCT, input.flavor, input.server_version);
     let histograms = input.server_version.is_none_or(|version| culprit_model::version_at_least(version, [8, 0, 0]));
     if input.columns.is_empty() || (!mariadb && !histograms) {
-        return (culprit_model::t!("insight.misestimate.fix.refresh", table = &table), input.refresh());
+        return (message!("insight.misestimate.fix.refresh", table = &table), input.refresh());
     }
-    let columns = culprit_model::format::list(&input.column_labels());
+    let columns = MessageValue::list(&input.column_labels());
     let fix = if mariadb {
-        culprit_model::t!("insight.misestimate.fix.mariadb_columns", table = &table, columns = columns)
+        message!("insight.misestimate.fix.mariadb_columns", table = &table, columns = columns)
     } else {
-        culprit_model::t!("insight.misestimate.fix.mysql_columns", table = &table, columns = columns)
+        message!("insight.misestimate.fix.mysql_columns", table = &table, columns = columns)
     };
     let sql = input.target.map(|target| {
         use crate::advice_fragments as sql;

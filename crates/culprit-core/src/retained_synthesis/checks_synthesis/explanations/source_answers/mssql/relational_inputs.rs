@@ -106,7 +106,8 @@ pub fn append(
 
     let all_items = plan.insights.as_ref().map(|insights| insights.items.as_slice()).unwrap_or(&[]);
     let rendered =
-        explain_relational_and_parameter_insights(all_items, &qualified_relational, parameter_mechanism.as_ref());
+        explain_relational_and_parameter_insights(all_items, &qualified_relational, parameter_mechanism.as_ref())
+            .ok_or_else(|| locate_error!(invalid()))?;
     if let Some(mechanism) = rendered.mechanism {
         explanation.mechanism = Some(mechanism);
     }

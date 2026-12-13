@@ -2028,7 +2028,7 @@ mod tests {
             plan_export_flavor_labels: &[],
             coverage_wording: PlanCoverageWording { generic_override: None, regular: None },
             leading_wildcard_advice: None,
-            non_sargable_advice: |_| String::new(),
+            non_sargable_advice: |_| crate::i18n::Message::from(""),
             statistics_advice: None,
             spill_advice: None,
             query_work: &PlanQueryWork::NONE,

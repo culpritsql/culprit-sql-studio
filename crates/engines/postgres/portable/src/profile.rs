@@ -22,6 +22,10 @@ use culprit_model::{
 };
 #[cfg(feature = "native-profile")]
 use culprit_model::{CreateIndexGrammar, MaintenanceGrammar, WaitPolicyPeriod};
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
 use culprit_postgres_family_portable as family;
 
 /// Settings of context `user` in pg_settings: a database's owner sets them for that database (`ALTER DATABASE … SET`),
@@ -781,12 +785,16 @@ fn unknown_counter_start_key(_: ServerPolicyInput<'_>) -> Option<&'static str> {
     None
 }
 
-fn leading_wildcard_wording(named: &str, column: &str) -> String {
-    culprit_model::t!("insight.leading_wildcard.fix.postgres", named = named, column = column)
+fn leading_wildcard_wording(named: bool, column: &str) -> Message {
+    message!(
+        "insight.leading_wildcard.fix.postgres",
+        named = MessageValue::keyword(if named { "true" } else { "false" }),
+        column = column
+    )
 }
 
-fn non_sargable_advice(input: culprit_model::NonSargableAdviceInput<'_>) -> String {
-    culprit_model::t!(
+fn non_sargable_advice(input: culprit_model::NonSargableAdviceInput<'_>) -> Message {
+    message!(
         "insight.non_sargable.fix.postgres",
         column = input.column,
         table = input.table,
@@ -794,13 +802,13 @@ fn non_sargable_advice(input: culprit_model::NonSargableAdviceInput<'_>) -> Stri
     )
 }
 
-fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<culprit_model::AdviceSql>) {
+fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (Message, Option<culprit_model::AdviceSql>) {
     let table = input.table_label();
     if input.on_expression {
-        return (culprit_model::t!("insight.misestimate.fix.postgres_expression", table = &table), input.refresh());
+        return (message!("insight.misestimate.fix.postgres_expression", table = &table), input.refresh());
     }
     if input.columns.len() < 2 {
-        return (culprit_model::t!("insight.misestimate.fix.postgres", table = &table), input.refresh());
+        return (message!("insight.misestimate.fix.postgres", table = &table), input.refresh());
     }
     let sql = input.target.map(|target| {
         use crate::advice_fragments as sql;
@@ -823,5 +831,5 @@ fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (String
             .fragment(syntax.semicolon);
         b.build()
     });
-    (culprit_model::t!("insight.misestimate.fix.postgres_columns", table = &table), sql)
+    (message!("insight.misestimate.fix.postgres_columns", table = &table), sql)
 }

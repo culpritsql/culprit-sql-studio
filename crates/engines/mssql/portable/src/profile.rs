@@ -24,6 +24,10 @@ use culprit_model::{
 };
 #[cfg(feature = "native-profile")]
 use culprit_model::{FileKind, SignalScope, WaitScope};
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
 
 pub const PRIMARY_PRODUCT: ProductDescriptor = ProductDescriptor {
     id: "mssql",
@@ -916,26 +920,25 @@ fn not_in_spools(node: &culprit_model::plan::PlanNode) -> Option<Vec<&culprit_mo
     (!spools.is_empty()).then_some(spools)
 }
 
-fn leading_wildcard_wording(named: &str, column: &str) -> String {
-    culprit_model::t!("insight.leading_wildcard.fix.mssql", named = named, column = column)
-}
-
-fn non_sargable_advice(input: culprit_model::NonSargableAdviceInput<'_>) -> String {
-    culprit_model::t!(
-        "insight.non_sargable.fix.mssql",
-        column = input.column,
-        table = input.table,
-        function = input.function
+fn leading_wildcard_wording(named: bool, column: &str) -> Message {
+    message!(
+        "insight.leading_wildcard.fix.mssql",
+        named = MessageValue::keyword(if named { "true" } else { "false" }),
+        column = column
     )
 }
 
-fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<culprit_model::AdviceSql>) {
+fn non_sargable_advice(input: culprit_model::NonSargableAdviceInput<'_>) -> Message {
+    message!("insight.non_sargable.fix.mssql", column = input.column, table = input.table, function = input.function)
+}
+
+fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (Message, Option<culprit_model::AdviceSql>) {
     let table = input.table_label();
     let combined = input.columns.len() >= 2;
     let fix = if combined {
-        culprit_model::t!("insight.misestimate.fix.mssql_columns", table = &table)
+        message!("insight.misestimate.fix.mssql_columns", table = &table)
     } else {
-        culprit_model::t!("insight.misestimate.fix.mssql", table = &table)
+        message!("insight.misestimate.fix.mssql", table = &table)
     };
     let sql = input.target.map(|target| {
         use crate::advice_fragments as sql;

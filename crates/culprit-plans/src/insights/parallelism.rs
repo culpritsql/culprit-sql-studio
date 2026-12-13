@@ -2,6 +2,10 @@
 
 use super::*;
 use culprit_model::PlanSpillAdvice;
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
 
 /// What a spilling operator wrote to disk, when the plan says: tempdb pages (SQL Server), the sort's or hash
 /// aggregate's own disk use, or the temporary blocks the operator itself wrote (PostgreSQL with BUFFERS).
@@ -22,9 +26,9 @@ pub(super) fn spill(cx: &Cx) -> Vec<Draft> {
             Some(b) => t!("insight.spill.exchange.title_size", op = &n.op, size = format::bytes(b)),
             None => t!("insight.spill.exchange.title", op = &n.op),
         };
-        d.detail = t!("insight.spill.exchange.detail");
-        d.fix = t!("insight.spill.exchange.fix");
-        d.verify = t!("insight.spill.exchange.verify");
+        d.detail = message!("insight.spill.exchange.detail");
+        d.fix = message!("insight.spill.exchange.fix");
+        d.verify = message!("insight.spill.exchange.verify");
         out.push(d);
     }
     // The shared misestimate threshold establishes an observed mismatch, not the spill's cause.
@@ -60,13 +64,13 @@ pub(super) fn spill(cx: &Cx) -> Vec<Draft> {
                     }
                     (None, None, None, None) => t!("insight.spill.work_mem.title", op = &n.op),
                 };
-                let mut detail = vec![t!("insight.spill.work_mem.detail")];
+                let mut detail = vec![message!("insight.spill.work_mem.detail")];
                 if underestimated {
-                    detail.push(t!("insight.spill.work_mem.underestimated"));
+                    detail.push(message!("insight.spill.work_mem.underestimated"));
                 }
-                d.detail = detail.join(" ");
-                d.fix = t!("insight.spill.work_mem.fix");
-                d.verify = t!("insight.spill.work_mem.verify");
+                d.detail = Message::paragraph(detail);
+                d.fix = message!("insight.spill.work_mem.fix");
+                d.verify = message!("insight.spill.work_mem.verify");
             }
             // MariaDB's ANALYZE counts a sort's merge passes: it didn't fit in sort_buffer_size.
             Some(PlanSpillAdvice::SortMergePasses) => {
@@ -78,20 +82,20 @@ pub(super) fn spill(cx: &Cx) -> Vec<Draft> {
                     None => t!("insight.spill.sort_buffer.title_unknown", op = &n.op),
                 };
                 let mut detail = vec![if passes.is_some() {
-                    t!("insight.spill.sort_buffer.detail")
+                    message!("insight.spill.sort_buffer.detail")
                 } else {
-                    t!("insight.spill.sort_buffer.detail_unknown")
+                    message!("insight.spill.sort_buffer.detail_unknown")
                 }];
                 if underestimated {
-                    detail.push(t!("insight.spill.sort_buffer.underestimated"));
+                    detail.push(message!("insight.spill.sort_buffer.underestimated"));
                 }
-                d.detail = detail.join(" ");
+                d.detail = Message::paragraph(detail);
                 d.fix = if passes.is_some() {
-                    t!("insight.spill.sort_buffer.fix")
+                    message!("insight.spill.sort_buffer.fix")
                 } else {
-                    t!("insight.spill.sort_buffer.fix_unknown")
+                    message!("insight.spill.sort_buffer.fix_unknown")
                 };
-                d.verify = t!("insight.spill.sort_buffer.verify");
+                d.verify = message!("insight.spill.sort_buffer.verify");
             }
             Some(PlanSpillAdvice::StatementMemoryGrant) => {
                 d.title = match culprit_model::plan::spill_pages(n) {
@@ -100,19 +104,19 @@ pub(super) fn spill(cx: &Cx) -> Vec<Draft> {
                     }
                     None => t!("insight.spill.tempdb.title", op = &n.op),
                 };
-                let mut detail = vec![t!("insight.spill.tempdb.detail", op = &n.op)];
+                let mut detail = vec![message!("insight.spill.tempdb.detail", op = &n.op)];
                 if underestimated {
-                    detail.push(t!("insight.spill.tempdb.underestimated"));
+                    detail.push(message!("insight.spill.tempdb.underestimated"));
                 }
                 detail.extend(statement_grant_detail(cx.plan));
-                d.detail = detail.join(" ");
-                d.fix = t!("insight.spill.tempdb.fix");
-                d.verify = t!("insight.spill.tempdb.verify");
+                d.detail = Message::paragraph(detail);
+                d.fix = message!("insight.spill.tempdb.fix");
+                d.verify = message!("insight.spill.tempdb.verify");
             }
             None => continue,
         }
         if n.kind == NodeKind::Sort {
-            d.fix = [d.fix, t!("insight.spill.fix.order")].join(" ");
+            d.fix = Message::append_paragraph(d.fix, message!("insight.spill.fix.order"));
         }
         out.push(d);
     }
@@ -121,7 +125,7 @@ pub(super) fn spill(cx: &Cx) -> Vec<Draft> {
 
 /// The selected actual plan owns these statement-level values. Never divide them among spilling operators or use
 /// requested/granted equality to infer adequate operator memory or the absence of concurrent demand.
-fn statement_grant_detail(plan: &Plan) -> Option<String> {
+fn statement_grant_detail(plan: &Plan) -> Option<Message> {
     if plan.kind != PlanKind::Actual {
         return None;
     }
@@ -134,13 +138,12 @@ fn statement_grant_detail(plan: &Plan) -> Option<String> {
         std::cmp::Ordering::Equal => catalog_key!("insight.spill.tempdb.grant.equal"),
         std::cmp::Ordering::Greater => catalog_key!("insight.spill.tempdb.grant.above"),
     };
-    let requested = format::bytes(culprit_model::plan::nonnegative(requested * 1024.0)?);
-    let granted = format::bytes(culprit_model::plan::nonnegative(granted * 1024.0)?);
-    Some(format!(
-        "{} {}",
-        culprit_model::i18n::t(message, &[("requested", requested.into()), ("granted", granted.into())]),
-        t!("insight.spill.tempdb.grant.scope")
-    ))
+    let requested = MessageValue::Bytes(culprit_model::plan::nonnegative(requested * 1024.0)?);
+    let granted = MessageValue::Bytes(culprit_model::plan::nonnegative(granted * 1024.0)?);
+    Some(Message::paragraph(vec![
+        Message::catalog(message, &[("requested", requested), ("granted", granted)]),
+        message!("insight.spill.tempdb.grant.scope"),
+    ]))
 }
 
 pub(super) fn parallel_skew(cx: &Cx) -> Vec<Draft> {
@@ -163,14 +166,14 @@ pub(super) fn parallel_skew(cx: &Cx) -> Vec<Draft> {
         let (workers, share) = (format::digits(workers.to_string()), format::percent(max / total));
         if rows.unit == ParallelWorkerUnit::Processes {
             d.title = t!("insight.parallel_skew.title_process", workers = workers, share = share, op = &n.op);
-            d.detail = t!("insight.parallel_skew.detail_process");
-            d.verify = t!("insight.parallel_skew.verify_process");
+            d.detail = message!("insight.parallel_skew.detail_process");
+            d.verify = message!("insight.parallel_skew.verify_process");
         } else {
             d.title = t!("insight.parallel_skew.title_thread", workers = workers, share = share, op = &n.op);
-            d.detail = t!("insight.parallel_skew.detail_thread");
-            d.verify = t!("insight.parallel_skew.verify_thread");
+            d.detail = message!("insight.parallel_skew.detail_thread");
+            d.verify = message!("insight.parallel_skew.verify_thread");
         }
-        d.fix = t!("insight.parallel_skew.fix");
+        d.fix = message!("insight.parallel_skew.fix");
         out.push(d);
     }
     out.sort_by(|a, b| b.impact.total_cmp(&a.impact));

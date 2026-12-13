@@ -21,6 +21,10 @@ impl ReportText {
         self.0.text()
     }
 
+    pub fn source(&self) -> Option<&Message> {
+        self.0.source()
+    }
+
     pub fn message(&self) -> Message {
         self.0.message()
     }

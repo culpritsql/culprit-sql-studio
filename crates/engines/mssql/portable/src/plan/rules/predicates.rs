@@ -2,6 +2,10 @@ use super::conversions::ConversionEvidence;
 use super::*;
 use crate::plan::{convert_calls, is_column_operand};
 use culprit_model::dialect::lexical::identifier_parts;
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
 
 const NOT_COLUMNS: &[&str] = &[
     "and",
@@ -412,22 +416,31 @@ impl MismatchAdvice {
     }
 
     pub fn fix(&self, column: Option<&str>, target: Option<&str>) -> String {
+        self.fix_message(column, target).render()
+    }
+    pub(super) fn fix_message(&self, column: Option<&str>, target: Option<&str>) -> Message {
         match self {
-            Self::ColumnTypes => mismatch_fix(column, target),
+            Self::ColumnTypes => mismatch_message(column, target),
             Self::TableValuedParameter { input, column, .. }
             | Self::TableValuedParameterCounterpart { input, input_column: column, .. } => {
-                t!("insight.implicit_conversion.fix_tvp", input = input, column = column)
+                message!("insight.implicit_conversion.fix_tvp", input = input, column = column)
             }
         }
     }
 
     pub fn summary(&self) -> Option<String> {
+        self.summary_message().map(|message| message.render())
+    }
+    pub(super) fn summary_message(&self) -> Option<Message> {
         match self {
             Self::ColumnTypes => None,
-            Self::TableValuedParameter { input, column, target } => {
-                Some(t!("insight.implicit_conversion.summary_tvp", input = input, column = column, target = target))
-            }
-            Self::TableValuedParameterCounterpart { input, input_column, column, target, .. } => Some(t!(
+            Self::TableValuedParameter { input, column, target } => Some(message!(
+                "insight.implicit_conversion.summary_tvp",
+                input = input,
+                column = column,
+                target = target
+            )),
+            Self::TableValuedParameterCounterpart { input, input_column, column, target, .. } => Some(message!(
                 "insight.implicit_conversion.summary_tvp_counterpart",
                 input = input,
                 input_column = input_column,
@@ -438,10 +451,13 @@ impl MismatchAdvice {
     }
 
     pub fn verification(&self) -> Option<String> {
+        self.verification_message().map(|message| message.render())
+    }
+    pub(super) fn verification_message(&self) -> Option<Message> {
         match self {
             Self::ColumnTypes => None,
             Self::TableValuedParameter { .. } | Self::TableValuedParameterCounterpart { .. } => {
-                Some(t!("insight.implicit_conversion.verify_tvp"))
+                Some(message!("insight.implicit_conversion.verify_tvp"))
             }
         }
     }
@@ -566,6 +582,9 @@ pub(super) fn same_type(now: &str, converted_to: &str) -> bool {
 /// from either side. Which side is right depends on the schema (a team that keeps text as Unicode changes the column),
 /// so both are offered. The one wording for every type mismatch, in plan insights and in findings.
 pub fn mismatch_fix(column: Option<&str>, target: Option<&str>) -> String {
+    mismatch_message(column, target).render()
+}
+fn mismatch_message(column: Option<&str>, target: Option<&str>) -> Message {
     let (named, col) = (super::known(column.is_some()), column.unwrap_or_default());
     let (typed, to) = (super::known(target.is_some()), target.unwrap_or_default());
     let unicode = target.is_some_and(|t| {
@@ -573,8 +592,19 @@ pub fn mismatch_fix(column: Option<&str>, target: Option<&str>) -> String {
         t.starts_with("nvarchar") || t.starts_with("nchar")
     });
     if unicode {
-        t!("insight.implicit_conversion.fix_unicode", named = named, column = col, target = to)
+        message!(
+            "insight.implicit_conversion.fix_unicode",
+            named = MessageValue::keyword(named),
+            column = col,
+            target = to
+        )
     } else {
-        t!("insight.implicit_conversion.fix", named = named, column = col, typed = typed, target = to)
+        message!(
+            "insight.implicit_conversion.fix",
+            named = MessageValue::keyword(named),
+            column = col,
+            typed = MessageValue::keyword(typed),
+            target = to
+        )
     }
 }

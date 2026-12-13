@@ -1,6 +1,6 @@
 //! Shared rendering and materiality for portable and owner contributions.
 
-use crate::{PlanPolicy, PlanRuleId, Severity};
+use crate::{PlanPolicy, PlanRuleId, Severity, i18n::Message};
 
 use super::{
     InsightArea, MATERIAL_MS, PlanIndexHint, PlanInsight, PlanNode, PortablePlan, SCAN_ROWS, does_real_work_for,
@@ -25,11 +25,10 @@ pub struct InsightDraft {
     /// `impact` is the rule's weight, not a share (see [`PlanInsight::fixed_weight`]).
     pub fixed_weight: bool,
     pub title: String,
-    pub detail: String,
-    pub fix: String,
-    pub fix_message: Option<crate::i18n::Message>,
+    pub detail: Message,
+    pub fix: Message,
     pub fix_sql: Option<crate::AdviceSql>,
-    pub verify: String,
+    pub verify: Message,
 }
 
 impl InsightDraft {
@@ -47,11 +46,10 @@ impl InsightDraft {
             cost_ms: None,
             fixed_weight: false,
             title: String::new(),
-            detail: String::new(),
-            fix: String::new(),
-            fix_message: None,
+            detail: Message::from(""),
+            fix: Message::from(""),
             fix_sql: None,
-            verify: String::new(),
+            verify: Message::from(""),
         }
     }
 
@@ -82,11 +80,10 @@ impl InsightDraft {
             nodes: self.nodes,
             index_hint: self.index_hint,
             title: self.title,
-            detail: self.detail,
-            fix: self.fix,
-            fix_message: self.fix_message,
+            detail: self.detail.into(),
+            fix: self.fix.into(),
             fix_sql: self.fix_sql,
-            verify: self.verify,
+            verify: self.verify.into(),
         }
     }
 

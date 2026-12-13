@@ -6,6 +6,8 @@
 //! (or an estimated plan) doesn't record something a rule needs, the rule stays silent and [`coverage_note_in`] says so in one
 //! sentence instead of pretending there's nothing to find.
 
+use culprit_model::i18n::Message;
+use culprit_model::{i18n::MessageValue, message};
 use std::collections::HashMap;
 
 use culprit_model::EngineId;
@@ -209,9 +211,9 @@ fn restrict_recorded(regenerated: &mut PlanInsights, recorded: &PlanInsights) {
             insight.scan_context = Some(true);
             insight.fix_sql = None;
             if insight.area == InsightArea::Index {
-                insight.fix = t!("core.redact.plan.index_context");
+                insight.fix = culprit_model::message!("core.redact.plan.index_context").into();
             }
-            insight.verify = t!("core.redact.plan.verify_context");
+            insight.verify = culprit_model::message!("core.redact.plan.verify_context").into();
         }
     }
 }
@@ -305,9 +307,9 @@ pub fn insights_in(input: PlanInput<'_>) -> Vec<PlanInsight> {
             let mut insight = d.finish(&cx);
             // An index for a table that is gone: nothing to create, whatever the plan read.
             if let Some(table) = table_gone_label(cx.plan, &insight, cx.input.policy()) {
-                insight.fix = t!("insight.table_gone.fix", table = table);
+                insight.fix = culprit_model::message!("insight.table_gone.fix", table = table).into();
                 insight.fix_sql = None;
-                insight.verify = t!("insight.table_gone.verify");
+                insight.verify = culprit_model::message!("insight.table_gone.verify").into();
             }
             out.push(insight);
         }
@@ -435,8 +437,8 @@ impl<'a> Cx<'a> {
 
     /// "45% of this plan's work." where the plan states the share of these steps ([`stated_share`]), else nothing: a
     /// cheap plan's or a guessed step's share of the cost isn't where the statement's work is.
-    fn work_sentence(&self, impact: f64, nodes: &[u32]) -> Option<String> {
-        self.states_share(nodes).then(|| t!("insight.work_share", share = format::percent(impact)))
+    fn work_sentence(&self, impact: f64, nodes: &[u32]) -> Option<Message> {
+        self.states_share(nodes).then(|| message!("insight.work_share", share = MessageValue::Percent(impact)))
     }
 
     /// Whether the plan states a share of its work for these steps: the one rule of [`stated_share`].
@@ -496,11 +498,10 @@ struct Draft {
     /// `impact` is the rule's weight, not a share (see [`PlanInsight::fixed_weight`]).
     fixed_weight: bool,
     title: String,
-    detail: String,
-    fix: String,
-    fix_message: Option<culprit_model::i18n::Message>,
+    detail: Message,
+    fix: Message,
     fix_sql: Option<culprit_model::AdviceSql>,
-    verify: String,
+    verify: Message,
 }
 
 impl Draft {
@@ -518,11 +519,10 @@ impl Draft {
             cost_ms: None,
             fixed_weight: false,
             title: String::new(),
-            detail: String::new(),
-            fix: String::new(),
-            fix_message: None,
+            detail: Message::from(""),
+            fix: Message::from(""),
             fix_sql: None,
-            verify: String::new(),
+            verify: Message::from(""),
         }
     }
 
@@ -553,11 +553,10 @@ impl Draft {
             nodes: self.nodes,
             index_hint: self.index_hint,
             title: self.title,
-            detail: self.detail,
-            fix: self.fix,
-            fix_message: self.fix_message,
+            detail: self.detail.into(),
+            fix: self.fix.into(),
             fix_sql: self.fix_sql,
-            verify: self.verify,
+            verify: self.verify.into(),
         }
     }
 
@@ -865,7 +864,7 @@ fn known(yes: bool) -> &'static str {
 
 /// Row counts read as whole rows once they're past a handful (14, not 14.0); averages below 10 keep a decimal.
 fn rows_text(n: f64) -> String {
-    if n >= 10.0 { format::count(n.round()) } else { format::count((n * 10.0).round() / 10.0) }
+    format::plan_rows(n).render_text()
 }
 
 /// Everything an operator compares: seek/index condition and filter.
@@ -976,9 +975,9 @@ pub(crate) fn with_owner<
     }
     for insight in &mut insights.items {
         if let Some(table) = table_gone_label(wire, insight, *owner.policy) {
-            insight.fix = t!("insight.table_gone.fix", table = table);
+            insight.fix = culprit_model::message!("insight.table_gone.fix", table = table).into();
             insight.fix_sql = None;
-            insight.verify = t!("insight.table_gone.verify");
+            insight.verify = culprit_model::message!("insight.table_gone.verify").into();
         }
     }
     if let Some(recorded) = recorded {

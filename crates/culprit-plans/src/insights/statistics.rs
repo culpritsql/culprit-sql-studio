@@ -2,6 +2,10 @@
 //! the estimate.
 
 use super::*;
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
 
 pub(super) fn misestimate(cx: &Cx) -> Vec<Draft> {
     if !cx.node_ids_unique {
@@ -91,42 +95,32 @@ fn output_misestimates(cx: &Cx) -> Vec<Draft> {
             let input = relational_input_kind(n);
             let access = input.and_then(|_| relational_inputs::AccessComparison::from_node(cx, n));
             let mut detail = vec![if let Some(input) = input {
-                t!("insight.misestimate.detail.relational_input", kind = input_key(input))
+                message!("insight.misestimate.detail.relational_input", kind = MessageValue::keyword(input_key(input)))
             } else if !consumers {
-                t!("insight.misestimate.detail.unused")
+                message!("insight.misestimate.detail.unused")
             } else if spill_above {
-                t!("insight.misestimate.detail.planned_spilled")
+                message!("insight.misestimate.detail.planned_spilled")
             } else {
-                t!("insight.misestimate.detail.planned")
+                message!("insight.misestimate.detail.planned")
             }];
             if let Some(access) = &access {
                 detail.push(access.detail());
                 detail.extend(access.root_output_detail(cx, n));
             }
             if input.is_none() && cols.len() >= 2 {
-                detail.push(t!("insight.misestimate.detail.correlated", columns = format::list(&cols)));
+                detail.push(message!("insight.misestimate.detail.correlated", columns = MessageValue::list(&cols)));
             } else if input.is_none() && on_expression {
-                detail.push(t!("insight.misestimate.detail.expression"));
+                detail.push(message!("insight.misestimate.detail.expression"));
             }
-            d.detail = detail.join(" ");
+            d.detail = Message::paragraph(detail);
             let target = n.advice_relation(cx.input.policy().plan).or_else(|| {
                 (n.op == "Filter")
                     .then(|| first_object_node(n).and_then(|node| node.advice_relation(cx.input.policy().plan)))
                     .flatten()
             });
-            let (fix, fix_message, sql) = match (input, target) {
-                (None, _) if parameters::access_mismatch(cx, n).is_some() => (parameters::access_advice(), None, None),
-                (Some(kind), _) => {
-                    let advice = relational_input_advice_message(kind, &subject_leaf);
-                    let message = match access.as_ref().map(relational_inputs::AccessComparison::investigation_message)
-                    {
-                        Some(investigation) => {
-                            culprit_model::i18n::Message::paragraph(vec![investigation, advice.clone()])
-                        }
-                        None => advice.clone(),
-                    };
-                    (advice.render(), Some(message), None)
-                }
+            let (fix, sql) = match (input, target) {
+                (None, _) if parameters::access_mismatch(cx, n).is_some() => (parameters::access_advice(), None),
+                (Some(kind), _) => (relational_input_advice_message(kind, &subject_leaf), None),
                 (None, Some(target)) if !unclassified_cast => {
                     let qualified = target.qualified_parts();
                     let columns = cols
@@ -145,18 +139,20 @@ fn output_misestimates(cx: &Cx) -> Vec<Draft> {
                         flavor: facts.flavor.as_deref(),
                         server_version: facts.server_version.as_deref(),
                     });
-                    (fix, None, sql)
+                    (fix, sql)
                 }
-                (None, _) => (t!("insight.misestimate.fix.below"), None, None),
+                (None, _) => (message!("insight.misestimate.fix.below"), None),
             };
-            d.fix = fix;
-            d.fix_message = fix_message;
-            if let Some(access) = &access {
-                d.fix = format!("{} {}", access.investigation(), d.fix);
-            }
+            d.fix = match access {
+                Some(access) => Message::prepend_paragraph(access.investigation_message(), fix),
+                None => fix,
+            };
             d.fix_sql = sql;
-            d.verify =
-                if input.is_some() { t!("insight.relational_input.verify") } else { t!("insight.misestimate.verify") };
+            d.verify = if input.is_some() {
+                message!("insight.relational_input.verify")
+            } else {
+                message!("insight.misestimate.verify")
+            };
             d
         })
         .collect()
@@ -210,10 +206,6 @@ fn input_key(kind: culprit_model::plan::RelationalInputKind) -> &'static str {
         TableValuedFunction => "tvf",
         Unknown => "unknown",
     }
-}
-
-pub(super) fn relational_input_advice(kind: culprit_model::plan::RelationalInputKind, table: &str) -> String {
-    relational_input_advice_message(kind, table).render()
 }
 
 pub(super) fn relational_input_advice_message(

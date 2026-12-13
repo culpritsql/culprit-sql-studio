@@ -181,6 +181,12 @@ pub fn bytes(value: f64) -> String {
     i18n::t(UNITS[unit], &[("n", Arg::Text(digits(n)))])
 }
 
+/// Plan estimates show tenths for small samples and whole rows otherwise.
+pub fn plan_rows(rows: f64) -> i18n::MessageValue {
+    let shown = if rows >= 10.0 { rows.round() } else { (rows * 10.0).round() / 10.0 };
+    i18n::MessageValue::Count(shown)
+}
+
 pub fn count(value: f64) -> String {
     if !value.is_finite() {
         return "0".to_string();

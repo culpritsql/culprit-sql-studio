@@ -5,7 +5,7 @@ use crate::i18n::{Message, MessageValue};
 
 /// Closed allow-list of separators permitted on `Message::Sequence` across redaction boundaries.
 pub fn is_allowed_sequence_separator(separator: &str) -> bool {
-    matches!(separator, "" | " " | ", " | "\n" | "\n\n" | ": " | " · ")
+    matches!(separator, "" | " " | ", " | "\n" | "\n\n" | ": " | "; " | " · ")
 }
 
 /// Maximum total ASCII digits accepted in [`is_valid_digits`] (matches `u128::MAX` width).

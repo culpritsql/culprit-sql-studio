@@ -168,14 +168,17 @@ impl PlanPolicy {
         self.plan.leading_wildcard_advice
     }
 
-    pub fn non_sargable_advice(self, input: crate::NonSargableAdviceInput<'_>) -> String {
+    pub fn non_sargable_advice(self, input: crate::NonSargableAdviceInput<'_>) -> crate::i18n::Message {
         (self.plan.non_sargable_advice)(input)
     }
 
-    pub fn statistics_advice(self, input: crate::StatisticsAdviceInput<'_>) -> (String, Option<crate::AdviceSql>) {
+    pub fn statistics_advice(
+        self,
+        input: crate::StatisticsAdviceInput<'_>,
+    ) -> (crate::i18n::Message, Option<crate::AdviceSql>) {
         match self.plan.statistics_advice {
             Some(advice) => advice(input),
-            None => (crate::t!("insight.misestimate.fix.refresh", table = input.table_label()), input.refresh()),
+            None => (crate::message!("insight.misestimate.fix.refresh", table = input.table_label()), input.refresh()),
         }
     }
 

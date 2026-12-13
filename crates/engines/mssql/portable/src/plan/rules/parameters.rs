@@ -1,5 +1,9 @@
 use super::*;
 use culprit_model::plan_facts::{PlanParameter, PlanParameterComparison, PlanParameterContext};
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RetainedParameterMechanism {
@@ -138,11 +142,11 @@ fn bound_access_mismatch<'a>(cx: &Cx<'a>, node: &PlanNode) -> Option<ParameterAc
     comparison.underestimated().then_some(ParameterAccess { parameter, comparison })
 }
 
-fn parameter_label(parameter: &PlanParameter) -> String {
+fn parameter_label(parameter: &PlanParameter) -> Message {
     let name = parameter.name.as_deref().expect("a valid comparison requires its native parameter name");
     match parameter.data_type.as_deref() {
-        Some(data_type) => t!("insight.parameter_context.named_type", parameter = name, data_type = data_type),
-        None => t!("insight.parameter_context.unknown_type", parameter = name),
+        Some(data_type) => message!("insight.parameter_context.named_type", parameter = name, data_type = data_type),
+        None => message!("insight.parameter_context.unknown_type", parameter = name),
     }
 }
 
@@ -305,12 +309,12 @@ pub(super) struct GrantInput<'a> {
 }
 
 impl GrantInput<'_> {
-    pub(super) fn detail(&self, grammar: &culprit_model::GrammarProfile) -> String {
-        t!(
+    pub(super) fn detail(&self, grammar: &culprit_model::GrammarProfile) -> Message {
+        message!(
             "insight.memory_grant.tvp.input",
             input = what_for(self.node, grammar),
-            estimated = rows_text(self.comparison.estimated),
-            actual = rows_text(self.comparison.actual)
+            estimated = format::plan_rows(self.comparison.estimated),
+            actual = format::plan_rows(self.comparison.actual)
         )
     }
 }
@@ -440,22 +444,21 @@ impl<'a> LookupWork<'a> {
             return;
         }
         draft.nodes.push(self.join.id);
-        draft.detail = format!(
-            "{} {} {}",
+        draft.detail = Message::paragraph(vec![
             draft.detail,
-            t!(
+            message!(
                 "insight.parameter_lookup.detail",
                 parameter = parameter_label(self.parameter),
-                estimated = rows_text(self.estimated),
-                actual = rows_text(self.actual),
-                node = format::digits(self.lookup.id.to_string()),
-                executions = format::count(self.executions),
-                reads = format::count(self.logical_reads)
+                estimated = format::plan_rows(self.estimated),
+                actual = format::plan_rows(self.actual),
+                node = MessageValue::Digits(self.lookup.id.to_string()),
+                executions = MessageValue::Count(self.executions),
+                reads = MessageValue::Count(self.logical_reads)
             ),
-            t!("insight.parameter_lookup.limit")
-        );
-        draft.fix = t!("insight.parameter_lookup.fix", covering = &draft.fix);
-        draft.verify = t!("insight.parameter_lookup.verify");
+            message!("insight.parameter_lookup.limit"),
+        ]);
+        draft.fix = message!("insight.parameter_lookup.fix", covering = &draft.fix);
+        draft.verify = message!("insight.parameter_lookup.verify");
     }
 }
 

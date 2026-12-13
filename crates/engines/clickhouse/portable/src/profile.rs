@@ -23,6 +23,7 @@ use culprit_model::{
     ServerPolicyInput, SessionIdFormat, SettingChange, StatisticsFreshness, StorageFileGrouping, StorageWaitComparison,
     TextSpec, UnstableQueryGuidance, WriteLog, catalog_key, key, t,
 };
+use culprit_model::{i18n::Message, message};
 
 use crate::dialect::validate_session_id;
 use crate::{ClickHouse, ID};
@@ -659,16 +660,16 @@ fn classify_maintenance(tokens: &[SqlToken<'_>]) -> culprit_model::Result<Option
         .then_some(MaintenanceKind::TableOptimize))
 }
 
-fn leading_wildcard_wording(_: &str, _: &str) -> String {
-    culprit_model::t!("core.engines.clickhouse.sort_key")
+fn leading_wildcard_wording(_: bool, _: &str) -> Message {
+    message!("core.engines.clickhouse.sort_key")
 }
 
-fn non_sargable_advice(_: culprit_model::NonSargableAdviceInput<'_>) -> String {
-    culprit_model::t!("core.engines.clickhouse.sort_key")
+fn non_sargable_advice(_: culprit_model::NonSargableAdviceInput<'_>) -> Message {
+    message!("core.engines.clickhouse.sort_key")
 }
 
-fn statistics_advice(_: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<culprit_model::AdviceSql>) {
-    (culprit_model::t!("core.engines.clickhouse.sort_key"), None)
+fn statistics_advice(_: culprit_model::StatisticsAdviceInput<'_>) -> (Message, Option<culprit_model::AdviceSql>) {
+    (message!("core.engines.clickhouse.sort_key"), None)
 }
 
 /// ClickHouse `system.processes` has no persistent server session incarnation; its running-query

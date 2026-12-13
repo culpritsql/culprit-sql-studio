@@ -212,7 +212,7 @@ pub(super) fn project(
 
 fn append_reasons(entry: &mut crate::IncidentHistoryEntry, reasons: impl IntoIterator<Item = Message>) {
     for reason in reasons {
-        if !entry.reasons.iter().any(|existing| existing.message() == reason) {
+        if !entry.reasons.iter().any(|existing| existing.source() == Some(&reason)) {
             entry.reasons.push(reason.into());
         }
     }
