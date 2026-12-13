@@ -1,5 +1,6 @@
 //! Native binding of archive replay. No reader, transport or credentials enter these projections.
-use super::{BuiltinWarehouseProjection, BuiltinWarehouseReplies, telemetry};
+use super::telemetry::{self, OperationalWindows};
+use super::{BuiltinWarehouseProjection, BuiltinWarehouseReplies};
 use crate::{
     CollectedQueryWindowAnalysis, DerivedChange, DerivedFinding, DerivedIncident, Plan, WarehouseAnalysisLimitations,
     WindowPublishedAnalysis, WindowTelemetry,
@@ -87,7 +88,7 @@ impl ArchiveDomain for NativeRange {
     type Plan = Plan;
     type Replies = BuiltinWarehouseReplies;
     type Pipeline = Pipeline;
-    type Qualified = telemetry::OperationalWindows;
+    type Qualified = OperationalWindows;
 
     fn pipeline() -> Self::Pipeline {
         Pipeline::builtin()
