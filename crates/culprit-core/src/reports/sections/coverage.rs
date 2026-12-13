@@ -17,6 +17,10 @@ impl DetailCoverage {
         Self { title: title.into(), sources: SectionCoverage::default(), observed_rows: None }
     }
 
+    fn titled(title: &ReportText, saved: Option<&SectionHeader>) -> Self {
+        Self::new(title.matching_localized(saved.map(|header| &header.title)).clone())
+    }
+
     fn from_reports<T>(reports: &[T], title: impl FnOnce(&T) -> &str) -> Self {
         // Empty retained collections carry no original from which to claim a title or a count.
         Self::new(reports.first().map(title).unwrap_or_default())
@@ -114,7 +118,7 @@ impl SharedDetail {
                 Ok(coverage)
             }
             Self::JobHistory(item) => {
-                let mut coverage = DetailCoverage::new(item.title.as_str()).measured(item.observed_rows);
+                let mut coverage = DetailCoverage::titled(&item.title, saved).measured(item.observed_rows);
                 coverage.outcomes(&item.sources);
                 Ok(coverage)
             }
@@ -344,7 +348,7 @@ impl NativeDetail {
                 Ok(coverage)
             }
             Self::TaskSpace(item) => {
-                let mut coverage = DetailCoverage::new(item.title.as_str());
+                let mut coverage = DetailCoverage::titled(&item.title, saved);
                 coverage.record(saved, source_id::TASK_SPACE, item.source_state, item.source_reason.as_ref())?;
                 Ok(coverage)
             }

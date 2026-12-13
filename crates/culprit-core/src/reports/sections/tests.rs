@@ -1,4 +1,4 @@
-use super::{ReportSection, SectionSet, SharedDetail};
+use super::{NativeDetail, ReportSection, SectionSet, SharedDetail};
 use culprit_model::{LocalizedText, SectionProvenance, SourceId, SourceOutcome, SourceState, UtcInstant, message};
 use serde_json::{Value, json};
 
@@ -9,13 +9,16 @@ fn counters(state: SourceState, reason: LocalizedText) -> ReportSection {
         reason: Some(reason),
     };
     let report = crate::analysis::counter_ratios::explain(&[], Some(&source), true).unwrap();
-    let origin = SectionProvenance {
+    SharedDetail::CounterRatios(Box::new(report)).bind(origin()).unwrap()
+}
+
+fn origin() -> SectionProvenance {
+    SectionProvenance {
         engine: culprit_portable_roster::engine_ids::MSSQL,
         scan_id: None,
         database: None,
         taken_at: UtcInstant::parse("2026-03-01T10:00:00Z").unwrap(),
-    };
-    SharedDetail::CounterRatios(Box::new(report)).bind(origin).unwrap()
+    }
 }
 
 fn reload(saved: Value) -> culprit_model::Result<SectionSet> {
@@ -23,6 +26,20 @@ fn reload(saved: Value) -> culprit_model::Result<SectionSet> {
     let mut sections = SectionSet::default();
     sections.insert(section)?;
     Ok(sections)
+}
+
+#[test]
+fn a_typed_detail_title_is_bound_and_checked_across_display_only_replay() {
+    let owner = crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL);
+    let tasks = crate::analysis::task_space::explain(&[], None, owner).unwrap();
+    let report = NativeDetail::TaskSpace(Box::new(tasks)).bind(origin()).unwrap();
+    let title = message!("view.task_space.title");
+    assert_eq!(report.header().title.source(), Some(&title));
+    let mut saved = serde_json::to_value(report).unwrap();
+    let restored = reload(saved.clone()).unwrap();
+    assert_eq!(restored.iter().next().unwrap().header().title.source(), Some(&title));
+    saved["detail"]["body"]["title"] = json!("foreign title");
+    assert!(reload(saved).is_err());
 }
 
 #[test]
