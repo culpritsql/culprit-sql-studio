@@ -46,12 +46,11 @@ impl CostFixture {
         &self,
         budget: CollectionBudget,
     ) -> culprit_model::Result<crate::read::measurement::MeasuredRead> {
-        crate::test_support::measured_read_with_receipt(
+        crate::test_support::measured_read_with_observer(
             self.pool.clone(),
             self.port,
             config(self.port, &self.database, self.password.expose_secret(), "culprit-cost-observer"),
             budget,
-            self.receipts.read_work,
         )
         .await
     }

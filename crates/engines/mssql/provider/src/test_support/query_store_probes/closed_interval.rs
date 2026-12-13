@@ -59,11 +59,10 @@ impl Window {
 }
 
 #[cfg(feature = "native-test-support")]
-pub async fn seed_closed_interval<M: serde::Serialize>(
+pub async fn seed_closed_interval(
     fixture: &OwnedSourceFixture,
     directory: &Path,
     cancellation: &CollectionCancellation,
-    bind_metrics: fn(crate::SourceReadMetrics) -> M,
 ) -> Result<(NativeQueryIdentity, TelemetryInterval)> {
     let mut reader = ReadSession::new(
         fixture.pool.clone(),
@@ -75,16 +74,9 @@ pub async fn seed_closed_interval<M: serde::Serialize>(
             reader.query(CONFIGURE, vec![], 1).await.map_err(ReadError::into_error)
         })
         .await?;
-        let originals = seed(
-            fixture,
-            directory,
-            cancellation,
-            1,
-            ProbePolicy::OwnedApplication,
-            "query-history-owned-probe",
-            bind_metrics,
-        )
-        .await?;
+        let originals =
+            seed(fixture, directory, cancellation, 1, ProbePolicy::OwnedApplication, "query-history-owned-probe")
+                .await?;
         if originals.len() != 1 {
             return Err(invalid_data());
         }
@@ -118,7 +110,7 @@ pub async fn seed_closed_interval<M: serde::Serialize>(
         directory,
         "query-history-closed-window",
         &json!({
-            "queries":reader.queries(),"read_metrics":reader.source_metrics().map(bind_metrics),"client_elapsed_ms":started.elapsed().as_secs_f64()*1000.0,
+            "queries":reader.queries(),"read_metrics":reader.source_metrics(),"client_elapsed_ms":started.elapsed().as_secs_f64()*1000.0,
             "shutdown":shutdown_state(shutdown),"panicked":outcome.is_err(),"cancelled":cancellation.is_cancelled(),
             "error":outcome.as_ref().ok().and_then(|result|result.as_ref().err()).map(|error|error.code),
             "error_detail":outcome.as_ref().ok().and_then(|result|result.as_ref().err()).and_then(|error|error.detail),
