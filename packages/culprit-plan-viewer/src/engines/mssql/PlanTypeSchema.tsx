@@ -1,7 +1,8 @@
 import { ChevronDown, TableProperties } from "lucide-react";
 import { useId, type ReactNode } from "react";
-import { digits, t } from "./host.js";
-import type { MssqlCurrentTableType, Plan } from "./types.js";
+import { digits, t } from "../../host.js";
+import type { Plan } from "../../types.js";
+import type { MssqlCurrentTableType } from "./types.js";
 
 const MAX_TYPES = 8;
 const MAX_PARAMETERS = 16;

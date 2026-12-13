@@ -1,12 +1,7 @@
 export { ActualSummary } from "./ActualSummary.js";
 export { DeadlockGraph } from "./DeadlockGraph.js";
 export { DeadlockViewer, deadlockPatternLabel, deadlockWhen, type DeadlockViewerProps } from "./DeadlockViewer.js";
-export { DocdbWork } from "./DocdbWork.js";
-export {
-  ExtendedEventsViewer,
-  type ExtendedEventsFilter,
-  type ExtendedEventsViewerProps,
-} from "./ExtendedEventsViewer.js";
+export * from "./engines/index.js";
 export {
   actualFacts,
   allNodes,
@@ -44,7 +39,6 @@ export { PlanObjects } from "./PlanObjects.js";
 export { PlanOperations } from "./PlanOperations.js";
 export { PlanRaw } from "./PlanRaw.js";
 export { LookToggle, PlanSurface, rememberedLook, rememberLook, type PlanLook } from "./PlanSurface.js";
-export { PlanTypeSchema } from "./PlanTypeSchema.js";
 export { NodeProps, PlanTree, PlanView, planKindLabel, predicateLabel, shortPredicate } from "./PlanView.js";
 export { PlanViewer, type PlanViewerProps, type PlanViewerTheme } from "./PlanViewer.js";
 export { Prose } from "./Prose.js";
@@ -53,23 +47,18 @@ export type {
   ActivityClient,
   AnyNativePlan,
   ChangeKind,
-  ClickHousePlanFacts,
   Deadlock,
   DeadlockFix,
   DeadlockPattern,
   DeadlockProcess,
   DeadlockResource,
   DefinitionPayload,
-  DocdbMetrics,
   Engine,
   ExtendedEventsBatch,
   ExtendedEventsFormat,
   ImportedEventDeadlock,
   ImportedEventLocation,
   InsightArea,
-  MssqlExtendedEventKind,
-  MssqlExtendedEventObservation,
-  MssqlPlanFacts,
   NativeLogIssue,
   NativeLogLimits,
   NativeLogProblem,
@@ -95,5 +84,4 @@ export type {
   Scenario,
   ScenarioKind,
   Severity,
-  YugabytePlanFacts,
 } from "./types.js";
