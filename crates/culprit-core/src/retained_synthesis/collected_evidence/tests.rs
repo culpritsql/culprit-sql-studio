@@ -835,6 +835,9 @@ async fn borrowed_query_analysis_distinguishes_unselected_runtime_from_an_empty_
     let unavailable = analyze_in(&definitions, None, &pipeline, &roster).unwrap();
     assert!(unavailable.analyses[0].runtime_totals.is_none());
     assert!(unavailable.analyses[0].workload.is_none());
+    assert!(unavailable.analyses[0].limitations.iter().any(|entry| {
+        entry.reason == culprit_model::derived_diagnosis::CollectedAnalysisLimit::RuntimeDenominatorUnavailable
+    }));
 }
 
 #[tokio::test]
@@ -902,7 +905,7 @@ async fn borrowed_query_analysis_requires_the_original_scope_runtime_receipts_an
     input.gaps.push(EvidenceGap {
         stream: Some(TelemetryStream::QueryRuntime),
         batch_id: Some(row.batch_id().into()),
-        row_ordinal: Some(row.row_ordinal()),
+        row_ordinal: Some(row.row_ordinal() + 1),
         reason: culprit_protocol::EvidenceGapReason::MissingRows,
     });
     let partial = analyze(&input).unwrap();

@@ -55,8 +55,9 @@ pub fn analyze_with_limit_in(
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     roster: &Roster,
 ) -> Result<CollectedQueryAnalysis> {
-    validation::warehouse_capture(capture)?;
+    culprit_evidence::original_projection::references::validate_capture(capture)?;
     let original = capture.verified_original()?;
+    let (database, _) = validation::capture(&original)?;
     let mut analysis = CollectedQueryAnalysis {
         context: culprit_evidence::original_projection::context::from_capture(capture),
         requested_population: population.cloned(),
@@ -65,6 +66,7 @@ pub fn analyze_with_limit_in(
     let retained = json_size(&analysis, limit).map_err(output_size_error)?;
     analysis.analyses = analyze_original_with_limit(
         &original,
+        database,
         population,
         limit - retained,
         &AnalysisPolicy {
@@ -109,8 +111,10 @@ fn analyze_original_with_catalogs_impl(
     roster: &Roster,
     inspect: &mut dyn FnMut(&crate::Report) -> Result<()>,
 ) -> Result<Vec<CollectedQueryAnalysisResult>> {
+    let (database, _) = validation::capture(capture)?;
     analyze_original_with_limit(
         capture,
+        database,
         None,
         MAX_RETAINED_ANALYSIS_BYTES - 2,
         &AnalysisPolicy { analysis_key, pipeline, origin: AnalysisOrigin::RetainedInput, catalogs },
@@ -143,13 +147,13 @@ pub fn settings_snapshot_in(
 }
 fn analyze_original_with_limit(
     capture: &dyn OriginalProjection<NativeProjection>,
+    database: &culprit_model::identity::DatabaseIdentity,
     population: Option<&culprit_model::identity::NativeIdentity>,
     limit: usize,
     policy: &AnalysisPolicy<'_>,
     roster: &Roster,
     inspect: &mut dyn FnMut(&crate::Report) -> Result<()>,
 ) -> Result<Vec<CollectedQueryAnalysisResult>> {
-    let database = validation::capture(capture)?;
     let selected = history::index(capture, population)?;
     let definitions = validation::Definitions::new(capture)?;
     policy.catalogs.require_primary(capture)?;
@@ -158,7 +162,7 @@ fn analyze_original_with_limit(
     let mut retained = 0usize;
     for rows in selected.populations() {
         let prepared = history::prepare(capture, &definitions, rows, engine)?;
-        let result = finish_population(capture, &database, prepared, policy, engine, inspect)?;
+        let result = finish_population(capture, database, prepared, policy, engine, inspect)?;
         let comma = usize::from(!results.is_empty());
         let remaining = limit
             .checked_sub(retained)

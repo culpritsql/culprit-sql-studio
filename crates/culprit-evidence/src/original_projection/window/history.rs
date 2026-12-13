@@ -109,12 +109,17 @@ impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
             history.population_catalog.as_ref().is_some_and(|catalog| !catalog.has_complete_membership());
         // Missing runtime or unresolved references withhold the denominator. An unread
         // definition body does not erase the cost of its measured executions.
-        if !capture.gaps().iter().any(|gap| gap.stream.is_none_or(|stream| stream == TelemetryStream::QueryRuntime)) {
+        if crate::original_projection::references::stream_complete(capture, TelemetryStream::QueryRuntime) {
             prepared.totals = CapturedTotals::from_measurements(
                 &history.interval,
                 self.runtime.iter().map(|(_, row)| *row),
                 |references| Ok(resolve(references)?.query.map(|query| query.origin)),
             )?;
+        } else {
+            prepared.partial = true;
+            if self.runtime.is_empty() {
+                limitations.push(Limitation::new(None, Limit::RuntimeDenominatorUnavailable));
+            }
         }
         let groups = self.group(&resolve, limitations, &mut prepared.partial)?;
         let mut queries = BTreeMap::new();

@@ -48,8 +48,7 @@ impl<'a> WaitProjection<'a> {
             }
         }
         // A selected, published empty batch is complete. An unselected or missing family is unknown.
-        let family_complete = capture.selected_streams().any(|stream| stream == TelemetryStream::QueryWaits)
-            && !capture.gaps().iter().any(|gap| gap.stream.is_none_or(|stream| stream == TelemetryStream::QueryWaits));
+        let family_complete = super::references::stream_complete(capture, TelemetryStream::QueryWaits);
         if !family_complete {
             report(CollectedAnalysisLimit::WaitFamilyIncomplete);
         }

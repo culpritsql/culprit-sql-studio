@@ -46,7 +46,7 @@ pub fn analyze_window_with_in(
     for capture in captures {
         check()?;
         if capture.source().query_history().is_some() {
-            validation::warehouse_capture(capture)?;
+            culprit_evidence::original_projection::references::validate_capture(capture)?;
         }
     }
     let originals = captures.iter().map(|capture| capture.verified_original()).collect::<Result<Vec<_>>>()?;
@@ -173,8 +173,8 @@ fn section(
         origin: culprit_model::analysis_provenance::AnalysisOrigin::ArchivedTelemetry,
         catalogs: catalog.as_ref(),
     };
-    let database = validation::capture(original)?;
-    let analysis = finish_population(original, &database, prepared, &policy, engine, &mut |_| Ok(()))?;
+    let database = original.source().target.database().ok_or_else(|| locate_error!(invalid()))?;
+    let analysis = finish_population(original, database, prepared, &policy, engine, &mut |_| Ok(()))?;
     let analysis_id = digest(
         &serde_json::to_vec(&(
             WINDOW_RULES_VERSION,

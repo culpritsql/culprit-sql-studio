@@ -1,5 +1,8 @@
 //! Receipt validation binds an exact historical position to its authenticated capture.
-use super::{ExportProjection, OriginalProjection, OriginalProjectionRecord, invalid};
+use super::{
+    CaptureDomain, ExportCapture, ExportProjection, OriginalProjection, OriginalProjectionRecord,
+    OriginalProjectionTypes, invalid,
+};
 use crate::analytical::evidence::{EvidenceCapture, EvidenceDomain, VerifiedEvidenceRecord};
 use culprit_model::{Result, error_detail::DeliveryProblem, locate_error, time::ObservationBounds, valid_digest};
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, ExportedRecord, RetainedRecord, TelemetryStream};
@@ -74,6 +77,54 @@ pub fn selected_record<'a, D: EvidenceDomain>(
     Ok(None)
 }
 
+/// An unrequested family has no measurement. A gap in another family leaves this one intact.
+pub(crate) fn stream_complete<D: OriginalProjectionTypes>(
+    original: &dyn OriginalProjection<D>,
+    stream: TelemetryStream,
+) -> bool {
+    original.selected_streams().any(|selected| selected == stream)
+        && !original.gaps().iter().any(|gap| gap.stream.is_none_or(|missing| missing == stream))
+}
+
+/// Replay the original positions and payloads under their authenticated source.
+/// A physically valid fragment can lack a diagnostic record ID, so use the row
+/// receipt directly instead of requiring a resolved diagnostic reference.
+pub fn validate_projection<Row: RetainedRecord>(
+    original: &dyn OriginalProjection<ExportProjection<Row>>,
+    scope_id: &str,
+    streams: &[TelemetryStream],
+) -> Result<()> {
+    let capture = original.original();
+    if !capture.is_valid()
+        || capture.source_scope_id != scope_id
+        || ObservationBounds::new(original.collected_from(), original.collected_until()).is_none()
+    {
+        return Err(locate_error!(invalid()));
+    }
+    let domain = ExportCapture::<Row>::new();
+    let mut selected = Vec::new();
+    let mut admitted = 0;
+    for stream in original.selected_streams() {
+        if !streams.contains(&stream) || selected.contains(&stream) {
+            return Err(locate_error!(invalid()));
+        }
+        selected.push(stream);
+        for row in ordered_positions(original, stream)? {
+            let ordinal = row.row_ordinal().checked_add(1).ok_or_else(|| locate_error!(invalid()))?;
+            if domain.receipt(row.row(), ordinal)?.payload_digest != row.native_payload_sha256()
+                || !domain.matches_source(original.source(), &capture.capture, row.row())?
+            {
+                return Err(locate_error!(invalid()));
+            }
+            admitted += 1;
+        }
+    }
+    if selected.is_empty() || admitted != original.records().len() {
+        return Err(locate_error!(invalid()));
+    }
+    Ok(())
+}
+
 type SelectedRows<'a, Row> = Vec<&'a OriginalProjectionRecord<'a, ExportedRecord<Row>>>;
 
 /// Order one selected stream by the original zero-based ordinal. A gap can withhold positions,
@@ -85,20 +136,30 @@ pub fn ordered_stream<Row: RetainedRecord>(
     if !original.selected_streams().any(|selected| selected == stream) {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
+    let selected = ordered_positions(original, stream)?;
+    for row in &selected {
+        if row.row().payload_sha256()? != row.native_payload_sha256() {
+            return Err(locate_error!(invalid()));
+        }
+    }
+    Ok(selected)
+}
+
+fn ordered_positions<Row: RetainedRecord>(
+    original: &dyn OriginalProjection<ExportProjection<Row>>,
+    stream: TelemetryStream,
+) -> Result<SelectedRows<'_, Row>> {
     let count = original.captured_rows(stream).ok_or_else(|| locate_error!(invalid()))?;
     let mut selected = original.records().iter().filter(|row| row.row().record.stream() == stream).collect::<Vec<_>>();
     selected.sort_unstable_by_key(|row| row.row_ordinal());
-    if (original.is_read_complete() && selected.len() != count as usize)
+    if (stream_complete(original, stream) && selected.len() != count as usize)
         || selected.windows(2).any(|pair| pair[0].row_ordinal() == pair[1].row_ordinal())
     {
         return Err(locate_error!(invalid()));
     }
     for row in &selected {
         let export = row.row();
-        if row.row_ordinal() >= count
-            || export.capture != *original.capture()
-            || export.payload_sha256()? != row.native_payload_sha256()
-        {
+        if row.row_ordinal() >= count || export.capture != original.original().capture {
             return Err(locate_error!(invalid()));
         }
     }
