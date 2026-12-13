@@ -2,7 +2,6 @@ import type { ReactElement, ReactNode } from "react";
 import type { GenericSection } from "../gen/GenericSection";
 import type { JobEntryRow } from "../gen/JobEntryRow";
 import type { JobsSection } from "../gen/JobsSection";
-import type { MaintenanceProgressReport } from "../gen/MaintenanceProgressReport";
 import type { Metric } from "../gen/Metric";
 import type { Report } from "../gen/Report";
 import type { ReportSection } from "../gen/ReportSection";
@@ -10,6 +9,7 @@ import type { SectionCell } from "../gen/SectionCell";
 import type { SectionEntry } from "../gen/SectionEntry";
 import type { SectionHeader } from "../gen/SectionHeader";
 import type { SectionValue } from "../gen/SectionValue";
+import type { SharedDetail } from "../gen/SharedDetail";
 import { digits, findingMetric, metric } from "../lib/format";
 import { t } from "../lib/i18n";
 import { NativeValue, nativeTextPreview } from "./NativeObservationFields";
@@ -64,6 +64,8 @@ export function JobsSectionView({ section }: { section: JobsSection<JobEntryRow>
       </dl>
     </Entry>} />;
 }
+
+type MaintenanceProgressReport = Extract<SharedDetail, { kind: "maintenance_progress" }>["body"];
 
 function MaintenanceProgress({ header, report }: { header: SectionHeader; report: MaintenanceProgressReport }) {
   return <SectionFrame header={header} summary={report.summary} limitations={report.limitations}
