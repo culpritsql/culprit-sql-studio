@@ -1,5 +1,6 @@
 //! Discover eligible collections only after observing the native shared resource.
 use super::*;
+use culprit_mssql_knowledge::database_identity::profile;
 use culprit_mssql_knowledge::resources::DiscoveredResource;
 pub(crate) async fn discover_resources(
     pool: Arc<Pool>,
@@ -24,7 +25,7 @@ pub(super) async fn discover_with_io<R: NativeRead>(
 ) -> Result<Option<DiscoveredResource>> {
     match kind {
         SharedResourceKind::Pool => {
-            description::ensure_supported(reader).await?;
+            profile::ensure_supported(reader).await?;
             let (membership, observed_at) = resources::pool::identity(reader).await?;
             Ok(membership.pool.map(|pool| DiscoveredResource {
                 identity: pool.identity,

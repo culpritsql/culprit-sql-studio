@@ -1,14 +1,16 @@
 //! Shared resource-history lifecycle; native scopes own identity, interpretation and primary policy.
-use super::{decode, description, resource_rows::ResourcePager};
+use super::resource_rows::ResourcePager;
 use crate::conn::Pool;
 use crate::read::{NativeRead, ReadError, ReadResult, ReadSession as Session};
 use crate::resources::{self, Inventory, Window};
 use async_trait::async_trait;
 use culprit_model::{DatabaseIdentity, Result, SharedResourceKind};
+use culprit_mssql_knowledge::database_identity::profile;
 use culprit_mssql_knowledge::resources::history::{
     ResourceHistoryHeader, ResourceHistoryInventory, ResourceHistoryPage, ResourceHistorySample,
 };
 use culprit_mssql_knowledge::resources::readable_history::MssqlResourceReplicaRole;
+use culprit_mssql_knowledge::row::invalid_data;
 use culprit_protocol::{
     CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, SourceShutdown, TelemetryStream,
 };
@@ -194,7 +196,7 @@ impl ResourceHistorySelection {
         if !matches!(&subject, CollectionSubject::Database)
             && !matches!(&subject, CollectionSubject::Shared {resource} if resource.engine == culprit_mssql_knowledge::ID && resource.kind == SharedResourceKind::Pool)
         {
-            return Err(decode::malformed());
+            return Err(invalid_data());
         }
         Ok(Self { subject, window: Window::new(bounds.0, bounds.1)?, budget })
     }
@@ -255,7 +257,7 @@ impl<R: NativeRead, S: ResourceScope + Sync> NativeHistoryCapture for ResourceRe
     type Work = crate::SourceReadMetrics;
 
     async fn observe(&mut self) -> Result<ResourceHistoryHeader> {
-        description::ensure_supported(&mut self.session).await?;
+        profile::ensure_supported(&mut self.session).await?;
         let context = self.scope.identity(&mut self.session).await?;
         let target = self.scope.target(&context);
         if !self.selection.subject.accepts(&target) {
@@ -277,7 +279,7 @@ impl<R: NativeRead, S: ResourceScope + Sync> NativeHistoryCapture for ResourceRe
     }
     async fn read_page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<ResourceHistoryPage> {
         if stream != TelemetryStream::ResourceSamples {
-            return Err(decode::malformed());
+            return Err(invalid_data());
         }
         self.pager.check_cursor(cursor)?;
         if let Some(stop) = self.coverage_stop {
@@ -285,18 +287,18 @@ impl<R: NativeRead, S: ResourceScope + Sync> NativeHistoryCapture for ResourceRe
         }
         let rows_per_page =
             self.selection.budget.page_rows.min((self.selection.budget.page_bytes / ENCODED_ROW_ALLOWANCE).max(1));
-        let context = self.context.as_ref().ok_or_else(decode::malformed)?;
+        let context = self.context.as_ref().ok_or_else(invalid_data)?;
         match self.scope.page(&mut self.session, context, &self.selection.window, cursor, rows_per_page).await {
             Ok(rows) => self
                 .scope
-                .validate_page(context, self.inventory.as_ref().ok_or_else(decode::malformed)?, &rows)
+                .validate_page(context, self.inventory.as_ref().ok_or_else(invalid_data)?, &rows)
                 .and_then(|_| self.pager.accept(rows, rows_per_page)),
             Err(ReadError::Stopped(reason)) => Ok(ResourceHistoryPage::Stopped(reason)),
             Err(ReadError::Source(error)) => Err(error),
         }
     }
     async fn recheck(&mut self) -> Result<bool> {
-        let before = self.context.as_ref().ok_or_else(decode::malformed)?;
+        let before = self.context.as_ref().ok_or_else(invalid_data)?;
         let context = self.scope.recheck(&mut self.session, before).await?;
         if before != &context {
             return Ok(false);

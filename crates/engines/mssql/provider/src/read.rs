@@ -733,8 +733,8 @@ async fn read(
 }
 
 pub(crate) use culprit_mssql_knowledge::row::{
-    boolean, database_writable, integer, invalid_data, optional_boolean, optional_counter, optional_integer,
-    optional_signed_integer, optional_text, require_primary, signed_integer, text,
+    boolean, integer, invalid_data, optional_boolean, optional_counter, optional_integer, optional_signed_integer,
+    optional_text, require_primary, signed_integer, text,
 };
 
 #[cfg(test)]

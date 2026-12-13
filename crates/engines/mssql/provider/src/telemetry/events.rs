@@ -1,5 +1,4 @@
 //! A bounded retained-event observation, using the same native reader/parser as interactive deadlocks.
-use super::description;
 use crate::ActivityApproval;
 use crate::{
     conn::Pool,
@@ -11,6 +10,7 @@ use culprit_model::{
     Result, SharedResourceKind,
     time::{ObservationBounds, canonical_time},
 };
+use culprit_mssql_knowledge::database_identity::profile;
 use culprit_mssql_knowledge::{activity::profile::supports_builtin_census, deadlock_history::DeadlockHistoryHeader};
 use culprit_protocol::{
     CollectionBudget, CollectionReadFields, CollectionStop, CollectionSubject, CollectionTarget, DeadlockEvent,
@@ -257,9 +257,9 @@ impl<R: NativeRead> NativeHistoryCapture for EventReader<R> {
         let (target, partition, initial_from, at, unavailable_error, owner) = match &self.request.subject {
             CollectionSubject::ConfiguredConnection { .. } => return Err(invalid_data()),
             CollectionSubject::Database => {
-                description::ensure_supported(&mut self.io).await?;
+                profile::ensure_supported(&mut self.io).await?;
                 self.check_platform(5, 12)?;
-                let (database, physical) = description::identity(&mut self.io, &self.host, self.port).await?;
+                let (database, physical) = profile::identity(&mut self.io, &self.host, self.port).await?;
                 let server = self.io.query(native::SERVER, vec![], 1).await.map_err(ReadError::into_error)?;
                 let row = server.first().ok_or_else(invalid_data)?;
                 if crate::read::integer(row, "edition")? != 5 || text(row, "db")? != database.database {
@@ -384,7 +384,7 @@ impl<R: NativeRead> NativeHistoryCapture for EventReader<R> {
             EventOwner::Instance { .. } => None,
         };
         if let Some((expected, original_session)) = database_owner {
-            let (database, physical) = description::identity(&mut self.io, &self.host, self.port).await?;
+            let (database, physical) = profile::identity(&mut self.io, &self.host, self.port).await?;
             if expected != physical
                 || self.description.as_ref().is_none_or(|description| description.target.database() != Some(&database))
             {
@@ -666,7 +666,7 @@ mod tests {
     ) -> (CollectionBudget, ActivityApproval) {
         let bounded = database_budget(&budget());
         let mut original = FakeRead::new(vec![Ok(vec![identity()])]);
-        let (database, _) = description::identity(&mut original, "host", 1433).await.unwrap();
+        let (database, _) = profile::identity(&mut original, "host", 1433).await.unwrap();
         let approval =
             crate::telemetry::scripted_profile::builtin(database.into(), SourcePartition::Target, Some(true), active);
         (bounded, approval)

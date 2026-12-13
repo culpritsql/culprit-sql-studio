@@ -1,11 +1,12 @@
 //! Native subject resolution is shared by current-state capture and its final consistency check.
-use super::{database_acquisition::DatabaseAcquisition, description};
 use crate::{
     instance, local_source,
     read::{NativeRead, invalid_data},
     resources::pool,
 };
 use culprit_model::{DatabaseIdentity, Error, ErrorCode, Result, SharedResourceKind, time::ObservationBounds};
+use culprit_mssql_knowledge::database_identity::acquisition::DatabaseAcquisition;
+use culprit_mssql_knowledge::database_identity::profile;
 use culprit_mssql_knowledge::resources::log_rates::ConfiguredLogRateLimits;
 use culprit_protocol::{CollectionStop, CollectionSubject, CollectionTarget, NativeReadContext, SourcePartition};
 
@@ -133,7 +134,7 @@ impl Identity {
             Self::PoolCurrent(original) => Ok(Self::PoolCurrent(Box::new(original.recheck(reader).await?))),
             Self::PoolNative(original) => Ok(Self::PoolNative(Box::new(original.recheck(reader).await?))),
             Self::Database { .. } => {
-                let (database, physical) = description::identity(reader, host, port).await?;
+                let (database, physical) = profile::identity(reader, host, port).await?;
                 Ok(Self::Database { database, physical })
             }
             Self::LocalDatabase(original) => {
@@ -163,10 +164,8 @@ impl DatabaseAuthority {
         detail: culprit_mssql_knowledge::database_identity::GovernanceProjection,
     ) -> Result<SubjectRead> {
         let profile = match self {
-            Self::AzureOnly => description::supported_profile(reader, detail).await?,
-            Self::LocalDatabase | Self::LocalFiles | Self::Catalog => {
-                description::observed_profile(reader, detail).await?
-            }
+            Self::AzureOnly => profile::supported_profile(reader, detail).await?,
+            Self::LocalDatabase | Self::LocalFiles | Self::Catalog => profile::observed_profile(reader, detail).await?,
         };
         if profile.edition != crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE {
             if matches!(self, Self::Catalog) {
@@ -200,7 +199,7 @@ impl DatabaseAuthority {
         } else {
             culprit_mssql_knowledge::database_identity::GovernanceProjection::Identity
         };
-        let read = description::identity_detail(reader, host, port, projection).await?;
+        let read = profile::identity_detail(reader, host, port, projection).await?;
         Ok(SubjectRead {
             identity: Identity::Database { database: read.database, physical: read.physical_incarnation },
             configured_log_rates: match profile.configured_log_rates {
@@ -259,7 +258,7 @@ pub(super) async fn read_detail<R: NativeRead>(
             Identity::Instance(instance::read(reader).await?.0)
         }
         CollectionSubject::Shared { resource } if resource.kind == SharedResourceKind::Pool => {
-            description::ensure_supported(reader).await?;
+            profile::ensure_supported(reader).await?;
             Identity::Pool(pool::identity(reader).await?.0.pool.ok_or_else(|| CollectionStop::SourceChanged.error())?)
         }
         _ => return Err(invalid_data()),

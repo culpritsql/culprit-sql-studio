@@ -2,11 +2,13 @@
 use crate::{
     conn::Pool,
     read::{NativeRead, NativeStreamRead, ReadError, ReadSession, invalid_data},
-    telemetry::{database_acquisition::DatabaseAcquisition, description, state},
+    telemetry::state,
     value::Rec,
 };
 use culprit_model::{DatabaseIdentity, ErrorCode, Result};
 use culprit_mssql_knowledge::catalog::capture::{CatalogHeader, CatalogRead, CatalogRow};
+use culprit_mssql_knowledge::database_identity::acquisition::DatabaseAcquisition;
+use culprit_mssql_knowledge::database_identity::profile;
 use culprit_protocol::{CollectionBudget, CollectionStop, SourcePartition, SourceShutdown};
 use culprit_read::{NativePagedCapture, ReadBatch, SnapshotRecheck, SnapshotScope};
 use std::{convert::Infallible, sync::Arc};
@@ -67,7 +69,7 @@ impl<D: CatalogRecipe, R: NativeStreamRead> NativePagedCapture for CatalogReader
     type Work = crate::SourceReadMetrics;
 
     async fn describe(&mut self) -> Result<CatalogHeader> {
-        let profile = description::observed_profile(
+        let profile = profile::observed_profile(
             &mut self.io,
             culprit_mssql_knowledge::database_identity::GovernanceProjection::Identity,
         )
@@ -75,7 +77,7 @@ impl<D: CatalogRecipe, R: NativeStreamRead> NativePagedCapture for CatalogReader
         let (authority, target, partition, observed_from, visible) = if profile.edition
             == crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE
         {
-            let (database, physical) = description::identity(&mut self.io, &self.host, self.port).await?;
+            let (database, physical) = profile::identity(&mut self.io, &self.host, self.port).await?;
             let (at, visible) = state::clock(&mut self.io).await?;
             (
                 Authority::Azure { database: database.clone(), physical },
@@ -123,7 +125,7 @@ impl<D: CatalogRecipe, R: NativeStreamRead> NativePagedCapture for CatalogReader
     async fn recheck(&mut self) -> Result<SnapshotRecheck<Infallible>> {
         let (observed_until, execution, complete, visible) = match self.authority.as_ref().ok_or_else(invalid_data)? {
             Authority::Azure { database, physical } => {
-                let current = description::identity(&mut self.io, &self.host, self.port).await?;
+                let current = profile::identity(&mut self.io, &self.host, self.port).await?;
                 if database != &current.0 || physical != &current.1 {
                     return Ok(SnapshotRecheck {
                         unchanged: false,

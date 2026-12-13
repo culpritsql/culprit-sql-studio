@@ -1,5 +1,4 @@
 //! Native family facts use the existing referenced-definition reader and exact original child lifetime.
-use super::*;
 use crate::{
     query_store::tests::{definition_row, runtime_row, summary_row, variant_definition_row},
     read::ReadResult,
@@ -8,7 +7,7 @@ use crate::{
         history_tests::{description_rows, history_reader, pressure},
         query_history::HistoryReader,
     },
-    value::Val,
+    value::{Rec, Val},
 };
 use culprit_model::plan::DefinitionPayload;
 use culprit_mssql_knowledge::query_store::{
@@ -110,7 +109,7 @@ async fn family_is_exported_with_the_original_child_definition_without_parent_ru
     let DefinitionPayload::Available { text, .. } = &definition.sql else { panic!("bounded redacted SQL") };
     assert!(!text.contains("private-value"));
     assert_eq!(reader.query_count(), 14, "existing pressure, length and payload reads contain all family metadata");
-    let payload = &reader.session.calls[13];
+    let payload = &reader.read.session().calls[13];
     assert!(payload.sql.contains("v.query_variant_query_id=ids.id"));
     assert!(!payload.sql.contains("query_store_runtime_stats"));
     assert!(matches!(&payload.parameters[0], Parameter::Text(ids) if ids == "<ids><id id=\"3\"/></ids>"));
@@ -131,7 +130,7 @@ async fn unsupported_and_unverified_visibility_remain_distinct_and_do_not_query_
             &records[0],
             HistoryRow::Definition(StoredDefinition::Query(query)) if query.variant_family.is_none()
         ));
-        assert!(!reader.session.calls[13].sql.contains("sys.query_store_query_variant"));
+        assert!(!reader.read.session().calls[13].sql.contains("sys.query_store_query_variant"));
         assert_eq!(reader.query_count(), 14);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }

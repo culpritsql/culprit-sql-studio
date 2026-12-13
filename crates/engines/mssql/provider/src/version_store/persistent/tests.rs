@@ -135,7 +135,7 @@ async fn adr_catalog_flag_uses_original_name_while_native_statistics_keep_the_cu
     let mut native = reader(row());
     assert!(read(&mut native).await.unwrap().is_some());
     assert_eq!(native.calls.len(), 3);
-    assert!(native.calls[1].sql.starts_with(crate::database_identity::catalog::BINDING));
+    assert!(native.calls[1].sql.starts_with(culprit_mssql_knowledge::database_identity::catalog::BINDING));
     assert!(
         native.calls[1].sql.contains("FROM sys.databases WHERE name=@culprit_catalog_current_name OPTION(MAXDOP 1)")
     );

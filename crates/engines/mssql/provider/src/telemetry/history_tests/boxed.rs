@@ -139,8 +139,8 @@ async fn boxed_history_keeps_original_data_ids_and_exact_native_rows_when_unknow
                 .iter()
                 .all(|row| !row.native_properties.contains_key("role_history"))
         );
-        assert_eq!(reader.session.closed, 1);
-        assert_eq!(reader.session.calls.iter().filter(|call| call.sql == sql::REPLICAS).count(), 2);
+        assert_eq!(reader.read.session().closed, 1);
+        assert_eq!(reader.read.session().calls.iter().filter(|call| call.sql == sql::REPLICAS).count(), 2);
     }
 }
 
@@ -165,8 +165,8 @@ async fn empty_catalog_and_empty_runtime_remain_unknown_while_positive_column_ab
                 let catalog = completed.population_catalog.as_ref().unwrap();
                 assert!(!catalog.partitioned);
                 assert!(catalog.has_complete_membership());
-                assert!(reader.session.calls.iter().all(|call| call.sql != sql::REPLICAS));
-                let raw = &reader.session.calls[8].sql;
+                assert!(reader.read.session().calls.iter().all(|call| call.sql != sql::REPLICAS));
+                let raw = &reader.read.session().calls[8].sql;
                 assert!(raw.contains("CAST(NULL AS bigint) AS replica_group_id"));
                 assert!(!raw.contains("r.replica_group_id"));
             }
@@ -193,7 +193,7 @@ async fn missing_native_dimension_or_invalid_original_body_cannot_add_membership
             let original = reader.observe().await.unwrap();
             let result = reader.read_page(TelemetryStream::QueryRuntime, None).await;
             assert!(result.is_err() || matches!(result, Ok(HistoryPage::Stopped(_))));
-            assert!(reader.observed_runtime_groups.is_empty());
+            assert!(!reader.read.has_observed_runtime_groups());
             assert!(original.population_catalog.is_none());
             assert_eq!(reader.query_count(), 10);
             assert_eq!(reader.close().await, SourceShutdown::Quiescent);
@@ -243,12 +243,12 @@ async fn overflow_pages_do_not_turn_a_truncated_all_group_prefix_into_membership
             panic!("bounded plan-range continuation")
         };
         assert!(records.is_empty());
-        assert!(reader.observed_runtime_groups.is_empty());
+        assert!(!reader.read.has_observed_runtime_groups());
         let error = reader.read_page(TelemetryStream::QueryRuntime, Some(&cursor)).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
-        assert!(!reader.session.calls[11].sql.contains("r.replica_group_id=@P3"));
+        assert!(!reader.read.session().calls[11].sql.contains("r.replica_group_id=@P3"));
         assert_eq!(
-            reader.session.calls[11].parameters.len(),
+            reader.read.session().calls[11].parameters.len(),
             4,
             "all-group cursor binds only its plan range, never a synthetic group"
         );
@@ -384,7 +384,8 @@ async fn denied_metadata_or_unknown_required_native_layout_stops_before_interval
             assert_eq!(reader.query_count(), 5);
             assert!(
                 reader
-                    .session
+                    .read
+                    .session()
                     .calls
                     .iter()
                     .all(|call| !call.sql.contains("FROM sys.query_store_runtime_stats_interval"))
@@ -435,7 +436,7 @@ async fn readonly_local_profiles_preserve_historical_populations_without_claimin
             assert_eq!(completed.dimensions()["replica_group_id"], ["7"]);
             assert_eq!(reader.query_count(), 26);
             assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-            assert_eq!(reader.session.closed, 1);
+            assert_eq!(reader.read.session().closed, 1);
         }
     }
 }
@@ -449,7 +450,7 @@ async fn a_secondary_capture_mode_without_the_native_population_column_is_refuse
                 .unwrap();
         assert_eq!(reader.observe().await.err().unwrap().code, ErrorCode::Unsupported);
         assert_eq!(reader.query_count(), 6);
-        assert!(reader.session.calls.iter().all(|call| !call.sql.contains("FROM culprit_runtime")));
+        assert!(reader.read.session().calls.iter().all(|call| !call.sql.contains("FROM culprit_runtime")));
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -502,7 +503,7 @@ async fn the_same_total_caller_budget_reserves_setup_and_cannot_erase_the_requir
                 assert_eq!(reader.query_count(), 23);
             }
             assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-            assert_eq!(reader.session.closed, 1);
+            assert_eq!(reader.read.session().closed, 1);
         }
     }
 }

@@ -10,6 +10,7 @@ use crate::{
     read::{NativeRead, ReadSession, invalid_data, source_failure},
 };
 use culprit_model::{Error, ErrorCode, ObservationBounds, Result, SharedResourceKind, StateSourceCoverage};
+use culprit_mssql_knowledge::database_identity::profile;
 use culprit_mssql_knowledge::{
     activity::profile::supports_builtin_census,
     database_identity::GovernanceProjection,
@@ -117,7 +118,7 @@ impl<R: NativeRead> CounterReader<R> {
         if self.point == CounterRead::Waits
             && matches!(&self.subject,CollectionSubject::Shared{resource} if resource.kind==SharedResourceKind::Pool)
         {
-            super::description::ensure_supported(&mut self.io).await?;
+            profile::ensure_supported(&mut self.io).await?;
             let context = crate::resources::pool::CurrentContext::read(&mut self.io).await?;
             let owner = Identity::PoolCurrent(Box::new(context));
             if !self.subject.accepts(&owner.target()) {

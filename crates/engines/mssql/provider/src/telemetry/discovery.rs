@@ -1,11 +1,12 @@
 //! Bounded scheduler discovery uses the same native interval owner as history capture.
-use super::description;
 use crate::{
     conn::Pool,
     query_store::intervals::{self, Position},
     read::{NativeRead, ReadSession, invalid_data},
 };
 use culprit_model::Result;
+use culprit_mssql_knowledge::database_identity::acquisition::DatabaseAcquisition;
+use culprit_mssql_knowledge::query_store::reads::history;
 use culprit_protocol::{
     CollectionStop, CollectionTarget, MAX_CURSOR_BYTES, NativeReadContext, SourcePartition,
     collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest},
@@ -71,9 +72,9 @@ async fn read<R: NativeRead>(
     port: u16,
     request: &IntervalDiscoveryRequest,
 ) -> Result<IntervalDiscoveryPage> {
-    let acquisition = super::database_acquisition::DatabaseAcquisition::read(reader, host, port).await?;
+    let acquisition = DatabaseAcquisition::read(reader, host, port).await?;
     acquisition.admit(reader).await?;
-    let settings = description::settings(reader).await?;
+    let settings = history::settings(reader).await?;
     if settings.layout.edition != acquisition.edition() {
         return Err(CollectionStop::SourceChanged.error());
     }
@@ -137,11 +138,7 @@ mod tests {
     }
     async fn owner() -> NativeReadContext {
         let mut reader = FakeRead::new(vec![Ok(vec![native_platform(5)]), Ok(vec![authority(5)])]);
-        super::super::database_acquisition::DatabaseAcquisition::read(&mut reader, "fixture.invalid", 1433)
-            .await
-            .unwrap()
-            .owner()
-            .unwrap()
+        DatabaseAcquisition::read(&mut reader, "fixture.invalid", 1433).await.unwrap().owner().unwrap()
     }
     #[tokio::test]
     async fn cursors_bind_the_observed_native_owner_window_and_fixed_discovery_time() {

@@ -131,7 +131,7 @@ async fn file_snapshot_basis_uses_original_catalog_name_without_filtering_or_add
     assert_eq!(files.row_count(), 2);
     assert_eq!(native.calls.len(), 1);
     let sql = &native.calls[0].sql;
-    assert!(sql.starts_with(crate::database_identity::catalog::BINDING));
+    assert!(sql.starts_with(culprit_mssql_knowledge::database_identity::catalog::BINDING));
     assert!(sql.contains("FROM sys.databases WHERE name=@culprit_catalog_current_name) AS database_is_snapshot"));
     assert!(sql.contains("@culprit_catalog_current_name AS database_name,@culprit_catalog_current_id AS database_id"));
     assert!(sql.contains("FROM sys.database_files"));

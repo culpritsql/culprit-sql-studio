@@ -220,16 +220,16 @@ async fn native_group_binding_reuses_the_catalog_read_and_keeps_query_runtime_an
     }
     assert_eq!(reader.query_count(), 11, "description plus the existing two bounded pressure/page pairs");
     assert_eq!(
-        reader.session.calls.iter().filter(|call| call.sql == crate::query_store::catalog_sql::REPLICAS).count(),
+        reader.read.session().calls.iter().filter(|call| call.sql == crate::query_store::catalog_sql::REPLICAS).count(),
         1
     );
     assert_eq!(
-        reader.session.calls[8].sql,
-        crate::query_store::catalog_sql::runtime(None, &reader.description.as_ref().unwrap().history.settings.layout)
+        reader.read.session().calls[8].sql,
+        crate::query_store::catalog_sql::runtime(None, &metadata.settings.layout)
     );
     assert_eq!(
-        reader.session.calls[10].sql,
-        crate::query_store::catalog_sql::waits(None, &reader.description.as_ref().unwrap().history.settings.layout)
+        reader.read.session().calls[10].sql,
+        crate::query_store::catalog_sql::waits(None, &metadata.settings.layout)
     );
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
@@ -361,5 +361,21 @@ async fn a_wait_capture_change_is_reported_by_recheck_even_for_empty_native_stre
     let recheck = reader.recheck().await.unwrap();
     assert_eq!(recheck.metadata.settings.wait_capture, WaitCaptureState::Disabled);
     assert_eq!(reader.query_count(), 19);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn failed_history_retry_retires_authority_before_serving_more_pages() {
+    let mut replies = description_rows();
+    replies.push(Err(crate::read::ReadError::Stopped(CollectionStop::TimedOut)));
+    let mut reader =
+        history_reader(FakeRead::new(replies), CollectionBudget::default(), "fixture.invalid".into(), 1433).unwrap();
+    reader.observe().await.unwrap();
+    let error = reader.observe().await.err().unwrap();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
+    let attempts = reader.query_count();
+    assert!(reader.read_page(TelemetryStream::QueryRuntime, None).await.is_err());
+    assert!(reader.recheck().await.is_err());
+    assert_eq!(reader.query_count(), attempts, "stale metadata cannot authorize another read");
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }

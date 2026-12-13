@@ -1,4 +1,5 @@
-use crate::query_store::{decode::malformed, replicas::Population};
+use super::super::replicas::Population;
+use crate::row::invalid_data as malformed;
 use culprit_model::Result;
 use culprit_protocol::{CollectionStop, TelemetryStream};
 use serde::{Deserialize, Serialize};

@@ -1,5 +1,7 @@
 //! SQL Server logical/physical database authority and fixed governance projections.
+pub mod acquisition;
 pub mod catalog;
+pub mod profile;
 use crate::resources::log_rates;
 use crate::row::{NativeRow, database_writable, integer, invalid_data, optional_text, text};
 use crate::session::{ReadError, SqlServerSession};

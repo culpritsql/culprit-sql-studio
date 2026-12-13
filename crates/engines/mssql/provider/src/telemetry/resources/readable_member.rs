@@ -10,7 +10,7 @@ use culprit_mssql_knowledge::resources::readable_history::MssqlReadableResourceH
 pub(super) async fn identity(reader: &mut impl NativeRead, host: &str, port: u16) -> Result<DatabaseContext> {
     let observed = crate::database_identity::read_azure(reader).await?;
     let database = observed.identity(host, port);
-    let physical = observed.physical_incarnation().ok_or_else(decode::malformed)?;
+    let physical = observed.physical_incarnation().ok_or_else(invalid_data)?;
     match observed.writable {
         Some(true) => Ok(DatabaseContext::Primary { database, physical: physical.into() }),
         Some(false) => {
@@ -74,7 +74,7 @@ pub(super) fn observation(context: &DatabaseContext, inventory: &Inventory) -> R
                 observed_role: inventory.replica_role.and_then(MssqlResourceReplicaRole::from_native_code),
             };
             if !history.is_valid() {
-                return Err(decode::malformed());
+                return Err(invalid_data());
             }
             Ok(ResourceHistoryInventory::Readable(Box::new(history)))
         }

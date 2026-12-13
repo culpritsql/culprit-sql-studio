@@ -28,7 +28,7 @@ async fn page(source: &mut fixtures::Reader) -> Result<Vec<ResourceHistorySample
     let ResourceHistoryPage::Page { records, next_cursor } =
         source.read_page(TelemetryStream::ResourceSamples, None).await?
     else {
-        return Err(decode::malformed());
+        return Err(invalid_data());
     };
     assert!(next_cursor.is_none());
     Ok(records)
