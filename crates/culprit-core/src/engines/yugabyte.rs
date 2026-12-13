@@ -138,90 +138,19 @@ impl NativeEngineSpec for Yugabyte {
         Ok(vec![Box::new(retry_diagnosis(source, base))])
     }
 
-    fn table_ddl_source(&self, table: &crate::TableStat) -> culprit_model::catalog::TableDdlSource {
-        culprit_yugabyte_knowledge::evidence_rules::table_ddl_source(
+    fn table_ddl_source(
+        &self,
+        table: &crate::TableStat,
+        primary_key: Option<&crate::IndexStat>,
+    ) -> culprit_model::catalog::TableDdlSource {
+        culprit_yugabyte_knowledge::schema::table_ddl_source(
             table.storage.as_ref().and_then(|storage| storage.docdb.as_ref()),
+            primary_key.map(|pk| (&pk.base, pk.docdb.as_ref())),
         )
     }
 
     fn permits_drift_index(&self, _target: Option<&crate::TableStat>, source: &crate::IndexStat) -> bool {
         source.docdb.is_some()
-    }
-
-    fn table_ddl_primary_key_columns(
-        &self,
-        pk: &crate::IndexStat,
-        _syntax: &culprit_model::AdviceSyntax,
-        out: &mut culprit_model::AdviceSqlBuilder,
-    ) -> Result<(), culprit_model::i18n::Message> {
-        let sharding = culprit_yugabyte_knowledge::evidence_rules::primary_key_sharding(pk.docdb.as_ref())?;
-        ysql_native_keys(pk, &sharding.hash_columns, out);
-        Ok(())
-    }
-
-    fn table_ddl_table_suffix(&self, table: &crate::TableStat, out: &mut culprit_model::AdviceSqlBuilder) {
-        use culprit_yugabyte_portable::advice_fragments::{self as frag, family as fam};
-        let Some(native) = table.storage.as_ref().and_then(|s| s.docdb.as_ref()) else {
-            return;
-        };
-        out.fragment(frag::WITH_COLOCATION_OPEN)
-            .fragment(if native.colocated { frag::TRUE } else { frag::FALSE })
-            .fragment(fam::CLOSE_PAREN);
-        if !native.colocated
-            && native.hash_key_columns.unwrap_or(0) > 0
-            && let Some(tablets) = native.tablets.filter(|t| *t > 1)
-        {
-            out.fragment(frag::SPLIT_INTO).number(i64::from(tablets)).fragment(frag::TABLETS);
-        }
-    }
-
-    fn table_ddl_leading_note(&self, table: &crate::TableStat) -> Option<culprit_model::i18n::Message> {
-        table
-            .storage
-            .as_ref()
-            .and_then(|s| s.docdb.as_ref())
-            .map(|_| culprit_model::message!("ui.schema_model.logical_ysql"))
-    }
-}
-
-fn ysql_native_keys(index: &crate::IndexStat, hashes: &[String], out: &mut culprit_model::AdviceSqlBuilder) {
-    use culprit_model::AdviceIdentifierQuote::Strict;
-    let bare_column = |column: &str| {
-        culprit_model::dialect::grammar::strip_direction(column)
-            .trim_end_matches(|c: char| c.is_ascii_whitespace())
-            .strip_suffix(" ASC")
-            .or_else(|| culprit_model::dialect::grammar::strip_direction(column).strip_suffix(" asc"))
-            .unwrap_or_else(|| culprit_model::dialect::grammar::strip_direction(column))
-            .replace(['[', ']', '"', '`'], "")
-            .to_ascii_lowercase()
-    };
-    use culprit_yugabyte_portable::advice_fragments::{self as frag, family as fam};
-    let mut emitted = 0usize;
-    if hashes.len() == 1 {
-        out.schema_object(&hashes[0], Strict).fragment(frag::HASH);
-        emitted += 1;
-    } else if hashes.len() > 1 {
-        out.fragment(fam::OPEN_PAREN);
-        for (i, h) in hashes.iter().enumerate() {
-            if i > 0 {
-                out.fragment(fam::COMMA_SPACE);
-            }
-            out.schema_object(h, Strict);
-        }
-        out.fragment(frag::CLOSE_PAREN_HASH);
-        emitted += 1;
-    }
-    for col in &index.columns {
-        let col_bare = bare_column(col);
-        if hashes.iter().any(|h| bare_column(h) == col_bare) {
-            continue;
-        }
-        if emitted > 0 {
-            out.fragment(fam::COMMA_SPACE);
-        }
-        let (name, desc) = crate::dialect::strip_asc_desc(col);
-        out.schema_object(name, Strict).fragment(if desc { fam::DESC } else { frag::ASC });
-        emitted += 1;
     }
 }
 

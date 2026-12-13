@@ -249,7 +249,11 @@ impl NativeEngineSpec for Postgres {
         culprit_postgres_knowledge::connection_outcomes::profile(source, counters)
     }
 
-    fn table_ddl_source(&self, table: &crate::TableStat) -> culprit_model::catalog::TableDdlSource {
+    fn table_ddl_source(
+        &self,
+        table: &crate::TableStat,
+        _primary_key: Option<&crate::IndexStat>,
+    ) -> culprit_model::catalog::TableDdlSource {
         culprit_postgres_knowledge::timescale::table_ddl_source(table.kind.as_deref())
     }
 

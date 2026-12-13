@@ -434,11 +434,29 @@ impl TableStorage {
 /// The setting a source records when the connection reached a replica. Its counters describe that replica only.
 pub const REPLICA_SETTING: &str = "replica";
 
+/// Native key order is authoritative when a plain column list would change the distribution.
+#[cfg(not(culprit_browser_catalog))]
+pub enum PrimaryKeyDdl {
+    Columns,
+    Native(crate::AdviceSql),
+    Unavailable(Message),
+}
+
+/// The engine supplies measured catalog decisions. The shared renderer owns syntax and statement order.
+#[cfg(not(culprit_browser_catalog))]
+pub struct CatalogDdl {
+    pub missing_generated: crate::TextSpec,
+    pub primary_key: PrimaryKeyDdl,
+    pub suffix: Option<crate::AdviceSql>,
+    pub leading_note: Option<Message>,
+    pub captured_indexes_only: bool,
+}
+
 /// The selected engine determines which definition the table catalog can support.
 #[cfg(not(culprit_browser_catalog))]
 pub enum TableDdlSource {
     /// Prefer the original and allow reconstruction from the captured schema.
-    Catalog { missing_generated: crate::TextSpec },
+    Catalog(CatalogDdl),
     /// Use the original alone, or explain why no definition is available.
     CapturedOnly(Message),
     /// The catalog entry cannot describe the complete table, even with its native text.
@@ -448,11 +466,22 @@ pub enum TableDdlSource {
 #[cfg(not(culprit_browser_catalog))]
 impl TableDdlSource {
     pub const fn catalog() -> Self {
-        Self::Catalog {
+        Self::Catalog(CatalogDdl::standard())
+    }
+}
+
+#[cfg(not(culprit_browser_catalog))]
+impl CatalogDdl {
+    pub const fn standard() -> Self {
+        Self {
             missing_generated: crate::TextSpec {
                 key: crate::catalog_key!("ui.schema_model.generated_column_missing"),
                 args: &[],
             },
+            primary_key: PrimaryKeyDdl::Columns,
+            suffix: None,
+            leading_note: None,
+            captured_indexes_only: false,
         }
     }
 }
