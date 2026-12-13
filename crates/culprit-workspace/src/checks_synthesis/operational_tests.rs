@@ -223,7 +223,7 @@ async fn idle_open_transaction_and_mssql_object_lock_escalation_enrich_verified_
     let idle_fixture = Fixture::new(idle_source, idle_records).await;
     let idle_capture = idle_fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
     let idle_original = idle_capture.verified_original().unwrap();
-    let idle_exp = explanations::blocking(&idle_original).unwrap();
+    let idle_exp = explanations::blocking_in(&idle_original, crate::fixture_admission::fixture_roster()).unwrap();
     assert!(
         idle_exp
             .victim_summary
@@ -251,7 +251,8 @@ async fn idle_open_transaction_and_mssql_object_lock_escalation_enrich_verified_
     let unverified_fixture = Fixture::new(unverified_source, unverified_records).await;
     let unverified_capture = unverified_fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
     let unverified_original = unverified_capture.verified_original().unwrap();
-    let unverified_exp = explanations::blocking(&unverified_original).unwrap();
+    let unverified_exp =
+        explanations::blocking_in(&unverified_original, crate::fixture_admission::fixture_roster()).unwrap();
     assert!(unverified_exp.victim_summary.is_none());
 
     let (mut mssql_source, mut mssql_records) =
@@ -321,7 +322,7 @@ async fn idle_open_transaction_and_mssql_object_lock_escalation_enrich_verified_
     let mssql_fixture = Fixture::new(mssql_source, mssql_records).await;
     let mssql_capture = mssql_fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
     let mssql_original = mssql_capture.verified_original().unwrap();
-    let mssql_exp = explanations::blocking(&mssql_original).unwrap();
+    let mssql_exp = explanations::blocking_in(&mssql_original, crate::fixture_admission::fixture_roster()).unwrap();
     assert!(
         mssql_exp
             .mechanism

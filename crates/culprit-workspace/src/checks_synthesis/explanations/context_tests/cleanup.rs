@@ -240,6 +240,8 @@ async fn cleanup_original_observation_refuses_non_horizon_record_positions_and_u
             matches!(&row.row().record, TelemetryRecord::Operational(point) if point.source == source_id::VERSION_STORE)
         })
         .unwrap();
-    assert!(original_observation(&view, version_store_position).is_err());
-    assert!(original_observation(&view, view.records().len()).is_err());
+    assert!(
+        original_observation_in(&view, version_store_position, crate::fixture_admission::fixture_roster()).is_err()
+    );
+    assert!(original_observation_in(&view, view.records().len(), crate::fixture_admission::fixture_roster()).is_err());
 }

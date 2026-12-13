@@ -1,7 +1,9 @@
 //! Controlled canonical source/rows are sealed before the existing warehouse proof reader opens them.
 //! These are source-free interpretation controls, not native cost/readiness qualification.
 use culprit_core::evidence::EvidenceCapture;
-use culprit_core::retained_synthesis::collected_evidence::{analyze, analyze_window, analyze_window_originals};
+use culprit_core::retained_synthesis::collected_evidence::{
+    analyze_in, analyze_window_with_in, window::analyze_originals,
+};
 use culprit_core::{collected_analysis::*, telemetry::*, *};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_workspace::capture_fixtures::{
@@ -10,6 +12,19 @@ use culprit_workspace::capture_fixtures::{
 };
 
 mod comparison;
+
+fn analyze_window(
+    captures: &[&EvidenceCapture],
+    window: &PublishedResourceWindow,
+) -> Result<CollectedQueryWindowAnalysis> {
+    analyze_window_with_in(
+        captures,
+        window,
+        &culprit_core::analysis::Pipeline::builtin(),
+        crate::fixture_admission::fixture_roster(),
+        &|| Ok(()),
+    )
+}
 
 async fn capture(source: CollectionDescription, rows: Vec<TelemetryRecord>, sequence: u64) -> EvidenceCapture {
     ReadOnlyFixture::capture_selected(
@@ -222,7 +237,7 @@ async fn pure_window_cancellation_and_input_ceiling_refuse_output_without_reopen
     let original = capture.verified_original().unwrap();
     let originals: [&dyn OriginalProjection<culprit_core::evidence::NativeProjection>; 1] = [&original];
     let calls = Cell::new(0);
-    let error = analyze_window_originals(
+    let error = analyze_originals(
         &originals,
         &window(6, 7),
         &culprit_core::analysis::Pipeline::builtin(),
@@ -271,7 +286,13 @@ async fn separately_bound_native_replica_populations_receive_independent_joint_w
         rebind(&source, &mut rows);
         captures.push(capture(source, rows, sequence).await);
     }
-    let original = analyze(&captures[0], None).unwrap();
+    let original = analyze_in(
+        &captures[0],
+        None,
+        &culprit_core::analysis::Pipeline::builtin(),
+        crate::fixture_admission::fixture_roster(),
+    )
+    .unwrap();
     assert_eq!(original.analyses.len(), 2);
     let result = analyze_window(&captures.iter().collect::<Vec<_>>(), &window(6, 8)).unwrap();
     assert_eq!(result.sections.len(), 2);

@@ -108,14 +108,14 @@ impl<'a> ComparisonPlan<'a> {
             return Err(locate_error!(invalid()));
         };
         let roster = engine.roster();
-        let previous = crate::retained_synthesis::collected_evidence::settings_snapshot_with(
+        let previous = crate::retained_synthesis::collected_evidence::settings_snapshot_in(
             comparison.previous,
             comparison.before.values().cloned().collect(),
             observed_after,
             pipeline,
             roster,
         )?;
-        let current = crate::retained_synthesis::collected_evidence::settings_snapshot_with(
+        let current = crate::retained_synthesis::collected_evidence::settings_snapshot_in(
             comparison.current,
             comparison.after.values().cloned().collect(),
             observed_until,

@@ -48,7 +48,8 @@ async fn readable_member_workload_replays_exact_local_populations_through_existi
             );
             analysis.context
         } else {
-            let analysis = collected_resources::cached_plans(&capture).unwrap();
+            let analysis =
+                collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap();
             assert_eq!(analysis.report.entries.len(), records.len());
             #[cfg(feature = "mssql")]
             assert!(analysis.report.entries.iter().all(|entry| entry.plan.is_some()));

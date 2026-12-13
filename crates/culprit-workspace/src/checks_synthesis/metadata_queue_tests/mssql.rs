@@ -26,7 +26,7 @@ async fn canonical_schema_queue_keeps_victim_gate_and_holder_sql_callers_and_cau
         assert_eq!(queue.holders[0].actor.session.id, "44");
         assert_eq!(queue.affected[0].actor.session.id, "42");
         let original = capture.verified_original().unwrap();
-        let explanation = explanations::blocking(&original).unwrap();
+        let explanation = explanations::blocking_in(&original, crate::fixture_admission::fixture_roster()).unwrap();
         assert_eq!(explanation.attribution_status(), DerivedAttributionStatus::Established);
         assert_eq!(explanation.culprits.len(), 2);
         let gate = explanation
@@ -76,7 +76,7 @@ async fn resource_groups_conversion_mars_reused_transactions_prefixes_missing_na
             report.metadata_queue.evidence.cascades.is_empty() && !report.metadata_queue.evidence.issues.is_empty()
         );
         let original = capture.verified_original().unwrap();
-        let explanation = explanations::blocking(&original).unwrap();
+        let explanation = explanations::blocking_in(&original, crate::fixture_admission::fixture_roster()).unwrap();
         assert!(explanation.culprits.iter().all(|query| {
             query.causal_role.as_ref().is_none_or(|role| role.kind == DerivedCausalRoleKind::NativeBlockingOwner)
         }));
@@ -164,7 +164,7 @@ async fn azure_mi_readonly_permission_and_non_escalated_object_locks_preserve_ex
             .report;
         assert_eq!(report.metadata_queue.evidence.status, MetadataQueueStatus::Observed, "{label}");
         let original = capture.verified_original().unwrap();
-        let explanation = explanations::blocking(&original).unwrap();
+        let explanation = explanations::blocking_in(&original, crate::fixture_admission::fixture_roster()).unwrap();
         assert_eq!(explanation.attribution_status(), DerivedAttributionStatus::Established, "{label}");
         assert_eq!(explanation.culprits.len(), 2, "{label}");
         assert!(
@@ -267,7 +267,7 @@ async fn azure_mi_readonly_permission_and_non_escalated_object_locks_preserve_ex
     assert_eq!(obj_report.metadata_queue.evidence.status, MetadataQueueStatus::Unavailable);
     assert!(obj_report.metadata_queue.evidence.cascades.is_empty());
     let obj_original = obj_capture.verified_original().unwrap();
-    let obj_explanation = explanations::blocking(&obj_original).unwrap();
+    let obj_explanation = explanations::blocking_in(&obj_original, crate::fixture_admission::fixture_roster()).unwrap();
     assert_eq!(obj_explanation.culprits.len(), 1);
     assert_eq!(
         obj_explanation.culprits[0].causal_role.as_ref().unwrap().kind,

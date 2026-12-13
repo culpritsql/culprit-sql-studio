@@ -283,7 +283,12 @@ async fn scan_shaped_and_retained_settings_use_one_role_policy_and_preserve_the_
         let capture = captured(case).await;
         let original = capture.verified_original().unwrap();
         let pipeline = culprit_core::analysis::Pipeline::builtin();
-        let retained = crate::collected_evidence::analyze_settings_original(&original, &pipeline).unwrap();
+        let retained = crate::collected_evidence::settings::analyze_settings_original_in(
+            &original,
+            &pipeline,
+            crate::fixture_admission::fixture_roster(),
+        )
+        .unwrap();
         let snapshot = &retained.report.snapshot;
         let read = culprit_core::facts::postgres::settings_read(snapshot).unwrap();
         assert_eq!(read.observations.len(), capture.records().len());
@@ -455,7 +460,13 @@ async fn mssql_and_managed_instance_settings_reach_config_check_with_row_lineage
             assert_eq!(finding.inputs, vec![original.reference(ordinal).unwrap()]);
         }
         let pipeline = culprit_core::analysis::Pipeline::builtin();
-        let report = crate::collected_evidence::analyze_settings_original(&original, &pipeline).unwrap().report;
+        let report = crate::collected_evidence::settings::analyze_settings_original_in(
+            &original,
+            &pipeline,
+            crate::fixture_admission::fixture_roster(),
+        )
+        .unwrap()
+        .report;
         let platform = (format == NativeSettingsFormat::AzureSqlManagedInstanceSettings)
             .then_some(Platform::AzureSqlManagedInstance);
         assert_eq!(report.snapshot.server.platform(), platform);

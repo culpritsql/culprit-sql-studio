@@ -55,7 +55,7 @@ async fn original_scalar_access_and_independent_native_blocking_survive_recovery
     );
     assert_eq!(head.tree.children.len(), 1);
     assert_eq!(head.tree.children[0].session, "61");
-    let before = collected_resources::cached_plans(&retained).unwrap();
+    let before = collected_resources::cached_plans_in(&retained, crate::fixture_admission::fixture_roster()).unwrap();
     let expected = serde_json::to_value(&before).unwrap();
     let rendered = serde_json::to_string(&before.report).unwrap() + &serde_json::to_string(&graph).unwrap();
     for private in [
@@ -93,7 +93,13 @@ async fn original_scalar_access_and_independent_native_blocking_survive_recovery
     );
     plans.unpublish();
     actors.unpublish();
-    assert_eq!(serde_json::to_value(collected_resources::cached_plans(&retained).unwrap()).unwrap(), expected);
+    assert_eq!(
+        serde_json::to_value(
+            collected_resources::cached_plans_in(&retained, crate::fixture_admission::fixture_roster()).unwrap()
+        )
+        .unwrap(),
+        expected
+    );
     assert_eq!(serde_json::to_value(blocking(&activity)).unwrap(), serde_json::to_value(Some(graph)).unwrap());
 }
 
@@ -106,7 +112,7 @@ async fn original_optimizer_statistics_metadata_survives_recovery_without_curren
     culprit_workspace::capture_fixtures::object_definitions::assert_object_definition_capture(
         &capture, &source, &records,
     );
-    let original = collected_resources::cached_plans(&capture).unwrap();
+    let original = collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap();
     let expected = serde_json::to_value(&original).unwrap();
     let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
         culprit_core::facts::MssqlFact::MssqlRetainedPlan(native),
@@ -120,7 +126,7 @@ async fn original_optimizer_statistics_metadata_survives_recovery_without_curren
     };
     assert!(text.contains("OptimizerStatsUsage") && text.contains("2020-01-01T11:45:00.003"));
     fixture.unpublish();
-    let replayed = collected_resources::cached_plans(&capture).unwrap();
+    let replayed = collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap();
     assert_eq!(
         serde_json::to_value(&replayed).unwrap(),
         expected,
@@ -153,7 +159,7 @@ async fn scalar_facts_wait_for_the_exact_native_body_and_missing_warehouse_membe
     assert!(preview.records().is_empty());
     assert_eq!(preview.gaps()[0].reason, EvidenceGapReason::DetailInRecovery);
     assert_eq!(fixture.recovery_object_reads(), opens);
-    let result = collected_resources::cached_plans(&preview).unwrap();
+    let result = collected_resources::cached_plans_in(&preview, crate::fixture_admission::fixture_roster()).unwrap();
     assert!(result.report.entries.is_empty());
     assert_eq!(result.report.sources[0].state, SourceState::Partial);
     let capture = fixture.read_families_with_recovery(FAMILY, RecoveryPayloadBudget::default()).await;
@@ -166,7 +172,7 @@ async fn scalar_facts_wait_for_the_exact_native_body_and_missing_warehouse_membe
     let opens = fixture.recovery_object_reads();
     let missing = fixture.read_families_with_recovery(FAMILY, RecoveryPayloadBudget::default()).await;
     assert_eq!(fixture.recovery_object_reads(), opens);
-    let result = collected_resources::cached_plans(&missing).unwrap();
+    let result = collected_resources::cached_plans_in(&missing, crate::fixture_admission::fixture_roster()).unwrap();
     assert_eq!(result.context.source, source);
     assert!(result.report.entries.is_empty());
     assert_eq!(result.report.sources[0].state, SourceState::Partial);
@@ -182,7 +188,8 @@ async fn original_scalar_comparison_access_and_visibility_replay_without_runtime
         culprit_workspace::capture_fixtures::object_definitions::assert_object_definition_capture(
             &capture, &source, &records,
         );
-        let result = collected_resources::cached_plans(&capture).unwrap();
+        let result =
+            collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap();
         assert_eq!(result.context.source, source, "{case:?}");
         assert_eq!(
             result.report.sources[0].state,
@@ -361,7 +368,8 @@ async fn original_grant_queue_and_completed_scalar_work_recover_independently_wi
     ] {
         assert!(memory.report.limitations.iter().any(|text| text.as_str() == message));
     }
-    let completed = collected_resources::cached_plans(&retained).unwrap();
+    let completed =
+        collected_resources::cached_plans_in(&retained, crate::fixture_admission::fixture_roster()).unwrap();
     {
         let plan = completed.report.entries[0].plan.as_ref().unwrap();
         assert!(plan.facts().memory_grant_wait_ms.is_some_and(|wait| wait > 0.0));
@@ -389,7 +397,13 @@ async fn original_grant_queue_and_completed_scalar_work_recover_independently_wi
         .unwrap(),
         expected_memory
     );
-    assert_eq!(serde_json::to_value(collected_resources::cached_plans(&retained).unwrap()).unwrap(), expected_plan);
+    assert_eq!(
+        serde_json::to_value(
+            collected_resources::cached_plans_in(&retained, crate::fixture_admission::fixture_roster()).unwrap()
+        )
+        .unwrap(),
+        expected_plan
+    );
     let rendered = serde_json::to_string(&completed.report).unwrap() + &serde_json::to_string(&memory.report).unwrap();
     for private in [
         "private-original-compiled-canary",
@@ -419,7 +433,13 @@ async fn a_missing_original_grant_member_is_partial_history_and_cannot_be_repair
     let (plan_source, plans) = parameter_evidence(Case::RecordedGrantPressure);
     let plan_owner = Fixture::new(plan_source, plans).await;
     let retained = plan_owner.read_families_with_recovery(FAMILY, RecoveryPayloadBudget::default()).await;
-    assert!(!collected_resources::cached_plans(&retained).unwrap().report.entries.is_empty());
+    assert!(
+        !collected_resources::cached_plans_in(&retained, crate::fixture_admission::fixture_roster())
+            .unwrap()
+            .report
+            .entries
+            .is_empty()
+    );
     assert_eq!(
         collected_resources::request_memory_in(&original, &culprit_portable_roster::builtin_roster()).unwrap().report,
         report,

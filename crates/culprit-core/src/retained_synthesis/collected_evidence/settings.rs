@@ -1,7 +1,7 @@
 //! One native Settings original feeds the installed pure pipeline without query-history or current catalog claims.
 use super::{
     AnalysisOrigin, CollectedAnalysisLimit, CollectedAnalysisLimitation, OriginalProjection, Result, RetainedAccess,
-    SourceState, catalogs, finish_retained_report, invalid, limit, settings_snapshot_with, source_id,
+    Roster, SourceState, catalogs, finish_retained_report, invalid, limit, settings_snapshot_in, source_id,
 };
 use crate::evidence::NativeProjection;
 use crate::{Report, locate_error, telemetry::*};
@@ -13,16 +13,15 @@ pub struct RetainedSettingsAnalysis {
     pub limitations: Vec<CollectedAnalysisLimitation>,
 }
 
-#[cfg(any(test, feature = "test-support"))]
-pub fn analyze_settings_original(
+pub fn analyze_settings_original_in(
     original: &dyn OriginalProjection<NativeProjection>,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
+    roster: &Roster,
 ) -> Result<RetainedSettingsAnalysis> {
-    let fixture_roster = culprit_portable_roster::builtin_roster();
     analyze_settings_original_impl(
         original,
         pipeline,
-        RetainedAccess::resolve(&fixture_roster, original.source().target.engine())?,
+        RetainedAccess::resolve(roster, original.source().target.engine())?,
     )
 }
 
@@ -42,7 +41,7 @@ pub(crate) fn analyze_settings_original_impl(
         limitations.push(limit(None, CollectedAnalysisLimit::MissingSettings));
     }
     let mut snapshot =
-        settings_snapshot_with(original, projection.settings, &header.observed_until, pipeline, engine.roster())?;
+        settings_snapshot_in(original, projection.settings, &header.observed_until, pipeline, engine.roster())?;
     let metadata = original.source().observation.snapshot_settings_context().ok_or_else(|| locate_error!(invalid()))?;
     let owner = engine.owner();
     if !metadata.apply_server_metadata_in(&mut snapshot.server, owner) {

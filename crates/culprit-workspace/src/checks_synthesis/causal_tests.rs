@@ -15,7 +15,7 @@ async fn exact_native_blocking_owner_is_established_while_its_current_sql_remain
         let fixture = Fixture::new(source, records).await;
         let captured = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
         let original = captured.verified_original().unwrap();
-        let explanation = explanations::blocking(&original).unwrap();
+        let explanation = explanations::blocking_in(&original, crate::fixture_admission::fixture_roster()).unwrap();
         assert_eq!(explanation.attribution_status(), DerivedAttributionStatus::Established, "{case:?}");
         assert_eq!(explanation.culprits.len(), 1);
         let culprit = &explanation.culprits[0];
@@ -43,7 +43,7 @@ async fn victim_only_unknown_owner_zero_transaction_or_unverified_original_never
         let fixture = Fixture::new(source, records).await;
         let captured = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
         let original = captured.verified_original().unwrap();
-        let explanation = explanations::blocking(&original).unwrap();
+        let explanation = explanations::blocking_in(&original, crate::fixture_admission::fixture_roster()).unwrap();
         assert!(explanation.culprits.is_empty(), "{case:?}");
         assert_ne!(explanation.attribution_status(), DerivedAttributionStatus::Established, "{case:?}");
     }

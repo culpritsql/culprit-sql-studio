@@ -23,19 +23,6 @@ pub enum TransactionMetadataXminCase {
     UnqualifiedHorizon,
     ReusedPid,
 }
-impl TransactionMetadataXminCase {
-    pub const ALL: &'static [Self] = &[
-        Self::Session,
-        Self::PreviousStatement,
-        Self::Partial,
-        Self::UnresolvedSession,
-        Self::FutureGeneration,
-        Self::ForeignServerSession,
-        Self::PreparedTransaction,
-        Self::UnqualifiedHorizon,
-        Self::ReusedPid,
-    ];
-}
 
 pub fn transaction_metadata_xmin_result(
     focus: &SourceReadFocus,

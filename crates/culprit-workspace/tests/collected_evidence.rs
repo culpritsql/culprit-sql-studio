@@ -2,7 +2,18 @@ use culprit_core::{
     Capability, CheckStatus, QueryStat, SnapshotDraft as Snapshot, collected_analysis::CollectedAnalysisLimit,
     telemetry::*,
 };
-use culprit_workspace::collected_evidence;
+
+fn analyze_capture(
+    capture: &culprit_core::evidence::EvidenceCapture,
+    population: Option<&NativeIdentity>,
+) -> culprit_core::Result<culprit_core::collected_analysis::CollectedQueryAnalysis> {
+    culprit_core::retained_synthesis::collected_evidence::analyze_in(
+        capture,
+        population,
+        &culprit_core::analysis::Pipeline::builtin(),
+        crate::fixture_admission::fixture_roster(),
+    )
+}
 
 mod backup_history;
 mod blocking;
@@ -167,7 +178,7 @@ async fn authenticated_archived_scan_measurements_reach_the_existing_pure_checks
     let fixture = Fixture::new(source.clone(), records).await;
     let capture = fixture.read().await;
     assert!(capture.is_read_complete(), "{:?}", capture.gaps());
-    let analysis = collected_evidence::analyze(&capture, None).unwrap();
+    let analysis = analyze_capture(&capture, None).unwrap();
     let workload = analysis.analyses[0].workload.as_ref().unwrap();
     assert_eq!(workload.kind, None);
     assert!(workload.windowed && workload.counter_set.is_none() && workload.history_inputs.is_empty());
@@ -217,7 +228,7 @@ async fn missing_or_native_restricted_definitions_keep_positive_evidence_partial
         }
         let capture = fixture.read().await;
         assert_eq!(capture.is_read_complete(), restricted);
-        let analysis = collected_evidence::analyze(&capture, None).unwrap();
+        let analysis = analyze_capture(&capture, None).unwrap();
         if restricted {
             let workload = analysis.analyses[0].workload.as_ref().unwrap();
             assert_eq!(workload.queries.len(), 1);
@@ -260,7 +271,7 @@ async fn a_missing_runtime_fragment_cannot_inflate_the_remaining_querys_share() 
     fixture.remove_first_runtime();
     let capture = fixture.read().await;
     assert!(capture.records().iter().any(|record| matches!(record.row().record, TelemetryRecord::QueryRuntime(_))));
-    let analysis = collected_evidence::analyze(&capture, None).unwrap();
+    let analysis = analyze_capture(&capture, None).unwrap();
     assert!(analysis.analyses[0].workload.is_none());
     assert!(analysis.analyses[0].findings.iter().all(|finding| finding.check != "heavy-query"));
     assert!(
@@ -309,7 +320,7 @@ async fn application_totals_exclude_proven_monitoring_but_keep_unknown_and_missi
     let fixture = Fixture::new(source, records).await;
     // Every original reference closes; only the later archive read loses the final definition body.
     fixture.remove_row(TelemetryStream::QueryDefinitions, 5);
-    let analysis = collected_evidence::analyze(&fixture.read().await, None).unwrap();
+    let analysis = analyze_capture(&fixture.read().await, None).unwrap();
     let workload = analysis.analyses[0].workload.as_ref().unwrap();
     assert_eq!(workload.queries.len(), 1);
     assert_eq!(workload.query_count, 3.0);
@@ -362,7 +373,7 @@ async fn opaque_native_wait_codes_remain_exact_without_becoming_semantic_other_w
     };
     records.push(TelemetryRecord::QueryWaits(wait.clone()));
     let fixture = Fixture::new(source, records).await;
-    let analysis = collected_evidence::analyze(&fixture.read().await, None).unwrap();
+    let analysis = analyze_capture(&fixture.read().await, None).unwrap();
     assert!(analysis.analyses[0].workload.as_ref().unwrap().queries[0].waits.is_empty());
     assert!(
         analysis.context.records.iter().any(|record| record.row.record == TelemetryRecord::QueryWaits(wait.clone()))
@@ -429,7 +440,7 @@ async fn a_plan_from_another_query_generation_cannot_be_attached_through_matchin
     let capture = fixture.read().await;
     assert!(capture.is_read_complete());
     assert_eq!(
-        collected_evidence::analyze(&capture, None).unwrap_err().detail,
+        analyze_capture(&capture, None).unwrap_err().detail,
         Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity))
     );
 }
@@ -443,7 +454,7 @@ async fn interval_shape_and_a_recorded_plan_version_do_not_invent_source_or_curr
         }
     }
     let fixture = Fixture::new(source, records).await;
-    let analysis = collected_evidence::analyze(&fixture.read().await, None).unwrap();
+    let analysis = analyze_capture(&fixture.read().await, None).unwrap();
     assert_eq!(analysis.analyses[0].workload.as_ref().unwrap().kind, None);
     assert!(
         analysis.analyses[0]
@@ -481,7 +492,7 @@ async fn fragments_are_execution_weighted_and_different_outcomes_stay_separate()
     aborted.key.native.qualifiers.insert("execution_type".into(), "3".into());
     records.extend([TelemetryRecord::QueryRuntime(second), TelemetryRecord::QueryRuntime(aborted)]);
     let fixture = Fixture::new(source, records).await;
-    let analysis = collected_evidence::analyze(&fixture.read().await, None).unwrap();
+    let analysis = analyze_capture(&fixture.read().await, None).unwrap();
     let workload = analysis.analyses[0].workload.as_ref().unwrap();
     assert_eq!(workload.queries.len(), 2);
     assert_eq!(workload.query_count, 1.0);
@@ -511,7 +522,7 @@ async fn native_large_counts_and_unknown_units_are_retained_without_rounded_anal
     ));
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read().await;
-    let analysis = collected_evidence::analyze(&capture, None).unwrap();
+    let analysis = analyze_capture(&capture, None).unwrap();
     assert!(analysis.analyses[0].workload.is_none());
     assert!(
         analysis.analyses[0].limitations.iter().any(|limit| limit.reason == CollectedAnalysisLimit::CounterPrecision)

@@ -33,16 +33,15 @@ pub struct CatalogContext {
     provenance: super::CatalogProvenance,
 }
 impl CatalogContext {
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn from_originals(
+    pub fn from_originals_in(
         primary: &dyn OriginalProjection<NativeProjection>,
         originals: &[&dyn OriginalProjection<NativeProjection>],
+        roster: &Roster,
     ) -> Result<Self> {
-        let fixture_roster = culprit_portable_roster::builtin_roster();
         Self::from_originals_with(
             primary,
             originals,
-            RetainedAccess::resolve(&fixture_roster, primary.source().target.engine())?,
+            RetainedAccess::resolve(roster, primary.source().target.engine())?,
         )
     }
 
@@ -59,20 +58,12 @@ impl CatalogContext {
         Ok(context)
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn from_catalog_primary(
-        primary: &dyn OriginalProjection<NativeProjection>,
-        originals: &[&dyn OriginalProjection<NativeProjection>],
-    ) -> Result<Self> {
-        Self::from_catalog_primary_in(primary, originals, &culprit_portable_roster::builtin_roster())
-    }
-
     pub fn from_catalog_primary_in(
         primary: &dyn OriginalProjection<NativeProjection>,
         originals: &[&dyn OriginalProjection<NativeProjection>],
         roster: &Roster,
     ) -> Result<Self> {
-        Self::select_catalog_primary(primary, originals, true, || {
+        Self::select_catalog_primary(primary, originals, || {
             RetainedAccess::resolve(roster, primary.source().target.engine())
         })
         .map(|(context, _)| context)
@@ -81,17 +72,14 @@ impl CatalogContext {
     pub(super) fn select_catalog_primary<'r>(
         primary: &dyn OriginalProjection<NativeProjection>,
         originals: &[&dyn OriginalProjection<NativeProjection>],
-        scoped: bool,
         admit: impl FnOnce() -> Result<RetainedAccess<'r>>,
     ) -> Result<(Self, RetainedAccess<'r>)> {
         let (selection, engine) = selection::heads_including_primary(primary, originals, || {
-            if scoped {
-                for original in std::iter::once(primary)
-                    .chain(originals.iter().skip(1).copied().filter(|original| original.capture() != primary.capture()))
-                {
-                    if selection::dataset(original).is_some() {
-                        validate_rows(original)?;
-                    }
+            for original in std::iter::once(primary)
+                .chain(originals.iter().skip(1).copied().filter(|original| original.capture() != primary.capture()))
+            {
+                if selection::dataset(original).is_some() {
+                    validate_rows(original)?;
                 }
             }
             let engine = admit()?;
