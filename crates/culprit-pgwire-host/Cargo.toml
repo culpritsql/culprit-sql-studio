@@ -10,7 +10,7 @@ publish.workspace = true
 doctest = false
 
 [features]
-native-test-support = ["culprit-pgwire/native-test-support"]
+native-test-support = ["culprit-pgwire/native-test-support", "culprit-protocol/native-test-support"]
 
 [dependencies]
 culprit-model = { path = "../culprit-model", default-features = false }

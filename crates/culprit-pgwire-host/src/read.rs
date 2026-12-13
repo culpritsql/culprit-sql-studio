@@ -93,6 +93,21 @@ pub trait NativeRead: QueryRead {
     async fn close(&mut self) -> SourceShutdown;
 }
 
+#[cfg(feature = "native-test-support")]
+#[async_trait::async_trait]
+impl NativeRead for culprit_protocol::text_query::scripted::Reader {
+    fn queries(&self) -> u32 {
+        self.calls.len() as u32
+    }
+    fn metrics(&self) -> Option<culprit_read::ClientReadMetrics> {
+        None
+    }
+    async fn close(&mut self) -> SourceShutdown {
+        self.closed = true;
+        if self.unconfirmed { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent }
+    }
+}
+
 pub struct ReadSession {
     connector: Connector,
     client: Option<Client>,

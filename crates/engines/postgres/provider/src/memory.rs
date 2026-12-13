@@ -65,3 +65,6 @@ async fn read_snapshot<R: NativeRead>(reader: &mut R, host: &str, port: u16) -> 
     }
     Ok(values)
 }
+
+#[cfg(test)]
+mod tests;

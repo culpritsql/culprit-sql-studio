@@ -9,8 +9,7 @@ use culprit_postgres_knowledge::timescale::jobs::acquisition::{JobRead, SettledJ
 use culprit_protocol::{CollectionBudget, SourceShutdown};
 use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
 
-mod freshness;
-pub(crate) use freshness::FreshnessObjectives;
+pub(crate) use culprit_postgres_knowledge::reads::freshness::FreshnessObjectives;
 
 pub(crate) async fn collect(
     connector: &Connector,

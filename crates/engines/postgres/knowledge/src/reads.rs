@@ -1,0 +1,18 @@
+//! PostgreSQL read declarations over a bounded transport. Credentials, connections
+//! and cancellation remain with the driver that lends each session.
+pub mod catalog;
+pub mod freshness;
+pub mod native;
+pub mod operations;
+pub mod progress;
+pub mod recorded;
+pub mod signals;
+pub mod timescale;
+use crate::{probe, scan_sources as sources};
+use culprit_protocol::text_query as read;
+
+#[cfg(test)]
+fn fixture_owner() -> culprit_model::ResolvedEngine {
+    let owner = &culprit_postgres_portable::ID;
+    culprit_model::Roster::new([&culprit_postgres_portable::PROFILE], &[owner]).unwrap().require(owner).unwrap()
+}

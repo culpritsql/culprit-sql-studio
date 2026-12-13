@@ -12,7 +12,7 @@ doctest = false
 
 [features]
 # Owned native fixtures use the same PostgreSQL wire reader as the driver.
-native-test-support = ["culprit-pgwire-host/native-test-support"]
+native-test-support = ["culprit-pgwire-host/native-test-support", "culprit-postgres-knowledge/native-test-support"]
 
 [dependencies]
 culprit-model = { path = "../../../culprit-model", default-features = false }
@@ -30,5 +30,6 @@ tokio.workspace = true
 tokio-postgres.workspace = true
 
 [dev-dependencies]
+culprit-postgres-knowledge = { path = "../knowledge", features = ["native-test-support"] }
 culprit-plans.workspace = true
 culprit-pgwire-host = { workspace = true, features = ["native-test-support"] }

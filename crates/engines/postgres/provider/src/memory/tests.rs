@@ -1,0 +1,187 @@
+use crate::read::NativeRead;
+use crate::{
+    native::memory::{Access, access, read},
+    read::QueryRead,
+    rows::Row,
+};
+use culprit_model::Result;
+use culprit_model::{
+    Error, ErrorCode, MeasurementScope, ResetMarker,
+    measurement::CounterUnit,
+    native_counters::{CounterNature, NativeCounterSet},
+    time::canonical_time,
+};
+use culprit_postgres_knowledge::memory::{FIELDS, decode_values};
+use culprit_protocol::SourceShutdown;
+
+struct Reader {
+    reply: Option<Result<Vec<Row>>>,
+    calls: Vec<(String, usize)>,
+    paused: bool,
+    closed: bool,
+}
+impl Reader {
+    fn new(reply: Result<Vec<Row>>) -> Self {
+        Self { reply: Some(reply), calls: vec![], paused: false, closed: false }
+    }
+}
+#[async_trait::async_trait]
+impl QueryRead for Reader {
+    async fn query(&mut self, sql: &str, limit: usize) -> Result<Vec<Row>> {
+        self.calls.push((sql.into(), limit));
+        if self.paused {
+            return std::future::pending().await;
+        }
+        self.reply.take().expect("one native read, without retry")
+    }
+}
+#[async_trait::async_trait]
+impl NativeRead for Reader {
+    fn queries(&self) -> u32 {
+        self.calls.len() as u32
+    }
+    fn metrics(&self) -> Option<culprit_read::ClientReadMetrics> {
+        None
+    }
+    async fn close(&mut self) -> SourceShutdown {
+        self.closed = true;
+        SourceShutdown::Unconfirmed
+    }
+}
+
+const STARTED_AT: &str = "2020-01-01T05:00:00Z";
+fn row(name: Option<&str>, offset: Option<&str>, size: Option<&str>, allocated: Option<&str>) -> Row {
+    Row::from_fields([(
+        "native_values".into(),
+        Some(
+            serde_json::json!({
+                "name":name,"off":offset,"size":size,"allocated_size":allocated
+            })
+            .to_string(),
+        ),
+    )])
+}
+
+fn decode(row: &Row, started_at: &str) -> Result<NativeCounterSet> {
+    decode_values(&row.text("native_values").unwrap(), started_at)
+}
+
+#[tokio::test]
+async fn native_allocation_access_uses_effective_role_and_object_privileges_without_changing_them() {
+    for (can_read, expected) in [("t", Access::Available), ("f", Access::Restricted)] {
+        let mut reader = Reader::new(Ok(vec![Row::from_fields([("can_read".into(), Some(can_read.into()))])]));
+        assert!(access(&mut reader, 180_000).await.unwrap() == expected);
+        assert_eq!(reader.calls.len(), 1);
+        assert_eq!(reader.calls[0].1, 2);
+        let query = &reader.calls[0].0;
+        assert!(query.contains("'USAGE'") && !query.contains("'MEMBER'"));
+        assert!(query.contains("has_table_privilege") && query.contains("has_function_privilege"));
+        assert!(!query.contains("GRANT") && !query.contains("SET ROLE"));
+    }
+    let mut reader = Reader::new(Ok(vec![]));
+    assert!(access(&mut reader, 120_000).await.unwrap() == Access::Unsupported);
+    assert!(reader.calls.is_empty());
+}
+
+#[tokio::test]
+async fn shared_segment_allocations_preserve_native_unknowns_without_claiming_backend_or_query_memory() {
+    let mut reader = Reader::new(Ok(vec![
+        row(Some("Buffer Blocks"), Some("8192"), Some("9007199254740993"), Some("9007199254740994")),
+        row(Some("<anonymous>"), None, Some("42"), Some("42")),
+        row(None, Some("4096"), Some("0"), Some("0")),
+        row(Some("Unknown size"), Some("16384"), None, Some("8192")),
+    ]));
+    let samples = read(&mut reader, 180_000, STARTED_AT, 20).await.unwrap();
+    assert_eq!(samples.len(), 4);
+    assert_eq!(samples[0].properties["name"], "Buffer Blocks");
+    assert_eq!(samples[0].counters[0].value.integer(), Some(9_007_199_254_740_993));
+    assert_eq!(samples[1].properties["name"], "<anonymous>");
+    assert!(!samples[1].properties.contains_key("off"));
+    assert!(!samples[2].properties.contains_key("name"), "free native memory is not named as an allocation owner");
+    assert_eq!(samples[2].counters[0].value.integer(), Some(0));
+    assert!(!samples[3].counters.iter().any(|counter| counter.key == "size"));
+    assert!(samples.iter().all(|sample| sample.is_valid() && sample.scope == MeasurementScope::Server));
+    assert!(samples.iter().flat_map(|sample| &sample.counters).all(|counter| counter.unit == CounterUnit::Bytes
+        && counter.nature == CounterNature::Gauge
+        && counter.scope == MeasurementScope::Server
+        && counter.reset == ResetMarker::Unknown));
+    let sql = &reader.calls[0].0;
+    assert!(sql.contains("pg_catalog.pg_shmem_allocations") && sql.ends_with("LIMIT 21"));
+    assert!(!sql.contains("pg_backend_memory_contexts") && !sql.contains("pg_log_backend_memory_contexts"));
+    assert!(!samples.iter().any(|sample| sample.identity.qualifiers.contains_key("query_id")));
+    for column in FIELDS {
+        assert_eq!(sql.matches(&format!("'{column}',m.{column}::text")).count(), 1);
+    }
+}
+
+#[tokio::test]
+async fn allocation_identity_uses_exact_native_name_offset_and_postmaster_epoch_without_metric_values() {
+    let at = canonical_time(STARTED_AT).unwrap();
+    let first = decode(&row(Some("Buffer Blocks"), Some("8192"), Some("8"), Some("16")), &at).unwrap();
+    let changed_values = decode(&row(Some("Buffer Blocks"), Some("8192"), Some("12"), Some("16")), &at).unwrap();
+    assert_eq!(first.identity, changed_values.identity);
+    for other in [
+        row(Some("Buffer Blocks "), Some("8192"), Some("8"), Some("16")),
+        row(Some("Buffer Blocks"), Some("16384"), Some("8"), Some("16")),
+    ] {
+        assert_ne!(first.identity, decode(&other, &at).unwrap().identity);
+    }
+    assert_ne!(
+        first.identity,
+        decode(&row(Some("Buffer Blocks"), Some("8192"), Some("8"), Some("16")), "2020-01-01T06:00:00Z")
+            .unwrap()
+            .identity
+    );
+    assert_ne!(
+        decode(&row(None, None, Some("0"), Some("0")), &at).unwrap().identity,
+        decode(&row(Some(""), None, Some("0"), Some("0")), &at).unwrap().identity
+    );
+}
+
+#[tokio::test]
+async fn absent_sources_permissions_invalid_fields_and_overflow_cannot_become_healthy_zero_memory() {
+    let mut reader = Reader::new(Ok(vec![]));
+    assert_eq!(read(&mut reader, 120_000, STARTED_AT, 20).await.unwrap_err().code, ErrorCode::Unsupported);
+    assert!(reader.calls.is_empty());
+    assert!(read(&mut reader, 180_000, "not-a-timestamp", 20).await.is_err());
+    assert!(reader.calls.is_empty());
+    assert!(read(&mut reader, 180_000, STARTED_AT, 0).await.is_err());
+    assert!(reader.calls.is_empty());
+    let mut reader = Reader::new(Err(Error::new(ErrorCode::PermissionDenied, "fixture denied")));
+    assert_eq!(read(&mut reader, 180_000, STARTED_AT, 20).await.unwrap_err().code, ErrorCode::PermissionDenied);
+    assert_eq!(reader.calls.len(), 1);
+    for invalid in [
+        row(Some("bad size"), Some("1"), Some("-1"), Some("1")),
+        row(Some("bad size"), Some("1"), Some("NaN"), Some("1")),
+        row(Some("bad size"), Some("1"), Some("18446744073709551616"), Some("1")),
+        row(Some("bad offset"), Some("-1"), Some("1"), Some("1")),
+    ] {
+        let mut reader = Reader::new(Ok(vec![row(Some("valid"), Some("0"), Some("1"), Some("1")), invalid]));
+        assert!(read(&mut reader, 180_000, STARTED_AT, 20).await.is_err());
+        assert_eq!(reader.calls.len(), 1);
+    }
+    let duplicate = row(Some("same allocation"), Some("0"), Some("1"), Some("1"));
+    let mut reader = Reader::new(Ok(vec![duplicate.clone(), duplicate.clone()]));
+    assert!(read(&mut reader, 180_000, STARTED_AT, 20).await.is_err());
+    let mut reader = Reader::new(Ok(vec![duplicate.clone(), duplicate]));
+    assert_eq!(
+        CollectionStop::from_error(&read(&mut reader, 180_000, STARTED_AT, 1).await.unwrap_err()),
+        CollectionStop::RowLimit
+    );
+    assert_eq!(reader.calls[0].1, 2);
+}
+
+#[tokio::test]
+async fn caller_cancellation_never_turns_unconfirmed_native_work_into_a_successful_sample() {
+    let mut reader = Reader::new(Ok(vec![]));
+    reader.paused = true;
+    {
+        let pending = read(&mut reader, 180_000, STARTED_AT, 20);
+        tokio::pin!(pending);
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(1), &mut pending).await.is_err());
+    }
+    assert_eq!(reader.calls.len(), 1);
+    assert!(!reader.closed);
+    assert_eq!(reader.close().await, SourceShutdown::Unconfirmed);
+    assert!(reader.closed);
+}

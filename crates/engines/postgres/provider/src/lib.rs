@@ -1,22 +1,21 @@
 //! Postgres provider for Culprit: read-only snapshots from the statistics views, plans via EXPLAIN, live sessions.
 
 pub mod capture;
-mod catalog;
 mod collect;
 pub(crate) use culprit_pgwire_host::connect;
 mod deadlocks;
 pub(crate) use culprit_pgwire_host::generic;
+#[cfg(test)]
+mod cleanup;
 mod jobs;
 mod memory;
-mod native;
 use culprit_postgres_knowledge::plan_capture as native_plan;
+use culprit_postgres_knowledge::reads::{catalog, native, operations, recorded, signals, timescale};
 pub use native_plan::PostgresPlan;
-mod operations;
 mod pressure;
 use culprit_postgres_knowledge::probe;
 mod progress;
 mod read;
-mod recorded;
 pub(crate) mod rows {
     pub(crate) use culprit_pgwire::rows::Row;
     #[cfg(any(test, feature = "native-test-support"))]
@@ -31,12 +30,10 @@ pub(crate) mod rows {
     }
 }
 mod sessions;
-mod signals;
 pub mod sources;
 pub use culprit_postgres_knowledge::native_failures::structured_logs;
 use culprit_postgres_knowledge::plan_tables as tables;
 mod telemetry;
-mod timescale;
 mod trust;
 mod wire;
 mod workload;

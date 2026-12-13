@@ -124,3 +124,14 @@ pub async fn query_bounded(
 pub trait NoticeRead: QueryRead {
     fn notices(&self) -> u64;
 }
+
+#[cfg(feature = "native-test-support")]
+pub mod scripted;
+
+/// The approval owner authenticates the native session around a multi-query read.
+/// The reader can bind and verify observed evidence, but cannot create an approval.
+pub trait ReadBinding: Send + Sync {
+    fn ensure_active(&self) -> Result<()>;
+    fn bind_native(&self, context: &crate::NativeReadContext, generation: Option<u64>) -> Result<()>;
+    fn verify_final(&self, context: &crate::NativeReadContext, generation: Option<u64>) -> Result<()>;
+}
