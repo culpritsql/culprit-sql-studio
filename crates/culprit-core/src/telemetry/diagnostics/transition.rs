@@ -1,9 +1,54 @@
 use super::{
     DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticEpisode, DiagnosticExecutionBinding, DiagnosticInvestigationEvent,
-    DiagnosticRecoveryProof, DiagnosticRevision, Result, SourceReadStageState, invalid, positive,
+    DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision, MAX_DIAGNOSTIC_INPUTS, Result, invalid, positive,
+    unique_references,
 };
+use crate::telemetry::{SourceReadAnswer, SourceReadStageState};
+use culprit_protocol::DiagnosticEvidenceRef;
+
+/// Revision identity includes the order of the first occurrence of each receipt.
+/// Ancestry also visits first, peak and capture-only proofs in their own roles.
+fn required_inputs<'a>(
+    episode: &'a DiagnosticEpisode,
+    investigation: Option<&'a DiagnosticInvestigationEvent>,
+) -> impl Iterator<Item = &'a DiagnosticEvidenceRef> {
+    let stages = episode.source_reads.iter().flat_map(|stage| {
+        let answer = match &stage.state {
+            SourceReadStageState::Answered { answer } => Some(answer.as_ref()),
+            SourceReadStageState::Pending
+            | SourceReadStageState::Deferred { .. }
+            | SourceReadStageState::Collecting
+            | SourceReadStageState::Captured { .. }
+            | SourceReadStageState::Recovered
+            | SourceReadStageState::Stopped { .. } => None,
+        };
+        stage.focus.references().chain(answer.into_iter().flat_map(SourceReadAnswer::references))
+    });
+    let event = investigation.into_iter().flat_map(|event| {
+        let shared_owner = match &event.intent.execution {
+            DiagnosticExecutionBinding::Shared { owner } => Some(owner.as_ref()),
+            DiagnosticExecutionBinding::Database | DiagnosticExecutionBinding::NativeRead { .. } => None,
+        };
+        event.intent.focus.references().chain(shared_owner)
+    });
+    std::iter::once(&episode.latest)
+        .chain(stages)
+        .chain(episode.signal.references())
+        .chain(episode.recovery.as_ref().and_then(DiagnosticRecoveryProof::observation))
+        .chain(episode.report.iter().flat_map(DiagnosticReport::references))
+        .chain(event)
+}
 
 impl DiagnosticRevision {
+    /// Focused readers may append other authenticated originals. Check exact
+    /// membership without sorting or reconstructing the saved digest inputs.
+    pub(super) fn inputs_are_valid(&self) -> bool {
+        self.inputs.len() <= MAX_DIAGNOSTIC_INPUTS
+            && unique_references(&self.inputs)
+            && required_inputs(&self.episode, self.investigation.as_deref())
+                .all(|reference| self.inputs.contains(reference))
+    }
+
     /// Native state transitions preserve the compact owner-event reference. Only with_investigation can change it.
     pub fn between(before: Option<&DiagnosticEpisode>, next: DiagnosticEpisode, at: &str) -> Result<Option<Self>> {
         if before.and_then(|episode| episode.investigation_event.as_ref()) != next.investigation_event.as_ref() {
@@ -54,47 +99,15 @@ impl DiagnosticRevision {
                 .ok_or_else(|| culprit_model::locate_error!(invalid()))?
                 .to_string();
         }
-        let mut inputs = vec![next.latest.clone()];
-        for stage in next.source_reads.iter() {
-            for reference in stage.focus.references() {
-                if !inputs.contains(reference) {
-                    inputs.push(reference.clone());
-                }
+        let mut inputs = Vec::new();
+        for reference in required_inputs(&next, investigation.as_deref()) {
+            if inputs.contains(reference) {
+                continue;
             }
-            if let SourceReadStageState::Answered { answer } = &stage.state {
-                for reference in answer.references() {
-                    if !inputs.contains(reference) {
-                        inputs.push(reference.clone());
-                    }
-                }
+            if inputs.len() == MAX_DIAGNOSTIC_INPUTS {
+                return Err(culprit_model::locate_error!(invalid()));
             }
-        }
-        for reference in
-            next.signal.references().chain(next.recovery.as_ref().and_then(DiagnosticRecoveryProof::observation))
-        {
-            if !inputs.contains(reference) {
-                inputs.push(reference.clone());
-            }
-        }
-        if let Some(report) = &next.report {
-            for reference in report.references() {
-                if !inputs.contains(reference) {
-                    inputs.push(reference.clone());
-                }
-            }
-        }
-        if let Some(event) = &investigation {
-            for reference in event.intent.focus.references() {
-                if !inputs.contains(reference) {
-                    inputs.push(reference.clone());
-                }
-            }
-        }
-        if let Some(event) = &investigation
-            && let DiagnosticExecutionBinding::Shared { owner } = &event.intent.execution
-            && !inputs.contains(owner)
-        {
-            inputs.push(owner.as_ref().clone());
+            inputs.push(reference.clone());
         }
         let mut revision = Self {
             id: String::new(),
