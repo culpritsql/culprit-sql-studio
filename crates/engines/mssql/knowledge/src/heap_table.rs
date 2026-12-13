@@ -7,7 +7,7 @@ use culprit_check_kit::{
     evidence::{HOURS_PER_DAY, RateBasis, Requirement},
 };
 use culprit_model::catalog::TableStat;
-use culprit_model::finding::{Category, Confidence, FindingRole, Subject, SubjectKind};
+use culprit_model::finding::{Category, Confidence, FindingFacts, FindingRole, Subject, SubjectKind};
 use culprit_model::{Capability, CheckId, EngineOwners, Fix, MetricKey, Result, Severity, Unit, format, key, t};
 
 const MIN_HEAP_ROWS: f64 = 100_000.0;
@@ -143,7 +143,7 @@ fn decision(case: HeapTable<'_>) -> Decision<HeapTable<'_>> {
         subject_key: table.clone(),
         subject: Subject { kind: SubjectKind::Table, name: table },
         evidence: Evidence { metrics, ..Default::default() },
-        facts: Default::default(),
+        facts: FindingFacts { catalog_refs: vec![case.table.into()], ..Default::default() },
         tense: Default::default(),
         rate_basis: RateBasis::ObservedTotal,
         case,

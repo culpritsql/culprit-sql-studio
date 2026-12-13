@@ -73,7 +73,7 @@ impl LargeRowsDiagnosis {
 
 pub enum Case<'s> {
     Portable(LargeTable<'s>),
-    Native(TableAdvice),
+    Native(TableAdvice<'s>),
 }
 
 impl Diagnosis for LargeRowsDiagnosis {
@@ -126,8 +126,8 @@ impl Diagnosis for LargeRowsDiagnosis {
                         subject_key: advice.subject_key.clone(),
                         subject: advice.subject.clone(),
                         evidence: advice.evidence.clone(),
+                        facts: FindingFacts { catalog_refs: advice.catalog_refs(), ..Default::default() },
                         case: Case::Native(advice),
-                        facts: Default::default(),
                         tense: Default::default(),
                         rate_basis: Default::default(),
                     });
@@ -253,6 +253,7 @@ fn decision(case: LargeTable<'_>) -> Decision<Case<'_>> {
     };
     let mut facts = FindingFacts {
         cause: Some(FindingCause::LargeRows),
+        catalog_refs: vec![case.table.into()],
         large_rows: Some(FindingLargeRows { rows: case.rows, size: case.size, large: case.large }),
         ..Default::default()
     };

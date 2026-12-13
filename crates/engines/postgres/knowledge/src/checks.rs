@@ -15,8 +15,7 @@ pub use partitions::{
 };
 pub use relations::{
     BacklogCause, Bloat, ColdUpdates, DeadRows, DisabledAutovacuum, FreezeRisk, VacuumClock, VacuumScale, bloat,
-    cold_updates, dead_rows, disabled_autovacuum, json_columns, json_words, multixact_age, stale_table, vacuum_scale,
-    xid_age,
+    cold_updates, dead_rows, disabled_autovacuum, multixact_age, stale_table, vacuum_scale, xid_age,
 };
 pub use statements::{JitCase, JitChange, WorkerShortfall, jit_overhead, worker_shortfall};
 
