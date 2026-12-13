@@ -6,7 +6,7 @@ use crate::retained_synthesis::retained_access::RetainedAccess;
 use crate::{BlockingReport, ChangeEvent, Finding, JobExecutionProjection, ResolvedSnapshot, telemetry::*};
 use culprit_model::derived_diagnosis::DerivedContextIssue;
 use culprit_model::{
-    ComponentVersion, EngineId, LocalizedText, ResolvedEngine,
+    ComponentVersion, LocalizedText, ResolvedEngine,
     coverage::SourceOutcome,
     engine_access::EngineAccess,
     error::Error,
