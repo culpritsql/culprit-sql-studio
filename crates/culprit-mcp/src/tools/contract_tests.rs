@@ -2254,7 +2254,7 @@ async fn lint_sql_rejects_replaced_retargeted_or_revoked_rows_before_publication
 }
 
 #[tokio::test]
-async fn lint_sql_recomputes_on_redacted_snapshot_when_grant_downgrades_from_query_to_stats() {
+async fn lint_sql_preserves_decisions_and_masks_output_when_query_access_is_downgraded() {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -2269,7 +2269,7 @@ async fn lint_sql_recomputes_on_redacted_snapshot_when_grant_downgrades_from_que
     let query = snap.workload.as_mut().and_then(|w| w.queries.first_mut()).expect("demo workload query");
     query.text = format!("SELECT {hex_canary}, note FROM orders WHERE id = 1");
     query.plan = None;
-    let analyzed = culprit_core::analysis::analyze_admitted(snap, &[], &roster, pg).unwrap();
+    let analyzed = culprit_core::analysis::analyze_admitted(snap.clone(), &[], &roster, pg).unwrap();
 
     server
         .ws
@@ -2299,20 +2299,31 @@ async fn lint_sql_recomputes_on_redacted_snapshot_when_grant_downgrades_from_que
         body(&on_query)
     );
 
-    // 2. Clean Stats baseline: redacted snapshot masks the hex token, so no workload-break finding is emitted.
+    // The private identifier is necessary to decide whether the migration breaks the workload.
     server.ws.set_agent_access("pg-toctou", AgentAccess::Stats).unwrap();
     let clean_stats = server.handle("contract", "lint_sql", args.as_object().unwrap().clone()).await;
     assert_ne!(clean_stats.is_error, Some(true), "{}", body(&clean_stats));
     let clean_stats_body = body(&clean_stats);
     let clean_stats_findings = clean_stats_body["findings"].as_array().expect("stats findings");
-    assert!(
-        clean_stats_findings.len() < query_findings.len(),
-        "Clean Stats lint_sql must drop the workload-break finding compared to Query: {clean_stats_body}"
-    );
-    assert!(
-        !clean_stats_findings.iter().any(|f| f["category"] == "queries"),
-        "Clean Stats lint_sql must not report any category=queries (workload-break) finding for redacted token: {clean_stats_body}"
-    );
+    assert_eq!(clean_stats_body["total"], body(&on_query)["total"]);
+    assert_eq!(clean_stats_findings.len(), query_findings.len());
+    assert!(body(&on_query).to_string().contains(hex_canary));
+    assert!(!clean_stats_body.to_string().contains(hex_canary));
+    for (index, (original, projected)) in query_findings.iter().zip(clean_stats_findings).enumerate() {
+        for field in ["category", "severity", "confidence"] {
+            assert_eq!(original[field], projected[field], "{field} at {index}");
+        }
+        assert_eq!(original["fix"].is_object(), projected["fix"].is_object());
+        assert_eq!(original["verify"].as_array().unwrap().len(), projected["verify"].as_array().unwrap().len());
+        assert_eq!(projected["id"], format!("lint:sql-lint:{}", index + 1));
+        assert!(projected["fix_sql"].is_null());
+        assert!(projected["fix"]["sql"].is_null());
+        for field in ["title", "summary", "impact"] {
+            if original[field].as_str().is_some_and(|text| !text.is_empty()) {
+                assert_eq!(projected[field], "…");
+            }
+        }
+    }
 
     // 3. TOCTOU downgrade: start at Query, downgrade to Stats via saved_report_probe before publication.
     server.ws.set_agent_access("pg-toctou", AgentAccess::Query).unwrap();
@@ -2326,9 +2337,23 @@ async fn lint_sql_recomputes_on_redacted_snapshot_when_grant_downgrades_from_que
     let after_downgrade = server.handle("contract", "lint_sql", args.as_object().unwrap().clone()).await;
     assert!(downgraded.load(Ordering::SeqCst), "lint_sql must execute saved_report_probe before publication");
     assert_ne!(after_downgrade.is_error, Some(true), "{}", body(&after_downgrade));
-    assert_eq!(
-        body(&after_downgrade)["findings"],
-        clean_stats_body["findings"],
-        "lint_sql downgraded Query -> Stats must recompute on redacted snapshot and match clean Stats"
-    );
+    assert_eq!(body(&after_downgrade), clean_stats_body);
+
+    // Replacing the saved observation during a grant edit invalidates the first
+    // analysis. A fresh report without the reference cannot support the finding.
+    server.ws.set_agent_access("pg-toctou", AgentAccess::Query).unwrap();
+    snap.workload.as_mut().unwrap().queries[0].text = "SELECT note FROM orders WHERE id = 1".into();
+    let fresh = culprit_core::analysis::analyze_admitted(snap, &[], &roster, pg).unwrap();
+    let ws = server.ws.clone();
+    server.saved_report_probe = Some(Arc::new(move || {
+        ws.set_agent_access("pg-toctou", AgentAccess::Stats).unwrap();
+        culprit_workspace::reports::save_for_connection(&ws, "pg-toctou", &fresh).unwrap();
+    }));
+    let replaced = server.handle("contract", "lint_sql", args.as_object().unwrap().clone()).await;
+    assert_ne!(replaced.is_error, Some(true), "{}", body(&replaced));
+    let fresh_body = body(&replaced);
+    assert!(!fresh_body.to_string().contains(hex_canary));
+    assert!(!fresh_body["findings"].as_array().unwrap().iter().any(|row| row["category"] == "queries"));
+    assert!(fresh_body["total"].as_u64().unwrap() < clean_stats_body["total"].as_u64().unwrap());
+    host.assert_source_free();
 }
