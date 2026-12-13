@@ -1,7 +1,7 @@
 use super::{Result, invalid, limit, validation};
 use crate::evidence::NativeProjection;
 use crate::{PlanHistory, PlanVariant, QueryStat, telemetry::*};
-use culprit_evidence::original_projection::OriginalProjection;
+use culprit_evidence::original_projection::{OriginalProjection, waits::WaitProjection};
 use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation, CollectedQueryPopulation};
 use culprit_model::{
     derived_diagnosis::CollectedQueryInput,
@@ -129,7 +129,7 @@ pub(super) fn project(
             None => partial = true,
         }
     }
-    let mut native_waits = BTreeMap::<String, Vec<super::waits::NativeWait<'_>>>::new();
+    let mut native_waits = BTreeMap::<String, Vec<_>>::new();
     let mut wait_joins_complete = true;
     for &(record, wait) in &rows.waits {
         if inclusion(definitions.join(&wait.key.references)?.query) == QueryInclusion::Excluded {
@@ -144,7 +144,8 @@ pub(super) fn project(
         }
         native_waits.entry(key).or_default().push((record, wait));
     }
-    let waits = super::waits::Projection::new(capture, wait_joins_complete, limitations);
+    let semantics = capture.source().query_history().and_then(|history| history.waits.as_ref());
+    let waits = WaitProjection::new(capture, semantics, wait_joins_complete, limitations);
     for (id, query) in &mut queries {
         partial |= waits.apply(query, native_waits.get(id).map(Vec::as_slice).unwrap_or_default(), limitations);
     }

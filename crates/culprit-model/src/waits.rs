@@ -256,6 +256,35 @@ pub struct WaitSample<W = WaitStat> {
     pub notes: Vec<String>,
 }
 
+/// Only a sum that still represents both positive observations can establish a measured wait.
+/// A rounded-away fragment leaves the larger observation as an independently supported lower bound.
+#[derive(Debug, PartialEq)]
+pub enum WaitSum {
+    Measured(f64),
+    LowerBound(f64),
+    Unavailable,
+}
+
+impl WaitSum {
+    pub fn combine(left: f64, right: f64) -> Self {
+        let total = left + right;
+        if !total.is_finite() || left < 0.0 || right < 0.0 {
+            Self::Unavailable
+        } else if (left > 0.0 && total == right) || (right > 0.0 && total == left) {
+            Self::LowerBound(left.max(right))
+        } else {
+            Self::Measured(total)
+        }
+    }
+
+    pub fn measured(self) -> Option<f64> {
+        match self {
+            Self::Measured(total) => Some(total),
+            Self::LowerBound(_) | Self::Unavailable => None,
+        }
+    }
+}
+
 pub fn compare_wait_duration(left: Option<f64>, right: Option<f64>) -> std::cmp::Ordering {
     match (left, right) {
         (Some(left), Some(right)) => left.total_cmp(&right),
@@ -327,14 +356,31 @@ impl<P, C, V, W: RecordedWait> crate::workload::QueryStat<P, C, V, W> {
 }
 
 fn add_wait_ms(total: f64, wait: &impl RecordedWait) -> Option<f64> {
-    let measured = wait.duration_ms()?;
-    let next = total + measured;
-    (measured.is_finite() && measured >= 0.0 && next.is_finite()).then_some(next)
+    WaitSum::combine(total, wait.duration_ms()?).measured()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn measured_wait_sums_preserve_zero_and_reject_loss_in_both_orders() {
+        let large = 2.0_f64.powi(54);
+        for (left, right) in [(1.0, large), (large, 1.0)] {
+            let sum = WaitSum::combine(left, right);
+            assert_eq!(sum, WaitSum::LowerBound(large));
+            assert_eq!(sum.measured(), None);
+        }
+        assert_eq!(WaitSum::combine(0.0, large).measured(), Some(large));
+        assert_eq!(WaitSum::combine(large, 0.0).measured(), Some(large));
+        assert_eq!(WaitSum::combine(0.0, 0.0).measured(), Some(0.0));
+        assert_eq!(WaitSum::combine(0.5, 1.25).measured(), Some(1.75));
+        assert_eq!(WaitSum::combine(f64::MAX, f64::MAX), WaitSum::Unavailable);
+        for invalid in [f64::INFINITY, f64::NAN, -1.0] {
+            assert_eq!(WaitSum::combine(invalid, 2.0), WaitSum::Unavailable);
+            assert_eq!(WaitSum::combine(2.0, invalid), WaitSum::Unavailable);
+        }
+    }
 
     #[test]
     fn unknown_and_measured_zero_have_distinct_wire_values() {

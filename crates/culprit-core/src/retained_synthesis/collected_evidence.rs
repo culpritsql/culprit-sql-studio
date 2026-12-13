@@ -26,7 +26,6 @@ mod populations;
 pub mod settings;
 pub mod statement_counters;
 mod validation;
-mod waits;
 pub use catalog_findings::{
     CatalogProvenance, RetainedCatalogAnalysis, analyze_catalog_originals_in, record_provenance,
     supports_catalog_findings,

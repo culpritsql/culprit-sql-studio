@@ -21,7 +21,7 @@ use culprit_model::{
     error::Result,
     error_detail::{CollectionStop, DeliveryProblem},
     plan::DefinitionPayload,
-    runtime_measurement::{RuntimeMetricKey, RuntimeMetricUnit},
+    runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit},
     time::canonical_time,
     waits::WaitClass,
 };
@@ -109,6 +109,7 @@ async fn contiguous_native_intervals_feed_one_real_weighted_workload_and_the_exi
     assert_eq!(canonical_time(&first_endpoint).unwrap(), canonical_time("2020-01-01T06:01:00Z").unwrap());
     assert_eq!(canonical_time(&last_endpoint).unwrap(), canonical_time("2020-01-01T07:59:00Z").unwrap());
     let result = analyze_window(&[&next, &first], &window(6, 8)).unwrap();
+    assert_eq!(result.rules_version, "native-window-3");
     let [section] = result.sections.as_slice() else { panic!() };
     assert!(result.gaps.is_empty());
     assert_eq!(section.inputs.len(), 2);
@@ -356,25 +357,42 @@ fn an_empty_native_window_is_unavailable_instead_of_a_healthy_empty_analysis() {
     assert!(matches!(result.gaps.as_slice(), [CollectedWindowGap::NoNativeIntervals]));
 }
 
+async fn with_wait_total(hour: u32, total: MeasurementValue) -> EvidenceCapture {
+    let (source, mut rows) = case(hour, Some("controlled-native-database-epoch"));
+    let mut totals = [total, MeasurementValue::Integer("0".into())].into_iter();
+    for row in &mut rows {
+        if let TelemetryRecord::QueryWaits(wait) = row {
+            wait.total = totals.next().unwrap();
+        }
+    }
+    assert_eq!(totals.next(), None);
+    capture(source, rows, u64::from(hour)).await
+}
+
+#[tokio::test]
+async fn disjoint_zero_waits_are_measured_and_overflow_is_refused() {
+    let first = with_wait_total(6, MeasurementValue::Integer("0".into())).await;
+    let second = with_wait_total(7, MeasurementValue::Real(0.0)).await;
+    let result = analyze_window(&[&first, &second], &window(6, 8)).unwrap();
+    let [section] = result.sections.as_slice() else { panic!() };
+    let [query] = section.analysis.workload.as_ref().unwrap().queries.as_slice() else { panic!() };
+    assert_eq!(query.measured_wait_ms(WaitClass::Lock), Some(0.0));
+    assert_eq!(query.observed_wait_ms(WaitClass::Lock), None);
+    assert!(!section.analysis.limitations.iter().any(|limit| limit.reason == CollectedAnalysisLimit::CounterPrecision));
+
+    let first = with_wait_total(6, MeasurementValue::Real(f64::MAX)).await;
+    let second = with_wait_total(7, MeasurementValue::Real(f64::MAX)).await;
+    let error = analyze_window(&[&first, &second], &window(6, 8)).unwrap_err();
+    assert_eq!(error.detail, DeliveryProblem::Integrity.error().detail);
+}
+
 #[tokio::test]
 async fn disjoint_positive_wait_fragments_cannot_vanish_into_a_complete_window_in_either_order() {
-    use culprit_model::{native_counters::MAX_EXACT_COUNT, runtime_measurement::MeasurementValue};
-
-    async fn with_wait(hour: u32, total: u64) -> EvidenceCapture {
-        let (source, mut rows) = case(hour, Some("controlled-native-database-epoch"));
-        let mut totals = [total, 0].into_iter();
-        for row in &mut rows {
-            if let TelemetryRecord::QueryWaits(wait) = row {
-                wait.total = MeasurementValue::Integer(totals.next().unwrap().to_string());
-            }
-        }
-        assert_eq!(totals.next(), None);
-        capture(source, rows, u64::from(hour)).await
-    }
+    use culprit_model::native_counters::MAX_EXACT_COUNT;
 
     for [early, late] in [[1, MAX_EXACT_COUNT], [MAX_EXACT_COUNT, 1]] {
-        let first = with_wait(6, early).await;
-        let second = with_wait(7, late).await;
+        let first = with_wait_total(6, MeasurementValue::Integer(early.to_string())).await;
+        let second = with_wait_total(7, MeasurementValue::Integer(late.to_string())).await;
         let result = analyze_window(&[&first, &second], &window(6, 8)).unwrap();
         let [section] = result.sections.as_slice() else { panic!() };
         let [query] = section.analysis.workload.as_ref().unwrap().queries.as_slice() else { panic!() };

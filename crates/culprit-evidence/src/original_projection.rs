@@ -14,6 +14,7 @@ pub mod context;
 mod domain;
 mod proof;
 pub mod references;
+pub mod waits;
 pub mod window;
 pub use proof::{
     ExportProjection, OriginalOwners, OriginalProjection, OriginalProjectionRecord, OriginalProjectionTypes,
