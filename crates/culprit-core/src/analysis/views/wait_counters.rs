@@ -11,8 +11,8 @@ use culprit_protocol::{
     wait_semantics::WaitCounterObservation,
 };
 
-pub(crate) const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> =
-    culprit_model::catalog_key!("view.wait_counters.title");
+pub(crate) const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
+    culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.wait_counters.title"));
 
 pub const MAX_WAIT_COUNTER_ENTRIES: usize = 256;
 
@@ -101,7 +101,7 @@ pub fn explain(read: &WaitCounterSnapshot, engine: EngineId) -> Result<WaitCount
         observed_rows: read.observations.len() as u32,
         presented_rows: entries.len() as u32,
         entries_limited,
-        title: culprit_model::i18n::ReportText::title(REPORT_TITLE),
+        title: REPORT_TITLE.display(),
         summary: if partial {
             t!("view.wait_counters.summary.partial")
         } else if read.observations.is_empty() {

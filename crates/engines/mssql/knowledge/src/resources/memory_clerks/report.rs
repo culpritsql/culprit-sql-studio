@@ -15,8 +15,8 @@ use culprit_protocol::{CollectionBudget, NativeReadContext, ObservationReadConte
 
 use super::{MSSQL_MEMORY_CLERK_OBJECT, memory_clerk_source_is_valid};
 
-pub const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> =
-    culprit_model::catalog_key!("collected.memory_clerks.title");
+pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
+    culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("collected.memory_clerks.title"));
 
 pub const MAX_MEMORY_CLERK_ENTRIES: usize = 256;
 
@@ -120,7 +120,7 @@ fn render(
         observed_rows: samples.len() as u32,
         presented_rows: entries.len() as u32,
         entries_limited,
-        title: culprit_model::i18n::ReportText::title(REPORT_TITLE),
+        title: REPORT_TITLE.display(),
         summary: if unavailable {
             t!("collected.memory_clerks.summary.unavailable")
         } else if partial {

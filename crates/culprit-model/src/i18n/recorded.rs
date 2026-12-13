@@ -275,11 +275,10 @@ impl Message {
     }
 
     fn contains_measurement(&self) -> bool {
-        match self {
-            Self::Text { .. } => false,
-            Self::Catalog { arguments, .. } => arguments.values().any(MessageValue::contains_measurement),
-            Self::Sequence { messages, .. } => messages.iter().any(Self::contains_measurement),
+        if let Self::Sequence { messages, .. } = self {
+            return messages.iter().any(Self::contains_measurement);
         }
+        self.as_catalog().is_some_and(|(_, arguments)| arguments.values().any(MessageValue::contains_measurement))
     }
 
     /// Mutably walk every leaf `Message::Text` and every non-message catalog argument recursively.

@@ -41,7 +41,7 @@ pub const SOURCES: [&str; 4] = [JOBS, STEPS, HISTORY, CONTEXT];
 pub static JOBS_SECTION: culprit_check_kit::sections::JobsDecl = culprit_check_kit::sections::JobsDecl::new(
     ID,
     &SOURCES,
-    culprit_model::catalog_key!("view.mssql_agent_jobs.title"),
+    culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.mssql_agent_jobs.title")),
     &[
         "view.mssql_agent_jobs.field.name",
         "view.mssql_agent_jobs.field.stored_step",

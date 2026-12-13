@@ -14,8 +14,8 @@ use culprit_model::{Error, Metric, Result, locate_error, t};
 use culprit_model::{i18n::ReportText, message};
 use culprit_postgres_knowledge::maintenance_progress as postgres;
 
-pub(crate) const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> =
-    culprit_model::catalog_key!("view.maintenance_progress.title");
+pub(crate) const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
+    culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.maintenance_progress.title"));
 
 pub fn explain(snapshot: &MaintenanceProgressSnapshot, read_complete: bool) -> Result<MaintenanceProgressReport> {
     if !snapshot.is_valid_read(read_complete) {
@@ -48,7 +48,7 @@ pub fn explain(snapshot: &MaintenanceProgressSnapshot, read_complete: bool) -> R
         observed_rows: snapshot.observations.len() as u32,
         binding: snapshot.result.binding,
         membership: snapshot.result.membership,
-        title: culprit_model::i18n::ReportText::title(REPORT_TITLE),
+        title: REPORT_TITLE.display(),
         summary: summary(snapshot),
         limitations,
         entries: snapshot.observations.iter().map(entry).collect::<Result<_>>()?,

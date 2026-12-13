@@ -37,7 +37,7 @@ pub const SOURCE: &str = "mysql-scheduled-events";
 pub static JOBS_SECTION: culprit_check_kit::sections::JobsDecl = culprit_check_kit::sections::JobsDecl::new(
     culprit_mysql_portable::ID,
     &[SOURCE],
-    catalog_key!("view.mysql_events.title"),
+    culprit_check_kit::sections::SectionTitle::new(catalog_key!("view.mysql_events.title")),
     &[
         "view.mysql_events.field.name",
         "view.mysql_events.field.schema",
@@ -427,7 +427,7 @@ pub fn present(
         limitations.push(message!("view.jobs.limit.presentation"));
     }
     Ok(EventsPresentation {
-        title: ReportText::title(JOBS_SECTION.title()),
+        title: JOBS_SECTION.title().display(),
         summary: message!(
             "view.mysql_events.summary",
             setting = setting_label(scope.scheduler_setting),

@@ -19,8 +19,8 @@ pub use read::{NATIVE_OBJECT, PLATFORM_SQL, history_sql, qualify_read_error};
 mod meaning;
 pub use meaning::{MemoryFailureMeaning, explain};
 
-pub const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> =
-    culprit_model::catalog_key!("view.memory_failures.title");
+pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
+    culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.memory_failures.title"));
 
 pub const NATIVE_ROWS: usize = 128;
 

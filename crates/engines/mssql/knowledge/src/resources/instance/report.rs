@@ -14,8 +14,8 @@ pub use culprit_mssql_portable::reports::instance::{
     SchedulerUnqualifiedValue,
 };
 
-pub const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> =
-    culprit_model::catalog_key!("view.instance_resources.title");
+pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
+    culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.instance_resources.title"));
 
 pub type InstanceResourceReport = culprit_mssql_portable::reports::instance::InstanceResourceReport<
     culprit_protocol::DiagnosticCaptureRef,
@@ -86,7 +86,7 @@ pub fn unavailable() -> InstanceResourceReport {
         read_complete: None,
         observed_at: None,
         native_populations_complete: None,
-        title: culprit_model::i18n::ReportText::title(REPORT_TITLE),
+        title: REPORT_TITLE.display(),
         summary: t!("view.instance_resources.summary.unavailable"),
         limitations: vec![
             t!("view.instance_resources.limit.scope"),

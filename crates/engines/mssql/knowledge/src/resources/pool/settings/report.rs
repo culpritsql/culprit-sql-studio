@@ -6,8 +6,8 @@ use super::{MSSQL_POOL_SETTING_NAMES, MssqlPoolSettingsMembership};
 
 pub use culprit_mssql_portable::reports::capacity::PoolSettingField;
 
-pub const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> =
-    culprit_model::catalog_key!("view.pool_settings.title");
+pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
+    culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.pool_settings.title"));
 
 pub type PoolSettingsReport = culprit_mssql_portable::reports::capacity::PoolSettingsReport<
     culprit_protocol::CollectionTarget,
@@ -82,7 +82,7 @@ pub fn unavailable(reason: &Message) -> PoolSettingsReport {
         observed_rows: 0,
         read_complete: false,
         observed_at: None,
-        title: culprit_model::i18n::ReportText::title(REPORT_TITLE),
+        title: REPORT_TITLE.display(),
         summary: reason.render(),
         fields: vec![],
         limitations: limitations(),

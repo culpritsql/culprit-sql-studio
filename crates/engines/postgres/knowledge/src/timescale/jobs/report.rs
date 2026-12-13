@@ -136,6 +136,6 @@ impl TimescaleJobsMetadata {
         } else {
             message!("view.jobs.summary.rows", n = row_count, count = MessageValue::Digits(row_count.to_string()))
         };
-        (ReportText::title(title), summary.into())
+        (title.display(), summary.into())
     }
 }
