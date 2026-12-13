@@ -4,7 +4,8 @@ use crate::telemetry::CapturedActivity;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::*;
 use culprit_model::error::Result;
-use culprit_model::{ActivityKey, ActivityScopeBasis, error_detail::CollectionStop, time::ObservationBounds};
+use culprit_model::{ActivityScopeBasis, error_detail::CollectionStop, time::ObservationBounds};
+use culprit_mssql::request_work::page_waits::{MAX_PAGE_WAIT_OBSERVATIONS, report::activity::Lookup};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::DiagnosticCaptureRef;
 
@@ -58,45 +59,34 @@ impl<'a> PageWaitActivityEvidence<'a> {
         }
     }
 
-    pub fn recorded_original(self) -> Result<Option<ActivityFrameRow<'a>>> {
+    /// Keep source membership and native receipt authentication at the capture boundary.
+    /// The SQL Server owner interprets only the admitted rows and their original request.
+    pub(crate) fn admit(self, pages: &[&PageWaitObservation]) -> Result<Lookup<'a>> {
         self.validate()?;
-        let Self::Focused { original, .. } = self else { return Ok(None) };
-        Ok(self.recorded_row(&original.original.key))
-    }
-
-    /// Only the initial native task point can bind earlier SQL. Later successful checks grant no fallback.
-    pub fn recorded_task_request(self, page: &PageWaitObservation) -> Result<Option<ActivityFrameRow<'a>>> {
-        self.validate()?;
-        let Self::Tasks { source, .. } = self else { return Ok(None) };
-        if !crate::telemetry::page_wait_fits_source(page, source) {
+        if pages.len() > MAX_PAGE_WAIT_OBSERVATIONS {
             return Err(CollectionStop::InvalidPage.error());
         }
-        if page.task_wait.is_none()
-            || page.request.scope != ActivityScopeBasis::RequestDatabase
-            || !page.request.has_session_generation_authority_for_engine(&source.target.engine())
-        {
-            return Ok(None);
+        let source = match self {
+            Self::Focused { source, .. } | Self::Tasks { source, .. } => source,
+        };
+        let snapshot = source.observation.snapshot().ok_or_else(|| CollectionStop::InvalidPage.error())?;
+        let focused = source.focused_page_wait();
+        for page in pages {
+            if !snapshot.accepts(culprit_protocol::TelemetryStream::OperationalSamples, &page.source)
+                || !crate::telemetry::page_wait_fits_source(page, source)
+                || focused.is_some_and(|result| !result.accepts_observation(page))
+                || matches!(self, Self::Focused { original, .. } if !page.matches_waiter(original))
+            {
+                return Err(CollectionStop::InvalidPage.error());
+            }
         }
-        let Some(row) = self.recorded_row(&page.request.key) else { return Ok(None) };
-        if row.observation.scope != ActivityScopeBasis::RequestDatabase
-            || row.observation.statement_identity.is_none()
-            || row.observation.statement_identity != page.request.statement_identity
-        {
-            return Ok(None);
-        }
-        Ok(Some(row))
-    }
-
-    fn recorded_row(self, key: &ActivityKey) -> Option<ActivityFrameRow<'a>> {
-        let frame = self.frame();
-        if !frame.read_complete()
-            || !frame.native().coverage.complete_scope
-            || !frame.context().has_qualified_local_owner()
-            || !frame.has_session_generation_authority(&key.session)
-        {
-            return None;
-        }
-        frame.row(key).filter(|row| row.reference.is_some())
+        Ok(match self {
+            Self::Focused { original, .. } => Lookup::Focused {
+                waiter: &original.original.key,
+                resource: focused.map(|result| &result.focus.resource),
+            },
+            Self::Tasks { .. } => Lookup::Tasks,
+        })
     }
 }
 

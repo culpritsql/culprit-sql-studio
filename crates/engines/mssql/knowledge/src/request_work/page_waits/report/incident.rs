@@ -24,6 +24,23 @@ use serde::Serialize;
 
 type PageIncident<'a, N, L> = IncidentExplanation<RequestParticipant<'a, RequestPoint<N, L>>>;
 
+/// A retained waiting request explains the sampled page. It does not by itself establish an owner.
+pub fn waiter<Q, N: culprit_protocol::activity::NativeSessionDetails, L: ActivityLock>(
+    observations: &[&super::PageWaitObservation<RequestPoint<N, L>>],
+    source: &SourceOutcome,
+    key: &str,
+) -> Result<IncidentExplanation<Q>> {
+    let report = super::explain_observations(observations, Some(source), None)?;
+    let mut explanation = report
+        .entries
+        .iter()
+        .find(|entry| entry.observation_key == key)
+        .map(|entry| IncidentExplanation::words(&entry.explanation, &entry.investigation, &entry.verify))
+        .unwrap_or_default();
+    explanation.add_limits(report.limitations);
+    Ok(explanation)
+}
+
 pub fn writers<'a, N: RequestSession, L: ActivityLock>(
     focus: &PageWaitWriterFocus<RequestPoint<N, L>>,
     context: &NativeReadContext,
