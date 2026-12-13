@@ -58,8 +58,8 @@ impl<Setting, Row, Focus, Actor, Original, Conflicts, Replay>
 {
     pub fn record_definitions<'a>(&'a self, fields: &mut culprit_protocol::DefinitionFields<'a, '_>)
     where
-        Actor: culprit_protocol::RecordedStatement,
-        Original: culprit_protocol::RecordedStatement,
+        Actor: culprit_protocol::StatementPayload,
+        Original: culprit_protocol::StatementPayload,
     {
         use culprit_protocol::DefinitionContentKind::Sql;
         match self {

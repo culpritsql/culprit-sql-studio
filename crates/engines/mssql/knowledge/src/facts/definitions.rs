@@ -9,16 +9,16 @@ use crate::request_work::{
 use culprit_model::plan::DefinitionPayload;
 use culprit_protocol::{
     DefinitionContentKind::{Expression, Plan, Sql},
-    DefinitionFields, RecordedStatement,
+    DefinitionFields, StatementPayload,
 };
 
-pub(super) fn request<'a>(fields: &mut DefinitionFields<'a, '_>, request: Option<&'a impl RecordedStatement>) {
+pub(super) fn request<'a>(fields: &mut DefinitionFields<'a, '_>, request: Option<&'a impl StatementPayload>) {
     if let Some(request) = request {
         fields.add(Sql, "request/statement", request.recorded_statement());
     }
 }
 
-fn page<'a, Request: RecordedStatement>(
+fn page<'a, Request: StatementPayload>(
     fields: &mut DefinitionFields<'a, '_>,
     page: Option<&'a PageWaitObservation<Request>>,
 ) {
@@ -27,7 +27,7 @@ fn page<'a, Request: RecordedStatement>(
     }
 }
 
-impl<Request: RecordedStatement> PageTaskHolderObservation<Request> {
+impl<Request: StatementPayload> PageTaskHolderObservation<Request> {
     pub(super) fn record_definitions<'a>(&'a self, fields: &mut DefinitionFields<'a, '_>) {
         page(fields, self.page.as_deref());
         for (bound, point) in [("before", &self.before), ("after", &self.after)] {
@@ -38,7 +38,7 @@ impl<Request: RecordedStatement> PageTaskHolderObservation<Request> {
     }
 }
 
-impl<Request: RecordedStatement> PageWaitWriterObservation<Request> {
+impl<Request: StatementPayload> PageWaitWriterObservation<Request> {
     pub(super) fn record_definitions<'a>(&'a self, fields: &mut DefinitionFields<'a, '_>) {
         page(fields, self.page.as_deref());
         for (index, candidate) in self.candidates.iter().enumerate() {
