@@ -938,6 +938,41 @@ async fn revision_preparation_verifies_the_borrowed_digest_before_owner_admissio
 }
 
 #[tokio::test]
+async fn referenced_rows_keep_exact_ordinals_across_reordering_and_explicit_gaps() {
+    use culprit_evidence::original_projection::references::ReferencedRows;
+
+    let (source, rows) = captures::orders_history();
+    let capture =
+        ReadOnlyFixture::capture_selected(source, rows, 490, "2020-01-01T12:00:00Z", &[EvidenceFamily::QueryRuntime])
+            .await;
+    let original = capture.verified_original().unwrap();
+    let first = original.reference(0).unwrap();
+    let second = original.reference(1).unwrap();
+    let stream = TelemetryStream::QueryRuntime;
+    let count = original.captured_rows(stream).unwrap();
+    let mut borrowed = BorrowedProjection::from_proof(&original);
+    borrowed.rows.as_mut().unwrap().remove(0);
+    borrowed.rows.as_mut().unwrap().reverse();
+    assert!(ReferencedRows::bind(&borrowed, stream, count, |row| Ok(&row.record)).is_err());
+
+    borrowed.gaps.push(EvidenceGap {
+        stream: Some(stream),
+        batch_id: Some(first.batch_id.clone()),
+        row_ordinal: Some(first.row_ordinal + 1),
+        reason: culprit_protocol::EvidenceGapReason::MissingRows,
+    });
+    let selected = ReferencedRows::bind(&borrowed, stream, count, |row| Ok(&row.record)).unwrap();
+    assert!(!selected.is_read_complete());
+    assert_eq!(selected.entries()[0].1, second);
+    assert_eq!(selected.resolve(&second).unwrap(), &original.records()[1].row().record);
+    assert!(selected.resolve(&first).is_err());
+    let mut foreign = second.clone();
+    foreign.manifest_sha256 = digest(b"another manifest");
+    assert!(selected.resolve(&foreign).is_err());
+    assert!(ReferencedRows::bind(&borrowed, stream, count - 1, |row| Ok(&row.record)).is_err());
+}
+
+#[tokio::test]
 async fn incident_resolution_requires_one_canonical_row_at_a_possible_original_position() {
     use culprit_evidence::original_projection::references::resolve;
     use culprit_protocol::DiagnosticEvidenceRef;

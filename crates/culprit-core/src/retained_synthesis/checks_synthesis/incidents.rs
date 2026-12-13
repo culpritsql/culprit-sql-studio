@@ -4,36 +4,24 @@ use super::{
     Result, RetainedAccess, TelemetryRecord, explanations, invalid, queries,
 };
 use crate::evidence::NativeProjection;
+use crate::telemetry::DiagnosticRevision;
 use culprit_model::{i18n::Message, message};
 use culprit_protocol::{
     DiagnosticEvidenceRef, IncidentDatabaseSelector, TelemetryRange, derived_diagnosis::DerivedDiagnosisDescription,
 };
 
-use culprit_evidence::original_projection::{OriginalProjection, references::resolve};
+use culprit_evidence::original_projection::{
+    OriginalProjection,
+    references::{ReferencedRows, resolve},
+};
 use culprit_model::locate_error;
 use culprit_protocol::synthesis_output_budget::incident_queries::limit_details;
 
-fn revision_rows(original: &dyn OriginalProjection<NativeProjection>) -> Vec<(&ExportedRecord, u32)> {
-    original
-        .records()
-        .iter()
-        .filter(|row| matches!(row.row().record, TelemetryRecord::Operational(_)))
-        .map(|row| (row.row(), row.row_ordinal()))
-        .collect()
-}
-
 pub(super) fn validate_contributing_originals(
-    primary: &dyn OriginalProjection<NativeProjection>,
+    revisions: &ReferencedRows<'_, DiagnosticRevision>,
     originals: &[&dyn OriginalProjection<NativeProjection>],
 ) -> Result<()> {
-    let rows = revision_rows(primary);
-    let revisions = crate::retained_synthesis::incident_history::bind_original(
-        primary.source(),
-        primary.original(),
-        &rows,
-        primary.is_read_complete(),
-    )?;
-    for (revision, _) in revisions {
+    for (revision, _) in revisions.entries() {
         let episode = &revision.episode;
         if let Some(report) = &episode.report
             && let Some((original, position)) = resolve(originals, report.evidence())?
@@ -113,33 +101,25 @@ fn contributes_to_episode(
 }
 
 pub(super) fn project(
+    revisions: ReferencedRows<'_, DiagnosticRevision>,
     originals: &[&dyn OriginalProjection<NativeProjection>],
     description: &DerivedDiagnosisDescription,
     engine: RetainedAccess<'_>,
     budget: &mut OutputBudget,
 ) -> Result<Vec<DerivedIncident>> {
     let primary = *originals.first().ok_or_else(|| locate_error!(invalid()))?;
-    let rows = revision_rows(primary);
-    let history = crate::retained_synthesis::incident_history::from_original(
-        primary.source(),
-        primary.original(),
-        &rows,
-        primary.is_read_complete(),
+    let history = crate::retained_synthesis::incident_history::explain_revisions(
+        revisions.entries(),
+        revisions.is_read_complete(),
     )?;
     let database = primary.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
     let mut output = Vec::with_capacity(history.entries.len());
     let explanations = explanations::IncidentExplanations::new(originals);
     for mut entry in history.entries {
         append_reasons(&mut entry, description.context_issues.iter().map(|issue| issue.message()));
-        let position=primary.records().iter().position(|row|matches!(&row.row().record,
-            TelemetryRecord::Operational(crate::Observation { body:crate::ObservationBody::DiagnosticRevision(revision), .. }) if revision.id==entry.revision_id)).ok_or_else(|| locate_error!(invalid()))?;
-        let TelemetryRecord::Operational(crate::Observation {
-            body: crate::ObservationBody::DiagnosticRevision(revision),
-            ..
-        }) = &primary.records()[position].row().record
-        else {
-            return Err(locate_error!(invalid()));
-        };
+        let original = entry.original.as_ref().ok_or_else(|| locate_error!(invalid()))?;
+        let revision = revisions.resolve(original)?;
+        let revision_reference = original.clone();
         let episode = &revision.episode;
         let mut affected_queries = affected(originals, episode)?;
         let roster = engine.roster();
@@ -191,7 +171,7 @@ pub(super) fn project(
             analysis_id: description.analysis_id.clone(),
             database: database.clone(),
             display: description.display.clone(),
-            revision_reference: primary.reference(position)?,
+            revision_reference,
             victim_summary: messages.victim_summary.render(),
             original_interval,
             affected_queries,
