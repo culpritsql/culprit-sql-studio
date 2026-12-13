@@ -18,9 +18,39 @@ use super::{
 use crate::catalog::index_operations::MssqlIndexCounter;
 
 pub mod holders;
+pub mod incident;
 pub mod insert_hotspot;
 mod leaf_position;
 pub mod writers;
+
+/// A page follow-up describes the original local database and page source. Empty and unavailable
+/// sources cannot supply a native row. A claimed complete read with a missing row stays partial.
+fn accepts_follow_up<Row>(
+    participant: &culprit_protocol::activity::ActivityRequestFocus<Row>,
+    page: &culprit_protocol::DiagnosticEvidenceRef,
+    context: &culprit_protocol::NativeReadContext,
+    source: Option<&SourceOutcome>,
+    has_observation: bool,
+) -> bool {
+    context.has_qualified_local_owner()
+        && context.target == participant.target
+        && context.partition == participant.partition
+        && context.database_writable == participant.database_writable
+        && source.is_none_or(|outcome| {
+            matches!(&page.native_key, culprit_protocol::NativeRecordIdentity::Operational { source, .. } if **source == *outcome.source)
+            && (!has_observation || matches!(outcome.state, SourceState::Collected | SourceState::Partial))
+        })
+}
+
+fn follow_up_state(has_observation: bool, source: Option<&SourceOutcome>) -> Option<SourceState> {
+    source.map(|source| source.state).map(|state| {
+        if !has_observation && matches!(state, SourceState::Collected | SourceState::Empty) {
+            SourceState::Partial
+        } else {
+            state
+        }
+    })
+}
 
 use leaf_position::LeafPosition;
 
@@ -257,20 +287,7 @@ fn render<Request: PageWaitRequest>(
             details.push(message!("view.page_waits.target.primary_file_epoch"));
         }
         if let Some(object) = &target.object {
-            details.push(if let Some(index) = &object.index_name {
-                message!(
-                    "view.page_waits.target.index",
-                    schema = object.schema.as_str(),
-                    object = object.name.as_str(),
-                    index = index.as_str()
-                )
-            } else {
-                message!(
-                    "view.page_waits.target.object",
-                    schema = object.schema.as_str(),
-                    object = object.name.as_str()
-                )
-            });
+            details.push(object_detail(object));
             if matches!(case.investigation, Investigation::TempdbSystemCatalog) {
                 details.push(message!(
                     "view.page_waits.tempdb_catalog.detail",
@@ -404,6 +421,19 @@ fn render_index_point(details: &mut Vec<Message>, point: &IndexPoint<'_>, wait: 
             details.push(message!("view.page_waits.index.unverified"))
         }
         Some(PageIndexOperationRelation::CheckedTarget) | None => {}
+    }
+}
+
+fn object_detail(object: &culprit_mssql_portable::reports::page_waits::PageWaitObject) -> Message {
+    if let Some(index) = &object.index_name {
+        message!(
+            "view.page_waits.target.index",
+            schema = object.schema.as_str(),
+            object = object.name.as_str(),
+            index = index.as_str()
+        )
+    } else {
+        message!("view.page_waits.target.object", schema = object.schema.as_str(), object = object.name.as_str())
     }
 }
 

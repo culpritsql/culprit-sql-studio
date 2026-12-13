@@ -168,6 +168,7 @@ fn project_facts(facts: &mut FindingFacts, policy: SqlDisclosure, masker: &Ident
         histogram_columns,
         index_keys,
         lock_wait: _,
+        deadlock_group,
         plan_change: _,
         plan_timeline,
         recommended_plan: _,
@@ -175,6 +176,7 @@ fn project_facts(facts: &mut FindingFacts, policy: SqlDisclosure, masker: &Ident
         bloat: _,
         log_write: _,
         large_rows: _,
+        storage_point,
         storage_files,
         cleanup_holder,
         cleanup_horizon: _,
@@ -195,10 +197,12 @@ fn project_facts(facts: &mut FindingFacts, policy: SqlDisclosure, masker: &Ident
 
     *statement = None;
     *statement_grant = None;
+    *storage_point = None;
     if policy.allows_original() {
         return;
     }
     *plan_timeline = None;
+    *deadlock_group = None;
     if let Some(name) = table {
         *name = masker.mask(SensitiveKind::NativeIdentity, name);
     }

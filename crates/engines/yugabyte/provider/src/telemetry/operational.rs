@@ -1,10 +1,11 @@
 //! The transport holds one session through the final operational metadata observation.
 use culprit_model::Result;
 use culprit_pgwire_host::{Connector, NativeRead, ReadSession};
+use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{
     CollectionBudget, SnapshotRecheck, SnapshotRecord, SourceShutdown, text_query::MeteredQuery as _,
 };
-use culprit_read::{ClientReadMetrics, NativePagedCapture, ReadBatch};
+use culprit_read::{NativePagedCapture, ReadBatch};
 use culprit_yugabyte_knowledge::{
     operational::{OperationalHeader, OperationalRow},
     reads::operational::OperationalCapture,

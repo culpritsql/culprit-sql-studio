@@ -1,108 +1,23 @@
-//! Optimizer admission is shared context. Gateway counts do not identify a request's pool or a memory holder.
-#[cfg(test)]
-export_bindings!(CompilerAdmissionSnapshot,);
-
-use super::{NativeReadContext, Result};
+//! Bind gateway counters and native waiters without interpreting a gateway or inventing a read clock.
 use crate::telemetry::ActivityObservation;
-use crate::telemetry::valid_key;
-use culprit_model::ObservationBounds;
-use culprit_model::error::Error;
 use culprit_mssql::operations::compiler_receipts::CompilerInput;
-use culprit_protocol::CollectionStop;
-use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
-use ts_rs::TS;
-
 #[cfg(test)]
 use culprit_mssql::request_work::compiler::GATEWAY_OBJECT;
-use culprit_mssql::request_work::compiler::{CompilerGatewayFacts, MAX_COMPILER_GATEWAYS};
 
 pub type CompilerWaiterObservation =
     culprit_mssql::request_work::compiler::CompilerWaiterObservation<ActivityObservation>;
+pub type CompilerAdmissionSnapshot =
+    culprit_mssql::request_work::compiler::snapshot::CompilerAdmissionSnapshot<crate::Observation>;
 
-pub fn compiler_gateway_facts(row: &crate::Observation) -> Result<CompilerGatewayFacts<'_>> {
-    let crate::ObservationBody::CounterSet(counters) = &row.body else {
-        return Err(culprit_model::locate_error!(invalid()));
-    };
-    if row.source != crate::source_id::COMPILATION_GATEWAYS || counters.key()? != row.key {
-        return Err(culprit_model::locate_error!(invalid()));
-    }
-    CompilerGatewayFacts::from_counters(counters)
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
-pub struct CompilerAdmissionSnapshot {
-    pub source: String,
-    /// None when the existing reader acquired neither native clocks nor member authority. Host clocks and a
-    /// separately pooled probe cannot fill this field or qualify a relationship to another read.
-    pub context: Option<NativeReadContext>,
-    pub observations: Vec<crate::Observation>,
-}
-
-impl CompilerAdmissionSnapshot {
-    pub(crate) fn fits_database(&self, database: &str) -> bool {
-        self.observations.iter().all(|row| match &row.body {
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                crate::facts::MssqlFact::CompilerWaiter(waiter),
-            )) => waiter.request.database_context_is_consistent(database),
-            _ => true,
-        })
-    }
-
-    pub fn is_valid(&self) -> bool {
-        let mut keys = BTreeSet::new();
-        valid_key(&self.source)
-            && self.context.as_ref().is_none_or(NativeReadContext::is_valid)
-            && self.observations.len() <= MAX_COMPILER_GATEWAYS + 1
-            && self.observations.iter().all(|row| {
-                row.source == self.source
-                    && row.is_valid()
-                    && keys.insert(&row.key)
-                    && match &row.body {
-                        crate::ObservationBody::CounterSet(_) => crate::telemetry::compiler_gateway_facts(row).is_ok(),
-                        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                            crate::facts::MssqlFact::CompilerWaiter(waiter),
-                        )) => self.context.as_ref().is_some_and(|context| {
-                            ObservationBounds::new(&context.observed_from, &context.observed_until)
-                                .is_some_and(|bounds| bounds.contains(&waiter.observed_at))
-                                && context.target.database().is_none_or(|database| {
-                                    waiter.request.database_context_is_consistent(&database.database)
-                                })
-                        }),
-                        _ => false,
-                    }
-            })
-            && self
-                .observations
-                .iter()
-                .filter(|row| {
-                    matches!(
-                        row.body,
-                        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                            crate::facts::MssqlFact::CompilerWaiter(_)
-                        ))
-                    )
-                })
-                .count()
-                <= 1
-    }
-}
-
-fn invalid() -> Error {
-    CollectionStop::InvalidPage.error()
-}
-
-#[cfg(test)]
-pub(in crate::telemetry) mod tests;
-
-impl culprit_mssql::request_work::compiler::focus::CompilerEvidence<ActivityObservation> for crate::Observation {
-    fn compiler_input(&self) -> Option<CompilerInput<'_, ActivityObservation>> {
-        if self.source != crate::source_id::COMPILATION_GATEWAYS || !self.is_valid() {
-            return None;
-        }
+impl culprit_mssql::request_work::compiler::focus::CompilerEvidence for crate::Observation {
+    type Request = ActivityObservation;
+    fn compiler_sample(&self) -> Option<CompilerInput<'_, ActivityObservation>> {
         match &self.body {
             crate::ObservationBody::CounterSet(counters) => Some(CompilerInput::Gateway(counters)),
             body => body.compiler_waiter().map(CompilerInput::Waiter),
         }
     }
 }
+
+#[cfg(test)]
+pub(in crate::telemetry) mod tests;

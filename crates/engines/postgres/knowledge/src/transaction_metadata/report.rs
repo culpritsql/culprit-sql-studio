@@ -1,7 +1,8 @@
 //! Pure interpretation and wording for closed PostgreSQL transaction-metadata answers.
 use super::{
     POSTGRES_TRANSACTION_METADATA_SOURCE, PostgresSlruChange, PostgresSlruChangeGap, PostgresSlruKind,
-    PostgresTransactionMetadata, TransactionActor, TransactionMetadataAnswer, TransactionMetadataWait, invalid,
+    PostgresTransactionMetadata, SlruEndpoint, TransactionActor, TransactionMetadataAnswer, TransactionMetadataWait,
+    invalid,
 };
 use crate::retention::RetentionObservation;
 use culprit_model::i18n::ReportText;
@@ -38,10 +39,10 @@ impl TransactionMetadataReport {
     }
 }
 
-pub fn explain_with_slrus<Actor: TransactionActor>(
+pub fn explain<Actor: TransactionActor>(
     answer: &TransactionMetadataAnswer,
     point: Option<&PostgresTransactionMetadata<Actor>>,
-    slru_changes: impl FnOnce(bool) -> Result<Vec<PostgresSlruChange>>,
+    originals: &[SlruEndpoint<'_>],
 ) -> Result<TransactionMetadataReport> {
     if !answer.is_valid() {
         return Err(locate_error!(invalid()));
@@ -77,7 +78,7 @@ pub fn explain_with_slrus<Actor: TransactionActor>(
         report.push_limit(culprit_model::message!("view.transaction_metadata.limit.partial"));
     }
     let Some(point) = point else {
-        report.slru_changes = slru_changes(false)?;
+        report.slru_changes = SlruEndpoint::compare(answer, &[])?;
         append_slru_words(&mut report);
         report.push_limit(culprit_model::message!("view.transaction_metadata.limit.unavailable"));
         return Ok(report);
@@ -165,7 +166,7 @@ pub fn explain_with_slrus<Actor: TransactionActor>(
         )
         .into();
     }
-    report.slru_changes = slru_changes(true)?;
+    report.slru_changes = SlruEndpoint::compare(answer, originals)?;
     append_slru_words(&mut report);
     Ok(report)
 }

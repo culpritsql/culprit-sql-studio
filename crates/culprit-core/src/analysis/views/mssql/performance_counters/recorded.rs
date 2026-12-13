@@ -1,6 +1,6 @@
 //! The original selected population is independent of a later scan's namespace, member and clocks.
 use super::{PerformanceCounterReport, Result, SnapshotDataset, explain_read, invalid};
-use crate::telemetry::{CapturedOperationalRead, NativeDataset, RecordedPerformanceCounters};
+use crate::telemetry::{CapturedOperationalRead, NativeDataset, RecordedOperationalRead};
 use culprit_model::locate_error;
 use culprit_mssql::resources::performance::report::{append_historical_limitation, unavailable};
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -25,12 +25,12 @@ pub fn explain_database_captured(
 }
 
 pub fn explain_recorded(
-    recorded: &RecordedPerformanceCounters,
+    recorded: &RecordedOperationalRead,
     engine: culprit_model::engine_access::EngineAccess,
 ) -> Result<PerformanceCounterReport> {
     match recorded {
-        RecordedPerformanceCounters::Captured { read } => explain_database_captured(read, engine),
-        RecordedPerformanceCounters::Unavailable { reason } => {
+        RecordedOperationalRead::Captured { read } => explain_database_captured(read, engine),
+        RecordedOperationalRead::Unavailable { reason } => {
             Ok(unavailable(PerformanceCounterPopulation::SelectedDatabase, reason))
         }
     }

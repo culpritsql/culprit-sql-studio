@@ -3,8 +3,9 @@ use super::{Connector, FrozenReader, ReadSession, Scope};
 use crate::read::OwnedRead;
 use culprit_model::Result;
 use culprit_mysql_knowledge::{frozen_capture::FrozenCapture, reads::capture::database::DatabaseQuery};
+use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{CollectionBudget, SourceShutdown};
-use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
+use culprit_read::NativeFrozenCapture;
 use std::sync::Arc;
 
 pub(super) fn source<Q: DatabaseQuery>(

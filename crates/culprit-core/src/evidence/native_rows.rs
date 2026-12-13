@@ -1,6 +1,6 @@
 use super::EvidenceCapture;
 use crate::telemetry::*;
-use culprit_evidence::reader_contract::archive::{ArchiveDomain, ArchiveSource, ArchivedRow};
+use culprit_evidence::reader_contract::archive::{ArchiveDomain, ArchivedRow};
 use culprit_protocol::connection_control::CollectorConnectionObservation;
 
 pub trait NativeCaptureRows {
@@ -15,7 +15,7 @@ impl NativeCaptureRows for EvidenceCapture {
     /// The authenticated original synthesis header, including declared counts, independent clocks and output
     /// coverage. It describes the source capture, not which families this caller selected or completely read.
     fn derived_description(&self) -> Option<&culprit_protocol::derived_diagnosis::DerivedDiagnosisDescription> {
-        self.source().diagnosis()
+        self.source().observation.envelope().diagnosis()
     }
     /// Successfully verified selected rows only. Empty iteration does not establish evaluated-empty output;
     /// inspect captured_rows, read gaps and the original derived output coverage independently.

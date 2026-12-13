@@ -301,7 +301,7 @@ async fn disposable_http_source() {
     };
     let recipe = recipes::telemetry_recipes().remove(1);
     let request = CollectionRequest { budget: request.budget.intersection(&recipe.budget), ..request };
-    let admission_scope = RecipeCostScope::RecordedExecution(DiagnosticScope::from_source(&description).unwrap());
+    let admission_scope = RecipeCostScope::RecordedExecution(description.diagnostic_scope().unwrap());
     let RecipeAdmission::BuiltinSafety(policy) = recipe.admission else { panic!() };
     let profile = SourceProfileAdmission::for_builtin(
         digest(b"native-followup"),
@@ -406,8 +406,9 @@ async fn verify_interrupted_read(provider: &ClickHouseBinding) {
 
 #[test]
 fn statement_observer_preserves_settlement_and_abandonment() {
-    use culprit_core::{ProviderReadKind, ProviderReadObservation, ProviderReaderDisposition};
+    use culprit_core::ProviderReadObservation;
     use culprit_protocol::provider_observation::ProviderSetupAccounting;
+    use culprit_protocol::provider_observation::{ProviderReadKind, ProviderReaderDisposition};
 
     let observation =
         ProviderReadObservation::begin("0123456789abcdef0123456789abcdef".into(), ProviderReadKind::Probe).unwrap();

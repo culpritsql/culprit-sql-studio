@@ -5,12 +5,7 @@ use culprit_model::locate_error;
 impl CompletedSnapshot {
     /// Move the original rows once into the shared model; no fake native read or warehouse wrapper is introduced.
     pub fn into_cached_runtime_read(self) -> Result<CachedRuntimeRead> {
-        if !self
-            .source
-            .observation
-            .snapshot()
-            .is_some_and(|header| culprit_core::telemetry::is_cached_runtime(header.dataset))
-        {
+        if !CachedRuntimeRead::matches_source(&self.source) {
             return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()));
         }
         self.validate_original_positions()?;

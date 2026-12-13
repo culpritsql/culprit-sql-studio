@@ -68,9 +68,9 @@ impl RouteBinding {
                 && matches!(&scope.partition, SourcePartition::InstanceLocal { member: Some(member), .. }
                     if member == resource);
         }
-        if scope.recorded_execution_selector().is_some() {
+        if RecordedExecutionFocus::selector_for_scope(scope).is_some() {
             return matches!(self.source.observation, SourceObservation::Snapshot { header: None, scope: None, .. })
-                && DiagnosticScope::from_source(&self.source).is_ok_and(|current| current == *scope);
+                && self.source.diagnostic_scope().is_ok_and(|current| current == *scope);
         }
         if matches!(&scope.population, DiagnosticPopulation::Source { .. }) {
             return SourceReadExecutionScope::context_from_source(&self.source).is_ok_and(|context| {
@@ -88,8 +88,8 @@ impl RouteBinding {
                 }
             });
         }
-        DiagnosticScope::from_source(&self.source).is_ok_and(|current| {
-            current.native_epoch.is_some() && current.partition.is_qualified() && current.key().ok() == scope.key().ok()
+        self.source.diagnostic_scope().is_ok_and(|current| {
+            current.native_epoch.is_some() && current.partition.is_qualified() && current.same_scope(scope)
         })
     }
 
@@ -128,10 +128,10 @@ impl RouteBindings {
     /// role; retained logical history must qualify that acquisition independently of its historical population.
     fn recorded_baseline(source: &CollectionDescription) -> bool {
         matches!(source.observation, SourceObservation::Snapshot { header: None, scope: None, .. })
-            && DiagnosticScope::from_source(source).is_ok_and(|scope| scope.recorded_execution_selector().is_some())
+            && source.diagnostic_scope().is_ok_and(|scope| RecordedExecutionFocus::selector_for_scope(&scope).is_some())
     }
     pub fn accepts_source(source: &CollectionDescription) -> bool {
-        let Ok(scope) = DiagnosticScope::from_source(source) else { return false };
+        let Ok(scope) = source.diagnostic_scope() else { return false };
         if Self::recorded_baseline(source) {
             return true;
         }

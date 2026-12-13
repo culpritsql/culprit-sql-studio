@@ -3,6 +3,7 @@ use super::source_coverage;
 use crate::telemetry::CompilerAdmissionSnapshot;
 use culprit_model::coverage::SourceOutcome;
 use culprit_model::{Result, locate_error};
+use culprit_mssql::request_work::compiler::focus::CompilerEvidence;
 use culprit_mssql::request_work::compiler::report::{self as owner, CompilerAdmissionRow};
 use culprit_mssql_portable::reports::admission::CompilerAdmissionReport;
 
@@ -22,7 +23,7 @@ pub fn explain(
                 crate::facts::MssqlFact::CompilerWaiter(waiter),
             )) => rows.push(CompilerAdmissionRow::Waiter { key: &row.key, activity: &waiter.request.key }),
             crate::ObservationBody::CounterSet(_) => {
-                let facts = crate::telemetry::compiler_gateway_facts(row)?;
+                let facts = row.compiler_gateway_facts()?;
                 rows.push(CompilerAdmissionRow::Gateway { key: &row.key, facts });
             }
             _ => return Err(locate_error!(owner::invalid())),

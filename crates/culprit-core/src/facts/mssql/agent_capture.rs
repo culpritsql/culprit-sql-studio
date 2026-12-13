@@ -2,6 +2,7 @@
 use super::MssqlFact;
 use crate::{Observation, telemetry::MssqlAgentJobsSnapshot};
 use culprit_mssql::agent_jobs::{AgentRow, capture::AgentInventory};
+use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 
 pub fn bind_agent_inventory(read: AgentInventory) -> MssqlAgentJobsSnapshot {
     MssqlAgentJobsSnapshot {
@@ -33,16 +34,15 @@ pub fn require_agent_selection(request: &crate::telemetry::CollectionRequest) ->
     Ok(())
 }
 
-pub fn bind_agent_capture<W: Send + 'static>(
-    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = AgentInventory, Work = W>>,
+pub fn bind_agent_capture(
+    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = AgentInventory, Work = SourceReadMetrics>>,
     request: &crate::telemetry::CollectionRequest,
-    work: fn(W) -> crate::telemetry::ReadWorkMetrics,
 ) -> culprit_model::error::Result<
-    crate::read_adapter::FrozenSource<crate::read_adapter::BoundFrozenReader<AgentInventory, W>>,
+    crate::read_adapter::FrozenSource<crate::read_adapter::BoundFrozenReader<AgentInventory, SourceReadMetrics>>,
 > {
     use crate::read_adapter::{BoundFrozenReader, FrozenSource};
     require_agent_selection(request)?;
-    FrozenSource::new(BoundFrozenReader::new(reader, bind_agent_read, work), request)
+    FrozenSource::new(BoundFrozenReader::new(reader, bind_agent_read), request)
 }
 
 fn bind_agent_read(

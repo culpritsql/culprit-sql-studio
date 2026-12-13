@@ -1,4 +1,5 @@
-use super::{MssqlBinding, bind_source_metrics, builtin_guard};
+use super::{MssqlBinding, builtin_guard};
+#[cfg(feature = "collector")]
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::{
     facts::mssql::LogicalBinding,
@@ -16,7 +17,7 @@ impl MssqlBinding {
         profile: Option<&SourceProfileAdmission>,
     ) -> Result<Box<dyn TelemetrySource>> {
         let guard = builtin_guard(request, profile)?;
-        let (binding, focus) = LogicalBinding::admit(request, read, bind_source_metrics)?;
+        let (binding, focus) = LogicalBinding::admit(request, read)?;
         let native =
             self.0.open_logical(read, &request.budget, focus, guard.as_ref().map(SourceProfileGuard::native_guard))?;
         let source = binding.bind(native, request)?;
@@ -38,12 +39,8 @@ impl MssqlBinding {
         {
             return Err(culprit_protocol::CollectionStop::InvalidPage.error());
         }
-        let (binding, focus) = LogicalBinding::admit(request, read, bind_source_metrics)?;
-        let native = self.0.measure_compilation(
-            &request.budget,
-            focus,
-            culprit_core::facts::mssql::admit_qualification_phase,
-        )?;
+        let (binding, focus) = LogicalBinding::admit(request, read)?;
+        let native = self.0.measure_compilation(&request.budget, focus)?;
         Ok(Box::new(binding.bind(native, request)?))
     }
 }

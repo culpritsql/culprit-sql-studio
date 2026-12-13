@@ -1,7 +1,6 @@
 use super::*;
 use crate::collector::outbox::Outbox;
 use culprit_core::telemetry::NativeDataset;
-use culprit_core::telemetry::*;
 use culprit_model::error::ErrorDetail;
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
@@ -9,6 +8,7 @@ use culprit_model::{
     snapshot_options::SnapshotOptions,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::capture_history::MAX_RECORDED_OPERATIONAL_READS;
 use culprit_protocol::collector_fleet::DiagnosticAttemptReceipt;
 use std::time::Duration;
 

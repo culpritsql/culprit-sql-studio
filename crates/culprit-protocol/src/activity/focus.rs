@@ -21,6 +21,22 @@ use ts_rs::TS;
 /// The session and lock payloads retain the original reader's types.
 pub type RequestPoint<N, L> = ActivityPoint<Option<Box<ActivitySessionContext<N>>>, L>;
 
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
+pub enum SnapshotSelectionFocus<Row> {
+    Request(Box<ActivityRequestFocus<Row>>),
+    Wait(Box<ActivityWaitFocus<Row>>),
+}
+
+impl<Row> SnapshotSelectionFocus<Row> {
+    pub fn participant(&self) -> &ActivityRequestFocus<Row> {
+        match self {
+            Self::Request(focus) => focus,
+            Self::Wait(focus) => focus.participant(),
+        }
+    }
+}
+
 /// A heterogeneous activity row needs the profile selected by its capture.
 pub trait RequestSession: NativeSessionDetails {
     fn profile_for_engine(engine: &EngineId) -> Option<&'static Profile>;
@@ -80,6 +96,11 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
         }
     }
 
+    /// The current read's native owner cannot fill a missing original member.
+    pub fn matches_original_scope(&self, context: &NativeReadContext) -> bool {
+        self.is_valid() && self.request_origin().matches_scope(context)
+    }
+
     /// A shared follow-up needs the original native member; a database route cannot confer shared authority.
     pub fn is_valid_for(&self, subject: &CollectionSubject) -> bool {
         self.is_valid()
@@ -91,6 +112,21 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
                     SourcePartition::InstanceLocal { member: Some(member), .. } if member == resource
                 ),
             }
+    }
+
+    /// A shared follow-up needs a qualified partition on the requested member.
+    pub fn validate_shared_participant(&self, subject: &CollectionSubject, partition: &SourcePartition) -> Result<()> {
+        let CollectionSubject::Shared { resource } = subject else {
+            return Err(culprit_model::locate_error!(invalid_page()));
+        };
+        if !self.is_valid_for(subject)
+            || !partition.is_valid_for(&CollectionTarget::Shared(resource.clone()))
+            || !matches!(partition, SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) }
+                if member == resource)
+        {
+            return Err(culprit_model::locate_error!(invalid_page()));
+        }
+        Ok(())
     }
 
     /// Scope consistency only. The native reader still rechecks the original participant and both resource owners;
@@ -251,7 +287,7 @@ impl<Row: StatementPayload> StatementPayload for ActivityRequestFocus<Row> {
 
 impl<N: RequestSession, L: ActivityLock> RecoveryFocus for ActivityRequestFocus<RequestPoint<N, L>> {
     fn original_recovery_request(&self, context: &NativeReadContext) -> Option<RecoveryRequest<'_>> {
-        (self.is_valid() && self.request_origin().matches_scope(context)).then_some(RecoveryRequest {
+        self.matches_original_scope(context).then_some(RecoveryRequest {
             parent: &self.parent,
             key: &self.original.key,
             statement: &self.statement_identity,

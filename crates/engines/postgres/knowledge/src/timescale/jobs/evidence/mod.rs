@@ -7,7 +7,7 @@ use culprit_model::{
     time::canonical_time, valid_digest,
 };
 use culprit_postgres_portable::{ID, failure_kind::PostgresFailureKind};
-use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition};
+use culprit_protocol::{CollectionStop, SourcePartition};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -253,46 +253,41 @@ pub trait SchedulerRow {
     fn scheduler_point(&self) -> Option<(&str, &str, TimescaleJobPoint<'_>)>;
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = ID)]
-pub struct TimescaleJobsSnapshot<Row> {
-    pub context: NativeReadContext,
-    pub metadata: TimescaleJobsMetadata,
-    pub sources: Vec<StateSourceCoverage>,
-    pub observations: Vec<Row>,
-}
-impl<Row: SchedulerRow> TimescaleJobsSnapshot<Row> {
-    pub fn is_valid(&self) -> bool {
-        self.is_valid_read(true)
-    }
-    pub fn is_valid_read(&self, read_complete: bool) -> bool {
-        if self.sources.len() != 3
-            || self.sources.iter().any(|source| source.records as usize > MAX_TIMESCALE_JOB_OBSERVATIONS)
+pub type TimescaleJobsSnapshot<Row> = culprit_protocol::scheduler::SchedulerSnapshot<TimescaleJobsMetadata, Row>;
+
+impl<Row: SchedulerRow> culprit_protocol::scheduler::SchedulerMetadata<Row> for TimescaleJobsMetadata {
+    fn accepts_snapshot(snapshot: &TimescaleJobsSnapshot<Row>, read_complete: bool) -> bool {
+        if snapshot.sources.len() != 3
+            || snapshot.sources.iter().any(|source| source.records as usize > MAX_TIMESCALE_JOB_OBSERVATIONS)
         {
             return false;
         }
-        let records = self.sources.iter().map(|source| source.records).sum();
-        if !self.context.is_valid()
-            || self.context.target.engine() != ID
-            || self.context.target.database().is_none()
-            || self.context.partition != SourcePartition::Target
-            || self.context.database_writable != self.metadata.database_writable
-            || self.context.observed_from.len() > 64
-            || self.context.observed_until.len() > 64
-            || !self.sources.iter().all(StateSourceCoverage::is_valid)
-            || !self.metadata.matches_population(&self.context.observed_from, records, &self.sources)
-            || self.observations.len() > MAX_TIMESCALE_JOB_OBSERVATIONS
+        let records = snapshot.sources.iter().map(|source| source.records).sum();
+        if !snapshot.context.is_valid()
+            || snapshot.context.target.engine() != ID
+            || snapshot.context.target.database().is_none()
+            || snapshot.context.partition != SourcePartition::Target
+            || snapshot.context.database_writable != snapshot.metadata.database_writable
+            || snapshot.context.observed_from.len() > 64
+            || snapshot.context.observed_until.len() > 64
+            || !snapshot.sources.iter().all(StateSourceCoverage::is_valid)
+            || !snapshot.metadata.matches_population(&snapshot.context.observed_from, records, &snapshot.sources)
+            || snapshot.observations.len() > MAX_TIMESCALE_JOB_OBSERVATIONS
         {
             return false;
         }
         let mut counts: BTreeMap<_, _> =
-            self.sources.iter().map(|source| (source.source.as_str(), (source, 0usize))).collect();
+            snapshot.sources.iter().map(|source| (source.source.as_str(), (source, 0usize))).collect();
         let mut keys = BTreeSet::new();
-        for row in &self.observations {
+        for row in &snapshot.observations {
             let Some((source, key, point)) = row.scheduler_point() else { return false };
             let Some((coverage, count)) = counts.get_mut(source) else { return false };
-            if !self.metadata.accepts(&self.context.observed_from, &self.context.observed_until, source, point)
-                || !keys.insert((source, key))
+            if !snapshot.metadata.accepts(
+                &snapshot.context.observed_from,
+                &snapshot.context.observed_until,
+                source,
+                point,
+            ) || !keys.insert((source, key))
                 || !matches!(coverage.state, SourceState::Collected | SourceState::Partial)
             {
                 return false;
@@ -301,11 +296,6 @@ impl<Row: SchedulerRow> TimescaleJobsSnapshot<Row> {
         }
         counts.values().all(|(source, count)| {
             *count <= source.records as usize && (!read_complete || *count == source.records as usize)
-        })
-    }
-    pub fn accepts(&self, row: &Row) -> bool {
-        row.scheduler_point().is_some_and(|(source, _, point)| {
-            self.metadata.accepts(&self.context.observed_from, &self.context.observed_until, source, point)
         })
     }
 }

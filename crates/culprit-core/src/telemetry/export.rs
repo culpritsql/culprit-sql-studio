@@ -5,7 +5,6 @@ use super::{
     SnapshotCaptureHeader, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord, invalid_page,
     require_rule, unscoped_operational_row_fits,
 };
-use crate::telemetry::NativeDataset;
 use crate::telemetry::WaitCounterBinding;
 use culprit_model::locate_error;
 use culprit_model::{plan::DefinitionPayload, time::canonical_time};
@@ -385,27 +384,23 @@ fn validate_operational(row: &Observation, source: &CollectionDescription) -> Re
         | (SourceObservation::PagedSnapshot { scope: Some(_), .. }, _) => {
             return Err(locate_error!(invalid_page(), "telemetry.export.operational_scope_supported"));
         }
-        (
-            SourceObservation::Snapshot {
-                snapshot:
-                    StateSnapshotDescription { dataset: SnapshotDataset::Native(NativeDataset::Mssql(dataset)), .. },
-                header: None,
-                scope: None,
-            },
-            _,
-        ) => {
-            require_rule(!source.requires_operational_scope(), || {
-                locate_error!(invalid_page(), "telemetry.export.mssql_operational_excludes_pool")
-            })?;
-            require_rule(super::state::mssql::accepts_unscoped_row(*dataset, row, source)?, || {
-                locate_error!(invalid_page(), "telemetry.export.mssql_operational_row_matches_dataset")
-            })?;
-        }
         _ => {
             require_rule(!source.requires_operational_scope(), || {
                 locate_error!(invalid_page(), "telemetry.export.unscoped_operational_excludes_pool")
             })?;
-            require_rule(unscoped_operational_row_fits(row, source)?, || {
+            if let SourceObservation::Snapshot {
+                snapshot: StateSnapshotDescription { dataset: SnapshotDataset::Native(dataset), .. },
+                header: None,
+                scope: None,
+            } = &source.observation
+                && let Some(valid) = dataset.unscoped_row_verdict(row, source)?
+            {
+                return require_rule(valid, || {
+                    locate_error!(invalid_page(), "telemetry.export.mssql_operational_row_matches_dataset")
+                });
+            }
+            let accepted = unscoped_operational_row_fits(row, source)?;
+            require_rule(accepted, || {
                 locate_error!(invalid_page(), "telemetry.export.unscoped_operational_row_matches")
             })?;
         }

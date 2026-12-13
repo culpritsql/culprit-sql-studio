@@ -1,12 +1,91 @@
 //! A SQL Server storage read binds original measurements to their declared populations.
 //! The caller admits each typed observation envelope before lending its native point.
 use super::{OperationalSpace, StoragePopulation};
+use crate::facts::snapshot::SnapshotSample;
 use crate::{pressure_checks::allocation::CAPACITY_SOURCES, resources::files::MssqlDatabaseFile};
 use culprit_model::{ObservationBounds, SourceState, StateSourceCoverage};
+use culprit_model::{Result, resources::StoragePointRef};
+use culprit_protocol::CollectionStop;
 use culprit_protocol::{CollectionTarget, NativeReadContext, ObservationReadContext};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use ts_rs::TS;
 
 const MAX_STORAGE_RETAINED_ROWS: usize = 30_000;
+
+pub trait StorageEvidence: SnapshotSample {
+    fn storage_row(&self) -> Option<StorageObservationRow<'_>>;
+}
+
+pub struct StorageCapture<'a> {
+    pub target: &'a CollectionTarget,
+    pub context: NativeReadContext,
+    pub sources: &'a [StateSourceCoverage],
+}
+
+pub trait StorageSource {
+    fn storage_capture(&self) -> Result<StorageCapture<'_>>;
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api=culprit_model)]
+pub struct StorageRead<Row> {
+    pub target: CollectionTarget,
+    pub context: ObservationReadContext,
+    pub sources: Vec<StateSourceCoverage>,
+    pub observations: Vec<Row>,
+    pub read_complete: bool,
+}
+impl<Row: StorageEvidence> StorageRead<Row> {
+    pub fn from_source(source: &impl StorageSource, observations: Vec<Row>, read_complete: bool) -> Result<Self> {
+        let capture = source.storage_capture()?;
+        let sources = capture.sources.iter().filter(|source| recognizes(&source.source)).cloned().collect();
+        let observations = observations.into_iter().filter(|row| recognizes(row.sample_identity().source)).collect();
+        let read = Self {
+            target: capture.target.clone(),
+            context: ObservationReadContext::Native { context: Box::new(capture.context) },
+            sources,
+            observations,
+            read_complete,
+        };
+        read.is_valid().then_some(read).ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
+    }
+
+    pub fn recognizes(source: &str) -> bool {
+        recognizes(source)
+    }
+
+    pub fn is_valid(&self) -> bool {
+        let points = self.observations.iter().map(|row| if row.is_valid() { row.storage_row() } else { None });
+        is_valid(&self.target, &self.context, &self.sources, points, self.read_complete)
+    }
+
+    /// Native file rows count towards the census and never become a second allocation.
+    pub fn projected_spaces(&self) -> impl Iterator<Item = (super::ProjectedSpace, &str)> {
+        let database = self.target.database();
+        self.observations.iter().filter_map(move |row| {
+            let point = row.storage_row()?;
+            let StorageRow::OperationalSpace(native) = point.row else { return None };
+            let projected = native.project(point.key.to_owned(), &database?.database)?;
+            Some((projected, point.source))
+        })
+    }
+
+    pub fn space(&self, reference: &StoragePointRef) -> Option<&OperationalSpace> {
+        if !self.is_valid() {
+            return None;
+        }
+        let point = self
+            .observations
+            .iter()
+            .filter_map(StorageEvidence::storage_row)
+            .find(|point| reference.identifies(point.source, point.key))?;
+        let StorageRow::OperationalSpace(space) = point.row else { return None };
+        Some(space)
+    }
+}
 
 pub fn recognizes(source: &str) -> bool {
     CAPACITY_SOURCES.contains(&source)

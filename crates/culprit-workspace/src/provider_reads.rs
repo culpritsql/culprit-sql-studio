@@ -7,6 +7,7 @@ use culprit_model::{
     reports::provider_acquisition::{OriginalProbeResult, ProbeOutcome},
 };
 use culprit_protocol::provider_observation::ProviderReadDisposition;
+use culprit_protocol::provider_observation::ProviderReadKind;
 use std::{future::Future, pin::Pin};
 
 /// Scan options and the optional external query log used by file databases.
@@ -185,7 +186,7 @@ impl crate::Workspace {
     where
         F: Future<Output = culprit_model::error::Result<culprit_core::ProviderCall<ServerInfo>>>,
     {
-        let observation = self.begin_provider_read(culprit_core::ProviderReadKind::Probe)?;
+        let observation = self.begin_provider_read(ProviderReadKind::Probe)?;
         let operation = observation.operation()?;
         let editing_settings = matches!(&request, ProbeRequest::Settings { .. });
         let task = Box::pin(async move { self.connections().probe(request, operation).await });
@@ -211,7 +212,7 @@ impl crate::Workspace {
     where
         F: Future<Output = culprit_model::error::Result<culprit_core::ProviderCall<T>>>,
     {
-        let observation = self.begin_provider_read(culprit_core::ProviderReadKind::Scan)?;
+        let observation = self.begin_provider_read(ProviderReadKind::Scan)?;
         let result = start(observation.operation()?).await;
         Ok(ProjectedRead::finish(observation, result))
     }
@@ -228,7 +229,7 @@ impl crate::Workspace {
 
         let ScanRequest { options, query_log } = request.into();
 
-        let observation = self.begin_provider_read(culprit_core::ProviderReadKind::Scan)?;
+        let observation = self.begin_provider_read(ProviderReadKind::Scan)?;
         let operation = observation.operation()?;
         let changed = || culprit_model::error_detail::CollectionStop::SourceChanged.error();
         let selected = self
@@ -267,7 +268,7 @@ impl crate::Workspace {
         &self,
         name: &str,
     ) -> culprit_model::error::Result<(crate::ConnectionInfo, ObservedProbeAttempt)> {
-        let observation = self.begin_provider_read(culprit_core::ProviderReadKind::Probe)?;
+        let observation = self.begin_provider_read(ProviderReadKind::Probe)?;
         let (connection, call) = self.connections().probe_with_metadata(name, observation.operation()?).await?;
         let attempt = project_probe_attempt_in(observation.finish_call(Ok(call)), self.roster())?;
         Ok((connection, attempt))

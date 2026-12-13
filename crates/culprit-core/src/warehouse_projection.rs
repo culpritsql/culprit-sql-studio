@@ -3,11 +3,10 @@
 use crate::telemetry::NativeDataset;
 use crate::{
     IncidentReadReport, WarehouseWindowReport, WindowSchemaCatalog,
-    telemetry::{CollectionDescription, SnapshotDataset, TelemetryCollection, TelemetryRecord},
+    telemetry::{SnapshotDataset, TelemetryCollection, TelemetryRecord},
 };
 use culprit_mssql::warehouse_replay::WarehouseDataset;
 use culprit_portable_roster::BuiltinPlan as Plan;
-use culprit_protocol::WindowNativeClock;
 use culprit_protocol::{OperationalWindowRead, WarehouseIncidentReplies, WarehouseProjection};
 
 mod archive;
@@ -39,14 +38,9 @@ impl WarehouseIncidentReplies for BuiltinWarehouseReplies {
 pub struct BuiltinWarehouseProjection;
 
 impl WarehouseProjection for BuiltinWarehouseProjection {
-    type Source = CollectionDescription;
     type Row = TelemetryRecord;
     type Dataset = SnapshotDataset;
     type Schema = WindowSchemaCatalog;
-
-    fn native_clock(&self, source: &Self::Source) -> WindowNativeClock {
-        crate::window_native_clock(source)
-    }
 
     fn operational_read(&self, dataset: Self::Dataset) -> Option<OperationalWindowRead> {
         match dataset {

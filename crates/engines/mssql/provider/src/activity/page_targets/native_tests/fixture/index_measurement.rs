@@ -175,8 +175,8 @@ pub(in crate::activity::page_targets::native_tests) fn same_index_target(
 
 fn qualify_accounting(metrics: &crate::SourceReadMetrics, queries: u32) -> Result<()> {
     if queries != ROUND_QUERIES
-        || !metrics.is_valid(culprit_read::ClientReadMetrics::is_valid, culprit_read::ClientReadMetrics::task_count)
-        || metrics.has_unconfirmed_work(culprit_read::ClientReadMetrics::has_unconfirmed_work)
+        || !metrics.is_valid()
+        || metrics.has_unconfirmed_work()
         || metrics.client.untracked_tasks != 0
         || metrics
             .client
@@ -270,7 +270,7 @@ mod tests {
         generation: Option<u64>,
         reconnect_at: Option<usize>,
         metrics: Metrics,
-        edit_metrics: Option<fn(&mut culprit_read::ClientReadMetrics)>,
+        edit_metrics: Option<fn(&mut culprit_protocol::read_metrics::ClientReadMetrics)>,
         omit_metrics: bool,
         pause_close: bool,
     }
@@ -526,16 +526,18 @@ mod tests {
         for edit in [
             None,
             Some(
-                (|metrics: &mut culprit_read::ClientReadMetrics| metrics.active_tasks = 1)
-                    as fn(&mut culprit_read::ClientReadMetrics),
+                (|metrics: &mut culprit_protocol::read_metrics::ClientReadMetrics| metrics.active_tasks = 1)
+                    as fn(&mut culprit_protocol::read_metrics::ClientReadMetrics),
             ),
-            Some(|metrics: &mut culprit_read::ClientReadMetrics| metrics.untracked_tasks = 1),
-            Some(|metrics: &mut culprit_read::ClientReadMetrics| metrics.templates[0].failures = 1),
-            Some(|metrics: &mut culprit_read::ClientReadMetrics| {
+            Some(|metrics: &mut culprit_protocol::read_metrics::ClientReadMetrics| metrics.untracked_tasks = 1),
+            Some(|metrics: &mut culprit_protocol::read_metrics::ClientReadMetrics| metrics.templates[0].failures = 1),
+            Some(|metrics: &mut culprit_protocol::read_metrics::ClientReadMetrics| {
                 metrics.templates[0].failures = 1;
                 metrics.templates[0].timeouts = 1;
             }),
-            Some(|metrics: &mut culprit_read::ClientReadMetrics| metrics.templates[0].completed_tasks += 1),
+            Some(|metrics: &mut culprit_protocol::read_metrics::ClientReadMetrics| {
+                metrics.templates[0].completed_tasks += 1
+            }),
         ] {
             let mut reader = Reader::new(replies());
             reader.omit_metrics = edit.is_none();

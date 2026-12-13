@@ -1,5 +1,6 @@
-use super::{CleanupSnapshot, MAX_CLEANUP_OBSERVATIONS};
+use super::CleanupSnapshot;
 use culprit_model::native_counters::{CounterUnit, NativeCounterSample};
+use culprit_mssql::operations::transactions::MAX_CLEANUP_OBSERVATIONS;
 use culprit_mssql::operations::transactions::MssqlCleanupHorizon;
 
 fn captured() -> CleanupSnapshot {

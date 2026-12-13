@@ -4,7 +4,7 @@ use super::{
     invalid,
 };
 use crate::telemetry::valid_key;
-use crate::telemetry::{DiagnosticScope, SnapshotDataset, SourceObservation};
+use crate::telemetry::{DiagnosticScope, RecordedExecutionFocus, SnapshotDataset, SourceObservation};
 use culprit_model::SharedResourceIdentity;
 use culprit_protocol::{CollectionSubject, SourcePartition};
 
@@ -27,7 +27,7 @@ impl From<DiagnosticScope> for RecipeCostScope {
 
 impl RecipeCostScope {
     pub fn from_diagnostic(original: &DiagnosticScope, selector: &super::RecipeSelector) -> Self {
-        if original.recorded_execution_selector().as_ref() == Some(selector) {
+        if RecordedExecutionFocus::selector_for_scope(original).as_ref() == Some(selector) {
             Self::RecordedExecution(original.clone())
         } else {
             Self::Activity(original.clone())
@@ -47,7 +47,7 @@ impl RecipeCostScope {
 
     pub fn is_valid(&self) -> bool {
         match self {
-            Self::RecordedExecution(scope) => scope.recorded_execution_selector().is_some(),
+            Self::RecordedExecution(scope) => RecordedExecutionFocus::selector_for_scope(scope).is_some(),
             Self::Activity(scope) => scope.is_valid() && scope.target.database().is_some(),
             Self::NativeRead(scope) => scope.is_valid(),
             Self::SharedResource { target, partition, source } => {
@@ -122,7 +122,7 @@ impl RecipeCostScope {
         }
         match self {
             Self::Activity(expected) | Self::RecordedExecution(expected) => {
-                DiagnosticScope::from_source(source).is_ok_and(|current| current.key().ok() == expected.key().ok())
+                source.diagnostic_scope().is_ok_and(|current| current.same_scope(expected))
             }
             Self::NativeRead(expected) => SourceReadExecutionScope::context_from_source(source)
                 .is_ok_and(|context| expected.matches_context(&context)),

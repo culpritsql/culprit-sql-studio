@@ -135,7 +135,7 @@ pub struct CollectedPageWaitAnalysis {
 #[derive(Clone, Debug, Serialize, TS)]
 pub struct CollectedPageWaitWriterAnalysis {
     pub context: CollectedEvidenceContext,
-    pub report: crate::PageWaitWriterReport,
+    pub report: culprit_mssql::request_work::page_waits::report::writers::PageWaitWriterReport,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]

@@ -5,8 +5,9 @@ use culprit_core::{read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::CaptureIdentity;
 use culprit_model::{coverage::SourceState, error::Result};
 use culprit_mssql::replication::{ReplicationFrame, samples::AVAILABILITY_STATE_SOURCE};
+use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql_provider::{
-    MssqlProvider, SourceReadMetrics,
+    MssqlProvider,
     native_test_support::{MeasurementReceipt, ReplicationQualificationHost, run_replication_qualification},
 };
 use culprit_protocol::{CollectionBudget, CollectionStatus, CollectionSubject, NativeReadContext, SourceShutdown};
@@ -41,7 +42,7 @@ impl ReplicationQualificationHost for WorkspaceReplicationHost {
     }
 
     fn read_work(work: SourceReadMetrics) -> MeasurementReceipt {
-        let bound = culprit_core::facts::mssql::bind_reader_work(work);
+        let bound = culprit_core::telemetry::ReadWorkMetrics::from(work);
         MeasurementReceipt { valid: bound.is_valid(), metrics: json!(bound) }
     }
 

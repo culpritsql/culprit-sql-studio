@@ -49,6 +49,7 @@ pub use diagnostic_capture::{
 };
 mod diagnostic_restore;
 pub mod diagnostic_revision;
+pub mod diagnostic_scope;
 mod file_feed;
 mod fleet_lifecycle;
 mod incident_read;
@@ -69,6 +70,7 @@ pub use read_connections::{
     MAX_READ_CONNECTION_ATTEMPTS, MAX_READ_CONNECTION_PHASES, ReadConnectionAttempt, ReadConnectionOutcome,
     ReadConnectionPhase, ReadConnectionStage, ReadConnectionUse, ReadConnectionWork,
 };
+pub mod read_metrics;
 mod read_statements;
 pub use read_statements::{
     MAX_READ_TEMPLATE_PREVIEW_BYTES, MAX_READ_TEMPLATE_TEXT_BYTES, MAX_READ_TEMPLATES, ReadQueryMetrics, ReadStopCount,
@@ -88,10 +90,12 @@ pub use query_history::{
 };
 mod dataset;
 pub use dataset::{DatasetFields, DeclaredDataset, NativeDatasetRules};
+pub mod collection_selection;
 pub mod connection_control;
 pub mod recipes;
 mod request;
 pub mod request_work;
+pub mod scheduler;
 pub mod secondary_recovery;
 mod session;
 pub mod settings;
@@ -102,6 +106,7 @@ pub use snapshot::{
     PagedSnapshotDescription, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotStreams,
     StateSnapshotDescription, TelemetryCollection,
 };
+pub mod collected_analysis;
 pub mod collected_window;
 mod stream;
 mod subject;
@@ -179,8 +184,8 @@ pub use subject::{READABLE_SECONDARY_RECOVERY_SOURCE, RetainedPointFamily};
 pub use synthesis_catalog::{CatalogCandidate, CatalogHeads, ProjectedCatalog, ProjectedCatalogRow};
 pub use synthesis_contract::{
     AssessedChecks, CollectedAnalysisRecord, CollectedEvidenceContext, EvaluationSink, MAX_SYNTHESIS_CAPTURES,
-    MeaningKey, OperationalDomain, OperationalMeaning, OperationalRows, OperationalWindow, ProjectedEvidence,
-    ReplayOrigin, ReplaySource, ReportInput, ReportParts, RetainedRead, SynthesisProjection, assemble_report,
+    MeaningKey, ProjectedEvidence, ReplayOrigin, ReplaySource, ReportInput, ReportParts, RetainedRead,
+    SynthesisProjection, assemble_report,
 };
 pub use warehouse_artifact::*;
 pub use warehouse_fleet::*;
@@ -204,3 +209,10 @@ pub mod replication_membership;
 
 /// Upper bound for original replication observations in a single capture.
 pub const MAX_REPLICATION_OBSERVATIONS: usize = CollectionBudget::upper_limits().max_snapshot_rows as usize;
+
+/// Require the field on the wire, even when its value is unknown.
+pub(crate) fn required_nullable<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(
+    reader: D,
+) -> std::result::Result<Option<T>, D::Error> {
+    <Option<T> as serde::Deserialize>::deserialize(reader)
+}

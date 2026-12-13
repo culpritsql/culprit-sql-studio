@@ -4,7 +4,7 @@ import english from "../../../locales/en.json" with { type: "json" };
 import { CleanupEvidence } from "../views/report-evidence";
 import { HealthTab } from "../views/ReportHealth";
 import type { CleanupReport } from "../gen/CleanupReport";
-import type { CleanupSnapshot } from "../gen/CleanupSnapshot";
+import type { CleanupRead } from "../components/CleanupEvidence";
 import type { RetentionSnapshot } from "../gen/RetentionSnapshot";
 import {
   EXACT_REASON_COUNT, NATIVE_COLUMN_CANARY, PREPARED_AT, PVS_SOURCE,
@@ -13,7 +13,7 @@ import {
 } from "../test/cleanup";
 import { healthReportFixture, observationFixture } from "../test/health-report";
 
-function show(reads: CleanupSnapshot[], retention: RetentionSnapshot | null, report: CleanupReport): string {
+function show(reads: CleanupRead[], retention: RetentionSnapshot | null, report: CleanupReport): string {
   return renderToStaticMarkup(<CleanupEvidence reads={reads} retention={retention} report={report} />);
 }
 

@@ -16,6 +16,7 @@ pub mod memory;
 pub mod page_holders;
 pub mod page_reads;
 pub mod page_waits;
+pub mod page_writers;
 pub mod performance;
 pub mod statements;
 pub mod storage;

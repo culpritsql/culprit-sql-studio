@@ -1,5 +1,6 @@
 //! ClickHouse native facts (`ClickhouseFact`).
 
+use crate::telemetry::SnapshotInput;
 use culprit_clickhouse_knowledge::evidence::{ClickHouseInvestigation, ClickHouseObservation};
 
 use culprit_protocol::{CollectionSubject, NativeReadContext};
@@ -83,20 +84,17 @@ impl CaptureEnvelope for ClickhouseFact {
     ) -> bool {
         let CollectionSelection::Snapshot {
             dataset: SnapshotDataset::Operational,
-            source: None,
-            focus: None,
-            target: Some(target),
-            partition: None,
+            input: Some(SnapshotInput::Target(target)),
         } = &request.selection
         else {
             return false;
         };
         let EngineFact::Clickhouse(requested) = target.as_ref() else { return false };
         self.investigation().is_some_and(|focus| {
-            requested.investigation() == Some(focus)
+            snapshot.dataset == SnapshotDataset::Operational
+                && requested.investigation() == Some(focus)
                 && focus.matches_capture(&source.source, &source.target, &source.partition)
         }) && source.observation.covers_request()
-            && snapshot.records <= request.budget.max_snapshot_rows
     }
 
     fn selection_recipe_kind(&self, dataset: SnapshotDataset) -> Option<FocusedRecipeKind> {
@@ -116,7 +114,7 @@ impl CaptureEnvelope for ClickhouseFact {
     fn matches_recorded_execution_scope(&self, dataset: SnapshotDataset, scope: &DiagnosticScope) -> bool {
         dataset == SnapshotDataset::Operational
             && self.investigation().is_some_and(|focus| focus.matches_target(&scope.target))
-            && scope.recorded_execution_selector()
+            && RecordedExecutionFocus::selector_for_scope(scope)
                 == Some(RecipeSelector::Focused(FocusedRecipeKind::RecordedExecution))
     }
 
@@ -242,10 +240,7 @@ pub fn investigation_focus(selection: &CollectionSelection) -> Option<&ClickHous
     match selection {
         CollectionSelection::Snapshot {
             dataset: SnapshotDataset::Operational,
-            source: None,
-            focus: None,
-            target: Some(target),
-            partition: None,
+            input: Some(SnapshotInput::Target(target)),
         } => match target.as_ref() {
             EngineFact::Clickhouse(ClickhouseFact::ClickHouseInvestigationScope { focus }) => Some(focus.as_ref()),
             _ => None,

@@ -4,7 +4,7 @@ use culprit_model::redact::{
     redact_native_identity, redact_resource_identity, visit_native_identity, visit_resource_identity,
 };
 use culprit_model::{SensitiveKind, StampLookup, message};
-use culprit_protocol::redact::{FactShareDisposition, WithholdRecordedRead};
+use culprit_protocol::redact::FactShareDisposition;
 
 use crate::facts::MysqlFact;
 use crate::jobs::ScheduledEventRecord;
@@ -21,11 +21,8 @@ pub fn public_evidence_issues(source: &str) -> &'static [culprit_model::i18n::Ca
     }
 }
 
-impl<Row, Receipt, Focus> MysqlFact<Row, Receipt, Focus> {
-    pub fn withdraw_for_sharing(&mut self) -> FactShareDisposition
-    where
-        Receipt: WithholdRecordedRead,
-    {
+impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
+    pub fn withdraw_for_sharing(&mut self) -> FactShareDisposition {
         match self {
             Self::GroupReplication(read) => {
                 read.withhold_for_sharing(message!("view.group_replication.sharing_withheld"))

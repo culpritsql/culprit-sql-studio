@@ -30,7 +30,6 @@ mod sources;
 mod statement_work;
 pub(crate) mod visit;
 mod wait_counters;
-mod withdrawal;
 
 use culprit_model::sql::{redact_expression_for_grammar, redact_sql_for_grammar};
 pub use plan::redact_plan_in;
@@ -812,14 +811,13 @@ fn finding_prose_labels(
 ) -> culprit_model::sql::FindingProseLabels {
     let mut labels = culprit_model::sql::FindingProseLabels::default();
     bind_query_labels(finding, snapshot, profile, &mut labels);
-    let objects = culprit_checks::deadlocks::deadlock_tables(&finding.base);
-    if !objects.is_empty()
+    if let Some(group) = finding.facts.deadlock_group()
         && snapshot.deadlocks.as_ref().is_some_and(|report| {
-            report.has_database_scope() && report.deadlocks.iter().any(|graph| graph.objects == objects)
+            report.has_database_scope() && report.deadlocks.iter().any(|graph| group.contains(graph))
         })
     {
-        for name in objects {
-            labels.include_deadlock_object(&name, profile);
+        for name in &group.objects {
+            labels.include_deadlock_object(name, profile);
         }
     }
     bind_file_labels(finding, snapshot, &mut labels);

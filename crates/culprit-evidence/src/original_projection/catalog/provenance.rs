@@ -1,6 +1,6 @@
 //! A finding names typed catalog objects. Only their projected native positions can
 //! supply receipts. A display subject, category or sibling object never supplies one.
-use super::super::{ExportProjection, OriginalProjection, invalid};
+use super::super::{ExportProjection, OriginalProjection, invalid, references::reference_at};
 use culprit_model::{Result, error_detail::DeliveryProblem, finding::CatalogObjectRef, locate_error};
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, RetainedRecord, derived_diagnosis::MAX_DERIVED_REFERENCES,
@@ -60,6 +60,22 @@ impl CatalogProvenance {
         Ok(positions)
     }
 
+    /// Keep a query's measured inputs first, followed by the companion rows that
+    /// establish the finding's explicitly named objects. The bound covers both.
+    pub fn complete_inputs<Row: RetainedRecord>(
+        &self,
+        originals: &[&dyn OriginalProjection<ExportProjection<Row>>],
+        objects: &[CatalogObjectRef],
+        mut inputs: Vec<DiagnosticEvidenceRef>,
+    ) -> Result<Vec<DiagnosticEvidenceRef>> {
+        let catalog = self.references(originals, objects)?;
+        if inputs.len() > MAX_DERIVED_REFERENCES.saturating_sub(catalog.len()) {
+            return Err(DeliveryProblem::Capacity.error());
+        }
+        inputs.extend(catalog);
+        Ok(inputs)
+    }
+
     pub fn references<Row: RetainedRecord>(
         &self,
         originals: &[&dyn OriginalProjection<ExportProjection<Row>>],
@@ -74,7 +90,7 @@ impl CatalogProvenance {
                 {
                     return Err(locate_error!(invalid()));
                 }
-                original.reference(position)
+                reference_at(*original, position)
             })
             .collect()
     }

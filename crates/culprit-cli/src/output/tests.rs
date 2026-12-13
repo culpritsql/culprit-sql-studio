@@ -35,7 +35,7 @@ async fn provisioned_scan_and_verify_publish_the_real_file_query_log_without_lit
     let roster = Arc::new(culprit_portable_roster::builtin_roster());
     let workspace = Workspace::create_in(root.path().join("workspace"), roster, Arc::new(Memory::default())).unwrap();
     disclosure_scan::install_scan(&workspace, root.path());
-    let owner = workspace.begin_provider_read(culprit_core::ProviderReadKind::Scan).unwrap();
+    let owner = workspace.begin_provider_read(culprit_protocol::provider_observation::ProviderReadKind::Scan).unwrap();
     let result = workspace
         .scan("local", &culprit_model::snapshot_options::SnapshotOptions::default(), owner.operation().unwrap())
         .await;
@@ -185,7 +185,7 @@ fn compact_saved_scan_json_preserves_both_counter_populations_without_private_or
         culprit_core::analysis::performance_counters::explain_source_in(&source, coverage, &observations, true, engine)
             .unwrap();
     let selected = culprit_core::analysis::performance_counters::explain_recorded(
-        &culprit_core::telemetry::RecordedPerformanceCounters::Unavailable {
+        &culprit_core::telemetry::RecordedOperationalRead::Unavailable {
             reason: culprit_model::message!("view.performance_counters.sharing_withheld"),
         },
         engine,

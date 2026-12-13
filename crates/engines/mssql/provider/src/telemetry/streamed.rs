@@ -60,9 +60,8 @@ pub(crate) fn measure(
     focus: Option<LogicalFocus>,
     host: String,
     port: u16,
-    admit: crate::AdmitQualificationPhase,
 ) -> Result<LogicalCapture> {
-    let io = QualificationRead::new(pool, budget.clone(), host.clone(), port, admit)?;
+    let io = QualificationRead::new(pool, budget.clone(), host.clone(), port)?;
     Ok(Box::new(LogicalReader::new(
         io,
         LogicalRead::QueryCompilation,

@@ -2,9 +2,10 @@
 use super::{Captured, OwnedCaptures};
 use culprit_core::telemetry::CollectionSelection;
 use culprit_model::{NativeActivityIdentity, error::Result};
+use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql::{activity::MssqlActivityPoint, row::invalid_data};
 use culprit_mssql_provider::{
-    MssqlProvider, SourceReadMetrics,
+    MssqlProvider,
     native_test_support::{
         CensusArchive, MarsActorChild, MeasurementReceipt, receipt_directory, run_mars_case, save_cost_receipt,
     },
@@ -42,12 +43,12 @@ impl CensusArchive for WorkspaceArchive {
     type Original = Captured;
 
     fn measurement_receipt(work: SourceReadMetrics) -> MeasurementReceipt {
-        let bound = culprit_core::facts::mssql::bind_reader_work(work);
+        let bound = culprit_core::telemetry::ReadWorkMetrics::from(work);
         MeasurementReceipt { valid: bound.is_valid(), metrics: serde_json::json!(bound) }
     }
 
     fn validate_measurement(work: &SourceReadMetrics) -> bool {
-        let work = culprit_core::facts::mssql::bind_reader_work(SourceReadMetrics {
+        let work = culprit_core::telemetry::ReadWorkMetrics::from(SourceReadMetrics {
             client: work.client.clone(),
             session: work.session.clone(),
         });

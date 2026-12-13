@@ -184,7 +184,7 @@ async fn project(reader: &mut Reader<MeasuredRead>, original: &culprit_model::Na
             .templates
             .iter()
             .any(|row| row.template_id == template_id && row.completed_tasks == 1 && row.failures == 0)
-        || work.has_unconfirmed_work(culprit_read::ClientReadMetrics::has_unconfirmed_work)
+        || work.has_unconfirmed_work()
     {
         return Err(invalid_data());
     }

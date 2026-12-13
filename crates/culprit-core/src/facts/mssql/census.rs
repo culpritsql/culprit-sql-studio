@@ -7,6 +7,7 @@ use crate::{
 use culprit_model::error::Result;
 use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mssql::activity::MssqlActivityPoint;
+use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_protocol::activity::ActivityFrame;
 use culprit_protocol::{ActivitySnapshotDescription, NativeReadContext};
 
@@ -40,13 +41,14 @@ pub fn require_census_selection(request: &CollectionRequest) -> Result<()> {
     Ok(())
 }
 
-pub fn bind_census_capture<W: Send + 'static>(
-    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = ActivityFrame<MssqlActivityPoint>, Work = W>>,
+pub fn bind_census_capture(
+    reader: Box<
+        dyn culprit_read::NativeFrozenCapture<Frame = ActivityFrame<MssqlActivityPoint>, Work = SourceReadMetrics>,
+    >,
     request: &CollectionRequest,
-    work: fn(W) -> ReadWorkMetrics,
-) -> Result<FrozenSource<BoundFrozenReader<ActivityFrame<MssqlActivityPoint>, W>>> {
+) -> Result<FrozenSource<BoundFrozenReader<ActivityFrame<MssqlActivityPoint>, SourceReadMetrics>>> {
     require_census_selection(request)?;
-    FrozenSource::new(BoundFrozenReader::new(reader, |frame, _| bind_census(frame), work), request)
+    FrozenSource::new(BoundFrozenReader::new(reader, |frame, _| bind_census(frame)), request)
 }
 
 pub fn activity_read_approval(

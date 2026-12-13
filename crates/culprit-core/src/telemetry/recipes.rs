@@ -3,8 +3,10 @@
 export_bindings!(FocusedRecipeKind, RecipeSelector,);
 
 use super::{CollectionRequest, Deserialize, Serialize, SourceReadQuestion, TS, TelemetryCollection};
+use super::{CollectionSelection, RecordedExecutionFocus, SnapshotInput};
 use super::{ReadWorkMetrics, RecipeCostScope};
 use crate::telemetry::valid_key;
+
 use culprit_mssql_portable::capture::MssqlFocusedRecipeKind;
 use culprit_protocol::recipes::RecipeSelection;
 use culprit_protocol::{CollectionSubject, RecipePurpose};
@@ -77,7 +79,27 @@ impl RecipeSelector {
     }
 
     pub fn matches(&self, request: &CollectionRequest) -> bool {
-        self.is_valid() && request.selection.recipe_selector().as_ref() == Some(self)
+        self.is_valid() && Self::for_selection(&request.selection).as_ref() == Some(self)
+    }
+
+    fn for_selection(selection: &CollectionSelection) -> Option<Self> {
+        match selection {
+            CollectionSelection::Activity { focus: Some(_) } => Some(Self::Focused(FocusedRecipeKind::Blocking)),
+            CollectionSelection::SourceRead { focus, .. } => Some(focus.question.selector()),
+            CollectionSelection::Snapshot { dataset, input: Some(input) } => match input {
+                SnapshotInput::Source(source) => {
+                    let collection = TelemetryCollection::Snapshot(*dataset);
+                    (!SourceReadQuestion::reserves_source(collection, source))
+                        .then(|| Self::Source { collection, source: std::borrow::Cow::Owned(source.clone()) })
+                }
+                SnapshotInput::Target(target) => target.selection_recipe_kind(*dataset).map(Self::Focused),
+                SnapshotInput::Focused { focus, partition } => {
+                    super::FocusedSnapshot::bind(*dataset, focus, partition.as_ref())
+                        .map(|selection| Self::Focused(selection.recipe()))
+                }
+            },
+            _ => Some(Self::Collection(selection.collection())),
+        }
     }
 
     /// Collections a resource can advertise before an authenticated diagnostic focus exists.
@@ -123,7 +145,7 @@ impl RecipeSelection for RecipeSelector {
         scope.is_valid()
             && match scope {
                 RecipeCostScope::RecordedExecution(original) => {
-                    original.recorded_execution_selector().as_ref() == Some(self)
+                    RecordedExecutionFocus::selector_for_scope(original).as_ref() == Some(self)
                 }
                 _ if scope.native_epoch().is_none() || !scope.partition().is_qualified() => false,
                 RecipeCostScope::Activity(_) => !matches!(self, Self::Collection(_)),

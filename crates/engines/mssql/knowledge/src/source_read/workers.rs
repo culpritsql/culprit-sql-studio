@@ -1,4 +1,6 @@
 //! Worker answers require a native process scope and a single authenticated worker-queue point.
+pub mod incident;
+
 use super::{SharedResourceReadScope, WORKER_QUEUE_SOURCE};
 use crate::request_work::workers::{
     MssqlWorkerStarvationPoint, WorkerRequestObservation, WorkerStarvationEvidence,

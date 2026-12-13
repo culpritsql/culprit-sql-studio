@@ -10,12 +10,12 @@ use crate::{
 use crate::{local_source::Context, value::Rec};
 use culprit_mssql_knowledge::resources::session_read::{
     NativeReadOwnerBinding, NativeReadSettlement, NativeReadWorkIssue, NativeSessionReadSummary, SourceSessionWork,
-    qualification::CapturedRead,
+    qualification::SourceReadMetrics,
 };
 use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_mssql_portable::reports::page_reads::PageServerReadAvailability;
+use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
-use culprit_read::ClientReadMetrics;
 use std::sync::Arc;
 
 fn authority(at: u32) -> Context {
@@ -42,15 +42,15 @@ fn body(work: &SessionWork) -> SourceSessionWork {
 fn empty_client() -> ClientReadMetrics {
     ClientReadMetrics { connection_work: None, active_tasks: 0, untracked_tasks: 0, templates: vec![] }
 }
-fn captured(work: &SessionWork) -> CapturedRead<ClientReadMetrics> {
-    CapturedRead::unqualified(empty_client(), Some(body(work)))
+fn captured(work: &SessionWork) -> SourceReadMetrics {
+    SourceReadMetrics::unqualified(empty_client(), Some(body(work)))
 }
 fn is_valid_work(work: &SessionWork) -> bool {
-    captured(work).is_valid(ClientReadMetrics::is_valid, ClientReadMetrics::task_count)
+    captured(work).is_valid()
 }
 fn public(work: &SessionWork) -> NativeSessionReadSummary {
     let read = captured(work);
-    assert!(read.is_valid(ClientReadMetrics::is_valid, ClientReadMetrics::task_count));
+    assert!(read.is_valid());
     let reference = read.session_work_digest().unwrap();
     read.session.as_ref().unwrap().summary(reference, NativeReadOwnerBinding::Unverified)
 }
@@ -445,7 +445,7 @@ async fn cancelling_close_preserves_the_native_join_barrier_and_unconfirmed_outc
     assert_eq!(session.close().await, SourceShutdown::Unconfirmed);
     assert_eq!(body(&session.native_work).settlement, NativeReadSettlement::Unconfirmed);
     assert_eq!(measured(&session.native_work), None);
-    assert!(session.source_metrics().unwrap().has_unconfirmed_work(ClientReadMetrics::has_unconfirmed_work));
+    assert!(session.source_metrics().unwrap().has_unconfirmed_work());
 }
 
 #[tokio::test]

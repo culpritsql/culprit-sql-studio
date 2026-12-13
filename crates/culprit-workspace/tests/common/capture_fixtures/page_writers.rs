@@ -23,10 +23,9 @@ use culprit_mssql::request_work::page_waits::MappedPageTarget;
 use culprit_mssql::request_work::page_waits::writers::PageWaitWriterRequest;
 use culprit_mssql::request_work::page_waits::{
     PageIndexOperationRelation, PageIndexOperations, PageWaitRequestState,
-    writers::{
-        MssqlPageWriteAccess, MssqlPageWritePlanProof, PageWriteOperation, PageWriterRelation, PageWriterTargetState,
-    },
+    writers::{MssqlPageWriteAccess, MssqlPageWritePlanProof, PageWriteOperation, PageWriterTargetState},
 };
+use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 use culprit_protocol::{ActivityWaitOwner, DiagnosticEvidenceRef, SourcePartition};
 
 use culprit_mssql_portable::capture::MssqlDataset;

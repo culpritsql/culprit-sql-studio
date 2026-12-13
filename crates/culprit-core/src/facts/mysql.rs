@@ -23,7 +23,7 @@ use culprit_mysql_knowledge::galera::ClusterHealth;
 
 /// Bind the owner's native catalog to the host's record, receipt and selected request carriers.
 pub type MysqlFact =
-    culprit_mysql_knowledge::facts::MysqlFact<Observation, RecordedOperationalRead, ActivityBlockingFocusResult>;
+    culprit_mysql_knowledge::facts::MysqlFact<Observation, CapturedOperationalRead, ActivityBlockingFocusResult>;
 
 /// Operations that bind the MySQL catalog to the host's authenticated capture and report unions.
 pub(super) trait MysqlRecords: Sized {
@@ -77,7 +77,6 @@ pub(super) trait MysqlRecords: Sized {
     ) -> culprit_model::Result<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry>;
     fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)>;
     fn failure_context(&self) -> Option<(u32, DefinitionPayload, Option<ActivityClient>)>;
-    fn project_observation(&self, source: &SourceObservation) -> Result<serde_json::Value>;
 }
 
 impl MysqlRecords for MysqlFact {
@@ -177,21 +176,15 @@ impl MysqlRecords for MysqlFact {
         snapshot: &StateSnapshotDescription,
         request: &CollectionRequest,
     ) -> bool {
-        let CollectionSelection::Snapshot { dataset, source: None, focus: None, target: None, partition: None } =
-            &request.selection
-        else {
+        let CollectionSelection::Snapshot { dataset, input: None } = &request.selection else {
             return false;
         };
         match self {
             Self::MysqlEventsScope { metadata } => {
-                *dataset == SnapshotDataset::Jobs
-                    && event_metadata_matches_source(metadata, source, snapshot)
-                    && snapshot.records <= request.budget.max_snapshot_rows
+                *dataset == SnapshotDataset::Jobs && event_metadata_matches_source(metadata, source, snapshot)
             }
             Self::GroupReplicationScope { .. } | Self::GaleraScope { .. } => {
-                source.observation.covers_request()
-                    && snapshot.dataset == *dataset
-                    && snapshot.records <= request.budget.max_snapshot_rows
+                source.observation.covers_request() && snapshot.dataset == *dataset
             }
             _ => false,
         }
@@ -316,10 +309,6 @@ impl MysqlRecords for MysqlFact {
     fn failure_context(&self) -> Option<(u32, DefinitionPayload, Option<ActivityClient>)> {
         let Self::MysqlErrorLog(row) = self else { return None };
         Some((row.position, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }, None))
-    }
-
-    fn project_observation(&self, source: &SourceObservation) -> Result<serde_json::Value> {
-        crate::telemetry::publication::project_mysql_observation(self, source)
     }
 }
 

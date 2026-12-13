@@ -131,13 +131,6 @@ impl ActivityEvidence {
     }
     /// Validate one supplied population and return only its recorded native-generation refusals. Absence from
     /// this set supplies no source, scope, complete-population or positive generation authority.
-    pub fn disqualified_session_generations_for_profile<'a>(
-        rows: impl IntoIterator<Item = &'a ActivityObservation>,
-        profile: &culprit_model::Profile,
-    ) -> Result<BTreeSet<NativeActivityIdentity>> {
-        Ok(ActivityIndex::with_authority(rows, |row| row.has_session_generation_authority_for_profile(profile))?
-            .into_disqualified_sessions())
-    }
     pub fn disqualified_session_generations_for_engine<'a>(
         rows: impl IntoIterator<Item = &'a ActivityObservation>,
         engine: &culprit_model::EngineId,

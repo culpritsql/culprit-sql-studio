@@ -5,6 +5,7 @@ use super::{
     WarehouseWindowQuery, WarehouseWindowView, WindowOriginal, families, invalid, metadata_reference,
 };
 use culprit_evidence::analytical::evidence::PublishedResourceContent;
+use culprit_evidence::analytical::publication::PublishedSource;
 use culprit_evidence::reader_contract::archive::ArchiveSource;
 use culprit_protocol::PublishedResourceGap;
 
@@ -99,8 +100,9 @@ pub(super) async fn read_originals<D: ArchiveDomain>(
             gaps.push(WarehouseWindowGap::OriginalLimit);
             break;
         };
-        let native_clock = capture.source().native_clock();
-        if native_clock.overlaps(&request.window)?.is_none() && capture.source().diagnosis().is_none() {
+        let observation = capture.source().observation_envelope();
+        let native_clock = observation.native_clock();
+        if native_clock.overlaps(&request.window)?.is_none() && observation.diagnosis().is_none() {
             gaps.push(WarehouseWindowGap::UnplacedNativeClock { original: original.clone() });
         }
         if !capture.is_read_complete() {

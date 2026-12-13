@@ -119,7 +119,7 @@ fn activity_signal(reference: &DiagnosticEvidenceRef) -> DiagnosticSignal {
 fn start(input: &DiagnosticInput) -> DiagnosticUpdate {
     let row = input.rows.iter().find(|row| matches!(row.row.record, TelemetryRecord::Activity(_))).unwrap();
     let episode = DiagnosticEpisode::start(
-        DiagnosticScope::from_source(&input.source).unwrap(),
+        input.source.diagnostic_scope().unwrap(),
         activity_signal(&row.reference),
         input.source.observation.activity().unwrap().at.clone(),
         row.reference.clone(),
@@ -477,7 +477,7 @@ async fn publication_before_analysis_survives_volume_loss_and_preserves_the_full
     let input = cold.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
     let mut initial = start(&input);
     let second = DiagnosticEpisode::start(
-        DiagnosticScope::from_source(&input.source).unwrap(),
+        input.source.diagnostic_scope().unwrap(),
         activity_signal(&input.rows[1].reference),
         input.source.observation.activity().unwrap().at.clone(),
         input.rows[1].reference.clone(),

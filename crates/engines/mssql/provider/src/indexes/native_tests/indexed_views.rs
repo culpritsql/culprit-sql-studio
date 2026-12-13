@@ -131,7 +131,7 @@ async fn read_views(fixture: &mut Fixture<'_>, view: &str, stream: bool) -> Vec<
     drop(reader);
     drop(pool);
     assert_eq!(shutdown, SourceShutdown::Quiescent);
-    assert!(!metrics.unwrap().has_unconfirmed_work(culprit_read::ClientReadMetrics::has_unconfirmed_work));
+    assert!(!metrics.unwrap().has_unconfirmed_work());
     match result {
         Err(panic) => resume_unwind(panic),
         Ok(result) => result.expect("actual native indexed-view catalog"),

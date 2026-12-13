@@ -50,7 +50,7 @@ pub(super) async fn scenario() -> Scenario {
     let original = culprit_evidence::original_projection::references::from_record(&baseline, actor).unwrap();
     let NativeRecordIdentity::Activity(key) = &original.native_key else { panic!() };
     let episode = DiagnosticEpisode::start(
-        DiagnosticScope::from_source(&source).unwrap(),
+        source.diagnostic_scope().unwrap(),
         DiagnosticSignal::Activity {
             key: key.clone(),
             condition: ActivityCondition::LongRunning,

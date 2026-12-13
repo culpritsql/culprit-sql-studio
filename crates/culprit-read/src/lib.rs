@@ -18,14 +18,10 @@ pub use history_capture::NativeHistoryCapture;
 mod paged_capture;
 pub use paged_capture::NativePagedCapture;
 mod profile;
+pub mod provider_observation;
 mod session;
 mod statement_accounting;
-#[cfg(test)]
-mod statement_accounting_tests;
-pub use statement_accounting::{
-    ClientReadMetrics, ReadMetricsRecorder, ReadTaskOutcome, client_charged_bytes, client_cost_fits, client_is_settled,
-    client_task_count, has_unconfirmed_client_work, restrict_read_templates, valid_client_work,
-};
+pub use statement_accounting::{ReadMetricsRecorder, ReadTaskOutcome};
 
 pub use application::application_budget;
 pub use capture::{NativeFrozenCapture, PagedProgress, SourceProgress, invalid_source};

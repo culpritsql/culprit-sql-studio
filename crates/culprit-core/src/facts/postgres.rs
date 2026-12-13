@@ -57,7 +57,6 @@ impl From<RetentionObservation> for EngineFact {
 
 /// Connects the owner's facts to host captures, receipts, and public report envelopes.
 pub(super) trait PostgresRecords {
-    fn project_observation(&self, source: &SourceObservation) -> culprit_model::error::Result<serde_json::Value>;
     fn prepare_publication(
         &self,
         row: &mut crate::telemetry::publication::PreparedNative,
@@ -125,10 +124,6 @@ pub(super) trait PostgresRecords {
 }
 
 impl PostgresRecords for PostgresFact {
-    fn project_observation(&self, source: &SourceObservation) -> culprit_model::error::Result<serde_json::Value> {
-        crate::telemetry::publication::project_postgres_observation(self, source)
-    }
-
     fn prepare_publication(
         &self,
         row: &mut crate::telemetry::publication::PreparedNative,
@@ -294,17 +289,8 @@ impl PostgresRecords for PostgresFact {
         match (self, &request.selection) {
             (
                 PostgresFact::TimescaleJobsScope { metadata },
-                CollectionSelection::Snapshot {
-                    dataset: SnapshotDataset::Jobs,
-                    source: None,
-                    focus: None,
-                    target: None,
-                    partition: None,
-                },
-            ) => {
-                timescale_metadata_matches_source(metadata, source, snapshot)
-                    && snapshot.records <= request.budget.max_snapshot_rows
-            }
+                CollectionSelection::Snapshot { dataset: SnapshotDataset::Jobs, input: None },
+            ) => timescale_metadata_matches_source(metadata, source, snapshot),
             _ => false,
         }
     }
@@ -735,5 +721,11 @@ impl super::MaintenanceLimitations for PostgresFact {
         Self: 'a,
     {
         Self::collect_maintenance_limitations(facts, limitations);
+    }
+}
+
+impl From<crate::telemetry::PostgresReadableSecondaryRecoveryPoint> for EngineFact {
+    fn from(point: crate::telemetry::PostgresReadableSecondaryRecoveryPoint) -> Self {
+        PostgresFact::ReadableSecondaryRecovery(Box::new(point)).into()
     }
 }

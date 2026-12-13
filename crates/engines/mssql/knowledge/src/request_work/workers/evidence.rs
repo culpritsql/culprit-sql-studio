@@ -80,6 +80,7 @@ impl<Owner: WorkerBlockingOwner> WorkerStarvationEvidence<Owner> {
             .chain(point.threadpool_waits.iter().filter_map(|wait| wait.scheduler_id))
             .collect::<BTreeSet<_>>();
         let mut affected = BTreeSet::new();
+        let mut qualified = BTreeSet::new();
         let mut contributions = Vec::new();
         let mut blocking = Vec::new();
         for request in point.requests.iter().filter(|row| row.is_qualified()) {
@@ -87,6 +88,7 @@ impl<Owner: WorkerBlockingOwner> WorkerStarvationEvidence<Owner> {
             if !sessions.has_session_generation_authority(&request.key().session) {
                 continue;
             }
+            qualified.insert(request.key());
             if request.is_worker_queue_wait() {
                 affected.insert(request.key().clone());
             }
@@ -168,9 +170,10 @@ impl<Owner: WorkerBlockingOwner> WorkerStarvationEvidence<Owner> {
         }
         let mut unassigned = 0;
         for wait in &point.threadpool_waits {
-            let request = wait.request.as_ref().and_then(|key| point.qualified_request(key));
-            if let Some(request) = request {
-                affected.insert(request.key().clone());
+            // The separate THREADPOOL census cannot restore a session generation
+            // that the complete request point has already disqualified.
+            if let Some(key) = wait.request.as_ref().filter(|key| qualified.contains(*key)) {
+                affected.insert(key.clone());
             } else {
                 unassigned += 1;
             }
@@ -186,7 +189,7 @@ impl<Owner: WorkerBlockingOwner> WorkerStarvationEvidence<Owner> {
             blocking,
             tasks_limited: point.tasks_limited,
             waits_limited: point.waits_limited,
-            unqualified_requests: point.requests.iter().filter(|row| !row.is_qualified()).count() as u32,
+            unqualified_requests: (point.requests.len() - qualified.len()) as u32,
             unverified_worker_bindings: point.tasks.iter().filter(|task| task.worker_binding_unavailable()).count()
                 as u32,
         })

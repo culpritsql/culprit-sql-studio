@@ -1,10 +1,11 @@
 use super::*;
+use culprit_core::ProviderReadObservation;
 use culprit_core::telemetry::NativeDataset;
-use culprit_core::{ProviderReadKind, ProviderReadObservation};
 use culprit_model::{
     CaptureIdentity, error::Result, error_detail::CollectionStop, interactive::ExplainMode, plan::digest,
     snapshot_options::SnapshotOptions,
 };
+use culprit_protocol::provider_observation::ProviderReadKind;
 use culprit_protocol::provider_observation::{ProviderReadCoverage, ProviderReadDisposition, ProviderSetupAccounting};
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourceShutdown, TelemetryStream};
 

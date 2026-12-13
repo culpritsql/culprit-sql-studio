@@ -2,19 +2,18 @@ use super::{
     ActivityRequestFocus, ActivitySessionContext, ActivityWaitFocus, PageWaitWriterCandidate, PageWaitWriterFocus,
     PageWaitWriterObservation, SourceState, WaitResourceKind, observation, source, t,
 };
-use crate::analysis::views::mssql::page_waits::explain_writers;
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
     identity::{NativeIdentity, SessionLifecycle, SharedResourceIdentity, SharedResourceKind},
     plan::{DefinitionPayload, PayloadUnavailable, digest},
 };
+use culprit_mssql::request_work::page_waits::report::writers::explain_writers;
 use culprit_mssql::request_work::page_waits::writers::PageWaitWriterRequest;
 use culprit_mssql::request_work::page_waits::{
     PageWaitRequestState,
-    writers::{
-        MssqlPageWriteAccess, MssqlPageWritePlanProof, PageWriteOperation, PageWriterRelation, PageWriterTargetState,
-    },
+    writers::{MssqlPageWriteAccess, MssqlPageWritePlanProof, PageWriteOperation, PageWriterTargetState},
 };
+use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 use culprit_protocol::{
     DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, REPRESENTATION_VERSION, SourcePartition,
     TelemetryStream, batch_id,
@@ -435,6 +434,24 @@ fn a_negative_mars_peer_withdraws_query_and_operator_links_for_only_its_exact_se
         .unwrap();
         assert!(report.entries[1].sql.is_none());
         assert!(report.entries[1].client.is_none());
+        let incident = culprit_mssql::request_work::page_waits::report::incident::writers(
+            &focus,
+            &context,
+            &row,
+            &source(SourceState::Partial),
+            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL).resolved(),
+        )
+        .unwrap();
+        assert!(incident.culprits.is_empty());
+        assert_eq!(incident.candidates.len(), usize::from(peer_session != "62"));
+        if let Some(candidate) = incident.candidates.first() {
+            let culprit_mssql::request_work::participant::RequestParticipant::Statement { request, sql } = candidate
+            else {
+                panic!("write access cannot establish a holder")
+            };
+            assert_eq!(request.key, focus.candidates[0].key);
+            assert_eq!(Some(sql), report.entries[0].sql.as_ref());
+        }
         let entry = &report.entries[0];
         if peer_session == "62" {
             assert_eq!(entry.request_state, PageWaitRequestState::Unverified);

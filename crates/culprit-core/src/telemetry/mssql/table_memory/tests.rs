@@ -1,9 +1,9 @@
 use super::{CollectionDescription, table_memory_context, table_memory_point_fits_source};
 use crate::telemetry::CollectionSelection;
+use crate::telemetry::SnapshotInput;
 use crate::telemetry::{
     CapturedOperationalRead, CapturedSnapshotPosition, CollectionRequest, ExportedRecord, FocusedRecipeKind,
-    MAX_RECORDED_OPERATIONAL_READS, RecipeSelector, RecordedOperationalRead, SourceObservation,
-    StateSnapshotDescription, TelemetryRecord, append_recorded_operational_read,
+    RecipeSelector, RecordedOperationalRead, SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
 use crate::telemetry::{NativeDataset, SnapshotDataset};
 use culprit_model::SharedResourceKind;
@@ -15,6 +15,7 @@ use culprit_mssql::operations::table_memory::{MSSQL_TABLE_MEMORY_SOURCE, MssqlTa
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_mssql_portable::reports::table_memory::MssqlTableMemoryMetadata;
+use culprit_protocol::capture_history::MAX_RECORDED_OPERATIONAL_READS;
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionTarget, SourcePartition};
 use culprit_protocol::{CollectionSubject, DiagnosticCaptureRef};
 fn target() -> MssqlObjectIdentity {
@@ -235,7 +236,10 @@ fn native_selection_is_explicit_and_does_not_widen_generic_snapshot_or_subject_a
         CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TableMemory)));
     assert!(generic.validate().is_err());
     let mut changed = request;
-    let CollectionSelection::Snapshot { target: Some(target_fact), .. } = &mut changed.selection else { panic!() };
+    let CollectionSelection::Snapshot { input: Some(SnapshotInput::Target(target_fact)), .. } = &mut changed.selection
+    else {
+        panic!()
+    };
     let crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TableMemorySelection(target)) = target_fact.as_mut()
     else {
         panic!()
@@ -311,8 +315,8 @@ fn captured(source: CollectionDescription, point: MssqlTableMemory, id: &str) ->
 fn original_collection_coexists_by_native_object_generation_member_and_capture_and_refuses_conflicts() {
     let first = captured(source(), point(), "a");
     let mut originals = Vec::new();
-    append_recorded_operational_read(&mut originals, Box::new(first.clone())).unwrap();
-    append_recorded_operational_read(&mut originals, Box::new(first.clone())).unwrap();
+    RecordedOperationalRead::append(&mut originals, Box::new(first.clone())).unwrap();
+    RecordedOperationalRead::append(&mut originals, Box::new(first.clone())).unwrap();
     assert_eq!(originals.len(), 1);
     for (id, change) in [("c", "same-object"), ("d", "new-object"), ("e", "recreated-object"), ("f", "other-member")] {
         let mut source = source();
@@ -336,14 +340,14 @@ fn original_collection_coexists_by_native_object_generation_member_and_capture_a
             target.created_without_offset = "2020-01-01T00:00:00.0000000".into();
         }
         point.table = target.as_ref().clone();
-        append_recorded_operational_read(&mut originals, Box::new(captured(source, point, id))).unwrap();
+        RecordedOperationalRead::append(&mut originals, Box::new(captured(source, point, id))).unwrap();
     }
     assert_eq!(originals.len(), 5);
     let mut different = point();
     different.used_table_kibibytes = Some("1".into());
     let contradiction = captured(source(), different, "a");
     assert_eq!(
-        append_recorded_operational_read(&mut originals, Box::new(contradiction)).unwrap_err().detail,
+        RecordedOperationalRead::append(&mut originals, Box::new(contradiction)).unwrap_err().detail,
         Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Conflict))
     );
     assert_eq!(originals.len(), 5);
@@ -355,7 +359,7 @@ fn original_collection_coexists_by_native_object_generation_member_and_capture_a
     ];
     let before = full.clone();
     assert_eq!(
-        CollectionStop::from_error(&append_recorded_operational_read(&mut full, Box::new(first)).unwrap_err()),
+        CollectionStop::from_error(&RecordedOperationalRead::append(&mut full, Box::new(first)).unwrap_err()),
         CollectionStop::RowLimit
     );
     assert_eq!(full, before);

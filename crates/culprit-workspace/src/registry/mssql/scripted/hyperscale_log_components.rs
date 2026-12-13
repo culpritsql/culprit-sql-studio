@@ -6,13 +6,13 @@ use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 use super::*;
 use capture_budgets::hyperscale_log_components as bounded_budget;
 use culprit_core::{
-    facts::mssql::{LogicalBinding, bind_reader_work},
+    facts::mssql::LogicalBinding,
     read_adapter::{BoundPagedReader, SnapshotSource},
 };
 use culprit_model::{
     CaptureIdentity, CaptureRevision, coverage::StateSourceCoverage, plan::digest, time::SourceContinuity,
 };
-use culprit_mssql_provider::{LogicalCapture, LogicalRead::HyperscaleLogComponents, SourceReadMetrics};
+use culprit_mssql_provider::{LogicalCapture, LogicalRead::HyperscaleLogComponents};
 use culprit_protocol::{
     ActivityPopulation, ActivitySnapshotDescription, ActivityWaitClass, CollectionBudget, CollectionSubject,
     DiagnosticEvidenceRef, NativeSourceReadScope, SourcePartition, SourceShutdown,
@@ -22,7 +22,7 @@ use scripted::{StreamScript, cache as cache_rows};
 
 const STANDALONE_QUERY_COUNT: u32 = 8;
 
-type Source = SnapshotSource<BoundPagedReader<LogicalCapture, LogicalBinding<SourceReadMetrics>>>;
+type Source = SnapshotSource<BoundPagedReader<LogicalCapture, LogicalBinding>>;
 
 fn layout_row() -> NativeRow {
     NativeRow::of(&[
@@ -51,7 +51,7 @@ fn native_row() -> NativeRow {
 }
 
 fn bind(request: &CollectionRequest, script: StreamScript) -> (Source, Arc<ReadTrace>) {
-    let (binding, focus) = LogicalBinding::admit(request, HyperscaleLogComponents, bind_reader_work).unwrap();
+    let (binding, focus) = LogicalBinding::admit(request, HyperscaleLogComponents).unwrap();
     let (native, trace) = script.hyperscale(&request.budget, focus).unwrap();
     (binding.bind(native, request).unwrap(), trace)
 }
@@ -187,7 +187,7 @@ fn log_rate_request() -> CollectionRequest {
     let basis = DiagnosticEvidenceRef::from_export(&source, &digest(b"controlled original log-rate manifest"), &row, 0)
         .unwrap();
     let episode = DiagnosticEpisode::start(
-        DiagnosticScope::from_source(&source).unwrap(),
+        source.diagnostic_scope().unwrap(),
         DiagnosticSignal::LogRateGovernance { key: actor.key, statement_identity: actor.statement_identity },
         original.original_observed_at,
         basis,

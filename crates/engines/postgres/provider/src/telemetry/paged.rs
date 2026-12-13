@@ -9,10 +9,11 @@ use culprit_postgres_knowledge::{
         paged::{PageObservation, PageRequest, PageStatement},
     },
 };
+use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{
     CollectionBudget, CollectionStop, CollectionSubject, SnapshotRecheck, SourceShutdown, text_query::ReadBinding,
 };
-use culprit_read::{ClientReadMetrics, NativePagedCapture, NativeProfileGuard, ReadBatch};
+use culprit_read::{NativePagedCapture, NativeProfileGuard, ReadBatch};
 
 pub struct PostgresSnapshotReader<R = ReadSession> {
     io: R,

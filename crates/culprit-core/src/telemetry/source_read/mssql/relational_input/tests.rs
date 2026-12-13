@@ -3,7 +3,7 @@ use crate::telemetry::MssqlAnswer;
 use crate::telemetry::{
     ActivityRequestFocus, CollectionDescription, CurrentRequestWorkProfile, DIAGNOSTIC_CONTROLLER_VERSION,
     DiagnosticCheckpoint, DiagnosticCurrentRequestWorkRow, DiagnosticEpisode, DiagnosticFocusPlan, DiagnosticReport,
-    DiagnosticRevision, DiagnosticScope, DiagnosticSignal, ExportedRecord, FocusedRequestResult, FocusedSnapshotHeader,
+    DiagnosticRevision, DiagnosticSignal, ExportedRecord, FocusedRequestResult, FocusedSnapshotHeader,
     ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
     SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
     SourceReadStageState, StateSnapshotDescription, analyze_diagnostic_current_request_work,
@@ -200,7 +200,7 @@ fn fixture_with_updateability(database_writable: bool) -> Fixture {
     let work_ref =
         DiagnosticEvidenceRef::from_export(&work_source, &digest(b"current-native-manifest"), &work, 0).unwrap();
     let mut episode = DiagnosticEpisode::start(
-        DiagnosticScope::from_source(&basis_source).unwrap(),
+        basis_source.diagnostic_scope().unwrap(),
         DiagnosticSignal::Activity {
             key: actor.key,
             condition: ActivityCondition::LongRunning,
@@ -626,7 +626,7 @@ fn readonly_original_can_nominate_recovery_context_before_any_primary_result_wit
     let roster = culprit_portable_roster::builtin_roster();
     let f = fixture_with_updateability(false);
     let original = DiagnosticEpisode::start(
-        DiagnosticScope::from_source(&f.basis_source).unwrap(),
+        f.basis_source.diagnostic_scope().unwrap(),
         f.episode.signal.clone(),
         f.episode.first_seen_at.clone(),
         f.episode.first.clone(),
@@ -728,7 +728,7 @@ fn readonly_original_can_nominate_recovery_context_before_any_primary_result_wit
         )
         .unwrap();
         let episode = DiagnosticEpisode::start(
-            DiagnosticScope::from_source(&source).unwrap(),
+            source.diagnostic_scope().unwrap(),
             original.signal.clone(),
             original.first_seen_at.clone(),
             reference.clone(),
@@ -764,7 +764,7 @@ fn readonly_original_can_nominate_recovery_context_before_any_primary_result_wit
 fn catalog_refusal_refresh_preserves_exact_readonly_primary_and_child_owners_without_starting_work() {
     let f = fixture_with_updateability(false);
     let original = DiagnosticEpisode::start(
-        DiagnosticScope::from_source(&f.basis_source).unwrap(),
+        f.basis_source.diagnostic_scope().unwrap(),
         f.episode.signal.clone(),
         f.episode.first_seen_at.clone(),
         f.episode.first.clone(),

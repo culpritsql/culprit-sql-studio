@@ -48,17 +48,17 @@ pub use cdc::cdc_header_is_valid;
 pub use cdc::cdc_point_fits_source;
 pub use change_capture::{
     RecordedChangeCaptureHistories, cdc_from_capture, cdc_from_original, change_feed_from_capture,
-    change_feed_from_original, valid_change_capture_header,
+    change_feed_from_original,
 };
 pub use change_feed::change_feed_point_fits_source;
-pub use cleanup::{CleanupSnapshot, MAX_CLEANUP_OBSERVATIONS};
+pub use cleanup::CleanupSnapshot;
 pub(crate) use columnstore_rowgroups::qualified_columnstore_original;
 pub use columnstore_rowgroups::{columnstore_point_fits_source, columnstore_rowgroup_context};
 pub use compilation::{
     CompilationSnapshot, compilation_baseline_from_observations, compilation_baseline_from_snapshot,
     compilation_counter_point,
 };
-pub use compiler_admission::{CompilerAdmissionSnapshot, CompilerWaiterObservation, compiler_gateway_facts};
+pub use compiler_admission::{CompilerAdmissionSnapshot, CompilerWaiterObservation};
 pub use configured_log_rates::configured_log_rate_read;
 pub use current_execution_profile::{MssqlCurrentExecutionProfilePoint, execution_profile_fits_source};
 pub(crate) use database_properties::database_properties_point_fits_source;

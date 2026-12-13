@@ -14,7 +14,8 @@ use culprit_model::{
     message, t,
 };
 use culprit_protocol::connection::{ConnectionEndpoint, ConnectionSpec, ConnectionTransport, transport_error};
-use culprit_read::{ClientReadMetrics, ReaderObserver};
+use culprit_protocol::read_metrics::ClientReadMetrics;
+use culprit_read::ReaderObserver;
 
 /// Wire cancellation uses a separate connection that is outside the statement's recorded acquisition.
 pub trait WireObserver: ReaderObserver<ClientReadMetrics> {

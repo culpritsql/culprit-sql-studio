@@ -37,7 +37,7 @@ fn source_read_public_context_keeps_only_snapshot_and_opaque_question_execution_
     );
     let public = super::super::observation(&source).unwrap();
     assert_eq!(public["kind"], "source-read-context");
-    assert_eq!(public["data"]["snapshot"], serde_json::to_value(snapshot).unwrap());
+    assert_eq!(public["data"]["snapshot"], serde_json::to_value(&snapshot).unwrap());
     assert_eq!(public["data"]["focus_key"], focus_key);
     assert_eq!(public["data"]["execution_key"], scope.key().unwrap());
     assert!(serde_json::from_value::<SourceObservation>(public.clone()).is_err());
@@ -50,4 +50,12 @@ fn source_read_public_context_keeps_only_snapshot_and_opaque_question_execution_
     {
         assert!(!encoded.contains(canary), "{canary}");
     }
+    let SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::SourceRead(header)), .. } =
+        &mut source.observation
+    else {
+        panic!("source-read fixture lost its typed header")
+    };
+    assert!(header.published_snapshot(&snapshot, "private-execution-proof".into()).is_err());
+    header.focus_key = "private-native-focus".into();
+    assert!(super::super::observation(&source).is_err());
 }

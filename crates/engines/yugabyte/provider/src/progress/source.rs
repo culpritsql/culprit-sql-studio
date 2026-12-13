@@ -1,11 +1,12 @@
 //! The selected actor and the read session remain owned until focused capture settles.
 use culprit_model::Result;
 use culprit_pgwire_host::{Connector, NativeRead, NoticeRead, ReadSession};
+use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{
     CollectionBudget, SourceShutdown,
     request_work::{FocusedRequestRead, NativeRequestOrigin},
 };
-use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
+use culprit_read::NativeFrozenCapture;
 use culprit_yugabyte_knowledge::maintenance_progress::YsqlMaintenanceProgressObservation;
 use culprit_yugabyte_knowledge::reads::progress::{bounded_budget, capture};
 

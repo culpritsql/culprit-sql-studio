@@ -42,6 +42,7 @@ NATIVE_PLAN = {
         QueryWaitFragmentReport QueryRuntimeFragmentMetric
         ActivityRequestSelector MssqlPageTaskIdentity PageTaskHolderBound PageTaskHolderExplanation
         PageTaskHolderRelation PageTaskHolderReport PageWaitRelation PageWaitRequestState PageWriterTargetState
+        PageWaitWriterReport PageWaitWriterExplanation PageWriterRelation
         QueryStoreScope TuningExplanation TuningReport
         MappedPageTarget PageHeaderFacts PageTargetIdentityBasis PageTargetScope PageTaskHolderTargetCheck
         PageWaitActivityReference PageWaitBlockingBasis PageWaitBlockingContext PageWaitBlockingIssue
@@ -148,6 +149,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     ConnectionOutcomeRate CompilationMemory
     ResourceLimitBasis ResourceMetricSample ResourceStatistic ResourceUnit
     ResourceMeasurement ResourceSample
+    StoragePointRef
     ActivityCategory ActivityQuery ActivityReport WaitCategory WaitMechanismSummary WaitQuery WaitsReport
     WaitStat WaitSample
     DatabaseFailure ErrorDiagnostic FailureClass HttpFailure IoFailure StorageCode
@@ -245,6 +247,18 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     SettingObservation SettingNature SettingDefaultSource
     BlockNode BlockingChain Blocking
     ActivityBlockingFocusResult
+    FocusedRequestResult
+    SnapshotSelectionFocus SchedulerSnapshot
+    ReadableSecondaryRecoveryReport
+    CollectionSelection SnapshotInput
+    RecordedRead
+    CachedPlanReport CachedPlanEntry CachedPlanLimit CachedPlanLimitation CachedPlanPayload
+    ProviderReadKind ProviderReaderDisposition ProviderFactoryOutcome ProviderFactorySpan
+    ProviderReadFailure
+    ReadWorkMetrics ReadWorkSummary
+    ProviderReaderSummary ProviderAcquisitionSummary
+    CollectedQueryAnalysis CollectedQueryAnalysisResult
+    DiagnosticScope DiagnosticPopulation
     HeadKind
 """.split())
 
@@ -266,7 +280,7 @@ CORE_REPLIES = frozenset({
 CONCRETE_SHADOWS = {
     "CollectionManifest": {
         "Request": "CollectionRequest", "Investigation": "DiagnosticInvestigationLineage",
-        "Description": "CollectionDescription", "ReadMetrics": "ReadWorkMetrics",
+        "Description": "CollectionDescription", "ReadMetrics": "ReadWorkMetrics<NativeSessionReadWork>",
     },
     "WarehouseArtifactRecord": {"Plan": "Plan", "WarehouseDefinitionArtifact<Plan>": "WarehouseDefinitionArtifact"},
     "WarehouseDefinitionArtifact": {"Plan": "Plan"},
@@ -336,7 +350,7 @@ def binding_owners():
             PostgresRecoveryRelationEdge PostgresRelationLockMode PostgresRelationLockTag PostgresLockPoint PostgresLockBlocker
             PostgresSettingsAcquisition PostgresSettingsAcquisitionGap PostgresSettingsAdviceLimit
             PostgresSettingsContext PostgresSettingsFormat PostgresSettingsRead
-            PostgresSubtransactionCache PostgresTransactionMetadata TimescaleJobsSnapshot
+            PostgresSubtransactionCache PostgresTransactionMetadata
             TimescaleHistoryIdentity TimescaleErrorIdentity TimescaleExecutionDiagnostics
             TransactionMetadataAnswer TransactionMetadataReport
             TransactionMetadataWait PostgresSlruChange PostgresSlruChangeGap PostgresSlruCounterChange PostgresSlruCounters PostgresSlruKind
@@ -374,16 +388,19 @@ def binding_owners():
             TaskRequestCheck TaskRequestContext TaskRequestState TaskSpaceObservation TaskSpaceSnapshot
             MssqlWorkerRequest MssqlWorkerStarvationPoint MssqlWorkerBinding MssqlWorkerTask MssqlWorkerWait WorkerContribution WorkerContributionKind WorkerBlockingContribution WorkerStarvationEvidence WorkerStarvationReport
             CompilerWaiterObservation
+            ReadPhaseAccounting MssqlQualificationReadWork
+            RecordedChangeCaptureHistories
+            CompilationSnapshot CompilerAdmissionSnapshot CleanupSnapshot StorageRead
             MssqlPageTaskWait PageIndexOperationRelation PageIndexOperations PageWaitAddress PageWaitRecheck PageWaitResolution PageWaitObservation PageWaitSnapshot
             MssqlPageTaskHolder MssqlPageTaskHolderPoint PageTaskHolderObservation
-            MssqlPageWriteAccess MssqlPageWritePlanProof PageWriteOperation PageWaitWriterCandidate PageWaitWriterObservation PageWriterRelation
+            MssqlPageWriteAccess MssqlPageWritePlanProof PageWriteOperation PageWaitWriterCandidate PageWaitWriterObservation
             CurrentExecutionProfileEvidence ExecutionInputRows ExecutionInputRowsUnavailable ExecutionProfileAvailability ExecutionProfileNodeEvidence ExecutionProfileThreadEvidence ExecutionTaskContext ExecutionTaskWaitKind ExecutionThreadRange MssqlCurrentExecutionProfilePoint MssqlExecutionOperator MssqlExecutionOperators MssqlExecutionOperatorsUnavailable MssqlExecutionProfiles MssqlExecutionProfilesUnavailable MssqlExecutionRelationalInputs MssqlOperatorThreadCounters MssqlOperatorThreadProfile MssqlParallelExchangeWait MssqlSelectedWorkerPoint OutputRowsSoFar ParallelOperatorContext ParallelOperatorContextGap ParallelOperatorObservation
             CompilationBaseline CompilationCounterPoint CompilationAdmissionReport PageWaitWriterRequest
             MssqlReadableResourceHistory MssqlReadableResourceLimitation MssqlResourceReplicaRole
             MssqlCurrentPlanUnavailable MssqlCurrentRequestPlan MssqlCurrentRequestWork MssqlCurrentRequestWorkObservation
             MssqlSessionReadWork
             MssqlSessionReadInterval MssqlSessionReadPoint NativeReadOwnerBinding NativeReadSettlement NativeReadWorkIssue NativeReadWorkState NativeSessionIntervalSummary NativeSessionReadSummary
-            MssqlAgentJobActivity MssqlAgentJob MssqlAgentStep ReportedMssqlAgentStep MssqlAgentHistory MssqlAgentContextBound MssqlAgentSession MssqlAgentService MssqlAgentContext MssqlAgentObject MssqlAgentAccess MssqlAgentCapability MssqlAgentAvailability MssqlAgentVisibility MssqlAgentMetadataRecheck MssqlAgentJobsMetadata MssqlAgentJobsSnapshot
+            MssqlAgentJobActivity MssqlAgentJob MssqlAgentStep ReportedMssqlAgentStep MssqlAgentHistory MssqlAgentContextBound MssqlAgentSession MssqlAgentService MssqlAgentContext MssqlAgentObject MssqlAgentAccess MssqlAgentCapability MssqlAgentAvailability MssqlAgentVisibility MssqlAgentMetadataRecheck MssqlAgentJobsMetadata
             AgentHistoryIdentity AgentActiveIdentity AgentActiveTime AgentHistoryTime AgentExecutionDiagnostics
             CompileHistory MssqlCompilationStage MssqlCompilationTimings MssqlQueryCompilation
             StatementGrantStatistics
@@ -446,7 +463,7 @@ def binding_owners():
             MetadataLockContextDescription MetadataQueueCandidate MysqlMetadataLockAvailability MysqlMetadataLockOrigin MysqlMetadataLockPoint
             MysqlMetadataLockResource MysqlMetadataLockTicket MysqlMetadataTransactionEvent
             MysqlErrorLogObservation MysqlErrorLogSnapshot SessionMemoryContext SessionMemoryObservation SessionMemorySnapshot
-            MysqlFact MysqlEventsMetadata MysqlEventsSnapshot
+            MysqlFact MysqlEventsMetadata
             MysqlScheduledEvent MysqlEventCatalogLayout MysqlEventStatus MysqlEventType MysqlEventSchedulerSetting
             EventStartIdentity EventLocalTime
             MysqlGroupMember MysqlGroupReplicationMetadata MysqlGroupReplicationPoint MysqlGroupStatistics

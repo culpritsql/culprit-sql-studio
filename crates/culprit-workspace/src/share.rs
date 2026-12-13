@@ -397,7 +397,7 @@ impl Workspace {
         if let Some(population) = before.snapshot.workload.as_ref().and_then(|workload| workload.population.clone()) {
             options.workload_population = Some(population);
         }
-        let observation = self.begin_provider_read(culprit_core::ProviderReadKind::Scan)?;
+        let observation = self.begin_provider_read(culprit_protocol::provider_observation::ProviderReadKind::Scan)?;
         let (result, successor) = match Box::pin(self.scan_observation_and_route(
             route,
             &options,

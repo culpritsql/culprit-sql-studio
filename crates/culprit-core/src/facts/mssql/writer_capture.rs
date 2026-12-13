@@ -1,6 +1,8 @@
 //! Keep the sealed candidate roster and canonical size checks with the host's writer question.
 
 use crate::telemetry::NativeDataset;
+use crate::telemetry::SnapshotInput;
+use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::{MssqlFact, bind_activity_point, page_wait_lookup};
@@ -33,10 +35,7 @@ pub fn writer_lookup(focus: &PageWaitWriterFocus) -> Result<WriterLookup> {
 fn writer_selection(request: &CollectionRequest) -> Result<&PageWaitWriterFocus> {
     let CollectionSelection::Snapshot {
         dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitWriters)),
-        source: None,
-        focus: None,
-        target: Some(target),
-        partition: None,
+        input: Some(SnapshotInput::Target(target)),
     } = &request.selection
     else {
         return Err(invalid());
@@ -108,10 +107,9 @@ fn bind_writer_read(read: WriterRead, request: &CollectionRequest) -> Result<Fro
     Ok(FrozenObservation { description, records: vec![record] })
 }
 
-pub fn bind_writer_capture<W: Send + 'static>(
-    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = WriterRead, Work = W>>,
+pub fn bind_writer_capture(
+    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = WriterRead, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-    work: fn(W) -> ReadWorkMetrics,
-) -> Result<FrozenSource<BoundFrozenReader<WriterRead, W>>> {
-    FrozenSource::new(BoundFrozenReader::new(reader, bind_writer_read, work), request)
+) -> Result<FrozenSource<BoundFrozenReader<WriterRead, SourceReadMetrics>>> {
+    FrozenSource::new(BoundFrozenReader::new(reader, bind_writer_read), request)
 }

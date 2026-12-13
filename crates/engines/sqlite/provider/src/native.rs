@@ -1,9 +1,9 @@
 //! Native SQL is shared by app projections and bounded export. No page scan or application statement execution.
 pub(crate) mod state;
 use culprit_model::{Error, Result};
-use culprit_protocol::{CollectionBudget, CollectionStop};
 #[cfg(test)]
-use culprit_read::ClientReadMetrics;
+use culprit_protocol::read_metrics::ClientReadMetrics;
+use culprit_protocol::{CollectionBudget, CollectionStop};
 use culprit_read::ReadProgress;
 use rusqlite::{Connection, Params, types::ValueRef};
 use std::{borrow::Borrow, sync::atomic::Ordering};

@@ -1,3 +1,4 @@
+use culprit_protocol::provider_observation::ProviderReadKind;
 #[cfg(feature = "evidence")]
 mod checks_synthesis;
 #[cfg(feature = "evidence")]
@@ -587,10 +588,7 @@ impl Workspace {
         Ok(Some((engine, findings)))
     }
 
-    pub fn begin_provider_read(
-        &self,
-        kind: culprit_core::ProviderReadKind,
-    ) -> Result<culprit_core::ProviderReadObservation> {
+    pub fn begin_provider_read(&self, kind: ProviderReadKind) -> Result<culprit_core::ProviderReadObservation> {
         culprit_core::ProviderReadObservation::begin(culprit_admission::observation_identity()?.observation_id, kind)
     }
     /// Read the requested workload population. The caller supplies the observation for its own operation.
@@ -622,7 +620,7 @@ impl Workspace {
         captured: Option<scan::CapturedScanEvidence>,
         observation: culprit_core::ProviderOperationObservation,
     ) -> Result<culprit_core::ProviderCall<PopulationReports>> {
-        observation.require_kind(culprit_core::ProviderReadKind::Scan)?;
+        observation.require_kind(ProviderReadKind::Scan)?;
         let route = self.connections().saved_route(name)?;
         Box::pin(self.scan_observation_on(&route, options, query_log, captured, observation)).await
     }
@@ -657,7 +655,7 @@ impl Workspace {
         captured: Option<scan::CapturedScanEvidence>,
         observation: culprit_core::ProviderOperationObservation,
     ) -> Result<(Result<culprit_core::ProviderCall<PopulationReports>>, connection::SavedRoute)> {
-        observation.require_kind(culprit_core::ProviderReadKind::Scan)?;
+        observation.require_kind(ProviderReadKind::Scan)?;
         let connections = self.connections();
         connections.require_current_route(route)?;
         let name = route.name.as_str();

@@ -7,8 +7,7 @@ use crate::telemetry::{
 use crate::telemetry::{
     ActivityCaptureHeader, ActivityFrameRow, ActivityWait, CollectionRequest, CollectionSelection,
     DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticActivityRow, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocus,
-    DiagnosticScope, DiagnosticSignal, ExportedRecord, SourceObservation, analyze_diagnostic_blocking,
-    observe_diagnostic_activity,
+    DiagnosticSignal, ExportedRecord, SourceObservation, analyze_diagnostic_blocking, observe_diagnostic_activity,
 };
 use culprit_model::MeasurementScope;
 use culprit_model::identity::BlockingRequestState;
@@ -330,7 +329,7 @@ fn final_request_disappearance_preserves_the_observed_frame_without_claiming_inc
 fn original_checkpoint(focus: &ActivityRequestFocus) -> (CollectionDescription, DiagnosticCheckpoint) {
     let mut original = frames::source(1);
     original.partition = focus.partition.clone();
-    let scope = DiagnosticScope::from_source(&original).unwrap();
+    let scope = original.diagnostic_scope().unwrap();
     assert!(focus.matches_parent(&original, &focus.original, &focus.parent));
     let episode = DiagnosticEpisode::start(
         scope,

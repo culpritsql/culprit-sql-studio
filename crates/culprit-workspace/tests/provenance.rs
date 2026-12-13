@@ -229,11 +229,12 @@ async fn scan_keeps_provider_counters_before_history_and_does_not_invent_a_runti
             ..Default::default()
         })
         .unwrap();
-    let report = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
-        ws.scan("replayed", &SnapshotOptions::default(), operation).await
-    })
-    .await
-    .unwrap();
+    let report =
+        crate::observed::run(&ws, culprit_protocol::provider_observation::ProviderReadKind::Scan, async |operation| {
+            ws.scan("replayed", &SnapshotOptions::default(), operation).await
+        })
+        .await
+        .unwrap();
     let source = report.evidence.as_ref().unwrap().collected.as_ref().unwrap();
     assert_eq!(source.indexes[0].reads, Some(123.0));
     assert_eq!(report.analysis_input().indexes[0].reads, None);

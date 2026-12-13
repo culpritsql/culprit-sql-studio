@@ -9,6 +9,13 @@ use culprit_protocol::activity::{
 };
 use culprit_protocol::{ActivityWaitClass, NativeReadContext};
 
+/// A current statement and a native relationship are separate facts. The latter
+/// identifies a request at this point, never the SQL that acquired the resource.
+pub enum RequestParticipant<'a, Request> {
+    Statement { request: &'a Request, sql: DefinitionPayload },
+    Actor { request: &'a Request, role: culprit_model::derived_diagnosis::DerivedCausalRoleKind },
+}
+
 pub trait RequestObservation {
     fn is_valid(&self) -> bool;
     fn key(&self) -> &ActivityKey;
@@ -56,7 +63,6 @@ pub trait MssqlRequestFocus {
     fn is_page_wait_tasks_focus(&self, context: &NativeReadContext) -> bool;
     fn is_compilation_admission_focus(&self) -> bool;
     fn is_request_memory_focus(&self) -> bool;
-    fn is_output_memory_focus(&self) -> bool;
     fn output_memory_wait(&self) -> Option<&str>;
 }
 
@@ -84,10 +90,6 @@ impl<N: RequestSession, L: ActivityLock> MssqlRequestFocus for ActivityRequestFo
             wait.class == Some(ActivityWaitClass::ExecutionGrant)
                 || wait.native_type.as_deref().is_some_and(is_result_output)
         })
-    }
-
-    fn is_output_memory_focus(&self) -> bool {
-        self.output_memory_wait().is_some_and(is_result_output)
     }
 
     fn output_memory_wait(&self) -> Option<&str> {

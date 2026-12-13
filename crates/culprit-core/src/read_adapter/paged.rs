@@ -13,7 +13,6 @@ pub trait PageBinding<R: NativePagedCapture>: Send {
     fn description(&self, header: &R::Header) -> Result<CollectionDescription>;
     fn record(&self, row: &R::Row, header: &R::Header, description: &CollectionDescription) -> Result<SnapshotRecord>;
     fn settings(&self, settings: R::Settings) -> Result<NativeSettingsContext>;
-    fn work(&self, work: R::Work) -> ReadWorkMetrics;
 }
 
 pub struct BoundPagedReader<R: NativePagedCapture, B> {
@@ -31,7 +30,10 @@ impl<R: NativePagedCapture, B: PageBinding<R>> BoundPagedReader<R, B> {
     }
 }
 #[async_trait::async_trait]
-impl<R: NativePagedCapture, B: PageBinding<R>> SnapshotReader for BoundPagedReader<R, B> {
+impl<R: NativePagedCapture, B: PageBinding<R>> SnapshotReader for BoundPagedReader<R, B>
+where
+    R::Work: Into<ReadWorkMetrics>,
+{
     type Row = R::Row;
     fn supports_source_read(&self, question: SourceReadQuestion) -> bool {
         self.binding.supports_source_read(question)
@@ -68,7 +70,7 @@ impl<R: NativePagedCapture, B: PageBinding<R>> SnapshotReader for BoundPagedRead
         self.native.query_count()
     }
     fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.native.read_metrics().map(|work| self.binding.work(work))
+        self.native.read_metrics().map(Into::into)
     }
     async fn close(&mut self) -> SourceShutdown {
         self.native.close().await

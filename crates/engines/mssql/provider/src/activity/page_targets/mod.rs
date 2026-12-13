@@ -15,15 +15,15 @@ use culprit_model::{
 };
 #[cfg(test)]
 use culprit_mssql_knowledge::request_work::page_waits::{
-    NativePageWait, PageIndexOperations,
-    capture::ActivityRequestSelector,
-    holders::PageTaskHolderRelation,
-    writers::{PageWriterRelation, PageWriterTargetState},
+    NativePageWait, PageIndexOperations, capture::ActivityRequestSelector, holders::PageTaskHolderRelation,
+    writers::PageWriterTargetState,
 };
 #[cfg(test)]
 use culprit_mssql_knowledge::request_work::page_waits::{
     PageWaitAddress, PageWaitRelation, PageWaitRequestState, PageWaitResolution, PageWaitTargetKind,
 };
+#[cfg(test)]
+use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 #[cfg(test)]
 use culprit_protocol::CollectionBudget;
 #[cfg(test)]

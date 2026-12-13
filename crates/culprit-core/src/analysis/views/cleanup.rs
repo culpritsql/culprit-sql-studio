@@ -1,13 +1,13 @@
 //! Bind the saved cleanup union to its native owners without assigning statement ownership.
 
 use crate::facts::CleanupObservation;
-use crate::telemetry::MAX_CLEANUP_OBSERVATIONS;
 use culprit_checks::views::cleanup::{self as portable, NativeRow, invalid};
 use culprit_model::{
     Result, SourceOutcome,
     cleanup_report::{CleanupReference, CleanupReport},
     locate_error,
 };
+use culprit_mssql::operations::transactions::MAX_CLEANUP_OBSERVATIONS;
 use culprit_postgres_knowledge::{cleanup_view, retention::RetentionSnapshot};
 
 /// Sources passed to explain are the caller's exact selected cleanup inventory, including zero-row failures.

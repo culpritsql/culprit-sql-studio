@@ -261,7 +261,7 @@ impl CulpritMcp {
             let observation = if let Err(error) = self.admit_tool(tool) {
                 Err(error)
             } else if tool == "scan" {
-                self.ws.begin_provider_read(culprit_core::ProviderReadKind::Scan).map(Some)
+                self.ws.begin_provider_read(culprit_protocol::provider_observation::ProviderReadKind::Scan).map(Some)
             } else {
                 Ok(None)
             };

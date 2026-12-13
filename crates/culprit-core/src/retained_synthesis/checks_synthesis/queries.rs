@@ -12,10 +12,11 @@ use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_protocol::{DiagnosticEvidenceRef, IncidentDatabaseSelector};
 
 pub(super) fn findings(
-    original: &dyn OriginalProjection<NativeProjection>,
+    selection: &super::SelectedOriginals<'_, NativeProjection>,
     catalogs: &crate::retained_synthesis::collected_evidence::catalogs::CatalogContext,
     context: &mut FindingContext<'_>,
 ) -> Result<Vec<DerivedFinding>> {
+    let original = selection.primary();
     let key = original.original().key()?;
     let mut redacted = Vec::new();
     let history = HistoryInput::<NativeRange>::require(original)?.index(None)?;
@@ -50,6 +51,7 @@ pub(super) fn findings(
         for (finding, redacted) in analysis.findings.iter().zip(words) {
             let FindingEvidence { query, inputs } =
                 history.finding(&analysis.population, &analysis.query_inputs, &finding.queries)?;
+            let inputs = catalogs.provenance.complete_inputs(selection.all(), &finding.facts.catalog_refs, inputs)?;
             let mut derived = context.finding(database.clone(), redacted, inputs, query);
             derived.project_links(context.engine.owner().spec());
             findings.admit_projected(finding, derived, context.budget)?;
@@ -120,13 +122,21 @@ pub(super) fn from_qualified_request(
     request: &ActivityObservation,
     reference: DiagnosticEvidenceRef,
 ) -> DerivedIncidentQuery {
+    from_qualified_statement(request, request.statement.clone(), reference)
+}
+
+pub(super) fn from_qualified_statement(
+    request: &ActivityObservation,
+    sql: culprit_model::plan::DefinitionPayload,
+    reference: DiagnosticEvidenceRef,
+) -> DerivedIncidentQuery {
     DerivedIncidentQuery {
         causal_role: None,
         identity: Some(DerivedQueryIdentity::Activity {
             actor: request.key.clone(),
             statement: request.statement_identity.clone(),
         }),
-        sql: request.statement.clone(),
+        sql,
         caller: qualified_caller(request, &reference),
         evidence: vec![reference],
     }

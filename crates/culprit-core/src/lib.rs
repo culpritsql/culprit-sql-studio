@@ -92,7 +92,6 @@ pub mod facts;
 pub mod finding_facts;
 mod incident_read;
 pub mod local_capture_analysis;
-pub mod maintenance;
 pub mod observation;
 pub mod operations;
 pub mod provider;
@@ -126,16 +125,14 @@ pub use crate::facts::EngineFact;
 pub use crate::finding_facts::{FindingFacts, StatementGrantReference};
 pub use crate::incident_read::{IncidentAnalysisContext, IncidentEvidenceRelationship, IncidentReadReport};
 pub use crate::local_capture_analysis::{LocalCaptureAnalysisKind, LocalCaptureReadPlan, LocalSnapshotReport};
-pub use crate::maintenance::classify_maintenance_for_grammar;
 pub use crate::observation::{Observation, ObservationBody};
 pub use crate::provider::{
     Provider, ProviderReads, ServerStatement, SnapshotOptIn, TelemetryProvider, TelemetryRequest,
 };
 pub use crate::provider_observation::{
-    MAX_PROVIDER_ACQUISITION_BYTES, MAX_PROVIDER_READERS, ProviderAcquisitionSummary, ProviderAttempt, ProviderCall,
-    ProviderFactoryObservation, ProviderFactoryOutcome, ProviderFactorySpan, ProviderOperationObservation,
-    ProviderReadContext, ProviderReadFailure, ProviderReadKind, ProviderReadObservation, ProviderReaderDisposition,
-    ProviderReaderObservation, ProviderReaderObserver, ProviderReaderSummary,
+    ProviderAcquisitionSummary, ProviderAttempt, ProviderCall, ProviderFactoryObservation,
+    ProviderOperationObservation, ProviderReadContext, ProviderReadObservation, ProviderReaderObservation,
+    ProviderReaderObserver, ProviderReaderSummary,
 };
 pub use crate::published_resources::{PublishedDatabaseResource, PublishedResources};
 pub use crate::recipe_qualification::{
@@ -143,8 +140,7 @@ pub use crate::recipe_qualification::{
 };
 pub use crate::reports::blocking_report::{BlockingReport, MetadataQueueReport, OutputBlockingReport};
 pub use crate::reports::cached_plan_report::{
-    CachedPlanEntry, CachedPlanIdentity, CachedPlanLimit, CachedPlanLimitation, CachedPlanPayload, CachedPlanReport,
-    CollectedCachedPlanAnalysis,
+    CachedPlanEntry, CachedPlanIdentity, CachedPlanReport, CollectedCachedPlanAnalysis,
 };
 pub type IndexConfigurationReport =
     culprit_mssql::catalog::indexes::configuration_report::IndexConfigurationReport<crate::telemetry::NativeDataset>;
@@ -154,9 +150,7 @@ pub use crate::reports::jobs_report::{
 };
 pub use crate::reports::maintenance_blocking_report::MaintenanceBlockingReport;
 pub use crate::reports::maintenance_progress_report::{MaintenanceProgressEntry, MaintenanceProgressReport};
-pub use crate::reports::page_wait_report::{
-    PageWaitActivityEvidence, PageWaitWriterExplanation, PageWaitWriterReport, page_wait_blocking_participation,
-};
+pub use crate::reports::page_wait_report::{PageWaitActivityEvidence, page_wait_blocking_participation};
 pub use crate::reports::provider_acquisition_report::{
     ObservedProbeAttempt, ObservedScanAttempt, ProviderAcquisitionReport, RecordedProviderAcquisition,
 };
@@ -190,7 +184,7 @@ pub use crate::warehouse_window::{
     WarehouseWindowReport, WindowActivityPoint, WindowJobsPoint, WindowMemoryClerkPoint, WindowMemoryGrantKind,
     WindowMemoryGrantPoint, WindowOriginal, WindowPublishedAnalysis, WindowPublishedChange, WindowPublishedFinding,
     WindowReplicationPoint, WindowResourceCapture, WindowSchemaCatalog, WindowSpillPoint, WindowStoragePoint,
-    WindowTelemetry, WindowWorkload, prepare_window_report_for_reader, window_native_clock,
+    WindowTelemetry, WindowWorkload, prepare_window_report_for_reader,
 };
 
 #[cfg(test)]

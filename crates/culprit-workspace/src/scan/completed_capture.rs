@@ -178,7 +178,7 @@ fn validate_selection(inputs: &[CompletedCaptureScanInput<'_>]) -> Result<()> {
             return Err(culprit_model::error_detail::DeliveryProblem::Conflict.error());
         }
     }
-    if inputs.is_empty() || inputs.len() > culprit_core::telemetry::MAX_RECORDED_OPERATIONAL_READS {
+    if inputs.is_empty() || inputs.len() > culprit_protocol::capture_history::MAX_RECORDED_OPERATIONAL_READS {
         return Err(capacity());
     }
     for input in inputs {
@@ -251,7 +251,7 @@ impl Workspace {
         budget: CompletedCaptureBudget,
         observation: culprit_core::ProviderOperationObservation,
     ) -> Result<culprit_core::ProviderCall<PopulationReports>> {
-        observation.require_kind(culprit_core::ProviderReadKind::Scan)?;
+        observation.require_kind(culprit_protocol::provider_observation::ProviderReadKind::Scan)?;
         let started = Instant::now();
         validate_selection(&inputs)?;
         let mut allowance = OriginalReadAllowance::new(budget, started)?;

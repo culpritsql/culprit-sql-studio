@@ -1,6 +1,7 @@
 //! Attach the admitted activity receipt to the native SQL Server current-work point.
 
 use crate::telemetry::CapturedActivity;
+use crate::telemetry::SnapshotInput;
 use crate::{
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
@@ -8,6 +9,7 @@ use crate::{
 use culprit_model::error::Result;
 use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mssql::request_work::original::{NativeCurrentWorkRead, validate_current_work_focus};
+use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_protocol::request_work::NativeRequestOrigin;
 
 fn invalid() -> culprit_model::error::Error {
@@ -31,10 +33,7 @@ fn current_work_focus(request: &CollectionRequest) -> Result<&ActivityRequestFoc
     match &request.selection {
         CollectionSelection::Snapshot {
             dataset: SnapshotDataset::CurrentRequestWork,
-            source: None,
-            focus: Some(SnapshotSelectionFocus::Request(focus)),
-            target: None,
-            partition: None,
+            input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(focus), partition: None }),
         } => Ok(focus),
         _ => Err(invalid()),
     }
@@ -94,10 +93,9 @@ fn bind_current_work_read(read: NativeCurrentWorkRead, request: &CollectionReque
     Ok(FrozenObservation { description, records })
 }
 
-pub fn bind_current_work_capture<W: Send + 'static>(
-    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = NativeCurrentWorkRead, Work = W>>,
+pub fn bind_current_work_capture(
+    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = NativeCurrentWorkRead, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-    work: fn(W) -> ReadWorkMetrics,
-) -> Result<FrozenSource<BoundFrozenReader<NativeCurrentWorkRead, W>>> {
-    FrozenSource::new(BoundFrozenReader::new(reader, bind_current_work_read, work), request)
+) -> Result<FrozenSource<BoundFrozenReader<NativeCurrentWorkRead, SourceReadMetrics>>> {
+    FrozenSource::new(BoundFrozenReader::new(reader, bind_current_work_read), request)
 }

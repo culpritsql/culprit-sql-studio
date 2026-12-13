@@ -3,8 +3,9 @@
 use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::request_work::page_waits::{
     PageWaitRequestState,
-    writers::{PageWriteOperation, PageWriterRelation, PageWriterTargetState},
+    writers::{PageWriteOperation, PageWriterTargetState},
 };
+use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 
 use culprit_mssql_portable::reports::page_waits::PageWaitTargetKind;
 
@@ -169,7 +170,7 @@ async fn accept_native_writers(fixture: &mut PageFixture<'_>) -> Result<()> {
             "outcomes":outcomes,"completed_hot_update_rows":counts.hot_updates,"completed_other_update_rows":counts.other_updates,
             "other_target_native_lock_timeouts":counts.other_lock_timeouts,"other_target_attempts":counts.other_attempts,
             "actors":actors,"counter_native_queries":window.queries(),
-            "counter_read_work":culprit_core::facts::mssql::bind_reader_work(window.metrics()).summary(None)?,
+            "counter_read_work":culprit_core::telemetry::ReadWorkMetrics::from(window.metrics()).summary(None)?,
             "direct_holder_proven":false,"query_causal_share_proven":false,"native_cost_qualified":false,
         })
     );

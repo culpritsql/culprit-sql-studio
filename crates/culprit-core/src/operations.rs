@@ -25,7 +25,7 @@ pub enum IndexUsageScope {
 pub struct SpaceUsage {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub origin: Option<crate::telemetry::StoragePointRef>,
+    pub origin: Option<culprit_model::resources::StoragePointRef>,
     pub parts: Vec<SpacePart>,
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

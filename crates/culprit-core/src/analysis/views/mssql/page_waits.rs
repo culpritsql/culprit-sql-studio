@@ -12,11 +12,6 @@ use culprit_mssql::request_work::page_waits::report::{
     PageWaitBlockingParticipation, PageWaitRecordedIncident, PageWaitRecordedRequest, PageWaitReport,
 };
 
-mod holders;
-pub use holders::explain_task_holders;
-mod writers;
-pub use writers::explain_writers;
-
 /// Native scans and authenticated readback call the same pure explanation over their original bounded rows.
 /// Source availability is independent from the ability to retrieve those rows, including an empty population.
 pub fn explain(

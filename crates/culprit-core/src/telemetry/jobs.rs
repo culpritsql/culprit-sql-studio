@@ -1,9 +1,6 @@
 //! Shared job validation helpers and engine-specific scheduler observations.
 use super::{CollectionDescription, Error, SnapshotDataset, SourceObservation};
-use crate::{
-    Observation,
-    facts::{EngineFact, MssqlFact, MysqlFact, PostgresFact},
-};
+use crate::{Observation, facts::EngineFact};
 use culprit_model::Result;
 use culprit_model::error_detail::CollectionStop;
 
@@ -42,40 +39,11 @@ impl EngineFact {
             return Err(culprit_model::locate_error!(invalid()));
         }
         // This verifies the source partition against the native scheduler metadata.
-        let context = source.snapshot_read_context()?;
-        let sources = snapshot.sources.clone();
-        let fact = match scope {
-            Self::Mssql(MssqlFact::MssqlAgentJobsScope { metadata }) => Self::Mssql(MssqlFact::AgentJobs {
-                snapshot: Box::new(MssqlAgentJobsSnapshot {
-                    context,
-                    metadata: metadata.as_ref().clone(),
-                    sources,
-                    observations,
-                }),
-                read_complete,
-            }),
-            Self::Postgres(PostgresFact::TimescaleJobsScope { metadata }) => {
-                Self::Postgres(PostgresFact::TimescaleJobs {
-                    snapshot: Box::new(TimescaleJobsSnapshot {
-                        context,
-                        metadata: metadata.as_ref().clone(),
-                        sources,
-                        observations,
-                    }),
-                    read_complete,
-                })
-            }
-            Self::Mysql(MysqlFact::MysqlEventsScope { metadata }) => Self::Mysql(MysqlFact::ScheduledEvents {
-                snapshot: Box::new(MysqlEventsSnapshot {
-                    context,
-                    metadata: metadata.as_ref().clone(),
-                    sources,
-                    observations,
-                }),
-                read_complete,
-            }),
-            _ => return Err(culprit_model::locate_error!(invalid())),
+        let rows = culprit_protocol::scheduler::SchedulerRows {
+            context: source.snapshot_read_context()?,
+            sources: snapshot.sources.clone(),
+            observations,
         };
-        fact.is_valid_jobs_read().then_some(fact).ok_or_else(|| culprit_model::locate_error!(invalid()))
+        scope.bind_jobs(rows, read_complete).ok_or_else(|| culprit_model::locate_error!(invalid()))
     }
 }

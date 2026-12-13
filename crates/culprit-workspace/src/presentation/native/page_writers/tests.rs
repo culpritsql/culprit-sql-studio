@@ -10,7 +10,8 @@ use culprit_model::{
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable, REDACTION_VERSION},
     t,
 };
-use culprit_mssql::request_work::page_waits::writers::{PageWriterRelation, PageWriterTargetState};
+use culprit_mssql::request_work::page_waits::writers::PageWriterTargetState;
+use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 
 fn report(case: PageWriterCase, row_available: bool, source_available: bool) -> PageWaitWriterReport {
     report_with(case, row_available, source_available, |_| {})
@@ -51,7 +52,7 @@ fn report_with(
         state: snapshot.sources[0].state,
         reason: None,
     };
-    culprit_core::analysis::page_waits::explain_writers(
+    culprit_mssql::request_work::page_waits::report::writers::explain_writers(
         focus,
         &source.snapshot_read_context().unwrap(),
         row_available.then_some(&row),

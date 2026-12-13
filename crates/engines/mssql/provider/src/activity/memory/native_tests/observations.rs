@@ -14,7 +14,7 @@ use culprit_mssql_knowledge::{
     resources::session_read::{NativeReadOwnerBinding, NativeReadWorkState, SessionReadSource},
 };
 use culprit_protocol::{CollectionStop, NativeReadContext, SourceShutdown};
-use culprit_read::{ClientReadMetrics, cancellation::CollectionCancellation};
+use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use std::{panic::AssertUnwindSafe, path::Path, sync::Arc};
 
@@ -162,10 +162,10 @@ pub(super) async fn capture(
     let shutdown = reader.close().await;
     let metrics = reader.session().source_metrics();
     let summary = metrics.as_ref().map(|metrics| -> Result<serde_json::Value> {
-        if !metrics.is_valid(ClientReadMetrics::is_valid, ClientReadMetrics::task_count) {
+        if !metrics.is_valid() {
             return Err(culprit_model::error_detail::DeliveryProblem::Integrity.error());
         }
-        serde_json::to_value(culprit_mssql_knowledge::resources::session_read::qualification::CapturedRead {
+        serde_json::to_value(culprit_mssql_knowledge::resources::session_read::qualification::SourceReadMetrics {
             client: metrics.client.restricted()?,
             session: metrics.session.clone(),
         })
@@ -194,9 +194,7 @@ pub(super) async fn capture(
             "cost_approval": false,
         }),
     );
-    if shutdown != SourceShutdown::Quiescent
-        || metrics.as_ref().is_some_and(|work| work.has_unconfirmed_work(ClientReadMetrics::has_unconfirmed_work))
-    {
+    if shutdown != SourceShutdown::Quiescent || metrics.as_ref().is_some_and(|work| work.has_unconfirmed_work()) {
         return Err(CollectionStop::CancellationUnconfirmed.error());
     }
     let (context, source, observations, metadata, native_edition, native_major) = match outcome {
@@ -220,7 +218,7 @@ pub(super) async fn capture(
 }
 
 fn validate_metrics(metrics: &SourceReadMetrics, context: &NativeReadContext) -> Result<()> {
-    if !metrics.is_valid(ClientReadMetrics::is_valid, ClientReadMetrics::task_count)
+    if !metrics.is_valid()
         || metrics.client.templates.iter().any(|row| row.timeouts > 0 || row.unconfirmed_cancellations > 0)
     {
         return Err(invalid_data());

@@ -5,19 +5,21 @@ use crate::telemetry::{
 };
 use culprit_model::plan::{DefinitionPayload, REDACTION_VERSION, digest};
 use culprit_model::{NativeActivityIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_mssql::resources::session_read::qualification::accounting::SessionBinding;
 use culprit_mssql::resources::session_read::{
     MssqlSessionReadInterval, MssqlSessionReadPoint, NativeReadOwnerBinding, NativeReadSettlement, NativeReadWorkIssue,
     NativeReadWorkState, NativeSessionIntervalSummary, NativeSessionReadSummary,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::ReadQueryMetrics;
+use culprit_protocol::read_metrics::{NativeSummary, NativeWork};
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 pub(super) fn work() -> NativeSessionReadWork {
     let mut context = crate::telemetry::native_read_context::tests::read_context();
     let CollectionTarget::Database(database) = &mut context.target else { panic!() };
     database.database = "private-native-cost-db-canary".into();
-    crate::telemetry::NativeSessionReadWork::mssql(MssqlSessionReadWork {
+    crate::telemetry::NativeSessionReadWork::from(MssqlSessionReadWork {
         qualification_work: None,
         settlement: NativeReadSettlement::Quiescent,
         issue: None,

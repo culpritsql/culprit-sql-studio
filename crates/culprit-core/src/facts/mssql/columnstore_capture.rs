@@ -7,6 +7,7 @@ use culprit_model::error::Result;
 use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mssql::columnstore_rowgroups::ColumnstoreFrame;
 use culprit_mssql::columnstore_rowgroups::SOURCE as MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE;
+use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql::row::invalid_data;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::columnstore::MssqlColumnstoreTarget;
@@ -59,11 +60,10 @@ fn bind_frame(frame: ColumnstoreFrame, request: &CollectionRequest) -> Result<Fr
     super::selected_snapshot::bounded_observation(description, records, &request.budget)
 }
 
-pub fn bind_columnstore_capture<W: Send + 'static>(
-    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = ColumnstoreFrame, Work = W>>,
+pub fn bind_columnstore_capture(
+    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = ColumnstoreFrame, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-    work: fn(W) -> ReadWorkMetrics,
-) -> Result<FrozenSource<BoundFrozenReader<ColumnstoreFrame, W>>> {
+) -> Result<FrozenSource<BoundFrozenReader<ColumnstoreFrame, SourceReadMetrics>>> {
     columnstore_target(request)?;
-    FrozenSource::new(BoundFrozenReader::new(reader, bind_frame, work), request)
+    FrozenSource::new(BoundFrozenReader::new(reader, bind_frame), request)
 }

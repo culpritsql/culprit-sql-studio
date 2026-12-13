@@ -1,6 +1,7 @@
 //! Sealed synthetic evidence for planner and runtime admission tests; it is never a production cost qualification.
 
 use culprit_core::telemetry::NativeDataset;
+use culprit_core::telemetry::SnapshotInput;
 use culprit_mssql::request_work::page_waits::{
     PageWaitAddress, PageWaitRecheck, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
 };
@@ -263,22 +264,15 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                     assert!(admission.investigation.is_none());
                     self.activity.clone()
                 }
-                CollectionSelection::Snapshot {
-                    dataset: SnapshotDataset::Cleanup,
-                    source: None,
-                    focus: None,
-                    target: None,
-                    partition: None,
-                } if self.activity.source.observation.collection() == request.collection() => {
+                CollectionSelection::Snapshot { dataset: SnapshotDataset::Cleanup, input: None }
+                    if self.activity.source.observation.collection() == request.collection() =>
+                {
                     assert!(admission.investigation.is_none());
                     self.activity.clone()
                 }
                 CollectionSelection::Snapshot {
                     dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
-                    source: None,
-                    focus: Some(SnapshotSelectionFocus::Wait(focus)),
-                    target: None,
-                    partition: None,
+                    input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Wait(focus), partition: None }),
                 } => {
                     let intent =
                         admission.investigation.as_ref().expect("automatic focus must retain its admitted intent");
@@ -292,10 +286,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                 }
                 CollectionSelection::Snapshot {
                     dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
-                    source: None,
-                    focus: None,
-                    target: Some(target),
-                    partition: None,
+                    input: Some(SnapshotInput::Target(target)),
                 } => {
                     let culprit_core::facts::EngineFact::Mssql(
                         culprit_core::facts::MssqlFact::PageWaitTasksSelection { activity, original_context, .. },
@@ -313,10 +304,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                 }
                 CollectionSelection::Snapshot {
                     dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageTaskHolders)),
-                    source: None,
-                    focus: None,
-                    target: Some(target),
-                    partition: None,
+                    input: Some(SnapshotInput::Target(target)),
                 } => {
                     let culprit_core::facts::EngineFact::Mssql(
                         culprit_core::facts::MssqlFact::PageTaskHoldersSelection(focus),
@@ -334,10 +322,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                 }
                 CollectionSelection::Snapshot {
                     dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitWriters)),
-                    source: None,
-                    focus: None,
-                    target: Some(target),
-                    partition: None,
+                    input: Some(SnapshotInput::Target(target)),
                 } => {
                     let culprit_core::facts::EngineFact::Mssql(
                         culprit_core::facts::MssqlFact::PageWaitWritersSelection(focus),
@@ -353,10 +338,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                 }
                 CollectionSelection::Snapshot {
                     dataset: SnapshotDataset::Operational,
-                    source: None,
-                    focus: None,
-                    target: Some(target),
-                    partition: None,
+                    input: Some(SnapshotInput::Target(target)),
                 } => {
                     let culprit_core::facts::EngineFact::Clickhouse(
                         culprit_clickhouse_knowledge::evidence::ClickhouseFact::ClickHouseInvestigationScope { focus },
@@ -414,10 +396,8 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                 }
                 CollectionSelection::Snapshot {
                     dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CompilerAdmission)),
-                    source: None,
-                    focus: Some(SnapshotSelectionFocus::Request(focus)),
-                    target: None,
-                    partition: None,
+                    input:
+                        Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(focus), partition: None }),
                 } => {
                     let intent =
                         admission.investigation.as_ref().expect("automatic compiler question retains its intent");
@@ -427,10 +407,8 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                 }
                 CollectionSelection::Snapshot {
                     dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
-                    source: None,
-                    focus: Some(SnapshotSelectionFocus::Request(focus)),
-                    target: None,
-                    partition: None,
+                    input:
+                        Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(focus), partition: None }),
                 } => {
                     let intent = admission
                         .investigation
@@ -442,10 +420,8 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                 }
                 CollectionSelection::Snapshot {
                     dataset: SnapshotDataset::CurrentRequestWork,
-                    source: None,
-                    focus: Some(SnapshotSelectionFocus::Request(focus)),
-                    target: None,
-                    partition: None,
+                    input:
+                        Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(focus), partition: None }),
                 } => {
                     let intent =
                         admission.investigation.as_ref().expect("current work retains its admitted native request");
@@ -453,22 +429,17 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                     assert_eq!(intent.budget, request.budget);
                     self.current_work.clone().unwrap_or_else(|| super::current_request_work::focused_frame(focus))
                 }
-                CollectionSelection::Snapshot {
-                    dataset: SnapshotDataset::Operational,
-                    source: None,
-                    focus: None,
-                    target: None,
-                    partition: None,
-                } => {
+                CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational, input: None } => {
                     assert!(admission.investigation.is_none());
                     self.shared.clone().expect("the shared route must have an independently observed frame")
                 }
                 CollectionSelection::Snapshot {
                     dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
-                    source: None,
-                    focus: Some(SnapshotSelectionFocus::Wait(focus)),
-                    target: None,
-                    partition: Some(partition),
+                    input:
+                        Some(SnapshotInput::Focused {
+                            focus: SnapshotSelectionFocus::Wait(focus),
+                            partition: Some(partition),
+                        }),
                 } => {
                     let intent = admission.investigation.as_ref().expect("shared work retains its admitted intent");
                     assert_eq!(intent.selection().unwrap(), request.selection);
@@ -682,7 +653,7 @@ impl Harness {
         let mut recipe = fixture.recipe;
         let RecipeAdmission::Measured(receipt) = &mut recipe.admission else { panic!() };
         receipt.evidence = cost;
-        receipt.scope = RecipeCostScope::Activity(DiagnosticScope::from_source(&source).unwrap());
+        receipt.scope = RecipeCostScope::Activity(source.diagnostic_scope().unwrap());
         if let Some(shared) = &shared {
             let CollectionTarget::Shared(resource) = &shared.source.target else { panic!() };
             receipt.scope = RecipeCostScope::SharedResource {
@@ -704,7 +675,7 @@ impl Harness {
             database_recipe.subjects = vec![RecipeSubject::Database];
             let RecipeAdmission::Measured(receipt) = &mut database_recipe.admission else { panic!() };
             receipt.recipe_id = database_recipe.id.clone();
-            receipt.scope = RecipeCostScope::Activity(DiagnosticScope::from_source(&source).unwrap());
+            receipt.scope = RecipeCostScope::Activity(source.diagnostic_scope().unwrap());
             receipt.evidence = database_cost;
             additional_recipes.push(database_recipe);
         }

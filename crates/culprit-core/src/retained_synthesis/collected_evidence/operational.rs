@@ -2,19 +2,23 @@
 
 use crate::SnapshotDraft as Snapshot;
 use crate::evidence::{NativeProjection, NativeRange};
-use crate::telemetry::NativeDataset;
 mod mssql;
 use super::{
     AnalysisOrigin, AnalysisPolicy, OriginalProjection, Result, RetainedAccess, Roster, SourceOutcome, SourceState,
-    catalogs, finish_retained_report, invalid, limit, source_id,
+    catalogs, finish_retained_report, invalid, source_id,
 };
-use crate::{Pressure, Report, WaitStat, telemetry::*};
-use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation};
+use crate::{Pressure, Report, telemetry::*};
+use culprit_evidence::original_projection::analysis::report_limitations;
+use culprit_evidence::original_projection::finding::OperationalEvidence;
+use culprit_model::derived_diagnosis::CollectedAnalysisLimitation;
 use culprit_model::locate_error;
+use culprit_protocol::derived_diagnosis::DerivedFindingScope;
 
 pub struct RetainedOperationalAnalysis {
     pub report: Report,
     pub limitations: Vec<CollectedAnalysisLimitation>,
+    /// Original positions retain the evidence selected while deriving the measured inputs.
+    pub(crate) measured: OperationalEvidence,
 }
 
 pub fn supports_operational(original: &dyn OriginalProjection<NativeProjection>) -> bool {
@@ -22,7 +26,7 @@ pub fn supports_operational(original: &dyn OriginalProjection<NativeProjection>)
         && (original.source().observation.events().is_some()
             || original.source().observation.snapshot().is_some_and(|snapshot| match snapshot.dataset {
                 SnapshotDataset::Operational | SnapshotDataset::Cleanup => true,
-                SnapshotDataset::Native(NativeDataset::Mssql(dataset)) => mssql::retained_projector(dataset).is_some(),
+                SnapshotDataset::Native(dataset) => dataset.operational_projection().is_some(),
                 _ => false,
             }))
 }
@@ -77,12 +81,6 @@ pub(crate) fn analyze_operational_original_registered(
     culprit_evidence::original_projection::validate_native_records(source, records())?;
     let engine = RetainedAccess::bind(roster, owner, source.target.engine())?;
     culprit_evidence::original_projection::admit_records_in(source, records(), roster)?;
-    let mut limitations = vec![
-        limit(None, CollectedAnalysisLimit::MissingCurrentServerMetadata),
-        limit(None, CollectedAnalysisLimit::MissingSchema),
-        limit(None, CollectedAnalysisLimit::MissingSettings),
-        limit(None, CollectedAnalysisLimit::MissingResourceMeasurements),
-    ];
     let analysis_key = original.original().key()?;
     let policy = AnalysisPolicy {
         analysis_key: &analysis_key,
@@ -93,11 +91,10 @@ pub(crate) fn analyze_operational_original_registered(
     let mut snapshot = super::snapshot(original, database, None, !original.is_read_complete(), &policy, engine)?;
     snapshot.taken_at = taken_at;
     catalogs.apply(&mut snapshot);
-    if catalogs.settings_complete() {
-        limitations.retain(|limitation| limitation.reason != CollectedAnalysisLimit::MissingSettings);
-    }
+    let mut limitations = report_limitations(&DerivedFindingScope::Operational, catalogs.settings_complete());
 
     let mut contributions = culprit_check_kit::Contributions::default();
+    let mut measured = OperationalEvidence::bind(original);
     if let Some(projection) = meaning {
         let read = crate::retained_synthesis::original_projection::operational_read(original)?;
         let identity = snapshot.database_identity();
@@ -117,16 +114,17 @@ pub(crate) fn analyze_operational_original_registered(
         contributions = projection.contributions(&read)?;
     } else if let Some(header) = source.observation.snapshot() {
         match header.dataset {
-            SnapshotDataset::Operational => populate_operational(original, &mut snapshot)?,
+            SnapshotDataset::Operational => populate_operational(original, &mut snapshot, &mut measured)?,
             SnapshotDataset::Cleanup => populate_cleanup(original, &mut snapshot)?,
-            SnapshotDataset::Native(NativeDataset::Mssql(dataset)) => mssql::retained_projector(dataset)
+            SnapshotDataset::Native(dataset) => dataset
+                .operational_projection()
                 .ok_or_else(|| locate_error!(invalid()))?(
-                original, &mut snapshot, engine
+                original, &mut snapshot, &mut measured
             )?,
             _ => return Err(locate_error!(invalid())),
         }
     } else if source.observation.events().is_some() {
-        populate_deadlocks(original, &mut snapshot, engine)?;
+        populate_deadlocks(original, &mut snapshot, engine, &mut measured)?;
     } else {
         return Err(locate_error!(invalid()));
     }
@@ -136,24 +134,16 @@ pub(crate) fn analyze_operational_original_registered(
         AnalysisOrigin::RetainedInput,
         &mut limitations,
     );
-    Ok(RetainedOperationalAnalysis { report, limitations })
+    Ok(RetainedOperationalAnalysis { report, limitations, measured })
 }
 
-fn populate_operational(original: &dyn OriginalProjection<NativeProjection>, snapshot: &mut Snapshot) -> Result<()> {
-    let read = crate::retained_synthesis::original_projection::operational_read(original)?;
-    if read
-        .description
-        .observation
-        .snapshot()
-        .is_some_and(|header| header.sources.iter().any(|entry| StorageRead::recognizes(&entry.source)))
-    {
-        let storage = StorageRead::from_source(&read.description, read.observations.clone(), read.read_complete)?;
-        for coverage in &storage.sources {
-            set_source_state(snapshot, &coverage.source, coverage.state, original.is_read_complete());
-        }
-        storage.install_retained_storage(snapshot);
-    }
-    read.apply_retained_posture(original, snapshot)
+fn populate_operational(
+    original: &dyn OriginalProjection<NativeProjection>,
+    snapshot: &mut Snapshot,
+    measured: &mut OperationalEvidence,
+) -> Result<()> {
+    crate::retained_synthesis::original_projection::operational_read(original)?
+        .apply_retained_posture(original, snapshot, measured)
 }
 
 fn record_posture_collected(snapshot: &mut Snapshot) {
@@ -186,6 +176,7 @@ fn populate_deadlocks(
     original: &dyn OriginalProjection<NativeProjection>,
     snapshot: &mut Snapshot,
     engine: RetainedAccess<'_>,
+    measured: &mut OperationalEvidence,
 ) -> Result<()> {
     let history = crate::deadlock::retained(original.source(), engine.owner())?;
     let events = original.records().iter().map(|row| match &row.row().record {
@@ -193,7 +184,7 @@ fn populate_deadlocks(
         _ => Err(locate_error!(invalid())),
     });
     let complete = original.is_read_complete();
-    snapshot.deadlocks = history.report(events, complete)?;
+    snapshot.deadlocks = history.report(events, complete, measured)?;
     let state = match &snapshot.deadlocks {
         None => SourceState::Unavailable,
         Some(report) if report.deadlocks.is_empty() => SourceState::Empty,

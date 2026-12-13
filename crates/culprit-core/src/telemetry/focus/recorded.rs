@@ -49,21 +49,19 @@ impl DiagnosticSignal {
     }
 }
 
-impl DiagnosticScope {
-    pub fn recorded_execution_selector(&self) -> Option<RecipeSelector> {
-        if !self.is_valid() || self.partition != SourcePartition::Target {
+impl RecordedExecutionFocus {
+    pub fn selector_for_scope(scope: &DiagnosticScope) -> Option<RecipeSelector> {
+        if !scope.is_valid() || scope.partition != SourcePartition::Target {
             return None;
         }
-        let database = self.target.database()?;
+        let database = scope.target.database()?;
         (matches!(
-            self.population,
+            scope.population,
             DiagnosticPopulation::Source { source: DiagnosticSourceKind::ClickHouseOperational, .. }
-        ) && recorded_execution_target(database, &self.source))
+        ) && recorded_execution_target(database, &scope.source))
         .then_some(RecipeSelector::Focused(FocusedRecipeKind::RecordedExecution))
     }
-}
 
-impl RecordedExecutionFocus {
     pub fn from_record(
         source: &CollectionDescription,
         row: &ExportedRecord,
@@ -85,7 +83,7 @@ impl RecordedExecutionFocus {
         let execution = condition.execution_lookup(row.record.clickhouse_observation()?, source.target.database()?)?;
         let focus = Self {
             parent: parent.clone(),
-            scope: DiagnosticScope::from_source(source).ok()?,
+            scope: source.diagnostic_scope().ok()?,
             lookup: RecordedExecutionLookup::ClickHouse { execution },
         };
         focus.is_valid().then_some(focus)
@@ -103,7 +101,7 @@ impl RecordedExecutionFocus {
     pub fn is_valid(&self) -> bool {
         self.parent.is_valid()
             && self.parent.stream == TelemetryStream::OperationalSamples
-            && self.scope.recorded_execution_selector() == Some(self.selector())
+            && Self::selector_for_scope(&self.scope) == Some(self.selector())
             && match &self.lookup {
                 RecordedExecutionLookup::ClickHouse { execution } => {
                     execution.is_valid() && self.scope.target.database() == Some(&execution.target)

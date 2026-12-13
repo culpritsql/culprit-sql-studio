@@ -145,7 +145,18 @@ pub struct CachedStatementIdentity {
 }
 
 impl CachedStatementIdentity {
+    /// Only two admitted native statement coordinates can identify the same statement.
+    pub fn same_statement(&self, other: &Self) -> bool {
+        matches!((self.canonical(), other.canonical()), (Ok(left), Ok(right)) if left == right)
+    }
+
     pub fn key(&self) -> Result<String> {
+        serde_json::to_vec(&self.canonical()?)
+            .map(|bytes| digest(&bytes))
+            .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
+    }
+
+    fn canonical(&self) -> Result<Self> {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
@@ -159,9 +170,7 @@ impl CachedStatementIdentity {
             .parse::<u64>()
             .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?
             .to_string();
-        serde_json::to_vec(&canonical)
-            .map(|bytes| digest(&bytes))
-            .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
+        Ok(canonical)
     }
     /// Zero native handles do not qualify the DMV's placeholder counters as measured work.
     pub fn has_plan_handle(&self) -> bool {
@@ -210,5 +219,32 @@ impl<EvidenceRef> CompletedSpillReference<EvidenceRef> {
             Self::Captured { reference } => Some(reference),
             Self::NativeRead { .. } => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CachedStatementIdentity;
+
+    #[test]
+    fn statement_comparison_uses_canonical_coordinates_and_never_equates_two_rejected_keys() {
+        let original = CachedStatementIdentity {
+            plan_handle: "0xBC".into(),
+            sql_handle: "0xAD".into(),
+            statement_start_bytes: 0,
+            statement_end_bytes: -1,
+            created_without_offset: "2026-11-14T12:00:00".into(),
+            plan_generation: "8".into(),
+        };
+        let mut current = original.clone();
+        current.plan_handle.make_ascii_lowercase();
+        current.created_without_offset.push_str(".000");
+        assert!(original.same_statement(&current));
+        assert_eq!(original.key().unwrap(), current.key().unwrap());
+        current.plan_generation = "9".into();
+        assert!(!original.same_statement(&current));
+        current.statement_start_bytes = 1;
+        assert!(current.key().is_err());
+        assert!(!current.same_statement(&current));
     }
 }

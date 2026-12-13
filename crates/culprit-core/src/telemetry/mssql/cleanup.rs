@@ -1,44 +1,14 @@
-//! Each native cleanup source retains its own acquisition bounds; separate reads are never an atomic owner join.
-#[cfg(test)]
-export_bindings!(CleanupSnapshot,);
+//! Bind SQL Server's two retained cleanup families to the native snapshot.
+use crate::facts::CleanupObservation;
+pub type CleanupSnapshot = culprit_mssql::operations::transactions::CleanupSnapshot<crate::Observation>;
 
-use crate::telemetry::valid_key;
-use culprit_model::ObservationBounds;
-use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
-use ts_rs::TS;
-
-pub const MAX_CLEANUP_OBSERVATIONS: usize = 10_000;
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
-pub struct CleanupSnapshot {
-    pub source: String,
-    pub observed_from: String,
-    pub observed_until: String,
-    pub observations: Vec<crate::Observation>,
-}
-
-impl CleanupSnapshot {
-    pub fn is_valid(&self) -> bool {
-        let mut keys = BTreeSet::new();
-        valid_key(&self.source)
-            && ObservationBounds::new(&self.observed_from, &self.observed_until).is_some()
-            && self.observations.len() <= MAX_CLEANUP_OBSERVATIONS
-            && self.observations.iter().all(|row| {
-                row.source == self.source
-                    && row.is_valid()
-                    && matches!(
-                        &row.body,
-                        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                            crate::facts::MssqlFact::MssqlCleanupHorizon(_)
-                        )) | crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                            crate::facts::MssqlFact::MssqlPersistentVersionStore(_)
-                        ))
-                    )
-                    && keys.insert(&row.key)
-            })
+impl culprit_mssql::operations::transactions::CleanupSample for crate::Observation {
+    fn is_cleanup_sample(&self) -> bool {
+        matches!(
+            self.body.cleanup_observation(),
+            Some(CleanupObservation::Horizon(_) | CleanupObservation::VersionStore(_))
+        )
     }
 }
-
 #[cfg(test)]
 mod tests;

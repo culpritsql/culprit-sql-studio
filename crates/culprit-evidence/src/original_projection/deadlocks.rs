@@ -42,6 +42,7 @@ impl<'a> History<'a> {
         &self,
         events: impl Iterator<Item = Result<&'e DeadlockEvent>>,
         read_complete: bool,
+        evidence: &mut super::finding::OperationalEvidence,
     ) -> Result<Option<DeadlockReport>> {
         let mut deadlocks = Vec::new();
         let mut seen = HashSet::new();
@@ -54,6 +55,10 @@ impl<'a> History<'a> {
         }
         if self.description.unavailable_error.is_some() {
             return Ok(None);
+        }
+        // Bind before report ordering. A receipt must identify the original event, even on ties.
+        for (position, graph) in deadlocks.iter().enumerate() {
+            evidence.record_graph(graph.group(), position);
         }
         // Export timestamps use fixed-width UTC. Preserve native order across simultaneous graphs.
         deadlocks.sort_by(|a, b| b.at.cmp(&a.at));

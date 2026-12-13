@@ -1,11 +1,11 @@
 //! Controlled native facts test structural retention; the fixture issues no archive authentication.
 use crate::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::capture_history::MAX_RECORDED_OPERATIONAL_READS;
 mod hyperscale_log_components;
 use super::{
     CaptureIdentity, CapturedOperationalRead, CapturedSnapshotOrigin, CapturedSnapshotPosition, CollectionDescription,
-    CollectionStop, DiagnosticCaptureRef, MAX_RECORDED_OPERATIONAL_READS, RecordedOperationalRead, Result,
-    StateSourceCoverage, TelemetryRecord, append_recorded_operational_read,
+    CollectionStop, DiagnosticCaptureRef, RecordedOperationalRead, Result, StateSourceCoverage, TelemetryRecord,
 };
 use crate::telemetry::{ExportedRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription};
 use culprit_model::{CaptureRevision, error::ErrorCode, error_detail::DeliveryProblem};
@@ -525,7 +525,7 @@ fn replay_deduplicates_exact_originals_after_json_without_merging_distinct_captu
     for (record, expected) in entries.into_iter().zip([0, 1, 2, 4]) {
         assert!(std::ptr::eq(record, &originals[expected]));
     }
-    append_recorded_operational_read(&mut originals, Box::new(first)).unwrap();
+    RecordedOperationalRead::append(&mut originals, Box::new(first)).unwrap();
     assert_eq!(serde_json::to_vec(&originals).unwrap(), before);
 }
 
@@ -548,11 +548,11 @@ fn both_orders_of_same_original_contradiction_withdraw_every_copy_and_append_can
             entries[0].as_ref().unwrap_err().detail,
             Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Conflict))
         ));
-        let error = append_recorded_operational_read(&mut originals, Box::new(first.clone())).unwrap_err();
+        let error = RecordedOperationalRead::append(&mut originals, Box::new(first.clone())).unwrap_err();
         assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Conflict)));
         assert_eq!(originals, before);
         // Other original identities remain independent of this refusal.
-        append_recorded_operational_read(&mut originals, Box::new(another_capture(&first, 1))).unwrap();
+        RecordedOperationalRead::append(&mut originals, Box::new(another_capture(&first, 1))).unwrap();
         let entries = RecordedOperationalRead::replay(&originals);
         assert!(entries[0].is_err());
         assert!(std::ptr::eq(*entries[1].as_ref().unwrap(), &originals[3]));

@@ -41,7 +41,7 @@ pub fn bind_operational_rows(source: &str, rows: OperationalRows) -> Result<Vec<
 
 fn space(projected: ProjectedSpace, source: &str) -> SpaceUsage {
     SpaceUsage {
-        origin: Some(crate::telemetry::StoragePointRef { source: source.into(), key: projected.key }),
+        origin: Some(culprit_model::resources::StoragePointRef { source: source.into(), key: projected.key }),
         name: projected.name,
         name_token: None,
         kind: projected.kind,
@@ -59,19 +59,8 @@ fn space(projected: ProjectedSpace, source: &str) -> SpaceUsage {
     }
 }
 
-impl StorageRead {
-    /// Project a validated database read. Keep native file census rows out of allocations.
-    pub(crate) fn projected_spaces(&self) -> Vec<SpaceUsage> {
-        let Some(database) = self.target.database() else { return Vec::new() };
-        self.observations
-            .iter()
-            .filter_map(|row| {
-                let ObservationBody::OperationalSpace(native) = &row.body else { return None };
-                let projected = native.project(row.key.clone(), &database.database)?;
-                Some(space(projected, &row.source))
-            })
-            .collect()
-    }
+pub(crate) fn projected_spaces(read: &StorageRead) -> Vec<SpaceUsage> {
+    read.projected_spaces().map(|(projected, source)| space(projected, source)).collect()
 }
 
 fn append_observations(observations: &mut Vec<Observation>, database: &str, facts: OperationalRows, source: &str) {

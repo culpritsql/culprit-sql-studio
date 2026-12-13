@@ -35,7 +35,7 @@ pub fn explain(read: &StorageRead) -> Result<StorageReport> {
     let rows = read
         .observations
         .iter()
-        .map(crate::Observation::storage_row)
+        .map(culprit_mssql::resources::space::read::StorageEvidence::storage_row)
         .collect::<Option<Vec<_>>>()
         .ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
     let file_summary = crate::analysis::views::mssql::file_summary::explain(read);

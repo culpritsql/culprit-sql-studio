@@ -6,6 +6,7 @@ use crate::{
 use culprit_model::error::Result;
 use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mssql::operations::table_memory::TableMemoryCoverage;
+use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql::{
     operations::table_memory::{MSSQL_TABLE_MEMORY_SOURCE, TableMemoryFrame, TableMemoryOrigin},
     row::invalid_data,
@@ -64,11 +65,10 @@ fn bind_frame(frame: TableMemoryFrame, request: &CollectionRequest) -> Result<Fr
     super::selected_snapshot::bounded_observation(description, records, &request.budget)
 }
 
-pub fn bind_table_memory_capture<W: Send + 'static>(
-    native: Box<dyn culprit_read::NativeFrozenCapture<Frame = TableMemoryFrame, Work = W>>,
+pub fn bind_table_memory_capture(
+    native: Box<dyn culprit_read::NativeFrozenCapture<Frame = TableMemoryFrame, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-    work: fn(W) -> ReadWorkMetrics,
-) -> Result<FrozenSource<BoundFrozenReader<TableMemoryFrame, W>>> {
+) -> Result<FrozenSource<BoundFrozenReader<TableMemoryFrame, SourceReadMetrics>>> {
     table_memory_target(request)?;
-    FrozenSource::new(BoundFrozenReader::new(native, bind_frame, work), request)
+    FrozenSource::new(BoundFrozenReader::new(native, bind_frame), request)
 }

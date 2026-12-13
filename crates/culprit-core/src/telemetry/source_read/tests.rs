@@ -9,10 +9,10 @@ use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     ActivityCompilationAdmissionFocusResult, ActivitySessionContext, ActivityWait, CollectionRequest,
     CollectionSelection, CompilerWaiterObservation, DiagnosticEpisode, DiagnosticExecutionBinding, DiagnosticFocus,
-    DiagnosticInvestigationIntent, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision, DiagnosticScope,
-    DiagnosticSignal, FocusedRecipeKind, PagedSnapshotDescription, ReadWorkMetrics, RecipeAdmission, RecipeCostReceipt,
-    RecipeCostScope, RecipeDescriptor, RecipeSelector, SnapshotCaptureHeader, SnapshotDataset, SourceCompletion,
-    SourceObservation, SourceProfileAdmission, StateSnapshotDescription, TelemetryCollection,
+    DiagnosticInvestigationIntent, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision, DiagnosticSignal,
+    FocusedRecipeKind, PagedSnapshotDescription, ReadWorkMetrics, RecipeAdmission, RecipeCostReceipt, RecipeCostScope,
+    RecipeDescriptor, RecipeSelector, SnapshotCaptureHeader, SnapshotDataset, SourceCompletion, SourceObservation,
+    SourceProfileAdmission, StateSnapshotDescription, TelemetryCollection,
 };
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_model::{MeasurementScope, identity::DatabaseIdentity};
@@ -109,7 +109,7 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
     .unwrap();
     let basis = DiagnosticEvidenceRef::from_export(&source, &digest(b"original-sealed-manifest"), &row, 0).unwrap();
     let mut episode = DiagnosticEpisode::start(
-        DiagnosticScope::from_source(&source).unwrap(),
+        source.diagnostic_scope().unwrap(),
         DiagnosticSignal::CompilationAdmission { key: actor.key, statement_identity: actor.statement_identity },
         context.observed_until.clone(),
         basis.clone(),

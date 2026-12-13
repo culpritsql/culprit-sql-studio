@@ -25,7 +25,7 @@ pub(super) async fn authenticate_episode(
     let DiagnosticFocusPlan::Ready(focus) = plan_page_task_holder_focus(&page_source, &point, page, &frame)? else {
         return Err(locate_error!(invalid(), "delivery.diagnostic_task_holder.episode.focus_available"));
     };
-    if !episode.matches_focus(&focus) || episode.scope != DiagnosticScope::from_source(frame.source())? {
+    if !episode.matches_focus(&focus) || episode.scope != frame.source().diagnostic_scope()? {
         return Err(locate_error!(invalid(), "delivery.diagnostic_task_holder.episode.focus_and_scope_match"));
     }
     Ok(())

@@ -2,8 +2,8 @@
 use super::{
     BTreeMap, BTreeSet, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticAnalysisStatus,
     DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticLifecycle, DiagnosticObservationUpdate,
-    DiagnosticRecoveryProof, DiagnosticScope, DiagnosticSignal, ObservationBounds, ReplicationPressureFrame, Result,
-    TelemetryRecord, invalid, record_transition,
+    DiagnosticRecoveryProof, DiagnosticSignal, ObservationBounds, ReplicationPressureFrame, Result, TelemetryRecord,
+    invalid, record_transition,
 };
 use crate::telemetry::diagnostics::OriginalCaptureClassifier;
 use crate::telemetry::{
@@ -117,7 +117,7 @@ impl DiagnosticOriginalEvidence {
         predecessors: &[ReplicationPressureFrame],
     ) -> Result<Self> {
         let Some(frame) = &self.pressure else { return Ok(self) };
-        let scope = DiagnosticScope::from_source(&self.source)?;
+        let scope = self.source.diagnostic_scope()?;
         let mut owned = BTreeSet::new();
         for episode in previous.into_iter().flat_map(|checkpoint| &checkpoint.episodes) {
             let Some(trigger) = episode.signal.replication_pressure() else { continue };
@@ -198,11 +198,11 @@ impl DiagnosticOriginalEvidence {
     }
 
     pub fn group_keys(&self) -> Result<Vec<String>> {
-        let scope = DiagnosticScope::from_source(&self.source)?;
+        let scope = self.source.diagnostic_scope()?;
         self.groups
             .values()
             .filter(|group| group.signal.is_capture_point() && group.signal.counter_interval().is_none())
-            .map(|group| scope.original_group_key(&group.signal))
+            .map(|group| group.signal.original_group_key(&scope))
             .collect()
     }
     pub fn condition(&self, reference: &DiagnosticEvidenceRef) -> Result<Option<&DiagnosticOriginalCondition>> {
@@ -216,19 +216,19 @@ impl DiagnosticOriginalEvidence {
             return episode.is_valid()
                 && peers.is_empty()
                 && observation == interval.after()
-                && DiagnosticScope::from_source(&self.source).is_ok_and(|scope| scope == episode.scope)
+                && self.source.diagnostic_scope().is_ok_and(|scope| scope == episode.scope)
                 && interval.matches_frame(self);
         }
         if let Some(trigger) = episode.signal.replication_pressure() {
             return episode.is_valid()
                 && peers.is_empty()
                 && observation == &episode.latest
-                && DiagnosticScope::from_source(&self.source).is_ok_and(|scope| scope == episode.scope)
+                && self.source.diagnostic_scope().is_ok_and(|scope| scope == episode.scope)
                 && self.pressure.as_ref().and_then(|frame| frame.persisting(trigger)) == Some(observation);
         }
         let Some(group) = episode.signal.key().ok().and_then(|key| self.groups.get(&key)) else { return false };
         episode.is_valid()
-            && DiagnosticScope::from_source(&self.source).is_ok_and(|scope| scope == episode.scope)
+            && self.source.diagnostic_scope().is_ok_and(|scope| scope == episode.scope)
             && verdict.is_none_or(|reason| group.verdict == Some(reason))
             && group.references.first() == Some(&episode.latest)
             && observation == &episode.latest
@@ -301,7 +301,7 @@ impl DiagnosticOriginalEvidence {
         let evidence = self;
         let input = &self.parent;
         let source = &self.source;
-        let scope = DiagnosticScope::from_source(source)?;
+        let scope = source.diagnostic_scope()?;
         if !input.is_valid()
             || source.captured_range()?.scope_id != input.source_scope_id
             || previous.is_some_and(|checkpoint| {

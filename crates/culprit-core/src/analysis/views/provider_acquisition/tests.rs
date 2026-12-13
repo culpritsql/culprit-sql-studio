@@ -2,9 +2,10 @@ use super::{
     ProviderAcquisitionReport, ProviderAcquisitionSummary, RecordedProviderAcquisition, SourceAdmissionRoute, explain,
     explain_snapshot, t,
 };
-use crate::{ProviderReadKind, ProviderReadObservation};
+use crate::ProviderReadObservation;
 use culprit_protocol::SourceShutdown;
 use culprit_protocol::provider_observation::ProviderReadDisposition;
+use culprit_protocol::provider_observation::ProviderReadKind;
 use culprit_read::{ReadMetricsRecorder, ReadProgress, ReadTaskOutcome};
 fn summary(separate: bool, complete: bool) -> ProviderAcquisitionSummary {
     let owner =

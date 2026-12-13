@@ -151,10 +151,13 @@ fn source(
     io: NativeReader,
     request: &CollectionRequest,
 ) -> FrozenSource<
-    BoundFrozenReader<culprit_postgres_knowledge::backend_activity::BlockingRead, culprit_read::ClientReadMetrics>,
+    BoundFrozenReader<
+        culprit_postgres_knowledge::backend_activity::BlockingRead,
+        culprit_protocol::read_metrics::ClientReadMetrics,
+    >,
 > {
     let reader = FocusedReader::from_fixture(io, selected(request).unwrap(), request.budget.clone(), None, Ok(None));
-    FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_blocking, Into::into), request).unwrap()
+    FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_blocking), request).unwrap()
 }
 #[tokio::test]
 async fn original_native_member_and_request_bind_all_owner_roles_through_one_frozen_capture() {
@@ -554,7 +557,7 @@ impl culprit_protocol::text_query::MeteredQuery for ProfiledBlockingRead {
 
 #[async_trait::async_trait]
 impl culprit_pgwire_host::read::NativeRead for ProfiledBlockingRead {
-    fn metrics(&self) -> Option<culprit_read::ClientReadMetrics> {
+    fn metrics(&self) -> Option<culprit_protocol::read_metrics::ClientReadMetrics> {
         self.native.metrics()
     }
     async fn close(&mut self) -> SourceShutdown {

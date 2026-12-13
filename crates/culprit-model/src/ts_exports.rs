@@ -134,6 +134,7 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::RedactionToken::export(&config)?;
     crate::SensitiveValue::export(&config)?;
     crate::resources::FileIo::export(&config)?;
+    crate::resources::StoragePointRef::export(&config)?;
     crate::resources::FileReference::export(&config)?;
     crate::resources::FileScope::export(&config)?;
     crate::resources::FileWriteOperation::export(&config)?;
@@ -327,6 +328,7 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::plan::DeadlockFixMessages::export(&config)?;
     crate::plan::DeadlockMessages::export(&config)?;
     crate::plan::DeadlockPattern::export(&config)?;
+    crate::plan::deadlock::DeadlockGroup::export(&config)?;
     crate::plan::DeadlockProcess::export(&config)?;
     crate::plan::DeadlockReport::export(&config)?;
     crate::plan::DeadlockResource::export(&config)?;

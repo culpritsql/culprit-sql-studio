@@ -1,6 +1,6 @@
 //! Fixture-only invocation of the production owned reader/cancellation implementation.
 use super::*;
-use culprit_read::ClientReadMetrics;
+use culprit_protocol::read_metrics::ClientReadMetrics;
 const SLOW_CATALOG: &str =
     "SELECT 1 FROM information_schema.COLLATIONS WHERE SLEEP(IF(COLLATION_NAME='',29,30))=0 LIMIT 1";
 

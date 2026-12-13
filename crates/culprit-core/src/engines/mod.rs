@@ -72,10 +72,6 @@ pub fn builtin_analysis_policies() -> &'static culprit_check_kit::engine_policy:
 pub(crate) mod admission_ids {
     pub(crate) use culprit_portable_roster::engine_ids::CLICKHOUSE;
     pub(crate) use culprit_portable_roster::engine_ids::{MSSQL, MYSQL, POSTGRES, YUGABYTE};
-
-    pub(crate) fn pg_format_owner(owner: &culprit_model::EngineId) -> bool {
-        *owner == POSTGRES || *owner == YUGABYTE
-    }
 }
 
 /// The owner's portable profile for code that is already inside a native boundary.

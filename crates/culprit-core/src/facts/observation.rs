@@ -1,7 +1,15 @@
 //! Select the native proof carried by a recorded scope. Shared framing lives in Protocol.
-use super::*;
+use super::{
+    EngineFact,
+    clickhouse::CaptureEnvelope,
+    mssql::{MssqlCaptureFact, MssqlHostFact},
+    mysql::MysqlRecords,
+    postgres::PostgresRecords,
+};
 use crate::telemetry::{ActivityBlockingFocusResult, SnapshotDataset, SourceReadQuestion};
-use culprit_protocol::source_observation::{ActivityScope, ReadScope, SnapshotProof};
+use culprit_mssql::resources::history::scope::ScopedHistory;
+use culprit_protocol::SampleHistoryHeader;
+use culprit_protocol::source_observation::{ActivityScope, ReadScope, SampleScope, SnapshotProof};
 
 impl ReadScope for EngineFact {
     type Question = SourceReadQuestion;

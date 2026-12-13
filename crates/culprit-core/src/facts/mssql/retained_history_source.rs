@@ -6,6 +6,7 @@ use culprit_model::error::Result;
 use culprit_model::time::SourceContinuity;
 use culprit_mssql::deadlock_history::DeadlockHistoryHeader;
 use culprit_mssql::resources::history::{ResourceHistoryHeader, ResourceHistorySample};
+use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_protocol::{CollectionReadFields, DeadlockEvent};
 use culprit_protocol::{SourceShutdown, TelemetryStream};
 use culprit_read::{NativeHistoryCapture, PagedProgress};
@@ -14,7 +15,6 @@ pub struct RetainedHistorySource<R: NativeHistoryCapture + ?Sized> {
     native: Box<R>,
     request: CollectionRequest,
     progress: PagedProgress,
-    work: fn(R::Work) -> ReadWorkMetrics,
     header: fn(R::Header) -> CollectionDescription,
     row: fn(R::Row) -> TelemetryRecord,
 }
@@ -23,7 +23,6 @@ impl<R: NativeHistoryCapture + ?Sized> RetainedHistorySource<R> {
     fn new(
         native: Box<R>,
         request: &CollectionRequest,
-        work: fn(R::Work) -> ReadWorkMetrics,
         collection: TelemetryCollection,
         header: fn(R::Header) -> CollectionDescription,
         row: fn(R::Row) -> TelemetryRecord,
@@ -34,7 +33,6 @@ impl<R: NativeHistoryCapture + ?Sized> RetainedHistorySource<R> {
             progress: PagedProgress::new(collection.source_streams()),
             header,
             row,
-            work,
         }
     }
 }
@@ -42,8 +40,8 @@ impl<R: NativeHistoryCapture + ?Sized> RetainedHistorySource<R> {
 impl<R: NativeHistoryCapture<Header = ResourceHistoryHeader, Row = ResourceHistorySample, Completion = bool> + ?Sized>
     RetainedHistorySource<R>
 {
-    pub fn resources(native: Box<R>, request: &CollectionRequest, work: fn(R::Work) -> ReadWorkMetrics) -> Self {
-        Self::new(native, request, work, TelemetryCollection::ResourceHistory, bind_resource_header, |sample| {
+    pub fn resources(native: Box<R>, request: &CollectionRequest) -> Self {
+        Self::new(native, request, TelemetryCollection::ResourceHistory, bind_resource_header, |sample| {
             bind_resource_sample(sample).into()
         })
     }
@@ -51,11 +49,10 @@ impl<R: NativeHistoryCapture<Header = ResourceHistoryHeader, Row = ResourceHisto
 impl<R: NativeHistoryCapture<Header = DeadlockHistoryHeader, Row = DeadlockEvent, Completion = bool> + ?Sized>
     RetainedHistorySource<R>
 {
-    pub fn deadlocks(native: Box<R>, request: &CollectionRequest, work: fn(R::Work) -> ReadWorkMetrics) -> Self {
+    pub fn deadlocks(native: Box<R>, request: &CollectionRequest) -> Self {
         Self::new(
             native,
             request,
-            work,
             TelemetryCollection::DeadlockHistory,
             |header| CollectionDescription {
                 target: header.target,
@@ -78,7 +75,7 @@ pub fn deadlock_record_size(row: &DeadlockEvent) -> Result<usize> {
 #[async_trait::async_trait]
 impl<R> TelemetrySource for RetainedHistorySource<R>
 where
-    R: NativeHistoryCapture<Completion = bool> + ?Sized,
+    R: NativeHistoryCapture<Completion = bool, Work = SourceReadMetrics> + ?Sized,
 {
     async fn describe(&mut self) -> Result<CollectionDescription> {
         self.progress.describing()?;
@@ -93,7 +90,7 @@ where
         self.native.query_count()
     }
     fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.native.read_metrics().map(self.work)
+        self.native.read_metrics().map(Into::into)
     }
     async fn read_page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<CollectionRead> {
         self.native.check_lifetime()?;

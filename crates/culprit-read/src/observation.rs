@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::ClientReadMetrics;
+use culprit_protocol::read_metrics::ClientReadMetrics;
 
 use culprit_model::ResolvedEngine;
 use culprit_protocol::SourceShutdown;

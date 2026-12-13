@@ -126,3 +126,56 @@ async fn canonical_same_resource_reservation_is_an_explicit_contributor_and_unre
         assert!(!explanation.limitations.is_empty());
     }
 }
+
+#[tokio::test]
+async fn an_unresolved_grant_statement_keeps_the_same_reservation_actor_without_publishing_its_sql() {
+    use culprit_core::{
+        Observation, ObservationBody,
+        facts::{EngineFact, MssqlFact},
+    };
+    use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
+    for relationship in [GrantStatementRelationship::ObservedCurrentStatement, GrantStatementRelationship::Unresolved] {
+        let (source, mut records) =
+            crate::capture_fixtures::grant_output::grant_output_evidence(GrantOutputCase::Qualified);
+        let TelemetryRecord::Operational(Observation {
+            body: ObservationBody::Engine(EngineFact::Mssql(MssqlFact::ExecutionGrant(holder))),
+            ..
+        }) = &mut records[0]
+        else {
+            panic!("grant owner")
+        };
+        assert_eq!(holder.state, ExecutionGrantState::Granted);
+        let sql = holder.request.as_ref().unwrap().statement.clone();
+        assert!(sql.is_available());
+        holder.statement_relationship = relationship;
+        assert!(holder.is_valid());
+        let fixture = Fixture::new(source, records).await;
+        let captured = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
+        let original = captured.verified_original().unwrap();
+        let roster = culprit_portable_roster::builtin_roster();
+        let explanation = explanations::mssql::request_memory(
+            &original,
+            1,
+            roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
+            &roster,
+        )
+        .unwrap();
+        let receipt = original.reference(0).unwrap();
+        assert_eq!(explanation.culprits.len(), 1);
+        let contributor = &explanation.culprits[0];
+        assert_eq!(contributor.evidence.as_slice(), std::slice::from_ref(&receipt));
+        assert_eq!(
+            contributor.causal_role.as_ref().unwrap().kind,
+            DerivedCausalRoleKind::AdmissionReservationContributor
+        );
+        assert!(!contributor.sql.is_available());
+        match relationship {
+            GrantStatementRelationship::ObservedCurrentStatement => {
+                assert_eq!(explanation.candidates.len(), 1);
+                assert_eq!(explanation.candidates[0].sql, sql);
+                assert_eq!(explanation.candidates[0].evidence, [receipt]);
+            }
+            GrantStatementRelationship::Unresolved => assert!(explanation.candidates.is_empty()),
+        }
+    }
+}

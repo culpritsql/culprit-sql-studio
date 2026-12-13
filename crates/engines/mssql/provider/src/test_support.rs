@@ -76,7 +76,7 @@ pub(crate) async fn measured_read(
 
 #[cfg(test)]
 fn measurement_receipt(work: crate::SourceReadMetrics) -> crate::read::measurement::MeasurementReceipt {
-    let valid = work.is_valid(culprit_read::ClientReadMetrics::is_valid, culprit_read::ClientReadMetrics::task_count);
+    let valid = work.is_valid();
     crate::read::measurement::MeasurementReceipt { valid, metrics: serde_json::json!(work) }
 }
 

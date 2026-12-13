@@ -127,7 +127,7 @@ impl NativeStreamRead for ScriptedSession {
     }
 }
 impl QualificationSession for ScriptedSession {
-    fn accounting(&self) -> Option<QualificationPhase> {
+    fn accounting(&self) -> Option<Phase> {
         Some(Phase {
             queries: self.queries,
             client: self.metrics.snapshot()?,
@@ -135,7 +135,7 @@ impl QualificationSession for ScriptedSession {
             session_setup: empty_client_metrics(),
         })
     }
-    fn ready_for_transfer(&self, accounting: &QualificationPhase) -> Result<()> {
+    fn ready_for_transfer(&self, accounting: &Phase) -> Result<()> {
         self.admission.remaining()?;
         if self.pending.is_some() || accounting.session.as_ref().is_some_and(|work| work.issue.is_some()) {
             Err(CollectionStop::CancellationUnconfirmed.error())
@@ -201,7 +201,6 @@ pub(crate) fn scripted_reader(
     source_replies: Vec<ReadResult<Vec<Rec>>>,
     batches: Vec<ReadBatch>,
     budget: CollectionBudget,
-    admit: AdmitQualificationPhase,
 ) -> QualificationRead<ScriptedSession> {
     let admission = Arc::new(Admission::new(budget).unwrap());
     let trace = Arc::new(Mutex::new(vec![]));
@@ -226,5 +225,5 @@ pub(crate) fn scripted_reader(
         "observer",
         trace,
     );
-    QualificationRead::with_sessions(source, observer, admission, "fixture.invalid".into(), 1433, admit)
+    QualificationRead::with_sessions(source, observer, admission, "fixture.invalid".into(), 1433)
 }

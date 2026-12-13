@@ -13,7 +13,7 @@ type Columns = BTreeMap<String, u32>;
 
 mod continuous_aggregate_view;
 mod report;
-pub use report::{ScheduleEntry, SchedulePresentation};
+pub use report::{ScheduleEntry, SchedulePresentation, present};
 pub mod acquisition;
 pub mod discovery;
 pub mod evidence;

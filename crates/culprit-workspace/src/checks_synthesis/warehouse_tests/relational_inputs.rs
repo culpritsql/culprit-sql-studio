@@ -124,7 +124,7 @@ async fn captures(case: TvpLoopCase) -> Captures {
     )
     .await;
     let mut episode = DiagnosticEpisode::start(
-        DiagnosticScope::from_source(activity.source()).unwrap(),
+        activity.source().diagnostic_scope().unwrap(),
         fixture.episode.signal,
         fixture.episode.first_seen_at,
         basis.clone(),
@@ -342,7 +342,7 @@ async fn custom_retained_gold(
     )
     .await;
     let mut episode = DiagnosticEpisode::start(
-        DiagnosticScope::from_source(activity.source()).unwrap(),
+        activity.source().diagnostic_scope().unwrap(),
         fixture.episode.signal,
         fixture.episode.first_seen_at,
         basis.clone(),

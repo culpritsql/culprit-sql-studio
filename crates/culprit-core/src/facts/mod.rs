@@ -278,6 +278,26 @@ impl EngineFact {
         }
     }
 
+    pub(crate) fn bind_jobs(
+        &self,
+        rows: culprit_protocol::scheduler::SchedulerRows<crate::Observation>,
+        read_complete: bool,
+    ) -> Option<Self> {
+        match self {
+            Self::Mssql(fact) => fact.bind_jobs(rows, read_complete).map(Self::Mssql),
+            Self::Postgres(fact) => fact.bind_jobs(rows, read_complete).map(Self::Postgres),
+            Self::Mysql(fact) => fact.bind_jobs(rows, read_complete).map(Self::Mysql),
+            Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
+        }
+    }
+
+    pub(crate) fn change_capture_family(&self) -> Option<culprit_mssql_portable::capture::MssqlChangeCaptureFamily> {
+        match self {
+            Self::Mssql(fact) => fact.change_capture_family(),
+            _ => None,
+        }
+    }
+
     pub fn is_valid_jobs_read(&self) -> bool {
         match self {
             Self::Mssql(fact) => fact.is_valid_jobs_read(),
@@ -563,6 +583,12 @@ impl EngineFact {
         snapshot: &crate::telemetry::StateSnapshotDescription,
         request: &crate::telemetry::CollectionRequest,
     ) -> bool {
+        let crate::telemetry::CollectionSelection::Snapshot { dataset, .. } = &request.selection else {
+            return false;
+        };
+        if *dataset != snapshot.dataset || snapshot.records > request.budget.max_snapshot_rows {
+            return false;
+        }
         match self {
             Self::Mssql(fact) => fact.matches_selection_scope(source, snapshot, request),
             Self::Postgres(fact) => fact.matches_selection_scope(source, snapshot, request),
@@ -582,33 +608,6 @@ impl EngineFact {
             Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) => None,
             Self::Clickhouse(fact) => fact.selection_recipe_kind(dataset),
             Self::Sqlite(_) => None,
-        }
-    }
-
-    pub(crate) fn is_valid_snapshot_selection(
-        &self,
-        subject: &culprit_protocol::CollectionSubject,
-        dataset: crate::telemetry::SnapshotDataset,
-    ) -> bool {
-        match self {
-            Self::Mssql(fact) => fact.is_valid_snapshot_selection(subject, dataset),
-            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) => false,
-            Self::Clickhouse(fact) => fact.is_valid_snapshot_selection(subject, dataset),
-            Self::Sqlite(_) => false,
-        }
-    }
-
-    pub(crate) fn selection_activity_focus(&self) -> Option<&crate::telemetry::ActivityRequestFocus> {
-        match self {
-            Self::Mssql(fact) => fact.selection_activity_focus(),
-            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
-        }
-    }
-
-    pub(crate) fn selection_requires_authenticated_parent(&self) -> bool {
-        match self {
-            Self::Mssql(fact) => fact.selection_requires_authenticated_parent(),
-            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
         }
     }
 
@@ -689,13 +688,6 @@ impl EngineFact {
         }
     }
 
-    pub(crate) fn is_change_capture_sample(&self) -> bool {
-        match self {
-            Self::Mssql(fact) => fact.is_change_capture_sample(),
-            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
-        }
-    }
-
     pub(crate) fn fits_unscoped_operational_source(&self, source: &crate::telemetry::CollectionDescription) -> bool {
         match self {
             Self::Mssql(fact) => fact.fits_unscoped_operational_source(source),
@@ -709,9 +701,7 @@ impl EngineFact {
 
     pub(crate) fn withdraw_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) -> FactShareDisposition {
         match self {
-            Self::Mssql(fact) => {
-                fact.withdraw_for_sharing(crate::telemetry::RecordedChangeCaptureHistories::withdraw_for_sharing)
-            }
+            Self::Mssql(fact) => fact.withdraw_for_sharing(),
             Self::Postgres(fact) => fact.withdraw_for_sharing(),
             Self::Mysql(fact) => fact.withdraw_for_sharing(),
             Self::Yugabyte(fact) => fact.snapshot_disposition(),
@@ -1189,3 +1179,33 @@ fn collect_owner_limitations<'a, T: MaintenanceLimitations + 'a>(facts: Vec<&'a 
 }
 
 mod publication;
+
+impl culprit_protocol::collection_selection::SelectionTarget<crate::telemetry::ActivityObservation> for EngineFact {
+    type Dataset = crate::telemetry::NativeDataset;
+    fn is_valid_snapshot_selection(
+        &self,
+        subject: &culprit_protocol::CollectionSubject,
+        dataset: crate::telemetry::SnapshotDataset,
+    ) -> bool {
+        match self {
+            Self::Mssql(fact) => fact.is_valid_snapshot_selection(subject, dataset),
+            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) => false,
+            Self::Clickhouse(fact) => fact.is_valid_snapshot_selection(subject, dataset),
+            Self::Sqlite(_) => false,
+        }
+    }
+
+    fn selection_activity_focus(&self) -> Option<&crate::telemetry::ActivityRequestFocus> {
+        match self {
+            Self::Mssql(fact) => fact.selection_activity_focus(),
+            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
+        }
+    }
+
+    fn selection_requires_authenticated_parent(&self) -> bool {
+        match self {
+            Self::Mssql(fact) => fact.selection_requires_authenticated_parent(),
+            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
+        }
+    }
+}

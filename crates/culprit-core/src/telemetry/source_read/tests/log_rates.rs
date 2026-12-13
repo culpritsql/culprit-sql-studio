@@ -1,9 +1,9 @@
 use super::{
     CaptureIdentity, CollectionBudget, DiagnosticAnalysisIssue, DiagnosticEpisode, DiagnosticEvidenceRef,
-    DiagnosticInvestigationIntent, DiagnosticLifecycle, DiagnosticRecoveryProof, DiagnosticScope, DiagnosticSignal,
-    ExportedRecord, MssqlPrerequisite, Original, RecipeAdmission, SnapshotCaptureHeader, SnapshotDataset,
-    SourceObservation, SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState, TelemetryRecord, description,
-    digest, original, recipe, result_capture,
+    DiagnosticInvestigationIntent, DiagnosticLifecycle, DiagnosticRecoveryProof, DiagnosticSignal, ExportedRecord,
+    MssqlPrerequisite, Original, RecipeAdmission, SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
+    SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState, TelemetryRecord, description, digest, original,
+    recipe, result_capture,
 };
 use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::NativeDataset;
@@ -31,7 +31,7 @@ pub(super) fn original_log_wait() -> Original {
         DiagnosticEvidenceRef::from_export(&value.source, &digest(b"original-log-manifest"), &value.row, 0).unwrap();
     let TelemetryRecord::Activity(actor) = &value.row.record else { panic!() };
     value.episode = DiagnosticEpisode::start(
-        DiagnosticScope::from_source(&value.source).unwrap(),
+        value.source.diagnostic_scope().unwrap(),
         DiagnosticSignal::LogRateGovernance {
             key: actor.key.clone(),
             statement_identity: actor.statement_identity.clone(),

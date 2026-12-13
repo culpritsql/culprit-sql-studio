@@ -1,54 +1,39 @@
+//! Bind already qualified native statements and roles to their canonical host receipt.
 use super::{
-    DerivedCausalRoleKind, DerivedIncidentQuery, DerivedQueryIdentity, OriginalProjection, PageTaskHolderExplanation,
-    PageTaskHolderReport, Result, TelemetryRecord, actor, invalid, queries,
+    ActivityObservation, DerivedIncidentQuery, DerivedQueryIdentity, OriginalProjection, Result, actor, queries,
 };
 use crate::evidence::NativeProjection;
-use culprit_model::locate_error;
-use culprit_mssql::request_work::page_waits::{
-    PageWaitRelation, PageWaitRequestState, holders::PageTaskHolderRelation, writers::PageWriterTargetState,
+use culprit_mssql::request_work::participant::RequestParticipant;
+use culprit_protocol::{
+    derived_diagnosis::explanation::IncidentExplanation, synthesis_output_budget::incident_queries::deduplicate,
 };
 
-pub(in crate::retained_synthesis::checks_synthesis) fn holder(
+pub(in crate::retained_synthesis::checks_synthesis) fn bind(
+    incident: IncidentExplanation<RequestParticipant<'_, ActivityObservation>>,
     original: &dyn OriginalProjection<NativeProjection>,
     position: usize,
-    report: &PageTaskHolderReport,
-    entry: &PageTaskHolderExplanation,
-) -> Result<Option<DerivedIncidentQuery>> {
-    if report.target_state != Some(PageWriterTargetState::CurrentMapped)
-        || entry.request_state != PageWaitRequestState::SameStatement
-        || entry.wait_state != PageWaitRelation::OriginalObserved
-        || entry.relation != PageTaskHolderRelation::QualifiedRequest
-    {
-        return Ok(None);
+) -> Result<IncidentExplanation<DerivedIncidentQuery>> {
+    let mut resolved = incident.try_map_queries(|participant| bind_request(original, position, participant))?;
+    deduplicate(&mut resolved.candidates)?;
+    deduplicate(&mut resolved.culprits)?;
+    Ok(resolved)
+}
+
+pub(in crate::retained_synthesis::checks_synthesis) fn bind_request(
+    original: &dyn OriginalProjection<NativeProjection>,
+    position: usize,
+    participant: RequestParticipant<'_, ActivityObservation>,
+) -> Result<DerivedIncidentQuery> {
+    match participant {
+        RequestParticipant::Statement { request, sql } => {
+            Ok(queries::from_qualified_statement(request, sql, original.reference(position)?))
+        }
+        RequestParticipant::Actor { request, role } => actor(
+            original,
+            position,
+            DerivedQueryIdentity::Activity { actor: request.key.clone(), statement: None },
+            role,
+            queries::qualified_caller(request, &original.reference(position)?),
+        ),
     }
-    let Some(request) = &entry.request else { return Err(locate_error!(invalid())) };
-    let TelemetryRecord::Operational(crate::Observation {
-        body:
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageTaskHolders(
-                observation,
-            ))),
-        ..
-    }) = &original.records().get(position).ok_or_else(|| locate_error!(invalid()))?.row().record
-    else {
-        return Err(locate_error!(invalid()));
-    };
-    let point = match entry.bound {
-        culprit_mssql::request_work::page_waits::report::holders::PageTaskHolderBound::Before => &observation.before,
-        culprit_mssql::request_work::page_waits::report::holders::PageTaskHolderBound::After => &observation.after,
-    };
-    let native = point
-        .holder
-        .request
-        .as_ref()
-        .filter(|native| native.key == *request)
-        .ok_or_else(|| locate_error!(invalid()))?;
-    let caller = queries::qualified_caller(native, &original.reference(position)?);
-    actor(
-        original,
-        position,
-        DerivedQueryIdentity::Activity { actor: request.clone(), statement: None },
-        DerivedCausalRoleKind::NativeReportedTaskHolder,
-        caller,
-    )
-    .map(Some)
 }

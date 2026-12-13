@@ -8,6 +8,7 @@ use crate::{
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::replication::recovery::{RecoveryRead, validate_recovery_execution, validate_recovery_focus};
+use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_protocol::LocalResourceReadScope;
 use culprit_protocol::request_work::NativeRequestOrigin;
 
@@ -71,10 +72,9 @@ fn bind_recovery_read(read: RecoveryRead, request: &CollectionRequest) -> Result
     Ok(FrozenObservation { description, records: vec![record] })
 }
 
-pub fn bind_recovery_capture<W: Send + 'static>(
-    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = RecoveryRead, Work = W>>,
+pub fn bind_recovery_capture(
+    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = RecoveryRead, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-    work: fn(W) -> ReadWorkMetrics,
-) -> Result<FrozenSource<BoundFrozenReader<RecoveryRead, W>>> {
-    FrozenSource::new(BoundFrozenReader::new(reader, bind_recovery_read, work), request)
+) -> Result<FrozenSource<BoundFrozenReader<RecoveryRead, SourceReadMetrics>>> {
+    FrozenSource::new(BoundFrozenReader::new(reader, bind_recovery_read), request)
 }

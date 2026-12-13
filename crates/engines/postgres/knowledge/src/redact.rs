@@ -66,7 +66,7 @@ impl<Setting, Row, Focus, Actor, Original, Conflicts, Replay>
         Row: SchedulerRow,
     {
         match self {
-            Self::TimescaleJobs { snapshot, .. } => snapshot.visit_sensitive(visit),
+            Self::TimescaleJobs { snapshot, .. } => visit_scheduler_snapshot(snapshot, visit),
             Self::LogFailures(evidence) => visit_log_failures(evidence, visit),
             _ => {}
         }
@@ -83,7 +83,7 @@ impl<Setting, Row, Focus, Actor, Original, Conflicts, Replay>
     {
         match self {
             Self::TimescaleJobs { snapshot, read_complete } => {
-                if snapshot.redact_for_sharing(*read_complete, lookup).is_err() {
+                if redact_scheduler_snapshot(snapshot, *read_complete, lookup).is_err() {
                     return FactShareDisposition::DropAndRecordUnavailable {
                         order: 3,
                         source: TIMESCALE_JOBS_SOURCE,
@@ -155,33 +155,35 @@ pub trait SharedSchedulerRow: SchedulerRow {
     fn redact_scheduler_row(&mut self, lookup: &StampLookup<'_>) -> Result<()>;
 }
 
-impl<Row: SchedulerRow> TimescaleJobsSnapshot<Row> {
-    pub fn visit_sensitive(&self, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-        visit_read_context(&self.context, visit);
-        for row in &self.observations {
-            match row.scheduler_point() {
-                Some((_, _, TimescaleJobPoint::State(point))) => visit_timescale_job_state(point, visit),
-                Some((_, _, TimescaleJobPoint::Run(point))) => visit_timescale_job_run(point, visit),
-                Some((_, _, TimescaleJobPoint::Aggregate(point))) => visit_timescale_continuous_aggregate(point, visit),
-                None => {}
-            }
+pub fn visit_scheduler_snapshot<Row: SchedulerRow>(
+    snapshot: &TimescaleJobsSnapshot<Row>,
+    visit: &mut dyn FnMut(SensitiveKind, &str),
+) {
+    visit_read_context(&snapshot.context, visit);
+    for row in &snapshot.observations {
+        match row.scheduler_point() {
+            Some((_, _, TimescaleJobPoint::State(point))) => visit_timescale_job_state(point, visit),
+            Some((_, _, TimescaleJobPoint::Run(point))) => visit_timescale_job_run(point, visit),
+            Some((_, _, TimescaleJobPoint::Aggregate(point))) => visit_timescale_continuous_aggregate(point, visit),
+            None => {}
         }
     }
+}
 
-    /// A rewritten key must never repair an invalid input or leave a stale key behind.
-    pub fn redact_for_sharing(&mut self, read_complete: bool, lookup: &StampLookup<'_>) -> Result<()>
-    where
-        Row: SharedSchedulerRow,
-    {
-        if !self.is_valid_read(read_complete) {
-            return Err(CollectionStop::InvalidPage.error());
-        }
-        redact_read_context(&mut self.context, lookup);
-        for row in &mut self.observations {
-            row.redact_scheduler_row(lookup)?;
-        }
-        self.is_valid_read(read_complete).then_some(()).ok_or_else(|| CollectionStop::InvalidPage.error())
+/// A rewritten key must never repair an invalid input or leave a stale key behind.
+pub fn redact_scheduler_snapshot<Row: SharedSchedulerRow>(
+    snapshot: &mut TimescaleJobsSnapshot<Row>,
+    read_complete: bool,
+    lookup: &StampLookup<'_>,
+) -> Result<()> {
+    if !snapshot.is_valid_read(read_complete) {
+        return Err(CollectionStop::InvalidPage.error());
     }
+    redact_read_context(&mut snapshot.context, lookup);
+    for row in &mut snapshot.observations {
+        row.redact_scheduler_row(lookup)?;
+    }
+    snapshot.is_valid_read(read_complete).then_some(()).ok_or_else(|| CollectionStop::InvalidPage.error())
 }
 
 pub fn visit_timescale_job_state(point: &TimescaleJobState, visit: &mut dyn FnMut(SensitiveKind, &str)) {

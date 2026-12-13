@@ -1,7 +1,10 @@
 //! Qualify the retained parent before a grant lookup, and bind its exact native participant closure on return.
 
 use crate::telemetry::NativeDataset;
+use crate::telemetry::RequestFocusPolicy;
+use crate::telemetry::SnapshotInput;
 use culprit_mssql::request_work::participant::MssqlRequestFocus;
+use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::{FocusSourceState, RequestMemoryMembership};
 
@@ -44,13 +47,12 @@ pub fn grant_request(request: &CollectionRequest) -> Result<Option<GrantLookup>>
     match &request.selection {
         CollectionSelection::Snapshot {
             dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
-            source: None,
-            target: None,
-            partition: None,
-            focus,
-        } => match focus {
+            input,
+        } => match input {
             None => Ok(None),
-            Some(SnapshotSelectionFocus::Request(focus)) => grant_lookup(focus, None).map(Some),
+            Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(focus), partition: None }) => {
+                grant_lookup(focus, None).map(Some)
+            }
             _ => Err(invalid()),
         },
         CollectionSelection::SourceRead { focus, execution } => {
@@ -107,9 +109,12 @@ fn bind_grant_read(read: GrantRead, request: &CollectionRequest) -> Result<Froze
     };
     let mut partition = context.partition.clone();
     let observation = match (&request.selection, participants) {
-        (CollectionSelection::Snapshot { focus: None, .. }, None) => SourceObservation::plain_snapshot(snapshot),
+        (CollectionSelection::Snapshot { input: None, .. }, None) => SourceObservation::plain_snapshot(snapshot),
         (
-            CollectionSelection::Snapshot { focus: Some(SnapshotSelectionFocus::Request(parent)), .. },
+            CollectionSelection::Snapshot {
+                input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(parent), .. }),
+                ..
+            },
             Some(participants),
         ) => {
             let result = bind_grant_participants(
@@ -158,10 +163,9 @@ fn bind_grant_read(read: GrantRead, request: &CollectionRequest) -> Result<Froze
     Ok(FrozenObservation { description, records })
 }
 
-pub fn bind_grant_capture<W: Send + 'static>(
-    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = GrantRead, Work = W>>,
+pub fn bind_grant_capture(
+    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = GrantRead, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-    work: fn(W) -> ReadWorkMetrics,
-) -> Result<FrozenSource<BoundFrozenReader<GrantRead, W>>> {
-    FrozenSource::new(BoundFrozenReader::new(reader, bind_grant_read, work), request)
+) -> Result<FrozenSource<BoundFrozenReader<GrantRead, SourceReadMetrics>>> {
+    FrozenSource::new(BoundFrozenReader::new(reader, bind_grant_read), request)
 }

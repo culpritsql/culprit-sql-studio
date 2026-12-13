@@ -1,33 +1,14 @@
 //! The native selection supplies its existing prerequisite captures to the outbox.
 use crate::telemetry::ReadWorkMetrics;
 use crate::telemetry::{BuiltinCaptureFiles, CollectionRead, CollectionRequest, SourceCompletion, TelemetrySource};
-use crate::telemetry::{
-    CollectionDescription, CollectionSelection, DiagnosticFocus, ObservationReferences, TelemetryRecord,
-};
+use crate::telemetry::{CollectionDescription, DiagnosticFocus, ObservationReferences, TelemetryRecord};
 use crate::telemetry::{DiagnosticInvestigationIntent, DiagnosticInvestigationLineage};
 use culprit_model::{CaptureIdentity, Result, error_detail::CollectionStop, locate_error};
 use culprit_protocol::SourceShutdown;
 use culprit_protocol::{
     PagePrerequisite, ReferenceCoverage, TelemetryStream,
-    collector_outbox::{CapturePrerequisites, CaptureReadDomain, CaptureReferences, CaptureSource, RecordReferences},
+    collector_outbox::{CaptureReadDomain, CaptureReferences, CaptureSource, RecordReferences},
 };
-
-impl CapturePrerequisites for CollectionSelection {
-    fn visit_capture_prerequisites(&self, visit: &mut dyn FnMut(&CaptureIdentity)) {
-        // A direct focus and an interpreted diagnostic focus can carry distinct prerequisites.
-        if let Some(focus) = self.focus() {
-            visit(&focus.parent.capture);
-        }
-        if let Some(focus) = DiagnosticFocus::from_selection(self) {
-            for reference in focus.references() {
-                visit(&reference.capture);
-            }
-        }
-        if let Some(PagePrerequisite::Tasks { activity, .. }) = self.page_prerequisite() {
-            visit(&activity.capture);
-        }
-    }
-}
 
 impl RecordReferences<TelemetryRecord> for ObservationReferences {
     fn accepts(&self, row: &TelemetryRecord) -> bool {
@@ -50,6 +31,23 @@ impl CaptureReferences<TelemetryRecord> for ObservationReferences {
 }
 
 impl CaptureReadDomain for BuiltinCaptureFiles {
+    fn visit_capture_prerequisites(request: &CollectionRequest, visit: &mut dyn FnMut(&CaptureIdentity)) {
+        // A direct focus and an interpreted diagnostic focus can carry distinct prerequisites.
+        if let Some(focus) = request.focus() {
+            visit(&focus.parent.capture);
+        }
+        if let Some(focus) = DiagnosticFocus::from_selection(&request.selection) {
+            for reference in focus.references() {
+                visit(&reference.capture);
+            }
+        }
+        if let Some(PagePrerequisite::Tasks { activity, .. }) =
+            request.selection.snapshot_target().and_then(crate::facts::EngineFact::page_prerequisite)
+        {
+            visit(&activity.capture);
+        }
+    }
+
     type Session = dyn TelemetrySource;
     type Intent = DiagnosticInvestigationIntent;
     type References = ObservationReferences;

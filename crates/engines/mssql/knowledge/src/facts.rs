@@ -8,6 +8,7 @@ use crate::agent_jobs::{
     MssqlAgentJobsSnapshot, MssqlAgentStep,
 };
 use crate::catalog::database_properties::{DatabasePropertiesObservation, DatabasePropertiesRead};
+use crate::operations::change_capture::history::RecordedChangeCaptureHistories;
 use crate::plan_cache::definitions::{MssqlCachedDefinition, MssqlRetainedPlanDefinition};
 use crate::plan_cache::grants::StatementGrantStatistics;
 use crate::plan_cache::memory::{CacheEntryMemoryFocus, MssqlCacheEntryMemory};
@@ -29,10 +30,12 @@ use crate::resources::instance::MssqlInstanceResourceObservation;
 use crate::resources::pool::{MssqlPoolCurrentAuthority, settings::MssqlPoolSettingsMembership};
 use crate::resources::readable_history::MssqlReadableResourceHistory;
 use crate::resources::session_read::MssqlSessionReadWork;
+use crate::resources::session_read::qualification::accounting::MssqlQualificationReadWork;
 use crate::workload_advice::capture::TuningEvidence;
 use crate::workload_advice::originals::{NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation};
 use culprit_model::plan::DefinitionPayload;
 use culprit_model::resources::FileIoCounters;
+use culprit_protocol::capture_history::RecordedRead;
 
 use crate::backup_history::{MssqlBackupHistoryObservation, MssqlBackupHistoryScope};
 use crate::catalog::check_constraints::MssqlCheckConstraint;
@@ -67,14 +70,19 @@ use crate::source_read::MssqlQuestion;
 use crate::workload_advice::AutomaticTuningOption;
 use culprit_model::NativeIdentity;
 use culprit_mssql_portable::plan::{MssqlExtendedEventObservation, MssqlObjectIdentity};
-use culprit_protocol::redact::{FactShareDisposition, WithholdRecordedRead};
+use culprit_protocol::redact::FactShareDisposition;
 use culprit_protocol::{DefinitionFields, DiagnosticCaptureRef, NativeReadContext, StatementPayload};
 
 mod definitions;
+pub mod snapshot;
 use crate::replication::recovery::MssqlReadableSecondaryRecoveryPoint;
 use crate::request_work::{
     compiler::focus::ActivityCompilationAdmissionFocusResult, memory::focused::ActivityRequestMemoryFocusResult,
     page_waits::focus::ActivityWaitFocusResult,
+};
+use crate::{
+    operations::transactions::CleanupSnapshot, query_store::compilation::capture::CompilationSnapshot,
+    request_work::compiler::snapshot::CompilerAdmissionSnapshot, resources::space::read::StorageRead,
 };
 use culprit_mssql_portable::reports::page_holders::ActivityRequestSelector;
 use culprit_protocol::activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession};
@@ -88,20 +96,13 @@ use ts_rs::TS;
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
 pub enum MssqlFact<
     Request,
-    RecordedOperationalRead,
-    RecordedManagedInstanceResourceRead,
-    RecordedPoolSettingsRead,
+    CapturedManagedInstanceResourceRead,
+    CapturedPoolSettingsRead,
     CachedRuntimeRead,
     CapturedOperationalRead,
-    RecordedChangeCaptureHistories,
-    CompilationSnapshot,
     Row,
-    CleanupSnapshot,
-    StorageRead,
-    CompilerAdmissionSnapshot,
-    RecordedPerformanceCounters,
-    RecordedQueryHistoryRead,
-    SessionQualification,
+    CapturedQueryHistoryRead,
+    Session,
 > {
     SourceQuestion(MssqlQuestion),
     FocusedRequestMemoryScope {
@@ -110,35 +111,35 @@ pub enum MssqlFact<
     ReadableSecondaryRecoveryScope,
     // Snapshot & read containers
     IndexedViews(Box<MssqlIndexedViewCatalog>),
-    IndexedViewOriginal(RecordedOperationalRead),
-    IndexConfiguration(RecordedOperationalRead),
-    ManagedInstanceResources(Box<RecordedManagedInstanceResourceRead>),
-    PoolSettings(Box<RecordedPoolSettingsRead>),
+    IndexedViewOriginal(RecordedRead<CapturedOperationalRead>),
+    IndexConfiguration(RecordedRead<CapturedOperationalRead>),
+    ManagedInstanceResources(Box<RecordedRead<CapturedManagedInstanceResourceRead>>),
+    PoolSettings(Box<RecordedRead<CapturedPoolSettingsRead>>),
     CachedRuntime(Box<CachedRuntimeRead>),
     MemoryClerks(Box<CapturedOperationalRead>),
-    TableMemory(RecordedOperationalRead),
-    FullTextPopulation(RecordedOperationalRead),
-    ChangeCapture(Box<RecordedChangeCaptureHistories>),
-    NumaNodes(RecordedOperationalRead),
-    ProcessCpuOriginal(RecordedOperationalRead),
+    TableMemory(RecordedRead<CapturedOperationalRead>),
+    FullTextPopulation(RecordedRead<CapturedOperationalRead>),
+    ChangeCapture(Box<RecordedChangeCaptureHistories<CapturedOperationalRead>>),
+    NumaNodes(RecordedRead<CapturedOperationalRead>),
+    ProcessCpuOriginal(RecordedRead<CapturedOperationalRead>),
     TempdbMetadataMemory(Box<CapturedOperationalRead>),
     HyperscaleLogComponents(Box<CapturedOperationalRead>),
-    QueryCompilation(Box<CompilationSnapshot>),
+    QueryCompilation(Box<CompilationSnapshot<Row>>),
     AgentJobs {
         snapshot: Box<MssqlAgentJobsSnapshot<Row>>,
         read_complete: bool,
     },
     ExtendedEvents(Box<MssqlExtendedEventsSnapshot>),
     MemoryFailures(Box<MemoryFailureSnapshot>),
-    Cleanup(Box<CleanupSnapshot>),
-    Storage(Box<StorageRead>),
+    Cleanup(Box<CleanupSnapshot<Row>>),
+    Storage(Box<StorageRead<Row>>),
     DatabasePropertiesRead(Box<DatabasePropertiesRead>),
     PageWaits(Box<PageWaitSnapshot<Request>>),
     TaskSpaceRead(Box<TaskSpaceSnapshot<Request>>),
-    CompilerAdmission(Box<CompilerAdmissionSnapshot>),
-    DatabasePerformanceCounters(Box<RecordedPerformanceCounters>),
-    RuntimeFragments(Box<RecordedQueryHistoryRead>),
-    QueryWaitFragments(Box<RecordedQueryHistoryRead>),
+    CompilerAdmission(Box<CompilerAdmissionSnapshot<Row>>),
+    DatabasePerformanceCounters(Box<RecordedRead<CapturedOperationalRead>>),
+    RuntimeFragments(Box<RecordedRead<CapturedQueryHistoryRead>>),
+    QueryWaitFragments(Box<RecordedRead<CapturedQueryHistoryRead>>),
 
     // Operational sample rows
     MssqlDatabaseFile(Box<MssqlDatabaseFile>),
@@ -200,7 +201,7 @@ pub enum MssqlFact<
     GeoLink(Box<GeoReplicationSample>),
     HyperscaleReplica(Box<MssqlHyperscaleReplica>),
     AzureReplicaState(Box<MssqlAzureReplicaState>),
-    MssqlSessionReadWork(Box<MssqlSessionReadWork<SessionQualification>>),
+    MssqlSessionReadWork(Box<MssqlSessionReadWork<MssqlQualificationReadWork<Session>>>),
 
     // Source-observation header scopes
     MssqlReadableResources(Box<MssqlReadableResourceHistory>),
@@ -284,37 +285,23 @@ pub enum MssqlFact<
 impl<
     NativeSession: RequestSession,
     Lock: ActivityLock,
-    RecordedOperationalRead,
-    RecordedManagedInstanceResourceRead,
-    RecordedPoolSettingsRead,
+    CapturedManagedInstanceResourceRead,
+    CapturedPoolSettingsRead,
     CachedRuntimeRead,
     CapturedOperationalRead,
-    RecordedChangeCaptureHistories,
-    CompilationSnapshot,
     Row,
-    CleanupSnapshot,
-    StorageRead,
-    CompilerAdmissionSnapshot,
-    RecordedPerformanceCounters,
-    RecordedQueryHistoryRead,
-    SessionQualification,
+    CapturedQueryHistoryRead,
+    Session,
 >
     MssqlFact<
         RequestPoint<NativeSession, Lock>,
-        RecordedOperationalRead,
-        RecordedManagedInstanceResourceRead,
-        RecordedPoolSettingsRead,
+        CapturedManagedInstanceResourceRead,
+        CapturedPoolSettingsRead,
         CachedRuntimeRead,
         CapturedOperationalRead,
-        RecordedChangeCaptureHistories,
-        CompilationSnapshot,
         Row,
-        CleanupSnapshot,
-        StorageRead,
-        CompilerAdmissionSnapshot,
-        RecordedPerformanceCounters,
-        RecordedQueryHistoryRead,
-        SessionQualification,
+        CapturedQueryHistoryRead,
+        Session,
     >
 {
     pub fn retained_catalog_dataset<D>(&self) -> Option<culprit_protocol::DatasetFields<D>> {
@@ -685,17 +672,7 @@ impl<
     }
 
     /// Withhold originals whose indivisible receipts cannot authorize a rewritten body.
-    pub fn withdraw_for_sharing(
-        &mut self,
-        withdraw_changes: impl FnOnce(&mut RecordedChangeCaptureHistories),
-    ) -> FactShareDisposition
-    where
-        RecordedManagedInstanceResourceRead: WithholdRecordedRead,
-        RecordedOperationalRead: WithholdRecordedRead,
-        RecordedPerformanceCounters: WithholdRecordedRead,
-        RecordedPoolSettingsRead: WithholdRecordedRead,
-        RecordedQueryHistoryRead: WithholdRecordedRead,
-    {
+    pub fn withdraw_for_sharing(&mut self) -> FactShareDisposition {
         match self {
             Self::ManagedInstanceResources(read) => {
                 read.withhold_for_sharing(culprit_model::message!("view.mi_resources.sharing_withheld"))
@@ -730,7 +707,7 @@ impl<
             Self::DatabasePerformanceCounters(read) => {
                 read.withhold_for_sharing(culprit_model::message!("view.performance_counters.sharing_withheld"))
             }
-            Self::ChangeCapture(read) => withdraw_changes(read),
+            Self::ChangeCapture(read) => read.withdraw_for_sharing(),
             Self::HyperscaleLogComponents(_) => {
                 return FactShareDisposition::DropAndRecordUnavailable {
                     order: 0,
@@ -1006,16 +983,47 @@ impl<
             .ok_or_else(|| culprit_model::error_detail::DeliveryProblem::Integrity.error())
     }
 
-    /// The host binds only its own request-focus types. Declared captures are published
-    /// through their selected registration, never through an unattached native scope.
+    /// Only explicitly published fields may cross from a private capture into analytical coverage.
+    /// Selected operations publish through their registration instead of an unattached scope.
     pub fn published_snapshot<'a, D: Serialize>(
         &'a self,
         snapshot: &'a culprit_protocol::StateSnapshotDescription<D>,
-    ) -> culprit_model::Result<Option<impl Serialize + 'a>> {
+    ) -> culprit_model::Result<Option<impl Serialize + 'a>>
+    where
+        RequestPoint<NativeSession, Lock>: Serialize,
+    {
         use crate::columnstore_rowgroups::ColumnstoreSelection;
         use crate::operations::full_text_populations::FullTextSelection;
         use crate::publication::{LocalPointKind, PublishedSnapshot};
         Ok(Some(match self {
+            Self::FocusedRequestMemoryScope { result } => PublishedSnapshot::FocusedRequestMemoryContext {
+                snapshot,
+                focus_key: result.focus.key()?,
+                source: result.source,
+                membership: result.membership,
+            },
+            Self::PageWaitWritersScope { focus, database_writable } => PublishedSnapshot::PageWaitWritersContext {
+                snapshot,
+                focus_key: focus.key()?,
+                database_writable: *database_writable,
+            },
+            Self::PageTaskHoldersScope { focus, database_writable } => PublishedSnapshot::PageTaskHoldersContext {
+                snapshot,
+                focus_key: focus.key()?,
+                database_writable: *database_writable,
+            },
+            Self::FocusedCompilationAdmissionScope { result } => {
+                PublishedSnapshot::FocusedCompilationAdmissionContext {
+                    snapshot,
+                    focus_key: result.focus.key()?,
+                    source: result.source,
+                    membership: result.membership,
+                }
+            }
+            Self::FocusedPageWaitScope { result } => PublishedSnapshot::FocusedPageWaitContext {
+                snapshot,
+                result: Box::new(crate::publication::PublishedPageWait::from_result(result)?),
+            },
             Self::PageWaitTargetsScope { database_writable, original_activity } => {
                 PublishedSnapshot::PageWaitTargetsContext {
                     snapshot,
@@ -1062,6 +1070,26 @@ impl<
             }
             _ => return Ok(None),
         }))
+    }
+
+    pub fn change_capture_family(&self) -> Option<culprit_mssql_portable::capture::MssqlChangeCaptureFamily> {
+        use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
+        match self {
+            Self::MssqlCdc(_) => Some(MssqlChangeCaptureFamily::Cdc),
+            Self::MssqlChangeFeed(_) => Some(MssqlChangeCaptureFamily::ChangeFeed),
+            _ => None,
+        }
+    }
+
+    pub fn bind_jobs(&self, rows: culprit_protocol::scheduler::SchedulerRows<Row>, read_complete: bool) -> Option<Self>
+    where
+        Row: AgentObservation,
+    {
+        let Self::MssqlAgentJobsScope { metadata } = self else {
+            return None;
+        };
+        let snapshot = rows.with_metadata(metadata.as_ref().clone(), read_complete)?;
+        Some(Self::AgentJobs { snapshot, read_complete })
     }
 
     pub fn is_jobs_scope(&self) -> bool {
@@ -1116,6 +1144,20 @@ impl<
     pub fn jobs_context(&self) -> Option<&NativeReadContext> {
         match self {
             Self::AgentJobs { snapshot, .. } => Some(&snapshot.context),
+            _ => None,
+        }
+    }
+
+    pub fn recovery_window(
+        &self,
+    ) -> Option<
+        culprit_protocol::secondary_recovery::RecoveryWindow<
+            '_,
+            ActivityRequestFocus<RequestPoint<NativeSession, Lock>>,
+        >,
+    > {
+        match self {
+            Self::ReadableSecondaryRecovery(point) => point.verified_window(),
             _ => None,
         }
     }

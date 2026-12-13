@@ -219,7 +219,7 @@ fn bind_native_source(
     };
     match source {
         MysqlNativeSource::Frozen(reader) => {
-            Ok(Box::new(FrozenSource::new(BoundFrozenReader::new(reader, bind_mysql_frozen, Into::into), request)?))
+            Ok(Box::new(FrozenSource::new(BoundFrozenReader::new(reader, bind_mysql_frozen), request)?))
         }
         MysqlNativeSource::Paged(reader) => {
             Ok(Box::new(SnapshotSource::new(BoundPagedReader::new(reader, MysqlPageBinding), request)?))
@@ -270,11 +270,12 @@ fn bind_live(owner: ResolvedEngine, reply: LiveReply) -> LiveState {
 #[cfg(test)]
 mod tests {
     use super::{LiveLockWait, LiveReply, ReadObservation, ReaderObserver, SourceShutdown, bind_live};
+    use culprit_core::ProviderReadObservation;
     use culprit_core::telemetry::NativeDataset;
-    use culprit_core::{ProviderReadKind, ProviderReadObservation, ProviderReaderDisposition};
     use culprit_protocol::provider_observation::{
         ProviderReadCoverage, ProviderReadDisposition, ProviderSetupAccounting,
     };
+    use culprit_protocol::provider_observation::{ProviderReadKind, ProviderReaderDisposition};
 
     #[test]
     fn retained_catalog_binding_keeps_qualified_identity_and_exact_non_null_gauges() {

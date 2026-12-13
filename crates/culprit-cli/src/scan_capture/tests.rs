@@ -1,6 +1,7 @@
 //! This is a local ownership/integration proof over controlled native-shaped facts, not native cost qualification.
 
 use culprit_model::{error::Result, error_detail::DeliveryProblem, limits::OperationGuard};
+use culprit_protocol::provider_observation::ProviderReadKind;
 mod change_capture;
 mod hyperscale_log_components;
 mod numa_nodes;
@@ -490,7 +491,7 @@ async fn observed_captured_scan(
     original: CapturedOriginal<'_>,
     cancellation: &CollectionCancellation,
 ) -> Result<Box<Report>> {
-    let owner = workspace.begin_provider_read(culprit_core::ProviderReadKind::Scan)?;
+    let owner = workspace.begin_provider_read(ProviderReadKind::Scan)?;
     let result = super::captured_scan(workspace, args, reader, original, cancellation, owner.operation()?).await;
     owner.finish_call(result).into_result()
 }
@@ -498,13 +499,13 @@ async fn observe<T>(
     workspace: &Workspace,
     start: impl std::ops::AsyncFnOnce(culprit_core::ProviderOperationObservation) -> Result<culprit_core::ProviderCall<T>>,
 ) -> Result<T> {
-    let owner = workspace.begin_provider_read(culprit_core::ProviderReadKind::Scan)?;
+    let owner = workspace.begin_provider_read(ProviderReadKind::Scan)?;
     let result = start(owner.operation()?).await;
     owner.finish_call(result).into_result()
 }
 
 async fn observed_scan(workspace: &Workspace, args: &crate::ScanArgs) -> Result<Box<Report>> {
-    let owner = workspace.begin_provider_read(culprit_core::ProviderReadKind::Scan)?;
+    let owner = workspace.begin_provider_read(ProviderReadKind::Scan)?;
     let result = super::scan(workspace, args, owner.operation()?).await;
     owner.finish_call(result).into_result()
 }

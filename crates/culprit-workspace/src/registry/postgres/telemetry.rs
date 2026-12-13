@@ -1,5 +1,6 @@
 //! Bind the selected PostgreSQL capture to a host request.
 
+use culprit_core::telemetry::SnapshotInput;
 use culprit_postgres_portable::capture::PostgresQuestion;
 
 use super::recipes;
@@ -67,10 +68,7 @@ pub(crate) fn safety_source(
         }
         CollectionSelection::Snapshot {
             dataset: SnapshotDataset::MaintenanceProgress | SnapshotDataset::CurrentRequestWork,
-            source: None,
-            focus: Some(SnapshotSelectionFocus::Request(_)),
-            target: None,
-            partition: None,
+            input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(_), partition: None }),
         } => progress::profile_source(driver, request, profile),
         _ => Err(CollectionStop::SourceChanged.error()),
     }
@@ -93,7 +91,7 @@ pub(super) fn job_source(driver: &PostgresProvider, request: &CollectionRequest)
     let mut request = request.clone();
     request.budget = job_budget(&request.budget);
     let reader = driver.read_jobs(request.budget.clone());
-    Ok(Box::new(FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_jobs, Into::into), &request)?))
+    Ok(Box::new(FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_jobs), &request)?))
 }
 
 #[cfg(test)]

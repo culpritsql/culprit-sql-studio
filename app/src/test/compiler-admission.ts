@@ -50,7 +50,7 @@ export function compilerWaiter(): Observation {
   });
 }
 
-export function compilerAdmissionEvidence(observations = [compilerWaiter(), compilerGateway()]): CompilerAdmissionSnapshot {
+export function compilerAdmissionEvidence(observations = [compilerWaiter(), compilerGateway()]): CompilerAdmissionSnapshot<Observation> {
   return { source: COMPILER_ADMISSION_SOURCE, context: null, observations };
 }
 

@@ -5,7 +5,44 @@ use culprit_model::time::canonical_time;
 use culprit_model::{SourceState, StateSourceCoverage, format, t};
 use culprit_protocol::{CollectionTarget, ObservationReadContext, SourcePartition};
 
-use crate::resources::files::MssqlDatabaseFile;
+use crate::resources::{
+    files::{MssqlDatabaseFile, StorageFileSizeBasis},
+    space::{
+        StoragePopulation,
+        read::{StorageEvidence, StorageRead, StorageRow},
+    },
+};
+
+impl<Sample: StorageEvidence> StorageRead<Sample> {
+    pub fn file_census(&self) -> Option<Read<'_>> {
+        let source = self
+            .sources
+            .iter()
+            .find(|source| source.source == crate::pressure_checks::allocation::FILE_CAPACITY_SOURCE)?;
+        let rows = self
+            .observations
+            .iter()
+            .filter(|row| row.sample_identity().source.as_str() == source.source)
+            .map(|row| match row.storage_row().map(|point| point.row) {
+                Some(StorageRow::DatabaseFile(file)) => Row::File(File {
+                    kind: file.kind,
+                    observed_at: &file.observed_at,
+                    database_id: &file.native_database_id,
+                    allocated_size: file.size_basis == StorageFileSizeBasis::Allocated,
+                    size_pages: &file.size_pages,
+                    used_pages: file.used_pages.as_deref(),
+                }),
+                Some(StorageRow::OperationalSpace(space))
+                    if space.population == StoragePopulation::WritableOnlineDataFilegroups =>
+                {
+                    Row::WritableDataFilegroups { observed_at: &space.observed_at }
+                }
+                _ => Row::Other,
+            })
+            .collect();
+        Some(Read { target: &self.target, context: &self.context, source, rows })
+    }
+}
 
 #[derive(Clone, Copy)]
 pub struct File<'a> {

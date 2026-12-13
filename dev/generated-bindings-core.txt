@@ -8,14 +8,13 @@ ActivityReferenceCoverage.ts
 AdviceDisposition.ts AdviceFacts.ts
 ApplicationAdvice.ts AutomaticTuningOption.ts
 BlockingReport.ts
-CachedPlanEntry.ts CachedPlanIdentity.ts CachedPlanLimit.ts CachedPlanLimitation.ts
-CachedPlanPayload.ts CachedPlanReport.ts CachedRuntimeRead.ts CachedRuntimeReadOrigin.ts
+CachedPlanIdentity.ts
+CachedRuntimeRead.ts CachedRuntimeReadOrigin.ts
 CapturedManagedInstanceResourceRead.ts CapturedOperationalRead.ts CapturedPoolSettingsRead.ts
 CapturedPosition.ts CapturedQueryHistoryRead.ts CapturedQueryHistoryRow.ts CapturedReadRef.ts
 CapturedRecordReference.ts CapturedSnapshotOrigin.ts CapturedSnapshotPosition.ts CapturedSourceAcquisition.ts
 CapturedStreamRows.ts CatalogObjectRef.ts Category.ts CategoryCount.ts
 CleanupHolder.ts
-CleanupSnapshot.ts
 CollectedBackupHistoryAnalysis.ts
 CollectedBlockingAnalysis.ts CollectedCacheEntryMemoryAnalysis.ts CollectedCachedPlanAnalysis.ts
 CollectedCdcAnalysis.ts CollectedChangeFeedAnalysis.ts CollectedCleanupAnalysis.ts
@@ -30,7 +29,7 @@ CollectedMaintenanceBlockingAnalysis.ts CollectedMaintenanceProgressAnalysis.ts
 CollectedManagedInstanceResourceAnalysis.ts CollectedMemoryClerkAnalysis.ts
 CollectedMemoryParticipantsAnalysis.ts CollectedPageServerReadsAnalysis.ts CollectedPageTaskHolderAnalysis.ts
 CollectedPageWaitAnalysis.ts CollectedPageWaitWriterAnalysis.ts CollectedPerformanceCounterAnalysis.ts
-CollectedPoolSettingsAnalysis.ts CollectedQueryAnalysis.ts CollectedQueryAnalysisResult.ts
+CollectedPoolSettingsAnalysis.ts
 CollectedQueryWindowAnalysis.ts CollectedReplicationAnalysis.ts CollectedRetainedFailureAnalysis.ts
 CollectedRuntimeDistributionAnalysis.ts CollectedSessionCensusAnalysis.ts
 CollectedSourceOverheadAnalysis.ts CollectedStatementGrantAnalysis.ts CollectedStatementWorkAnalysis.ts
@@ -38,11 +37,9 @@ CollectedStorageAnalysis.ts CollectedSuspectPageHistoryAnalysis.ts CollectedTabl
 CollectedTableMemoryAnalysis.ts CollectedTableTemporalAnalysis.ts CollectedTaskSpaceAnalysis.ts
 CollectedTempdbMetadataMemoryAnalysis.ts CollectedTuningAnalysis.ts CollectedWaitCounterAnalysis.ts
 CollectedWindowSection.ts
-CollectionDescription.ts CollectionRequest.ts
-CollectionResource.ts CollectionSelection.ts CollectionStatus.ts
+CollectionDescription.ts
+CollectionResource.ts CollectionStatus.ts
 CommitPipelineFact.ts
-CompilationSnapshot.ts
-CompilerAdmissionSnapshot.ts
 Confidence.ts
 ConnectionOutcomeSnapshot.ts
 ConnectionSecurity.ts ConnectionSecurityInfo.ts ContentionBaseline.ts
@@ -61,8 +58,8 @@ DiagnosticCaptureRef.ts
 DiagnosticEpisode.ts DiagnosticEvidenceRef.ts DiagnosticExecutionBinding.ts DiagnosticFocus.ts
 DiagnosticInputQualification.ts DiagnosticInvestigationEvent.ts
 DiagnosticInvestigationIntent.ts DiagnosticInvestigationLineage.ts DiagnosticInvestigationOutcome.ts
-DiagnosticOriginalCondition.ts DiagnosticPopulation.ts DiagnosticRecoveryProof.ts
-DiagnosticReport.ts DiagnosticScope.ts DiagnosticSignal.ts DiagnosticSourceKind.ts
+DiagnosticOriginalCondition.ts DiagnosticRecoveryProof.ts
+DiagnosticReport.ts DiagnosticSignal.ts DiagnosticSourceKind.ts
 DistributionPopulation.ts
 ElapsedTimeExplanation.ts EngineFact.ts
 EscalationBaseline.ts
@@ -70,7 +67,6 @@ FileFeedPosition.ts FileFeedRange.ts
 Finding.ts FindingBloat.ts FindingCause.ts FindingFacts.ts FindingLargeRows.ts
 FindingLockWait.ts FindingLogWrite.ts FindingPlanChange.ts FindingPlanRecommendation.ts FindingRole.ts
 FindingRuntimeVariation.ts FixActionKind.ts FocusedRecipeKind.ts
-FocusedRequestResult.ts
 ForcedPlan.ts ForeignKeyIndex.ts
 HistoricalSourceOverhead.ts
 HyperscaleLogComponentRead.ts Impact.ts
@@ -91,7 +87,7 @@ MssqlAnswer.ts
 MssqlCaptureAnalysis.ts
 MssqlDiagnosticFocus.ts
 MssqlPoolOperationalRead.ts
-MssqlPrerequisite.ts MssqlQualificationReadWork.ts
+MssqlPrerequisite.ts
 MysqlCaptureAnalysis.ts
 NativeLockEvidence.ts NativeLogAnalysis.ts
 NativeLogArtifact.ts NativeLogFormat.ts
@@ -107,30 +103,25 @@ NativeDetail.ts ReportSection.ts SectionSet.ts SharedDetail.ts OriginalObservati
 OutboxEntry.ts OutboxStatus.ts OutputBlockingCase.ts
 OutputBlockingDependency.ts OutputBlockingEvidence.ts
 OutputBlockingReport.ts
-PageWaitWriterExplanation.ts PageWaitWriterReport.ts
 ParallelWorkerCounts.ts
 PlanHistory.ts PlanIndexUse.ts
 PopulationSnapshots.ts PostgresAnswer.ts
 PostgresCopyWorkObservation.ts
 PostgresPrerequisite.ts
 Pressure.ts
-ProviderAcquisitionReport.ts ProviderAcquisitionSummary.ts ProviderFactoryOutcome.ts ProviderFactorySpan.ts
+ProviderAcquisitionReport.ts
 ProviderIncident.ts ProviderIncidentSource.ts
-ProviderReadFailure.ts ProviderReadKind.ts ProviderReaderDisposition.ts
-ProviderReaderSummary.ts
 QueryCosts.ts
 QueryHint.ts QueryHistoryFragment.ts
 QueryProgress.ts QueryRef.ts
 QueryStat.ts
 QueryVariantFamily.ts QueryWaitCoverage.ts
-ReadPhaseAccounting.ts
-ReadWorkMetrics.ts ReadWorkSummary.ts ReadableSecondaryRecoveryAnswer.ts ReadableSecondaryRecoveryReport.ts
+ReadableSecondaryRecoveryAnswer.ts
 RecipeCostScope.ts
 RecipeQualificationState.ts
 RecipeQualificationSummary.ts RecipeSelector.ts RecommendedIndex.ts
-RecordedChangeCaptureHistories.ts RecordedExecutionFocus.ts RecordedExecutionLookup.ts
-RecordedManagedInstanceResourceRead.ts RecordedOperationalRead.ts RecordedPerformanceCounters.ts
-RecordedPoolSettingsRead.ts RecordedProviderAcquisition.ts RecordedQueryHistoryRead.ts
+RecordedExecutionFocus.ts RecordedExecutionLookup.ts
+RecordedProviderAcquisition.ts
 RecordedSourceAcquisition.ts
 ReferenceCoverage.ts
 Replica.ts ReplicaCondition.ts ReplicaRole.ts
@@ -154,7 +145,7 @@ SessionActionRoute.ts
 SessionNativeContext.ts
 SeverityCount.ts Signal.ts SignalStatus.ts SignalUnit.ts
 Snapshot.ts NativeDataset.ts
-SnapshotSelectionFocus.ts SourceAcquisitionSeal.ts
+SourceAcquisitionSeal.ts
 SourceOverheadCaptureSummary.ts SourceOverheadReport.ts
 SourceReadAnswer.ts SourceReadExecutionScope.ts SourceReadFocus.ts
 SourceReadPrerequisite.ts SourceReadQuestion.ts
@@ -164,7 +155,6 @@ StatementGrantReference.ts StatementGrantSnapshot.ts
 StatementQuote.ts
 StatementRuntimeDistribution.ts
 StatementWorkBaseline.ts StatementWorkEntry.ts StatementWorkReport.ts
-StoragePointRef.ts StorageRead.ts
 Subject.ts SubjectKind.ts SuspectPageRow.ts SuspectPagesScope.ts
 TableDdl.ts TableDdlItem.ts
 TableStat.ts TableStorage.ts

@@ -3,9 +3,7 @@
 use culprit_protocol::connection_control::CollectorConnectionObservation;
 use culprit_protocol::settings::SettingObservation;
 #[cfg(test)]
-export_bindings!(CollectionRequest, TelemetryRecord,);
-
-use culprit_mssql::dataset::DatasetRules;
+export_bindings!(TelemetryRecord,);
 
 use culprit_protocol::NativeRecordIdentity;
 pub type CollectionManifest = culprit_protocol::CollectionManifest<
@@ -16,7 +14,7 @@ pub type CollectionManifest = culprit_protocol::CollectionManifest<
 >;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use chrono::DateTime;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -24,21 +22,15 @@ pub use crate::derived_diagnosis::{
     DerivedCaller, DerivedChange, DerivedDiagnosis, DerivedFinding, DerivedIncident, DerivedIncidentQuery,
     DerivedQueryIdentity,
 };
-// Concrete legacy read types remain below their existing names in this module.
 pub use crate::observation::{Observation, ObservationBody};
-use culprit_model::{
-    error::{Error, Result},
-    t,
-};
-use culprit_protocol::{
-    CollectionBudget, CollectionReadFields, SourceCompletionFields, SourceShutdown, TelemetryStream,
-};
+use culprit_model::error::{Error, Result};
+use culprit_protocol::{CollectionReadFields, SourceCompletionFields, SourceShutdown, TelemetryStream};
 
 #[doc(hidden)]
 pub mod publication;
 
 mod primitives;
-use culprit_model::{error_detail::CollectionStop, valid_digest};
+use culprit_model::error_detail::CollectionStop;
 pub use primitives::{ConfiguredConnectionIdentityExt, DatabaseIdentityExt};
 pub(crate) use primitives::{exact_counter, valid_key, valid_utc_instant};
 
@@ -53,9 +45,7 @@ pub use capture_files::BuiltinCaptureFiles;
 mod captured_operational_read;
 mod captured_reference;
 mod captured_snapshot;
-pub use captured_operational_read::{
-    CapturedOperationalRead, MAX_RECORDED_OPERATIONAL_READS, RecordedOperationalRead, append_recorded_operational_read,
-};
+pub use captured_operational_read::{CapturedOperationalRead, RecordedOperationalRead};
 pub use captured_reference::{
     CapturedPosition, CapturedReadBinding, CapturedReadRef, CapturedRecordReference, CapturedStreamRows,
 };
@@ -94,7 +84,7 @@ mod mysql;
 pub(in crate::telemetry) use mssql::compiler_admission;
 pub use mssql::{
     CachedRuntimeRead, CachedRuntimeReadOrigin, CleanupSnapshot, CompilationSnapshot, CompilerAdmissionSnapshot,
-    CompilerWaiterObservation, ExecutionGrantObservation, HyperscaleLogComponentRead, MAX_CLEANUP_OBSERVATIONS,
+    CompilerWaiterObservation, ExecutionGrantObservation, HyperscaleLogComponentRead,
     MssqlCurrentExecutionProfilePoint, MssqlPageTaskHolder, MssqlPageTaskHolderPoint, MssqlPoolOperationalRead,
     MssqlWorkerRequest, MssqlWorkerStarvationPoint, PageTaskHolderFocus, PageTaskHolderObservation,
     PageWaitObservation, PageWaitSnapshot, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation,
@@ -104,13 +94,13 @@ pub use mssql::{
     cached_statement_read_id, cached_statement_read_key, cdc_from_capture, cdc_from_original, cdc_header_is_valid,
     change_feed_from_capture, change_feed_from_original, columnstore_point_fits_source, columnstore_rowgroup_context,
     compilation_baseline_from_observations, compilation_baseline_from_snapshot, compilation_counter_point,
-    compiler_gateway_facts, configured_log_rate_read, execution_profile_fits_source, full_text_population_context,
+    configured_log_rate_read, execution_profile_fits_source, full_text_population_context,
     full_text_populations_from_capture, full_text_populations_from_original, mssql_pool_current_authority,
     page_wait_fits_source, parameter_context_matches_source, request_memory_acquisition_context,
     retained_plan_proofs_match, retained_relational_inputs_match, retained_suspect_pages,
     source_supports_parameter_context, source_supports_relational_inputs, suspect_page_context,
     suspect_page_observation, suspect_page_sample, table_memory_context, table_memory_from_capture,
-    table_memory_from_original, valid_change_capture_header, worker_point_fits_source,
+    table_memory_from_original, worker_point_fits_source,
 };
 pub(crate) use mssql::{
     backup_history_point_fits_source, component_fits_source, component_read, database_file_fits_source,
@@ -137,8 +127,7 @@ mod parallel_workers;
 mod payloads;
 mod performance_counters;
 pub use performance_counters::{
-    RecordedPerformanceCounters, database_performance_context, database_performance_sample_fits_source,
-    resource_governor_fits_source,
+    database_performance_context, database_performance_sample_fits_source, resource_governor_fits_source,
 };
 mod postgres;
 #[cfg(test)]
@@ -191,7 +180,7 @@ pub use source_read::{
 mod state;
 mod statement_counters;
 mod storage;
-pub use storage::{OperationalSpaceExt, StoragePointRef, StorageRead};
+pub use storage::{OperationalSpaceExt, StorageRead};
 mod subject;
 mod task_space;
 mod tuning;
@@ -208,17 +197,14 @@ pub use counter_history::{
     counter_history_depth, counter_history_namespace, counter_history_predecessor, counter_history_predecessors,
     counter_history_series_key, counter_history_source,
 };
-pub use counters::{cpu_profile_header_is_valid, cpu_profile_observation_fits, numa_node_header_is_valid};
-use culprit_model::identity::SharedResourceKind;
+pub use counters::{cpu_profile_header_is_valid, numa_node_header_is_valid};
 use culprit_model::runtime_measurement::{NativeMeasurementKey, WaitMeasurement};
 use culprit_mssql::resources::managed_instance::MssqlManagedInstanceResourceSample;
-use culprit_mssql::resources::pool::settings::MSSQL_POOL_SETTINGS_SOURCE;
+use culprit_protocol::CollectionSubject;
 use culprit_protocol::DeadlockEvent;
 use culprit_protocol::QueryHistoryDescription;
-use culprit_protocol::SourcePartition;
 use culprit_protocol::query_definitions::{PlanDefinition, QueryDefinition};
 use culprit_protocol::wait_semantics::WaitCounterObservation;
-use culprit_protocol::{CollectionSubject, CollectionTarget};
 pub(crate) use current_request_work::request_work_fits_source;
 pub use current_request_work::{
     CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, bind_mysql_request_work, bind_postgres_copy,
@@ -256,10 +242,7 @@ pub use focus::{
     RecordedExecutionFocus, RecordedExecutionLookup, RequestFocusPolicy, plan_page_task_holder_focus,
     plan_page_wait_writer_focus, supports_page_wait_writers,
 };
-pub(crate) use focused_request::focused_request_coverage_fits_context;
-pub use focused_request::{
-    FocusedRequestResult, focused_request_original_scope_matches, focused_request_scope_changed,
-};
+pub use focused_request::FocusedRequestResult;
 pub use identity::ExportedRecord;
 pub use investigation_events::{DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome};
 pub use investigations::{
@@ -282,8 +265,8 @@ pub(crate) use maintenance_progress::{
 pub use monitoring::SourceProfileAdmission;
 pub use observation::{
     ActivityCaptureHeader, CollectionDescription, CollectionSelection, DiagnosticCaptureDescription,
-    FocusedSnapshotHeader, PagedCaptureHeader, SnapshotCaptureHeader, SnapshotSelectionFocus, SourceObservation,
-    SourceObservationEnvelope, TelemetryCollection,
+    FocusedSnapshotHeader, PagedCaptureHeader, SnapshotCaptureHeader, SnapshotInput, SnapshotSelectionFocus,
+    SourceObservation, SourceObservationEnvelope, TelemetryCollection,
 };
 pub use outbox::{OutboxEntry, OutboxStatus};
 pub use read_metrics::{
@@ -314,10 +297,7 @@ pub use settings::{
     CapturedPoolSettingsRead, NativeSettingsContext, NativeSettingsFormat, PostgresSettingsRead,
     RecordedPoolSettingsRead, mssql_pool_settings_membership, validate_mssql_pool_settings_read,
 };
-pub use state::{
-    NativeDataset, PagedSnapshotDescription, SnapshotDataset, StateSnapshotDescription, is_cached_runtime,
-    is_mssql_database_catalog,
-};
+pub use state::{NativeDataset, PagedSnapshotDescription, SnapshotDataset, StateSnapshotDescription};
 pub use statement_counters::{StatementCounterEvidence, StatementCounterSnapshot};
 pub use subject::{CollectionResource, MAX_DISCOVERED_RESOURCES, MAX_RESOURCE_COLLECTIONS, ResourceDiscoveryRequest};
 pub use task_space::{TaskSpaceObservation, TaskSpaceSnapshot};
@@ -325,161 +305,76 @@ pub use tuning::{TuningFact, TuningObservation};
 pub use wait_semantics::WaitCounterBinding;
 pub use yugabyte::StorageWaitObservation;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-pub struct CollectionRequest {
-    pub subject: CollectionSubject,
-    pub selection: CollectionSelection,
-    pub budget: CollectionBudget,
+/// Only admitted focused selections can choose a recipe or a scope.
+enum FocusedSnapshot<'a> {
+    Maintenance(&'a ActivityRequestFocus),
+    CurrentWork(&'a ActivityRequestFocus),
+    Mssql(culprit_mssql::dataset::FocusedSelection<'a, ActivityObservation>),
 }
 
-impl CollectionRequest {
-    pub fn focus(&self) -> Option<&ActivityRequestFocus> {
-        self.selection.focus()
+impl<'a> FocusedSnapshot<'a> {
+    fn bind(
+        dataset: SnapshotDataset,
+        focus: &'a SnapshotSelectionFocus,
+        partition: Option<&'a culprit_protocol::SourcePartition>,
+    ) -> Option<Self> {
+        match (dataset, focus, partition) {
+            (SnapshotDataset::Native(NativeDataset::Mssql(dataset)), focus, partition) => {
+                culprit_mssql::dataset::FocusedSelection::from_parts(dataset, focus, partition).map(Self::Mssql)
+            }
+            (SnapshotDataset::MaintenanceProgress, SnapshotSelectionFocus::Request(request), None) => {
+                Some(Self::Maintenance(request))
+            }
+            (SnapshotDataset::CurrentRequestWork, SnapshotSelectionFocus::Request(request), None) => {
+                Some(Self::CurrentWork(request))
+            }
+            _ => None,
+        }
     }
-    pub fn collection(&self) -> TelemetryCollection {
-        self.selection.collection()
+    fn recipe(&self) -> FocusedRecipeKind {
+        match self {
+            Self::Maintenance(_) => FocusedRecipeKind::MaintenanceProgress,
+            Self::CurrentWork(_) => FocusedRecipeKind::CurrentRequestWork,
+            Self::Mssql(selection) => FocusedRecipeKind::Mssql(selection.recipe()),
+        }
     }
-    pub fn bounds(&self) -> Result<(DateTime<Utc>, DateTime<Utc>)> {
-        let (from, until) = match &self.selection {
-            CollectionSelection::QueryHistory { from, until }
-            | CollectionSelection::ResourceHistory { from, until }
-            | CollectionSelection::DeadlockHistory { from, until } => (from, until),
-            _ => return Err(Error::invalid(t!("collection.invalid_interval"))),
+    fn validate(&self, subject: &CollectionSubject) -> Result<()> {
+        let eligible = match self {
+            Self::Mssql(selection) => return selection.validate(subject),
+            Self::Maintenance(request) => {
+                subject.require_database()?;
+                request.is_valid()
+            }
+            Self::CurrentWork(request) => {
+                subject.require_database()?;
+                request.is_current_request_work_focus()
+            }
         };
-        culprit_protocol::history_bounds(from, until)
+        eligible.then_some(()).ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
+    }
+}
+
+pub type CollectionRequest = culprit_protocol::CollectionRequestFields<CollectionSelection>;
+
+impl culprit_protocol::collection_selection::SnapshotAdmission<ActivityObservation> for NativeDataset {
+    fn permits_settings_source(source: &str, subject: &CollectionSubject) -> bool {
+        culprit_mssql::resources::pool::settings::permits_pool_source(source, subject)
     }
 
-    pub fn validate(&self) -> Result<()> {
-        let binding = match self.selection {
-            CollectionSelection::CollectorConnection { .. } => culprit_protocol::RequestBinding::ConnectionAttempt,
-            _ => culprit_protocol::RequestBinding::Evidence,
-        };
-        binding.validate(&self.subject, &self.budget)?;
-        match &self.selection {
-            CollectionSelection::CollectorConnection { attempt } => {
-                if !attempt.is_valid() {
-                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-                }
-            }
-            CollectionSelection::SourceRead { focus, execution } => {
-                if self.subject != execution.subject()
-                    || !focus.is_valid()
-                    || !execution.accepts_question(focus.question)
-                    || !execution.matches_target(&focus.target)
-                {
-                    return Err(culprit_model::locate_error!(
-                        CollectionStop::InvalidPage.error(),
-                        "telemetry.request.source_read_binding"
-                    ));
-                }
-            }
-            CollectionSelection::Activity { focus: None } => {}
-            CollectionSelection::Activity { focus: Some(focus) } => {
-                self.subject.require_database()?;
-                if !focus.is_blocking_focus() {
-                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-                }
-            }
-            CollectionSelection::Snapshot { dataset, source, focus, target, partition } => {
-                match (dataset, source, focus, target, partition) {
-                    (dataset, None, None, None, None) => match dataset {
-                        SnapshotDataset::Native(NativeDataset::Mssql(dataset)) => {
-                            dataset.validate_plain_subject(&self.subject)?
-                        }
-                        SnapshotDataset::Native(NativeDataset::Mysql(dataset)) => {
-                            dataset.validate_plain_subject(&self.subject)?
-                        }
-                        SnapshotDataset::Jobs => {
-                            if matches!(&self.subject, CollectionSubject::Shared { resource } if resource.kind != SharedResourceKind::Instance)
-                            {
-                                return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-                            }
-                        }
-                        SnapshotDataset::MaintenanceProgress | SnapshotDataset::CurrentRequestWork => {
-                            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-                        }
-                        _ => {}
-                    },
-                    (dataset, Some(source), None, None, None) => {
-                        if !valid_key(source)
-                            || *dataset != SnapshotDataset::Settings
-                            || source != MSSQL_POOL_SETTINGS_SOURCE
-                            || !culprit_mssql::resources::pool::settings::permits_settings_subject(&self.subject)
-                        {
-                            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-                        }
-                    }
-                    (
-                        SnapshotDataset::MaintenanceProgress,
-                        None,
-                        Some(SnapshotSelectionFocus::Request(focus)),
-                        None,
-                        None,
-                    ) => {
-                        self.subject.require_database()?;
-                        if !focus.is_valid() {
-                            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-                        }
-                    }
-                    (
-                        SnapshotDataset::CurrentRequestWork,
-                        None,
-                        Some(SnapshotSelectionFocus::Request(focus)),
-                        None,
-                        None,
-                    ) => {
-                        self.subject.require_database()?;
-                        if !focus.is_current_request_work_focus() {
-                            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-                        }
-                    }
-                    (SnapshotDataset::Native(NativeDataset::Mssql(dataset)), None, Some(focus), None, partition) => {
-                        state::mssql::validate_focused_request(*dataset, self, focus, partition.as_ref())?;
-                    }
-                    (dataset, None, None, Some(target), None) => {
-                        if !target.is_valid_snapshot_selection(&self.subject, *dataset) {
-                            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-                        }
-                    }
-                    _ => {
-                        return Err(culprit_model::locate_error!(
-                            CollectionStop::InvalidPage.error(),
-                            "telemetry.request.snapshot_selection_shape"
-                        ));
-                    }
-                }
-            }
-            CollectionSelection::Diagnostics { parent, controller_version, step_id } => {
-                if !parent.is_valid() || *controller_version == 0 || !valid_digest(step_id) {
-                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-                }
-            }
-            CollectionSelection::DerivedDiagnosis { analysis_id } => {
-                if !valid_digest(analysis_id) {
-                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-                }
-            }
-            CollectionSelection::QueryHistory { .. }
-            | CollectionSelection::ResourceHistory { .. }
-            | CollectionSelection::DeadlockHistory { .. } => {
-                self.bounds()?;
-            }
-        }
-        Ok(())
-    }
-
-    fn validate_shared_participant(&self, focus: &ActivityRequestFocus, partition: &SourcePartition) -> Result<()> {
-        let CollectionSubject::Shared { resource } = &self.subject else {
-            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-        };
-        if !focus.is_valid_for(&self.subject)
-            || !partition.is_valid_for(&CollectionTarget::Shared(resource.clone()))
-            || !matches!(partition, SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) }
-                if member == resource)
-        {
-            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-        }
-        Ok(())
+    fn validate_focus(
+        dataset: SnapshotDataset,
+        focus: &SnapshotSelectionFocus,
+        partition: Option<&culprit_protocol::SourcePartition>,
+        subject: &CollectionSubject,
+    ) -> Result<()> {
+        FocusedSnapshot::bind(dataset, focus, partition)
+            .ok_or_else(|| {
+                culprit_model::locate_error!(
+                    CollectionStop::InvalidPage.error(),
+                    "telemetry.request.snapshot_selection_shape"
+                )
+            })?
+            .validate(subject)
     }
 }
 

@@ -1,15 +1,18 @@
 //! Ordered admission rules for a source description and its collection request.
 use super::{
     ActivityBlockingFocusResult, ActivityCaptureHeader, ActivityRequestFocus, ActivitySnapshotDescription,
-    CaptureIdentity, CollectionDescription, CollectionSelection, CollectionStop, DerivedDiagnosisDescription,
-    DiagnosticCaptureDescription, DiagnosticCaptureRef, FocusedRequestResult, FocusedSnapshotHeader,
-    PagedCaptureHeader, PagedSnapshotDescription, Result, SnapshotCaptureHeader, SnapshotDataset,
-    SnapshotSelectionFocus, SourceObservation, SourcePartition, SourceReadExecutionScope, SourceReadFocus,
-    SourceReadQuestion, StateSnapshotDescription, TelemetryCollection,
+    CollectionDescription, CollectionSelection, CollectionStop, DerivedDiagnosisDescription,
+    DiagnosticCaptureDescription, FocusedRequestResult, FocusedSnapshotHeader, PagedCaptureHeader,
+    PagedSnapshotDescription, Result, SnapshotCaptureHeader, SnapshotDataset, SnapshotSelectionFocus,
+    SourceObservation, SourcePartition, SourceReadExecutionScope, SourceReadFocus, StateSnapshotDescription,
+    TelemetryCollection,
 };
+use crate::telemetry::SnapshotInput;
+use crate::telemetry::SourceReadQuestion;
 use crate::telemetry::{CollectionRequest, invalid_page, require_rule};
-use culprit_model::locate_error;
+use culprit_model::{CaptureIdentity, locate_error};
 use culprit_protocol::CollectionSubject;
+use culprit_protocol::DiagnosticCaptureRef;
 use culprit_protocol::connection_control::CollectorConnectionDescription;
 use culprit_protocol::{SampleHistoryHeader, SourceReadHeader, TelemetryRange};
 
@@ -58,10 +61,8 @@ impl CollectionDescription {
                 },
                 CollectionSelection::Snapshot {
                     dataset,
-                    source: None,
-                    focus: Some(SnapshotSelectionFocus::Request(focus)),
-                    target: None,
-                    partition: None,
+                    input:
+                        Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(focus), partition: None }),
                 },
             ) if (*dataset == SnapshotDataset::MaintenanceProgress && profile.is_none())
                 || (*dataset == SnapshotDataset::CurrentRequestWork && profile.is_some()) =>
@@ -80,7 +81,7 @@ impl CollectionDescription {
                         ),
                     scope: None,
                 },
-                CollectionSelection::Snapshot { dataset, source: None, focus: None, target: None, partition: None },
+                CollectionSelection::Snapshot { dataset, input: None },
             ) => self.matches_completed_snapshot(request, snapshot, *dataset),
             (
                 SourceObservation::PagedSnapshot {
@@ -88,7 +89,7 @@ impl CollectionDescription {
                     header: None | Some(PagedCaptureHeader::Acquisition { .. }),
                     scope: None,
                 },
-                CollectionSelection::Snapshot { dataset, source: None, focus: None, target: None, partition: None },
+                CollectionSelection::Snapshot { dataset, input: None },
             ) => Self::matches_paged_snapshot(snapshot, *dataset),
             _ => self.matches_history_request(request),
         }
@@ -375,7 +376,7 @@ impl CollectionDescription {
     }
 
     fn validate_focused_snapshot_target(&self, focus: &ActivityRequestFocus) -> Result<()> {
-        require_rule(focus.target.telemetry_id().ok() == self.target.telemetry_id().ok(), || {
+        require_rule(focus.target.same_resource(&self.target), || {
             locate_error!(invalid_page(), "telemetry.request.focused_snapshot_target_matches")
         })
     }

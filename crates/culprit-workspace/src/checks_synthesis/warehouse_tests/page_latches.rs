@@ -11,9 +11,10 @@ use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::request_work::page_waits::writers::PageWaitWriterRequest;
 use culprit_mssql::request_work::page_waits::{
     PageWaitRelation, PageWaitRequestState, PageWaitResolution,
-    writers::{MssqlPageWriteAccess, MssqlPageWritePlanProof, PageWriteOperation, PageWriterRelation},
+    writers::{MssqlPageWriteAccess, MssqlPageWritePlanProof, PageWriteOperation},
 };
 use culprit_mssql_portable::reports::focus::FocusSourceState;
+use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 
 use culprit_mssql_portable::reports::page_waits::PageWaitTargetKind;
 
@@ -241,7 +242,7 @@ async fn synthesize_writers(
         resource: focus_clone.waiter.resource.clone(),
     };
     let mut episode = DiagnosticEpisode::start(
-        DiagnosticScope::from_source(act_cap.source()).unwrap(),
+        act_cap.source().diagnostic_scope().unwrap(),
         signal,
         focus_clone.waiter.participant.original_observed_at.clone(),
         waiter_ref.clone(),
@@ -401,7 +402,7 @@ async fn synthesize_focused_page(
     let page_ref = reference(&page_cap, 0);
 
     let mut episode = DiagnosticEpisode::start(
-        DiagnosticScope::from_source(act_cap.source()).unwrap(),
+        act_cap.source().diagnostic_scope().unwrap(),
         DiagnosticSignal::PageWait {
             key: focus.participant.original.key.clone(),
             statement_identity: Some(focus.participant.statement_identity.clone()),
@@ -528,7 +529,7 @@ async fn synthesize_holders(case: PageTaskHolderCase, seq: u64) -> DerivedDiagno
         database_writable: focus_clone.participant.database_writable.unwrap(),
     };
     let mut episode = DiagnosticEpisode::start(
-        DiagnosticScope::from_source(act_cap.source()).unwrap(),
+        act_cap.source().diagnostic_scope().unwrap(),
         signal,
         focus_clone.task.observed_at.clone(),
         page_ref.clone(),
@@ -764,7 +765,7 @@ async fn sequential_leaf_inserts_multiple_writers_and_non_rightmost_or_non_leaf_
         .await;
         let writers_ref = reference(&writers_cap, 0);
         let mut ep = DiagnosticEpisode::start(
-            DiagnosticScope::from_source(act_cap.source()).unwrap(),
+            act_cap.source().diagnostic_scope().unwrap(),
             DiagnosticSignal::PageWait {
                 key: focus_clone.waiter.participant.original.key.clone(),
                 statement_identity: Some(focus_clone.waiter.participant.statement_identity.clone()),
@@ -1060,7 +1061,7 @@ async fn direct_task_holders_resolved_episodes_and_non_mssql_provider_waits_neve
         .await;
         let basis = reference(&cap, 0);
         let ep = DiagnosticEpisode::start(
-            DiagnosticScope::from_source(cap.source()).unwrap(),
+            cap.source().diagnostic_scope().unwrap(),
             DiagnosticSignal::Activity {
                 key: obs_key,
                 condition: ActivityCondition::LongRunning,

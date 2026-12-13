@@ -27,7 +27,7 @@ impl LocalCaptureFixture {
         let original = input.rows.iter().find(|row| matches!(row.row.record, TelemetryRecord::Activity(_))).unwrap();
         let NativeRecordIdentity::Activity(key) = &original.reference.native_key else { unreachable!() };
         let episode = DiagnosticEpisode::start(
-            DiagnosticScope::from_source(&input.source).unwrap(),
+            input.source.diagnostic_scope().unwrap(),
             DiagnosticSignal::Activity {
                 key: key.clone(),
                 condition: ActivityCondition::LongRunning,

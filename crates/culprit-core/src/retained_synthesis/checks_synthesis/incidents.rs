@@ -1,7 +1,7 @@
 use super::{
     CollectionDescription, DerivedIncident, DerivedIncidentQuery, DiagnosticEpisode, DiagnosticOriginalCondition,
-    DiagnosticPopulation, DiagnosticScope, DiagnosticSignal, DiagnosticSourceKind, ExportedRecord, IncidentReferences,
-    NativeReplay, OutputBudget, Result, TelemetryRecord, explanations, invalid, queries,
+    DiagnosticPopulation, DiagnosticSignal, DiagnosticSourceKind, ExportedRecord, IncidentReferences, NativeReplay,
+    OutputBudget, Result, TelemetryRecord, explanations, invalid, queries,
 };
 use crate::evidence::NativeProjection;
 use crate::telemetry::DiagnosticRevision;
@@ -77,7 +77,7 @@ fn contributes_to_episode(
         return Ok(matches);
     }
     let expected = scope.key()?;
-    if DiagnosticScope::from_source(source).and_then(|original| original.key()).is_ok_and(|key| key == expected) {
+    if source.diagnostic_scope().and_then(|original| original.key()).is_ok_and(|key| key == expected) {
         return Ok(true);
     }
     if let Some(report) = &episode.report

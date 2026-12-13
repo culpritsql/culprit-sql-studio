@@ -10,12 +10,8 @@ pub fn compilation_counter_point(row: &crate::Observation) -> Result<Compilation
     if !row.is_valid() {
         return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
     }
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-        crate::facts::MssqlFact::MssqlQueryCompilation(native),
-    )) = &row.body
-    else {
-        return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-    };
+    use culprit_mssql::query_store::compilation::capture::CompilationSample;
+    let native = row.compilation().ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?;
     Ok(CompilationCounterPoint::from_compilation(&row.key, native))
 }
 

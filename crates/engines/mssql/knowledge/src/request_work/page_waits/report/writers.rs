@@ -1,4 +1,19 @@
-//! Pure wording and qualification helpers for SQL Server page-writer reports.
+//! SQL Server page writers are original candidates with native access proof. They do not prove latch ownership.
+use super::super::focus::writers::PageWaitWriterFocus;
+use culprit_model::{Result, locate_error};
+use culprit_protocol::{
+    NativeReadContext,
+    activity::{ActivityLock, RequestPoint, RequestSession},
+};
+
+use super::super::writers::{PageWaitWriterCandidate, PageWaitWriterObservation, PageWaitWriterRequest};
+use culprit_model::NativeActivityIdentity;
+use culprit_protocol::{
+    activity::ActivityIndex,
+    maintenance::{MaintenanceClassification, MaintenanceClassificationIssue},
+};
+use std::collections::BTreeSet;
+
 use culprit_model::i18n::ReportText;
 use culprit_model::{ActivityKey, Error, SourceOutcome, SourceState, t};
 use culprit_model::{
@@ -8,50 +23,162 @@ use culprit_model::{
 
 use super::super::{
     PageWaitRequestState,
-    writers::{MssqlPageWriteAccess, PageWriteOperation, PageWriterRelation, PageWriterTargetState},
+    writers::{PageWriteOperation, PageWriterTargetState},
 };
 use super::insert_hotspot::EndOfLeafInsert;
+use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 
-pub struct WriterWords {
-    pub title: ReportText,
-    pub explanation: ReportText,
-    pub investigation: ReportText,
-    pub verify: ReportText,
+pub type PageWaitWriterReport = culprit_mssql_portable::reports::page_writers::PageWaitWriterReport<
+    culprit_protocol::DiagnosticEvidenceRef,
+    culprit_protocol::NativeReadContext,
+    culprit_protocol::maintenance::MaintenanceClassification,
+>;
+pub type PageWaitWriterExplanation = culprit_mssql_portable::reports::page_writers::PageWaitWriterExplanation<
+    culprit_protocol::DiagnosticEvidenceRef,
+    culprit_protocol::maintenance::MaintenanceClassification,
+>;
+
+struct ObservedWriter<'a, Row> {
+    original: &'a PageWaitWriterRequest,
+    current: &'a PageWaitWriterCandidate<Row>,
+    request: Option<&'a Row>,
+    request_state: PageWaitRequestState,
+    relation: PageWriterRelation,
+    maintenance: MaintenanceClassification,
 }
 
-pub fn invalid() -> Error {
-    Error::invalid(t!("view.page_writers.invalid"))
-}
-
-pub fn title() -> ReportText {
-    ReportText::from(message!("view.page_writers.title"))
-}
-
-pub fn source_state(has_observation: bool, source: Option<&SourceOutcome>) -> Option<SourceState> {
-    source.map(|source| source.state).map(|state| {
-        if !has_observation && matches!(state, SourceState::Collected | SourceState::Empty) {
-            SourceState::Partial
+impl<'a, N: RequestSession, L: ActivityLock> ObservedWriter<'a, RequestPoint<N, L>> {
+    fn admit(
+        original: &'a PageWaitWriterRequest,
+        current: &'a PageWaitWriterCandidate<RequestPoint<N, L>>,
+        engine: culprit_model::ResolvedEngine,
+        disqualified: &BTreeSet<NativeActivityIdentity>,
+    ) -> Self {
+        let request = current.request.as_ref().filter(|request| {
+            request.has_session_generation_authority_for_profile(engine.spec())
+                && !disqualified.contains(&request.key.session)
+        });
+        let request_state = if current.request.is_some() && request.is_none() {
+            PageWaitRequestState::Unverified
         } else {
-            state
-        }
+            current.request_state
+        };
+        let relation = if request_state == PageWaitRequestState::SameStatement {
+            current.relation
+        } else {
+            PageWriterRelation::Unavailable
+        };
+        let maintenance = request.map_or(
+            MaintenanceClassification::Unresolved { reason: MaintenanceClassificationIssue::NoCurrentRequest },
+            MaintenanceClassification::from_activity,
+        );
+        Self { original, current, request, request_state, relation, maintenance }
+    }
+
+    fn has_insert_target(&self) -> bool {
+        self.relation == PageWriterRelation::TargetObjectWrite
+            && self.request.and_then(|request| request.command.as_deref()) == Some("INSERT")
+            && !matches!(self.maintenance, MaintenanceClassification::Maintenance { .. })
+            && self.current.binding.as_ref().is_some_and(|proof| {
+                !proof.accesses.is_empty()
+                    && proof.accesses.iter().all(|access| access.operation == PageWriteOperation::Insert)
+            })
+    }
+}
+
+pub fn explain_writers<N: RequestSession, L: ActivityLock>(
+    focus: &PageWaitWriterFocus<RequestPoint<N, L>>,
+    context: &NativeReadContext,
+    observation: Option<&PageWaitWriterObservation<RequestPoint<N, L>>>,
+    source: Option<&SourceOutcome>,
+    owner: culprit_model::ResolvedEngine,
+) -> Result<PageWaitWriterReport>
+where
+    PageWaitWriterFocus<RequestPoint<N, L>>: serde::Serialize,
+{
+    if !focus.is_valid()
+        || !super::accepts_follow_up(focus.waiter.participant(), &focus.page, context, source, observation.is_some())
+        || observation.is_some_and(|row| !focus.accepts_observation(context, row))
+    {
+        return Err(locate_error!(invalid()));
+    }
+    let limitations = limitations(observation.is_some(), source);
+    culprit_model::engine_access::EngineAccess::admitted(owner).require_owner(context.target.engine())?;
+    let disqualified = ActivityIndex::with_authority(
+        observation
+            .into_iter()
+            .flat_map(|row| row.candidates.iter().filter_map(|candidate| candidate.request.as_ref())),
+        |row| row.has_session_generation_authority_for_profile(owner.spec()),
+    )?
+    .into_disqualified_sessions();
+    let hotspot = observation.and_then(|row| EndOfLeafInsert::from_observation(row, source));
+    let entries = observation
+        .into_iter()
+        .flat_map(|row| focus.candidates.iter().zip(&row.candidates))
+        .map(|(original, current)| {
+            let case = ObservedWriter::admit(original, current, owner, &disqualified);
+            render(case, owner, hotspot)
+        })
+        .collect::<Vec<_>>();
+    let writers = entries.iter().filter(|entry| entry.relation == PageWriterRelation::TargetObjectWrite).count();
+    Ok(PageWaitWriterReport {
+        source_state: super::follow_up_state(observation.is_some(), source),
+        source_reason: source.and_then(|source| source.reason_text().map(str::to_owned)),
+        original_page: focus.page.clone(),
+        original_target: focus.target.clone(),
+        focus_key: focus.key()?,
+        target_state: observation.map(|row| row.target_state),
+        title: ReportText::from(message!("view.page_writers.title")),
+        summary: summary(observation.map(|row| row.target_state), writers, entries.len()),
+        limitations,
+        entries,
     })
 }
 
-pub fn has_insert_target(
-    relation: PageWriterRelation,
-    command: Option<&str>,
-    is_maintenance: bool,
-    accesses: Option<&[MssqlPageWriteAccess]>,
-) -> bool {
-    relation == PageWriterRelation::TargetObjectWrite
-        && command == Some("INSERT")
-        && !is_maintenance
-        && accesses.is_some_and(|accesses| {
-            !accesses.is_empty() && accesses.iter().all(|access| access.operation == PageWriteOperation::Insert)
-        })
+fn render<N: RequestSession, L: ActivityLock>(
+    case: ObservedWriter<'_, RequestPoint<N, L>>,
+    engine: culprit_model::ResolvedEngine,
+    hotspot: Option<EndOfLeafInsert>,
+) -> PageWaitWriterExplanation {
+    let hotspot = hotspot.filter(|_| case.has_insert_target());
+    let ObservedWriter { original, current, request, request_state, relation, maintenance } = case;
+    let WriterWords { title, explanation, investigation, verify } = entry_words(
+        &original.key,
+        request_state,
+        relation,
+        matches!(maintenance, MaintenanceClassification::Maintenance { .. }),
+        hotspot,
+    );
+    PageWaitWriterExplanation {
+        parent: original.parent.clone(),
+        request: original.key.clone(),
+        statement: original.statement_identity.clone(),
+        request_state,
+        relation,
+        sql: request.map(|request| request.statement.clone_redacted_for_grammar(engine.grammar())),
+        client: request.and_then(|request| request.client.clone()),
+        plan_identity: request.and(current.plan_identity.as_ref()).cloned(),
+        accesses: request.and(current.binding.as_ref()).map_or_else(Vec::new, |binding| binding.accesses.clone()),
+        maintenance,
+        title,
+        explanation,
+        investigation,
+        verify,
+    }
 }
 
-pub fn limitations(has_observation: bool, source: Option<&SourceOutcome>) -> Vec<ReportText> {
+struct WriterWords {
+    title: ReportText,
+    explanation: ReportText,
+    investigation: ReportText,
+    verify: ReportText,
+}
+
+fn invalid() -> Error {
+    Error::invalid(t!("view.page_writers.invalid"))
+}
+
+fn limitations(has_observation: bool, source: Option<&SourceOutcome>) -> Vec<ReportText> {
     let mut limitations = vec![
         ReportText::from(message!("view.page_writers.limit.roster")),
         ReportText::from(message!("view.page_writers.limit.access")),
@@ -70,7 +197,7 @@ pub fn limitations(has_observation: bool, source: Option<&SourceOutcome>) -> Vec
     limitations
 }
 
-pub fn summary(target: Option<PageWriterTargetState>, writers: usize, candidates: usize) -> ReportText {
+fn summary(target: Option<PageWriterTargetState>, writers: usize, candidates: usize) -> ReportText {
     target
         .map_or_else(
             || message!("view.page_writers.summary.unavailable"),
@@ -88,7 +215,7 @@ pub fn summary(target: Option<PageWriterTargetState>, writers: usize, candidates
         .into()
 }
 
-pub fn entry_words(
+fn entry_words(
     key: &ActivityKey,
     request_state: PageWaitRequestState,
     relation: PageWriterRelation,

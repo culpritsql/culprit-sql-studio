@@ -53,7 +53,7 @@ impl OwnedRead for Stream {
     fn query_count(&self) -> u32 {
         self.native.query_count()
     }
-    fn read_metrics(&self) -> Option<culprit_read::ClientReadMetrics> {
+    fn read_metrics(&self) -> Option<culprit_protocol::read_metrics::ClientReadMetrics> {
         self.native.read_metrics()
     }
     async fn close(&mut self) -> SourceShutdown {

@@ -3,9 +3,7 @@ use super::{
     StateSourceCoverage,
 };
 use crate::telemetry::NativeDataset;
-use crate::telemetry::{
-    ActivityObservation, DiagnosticScope, ExportedRecord, StateSnapshotDescription, TelemetryRecord,
-};
+use crate::telemetry::{ActivityObservation, ExportedRecord, StateSnapshotDescription, TelemetryRecord};
 use culprit_model::identity::DatabaseIdentity;
 use culprit_model::{
     CaptureIdentity, CaptureRevision, NativeIdentity, NativePlanIdentity, NativeQueryIdentity, SharedResourceIdentity,
@@ -94,7 +92,7 @@ fn actual_members_partition_local_heads_ranges_and_definitions_without_changing_
     assert_ne!(left.captured_range().unwrap().scope_id, right.captured_range().unwrap().scope_id);
     let query = NativeQueryIdentity { query_id: "7".into(), qualifiers: Default::default() };
     assert_ne!(query.definition_id(&left).unwrap(), query.definition_id(&right).unwrap());
-    assert!(!DiagnosticScope::from_source(&left).unwrap().same_member(&DiagnosticScope::from_source(&right).unwrap()));
+    assert!(!left.diagnostic_scope().unwrap().same_member(&right.diagnostic_scope().unwrap()));
 }
 
 #[test]
@@ -111,8 +109,8 @@ fn role_is_observed_state_and_native_restart_changes_scope_without_creating_anot
     let restarted = source(local("member-a", "new-native-start"));
     assert_eq!(original.logical_source_id().unwrap(), restarted.logical_source_id().unwrap());
     assert_ne!(original.captured_range().unwrap().scope_id, restarted.captured_range().unwrap().scope_id);
-    let before = DiagnosticScope::from_source(&original).unwrap();
-    let after = DiagnosticScope::from_source(&restarted).unwrap();
+    let before = original.diagnostic_scope().unwrap();
+    let after = restarted.diagnostic_scope().unwrap();
     assert!(before.same_member(&after));
     assert_ne!(before.key().unwrap(), after.key().unwrap());
 }
@@ -209,7 +207,7 @@ fn wrong_engine_member_and_contradictory_native_epochs_cannot_gain_partition_aut
     };
     frame.epoch = Some("different-native-start".into());
     assert!(!wrong.partition_is_consistent());
-    assert!(DiagnosticScope::from_source(&wrong).is_err());
+    assert!(wrong.diagnostic_scope().is_err());
 }
 
 #[test]

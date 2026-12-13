@@ -47,8 +47,7 @@ fn open(
         request.budget.clone(),
         profile.as_ref().map(SourceProfileGuard::native_guard),
     )?;
-    let frozen =
-        FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_focused_frame, Into::into), &request)?;
+    let frozen = FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_focused_frame), &request)?;
     Ok(match profile {
         Some(guard) => Box::new(culprit_core::read_adapter::GuardedTelemetrySource::new(frozen, guard)),
         None => Box::new(frozen),
@@ -62,10 +61,7 @@ pub(crate) fn fixture_source(
 ) -> Box<dyn TelemetrySource> {
     let (mode, focus) = postgres_progress_focus(request).unwrap();
     let reader = ProgressReader::fixture(io, mode, focus.request_origin().into_owned(), request.budget.clone());
-    Box::new(
-        FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_focused_frame, Into::into), request)
-            .unwrap(),
-    )
+    Box::new(FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_focused_frame), request).unwrap())
 }
 #[cfg(test)]
 mod installed;

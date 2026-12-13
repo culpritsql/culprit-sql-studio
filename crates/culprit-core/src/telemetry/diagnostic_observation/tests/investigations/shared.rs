@@ -9,6 +9,7 @@ use super::{
     TelemetryRecord, actor, digest, frame, observe, scenario,
 };
 use crate::telemetry::NativeDataset;
+use crate::telemetry::SnapshotInput;
 use crate::telemetry::analyze_diagnostic_focus_with_intent;
 use crate::telemetry::diagnostic_observation::tests::focus_frame;
 use crate::telemetry::{
@@ -346,7 +347,11 @@ fn shared_lineage_preserves_exact_selection_subject_budget_and_owner_without_an_
             }
             "subject" => changed.subject = CollectionSubject::Database,
             "epoch" => {
-                let CollectionSelection::Snapshot { partition: Some(partition), .. } = &mut changed.selection else {
+                let CollectionSelection::Snapshot {
+                    input: Some(SnapshotInput::Focused { partition: Some(partition), .. }),
+                    ..
+                } = &mut changed.selection
+                else {
                     panic!()
                 };
                 *partition = SourcePartition::InstanceLocal {

@@ -38,10 +38,7 @@ mod native_tests {
         assert!(rows.is_empty(), "empty original selectors cannot discover unsolicited native rows");
         assert_eq!(reader.queries(), 1);
         let metrics = metrics.expect("one native payload read must retain its accounting");
-        assert!(
-            metrics.is_valid(culprit_read::ClientReadMetrics::is_valid, culprit_read::ClientReadMetrics::task_count)
-                && !metrics.has_unconfirmed_work(culprit_read::ClientReadMetrics::has_unconfirmed_work)
-        );
+        assert!(metrics.is_valid() && !metrics.has_unconfirmed_work());
         assert_eq!(metrics.client.active_tasks, 0);
         assert_eq!(metrics.client.untracked_tasks, 0);
         assert_eq!(metrics.client.templates.len(), 1);

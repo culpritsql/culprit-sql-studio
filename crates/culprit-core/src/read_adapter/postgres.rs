@@ -16,7 +16,8 @@ use culprit_postgres_knowledge::{
     paged_capture::{PageHeader, PageRead, PageRow},
     retention::read::scope_complete,
 };
-use culprit_read::{ClientReadMetrics, NativePagedCapture};
+use culprit_protocol::read_metrics::ClientReadMetrics;
+use culprit_read::NativePagedCapture;
 
 pub fn postgres_page_dataset(read: PageRead) -> SnapshotDataset {
     match read {
@@ -83,9 +84,6 @@ impl<R: NativePagedCapture<Header = PageHeader, Row = PageRow, Settings = u32, W
     }
     fn settings(&self, version: u32) -> Result<NativeSettingsContext> {
         Ok(settings_context(version))
-    }
-    fn work(&self, work: ClientReadMetrics) -> ReadWorkMetrics {
-        work.into()
     }
 }
 fn settings_context(version: u32) -> NativeSettingsContext {

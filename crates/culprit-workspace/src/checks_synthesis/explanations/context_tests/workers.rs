@@ -48,7 +48,7 @@ async fn basis(shared: bool, sequence: u64) -> (EvidenceCapture, DiagnosticEpiso
     } else {
         let TelemetryRecord::Activity(actor) = &original.records()[0].row().record else { panic!() };
         DiagnosticEpisode::start(
-            DiagnosticScope::from_source(original.source()).unwrap(),
+            original.source().diagnostic_scope().unwrap(),
             DiagnosticSignal::WorkerStarvation {
                 key: actor.key.clone(),
                 statement_identity: actor.statement_identity.clone(),

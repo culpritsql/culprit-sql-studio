@@ -2,9 +2,9 @@ use super::{
     ActivitySessionContext, CaptureIdentity, CaptureRevision, CollectionBudget, CollectionDescription,
     CollectionRequest, CollectionSelection, CollectionSubject, DatabaseIdentity, DiagnosticAnalysisIssue,
     DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocus,
-    DiagnosticLifecycle, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision, DiagnosticScope,
-    DiagnosticSignal, ExportedRecord, MssqlPrerequisite, NativeIdentity, NativeReadContext, NativeSourceReadScope,
-    SessionLifecycle, SnapshotCaptureHeader, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
+    DiagnosticLifecycle, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision, DiagnosticSignal,
+    ExportedRecord, MssqlPrerequisite, NativeIdentity, NativeReadContext, NativeSourceReadScope, SessionLifecycle,
+    SnapshotCaptureHeader, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
     SourceReadExecutionScope, SourceReadFocus, SourceReadHeader, SourceReadPrerequisite, SourceReadQuestion,
     SourceReadStageState, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, digest,
 };
@@ -89,7 +89,7 @@ fn fixture(snapshot_protector: bool) -> Fixture {
         DiagnosticEvidenceRef::from_export(&source, &digest(b"cleanup-original-manifest"), &original, 0).unwrap();
     let condition = DiagnosticOriginalCondition::from_record(&source, &original.record).unwrap();
     let mut episode = DiagnosticEpisode::start(
-        DiagnosticScope::from_source(&source).unwrap(),
+        source.diagnostic_scope().unwrap(),
         DiagnosticSignal::OriginalObservation { condition, native_key: original.record.native_identity() },
         context.observed_until.clone(),
         reference.clone(),

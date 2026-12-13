@@ -19,14 +19,20 @@ use culprit_model::{
 };
 use culprit_protocol::SourcePartition;
 fn redact_jobs(mut read: Box<TimescaleJobsSnapshot>) -> culprit_model::error::Result<Box<TimescaleJobsSnapshot>> {
-    let stamps = crate::redact::visit::test_stamps::stamps_for(|record| read.visit_sensitive(record));
-    read.redact_for_sharing(false, &stamps.lookup())?;
+    let stamps = crate::redact::visit::test_stamps::stamps_for(|record| {
+        culprit_postgres_knowledge::redact::visit_scheduler_snapshot(&read, record)
+    });
+    culprit_postgres_knowledge::redact::redact_scheduler_snapshot(&mut read, false, &stamps.lookup())?;
     Ok(read)
 }
 fn redact_shared_jobs(
     mut read: Box<TimescaleJobsSnapshot>,
 ) -> culprit_model::error::Result<Box<TimescaleJobsSnapshot>> {
-    read.redact_for_sharing(false, &culprit_model::StampLookup::shared())?;
+    culprit_postgres_knowledge::redact::redact_scheduler_snapshot(
+        &mut read,
+        false,
+        &culprit_model::StampLookup::shared(),
+    )?;
     Ok(read)
 }
 use crate::telemetry::*;

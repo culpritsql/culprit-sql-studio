@@ -1,6 +1,6 @@
 use super::{
-    CollectionDescription, DiagnosticOriginalCondition, DiagnosticScope, SnapshotDataset, SourceObservation,
-    StateSnapshotDescription, TelemetryRecord, validation::point_fits,
+    CollectionDescription, DiagnosticOriginalCondition, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+    TelemetryRecord, validation::point_fits,
 };
 use chrono::{DateTime, Utc};
 use culprit_clickhouse_knowledge::evidence::{CLICKHOUSE_PART_RETENTION_SOURCE, CLICKHOUSE_WORKER_POOL_SOURCE};
@@ -336,7 +336,7 @@ fn node_warnings_require_consecutive_minutes_on_one_running_node_and_cannot_grad
             matches!(DiagnosticOriginalCondition::from_record(&source,&record),Some(DiagnosticOriginalCondition::ClickHouse(ClickHouseOriginalCondition {incident,subject:Some(_)})) if incident.is_shared_node())
         );
     }
-    assert_eq!(DiagnosticScope::from_source(&source).unwrap().measurement_scope, culprit_model::MeasurementScope::Node);
+    assert_eq!(source.diagnostic_scope().unwrap().measurement_scope, culprit_model::MeasurementScope::Node);
     source.partition = SourcePartition::Target;
     assert!(warnings.iter().all(|point| !point_fits(point, &source)));
 }

@@ -1,0 +1,168 @@
+//! Stable identity of an observed diagnostic population, including its exact source authority.
+use crate::{
+    ActivityPopulation, CollectionTarget, DiagnosticScopeKey, SourcePartition, TelemetryRange, custody::digest_value,
+    invalid_page, valid_key,
+};
+use culprit_model::{Result, time::ObservationBounds};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+/// A history cannot be relabeled as current work, or an arbitrary window as an engine-owned interval.
+pub enum DiagnosticPeriod {
+    Current,
+    NativeInterval,
+    TimeWindow,
+}
+pub trait DiagnosticSource: Serialize + PartialEq {
+    fn period(&self) -> DiagnosticPeriod;
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum DiagnosticPopulation<Source> {
+    Activity { population: ActivityPopulation },
+    Source { source: Source, range: TelemetryRange },
+}
+
+impl<Source: DiagnosticSource> DiagnosticPopulation<Source> {
+    pub fn is_valid(&self) -> bool {
+        let Self::Source { source, range } = self else { return true };
+        match (source.period(), range) {
+            (DiagnosticPeriod::Current, TelemetryRange::Current) => true,
+            (DiagnosticPeriod::NativeInterval, TelemetryRange::NativeInterval { interval }) => {
+                valid_key(&interval.native_id) && ObservationBounds::new(&interval.from, &interval.until).is_some()
+            }
+            (DiagnosticPeriod::TimeWindow, TelemetryRange::TimeWindow { from, until }) => {
+                ObservationBounds::new(from, until).is_some()
+            }
+            _ => false,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct DiagnosticScope<Source> {
+    pub target: CollectionTarget,
+    pub partition: SourcePartition,
+    pub source: String,
+    pub population: DiagnosticPopulation<Source>,
+    pub measurement_scope: culprit_model::MeasurementScope,
+    /// A verified native generation, never a collector epoch or a fabricated uptime identity.
+    pub native_epoch: Option<String>,
+}
+impl<Source: DiagnosticSource> DiagnosticScope<Source> {
+    pub fn is_valid(&self) -> bool {
+        self.partition.is_valid_for(&self.target)
+            && self.population.is_valid()
+            && valid_key(&self.source)
+            && self.native_epoch.as_deref().is_none_or(valid_key)
+            && match &self.partition {
+                SourcePartition::Target => true,
+                SourcePartition::InstanceLocal { epoch, .. } => epoch == &self.native_epoch,
+            }
+    }
+    pub fn key(&self) -> Result<String> {
+        if !self.is_valid() {
+            return Err(culprit_model::locate_error!(invalid_page()));
+        }
+        let native =
+            (self.target.telemetry_id()?, &self.source, &self.native_epoch, &self.population, self.measurement_scope);
+        match &self.partition {
+            SourcePartition::Target => digest_value(&native),
+            partition => digest_value(&(partition, native)),
+        }
+    }
+    pub fn same_member(&self, other: &Self) -> bool {
+        self.is_valid()
+            && other.is_valid()
+            && self.target.same_resource(&other.target)
+            && self.source == other.source
+            && self.partition.same_member(&other.partition)
+    }
+    /// Absence of either key is insufficient evidence, even when both scopes are malformed.
+    pub fn same_scope(&self, other: &Self) -> bool {
+        matches!((self.key(), other.key()), (Ok(current), Ok(original)) if current == original)
+    }
+}
+impl<Source: DiagnosticSource> DiagnosticScopeKey for DiagnosticScope<Source> {
+    fn scope_key(&self) -> Result<String> {
+        self.key()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DiagnosticPeriod, DiagnosticPopulation, DiagnosticScope, DiagnosticSource};
+    use crate::{SourcePartition, TelemetryRange};
+    use culprit_model::{DatabaseIdentity, EngineId, MeasurementScope, TelemetryInterval};
+    use serde::Serialize;
+
+    #[derive(Serialize, PartialEq, Clone, Debug)]
+    enum Kind {
+        Current,
+        History,
+        Events,
+    }
+    impl DiagnosticSource for Kind {
+        fn period(&self) -> DiagnosticPeriod {
+            match self {
+                Self::Current => DiagnosticPeriod::Current,
+                Self::History => DiagnosticPeriod::NativeInterval,
+                Self::Events => DiagnosticPeriod::TimeWindow,
+            }
+        }
+    }
+
+    #[test]
+    fn history_and_event_populations_require_their_original_time_basis() {
+        let from = "2026-03-01T10:00:00Z";
+        let until = "2026-03-01T11:00:00Z";
+        let cases = [
+            (Kind::Current, TelemetryRange::Current),
+            (
+                Kind::History,
+                TelemetryRange::NativeInterval {
+                    interval: TelemetryInterval { native_id: "1".into(), from: from.into(), until: until.into() },
+                },
+            ),
+            (Kind::Events, TelemetryRange::TimeWindow { from: from.into(), until: until.into() }),
+        ];
+        for (source, expected) in &cases {
+            for (_, range) in &cases {
+                let population = DiagnosticPopulation::Source { source: source.clone(), range: range.clone() };
+                assert_eq!(population.is_valid(), expected == range, "{population:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_restart_preserves_the_member_but_neither_the_old_scope_nor_two_missing_keys() {
+        let first = DiagnosticScope {
+            target: DatabaseIdentity::server(
+                EngineId::from_static("fixture-first"),
+                "orders",
+                "db.example.test",
+                1000,
+                None,
+            )
+            .into(),
+            partition: SourcePartition::Target,
+            source: "work".into(),
+            population: DiagnosticPopulation::Source { source: Kind::Current, range: TelemetryRange::Current },
+            measurement_scope: MeasurementScope::Database,
+            native_epoch: Some("first".into()),
+        };
+        let mut next = first.clone();
+        assert!(first.same_scope(&next));
+        next.native_epoch = Some("second".into());
+        assert!(first.same_member(&next));
+        assert!(!first.same_scope(&next));
+        next.source.clear();
+        assert!(next.key().is_err());
+        assert!(!next.same_scope(&next));
+    }
+}

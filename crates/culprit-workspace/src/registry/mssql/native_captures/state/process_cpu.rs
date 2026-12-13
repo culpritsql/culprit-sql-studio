@@ -43,7 +43,10 @@ async fn capture_original_profile() {
         .iter()
         .map(|row| {
             let TelemetryRecord::Operational(row) = &row.record else { panic!() };
-            assert!(cpu_profile_observation_fits(row, source));
+            assert!(
+                source
+                    .accepts_processor_row(culprit_mssql::resources::processor_capture::ProcessorRead::ProcessCpu, row)
+            );
             row.clone()
         })
         .collect::<Vec<_>>();

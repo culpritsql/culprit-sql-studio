@@ -157,9 +157,7 @@ async fn bounded(
 }
 
 fn record_limit_requests(receipt: &mut Value, case: Case, stop: Option<CollectionStop>, settlement: &Settlement) {
-    let metrics = settlement.metrics.as_ref().filter(|metrics| {
-        metrics.is_valid(culprit_read::ClientReadMetrics::is_valid, culprit_read::ClientReadMetrics::task_count)
-    });
+    let metrics = settlement.metrics.as_ref().filter(|metrics| metrics.is_valid());
     let template_id = digest(counter_query(CounterRead::Shared).as_bytes());
     let metric =
         metrics.and_then(|metrics| metrics.client.templates.iter().find(|metric| metric.template_id == template_id));
@@ -171,9 +169,7 @@ fn record_limit_requests(receipt: &mut Value, case: Case, stop: Option<Collectio
     let byte_requests = requested(CollectionStop::ByteLimit);
     let row_requests = requested(CollectionStop::RowLimit);
     let settled = settlement.shutdown == SourceShutdown::Quiescent
-        && metrics.is_some_and(|metrics| {
-            !metrics.has_unconfirmed_work(culprit_read::ClientReadMetrics::has_unconfirmed_work)
-        });
+        && metrics.is_some_and(|metrics| !metrics.has_unconfirmed_work());
     receipt["byte_limit_requested_tasks"] = json!(byte_requests);
     receipt["row_limit_requested_tasks"] = json!(row_requests);
     receipt["byte_limit_exercised"] = json!(

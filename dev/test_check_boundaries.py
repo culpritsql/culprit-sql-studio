@@ -3187,6 +3187,28 @@ class ArchitectureCeilingTests(unittest.TestCase):
         sites = self.measured("Profile", "engine-named spec result variant")
         self.assertEqual({site.split()[-1] for site in sites}, {"Choices::MssqlReview", "Choice::PostgresChoice"})
 
+    def test_dispatch_only_questions_cannot_hide_or_create_answer_variants(self):
+        self.write("crates/culprit-core/src/lib.rs", "mod engines;")
+        source = """
+            macro_rules! answers {
+                ($name:ident, $kind:ident, capture_only = [$($capture:ident),*],
+                  $( $variant:ident($body:ty) => $key:ident ),+) => {
+                    pub enum $name { $( $variant(Box<$body>), )+ }
+                };
+            }
+            mod native {
+                answers!(Choices, Question, capture_only = [QUESTIONS], MssqlReview(String) => first);
+                pub trait NativeEngineSpec { fn choices(&self) -> Choices; }
+            }
+        """
+        for questions in ("", "PostgresProbe, MysqlSample"):
+            self.write("crates/culprit-core/src/engines/mod.rs", source.replace("QUESTIONS", questions))
+            sites = self.measured("Profile", "engine-named spec result variant")
+            self.assertEqual({site.split()[-1] for site in sites}, {"Choices::MssqlReview"})
+        self.write("crates/culprit-core/src/engines/mod.rs", source.replace("QUESTIONS", "Unexpected(String)"))
+        with self.assertRaisesRegex(RuntimeError, "unsupported answers metadata"):
+            self.measured("Profile", "engine-named spec result variant")
+
     def test_required_measurement_inputs_fail_loudly(self):
         def strict():
             return BOUNDARIES.RustSources(self.root, strict=True)
@@ -5619,24 +5641,49 @@ class SemanticBoundaryTests(unittest.TestCase):
             (recipes, "driver.read_page_stream(recipe", "driver.read_page_stream(other"),
         ))
 
+    def test_paged_catalog_preserves_the_native_selection_and_header(self):
+        knowledge = "crates/engines/mysql/knowledge/src"
+        recipes = knowledge + "/reads/capture/recipes.rs"
+        catalog = knowledge + "/read_request/catalog.rs"
+        driver = "crates/engines/mysql/provider/src/telemetry/mod.rs"
+        host = "crates/culprit-core/src/read_adapter/mysql.rs"
+        self.assert_installed_dataset("mysql", "Sequences", (
+            (recipes, "Recipe::Catalog(native::catalog::Kind::Sequences)", "Recipe::Catalog(native::catalog::Kind::Tables)"),
+            (knowledge + "/read_request.rs", "mod catalog;", "mod unrelated;"),
+            (catalog, "Kind::Sequences => DatasetFields::Sequences", "Kind::Sequences => DatasetFields::Tables"),
+            (catalog, "Self::Snapshot(recipe) => TelemetryCollection::Snapshot(recipe.snapshot_kind().dataset())",
+             "Self::Snapshot(recipe) => TelemetryCollection::Snapshot(DatasetFields::Settings)"),
+            (knowledge + "/reads/capture/paged.rs", "Self::Catalog(kind) => MysqlSnapshotKind::Catalog(kind)",
+             "Self::Catalog(kind) => MysqlSnapshotKind::Catalog(other)"),
+            (host, "plain_snapshot(recipe.snapshot_kind().dataset())", "plain_snapshot(SnapshotDataset::Settings)"),
+            (host, "CaptureSelection::Paged(recipe.snapshot_kind())", "CaptureSelection::Paged(other)"),
+            (host, "dataset: header.kind.dataset()", "dataset: SnapshotDataset::Settings"),
+            (driver, "paged_native_source(connector, kind, budget)", "paged_native_source(connector, other, budget)"),
+            (driver, "read: PagedRead::new(kind, budget)", "read: PagedRead::new(other, budget)"),
+        ))
+
     def test_mysql_host_selected_capture_requires_the_actual_knowledge_read_and_dispatch(self):
         driver = "crates/engines/mysql/provider/src/telemetry/mod.rs"
         recipes = "crates/engines/mysql/knowledge/src/reads/capture/recipes.rs"
         self.assert_installed_dataset("mysql", "NativeFailures", (
             (recipes, "ReadKind::Instance(InstanceRead::NativeFailures)", "ReadKind::Instance(InstanceRead::ThreadPool)"),
             (recipes, "kind: self.acquisition,", "kind: ReadKind::Jobs,"),
-            ("crates/culprit-core/src/read_adapter/mysql.rs",
-             "InstanceRead::NativeFailures => SnapshotDataset::NativeFailures",
-             "InstanceRead::NativeFailures => SnapshotDataset::Operational"),
+            ("crates/engines/mysql/knowledge/src/read_request/catalog.rs",
+             "Self::NativeFailures => DatasetFields::NativeFailures", "Self::NativeFailures => DatasetFields::Operational"),
             ("crates/culprit-core/src/read_adapter/mysql.rs",
              "CaptureSelection::Instance { identity: resource, read }",
              "CaptureSelection::Instance { identity: resource, read: InstanceRead::ThreadPool }"),
+            ("crates/engines/mysql/knowledge/src/read_request/catalog.rs",
+             "Self::Instance(read) => TelemetryCollection::Snapshot(read.dataset())",
+             "Self::Instance(read) => TelemetryCollection::Snapshot(DatasetFields::Operational)"),
+            ("crates/engines/mysql/knowledge/src/read_request/catalog.rs",
+             "selector: bind(self.kind)", "selector: bind(ReadKind::Jobs)"),
             ("crates/culprit-core/src/read_adapter/mysql.rs",
-             "Instance(read) => snapshot(mysql_instance_dataset(read))",
-             "Instance(read) => snapshot(SnapshotDataset::Operational)"),
+             "mysql_read_selector(declaration.kind).matches(request)", "unrelated.matches(request)"),
             ("crates/culprit-core/src/read_adapter/mysql.rs",
-             "TelemetryCollection::Snapshot(mysql_instance_dataset(read))",
-             "TelemetryCollection::Snapshot(SnapshotDataset::Operational)"),
+             "let dataset = read.dataset();", "let dataset = SnapshotDataset::Operational;"),
+            ("crates/culprit-core/src/read_adapter/mysql.rs",
+             "TelemetryCollection::Snapshot(read.dataset())", "TelemetryCollection::Snapshot(SnapshotDataset::Operational)"),
             ("crates/engines/mysql/provider/src/telemetry/mod.rs",
              "instance::source(connector, identity, read, budget)",
              "instance::source(connector, identity, InstanceRead::ThreadPool, budget)"),
@@ -5671,6 +5718,8 @@ class SemanticBoundaryTests(unittest.TestCase):
              "const READ: CatalogRead = CatalogRead::CheckConstraints",
              "const READ: CatalogRead = CatalogRead::Other"),
             (workspace + "mssql/catalog.rs", "self.0.open_catalog(read", "self.0.unused(read"),
+            (workspace + "mssql/catalog.rs", "bind_catalog_capture(native, request, read)",
+             "bind_catalog_capture(native, request, read, map_work)"),
             (workspace + "mssql.rs", "self.catalog_source(read", "self.unused(read"),
             ("crates/culprit-workspace/src/registry.rs", "mssql::recipes::declarations()",
              "empty_catalog()"),
@@ -5699,6 +5748,15 @@ class SemanticBoundaryTests(unittest.TestCase):
              "Constructor::Frozen(MssqlFrozenKind::Other)"),
             (host, "self.current_work_source(&request", "self.other_source(&request"),
             (host, "self.0.open_current_work(", "self.0.unused("),
+            (host, "bind_current_work_capture(reader, request)", "bind_current_work_capture(reader, request, map_work)"),
+            (projection, "Work = SourceReadMetrics", "Work = OtherMetrics"),
+            (projection, "request: &CollectionRequest,", "request: &CollectionRequest, map_work: fn(OtherMetrics),"),
+            (projection, "BoundFrozenReader::new(reader, bind_current_work_read)",
+             "BoundFrozenReader::new(other, bind_current_work_read)"),
+            (projection, "BoundFrozenReader::new(reader, bind_current_work_read)",
+             "{BoundFrozenReader::new(reader, bind_current_work_read); BoundFrozenReader::new(other, bind_other)}"),
+            (projection, "BoundFrozenReader::new(reader, bind_current_work_read)",
+             "BoundFrozenReader::new(reader, bind_current_work_read, |work| map_work(work))"),
             (native + "telemetry/mod.rs", "current_request_work::open as open_current_work",
              "other::open as open_current_work"),
             (native + "telemetry/current_request_work.rs", "Reader::new(reader, origin)", "Reader::new(other, origin)"),
@@ -5734,6 +5792,7 @@ class SemanticBoundaryTests(unittest.TestCase):
              "type Frame = ExtendedEventsFrame", "type Frame = OtherFrame"),
             (projection, "let capture = bind_extended_events(frame)", "let capture = bind_other(frame)"),
             (projection, "Ok(capture)", "Ok(other)"),
+            (projection, "Ok(capture)\n        })", "Ok(capture)\n        }, map_work)"),
             (projection, "dataset: SnapshotDataset::NativeFailures", "dataset: SnapshotDataset::Other"),
         ))
 
@@ -5752,7 +5811,32 @@ class SemanticBoundaryTests(unittest.TestCase):
             ("crates/engines/mssql/knowledge/src/operations/reads/cleanup.rs",
              "type Frame = CleanupRead", "type Frame = OtherFrame"),
             (projection, "|read, _| bind_cleanup(read)", "|read, _| bind_cleanup(other)"),
+            (projection, "|read, _| bind_cleanup(read)", "|read, _| bind_cleanup(read), map_work"),
             (projection, "dataset: SnapshotDataset::Cleanup", "dataset: SnapshotDataset::Other"),
+        ))
+
+    def test_frozen_replication_keeps_the_bound_session_and_native_frame(self):
+        reader = "crates/engines/mssql/provider/src/telemetry/replication.rs"
+        native = "crates/engines/mssql/knowledge/src/replication/reads/capture.rs"
+        projection = "crates/culprit-core/src/facts/mssql/replication_capture.rs"
+        self.assert_frozen_dataset_route("Replication", (
+            (reader, "FrozenReader::bind(io, Capture::new", "FrozenReader::bind(other, Capture::new"),
+            (reader, "Capture::new(limit", "Other::new(limit"),
+            (native, "type Frame = ReplicationFrame", "type Frame = OtherFrame"),
+            (projection, "|frame, _| bind_replication_frame(frame)", "|frame, _| bind_replication_frame(other)"),
+            (projection, "dataset: SnapshotDataset::Replication", "dataset: SnapshotDataset::Other"),
+        ))
+
+    def test_job_capture_reaches_the_registered_inventory_via_its_own_session(self):
+        reader = "crates/engines/mssql/provider/src/jobs.rs"
+        native = "crates/engines/mssql/knowledge/src/agent_jobs/reads/inventory.rs"
+        projection = "crates/culprit-core/src/facts/mssql/agent_capture.rs"
+        self.assert_frozen_dataset_route("Jobs", (
+            (reader, "reads::inventory::Capture", "reads::other::Capture"),
+            (reader, "FrozenReader::bind(io, capture)", "FrozenReader::bind(other, capture)"),
+            (native, "capture(io, ReadSubject::Selected", "capture(other, ReadSubject::Selected"),
+            (projection, "new(reader, bind_agent_read", "new(reader, unrelated)"),
+            (projection, "dataset: SnapshotDataset::Jobs", "dataset: SnapshotDataset::Other"),
         ))
 
     def test_secondary_recovery_requires_the_original_point_and_returned_source_read(self):
@@ -5771,10 +5855,17 @@ class SemanticBoundaryTests(unittest.TestCase):
             (held + "/recovery.rs", "type Frame = RecoveryRead", "type Frame = OtherFrame"),
             (held + "/recovery.rs", "Ok((captured, proof))", "Ok((other, proof))"),
             (projection, "let point = bind_recovery_point(read,", "let point = bind_recovery_point(other,"),
-            (projection, "point.into_source_read(focus)", "other.into_source_read(focus)"),
+            (projection, "recovery_source_read(point, focus)", "recovery_source_read(other, focus)"),
             (projection, "records: vec![record]", "records: vec![other]"),
-            (source + "/mssql.rs", "into_recovery_source_read(\n", "into_other_read(\n"),
-            (source + "/mssql.rs", "ReadableSecondaryRecovery(Box::new(self))", "ReadableSecondaryRecovery(Box::new(other))"),
+            (source + ".rs", "let fact = point.into()", "let fact = other.into()"),
+            ("crates/culprit-core/src/facts/mssql.rs", "MssqlFact::ReadableSecondaryRecovery(Box::new(point))",
+             "MssqlFact::ReadableSecondaryRecovery(Box::new(other))"),
+            (source + ".rs", "Self::Mssql(fact) => fact.recovery_window()",
+             "Self::Mssql(fact) => other.recovery_window()"),
+            ("crates/engines/mssql/knowledge/src/facts.rs",
+             "Self::ReadableSecondaryRecovery(point) => point.verified_window()",
+             "Self::ReadableSecondaryRecovery(point) => other.verified_window()"),
+            (source + ".rs", "fact.recovery_window().ok_or_else", "other.recovery_window().ok_or_else"),
             (source + ".rs", "dataset: SnapshotDataset::ReadableSecondaryRecovery", "dataset: SnapshotDataset::Other"),
             (source + ".rs", "Ok((description, record))", "Ok((description, other))"),
         ))
@@ -5805,14 +5896,20 @@ class SemanticBoundaryTests(unittest.TestCase):
         def datasets():
             return BOUNDARIES.installed_streamed_datasets(root, "mssql", rust, "cache")
         self.assertIn("RetainedPlans", datasets())
-        for path, old in ((native, "retained_definitions::RetainedPlans"), (native, "reader!(RetainedPlans)"),
-                          (host, "CacheBinding::admit"), (host, "binding.bind(reader, request)")):
+        for path, old, new in (
+            (native, "retained_definitions::RetainedPlans", "unused"),
+            (native, "reader!(RetainedPlans)", "unused"),
+            (host, "CacheBinding::admit", "OtherBinding::admit"),
+            (host, "CacheBinding::admit(request, read)", "CacheBinding::admit(request, read, map_work)"),
+            (host, "binding.bind(reader, request)", "other.bind(reader, request)"),
+            (host, "binding.bind(reader, request)", "binding.bind(reader, request, map_work)"),
+        ):
             with self.subTest(path=path, old=old):
                 unmodified = rust.read
                 original = unmodified(path)
                 self.assertIn(old, original.code)
                 def modified(candidate):
-                    return original._replace(code=original.code.replace(old, "unused")) if candidate == path else unmodified(candidate)
+                    return original._replace(code=original.code.replace(old, new)) if candidate == path else unmodified(candidate)
                 with patch.object(rust, "read", side_effect=modified):
                     self.assertNotIn("RetainedPlans", datasets())
 
@@ -6005,6 +6102,18 @@ class SemanticBoundaryTests(unittest.TestCase):
 
             framing = root / "crates/culprit-protocol/src/capture.rs"
             framing.parent.mkdir(parents=True, exist_ok=True)
+            for module, name in (
+                ("source_observation", "SourceObservation<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>"),
+                ("source_observation", "SourceObservationEnvelope<'a, Dataset, Scope>"),
+                ("collection_selection", "CollectionSelection<D, Row, Target, Focus, Execution>"),
+                ("collection_selection", "SnapshotInput<Row, Target>"),
+            ):
+                with self.subTest(name=name):
+                    path = framing.with_name(module + ".rs")
+                    path.write_text(f"pub enum {name} {{\n    PerEngineDetails,\n}}\n")
+                    with self.assertRaisesRegex(RuntimeError, r"adds non-portable variant.*" + name.split("<")[0]):
+                        BOUNDARIES.verify_semantic_boundaries(root)
+                    path.unlink()
             for name in ("CollectionReadFields<R, C>", "SourceCompletionFields<Q, S, H>", "ObservationFrame"):
                 with self.subTest(name=name):
                     framing.write_text(f"pub enum {name} {{\n    PerEngineDetails,\n}}\n")

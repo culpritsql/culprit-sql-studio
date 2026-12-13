@@ -1,5 +1,6 @@
 //! Attach YSQL row identities, settings and QPM counters to the selected host dataset.
 
+use crate::telemetry::SnapshotInput;
 use culprit_protocol::query_definitions::{NativeDefinitionIdentity, PlanDefinition};
 use culprit_yugabyte_knowledge::{
     evidence::ysql_operational_source, maintenance_progress::YsqlMaintenanceProgressObservation,
@@ -9,7 +10,8 @@ use super::{PageBinding, SnapshotRecord};
 use crate::{Observation, ObservationBody, telemetry::*};
 use culprit_model::{error::Result, error_detail::CollectionStop, plan::DefinitionPayload, time::SourceContinuity};
 use culprit_protocol::SourcePartition;
-use culprit_read::{ClientReadMetrics, NativePagedCapture};
+use culprit_protocol::read_metrics::ClientReadMetrics;
+use culprit_read::NativePagedCapture;
 use culprit_yugabyte_knowledge::paged_capture::{
     CatalogEvidence, PLAN_CACHE, PageHeader, PageRead, PageRow, PlanBody, RetainedPlanRow, SchemaRead,
 };
@@ -92,9 +94,6 @@ where
         Ok(SnapshotRecord { source: source.into(), record, complete_scope: true })
     }
 
-    fn work(&self, work: ClientReadMetrics) -> ReadWorkMetrics {
-        work.into()
-    }
     fn settings(&self, settings: Infallible) -> Result<NativeSettingsContext> {
         match settings {}
     }
@@ -132,10 +131,7 @@ fn progress_focus(request: &CollectionRequest) -> Result<&ActivityRequestFocus> 
     request.subject.require_database()?;
     let CollectionSelection::Snapshot {
         dataset: SnapshotDataset::MaintenanceProgress,
-        source: None,
-        focus: Some(SnapshotSelectionFocus::Request(focus)),
-        target: None,
-        partition: None,
+        input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(focus), partition: None }),
     } = &request.selection
     else {
         return Err(CollectionStop::InvalidPage.error());
@@ -253,8 +249,5 @@ where
     }
     fn settings(&self, settings: Infallible) -> Result<NativeSettingsContext> {
         match settings {}
-    }
-    fn work(&self, work: ClientReadMetrics) -> ReadWorkMetrics {
-        work.into()
     }
 }

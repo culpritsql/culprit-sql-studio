@@ -6,16 +6,18 @@ use culprit_protocol::settings::SettingObservation;
 
 use super::{
     AnalysisOrigin, OriginalProjection, Result, RetainedAccess, Roster, SourceState, finish_retained_report, invalid,
-    limit, settings_snapshot_in,
+    settings_snapshot_in,
 };
 use crate::evidence::{NativeProjection, NativeRange};
 use crate::{Report, telemetry::*};
+use culprit_evidence::original_projection::analysis::report_limitations;
 use culprit_evidence::original_projection::references::verified_range;
-use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation};
+use culprit_model::derived_diagnosis::CollectedAnalysisLimitation;
 use culprit_model::locate_error;
 use culprit_model::time::canonical_time;
 use culprit_postgres_knowledge::settings::cohort::RecordedConfigurationCoverage;
 use culprit_protocol::TelemetryStream;
+use culprit_protocol::derived_diagnosis::DerivedFindingScope;
 use std::collections::BTreeSet;
 
 pub struct RetainedSettingsAnalysis {
@@ -42,14 +44,7 @@ pub(crate) fn analyze_settings_original_impl(
 ) -> Result<RetainedSettingsAnalysis> {
     let header = validate_original(original)?;
     let projection = project_settings(original)?;
-    let mut limitations = vec![
-        limit(None, CollectedAnalysisLimit::MissingCurrentServerMetadata),
-        limit(None, CollectedAnalysisLimit::MissingSchema),
-        limit(None, CollectedAnalysisLimit::MissingResourceMeasurements),
-    ];
-    if !projection.complete {
-        limitations.push(limit(None, CollectedAnalysisLimit::MissingSettings));
-    }
+    let mut limitations = report_limitations(&DerivedFindingScope::Settings, projection.complete);
     let mut snapshot =
         settings_snapshot_in(original, projection.settings, &header.observed_until, pipeline, engine.roster())?;
     let metadata = original.source().observation.snapshot_settings_context().ok_or_else(|| locate_error!(invalid()))?;

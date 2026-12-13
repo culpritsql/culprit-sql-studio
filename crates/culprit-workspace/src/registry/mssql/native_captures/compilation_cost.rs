@@ -6,11 +6,7 @@ use culprit_mssql::resources::session_read::{MssqlSessionReadInterval, NativeRea
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::scripted;
-use culprit_core::{
-    RecipeQualificationAssessment,
-    facts::mssql::{LogicalBinding, admit_qualification_phase, bind_reader_work},
-    telemetry::*,
-};
+use culprit_core::{RecipeQualificationAssessment, facts::mssql::LogicalBinding, telemetry::*};
 use culprit_mssql_provider::{
     LogicalRead,
     native_test_support::{CompilationCostFixture, compilation_cost_fixture},
@@ -33,9 +29,9 @@ async fn capture_source(fixture: CompilationCostFixture, budget: CollectionBudge
         ))),
         budget,
     };
-    let (binding, focus) = LogicalBinding::admit(&request, LogicalRead::QueryCompilation, bind_reader_work).unwrap();
+    let (binding, focus) = LogicalBinding::admit(&request, LogicalRead::QueryCompilation).unwrap();
     assert!(focus.is_none());
-    let reader = compilation_cost_fixture(fixture, &request.budget, admit_qualification_phase);
+    let reader = compilation_cost_fixture(fixture, &request.budget);
     let source = binding.bind(reader, &request).unwrap();
     let (_directory, _outbox, manifest, _path) =
         scripted::capture("mssql-cost-script", request, Box::new(source)).await;

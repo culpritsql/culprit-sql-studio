@@ -12,8 +12,9 @@ use culprit_mysql_knowledge::{
     },
     resource_discovery::InstanceRead,
 };
+use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{CollectionBudget, SourceShutdown};
-use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
+use culprit_read::NativeFrozenCapture;
 use std::sync::Arc;
 
 pub(super) fn source(

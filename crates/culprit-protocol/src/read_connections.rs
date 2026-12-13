@@ -1,15 +1,10 @@
 //! Original capture-route self-observation. These client phases establish no database/member or native cost.
+use crate::required_nullable;
 use culprit_model::{
     Error, ErrorCode, ErrorDetail, ObservationBounds, error_detail::CollectionStop, time::canonical_time, valid_digest,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
-
-fn required_nullable<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
-    reader: D,
-) -> std::result::Result<Option<T>, D::Error> {
-    Option::<T>::deserialize(reader)
-}
 
 pub const MAX_READ_CONNECTION_ATTEMPTS: usize = 4;
 pub const MAX_READ_CONNECTION_PHASES: usize = 12;

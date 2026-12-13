@@ -2,7 +2,7 @@
 use crate::{cached_statements, read::ReadSession};
 use culprit_model::{Error, Result, plan::digest, snapshot_options::SnapshotOptions};
 use culprit_protocol::CollectionStop;
-use culprit_read::{ClientReadMetrics, ReadMetricsRecorder, ReadProgress, ReadTaskOutcome};
+use culprit_read::{ReadMetricsRecorder, ReadProgress, ReadTaskOutcome};
 use serde::Serialize;
 use std::collections::BTreeSet;
 
@@ -34,8 +34,8 @@ pub(super) fn validate(
         .map(|read| read.template_id)
         .into_iter()
         .collect::<BTreeSet<_>>();
-    if !metrics.is_valid(ClientReadMetrics::is_valid, ClientReadMetrics::task_count)
-        || metrics.has_unconfirmed_work(ClientReadMetrics::has_unconfirmed_work)
+    if !metrics.is_valid()
+        || metrics.has_unconfirmed_work()
         || metrics.client.untracked_tasks != 0
         || queries as usize != expected.len()
         || metrics.client.templates.len() != expected.len()
@@ -70,10 +70,10 @@ fn invalid() -> Error {
 }
 
 pub(super) fn redacted_diagnostic(metrics: &crate::SourceReadMetrics) -> Result<serde_json::Value> {
-    if !metrics.is_valid(ClientReadMetrics::is_valid, ClientReadMetrics::task_count) {
+    if !metrics.is_valid() {
         return Err(culprit_model::error_detail::DeliveryProblem::Integrity.error());
     }
-    serde_json::to_value(culprit_mssql_knowledge::resources::session_read::qualification::CapturedRead {
+    serde_json::to_value(culprit_mssql_knowledge::resources::session_read::qualification::SourceReadMetrics {
         client: metrics.client.restricted()?,
         session: metrics.session.clone(),
     })

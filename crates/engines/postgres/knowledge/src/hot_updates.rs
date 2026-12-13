@@ -14,16 +14,17 @@ pub struct HotUpdatesDiagnosis {
 }
 
 impl HotUpdatesDiagnosis {
-    pub fn id() -> CheckId {
-        CheckId::parse("hot-updates").expect("declared check ID")
+    pub fn declaration() -> CheckDecl {
+        let id = CheckId::parse("hot-updates").expect("declared check ID");
+        let mut declaration = CheckDecl::new(id, Category::Maintenance);
+        declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
+        declaration
     }
 }
 
 impl Default for HotUpdatesDiagnosis {
     fn default() -> Self {
-        let mut declaration = CheckDecl::new(Self::id(), Category::Maintenance);
-        declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
-        Self { declaration }
+        Self { declaration: Self::declaration() }
     }
 }
 

@@ -4,5 +4,3 @@ mod activity;
 pub use activity::PageWaitActivityEvidence;
 mod participation;
 pub use participation::page_wait_blocking_participation;
-mod writers;
-pub use writers::{PageWaitWriterExplanation, PageWaitWriterReport};

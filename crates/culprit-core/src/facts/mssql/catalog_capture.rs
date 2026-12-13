@@ -1,6 +1,7 @@
 //! Bind the qualified SQL Server catalog read to the installed snapshot format.
 
 use crate::telemetry::NativeDataset;
+use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::MssqlFact;
@@ -29,27 +30,25 @@ pub const fn catalog_dataset(read: CatalogRead) -> SnapshotDataset {
         CatalogRead::Partitions => SnapshotDataset::Partitions,
     }
 }
-pub struct CatalogBinding<W>(fn(W) -> ReadWorkMetrics);
-pub fn bind_catalog_capture<R, W>(
+pub struct CatalogBinding;
+pub fn bind_catalog_capture<R>(
     reader: R,
     request: &CollectionRequest,
     read: CatalogRead,
-    work: fn(W) -> ReadWorkMetrics,
-) -> Result<SnapshotSource<BoundPagedReader<R, CatalogBinding<W>>>>
+) -> Result<SnapshotSource<BoundPagedReader<R, CatalogBinding>>>
 where
-    R: NativePagedCapture<Header = CatalogHeader, Row = CatalogRow, Settings = Infallible, Work = W>,
-    W: Send,
+    R: NativePagedCapture<Header = CatalogHeader, Row = CatalogRow, Settings = Infallible, Work = SourceReadMetrics>,
 {
     request.validate()?;
     request.subject.require_database()?;
     if request.selection != CollectionSelection::plain_snapshot(catalog_dataset(read)) {
         return Err(CollectionStop::InvalidPage.error());
     }
-    SnapshotSource::new(BoundPagedReader::new(reader, CatalogBinding(work)), request)
+    SnapshotSource::new(BoundPagedReader::new(reader, CatalogBinding), request)
 }
-impl<R, W: Send> PageBinding<R> for CatalogBinding<W>
+impl<R> PageBinding<R> for CatalogBinding
 where
-    R: NativePagedCapture<Header = CatalogHeader, Row = CatalogRow, Settings = Infallible, Work = W>,
+    R: NativePagedCapture<Header = CatalogHeader, Row = CatalogRow, Settings = Infallible, Work = SourceReadMetrics>,
 {
     fn description(&self, header: &CatalogHeader) -> Result<CollectionDescription> {
         Ok(CollectionDescription {
@@ -93,8 +92,5 @@ where
     }
     fn settings(&self, settings: Infallible) -> Result<NativeSettingsContext> {
         match settings {}
-    }
-    fn work(&self, work: W) -> ReadWorkMetrics {
-        (self.0)(work)
     }
 }

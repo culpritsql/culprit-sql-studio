@@ -71,7 +71,7 @@ impl SqlServerSession for RecordedStream {
 impl NativeRead for RecordedStream {
     fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
         Some(crate::SourceReadMetrics::unqualified(
-            culprit_read::ClientReadMetrics {
+            culprit_protocol::read_metrics::ClientReadMetrics {
                 connection_work: None,
                 active_tasks: 0,
                 untracked_tasks: 0,
@@ -115,11 +115,7 @@ pub enum CompilationCostFixture {
 }
 
 #[cfg(feature = "native-test-support")]
-pub fn compilation_cost_fixture(
-    kind: CompilationCostFixture,
-    budget: &CollectionBudget,
-    admit: crate::AdmitQualificationPhase,
-) -> LogicalCapture {
+pub fn compilation_cost_fixture(kind: CompilationCostFixture, budget: &CollectionBudget) -> LogicalCapture {
     use CompilationCostFixture::*;
     match kind {
         SelfCounters | MissingSelfCounters => {
@@ -150,7 +146,6 @@ pub fn compilation_cost_fixture(
                 ],
                 vec![batch(crate::test_support::archive_rows::compilation_row(), true).unwrap()],
                 budget.clone(),
-                admit,
             );
             logical_capture(io, budget)
         }

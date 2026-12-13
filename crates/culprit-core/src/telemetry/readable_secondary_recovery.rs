@@ -1,19 +1,16 @@
 //! A retained recovery row binds a native endpoint pair to one authenticated request.
 use super::{
-    ActivityObservation, ActivityRequestFocus, CollectionDescription, Deserialize, ReadableSecondaryRecoveryAnswer,
-    Result, Serialize, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadFocus, SourceReadQuestion,
-    StateSnapshotDescription, TS, TelemetryRecord,
+    ActivityObservation, ActivityRequestFocus, CollectionDescription, ReadableSecondaryRecoveryAnswer, Result,
+    SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadFocus, SourceReadQuestion,
+    StateSnapshotDescription, TelemetryRecord,
 };
-use crate::facts::{EngineFact, MssqlFact, PostgresFact};
+use crate::facts::EngineFact;
 use culprit_model::{
-    coverage::StateSourceCoverage, error_detail::CollectionStop, i18n::ReportText, identity::FocusedRequestMembership,
+    coverage::StateSourceCoverage, error_detail::CollectionStop, identity::FocusedRequestMembership,
     native_counters::NativeCounterSet, replication::NativeReplicationSample, time::SourceContinuity,
 };
 use culprit_postgres_knowledge::secondary_recovery::{self as postgres, RecoveryConflictChange};
-use culprit_protocol::{
-    SourcePartition,
-    secondary_recovery::{RecoveryReaderEvidence, RecoveryWindow},
-};
+use culprit_protocol::{SourcePartition, secondary_recovery::RecoveryWindow};
 
 pub type PostgresRecoveryEndpoint = postgres::PostgresRecoveryEndpoint<NativeCounterSet, NativeReplicationSample>;
 pub type PostgresReadableSecondaryRecoveryPoint =
@@ -21,36 +18,14 @@ pub type PostgresReadableSecondaryRecoveryPoint =
 pub type MssqlReadableSecondaryRecoveryPoint =
     culprit_mssql::replication::recovery::MssqlReadableSecondaryRecoveryPoint<ActivityRequestFocus>;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-pub struct ReadableSecondaryRecoveryReport {
-    pub source_state: culprit_model::coverage::SourceState,
-    pub summary: ReportText,
-    pub investigation: ReportText,
-    pub verify: ReportText,
-    pub readers: Vec<RecoveryReaderEvidence>,
-    pub conflict_changes: Vec<RecoveryConflictChange>,
-    pub limitations: Vec<ReportText>,
-}
-
-impl From<PostgresReadableSecondaryRecoveryPoint> for EngineFact {
-    fn from(point: PostgresReadableSecondaryRecoveryPoint) -> Self {
-        PostgresFact::ReadableSecondaryRecovery(Box::new(point)).into()
-    }
-}
-
-impl From<MssqlReadableSecondaryRecoveryPoint> for EngineFact {
-    fn from(point: MssqlReadableSecondaryRecoveryPoint) -> Self {
-        MssqlFact::ReadableSecondaryRecovery(Box::new(point)).into()
-    }
-}
+pub type ReadableSecondaryRecoveryReport =
+    culprit_protocol::secondary_recovery::ReadableSecondaryRecoveryReport<RecoveryConflictChange>;
 
 impl EngineFact {
     fn recovery_window(&self) -> Option<RecoveryWindow<'_, ActivityRequestFocus>> {
         match self {
-            Self::Postgres(PostgresFact::ReadableSecondaryRecovery(point)) => point.verified_window(),
-            Self::Mssql(MssqlFact::ReadableSecondaryRecovery(point)) => point.verified_window(),
+            Self::Postgres(fact) => fact.recovery_window(),
+            Self::Mssql(fact) => fact.recovery_window(),
             _ => None,
         }
     }

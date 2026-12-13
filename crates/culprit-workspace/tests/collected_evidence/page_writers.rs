@@ -11,7 +11,8 @@ use culprit_model::{
     CaptureIdentity,
     plan::{DefinitionPayload, REDACTION_VERSION, digest},
 };
-use culprit_mssql::request_work::page_waits::writers::{MssqlPageWriteAccess, PageWriteOperation, PageWriterRelation};
+use culprit_mssql::request_work::page_waits::writers::{MssqlPageWriteAccess, PageWriteOperation};
+use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 use culprit_protocol::{SourcePartition, TelemetryStream};
 use culprit_workspace::collected_resources;
 
@@ -92,7 +93,7 @@ async fn authenticated_writer_rosters_replay_the_same_native_access_relationship
             state: coverage.state,
             reason: None,
         };
-        let expected = culprit_core::analysis::page_waits::explain_writers(
+        let expected = culprit_mssql::request_work::page_waits::report::writers::explain_writers(
             focus,
             &context,
             Some(native),
@@ -168,7 +169,13 @@ async fn authenticated_writer_rosters_replay_the_same_native_access_relationship
     }
 }
 
-fn writer_content(report: &culprit_core::PageWaitWriterReport) -> String {
+fn writer_content(
+    report: &culprit_mssql_portable::reports::page_writers::PageWaitWriterReport<
+        culprit_protocol::DiagnosticEvidenceRef,
+        culprit_protocol::NativeReadContext,
+        culprit_protocol::maintenance::MaintenanceClassification,
+    >,
+) -> String {
     let mut value = serde_json::to_value(report).unwrap();
     // The replay test verifies this exact authenticated identity separately. Its SHA can contain a short
     // numeric canary by coincidence; every other field remains part of the private-content scan.
@@ -181,7 +188,7 @@ fn privacy_guard_excludes_only_focus_identity_and_still_catches_literal_content(
     let (source, records) = page_writer_evidence(PageWriterCase::ReadOnly);
     let (focus, native) = native(&source, &records);
     let context = source.snapshot_read_context().unwrap();
-    let mut report = culprit_core::analysis::page_waits::explain_writers(
+    let mut report = culprit_mssql::request_work::page_waits::report::writers::explain_writers(
         focus,
         &context,
         Some(native),

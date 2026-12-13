@@ -58,9 +58,9 @@ mod worker_capture;
 pub use grant_capture::{bind_grant_capture, bind_grant_participants, grant_lookup, grant_request};
 pub use worker_capture::{bind_worker_capture, worker_request};
 mod query_store_history;
-mod reader_work;
-pub use reader_work::{admit_qualification_phase, bind_reader_work};
 mod query_store_source;
+#[cfg(test)]
+mod reader_work;
 pub use query_store_source::QueryStoreSource;
 const STATE_RECORD_ENVELOPE: culprit_read::RecordEnvelope =
     culprit_read::RecordEnvelope::new(culprit_mssql::read_sources::STATE_RECORD_ENVELOPE_BYTES);
@@ -131,6 +131,7 @@ pub use scan::{
 };
 mod snapshot;
 mod storage;
+pub(crate) use storage::projected_spaces;
 pub use storage::{BoundOperationalScan, bind_operational_rows, bind_operational_scan};
 mod telemetry;
 pub(crate) use snapshot::memory_clerk_samples;
@@ -171,21 +172,23 @@ use crate::telemetry::*;
 /// Host instantiation of the SQL Server catalogue. The owner defines the wire cases.
 pub type MssqlFact = culprit_mssql::facts::MssqlFact<
     ActivityObservation,
-    RecordedOperationalRead,
-    RecordedManagedInstanceResourceRead,
-    RecordedPoolSettingsRead,
+    CapturedManagedInstanceResourceRead,
+    CapturedPoolSettingsRead,
     CachedRuntimeRead,
     CapturedOperationalRead,
-    RecordedChangeCaptureHistories,
-    CompilationSnapshot,
     crate::Observation,
-    CleanupSnapshot,
-    StorageRead,
-    CompilerAdmissionSnapshot,
-    RecordedPerformanceCounters,
-    RecordedQueryHistoryRead,
-    MssqlQualificationReadWork,
+    CapturedQueryHistoryRead,
+    NativeSessionReadWork,
 >;
+
+impl culprit_mssql::facts::snapshot::SnapshotSample for crate::Observation {
+    fn sample_identity(&self) -> culprit_protocol::ObservedSample<'_> {
+        self.observed_sample()
+    }
+    fn is_valid(&self) -> bool {
+        self.is_valid()
+    }
+}
 
 pub(crate) trait MssqlHostFact {
     fn captured_question(&self) -> Option<crate::telemetry::SourceReadQuestion>;
@@ -373,4 +376,10 @@ pub fn bind_activity_point(point: culprit_mssql::activity::MssqlActivityPoint) -
             }
         },
     )
+}
+
+impl From<crate::telemetry::MssqlReadableSecondaryRecoveryPoint> for EngineFact {
+    fn from(point: crate::telemetry::MssqlReadableSecondaryRecoveryPoint) -> Self {
+        MssqlFact::ReadableSecondaryRecovery(Box::new(point)).into()
+    }
 }

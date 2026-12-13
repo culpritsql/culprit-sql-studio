@@ -1,15 +1,13 @@
-//! Select only checked actors from the retained native worker point. SQL and caller labels remain context.
+//! Bind the qualified worker participants to the authenticated shared member and original point.
 use super::super::{Explanation, Result, TelemetryRecord, invalid};
+use crate::DerivedQueryIdentity;
 use crate::retained_synthesis::checks_synthesis::IncidentReferences;
+use crate::retained_synthesis::checks_synthesis::causal_actors::actor;
 use crate::retained_synthesis::checks_synthesis::queries;
-use crate::telemetry::{ActivityObservation, MssqlWorkerStarvationPoint};
-use crate::{DerivedIncidentQuery, DerivedQueryIdentity};
-use culprit_model::derived_diagnosis::{DerivedCausalRole, DerivedCausalRoleKind};
+use culprit_model::derived_diagnosis::DerivedCausalRoleKind;
 use culprit_model::locate_error;
-use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
-use culprit_mssql::request_work::workers::WorkerContributionKind;
-use culprit_mssql::request_work::workers::report::MAX_PRESENTED_WORKER_ACTORS;
 use culprit_mssql::source_read::workers::WorkerStarvationAnswer;
+use culprit_mssql::source_read::workers::incident::WorkerParticipant;
 use culprit_protocol::synthesis_output_budget::incident_queries::deduplicate;
 
 pub fn append(
@@ -33,127 +31,38 @@ pub fn append(
     else {
         return Err(locate_error!(invalid()));
     };
-    let report = answer.explain(point)?;
-    explanation.mechanism = Some(culprit_model::i18n::Message::paragraph(
-        std::iter::once(report.summary)
-            .chain(report.mechanisms)
-            .map(culprit_model::i18n::ReportText::into_message)
-            .collect(),
-    ));
-    explanation.action = Some(report.investigation.into_message());
-    explanation.verify = Some(report.verify.into_message());
-    explanation.add_limits(report.limitations);
-    append_affected(point, answer, explanation)?;
-    append_contributors(point, answer, explanation)?;
-    append_blocking_owners(point, answer, explanation)?;
-    deduplicate(&mut explanation.affected)?;
-    deduplicate(&mut explanation.culprits)?;
-    Ok(())
-}
-
-fn shared_request(request: &ActivityObservation, answer: &WorkerStarvationAnswer) -> Result<DerivedIncidentQuery> {
-    let mut query = queries::from_qualified_request(request, answer.point.clone());
-    query.identity = Some(DerivedQueryIdentity::SharedActivity {
-        member_id: answer.worker_scope.telemetry_id()?,
+    let incident = answer.retained_explanation(point)?;
+    let member_id = answer.worker_scope.telemetry_id()?;
+    let identity = |request: &crate::telemetry::ActivityObservation, statement| DerivedQueryIdentity::SharedActivity {
+        member_id: member_id.clone(),
         member_kind: answer.worker_scope.kind,
         actor: request.key.clone(),
-        statement: request.statement_identity.clone(),
+        statement,
         database: request.database.clone(),
-    });
-    Ok(query)
-}
-
-fn append_affected(
-    point: &MssqlWorkerStarvationPoint,
-    answer: &WorkerStarvationAnswer,
-    explanation: &mut Explanation,
-) -> Result<()> {
-    for actor in answer.evidence.affected_requests.iter().take(MAX_PRESENTED_WORKER_ACTORS) {
-        let request = point.qualified_request(actor).ok_or_else(|| locate_error!(invalid()))?;
-        explanation.affected.push(shared_request(request, answer)?);
-    }
-    Ok(())
-}
-
-fn append_contributors(
-    point: &MssqlWorkerStarvationPoint,
-    answer: &WorkerStarvationAnswer,
-    explanation: &mut Explanation,
-) -> Result<()> {
-    let mut selected = std::collections::BTreeSet::new();
-    for contribution in &answer.evidence.contributions {
-        if selected.contains(&contribution.request) {
-            continue;
+    };
+    let mut resolved = incident.try_map_queries(|participant| match participant {
+        WorkerParticipant::Current(request) => {
+            let mut query = queries::from_qualified_request(request, answer.point.clone());
+            query.identity = Some(identity(request, request.statement_identity.clone()));
+            Ok(query)
         }
-        if selected.len() == MAX_PRESENTED_WORKER_ACTORS {
-            break;
-        }
-        selected.insert(contribution.request.clone());
-        let request = point.qualified_request(&contribution.request).ok_or_else(|| locate_error!(invalid()))?;
-        explanation.candidates.push(shared_request(request, answer)?);
-        // Native assignment to a scheduler with current queue evidence is a resource contribution. Affected
-        // request identity or a parallel-task count alone never gives this causal role or acquiring SQL.
-        if !answer.evidence.contributions.iter().any(|row| {
-            row.request == request.key
-                && row.queue_scheduler_id.is_some()
-                && matches!(
-                    row.kind,
-                    WorkerContributionKind::AssignedParallelWorkers | WorkerContributionKind::PreemptiveAssignedWorkers
-                )
-        }) || request.waiting_on_lock == Some(true)
-            || answer.evidence.affected_requests.contains(&request.key)
-        {
-            continue;
-        }
-        explanation.culprits.push(DerivedIncidentQuery {
-            causal_role: Some(DerivedCausalRole::new(DerivedCausalRoleKind::AssignedWorkerContributor)),
-            identity: Some(DerivedQueryIdentity::SharedActivity {
-                member_id: answer.worker_scope.telemetry_id()?,
-                member_kind: answer.worker_scope.kind,
-                actor: request.key.clone(),
-                statement: None,
-                database: request.database.clone(),
-            }),
-            sql: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
-            caller: queries::qualified_caller(request, &answer.point),
-            evidence: vec![answer.point.clone()],
-        });
-    }
-    Ok(())
-}
-
-fn append_blocking_owners(
-    point: &MssqlWorkerStarvationPoint,
-    answer: &WorkerStarvationAnswer,
-    explanation: &mut Explanation,
-) -> Result<()> {
-    let mut owners = std::collections::BTreeSet::new();
-    for edge in &answer.evidence.blocking {
-        let key = serde_json::to_vec(&edge.owner).map_err(|_| locate_error!(invalid()))?;
-        if owners.contains(&key) {
-            continue;
-        }
-        if owners.len() == MAX_PRESENTED_WORKER_ACTORS {
-            break;
-        }
-        owners.insert(key);
-        let Some(session) = edge.owner.session() else { return Err(locate_error!(invalid())) };
-        let owners = point
-            .requests
-            .iter()
-            .filter(|row| row.is_qualified() && row.observation.key.session == session)
-            .collect::<Vec<_>>();
-        let caller = match owners.as_slice() {
-            [owner] => queries::qualified_caller(&owner.observation, &answer.point),
-            _ => None,
-        };
-        explanation.culprits.push(DerivedIncidentQuery {
-            causal_role: Some(DerivedCausalRole::new(DerivedCausalRoleKind::NativeBlockingOwner)),
-            identity: Some(DerivedQueryIdentity::NativeWaitOwner(edge.owner.clone())),
-            sql: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
-            caller,
-            evidence: vec![answer.point.clone()],
-        });
-    }
+        WorkerParticipant::Assigned(request) => actor(
+            original,
+            position,
+            identity(request, None),
+            DerivedCausalRoleKind::AssignedWorkerContributor,
+            queries::qualified_caller(request, &answer.point),
+        ),
+        WorkerParticipant::Blocking { owner, caller } => actor(
+            original,
+            position,
+            DerivedQueryIdentity::NativeWaitOwner(owner.clone()),
+            DerivedCausalRoleKind::NativeBlockingOwner,
+            caller.and_then(|request| queries::qualified_caller(request, &answer.point)),
+        ),
+    })?;
+    deduplicate(&mut resolved.affected)?;
+    deduplicate(&mut resolved.culprits)?;
+    explanation.merge_followup(resolved);
     Ok(())
 }

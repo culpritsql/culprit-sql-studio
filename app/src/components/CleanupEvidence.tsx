@@ -10,13 +10,16 @@ import { findingMetric } from "../lib/format";
 import { key, t } from "../lib/i18n";
 import { nativeIdentityKey } from "../lib/native-identity";
 import { observationRowsBySource } from "../lib/observation-rows";
+import type { Observation } from "../gen/Observation";
 import type { ObservationBody } from "../gen/ObservationBody";
 import { NativeReference, NativeValue } from "./NativeObservationFields";
 import { ObservationList } from "./ObservationList";
 
+export type CleanupRead = CleanupSnapshot<Observation>;
+
 export function CleanupEvidence({ reads, retention, report, matchFact }: {
   matchFact: (body?: ObservationBody) => { detail: ReactNode } | null;
-  reads: CleanupSnapshot[];
+  reads: CleanupRead[];
   retention: RetentionSnapshot | null;
   report: CleanupReport;
 }) {

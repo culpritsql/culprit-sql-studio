@@ -1,5 +1,6 @@
 use super::*;
 use culprit_core::telemetry::NativeDataset;
+use culprit_core::telemetry::SnapshotInput;
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql_provider::capture_budgets as budgets;
 use culprit_protocol::RecipePurpose;
@@ -111,8 +112,10 @@ fn subject(kind: RecipeSubject) -> CollectionSubject {
     }
 }
 fn selected_subject(id: &str, kind: RecipeSubject, selection: &mut CollectionSelection) -> CollectionSubject {
-    if let (RecipeSubject::Shared(expected), CollectionSelection::Snapshot { focus: Some(focus), partition, .. }) =
-        (kind, selection)
+    if let (
+        RecipeSubject::Shared(expected),
+        CollectionSelection::Snapshot { input: Some(SnapshotInput::Focused { focus, partition }), .. },
+    ) = (kind, selection)
     {
         let original = match focus {
             SnapshotSelectionFocus::Request(focus) => &focus.partition,
@@ -882,11 +885,12 @@ fn local_file_census_registration_keeps_ordinary_bounds_and_unqualified_admissio
 
 #[test]
 fn durable_catalogs_share_one_truthful_setup_inclusive_envelope_without_cost_approval() {
+    use culprit_mssql::dataset::LocalResourceRead;
     let catalogs = REGISTRATIONS
         .iter()
         .filter(|registration| {
             matches!(registration.selector, RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset))
-            if culprit_core::telemetry::is_mssql_database_catalog(dataset))
+            if dataset.try_map_native(NativeDataset::mssql).and_then(LocalResourceRead::for_dataset) == Some(LocalResourceRead::Catalog))
         })
         .collect::<Vec<_>>();
     assert_eq!(catalogs.len(), 11);

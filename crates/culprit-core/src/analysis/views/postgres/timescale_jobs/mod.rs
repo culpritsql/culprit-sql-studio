@@ -17,7 +17,7 @@ impl crate::analysis::views::jobs::NativeSchedule for TimescaleJobsSnapshot {
             &self.sources,
             &self.observations,
             read_complete,
-            &self.execution_namespace()?,
+            &self.metadata.execution_namespace()?,
             |binding| {
                 let Some((_, _, TimescaleJobPoint::Run(point))) = binding.row.scheduler_point() else {
                     return Ok(None);
@@ -58,8 +58,12 @@ pub(crate) fn explain_bounded(
     engine: culprit_model::engine_access::EngineAccess,
 ) -> Result<JobsReport> {
     engine.require_owner(snapshot.context.target.engine())?;
-    let view =
-        snapshot.present(read_complete, max_entries.min(MAX_JOB_EXECUTION_ENTRIES), engine.profile().dialect())?;
+    let view = culprit_postgres_knowledge::timescale::jobs::present(
+        snapshot,
+        read_complete,
+        max_entries.min(MAX_JOB_EXECUTION_ENTRIES),
+        engine.profile().dialect(),
+    )?;
     let entries_limited = view.entries.len() < snapshot.observations.len();
     let entries = view
         .entries

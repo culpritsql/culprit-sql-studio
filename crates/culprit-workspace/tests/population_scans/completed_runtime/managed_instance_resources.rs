@@ -3,13 +3,14 @@ use crate::capture_fixtures::managed_instance_resources::ManagedInstanceResource
 use crate::capture_fixtures::managed_instance_resources::managed_instance_resource_case;
 use culprit_model::coverage::SourceState;
 use culprit_protocol::SourceShutdown;
+use culprit_protocol::provider_observation::ProviderReadKind;
 #[tokio::test]
 async fn selected_original_mi_history_settles_once_and_survives_source_free_saved_report_reanalysis() {
     for case in ManagedInstanceResourceCase::ALL {
         let (source, rows) = managed_instance_resource_case(case);
         let captured = Captured::from_source("shop", source.clone(), rows).await;
         let (_home, workspace, state) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
-        let result = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+        let result = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
             workspace
                 .scan_populations_with_completed_capture(
                     "shop",
@@ -75,7 +76,7 @@ async fn a_foreign_original_receipt_or_connection_is_refused_before_any_scan_fac
     let (source, rows) = managed_instance_resource_case(ManagedInstanceResourceCase::Complete);
     let captured = Captured::from_source("foreign-saved-connection", source, rows).await;
     let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
-    let result = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let result = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
         workspace
             .scan_with_completed_capture(
                 "shop",

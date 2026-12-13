@@ -5,9 +5,9 @@ use culprit_postgres_knowledge::transaction_metadata::{TransactionMetadataAnswer
 use crate::telemetry::*;
 use culprit_model::Result;
 use culprit_model::error_detail::CollectionStop;
-use culprit_postgres_knowledge::transaction_metadata::report::explain_with_slrus;
+use culprit_postgres_knowledge::transaction_metadata::report;
 
-mod comparison;
+pub(crate) mod comparison;
 pub use comparison::SlruOriginal;
 
 pub fn explain(
@@ -15,7 +15,8 @@ pub fn explain(
     point: Option<&PostgresTransactionMetadata>,
     originals: &[SlruOriginal<'_>],
 ) -> Result<TransactionMetadataReport> {
-    explain_with_slrus(answer, point, |has_point| comparison::compare(answer, if has_point { originals } else { &[] }))
+    let endpoints = comparison::endpoints(if point.is_some() { originals } else { &[] })?;
+    report::explain(answer, point, &endpoints)
 }
 
 fn invalid() -> culprit_model::Error {

@@ -366,9 +366,6 @@ impl<Request: WorkerRequestObservation> MssqlWorkerStarvationPoint<Request> {
         }
         worker_point_key(&self.context, &self.observed_at)
     }
-    pub fn qualified_request(&self, key: &ActivityKey) -> Option<&Request> {
-        self.requests.iter().find(|row| row.observation.key() == key && row.is_qualified()).map(|row| &row.observation)
-    }
 }
 
 fn counter(value: &str) -> bool {
@@ -487,6 +484,57 @@ mod tests {
             requests: vec![qualified_request()],
             tasks_limited: false,
             waits_limited: false,
+        }
+    }
+
+    #[test]
+    fn threadpool_waits_respect_negative_generation_evidence_from_the_same_session_only() {
+        for peer_id in ["43", "42"] {
+            let mut point = base_point();
+            let request = point.requests[0].observation.key.clone();
+            point.tasks.truncate(1);
+            point.tasks[0].request = Some(request.clone());
+            point.tasks[0].execution_context_id = Some(1);
+            point.threadpool_waits.push(MssqlWorkerWait {
+                task_address: "0000000000000003".into(),
+                session_id: Some(42),
+                execution_context_id: Some(0),
+                native_type: "THREADPOOL".into(),
+                elapsed_ms: Some("100".into()),
+                request_id: Some(0),
+                scheduler_id: Some(0),
+                parent_node_id: Some(0),
+                request: Some(request.clone()),
+                blocking_task_address: None,
+                blocking_session_id: None,
+                blocking_execution_context_id: None,
+            });
+            let mut peer = qualified_request();
+            peer.observation.key.session.id = peer_id.into();
+            peer.observation.key.request.as_mut().unwrap().id = "1".into();
+            peer.observation.session_context = Some(Box::new(culprit_protocol::activity::ActivitySessionContext {
+                lifecycle: culprit_model::identity::SessionLifecycle::Connecting,
+                login_age_ms: None,
+                last_request_end_age_ms: None,
+                client_library: None,
+                client_process_id: None,
+                native: None,
+            }));
+            point.requests.push(peer);
+            let evidence = WorkerStarvationEvidence::from_point(&point).unwrap();
+            assert_eq!(evidence.observed_threadpool_waits, 1);
+            assert_eq!(evidence.assigned_workers, 1);
+            if peer_id == "42" {
+                assert!(evidence.contributions.is_empty());
+                assert!(evidence.affected_requests.is_empty());
+                assert_eq!(evidence.unassigned_threadpool_waits, 1);
+                assert_eq!(evidence.unqualified_requests, 2);
+            } else {
+                assert_eq!(evidence.contributions.len(), 1);
+                assert_eq!(evidence.affected_requests, [request]);
+                assert_eq!(evidence.unassigned_threadpool_waits, 0);
+                assert_eq!(evidence.unqualified_requests, 1);
+            }
         }
     }
 

@@ -371,7 +371,7 @@ fn compare_table_indexes(
             matched_a.insert(x);
             matched_b.insert(y);
             let (_, j) = ib[y];
-            if !i.index.name.eq_ignore_ascii_case(j.index.name) {
+            if !i.index.name.eq_ignore_ascii_case(&j.index.name) {
                 items.push(DriftItem {
                     kind: DriftKind::Index,
                     presence: DriftPresence::Renamed,
@@ -399,7 +399,7 @@ fn compare_table_indexes(
         let same_name = ib
             .iter()
             .enumerate()
-            .position(|(y, &(_, j))| !matched_b.contains(&y) && i.index.name.eq_ignore_ascii_case(j.index.name));
+            .position(|(y, &(_, j))| !matched_b.contains(&y) && i.index.name.eq_ignore_ascii_case(&j.index.name));
         if let Some(y) = same_name {
             matched_a.insert(x);
             matched_b.insert(y);

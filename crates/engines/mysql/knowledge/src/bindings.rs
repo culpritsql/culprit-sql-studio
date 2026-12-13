@@ -59,7 +59,6 @@ fn export_engine_declarations() {
     MysqlEventSchedulerSetting::export(&config).unwrap();
     crate::facts::MysqlFact::<(), (), ()>::export(&config).unwrap();
     crate::jobs::MysqlEventsMetadata::export(&config).unwrap();
-    crate::jobs::MysqlEventsSnapshot::<()>::export(&config).unwrap();
     MysqlScheduledEvent::export(&config).unwrap();
     crate::jobs::recorded::EventStartIdentity::export(&config).unwrap();
     crate::jobs::recorded::EventLocalTime::export(&config).unwrap();

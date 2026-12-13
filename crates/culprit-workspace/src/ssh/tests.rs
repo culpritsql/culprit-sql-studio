@@ -7,6 +7,7 @@ use culprit_model::{
 };
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::connection::{ConnectionEndpoint, ConnectionSpec, SshConfig};
+use culprit_protocol::provider_observation::ProviderReadKind;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -512,7 +513,7 @@ async fn testing_a_draft_uses_saved_credentials_and_preserves_the_saved_route() 
         .unwrap();
     let before = std::fs::read(temp.0.join("connections.toml")).unwrap();
     assert!(
-        crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Probe, async |operation| ws
+        crate::tests::observe_provider(&ws, ProviderReadKind::Probe, async |operation| ws
             .connections()
             .probe(crate::ProbeRequest::Ssh { name: "draft", ssh: Some(ssh("test-bastion")) }, operation)
             .await)
@@ -582,13 +583,12 @@ async fn recovery_records_the_jump_actually_used_by_a_saved_connection_probe() {
         (Some(Some(override_ssh)), draft),
         (Some(None), RecoveryTransport::Direct { draft: true }),
     ] {
-        let error =
-            crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Probe, async |operation| match test {
-                None => ws.connections().probe(crate::ProbeRequest::Saved("shop"), operation).await,
-                Some(ssh) => ws.connections().probe(crate::ProbeRequest::Ssh { name: "shop", ssh }, operation).await,
-            })
-            .await
-            .unwrap_err();
+        let error = crate::tests::observe_provider(&ws, ProviderReadKind::Probe, async |operation| match test {
+            None => ws.connections().probe(crate::ProbeRequest::Saved("shop"), operation).await,
+            Some(ssh) => ws.connections().probe(crate::ProbeRequest::Ssh { name: "shop", ssh }, operation).await,
+        })
+        .await
+        .unwrap_err();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
         let observer = crate::Workspace::open_in(&temp.0, roster.clone());
         let recovery = observer.scan_recovery_status(&binding).await.unwrap();
@@ -656,7 +656,7 @@ async fn real_openssh_preserves_strict_tls_identity_and_rejects_a_mismatched_hos
             })
             .unwrap();
     }
-    let server = crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
+    let server = crate::tests::observe_provider(&ws, ProviderReadKind::Probe, async |operation| {
         ws.connections().probe(crate::ProbeRequest::Saved("valid"), operation).await
     })
     .await
@@ -664,7 +664,7 @@ async fn real_openssh_preserves_strict_tls_identity_and_rejects_a_mismatched_hos
     assert_eq!(server.database, "ssh_fixture");
     let result = ws.execution().run_read("valid", "SELECT 42 AS answer", 10).await.unwrap();
     assert_eq!(result.rows[0][0], serde_json::json!(42));
-    let error = crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
+    let error = crate::tests::observe_provider(&ws, ProviderReadKind::Probe, async |operation| {
         ws.connections().probe(crate::ProbeRequest::Saved("mismatch"), operation).await
     })
     .await
@@ -997,7 +997,7 @@ async fn refusal_paths_never_materialize_certs_invoke_ssh_factory_or_clean_passw
             "{label}: {provider_err:?}"
         );
 
-        let obs = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe).unwrap();
+        let obs = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
         let settings_call = ws
             .connections()
             .probe(
@@ -1011,7 +1011,7 @@ async fn refusal_paths_never_materialize_certs_invoke_ssh_factory_or_clean_passw
             .unwrap();
         assert!(settings_call.into_result().is_err(), "{label}: test_connection_settings_in must refuse");
 
-        let obs = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe).unwrap();
+        let obs = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
         let ssh_call = ws
             .connections()
             .probe(
@@ -1038,7 +1038,7 @@ async fn refusal_paths_never_materialize_certs_invoke_ssh_factory_or_clean_passw
             ssh: (engine != engine_ids::SQLITE).then(|| ssh("canary-bastion.invalid")),
             ..Default::default()
         };
-        let obs = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe).unwrap();
+        let obs = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
         let draft_call =
             ws.connections().probe(crate::ProbeRequest::Draft(&draft), obs.operation().unwrap()).await.unwrap();
         assert!(draft_call.into_result().is_err(), "{label}: test_connection_in must refuse");

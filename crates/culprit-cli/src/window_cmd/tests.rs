@@ -154,7 +154,7 @@ fn selected_window_text_words_only_qualified_jobs_and_original_read_bounds() {
         telemetry: Some(WindowTelemetry {
             jobs: vec![WindowJobsPoint {
                 original: incidents.incidents[0].revision_reference.capture_ref(),
-                native_clock: window_native_clock(&source),
+                native_clock: source.observation.envelope().native_clock(),
                 read_complete: true,
                 section: culprit_model::presentation::section::public_jobs(&section),
             }],

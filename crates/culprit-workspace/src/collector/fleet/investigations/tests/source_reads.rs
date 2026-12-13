@@ -80,7 +80,7 @@ async fn configured_fixture(activity: Frame, fence: Option<&culprit_evidence::de
         Some(fence) => Harness::with_archived_activity(activity, fence).await,
         None => Harness::with_activity(activity).await,
     };
-    let scope = DiagnosticScope::from_source(&fixture.backend.activity.source).unwrap();
+    let scope = fixture.backend.activity.source.diagnostic_scope().unwrap();
     fixture.backend.recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
         culprit_mssql_portable::capture::MssqlFocusedRecipeKind::CompilationAdmission,
     ));

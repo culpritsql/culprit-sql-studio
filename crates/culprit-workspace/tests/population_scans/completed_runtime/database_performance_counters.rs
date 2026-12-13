@@ -16,6 +16,7 @@ use culprit_model::{
 use culprit_mssql::resources::performance::report::PerformanceCounterReport;
 use culprit_mssql_portable::reports::performance::PerformanceCounterPopulation as Population;
 use culprit_portable_roster::engine_ids;
+use culprit_protocol::provider_observation::ProviderReadKind;
 use culprit_protocol::{CollectionTarget, SourcePartition, SourceShutdown};
 
 fn with_shared_counters() -> PopulationSnapshots {
@@ -52,7 +53,7 @@ fn selected(report: &Report) -> &PerformanceCounterReport {
         .unwrap()
 }
 fn original(report: &Report) -> &CapturedOperationalRead {
-    let Some(RecordedPerformanceCounters::Captured { read }) =
+    let Some(RecordedOperationalRead::Captured { read }) =
         culprit_core::facts::mssql::database_performance_counters(&report.snapshot)
     else {
         panic!("the exact captured original must remain retained")
@@ -87,7 +88,7 @@ async fn scoped_counter_populations_attach_once_after_shutdown_and_replay_after_
         let (source, rows) = database_performance_counter_evidence(case);
         let captured = Captured::from_source("shop", source.clone(), rows).await;
         let (_home, workspace, state) = captured.workspace(with_shared_counters(), SourceShutdown::Quiescent);
-        let reports = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+        let reports = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
             workspace
                 .scan_populations_with_completed_capture(
                     "shop",
@@ -240,7 +241,7 @@ async fn conflict_or_unconfirmed_scan_shutdown_cannot_publish_a_counter_attachme
         if conflict {
             culprit_core::facts::mssql::set_database_performance_counters(
                 &mut batch.requested,
-                Some(RecordedPerformanceCounters::Unavailable {
+                Some(RecordedOperationalRead::Unavailable {
                     reason: culprit_model::message!("view.performance_counters.invalid"),
                 }),
             );
@@ -276,7 +277,7 @@ async fn sharing_keeps_an_independent_typed_database_gap_and_the_shared_populati
     .unwrap();
     assert!(matches!(
         culprit_core::facts::mssql::database_performance_counters(&shared),
-        Some(RecordedPerformanceCounters::Unavailable { .. })
+        Some(RecordedOperationalRead::Unavailable { .. })
     ));
     let reparsed: Snapshot = serde_json::from_slice(&serde_json::to_vec(&shared).unwrap()).unwrap();
     let replay = culprit_core::analysis::analyze_admitted(reparsed, &[], roster, owner).unwrap();
@@ -321,7 +322,7 @@ async fn cancelled_local_verification_or_foreign_capture_receipt_cannot_open_the
         } else {
             attempt.manifest_sha256 = Some(digest(b"foreign-original-manifest"));
         }
-        let result = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+        let result = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
             workspace
                 .scan_with_completed_capture(
                     "shop",

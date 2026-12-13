@@ -38,6 +38,7 @@ pub(super) fn project(
             let mut findings = finding_rows::FindingRows::new();
             for finding in &evaluated.report.findings {
                 let FindingEvidence { query, inputs } = evaluated.query_evidence.finding(&finding.queries)?;
+                let inputs = catalogs.provenance.complete_inputs(originals, &finding.facts.catalog_refs, inputs)?;
                 let derived = context.finding(database.clone(), finding.clone(), inputs, query);
                 findings.admit_from_snapshot(
                     finding,

@@ -11,13 +11,13 @@ pub(crate) mod agent;
 
 impl crate::analysis::views::jobs::NativeSchedule for MssqlAgentJobsSnapshot {
     fn executions(&self, read_complete: bool) -> Result<RecordedExecutions<'_>> {
-        let window = self.qualified_active_bounds(read_complete);
+        let window = culprit_mssql::agent_jobs::recorded::qualified_active_bounds(self, read_complete);
         RecordedExecutions::bind(
             &self.context,
             &self.sources,
             &self.observations,
             read_complete,
-            &self.execution_namespace()?,
+            &self.metadata.execution_namespace()?,
             |binding| {
                 let Some(sample) = binding.row.agent_sample() else { return Ok(None) };
                 Ok(match sample.row {

@@ -6,6 +6,7 @@ use super::{
     StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest, frame, observe,
 };
 use crate::telemetry::NativeDataset;
+use crate::telemetry::SnapshotInput;
 use crate::telemetry::{ActivityWaitFocus, ActivityWaitFocusResult};
 use crate::telemetry::{
     BuiltinRecipeSafety, CollectionManifest, CollectionRequest, CollectionSelection, DiagnosticInvestigationIntent,
@@ -565,8 +566,10 @@ fn owner_lineage_rejects_changed_intent_episode_recipe_budget_approval_and_origi
                 lineage.qualification.measured_mut().unwrap().component.revision = Some("another-native-build".into())
             }
             _ => {
-                let CollectionSelection::Snapshot { focus: Some(SnapshotSelectionFocus::Wait(focus)), .. } =
-                    &mut manifest.request.selection
+                let CollectionSelection::Snapshot {
+                    input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Wait(focus), .. }),
+                    ..
+                } = &mut manifest.request.selection
                 else {
                     panic!()
                 };
@@ -679,7 +682,7 @@ fn native_ownership_must_be_settled_before_client_accounting_can_form_a_cost_rec
         let mut scenario = scenario();
         let receipt = scenario.receipt();
         receipt.read_metrics.native_session_work =
-            Some(Box::new(crate::telemetry::NativeSessionReadWork::mssql(MssqlSessionReadWork {
+            Some(Box::new(crate::telemetry::NativeSessionReadWork::from(MssqlSessionReadWork {
                 qualification_work: None,
                 settlement,
                 issue: Some(NativeReadWorkIssue::MissingFinalObservation),

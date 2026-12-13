@@ -151,8 +151,10 @@ impl Archive {
 
 #[async_trait::async_trait(?Send)]
 impl ScalarGrantArchive for Archive {
-    fn read_receipt(work: culprit_mssql_provider::SourceReadMetrics) -> serde_json::Value {
-        serde_json::json!(culprit_core::facts::mssql::bind_reader_work(work))
+    fn read_receipt(
+        work: culprit_mssql::resources::session_read::qualification::SourceReadMetrics,
+    ) -> serde_json::Value {
+        serde_json::json!(culprit_core::telemetry::ReadWorkMetrics::from(work))
     }
     async fn capture(
         &mut self,

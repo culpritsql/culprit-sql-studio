@@ -1,41 +1,6 @@
 //! Attach SQL Server session work and both paid qualification phases to captured client metrics.
-use crate::telemetry::{MssqlQualificationReadWork, NativeSessionReadWork, ReadPhaseAccounting, ReadWorkMetrics};
-use culprit_mssql::resources::session_read::qualification::{CapturedRead, Phase, Qualification};
-use culprit_read::ClientReadMetrics;
-
-pub fn bind_reader_work(metrics: CapturedRead<ClientReadMetrics>) -> ReadWorkMetrics {
-    ReadWorkMetrics {
-        native_session_work: metrics
-            .session
-            .map(|session| Box::new(NativeSessionReadWork::mssql(session.map_qualification(bind_qualification)))),
-        ..metrics.client.into()
-    }
-}
-fn bind_qualification(proof: Qualification<ClientReadMetrics>) -> MssqlQualificationReadWork {
-    MssqlQualificationReadWork {
-        aggregate_budget: proof.aggregate_budget,
-        preparation: bind_phase(proof.preparation),
-        observer: bind_phase(proof.observer),
-    }
-}
-fn bind_phase(phase: Phase<ClientReadMetrics>) -> ReadPhaseAccounting {
-    ReadPhaseAccounting {
-        queries: phase.queries,
-        metrics: Box::new(ReadWorkMetrics::from_mssql_session(phase.client, phase.session)),
-        session_setup: Box::new(phase.session_setup.into()),
-    }
-}
-
-/// Apply the archive's original size and preview rules before the held reader transfers to the source phase.
-pub fn admit_qualification_phase(phase: Phase<ClientReadMetrics>) -> Option<Phase<ClientReadMetrics>> {
-    phase.admit(ClientReadMetrics::is_valid, ClientReadMetrics::restricted, |session| {
-        NativeSessionReadWork::mssql(session.clone().into_unqualified()).summary(None).is_ok()
-    })
-}
-
-#[cfg(test)]
 mod tests {
-    use super::bind_reader_work;
+    use crate::telemetry::ReadWorkMetrics;
     use culprit_model::{
         DatabaseIdentity, NativeActivityIdentity,
         plan::{DefinitionPayload, digest},
@@ -43,10 +8,10 @@ mod tests {
     use culprit_mssql::resources::session_read::{
         MssqlSessionReadInterval, MssqlSessionReadPoint, MssqlSessionReadWork, NativeReadSettlement,
         NativeReadWorkIssue,
-        qualification::{CapturedRead, Phase, Qualification},
+        qualification::{Phase, Qualification, SourceReadMetrics},
     };
+    use culprit_protocol::read_metrics::ClientReadMetrics;
     use culprit_protocol::{CollectionBudget, NativeReadContext, ReadQueryMetrics, SourcePartition};
-    use culprit_read::ClientReadMetrics;
 
     fn empty_client() -> ClientReadMetrics {
         ClientReadMetrics { connection_work: None, active_tasks: 0, untracked_tasks: 0, templates: vec![] }
@@ -91,7 +56,7 @@ mod tests {
 
     #[test]
     fn captured_read_serializes_identically_to_bound_core_read_work() {
-        let unqualified = CapturedRead::unqualified(
+        let unqualified = SourceReadMetrics::unqualified(
             empty_client(),
             Some(MssqlSessionReadWork {
                 qualification_work: None,
@@ -100,10 +65,10 @@ mod tests {
                 interval: None,
             }),
         );
-        let bound_unqualified = bind_reader_work(unqualified.clone());
+        let bound_unqualified = ReadWorkMetrics::from(unqualified.clone());
         assert_eq!(serde_json::to_value(&unqualified).unwrap(), serde_json::to_value(&bound_unqualified).unwrap());
 
-        let qualified = CapturedRead {
+        let qualified = SourceReadMetrics {
             client: empty_client(),
             session: Some(MssqlSessionReadWork {
                 qualification_work: Some(Box::new(Qualification {
@@ -136,7 +101,7 @@ mod tests {
                 interval: Some(Box::new(interval("51", 3))),
             }),
         };
-        let bound_qualified = bind_reader_work(qualified.clone());
+        let bound_qualified = ReadWorkMetrics::from(qualified.clone());
         assert_eq!(serde_json::to_value(&qualified).unwrap(), serde_json::to_value(&bound_qualified).unwrap());
     }
 
@@ -157,7 +122,7 @@ mod tests {
             charged_value_bytes: "32".into(),
             client_elapsed_ms: 1.5,
         };
-        let settled = bind_reader_work(CapturedRead {
+        let settled = ReadWorkMetrics::from(SourceReadMetrics {
             client: ClientReadMetrics {
                 connection_work: None,
                 active_tasks: 0,
@@ -174,7 +139,7 @@ mod tests {
         assert_eq!(summary_json["templates"][0]["statement"]["state"], "unavailable");
         assert!(!serde_json::to_string(&summary).unwrap().contains("SELECT @P1 AS label"));
 
-        let unconfirmed_session = bind_reader_work(CapturedRead {
+        let unconfirmed_session = ReadWorkMetrics::from(SourceReadMetrics {
             client: ClientReadMetrics {
                 connection_work: None,
                 active_tasks: 0,

@@ -439,6 +439,27 @@ async fn losing_the_pg_metadata_row_in_the_warehouse_keeps_holder_prose_without_
 }
 
 #[tokio::test]
+async fn operational_cleanup_cannot_exchange_the_horizon_and_version_store_sources() {
+    let (source, mut records) = cleanup_evidence(CleanupCase::PersistentVersions);
+    let [TelemetryRecord::Operational(store), TelemetryRecord::Operational(horizon)] = records.as_mut_slice() else {
+        panic!("the two cleanup points are required")
+    };
+    assert_eq!(store.source, source_id::PERSISTENT_VERSION_STORE);
+    assert_eq!(horizon.source, source_id::OPEN_TRANSACTIONS);
+    std::mem::swap(&mut store.source, &mut horizon.source);
+
+    // Every declared source still has exactly one native row and a valid receipt.
+    let fixture = Fixture::new(source, records).await;
+    let capture =
+        fixture.read_families(&[culprit_evidence::analytical::evidence::EvidenceFamily::OperationalSamples]).await;
+    assert_eq!(capture.records().len(), 2);
+    assert_eq!(
+        collected_resources::cleanup(&capture).unwrap_err().detail,
+        Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity))
+    );
+}
+
+#[tokio::test]
 async fn cleanup_rejects_unrelated_datasets_and_operational_populations_without_a_declared_cleanup_family() {
     let (source, records) = crate::capture_fixtures::queries::query_evidence();
     let fixture = Fixture::new(source, records).await;

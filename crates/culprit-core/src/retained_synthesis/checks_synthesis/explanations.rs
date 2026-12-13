@@ -1,8 +1,6 @@
 //! Existing native interpreters own qualification and wording; this adapter only selects their exact original.
 use crate::evidence::NativeProjection;
 use crate::facts::EngineFact;
-use crate::telemetry::NativeDataset;
-use culprit_model::{i18n::Message, message};
 use culprit_protocol::synthesis_output_budget::incident_queries::deduplicate;
 
 pub mod mssql;
@@ -21,7 +19,7 @@ use crate::{LocalCaptureAnalysisKind as Kind, LocalSnapshotReport};
 use culprit_evidence::original_projection::{OriginalProjection, admit_originals_in};
 use culprit_model::plan::DefinitionPayload;
 use culprit_model::{ActivityKey, locate_error};
-use culprit_protocol::{DiagnosticLifecycle, derived_diagnosis::MAX_DERIVED_SQL_BYTES};
+use culprit_protocol::DiagnosticLifecycle;
 use postgres::timescale;
 
 /// The host supplies the query identity union used by the registered engine interpreters.
@@ -202,12 +200,6 @@ pub fn current_work(
     Ok(explanation)
 }
 
-fn push_unique(values: &mut Vec<Message>, value: Message) {
-    if !values.contains(&value) {
-        values.push(value);
-    }
-}
-
 pub fn blocking_in(original: &dyn OriginalProjection<NativeProjection>, roster: &Roster) -> Result<Explanation> {
     let source = original.source();
     culprit_evidence::original_projection::admit_records_in(
@@ -309,7 +301,6 @@ fn qualify_original_observation(original: &dyn OriginalProjection<NativeProjecti
     if source.observation.events().is_some() && !matches!(record, TelemetryRecord::Deadlock(_)) {
         return Err(locate_error!(invalid()));
     }
-    let fact = record.operational().and_then(|row| row.body.engine_fact());
     if let Some(header) = source.observation.snapshot() {
         let valid = match header.dataset {
             SnapshotDataset::Cleanup => record.retained_cleanup_point().is_some(),
@@ -324,8 +315,9 @@ fn qualify_original_observation(original: &dyn OriginalProjection<NativeProjecti
             SnapshotDataset::Operational => {
                 declared_meaning(source)?.is_none_or(|meaning| meaning.accepts_original(source, record))
             }
-            SnapshotDataset::Native(NativeDataset::Mssql(dataset)) => {
-                mssql::accepts_retained_observation(dataset, fact)
+            SnapshotDataset::Native(dataset) => {
+                dataset.incident_sample(record.operational())?;
+                true
             }
             _ => true,
         };
@@ -346,8 +338,9 @@ fn original_observation_impl(
     }
     let Some(header) = original.source().observation.snapshot() else { return Ok(Explanation::default()) };
     match header.dataset {
-        SnapshotDataset::Native(NativeDataset::Mssql(dataset)) => {
-            mssql::explain_retained_observation(dataset, original, position, engine)
+        SnapshotDataset::Native(dataset) => {
+            let selected = original.records().get(position).ok_or_else(|| locate_error!(invalid()))?;
+            dataset.incident_sample(selected.row().record.operational())?.explain(original, position, engine)
         }
         SnapshotDataset::Cleanup => match original
             .records()
@@ -383,45 +376,17 @@ fn deadlock_observation(
         return Err(locate_error!(invalid()));
     };
     let graph = crate::deadlock::retained(original.source(), engine.owner())?.graph(event)?;
-    let mut actions = Vec::new();
-    let target = culprit_model::AdvicePresentation::redacted_for(engine.owner());
-    for (fix, sql) in graph.present_fixes(target)? {
-        let title = fix.messages.title.clone().ok_or_else(|| locate_error!(invalid()))?;
-        let detail = fix.messages.detail.clone().ok_or_else(|| locate_error!(invalid()))?;
-        let action = Message::sequence(vec![title, detail], ": ");
-        let entry = match sql {
-            Some(sql) if !sql.trim().is_empty() => message!("view.synthesis.action_sql", action = action, sql = sql),
-            _ => action,
-        };
-        push_unique(&mut actions, entry);
-    }
+    let incident = culprit_checks::deadlocks::incident::retained(graph, engine.owner())?;
     let reference = original.reference(position)?;
-    let mut explanation = Explanation {
-        victim_summary: graph.messages.headline,
-        mechanism: graph.messages.explanation,
-        action: (!actions.is_empty()).then(|| Message::sequence(actions, "\n\n")),
-        verify: Some(message!("check.deadlocks.verify.graph")),
-        ..Default::default()
-    };
-    for process in &graph.processes {
-        let Some(statement) =
-            process.statement.as_deref().filter(|sql| !sql.trim().is_empty() && sql.len() <= MAX_DERIVED_SQL_BYTES)
-        else {
-            continue;
-        };
-        let query = DerivedIncidentQuery {
+    let mut explanation = incident.try_map_queries(|sql| {
+        Ok(DerivedIncidentQuery {
             causal_role: None,
             identity: None,
-            sql: DefinitionPayload::sql_with_grammar(statement, engine.owner().grammar()),
+            sql,
             caller: None,
             evidence: vec![reference.clone()],
-        };
-        if process.victim {
-            explanation.affected.push(query);
-        } else {
-            explanation.candidates.push(query);
-        }
-    }
+        })
+    })?;
     deduplicate(&mut explanation.affected)?;
     deduplicate(&mut explanation.candidates)?;
     Ok(explanation)
