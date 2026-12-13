@@ -25,7 +25,25 @@ pub(in crate::telemetry) mod mssql;
 
 #[test]
 fn empty_clickhouse_request_work_requires_its_declared_source_on_replay() {
-    let mut source = crate::test_support::captures::clickhouse_source();
+    require_declared_work_source(crate::test_support::captures::clickhouse_source());
+}
+
+#[test]
+fn empty_mysql_request_work_requires_its_declared_source_on_replay() {
+    require_declared_work_source(source(&snapshot()));
+}
+
+#[test]
+fn empty_postgres_request_work_requires_its_declared_source_on_replay() {
+    require_declared_work_source(source(&postgres::copy_snapshot()));
+}
+
+#[test]
+fn empty_mssql_request_work_requires_its_declared_source_on_replay() {
+    require_declared_work_source(source(&mssql::input()));
+}
+
+fn require_declared_work_source(mut source: CollectionDescription) {
     let (profile, mut header, mut result) = {
         let (profile, header, result) = source.observation.current_request_work_result().unwrap();
         (profile, header.clone(), result.clone())
@@ -48,7 +66,7 @@ fn empty_clickhouse_request_work_requires_its_declared_source_on_replay() {
     source.source = "unrelated-source".into();
     header.sources[0].source.clone_from(&source.source);
     source.observation = SourceObservation::current_request_work(profile, header.clone(), Box::new(result.clone()));
-    assert!(!result.is_valid_source(&source, &header));
+    assert!(!result.is_valid_source(&source, &header), "{profile:?} accepted a foreign source for an empty answer");
     read.source = source.source;
     read.coverage = header.sources.remove(0);
     assert!(!read.is_valid());
