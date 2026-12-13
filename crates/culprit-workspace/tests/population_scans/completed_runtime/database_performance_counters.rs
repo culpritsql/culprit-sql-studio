@@ -130,12 +130,12 @@ async fn scoped_counter_populations_attach_once_after_shutdown_and_replay_after_
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
         assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
         let id = reports.requested.snapshot.id.clone();
-        let expected = serde_json::to_value(&reports.requested.sections.performance_counters().unwrap()).unwrap();
+        let expected = serde_json::to_value(reports.requested.sections.performance_counters().unwrap()).unwrap();
         drop(captured);
         let restored = workspace.report_at("shop", &id).unwrap();
         assert_original(&restored, &source);
         assert_eq!(
-            serde_json::to_value(&restored.sections.performance_counters().unwrap_or_default()).unwrap(),
+            serde_json::to_value(restored.sections.performance_counters().unwrap_or_default()).unwrap(),
             expected
         );
         assert_eq!(
@@ -378,11 +378,11 @@ async fn saved_common_inputs_replay_independently_of_selected_database_counters_
     assert!(
         shared.entries.iter().any(|entry| entry.field == "common_tempdb_free" && entry.raw_value == "9007199254740993")
     );
-    let expected = serde_json::to_value(&report.sections.performance_counters().unwrap_or_default()).unwrap();
+    let expected = serde_json::to_value(report.sections.performance_counters().unwrap_or_default()).unwrap();
     let id = report.snapshot.id.clone();
     drop(captured);
     let restored = workspace.report_at("shop", &id).unwrap();
-    assert_eq!(serde_json::to_value(&restored.sections.performance_counters().unwrap_or_default()).unwrap(), expected);
+    assert_eq!(serde_json::to_value(restored.sections.performance_counters().unwrap_or_default()).unwrap(), expected);
     assert_eq!(state.factories.load(Ordering::SeqCst), 1, "offline replay does not open a provider");
     let roster = workspace.roster();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();

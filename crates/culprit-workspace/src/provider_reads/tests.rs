@@ -1247,7 +1247,7 @@ async fn saved_scan_rereads_current_accounting_source_free_and_whole_input_shari
     let displayed = serde_json::to_value(crate::reports::display(&report)).unwrap();
     assert_eq!(
         *crate::reports::displayed_detail(&displayed, "shared", "provider_acquisition").unwrap(),
-        serde_json::to_value(&report.sections.provider_acquisition()).unwrap()
+        serde_json::to_value(report.sections.provider_acquisition()).unwrap()
     );
     assert!(displayed.get("evidence").is_none(), "display keeps the curated report without replay bodies");
     let saved = ws.latest_report("pilot", None).unwrap().unwrap();

@@ -52,11 +52,11 @@ async fn original_catalog_configuration_survives_scan_shutdown_and_saved_reanaly
                 .iter()
                 .all(|report| culprit_core::facts::mssql::index_configurations(&report.snapshot).is_empty())
         );
-        let expected = serde_json::to_value(&result.requested.sections.index_configuration().unwrap()).unwrap();
+        let expected = serde_json::to_value(result.requested.sections.index_configuration().unwrap()).unwrap();
         let id = result.requested.snapshot.id.clone();
         drop(captured);
         let replay = workspace.report_at("shop", &id).unwrap();
-        assert_eq!(serde_json::to_value(&replay.sections.index_configuration().unwrap()).unwrap(), expected);
+        assert_eq!(serde_json::to_value(replay.sections.index_configuration().unwrap()).unwrap(), expected);
         assert_eq!(
             *culprit_workspace::reports::displayed_detail(
                 &serde_json::to_value(culprit_workspace::reports::display(&replay)).unwrap(),

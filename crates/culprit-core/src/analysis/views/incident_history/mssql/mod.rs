@@ -1,10 +1,5 @@
 use super::MssqlAnswer;
 mod relational_inputs;
-#[cfg(test)]
-mod temporary_resources {
-    mod tests;
-}
-
 impl MssqlAnswer {
     pub(crate) fn append_history(&self, reasons: &mut Vec<String>) {
         match self {
@@ -22,4 +17,9 @@ impl MssqlAnswer {
             }
         }
     }
+}
+
+#[cfg(test)]
+mod temporary_resources {
+    mod tests;
 }

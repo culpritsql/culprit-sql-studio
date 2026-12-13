@@ -49,7 +49,7 @@ async fn original_node_attachment_is_idempotent_and_a_changed_same_identity_with
     let client = serde_json::to_value(crate::reports::display(&original)).unwrap();
     assert_eq!(
         *crate::reports::displayed_detail(&client, "native", "numa_nodes").unwrap(),
-        serde_json::to_value(&original.sections.numa_nodes()).unwrap()
+        serde_json::to_value(original.sections.numa_nodes()).unwrap()
     );
     assert_eq!(
         original.sections.numa_nodes().unwrap()[0]

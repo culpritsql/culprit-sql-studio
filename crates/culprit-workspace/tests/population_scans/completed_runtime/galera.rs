@@ -55,12 +55,12 @@ async fn native_group_original_attaches_only_after_scan_settlement_and_replays_w
             result.populations.iter().all(|report| culprit_core::facts::mysql::galera(&report.snapshot).is_empty()
                 && report.sections.galera().is_none())
         );
-        let expected = serde_json::to_value(&result.requested.sections.galera()).unwrap();
+        let expected = serde_json::to_value(result.requested.sections.galera()).unwrap();
         let id = result.requested.snapshot.id.clone();
         drop(captured);
         let replay = workspace.report_at("shop", &id).unwrap();
         assert_original(&replay, &source);
-        assert_eq!(serde_json::to_value(&replay.sections.galera()).unwrap(), expected);
+        assert_eq!(serde_json::to_value(replay.sections.galera()).unwrap(), expected);
         assert_eq!(
             *culprit_workspace::reports::displayed_detail(
                 &serde_json::to_value(culprit_workspace::reports::display(&replay)).unwrap(),

@@ -62,12 +62,12 @@ async fn selected_table_memory_attaches_after_native_shutdown_and_replays_withou
                 .all(|report| culprit_core::facts::mssql::table_memory(&report.snapshot).is_empty()
                     && report.sections.table_memory().is_none())
         );
-        let expected = serde_json::to_value(&result.requested.sections.table_memory()).unwrap();
+        let expected = serde_json::to_value(result.requested.sections.table_memory()).unwrap();
         let id = result.requested.snapshot.id.clone();
         drop(captured);
         let replay = workspace.report_at("shop", &id).unwrap();
         assert_original(&replay, &source);
-        assert_eq!(serde_json::to_value(&replay.sections.table_memory()).unwrap(), expected);
+        assert_eq!(serde_json::to_value(replay.sections.table_memory()).unwrap(), expected);
         assert_eq!(
             *culprit_workspace::reports::displayed_detail(
                 &serde_json::to_value(culprit_workspace::reports::display(&replay)).unwrap(),

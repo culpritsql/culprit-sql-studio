@@ -56,7 +56,7 @@ async fn two_explicit_cpu_originals_share_one_scan_owner_and_survive_offline_rep
     drop(first);
     drop(second);
     assert_eq!(
-        serde_json::to_value(&workspace.report_at("shop", &id).unwrap().sections.instance_resources()).unwrap(),
+        serde_json::to_value(workspace.report_at("shop", &id).unwrap().sections.instance_resources()).unwrap(),
         expected
     );
 }
