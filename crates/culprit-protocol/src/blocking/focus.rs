@@ -4,14 +4,9 @@
 use super::{BlockNode, Blocking, BlockingChain, HeadKind};
 use crate::{
     ActivitySnapshotDescription, NativeReadContext,
-    activity::{ActivityBlockingFocusResult, ActivityPoint, LockWait},
-    derived_diagnosis::explanation::IncidentExplanation,
+    activity::{ActivityBlockingFocusResult, ActivityIndex, ActivityLock, ActivityPoint, ActivitySession, LockWait},
 };
-use culprit_model::{
-    ActivityKey, Profile,
-    i18n::{Message, MessageValue},
-    message,
-};
+use culprit_model::ActivityKey;
 
 pub struct FocusedRoot<'a, L> {
     chain: &'a BlockingChain<L>,
@@ -61,49 +56,23 @@ impl<'a, L> FocusedRoot<'a, L> {
         Some((self.head, waiter.context.as_ref()?.wait.as_deref()?, waiter.lock.as_ref()?))
     }
 
-    pub fn explain_idle<S: 'a, Q>(
+    /// A native open transaction count can qualify an idle owner even when
+    /// the provider cannot measure the transaction's age.
+    pub fn idle_transaction<S: ActivitySession>(
         &self,
-        mut rows: impl Iterator<Item = &'a ActivityPoint<S, L>>,
-        profile: &Profile,
-        explanation: &mut IncidentExplanation<Q>,
-    ) {
+        index: &ActivityIndex<'_, ActivityPoint<S, L>>,
+    ) -> Option<&'a BlockingChain<L>>
+    where
+        L: ActivityLock,
+    {
         let open = match self.chain.head_kind {
             HeadKind::IdleInTransaction => true,
             HeadKind::Running | HeadKind::Unknown => false,
-            // A provider can report an open transaction count without measuring its age.
-            HeadKind::Idle => {
-                rows.any(|row| &row.key == self.head && row.idle && row.open_transactions.is_some_and(|n| n > 0))
-            }
+            HeadKind::Idle => index
+                .by_key()
+                .get(self.head)
+                .is_some_and(|row| row.idle && row.open_transactions.is_some_and(|n| n > 0)),
         };
-        if open {
-            explain_idle_transaction(self.chain, profile, explanation)
-        }
+        open.then_some(self.chain)
     }
-}
-
-fn explain_idle_transaction<L, Q>(
-    chain: &BlockingChain<L>,
-    profile: &Profile,
-    explanation: &mut IncidentExplanation<Q>,
-) {
-    let (has_age, duration) = match chain.transaction_ms.filter(|ms| ms.is_finite() && *ms >= 0.0) {
-        Some(ms) => ("yes", MessageValue::Duration(ms)),
-        None => ("no", MessageValue::Text(String::new())),
-    };
-    explanation.victim_summary = Some(message!(
-        "view.blocking.synthesis.idle_transaction.victim",
-        head = chain.head.as_str(),
-        has_age = MessageValue::keyword(has_age),
-        duration = duration
-    ));
-    explanation.append_mechanism_message(message!(
-        "view.blocking.synthesis.idle_transaction.mechanism",
-        head = chain.head.as_str(),
-        n = chain.waiters,
-        count = MessageValue::Digits(chain.waiters.to_string())
-    ));
-    explanation.append_action_message(Message::paragraph(vec![
-        message!("view.blocking.synthesis.idle_transaction.action", head = chain.head.as_str()),
-        profile.reporting.idle_in_transaction_prevention_advice.to_message(),
-    ]));
 }

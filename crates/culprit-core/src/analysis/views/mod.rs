@@ -46,7 +46,7 @@ pub use mssql::{
 pub use mysql::{galera, group_replication};
 pub use postgres::transaction_metadata;
 
-fn activity_read<'frame, 'source>(
+pub(crate) fn activity_read<'frame, 'source>(
     frame: &'frame crate::telemetry::ActivityFrameEvidence<'source>,
 ) -> culprit_checks::views::activity::ActivityRead<'frame, 'source, crate::telemetry::ActivityObservation> {
     culprit_checks::views::activity::ActivityRead {

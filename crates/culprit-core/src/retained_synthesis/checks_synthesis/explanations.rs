@@ -10,15 +10,15 @@ use mssql::agent_steps;
 mod job_history;
 use super::IncidentReferences;
 use super::{
-    BlockingReport, CapturedOperationalRead, DerivedCaller, DerivedIncidentQuery, DiagnosticEpisode,
-    DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal, IncidentHistoryEvidence, ResolvedEngine, Result,
-    RetainedAccess, Roster, SnapshotDataset, SourceOutcome, TelemetryRecord, invalid,
+    CapturedOperationalRead, DerivedCaller, DerivedIncidentQuery, DiagnosticEpisode, DiagnosticOriginalCondition,
+    DiagnosticReport, DiagnosticSignal, IncidentHistoryEvidence, ResolvedEngine, Result, RetainedAccess, Roster,
+    SnapshotDataset, SourceOutcome, TelemetryRecord, invalid,
 };
 use crate::retained_synthesis::collected_evidence::native_operations::declared_meaning;
 use crate::{LocalCaptureAnalysisKind as Kind, LocalSnapshotReport};
 use culprit_evidence::original_projection::{OriginalProjection, admit_originals_in};
+use culprit_model::locate_error;
 use culprit_model::plan::DefinitionPayload;
-use culprit_model::{ActivityKey, locate_error};
 use culprit_protocol::DiagnosticLifecycle;
 use postgres::timescale;
 
@@ -229,57 +229,19 @@ fn blocking_impl(
     }
     let (report, frame) =
         culprit_core::analysis::focused_blocking::report_and_frame(source, &rows, complete, engine.roster())?;
-    let (snapshot, result) = source.observation.focused_blocking_result().ok_or_else(|| locate_error!(invalid()))?;
+    let (_, result) = source.observation.focused_blocking_result().ok_or_else(|| locate_error!(invalid()))?;
     let actors = super::causal_actors::blocking(&frame, &report, result)?;
-    let mut explanation = specialized_blocking(&report, &result.focus.original.key).unwrap_or_else(|| {
-        let mut explanation = Explanation::words(&report.summary, &report.investigation, &report.verify);
-        if let Some(root) =
-            report.blocking.as_ref().and_then(|graph| graph.focused_root(&report.context, snapshot, result, complete))
-        {
-            root.explain_idle(rows.iter().map(|row| row.observation), engine.owner().spec(), &mut explanation);
-            if let Some((head, wait, lock)) = root.direct_lock()
-                && let Some((mechanism, action)) =
-                    crate::engines::native_spec(engine.owner()).focused_lock_guidance(head, wait, lock)
-            {
-                explanation.append_mechanism_message(mechanism);
-                explanation.append_action_message(action);
-            }
-        }
-        explanation
+    let closure = culprit_checks::views::focused_blocking::FocusedClosure {
+        frame: crate::analysis::views::activity_read(&frame),
+        result,
+    };
+    let owner = engine.owner();
+    let mut explanation = closure.incident(report, owner.spec(), |head, wait, lock| {
+        crate::engines::native_spec(owner).focused_lock_guidance(head, wait, lock)
     });
-    if let Some(progress) = &report.maintenance_progress {
-        explanation.merge_followup(Explanation::words(
-            &progress.explanation,
-            &progress.investigation,
-            &progress.verify,
-        ));
-    }
     explanation.culprits = actors.culprits;
     explanation.candidates = actors.candidates;
-    explanation.add_limits(report.limitations);
-    explanation.add_limits(report.metadata_queue.limitations);
-    explanation.add_limits(report.output_retention.limitations);
     Ok(explanation)
-}
-
-// Prefer the exact output-retention case when the same waiter also belongs to a metadata queue.
-fn specialized_blocking(report: &BlockingReport, victim: &ActivityKey) -> Option<Explanation> {
-    let output = &report.output_retention;
-    if let Some(case) = output.evidence.cases.iter().find(|case| &case.waiter == victim)
-        && let Some(words) = output.explanations.iter().find(|words| words.key == case.key)
-    {
-        return Some(Explanation::with_victim(
-            &words.victim_summary,
-            &words.mechanism,
-            &words.investigation,
-            &words.verify,
-        ));
-    }
-    let queue = &report.metadata_queue;
-    let case =
-        queue.evidence.cascades.iter().find(|case| case.affected.iter().any(|affected| &affected.actor == victim))?;
-    let words = queue.explanations.iter().find(|words| words.key == case.key)?;
-    Some(Explanation::with_victim(&words.victim_summary, &words.mechanism, &words.investigation, &words.verify))
 }
 
 pub fn original_observation_in(
