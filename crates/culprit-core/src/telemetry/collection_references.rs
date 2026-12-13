@@ -4,6 +4,7 @@ use super::{
     SourceObservation, TelemetryRecord,
 };
 use culprit_mssql::request_work::compiler::CompilerParticipants;
+use culprit_mssql::request_work::compiler::focus::CompilerEvidence;
 use culprit_mssql::request_work::memory::focus::GrantReferences;
 use culprit_protocol::{ReferenceCoverage, capture_references::CaptureReferences};
 
