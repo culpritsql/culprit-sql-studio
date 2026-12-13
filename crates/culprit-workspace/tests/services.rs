@@ -1,5 +1,4 @@
 use culprit_core::Secret;
-use culprit_core::coverage::CoverageExt as _;
 use culprit_core::engine_ids;
 use std::{
     path::PathBuf,
@@ -9,7 +8,7 @@ use std::{
 use async_trait::async_trait;
 use culprit_core::{
     AuthKind, Environment, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo,
-    SnapshotDraft as Snapshot, SnapshotOptions,
+    SnapshotOptions,
 };
 use culprit_workspace::{
     EventsRequest, NewConnection, Workspace,
@@ -406,6 +405,8 @@ async fn session_and_optional_event_authentication_failures_invalidate_only_the_
 #[cfg(any(feature = "mssql", feature = "mysql", feature = "postgres"))]
 #[test]
 fn failed_auxiliary_sessions_leave_checks_unassessed_even_without_a_capability_lock() {
+    use culprit_core::{SnapshotDraft as Snapshot, coverage::CoverageExt as _};
+
     let groups = [
         #[cfg(feature = "postgres")]
         (include_str!("../../../fixtures/postgres-demo.json"), culprit_postgres_provider::sources::MISC, "config"),

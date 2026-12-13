@@ -593,7 +593,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod recipes;
+mod recipe_tests;
 
 #[cfg(test)]
 mod archive_sources_tests {

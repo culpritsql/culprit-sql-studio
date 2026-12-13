@@ -260,6 +260,12 @@ def render_entries(manifest: Manifest) -> str:
         "",
         *(imports[key] for key in sorted(imports)),
         "",
+        "/// Identifiers of the built-in engines, without selecting or admitting an owner.",
+        "pub mod engine_ids {",
+        *(f"    pub use super::{owner.alias}::ID as {owner.tag.upper().replace('-', '_')};"
+          for owner in sorted(manifest.owners, key=lambda owner: owner.tag)),
+        "}",
+        "",
         "pub(super) static BUILTIN_PROFILES: &[&Profile] = &[",
         *(f"    &{owner.alias}::PROFILE," for owner in presentation),
         "];",

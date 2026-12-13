@@ -94,7 +94,7 @@ def main():
 
     check(MODEL_CASES, externs("culprit_model"), dependencies)
     if args.core:
-        check(CORE_CASES, externs("culprit_core", "serde", "serde_json"), dependencies)
+        check(CORE_CASES, externs("culprit_model", "serde", "serde_json"), dependencies)
         audit_manual_walks()
 
 

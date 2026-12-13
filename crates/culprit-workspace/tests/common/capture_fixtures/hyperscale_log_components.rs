@@ -7,7 +7,7 @@ use culprit_core::telemetry::MssqlDataset;
 /// Controlled native component reports; these fixtures are not native execution/cost qualification.
 pub fn hyperscale_log_component_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
     let point: HyperscaleLogComponent =
-        serde_json::from_str(include_str!("../../../../fixtures/retained/hyperscale_log_component.json")).unwrap();
+        serde_json::from_str(include_str!("../../../../../fixtures/retained/hyperscale_log_component.json")).unwrap();
     let mut storage = point.clone();
     storage.component_id = "00000002-2222-3333-4444-555555555555".into();
     storage.replica_id = None;

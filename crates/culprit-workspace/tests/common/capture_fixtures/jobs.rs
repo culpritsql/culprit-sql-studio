@@ -51,7 +51,7 @@ pub fn jobs_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>
 /// A checked scan retains the same-owner original as evidence while marking its Jobs interpretation unavailable.
 pub fn saved_waits_with_unavailable_jobs() -> culprit_core::Report {
     let recorded: culprit_core::Report =
-        serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
+        serde_json::from_str(include_str!("../../../../../fixtures/pg-demo.report.json")).unwrap();
     let mut snapshot = recorded.snapshot;
     let (source, records) = jobs_evidence(JobsCase::Failed);
     let observations = records
