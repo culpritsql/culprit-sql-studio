@@ -6,6 +6,11 @@ use culprit_model::{Result, locate_error};
 use culprit_mssql::query_store::wait_fragments as owner;
 use culprit_protocol::TelemetryStream;
 
+/// The scan and saved-report readers expose the same failure when an original cannot be replayed.
+pub fn invalid_original() -> QueryWaitFragmentReport {
+    owner::unavailable(&culprit_model::message!("view.query_wait_fragments.invalid"))
+}
+
 pub fn explain_recorded(original: &RecordedQueryHistoryRead) -> Result<QueryWaitFragmentReport> {
     match original {
         RecordedQueryHistoryRead::Captured { read } => explain(read),
