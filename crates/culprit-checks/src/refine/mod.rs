@@ -20,7 +20,7 @@ use crate::workload_evidence::RecordedStatements;
 use culprit_check_kit::evidence::query_is_history;
 use culprit_check_kit::maintenance::RetentionSlotProof;
 use culprit_check_kit::settings::parse_epoch_seconds;
-use culprit_check_kit::statement_handle::{Handle, first_verb, statement_handle_of, write_target_in};
+use culprit_check_kit::statement_handle::{Handle, first_verb, statement_handle_of, write_targets_for_portable};
 use culprit_model::catalog::{ColumnInfo, TableStat};
 use culprit_model::dialect::GrammarProfile;
 use culprit_model::finding::{
@@ -32,6 +32,7 @@ use culprit_model::resources::SizeBaseline;
 use culprit_model::sql::{
     main_statement,
     scanner::{RawSpan, ScanOptions, scan_spans},
+    write_relation_for_grammar,
 };
 use culprit_model::waits::WaitStat;
 use culprit_model::workload::{PlanVariant, QueryCosts, QueryStat, Workload};
@@ -286,19 +287,10 @@ pub(crate) fn write_targets_portable<'g, P, C, V, W>(
     plan: Option<&PortablePlan>,
     grammar: impl FnOnce() -> &'g GrammarProfile,
 ) -> Vec<String> {
-    let modified: Vec<String> = plan
-        .into_iter()
-        .flat_map(|p| p.nodes())
-        .filter(|n| n.kind == NodeKind::Modify)
-        .filter_map(|n| n.object.clone())
-        .collect();
-    if !modified.is_empty() {
-        return modified;
-    }
     if q.text.len() > MAX_REFINE_SQL_BYTES {
         return Vec::new();
     }
-    write_target_in(&q.text, grammar()).into_iter().collect()
+    write_targets_for_portable(q, plan, grammar)
 }
 
 fn unescape_quoted_identifier(body: &str, close: char, backslash_escapes: bool) -> Option<String> {
@@ -626,8 +618,12 @@ impl<'a, F, P: RefinePlan, C, V, W, Tb: RefineTable> RefineContext<'a, F, P, C, 
 
     fn successor(&self, query: &QueryStat<P, C, V, W>) -> SuccessorResult<'a, QueryStat<P, C, V, W>> {
         let Some(workload) = self.snapshot.statements.workload else { return Ok(None) };
-        let target =
-            self.catalog().write_target(query, admitted_query_plan(query, self.plans), self.profile.grammar())?;
+        let target = self.catalog().write_target(
+            query,
+            admitted_query_plan(query, self.plans),
+            &self.snapshot.server.database,
+            self.profile.grammar(),
+        )?;
         let Some(target) = target else { return Ok(None) };
         let successors =
             self.active_writes.get_or_init(|| self.snapshot.active_writes(self.catalog(), self.profile, self.plans));
@@ -813,6 +809,18 @@ pub(crate) struct WriteTarget {
     pub(crate) table: usize,
 }
 
+impl WriteTarget {
+    /// Both sides are catalog rows, so use their recorded identity without
+    /// reinterpreting their case or splitting their names as SQL text.
+    pub(crate) fn indexes(
+        self,
+        snapshot: &culprit_model::SnapshotBaseFields,
+    ) -> impl Iterator<Item = &culprit_model::catalog::IndexStat> {
+        let table = &snapshot.tables[self.table];
+        snapshot.indexes.iter().filter(move |index| index.schema == table.schema && index.table == table.name)
+    }
+}
+
 impl TableCatalogIndex {
     pub(crate) fn build<Tb: RefineTable>(tables: &[Tb], grammar: &GrammarProfile) -> Self {
         Self::from_names(tables.iter().map(|t| (t.schema(), t.name())), grammar)
@@ -848,6 +856,7 @@ impl TableCatalogIndex {
         Some(position)
     }
 
+    #[cfg(test)]
     fn find_target(&self, raw: &str, grammar: &GrammarProfile) -> Option<usize> {
         if raw.len() > MAX_REFINE_TABLE_NAME_BYTES {
             return None;
@@ -863,15 +872,23 @@ impl TableCatalogIndex {
         &self,
         query: &QueryStat<P, C, V, W>,
         plan: Option<&PortablePlan>,
+        database: &str,
         grammar: &GrammarProfile,
     ) -> Result<Option<WriteTarget>, RefineLimitation> {
         if query.text.len() > MAX_REFINE_SQL_BYTES {
             return Err(RefineLimitation::SqlTooLarge { bytes: query.text.len(), max_bytes: MAX_REFINE_SQL_BYTES });
         }
         let Some((_, verb)) = first_verb(main_statement(&query.text)) else { return Ok(None) };
-        let mut targets = write_targets_portable(query, plan, || grammar).into_iter();
-        let Some(table) = targets.next().and_then(|name| self.find_target(&name, grammar)) else { return Ok(None) };
-        Ok(targets.all(|name| self.find_target(&name, grammar) == Some(table)).then_some(WriteTarget { verb, table }))
+        let mut modified = plan.into_iter().flat_map(|plan| plan.nodes()).filter(|node| node.kind == NodeKind::Modify);
+        if let Some(first) = modified.next() {
+            let resolve = |node: &culprit_model::plan::PlanNode| {
+                self.plan_relation(database, node.names.relation.as_ref()?, grammar)
+            };
+            let Some(table) = resolve(first) else { return Ok(None) };
+            return Ok(modified.all(|node| resolve(node) == Some(table)).then_some(WriteTarget { verb, table }));
+        }
+        let Some(name) = write_relation_for_grammar(&query.text, grammar) else { return Ok(None) };
+        Ok(self.plan_relation(database, &name, grammar).map(|table| WriteTarget { verb, table }))
     }
 }
 
@@ -884,6 +901,7 @@ pub(crate) struct WriteSuccessorIndex {
 impl WriteSuccessorIndex {
     pub(crate) fn build<'a, P: 'a, C: 'a, V: 'a, W: 'a>(
         catalog: &TableCatalogIndex,
+        database: &str,
         grammar: &GrammarProfile,
         workload: &'a Workload<P, C, V, W>,
         complete: bool,
@@ -894,7 +912,7 @@ impl WriteSuccessorIndex {
             if query.executions <= 0.0 || query_is_history(Some(workload), query, complete) {
                 continue;
             }
-            if let Ok(Some(target)) = catalog.write_target(query, plan, grammar) {
+            if let Ok(Some(target)) = catalog.write_target(query, plan, database, grammar) {
                 index.candidates.entry(target).or_default().push(position);
             }
         }
@@ -941,7 +959,14 @@ impl<P: RefinePlan, C, V, W, Tb: RefineTable> RefineSnapshot<'_, P, C, V, W, Tb>
             .enumerate()
             .filter(|(_, q)| q.text.len() <= MAX_REFINE_SQL_BYTES && !profile.is_monitoring_text(&q.text))
             .map(|(position, q)| (position, q, admitted_query_plan(q, plans)));
-        WriteSuccessorIndex::build(catalog, profile.grammar(), workload, self.statements.complete, inputs)
+        WriteSuccessorIndex::build(
+            catalog,
+            &self.server.database,
+            profile.grammar(),
+            workload,
+            self.statements.complete,
+            inputs,
+        )
     }
 }
 

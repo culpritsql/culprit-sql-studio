@@ -115,7 +115,7 @@ mod tests {
     }
 
     fn values_plan(engine: &culprit_model::EngineId, target: &str) -> culprit_portable_roster::BuiltinPlan {
-        // A plan states its facts; these state nothing is known beyond the plan's shape.
+        let (schema, table) = target.split_once('.').unwrap();
         let (plan_facts, node_facts) = (
             serde_json::to_value(culprit_model::plan::facts::PlanFacts::default()).unwrap(),
             serde_json::to_value(culprit_model::plan::facts::PlanNodeFacts::default()).unwrap(),
@@ -125,6 +125,7 @@ mod tests {
                 "props": {}, "facts": plan_facts,
                 "root": {
                     "id": 0, "op": "ModifyTable", "kind": "modify", "object": target,
+                    "names": {"relation":{"schema": schema, "relation":table}},
                     "detail": "Insert", "est_rows": 0.0, "est_executions": 1.0, "subtree_cost": 0.01,
                     "self_cost": 0.0, "warnings": [], "props": {"Conflict Resolution": "NOTHING"}, "facts": node_facts.clone(),
                     "children": [{

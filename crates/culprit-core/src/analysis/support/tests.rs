@@ -441,6 +441,30 @@ fn system_schema_reads_are_monitoring_on_every_engine() {
 }
 
 #[test]
+fn write_targets_keep_the_alias_catalog_and_the_original_quoted_parts() {
+    use culprit_model::sql::write_relation_for_grammar;
+    let roster = culprit_portable_roster::builtin_roster();
+    let sql_server = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar();
+    let target = write_relation_for_grammar(
+        "UPDATE TOP (10) o SET [quantity] = 4 FROM [other].[shop].[order.items] AS o",
+        sql_server,
+    )
+    .unwrap();
+    assert_eq!(target.qualified_parts().unwrap(), ["other", "shop", "order.items"]);
+    for statement in [
+        "UPDATE o SET n = 1 FROM db.shop.orders o JOIN db.dbo.orders o ON o.id = 1",
+        "UPDATE [server].[other].[shop].[orders] SET n = 1",
+        "UPDATE a SET n = 1; UPDATE b SET n = 2",
+        "INSERT INTO [shop]. VALUES (1)",
+    ] {
+        assert!(write_relation_for_grammar(statement, sql_server).is_none(), "{statement}");
+    }
+    let postgres = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap().grammar();
+    let target = write_relation_for_grammar(r#"UPDATE Public . "Odd.Orders" SET price = $1"#, postgres).unwrap();
+    assert_eq!(target.qualified_parts().unwrap(), ["public", "Odd.Orders"]);
+}
+
+#[test]
 fn catalog_queries_are_excluded_only_by_the_engine_that_owns_their_names() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);

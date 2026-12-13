@@ -59,6 +59,7 @@ pub(crate) fn bind<'a>(source: ResolvedSnapshot<'a>, base: &culprit_model::Snaps
     HeavyDiagnosis::bind(
         culprit_model::CheckId::parse(portable::ID).expect("declared check ID"),
         Contributed::new(crate::analysis::portable::scan_origin(source, base), positions),
+        crate::analysis::indexes::diagnosis::usage(snapshot, source.engine().spec()),
         Box::new(Readings {
             snapshot,
             access: EngineAccess::admitted(source.engine()),
@@ -121,12 +122,6 @@ impl Observations for Readings<'_> {
     }
     fn lock_holder(&self, position: usize) -> LockHolder {
         find_lock_holder_in(self.snapshot, &self.snapshot.queries()[position], None, self.access.profile())
-    }
-    fn unused_index(&self, position: usize) -> bool {
-        self.snapshot
-            .indexes
-            .get(position)
-            .is_some_and(|index| crate::analysis::indexes::is_unused_in(self.snapshot, index, self.access.profile()))
     }
     fn index_epoch(&self) -> String {
         since_phrase_in(self.snapshot, self.access)

@@ -334,22 +334,11 @@ pub(crate) fn measured_writes(snapshot: &Snapshot, schema: &str, table: &str) ->
     )
 }
 
-/// Never read since the counters started, and not one the database needs for something else: a key, a constraint or
-/// the table's storage. A filtered (partial) index counts: unread, it is only upkeep on every write it matches. No
-/// reads says something only after a week of watching: an index that may be younger than that, or counters that started
-/// less than a week ago (a restart, a failover, a statistics reset), haven't seen a weekly job run yet.
 #[cfg(test)]
-fn is_unused(snapshot: &Snapshot, i: &IndexStat) -> bool {
-    is_unused_in(snapshot, i, {
-        let engine_id = snapshot.server.engine.clone();
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-        let owner = roster.require(&engine_id).unwrap();
-        owner.spec()
-    })
-}
-
-pub(crate) fn is_unused_in(snapshot: &Snapshot, i: &IndexStat, profile: &culprit_model::Profile) -> bool {
-    diagnosis::usage(snapshot, profile).proves_unused(&diagnosis::search_index(i), &snapshot.taken_at)
+fn is_unused(snapshot: &Snapshot, index: &IndexStat) -> bool {
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+    let owner = roster.require(&snapshot.server.engine).unwrap();
+    diagnosis::usage(snapshot, owner.spec()).proves_unused(&index.base, &snapshot.taken_at)
 }
 
 /// Local zero or low counts cannot establish that other read-serving members do not use an index.

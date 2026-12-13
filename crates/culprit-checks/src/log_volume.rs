@@ -1,6 +1,10 @@
 //! Diagnose recorded log volume with the admitted write targets and catalog evidence.
 
-use std::collections::BTreeMap;
+use crate::indexes::catalog::Usage;
+use crate::refine::admitted_query_plan;
+use crate::table_catalog::TableCatalogIndex;
+use culprit_model::sql::main_statement;
+use std::cell::OnceCell;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Scan, ScoreBasis, Tense, Verdict, Wording, Words,
@@ -8,7 +12,7 @@ use culprit_check_kit::{
     evidence::{RateBasis, Requirement, assesses_all_queries, complete_workload, query_stopped},
     query_health::ImageCompression,
     severity_score as base_score,
-    statement_handle::{Handle, capitalize},
+    statement_handle::{Handle, capitalize, first_verb, is_write_statement},
     workload_finding::{number, share_words, statement_evidence, workload_at_least, workload_ran_phrase},
 };
 use culprit_model::catalog::TableStat;
@@ -18,8 +22,7 @@ use culprit_model::finding::{
 };
 use culprit_model::workload::{QueryStat, Workload};
 use culprit_model::{
-    CheckId, Engine, EngineOwners, EngineRefusal, Fix, Result, ServerInfo, SettingChange, Severity, Unit, WriteLog,
-    format, key, t,
+    CheckId, CheckPlans, Engine, Fix, Result, ServerInfo, SettingChange, Severity, Unit, WriteLog, format, key, t,
 };
 
 const MB: f64 = 1024.0 * 1024.0;
@@ -27,24 +30,11 @@ const GB: f64 = 1024.0 * MB;
 const LARGE_ROW_BYTES: f64 = 16.0 * 1024.0;
 const LARGE_VALUE_SHARE: f64 = 0.5;
 
-#[derive(Clone, Copy, EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct LogTarget {
-    pub table_position: usize,
-    pub has_unused_index: bool,
-}
-
-#[derive(Clone, Copy, EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct LogWriteInput {
-    pub insert: bool,
-    pub target: Option<LogTarget>,
-}
-
 pub struct LogVolumeDiagnosis<'a> {
     policies: &'a AnalysisPolicies,
     declaration: CheckDecl,
-    writes: Contributed<BTreeMap<usize, LogWriteInput>>,
+    plans: CheckPlans<'a>,
+    usage: Contributed<Usage>,
     handle: fn(&QueryStat) -> Handle,
 }
 
@@ -52,7 +42,8 @@ impl<'a> LogVolumeDiagnosis<'a> {
     pub fn bind(
         id: CheckId,
         policies: &'a AnalysisPolicies,
-        writes: Contributed<BTreeMap<usize, LogWriteInput>>,
+        plans: CheckPlans<'a>,
+        usage: Contributed<Usage>,
         handle: fn(&QueryStat) -> Handle,
     ) -> Self {
         let mut declaration = CheckDecl::new(id, Category::Queries);
@@ -69,7 +60,7 @@ impl<'a> LogVolumeDiagnosis<'a> {
                     .is_some_and(|bytes| bytes.is_finite() && bytes >= 0.0)
             })
         })];
-        Self { declaration, policies, writes, handle }
+        Self { declaration, policies, plans, usage, handle }
     }
 }
 
@@ -81,28 +72,24 @@ impl Diagnosis for LogVolumeDiagnosis<'_> {
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        let writes = scan.contribution(&self.writes)?;
+        let usage = *scan.contribution(&self.usage)?;
         let fields = scan.base().fields();
-        let Some(workload) = fields.workload.as_ref() else {
-            return if writes.is_empty() { Ok(Vec::new()) } else { Err(EngineRefusal::InvalidSource.into()) };
-        };
-        let observed = writes
-            .iter()
-            .map(|(position, input)| {
-                if input.target.is_some_and(|target| target.table_position >= fields.tables.len()) {
-                    return Err(EngineRefusal::InvalidSource.into());
-                }
-                Ok((workload.queries.get(*position).ok_or(EngineRefusal::InvalidSource)?, *input))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let target = |input: &LogWriteInput| {
-            let target = input.target?;
-            Some((&fields.tables[target.table_position], target.has_unused_index))
+        let Some(workload) = fields.workload.as_ref() else { return Ok(Vec::new()) };
+        let observed =
+            scan.application_queries().map(|(_, query)| query).filter(|query| is_write_statement(&query.text));
+        let grammar = scan.engine().grammar();
+        let catalog = OnceCell::new();
+        let target = |query: &QueryStat| {
+            let catalog = catalog.get_or_init(|| TableCatalogIndex::build(&fields.tables, grammar));
+            let plan = admitted_query_plan(query, Some(self.plans));
+            let target = catalog.write_target(query, plan, &fields.server.database, grammar).ok()??;
+            let unread = target.indexes(fields).any(|index| usage.proves_unused(index, fields.taken_at.as_str()));
+            Some((&fields.tables[target.table], unread))
         };
         let policy = self.policies.statements_for(scan.engine());
         let compression = (policy.image_compression)(&fields.settings);
         let complete = complete_workload(workload, &fields.sources);
-        Ok(cases(workload, scan.server(), scan.engine(), observed.into_iter(), compression, target, |q| {
+        Ok(cases(workload, scan.server(), scan.engine(), observed, compression, target, |q| {
             query_stopped(workload, q, complete).is_some()
         })
         .into_iter()
@@ -213,9 +200,9 @@ fn cases<'s>(
     workload: &'s Workload,
     server: &ServerInfo,
     engine: Engine,
-    queries: impl Iterator<Item = (&'s QueryStat, LogWriteInput)>,
+    queries: impl Iterator<Item = &'s QueryStat>,
     compression: Option<ImageCompression>,
-    target: impl Fn(&LogWriteInput) -> Option<(&'s TableStat, bool)>,
+    target: impl Fn(&QueryStat) -> Option<(&'s TableStat, bool)>,
     stopped: impl Fn(&QueryStat) -> bool,
 ) -> Vec<LogWrites<'s>> {
     let profile = engine.spec();
@@ -223,7 +210,7 @@ fn cases<'s>(
     let compression = compression.filter(|_| writes_wal);
     let page_bytes = profile.page_size_kb().filter(|_| writes_wal).map(|size| f64::from(size) * 1024.0);
     let mut cases: Vec<_> = queries
-        .filter_map(|(q, input)| {
+        .filter_map(|q| {
             let costs = q.costs.as_ref()?;
             let bytes = costs.log_bytes?;
             let share = costs.log_share.unwrap_or(0.0);
@@ -235,9 +222,9 @@ fn cases<'s>(
             let heavy_share = share >= 0.3 && workload_at_least(workload, server, profile, q, bytes, GB);
             let heavy_rows = per_row.is_some_and(|b| b >= 4_096.0)
                 && workload_at_least(workload, server, profile, q, bytes, 100.0 * MB);
-            (heavy_share || heavy_rows).then_some((q, input, costs, bytes, share, per_row))
+            (heavy_share || heavy_rows).then_some((q, costs, bytes, share, per_row))
         })
-        .map(|(q, input, costs, bytes, share, per_row)| {
+        .map(|(q, costs, bytes, share, per_row)| {
             // Empty page space and compression can shrink each image. Give an
             // estimate only for uncompressed pages with a known size.
             let images = match (costs.log_full_pages, page_bytes) {
@@ -265,7 +252,7 @@ fn cases<'s>(
             let score = base_score(severity) + (a_day / MB).max(1.0).log10().min(4.0) * 3.0;
             // The table it changes: whether its rows are mostly large values (then the log is the data itself) and
             // whether it keeps an index nobody reads (then dropping it is advice, not a guess).
-            let table = target(&input);
+            let table = target(q);
             let target = table.map(|(table, _)| table);
             let unread = table.is_some_and(|(_, unread)| unread);
             let large = target.and_then(|t| large_values(t).map(|(average, share)| (t, average, share)));
@@ -278,7 +265,7 @@ fn cases<'s>(
                     (_, Some(ImageCompression::Enabled)) => ImagesFix::Compressed,
                     _ => ImagesFix::Unknown,
                 })
-            } else if input.insert {
+            } else if first_verb(main_statement(&q.text)).is_some_and(|(_, verb)| verb == "insert") {
                 // An insert logs the rows it adds: nothing in them is "unchanged columns" to leave out.
                 LogFix::Insert
             } else {

@@ -239,10 +239,19 @@ fn cases<'s>(
                 plan.filter(|plan| profile.abilities().sessions && writes::writes_without_reading(plan)).map(|plan| {
                     let grammar = profile.grammar();
                     let catalog = catalog.get_or_init(|| TableCatalogIndex::build(&fields.tables, grammar));
-                    let target = catalog.write_target(q, Some(plan), grammar).ok().flatten();
+                    let target = catalog.write_target(q, Some(plan), &fields.server.database, grammar).ok().flatten();
                     let successor = target.filter(|_| stopped).and_then(|target| {
                         active
-                            .get_or_init(|| WriteSuccessorIndex::build(catalog, grammar, workload, complete, inputs()))
+                            .get_or_init(|| {
+                                WriteSuccessorIndex::build(
+                                    catalog,
+                                    &fields.server.database,
+                                    grammar,
+                                    workload,
+                                    complete,
+                                    inputs(),
+                                )
+                            })
                             .find_for(target, q, workload)
                     });
                     WriteWaits::read(scan.base(), grammar, target, q, stopped, excess, successor)

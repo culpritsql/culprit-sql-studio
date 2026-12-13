@@ -799,6 +799,11 @@ fn many_slow_runs_are_an_unstable_query_rated_by_their_time() {
 
 /// A PostgreSQL plan of an INSERT of the values it is given: a ModifyTable over a Result, no table or index read.
 fn insert_values_plan() -> Plan {
+    insert_plan_into("public.app_salts")
+}
+
+fn insert_plan_into(object: &str) -> Plan {
+    let (schema, table) = object.split_once('.').unwrap();
     let (plan_facts, node_facts) = (
         serde_json::to_value(culprit_model::plan::facts::PlanFacts::default()).unwrap(),
         serde_json::to_value(culprit_model::plan::facts::PlanNodeFacts::default()).unwrap(),
@@ -807,7 +812,8 @@ fn insert_values_plan() -> Plan {
         "plan_version": 1, "engine": "postgres", "kind": "generic", "total_cost": 0.01, "warnings": [], "index_hints": [], "props": {},
         "facts": plan_facts,
         "root": {
-            "id": 0, "op": "ModifyTable", "kind": "modify", "object": "public.app_salts", "detail": "Insert",
+            "id": 0, "op": "ModifyTable", "kind": "modify", "object": object, "detail": "Insert",
+            "names": {"relation":{"schema":schema,"relation":table}},
             "est_rows": 0.0, "est_executions": 1.0, "subtree_cost": 0.01, "self_cost": 0.0,
             "warnings": [], "props": {"Conflict Resolution": "NOTHING"}, "facts": node_facts.clone(),
             "children": [{
@@ -902,13 +908,6 @@ fn slow_runs_that_are_a_part_of_a_heavy_insert_leave_its_heavy_query() {
     };
     assert!(find(&report.findings, "temp-spill:9065391607317686058").is_some());
     assert!(find(&report.findings, "heavy-query:9065391607317686058").is_none());
-}
-
-/// [`insert_values_plan`] writing `object`.
-fn insert_plan_into(object: &str) -> Plan {
-    let mut plan = insert_values_plan();
-    crate::check_analysis::plan_fixture::edit(&mut plan, |plan| plan.root.object = Some(object.into()));
-    plan
 }
 
 // The aptabase reading: "its plan reads no table, so different values don't make a run do more work" for an insert
@@ -1067,6 +1066,7 @@ fn an_unstable_insert_on_sql_server_can_wait_on_its_commit() {
             "facts": plan_facts,
             "root": {
                 "id": 0, "op": "Clustered Index Insert", "kind": "modify", "object": "[shop].[products]",
+                "names": {"relation":{"schema":"shop","relation":"products"}},
                 "est_rows": 1.0, "est_executions": 1.0, "subtree_cost": 0.01, "self_cost": 0.01,
                 "warnings": [], "props": {}, "facts": node_facts.clone(),
                 "children": [{
