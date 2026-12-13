@@ -160,6 +160,7 @@ impl WriterInvestigation {
             page_input.checkpoint.as_ref().unwrap(),
             "2020-01-01T12:00:01Z",
             None,
+            None,
         )
         .unwrap();
         for revision in &mut explained.revisions {

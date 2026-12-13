@@ -17,14 +17,14 @@ mod replication_pressure;
 pub use replication_pressure::ReplicationHistoryFrame;
 /// Public name used by embedders of the sustained-pressure detector.
 pub type ReplicationPressureFrame = ReplicationHistoryFrame;
-pub use mssql::observe_diagnostic_page_task;
+pub use mssql::observe_diagnostic_page_tasks;
 pub use originals::{DiagnosticOriginalEvidence, DiagnosticOriginalRow, observe_diagnostic_original};
 
 pub type DiagnosticActivityRow<'a> = ReferencedObservation<'a, ActivityObservation>;
 
 impl DiagnosticActivityRow<'_> {
     pub(super) fn verify(&self, source: &CollectionDescription, input: &DiagnosticCaptureRef) -> Result<()> {
-        if self.reference.capture_ref() != *input {
+        if !self.reference.belongs_to(input) {
             return Err(culprit_model::locate_error!(invalid()));
         }
         self.reference.validate_canonical_record(source, &TelemetryRecord::from(self.observation.clone()))
@@ -232,19 +232,6 @@ impl<'a> RequestWaitObservation<'a> {
         }
         self.signals.extend(resources);
     }
-}
-
-pub(super) fn record_transition(
-    revisions: &mut Vec<DiagnosticRevision>,
-    before: Option<&DiagnosticEpisode>,
-    episode: &mut DiagnosticEpisode,
-    at: &str,
-) -> Result<()> {
-    if let Some(revision) = DiagnosticRevision::between(before, episode.clone(), at)? {
-        *episode = revision.episode.clone();
-        revisions.push(revision);
-    }
-    Ok(())
 }
 
 fn invalid() -> Error {

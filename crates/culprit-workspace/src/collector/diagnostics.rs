@@ -21,14 +21,14 @@ use crate::collector::outbox::Outbox;
 use culprit_core::collector_diagnostics::DiagnosticAnalysisInput;
 // Concrete receipt and policy types supplied by the existing Outbox and fleet.
 use culprit_core::telemetry::{
-    ActivityRequestFocus, CollectionDescription, CollectionRequest, DIAGNOSTIC_CONTROLLER_VERSION,
-    DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticExecutionBinding, DiagnosticFocus, DiagnosticFocusPlan,
-    DiagnosticInvestigationEvent, DiagnosticInvestigationIntent, DiagnosticInvestigationOutcome,
-    DiagnosticOriginalEvidence, DiagnosticOriginalRow, DiagnosticReport, DiagnosticRevision, DiagnosticSignal,
-    DiagnosticSourceKind, ExportedRecord, FleetInventory, FocusedRecipeKind, MAX_DIAGNOSTIC_INPUTS, RecipeAdmission,
-    RecipeDescriptor, RecipeSelector, RecordedExecutionFocus, ScheduledCollection, SourceObservation, SourceReadFocus,
-    SourceReadQuestion, SourceReadStage, SourceReadStageState, TelemetryRecord, diagnostic_original_source_kind,
-    observe_diagnostic_page_task, plan_page_task_holder_focus,
+    ActivityFrameEvidence, ActivityRequestFocus, CollectionDescription, CollectionRequest,
+    DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticExecutionBinding,
+    DiagnosticFocus, DiagnosticFocusPlan, DiagnosticInvestigationEvent, DiagnosticInvestigationIntent,
+    DiagnosticInvestigationOutcome, DiagnosticOriginalEvidence, DiagnosticOriginalRow, DiagnosticReport,
+    DiagnosticRevision, DiagnosticSignal, DiagnosticSourceKind, ExportedRecord, FleetInventory, FocusedRecipeKind,
+    MAX_DIAGNOSTIC_INPUTS, RecipeAdmission, RecipeDescriptor, RecipeSelector, RecordedExecutionFocus,
+    ScheduledCollection, SourceObservation, SourceReadFocus, SourceReadQuestion, SourceReadStage, SourceReadStageState,
+    TelemetryRecord, diagnostic_original_source_kind, plan_page_task_holder_focus,
 };
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem, OutboxProblem};
 use culprit_model::locate_error;
@@ -209,7 +209,7 @@ async fn analyze_input(
     let mut update = match native_follow_up(outbox, &input, policies, recovery, cancellation).await? {
         FollowUp::WaitingForParent => return Ok(false),
         FollowUp::Analyzed(update) => *update,
-        FollowUp::Standard => analyze(&input, &policies.for_input(&input)?, &chrono::Utc::now().to_rfc3339())?,
+        FollowUp::Standard => analyze(&input, &policies.for_input(&input)?, &chrono::Utc::now().to_rfc3339(), None)?,
     };
     planning::qualify_questions(&input, policies.assignment(&input)?, &mut update)?;
     planning::settle_original_observations(&input, &mut update)?;
@@ -345,10 +345,16 @@ async fn read_recovery<T>(
     }
 }
 
-fn analyze(input: &DiagnosticInput, policy: &ActivityPolicy, analyzed_at: &str) -> Result<DiagnosticUpdate> {
+fn analyze(
+    input: &DiagnosticInput,
+    policy: &ActivityPolicy,
+    analyzed_at: &str,
+    original_activity: Option<&ActivityFrameEvidence<'_>>,
+) -> Result<DiagnosticUpdate> {
     let intent = input.investigation_intent()?;
     let rows = input.original_rows();
     DiagnosticAnalysisInput {
+        original_activity,
         source: &input.source,
         parent: &input.parent,
         controller_version: input.controller_version,

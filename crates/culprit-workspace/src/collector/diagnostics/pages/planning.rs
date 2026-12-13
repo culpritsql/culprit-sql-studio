@@ -17,7 +17,7 @@ pub(in crate::collector::diagnostics) fn qualify(
 ) -> Option<Result<()>> {
     match route {
         RetainedRoute::QualifyQuestions => Some(source_read::qualify(input, assignment, update)),
-        RetainedRoute::AttachContext => {
+        RetainedRoute::AttachContext(_) => {
             Some(qualify_writer_question(input, assignment, assignment.recipes.as_deref()?, update))
         }
         RetainedRoute::AnalyzeTasks(_) => {

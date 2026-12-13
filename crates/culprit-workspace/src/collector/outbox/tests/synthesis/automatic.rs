@@ -18,8 +18,7 @@ use culprit_protocol::derived_diagnosis::DerivedFindingEvaluations;
 use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 use culprit_protocol::{
     ActivityPopulation, CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticCaptureRef,
-    IncidentDatabaseSelector, NativeRecordIdentity, OutboxCaptureState, OutboxLimits, SourceShutdown, SourceWorkState,
-    TelemetryStream,
+    IncidentDatabaseSelector, OutboxCaptureState, OutboxLimits, SourceShutdown, SourceWorkState, TelemetryStream,
     collector_fleet::ActivityPolicy,
     derived_diagnosis::{DerivedDiagnosisDescription, DerivedInputReference},
 };
@@ -119,7 +118,7 @@ struct JobChangeAnalysis {
 
 impl Synthesizer for JobChangeAnalysis {
     fn analyzer(&self) -> ComponentVersion {
-        ComponentVersion::package("queue-job-analysis", "1", None)
+        culprit_core::retained_synthesis::ChecksSynthesizer::builtin_analyzer()
     }
 
     fn rules_version(&self) -> &str {
@@ -127,75 +126,31 @@ impl Synthesizer for JobChangeAnalysis {
     }
 
     fn synthesize(&self, input: &SynthesisInput) -> Result<DerivedDiagnosis> {
-        use culprit_core::{ChangeEvent, JobExecutionEvent, JobExecutionIdentity, JobExecutionReference};
-        use culprit_model::{
-            JobExecutionStatus,
-            events::{EventKind, EventSource},
-            reports::jobs::JobAcquisitionReference,
-        };
-        let ordinary = QueueAnalysis { seen: Arc::default(), cancel: None };
-        let mut output = ordinary.synthesize(input)?;
-        let description = &mut output.description;
-        description.analyzer = self.analyzer();
-        description.rules_version = self.rules_version().into();
-        description.counts.changes = 1;
-        description.output_coverage.changes = DerivedOutputCoverage::Evaluated;
-        description.analysis_id = description.expected_analysis_id()?;
-
-        let row = input.primary().reference(0)?;
-        let NativeRecordIdentity::Operational { source, key } = &row.native_key else { panic!() };
-        let at = &description.observed_from;
-        let mut change = ChangeEvent::new(EventKind::JobExecution, EventSource::Database, "orders", at, "Job observed");
-        let (native, status) = if self.foreign {
-            change.until = Some(description.observed_until.clone());
-            (
-                JobExecutionIdentity::MssqlAgentActive(culprit_mssql::agent_jobs::recorded::AgentActiveIdentity {
+        let policy = crate::checks_synthesis::ChecksSynthesizer::new_in(
+            Arc::new(culprit_core::analysis::Pipeline::builtin()),
+            self.rules_version(),
+            Arc::new(culprit_portable_roster::builtin_roster()),
+        )?;
+        let mut output = policy.synthesize(input)?;
+        let [row] = output.changes.as_mut_slice() else { panic!("one Timescale job event") };
+        let event = &mut row.change;
+        let job = event.job_execution.as_mut().expect("verified native job");
+        assert!(matches!(job.reference.native, culprit_core::JobExecutionIdentity::TimescaleHistory(_)));
+        if self.foreign {
+            // Keep the genuine source receipt and assessment so this still reaches
+            // the selected roster's rejection of the substituted native identity.
+            job.reference.native = culprit_core::JobExecutionIdentity::MssqlAgentActive(
+                culprit_mssql::agent_jobs::recorded::AgentActiveIdentity {
                     job_id: "orders".into(),
                     agent_session_id: "1".into(),
                     started_without_offset: "2020-01-01T10:00:00".into(),
-                }),
-                JobExecutionStatus::InProgress,
-            )
-        } else {
-            (
-                JobExecutionIdentity::TimescaleHistory(
-                    culprit_postgres_knowledge::timescale::jobs::recorded::TimescaleHistoryIdentity {
-                        job_id: "orders".into(),
-                        run_id: "1".into(),
-                        started_at: at.clone(),
-                    },
-                ),
-                JobExecutionStatus::Failed,
-            )
-        };
-        let reference = JobExecutionReference {
-            acquisition: JobAcquisitionReference {
-                target_id: digest(b"orders"),
-                member_id: None,
-                process_generation: None,
-                namespace: digest(b"job-history"),
-                observed_from: at.clone(),
-                observed_until: description.observed_until.clone(),
-            },
-            source: source.clone(),
-            observation_key: key.clone(),
-            native,
-        };
-        change.id = format!("job-execution:{}:{at}", reference.key()?);
-        change.job_execution = Some(JobExecutionEvent { reference, status });
-        output.changes.push(DerivedChange {
-            analysis_id: description.analysis_id.clone(),
-            database: input
-                .primary()
-                .source()
-                .target
-                .database()
-                .map(IncidentDatabaseSelector::from_route)
-                .transpose()?,
-            display: description.display.clone(),
-            change,
-            inputs: vec![row],
-        });
+                },
+            );
+            job.status = culprit_model::JobExecutionStatus::InProgress;
+            event.at.clone_from(&job.reference.acquisition.observed_from);
+            event.until = Some(job.reference.acquisition.observed_until.clone());
+            event.id = format!("job-execution:{}:{}", job.reference.key()?, event.at);
+        }
         input.validate_diagnosis(&output, &self.analyzer())?;
         Ok(output)
     }

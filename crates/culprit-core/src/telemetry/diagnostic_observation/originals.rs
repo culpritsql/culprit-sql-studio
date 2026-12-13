@@ -18,7 +18,7 @@ pub struct DiagnosticOriginalRow<'a> {
 }
 impl DiagnosticOriginalRow<'_> {
     pub(super) fn verify(&self, source: &CollectionDescription, input: &DiagnosticCaptureRef) -> Result<()> {
-        if self.reference.capture_ref() != *input {
+        if !self.reference.belongs_to(input) {
             return Err(culprit_model::locate_error!(invalid()));
         }
         self.reference.validate_canonical_record(source, self.record)

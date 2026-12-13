@@ -423,6 +423,7 @@ fn a_shared_intent_or_epoch_substitution_is_rejected_before_derived_allocation()
         previous,
         "2020-01-01T12:00:04Z",
         Some(&fixture.intent),
+        None,
     )
     .unwrap();
     let update = DiagnosticUpdate {

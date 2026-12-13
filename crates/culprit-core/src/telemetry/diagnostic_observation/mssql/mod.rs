@@ -3,7 +3,7 @@ use crate::telemetry::{CollectionDescription, SourceObservation};
 use culprit_protocol::collector_diagnostics::RetainedRoute;
 
 mod tasks;
-pub use tasks::observe_diagnostic_page_task;
+pub use tasks::observe_diagnostic_page_tasks;
 
 impl CollectionDescription {
     pub fn retained_diagnostic_route(&self) -> Option<RetainedRoute<'_>> {
@@ -19,7 +19,9 @@ impl CollectionDescription {
             MssqlFact::PageWaitTargetsScope { original_activity: Some(activity), .. } => {
                 RetainedRoute::AnalyzeTasks(activity)
             }
-            MssqlFact::FocusedPageWaitScope { .. } => RetainedRoute::AttachContext,
+            MssqlFact::FocusedPageWaitScope { result } => {
+                RetainedRoute::AttachContext(&result.focus.participant().parent)
+            }
             MssqlFact::FocusedCompilationAdmissionScope { .. } => RetainedRoute::QualifyQuestions,
             _ => return None,
         })

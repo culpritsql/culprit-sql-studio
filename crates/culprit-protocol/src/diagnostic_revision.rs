@@ -153,7 +153,7 @@ impl<Episode: RevisionEpisode<Event>, Event: RevisionEvent<Episode>> DiagnosticR
         at: &str,
         focused_inputs: &[&DiagnosticEvidenceRef],
     ) -> Result<Option<Self>> {
-        if before.and_then(Episode::event_key) != next.event_key() || parse_utc_instant(at).is_err() {
+        if before.and_then(Episode::event_key) != next.event_key() {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
         Self::transition(before, next, None, at, focused_inputs)
@@ -177,6 +177,9 @@ impl<Episode: RevisionEpisode<Event>, Event: RevisionEvent<Episode>> DiagnosticR
         at: &str,
         focused_inputs: &[&DiagnosticEvidenceRef],
     ) -> Result<Option<Self>> {
+        if parse_utc_instant(at).is_err() {
+            return Err(culprit_model::locate_error!(invalid_page()));
+        }
         if let Some(before) = before {
             if !before.is_valid() {
                 return Err(culprit_model::locate_error!(invalid_page()));
