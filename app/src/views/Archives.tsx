@@ -5,6 +5,7 @@ import { ResourceFailure } from "../components/ResourceFailure";
 import { WorkspaceWelcome } from "../components/WorkspaceWelcome";
 import type { WarehouseConnectionRef } from "../gen/WarehouseConnectionRef";
 import { api, isArchiveWeb } from "../lib/api";
+import { archiveForms, archiveStoreLabel } from "../lib/archive-connection";
 import type { ArchiveLoader, BrowseMode } from "../lib/archive-reads";
 import { t, useLanguage } from "../lib/i18n";
 import { useResource } from "../lib/use-resource";
@@ -21,6 +22,12 @@ function sameConnection(left: WarehouseConnectionRef | null, right: WarehouseCon
 export default function Archives({ load = api }: { load?: ArchiveLoader }) {
   const language = useLanguage();
   const webReadOnly = isArchiveWeb();
+  const installed = useResource(webReadOnly ? null : load, async (loadClient, signal) => {
+    const client = await loadClient(signal);
+    signal.throwIfAborted();
+    return archiveForms(await client.warehouseConnectionKinds());
+  });
+  const forms = installed.status === "ready" ? installed.value : null;
   const request = useMemo(() => ({ load, language }), [load, language]);
   const directory = useResource(request, async ({ load }, signal) => {
     const client = await load(signal);
@@ -41,11 +48,11 @@ export default function Archives({ load = api }: { load?: ArchiveLoader }) {
     }
   }, [adding]);
 
-  if (adding) {
+  if (adding && forms) {
     return (
       <div className="connections archives">
         <div className="connections-inner archive-setup">
-          <ArchiveConnectionForm client={load} onCancel={() => {
+          <ArchiveConnectionForm forms={forms} client={load} onCancel={() => {
             returnToAdd.current = true;
             setAdding(false);
           }} onSaved={(saved) => {
@@ -57,13 +64,14 @@ export default function Archives({ load = api }: { load?: ArchiveLoader }) {
       </div>
     );
   }
-  const failure = directory.status === "error" && <ResourceFailure error={directory.error} retry={directory.reload} />;
-  const add = !webReadOnly && <button ref={addButton} type="button" className="btn primary" onClick={() => setAdding(true)}>
+  const failed = directory.status === "error" ? directory : installed;
+  const failure = failed.status === "error" && <ResourceFailure error={failed.error} retry={failed.reload} />;
+  const add = forms && <button ref={addButton} type="button" className="btn primary" onClick={() => setAdding(true)}>
     <Plus size={14} aria-hidden />{t("ui.archives.add")}
   </button>;
   const choices = connections && connections.length > 0 && <div className="conn-grid">
     {connections.map((connection) => <button type="button" className="btn" key={JSON.stringify(connection.reference)}
-      aria-pressed={selected === connection} onClick={() => setSelection(connection.reference)}>{text(connection.reference.name)} · {connection.settings.warehouse.kind === "adx" ? t("ui.archives.adx") : t("ui.archives.clickhouse")}</button>)}
+      aria-pressed={selected === connection} onClick={() => setSelection(connection.reference)}>{text(connection.reference.name)} · {t(archiveStoreLabel(connection.settings.warehouse.kind))}</button>)}
   </div>;
   if (!webReadOnly && !selected) {
     return <div className="archives archive-landing">

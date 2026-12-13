@@ -84,6 +84,7 @@ export async function installArchiveApi(page: Page, { saved = true, nativeView =
       const requestId = typeof args?.requestId === "string" ? args.requestId : undefined;
       state.commands.push({ command, requestId });
       switch (command) {
+        case "warehouse_connection_kinds": return [["adx", "clickhouse"], ["azure-blob", "s3"]] as T;
         case "warehouse_connections": return structuredClone(connections) as T;
         case "add_warehouse_connection": {
           const input = args!.input as SaveWarehouseConnection;
