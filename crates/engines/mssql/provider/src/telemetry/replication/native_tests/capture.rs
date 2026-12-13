@@ -135,7 +135,10 @@ impl<B> Capture<B> {
         assert!(native.rows_len <= budget.max_snapshot_rows as usize);
         assert!(self.queries <= budget.max_queries);
         assert_eq!(native.sources.len(), 1, "a boxed fixture cannot qualify MI or Azure Geo families");
-        assert_eq!(native.sources[0].source, crate::replication::Selection::AvailabilityGroup.source());
+        assert_eq!(
+            native.sources[0].source,
+            culprit_mssql_knowledge::replication::reads::Selection::AvailabilityGroup.source()
+        );
         assert_eq!(native.sources[0].records as usize, native.rows_len);
         if native.rows_len == 0 {
             assert_eq!(native.sources[0].state, SourceState::Empty);
