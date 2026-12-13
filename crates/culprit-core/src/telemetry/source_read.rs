@@ -88,10 +88,18 @@ impl SourceReadPrerequisite {
         &self,
         source: &'a CollectionDescription,
     ) -> Result<Option<&'a ActivityRequestFocus>> {
-        match self {
-            Self::Postgres(proof) => proof.activity_participant(source),
-            _ => source.focus().map(Some).ok_or_else(|| culprit_model::locate_error!(invalid())),
+        if let Self::Postgres(proof) = self
+            && proof.continuation().is_some()
+        {
+            let question = SourceReadQuestion::Postgres(proof.question());
+            if source.observation.source_read_question() == Some(question)
+                && source.observation.snapshot().is_some_and(|snapshot| Some(snapshot.dataset) == question.dataset())
+            {
+                return Ok(None);
+            }
+            return Err(culprit_model::locate_error!(invalid()));
         }
+        source.focus().map(Some).ok_or_else(|| culprit_model::locate_error!(invalid()))
     }
 
     pub fn compilation_admission(&self) -> Option<&CompilationAdmissionReport> {
@@ -180,7 +188,7 @@ impl SourceReadFocus {
                 self.matches_mssql_input(proof, original_source, original_row, source, rows)
             }
             SourceReadPrerequisite::Postgres(proof) => proof.continuation().is_some_and(|continuation| {
-                continuation.matches_input(self, original_source, original_row, source, rows)
+                self.matches_metadata_input(continuation, original_source, original_row, source, rows)
             }),
             SourceReadPrerequisite::Mysql(_) | SourceReadPrerequisite::ObservedReadableSecondaryReader { .. } => false,
         }
@@ -216,7 +224,9 @@ impl SourceReadFocus {
     fn original_condition_matches(&self, source: &CollectionDescription, row: &TelemetryRecord) -> bool {
         match &self.prerequisite {
             SourceReadPrerequisite::Mssql(proof) => self.matches_mssql_original(proof, source, row),
-            SourceReadPrerequisite::Postgres(proof) => proof.original_matches(self, source, row),
+            SourceReadPrerequisite::Postgres(proof) => {
+                matches!(row, TelemetryRecord::Activity(original) if proof.matches_activity(source, original, &self.basis))
+            }
             SourceReadPrerequisite::Mysql(proof) => {
                 matches!(row, TelemetryRecord::Activity(original) if proof.request().matches_parent(source,original,&self.basis))
             }

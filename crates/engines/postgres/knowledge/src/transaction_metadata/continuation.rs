@@ -2,42 +2,64 @@
 //! The collector supplies the cooldown. Eligibility uses the native clocks of the two observations.
 use super::{
     PostgresTransactionMetadata, TransactionMetadataAnswer, TransactionMetadataWait, answer::metadata_observation,
+    prerequisite::PostgresPrerequisite,
 };
 use culprit_model::{ObservationBounds, SourceState, identity::BlockingRequestState};
 use culprit_protocol::{
-    ActivityWaitClass, DiagnosticEvidenceRef, LocalResourceReadScope, NativeReadContext, request_work::RequestOrigin,
+    DiagnosticEvidenceRef, LocalResourceReadScope, NativeReadContext,
+    activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession},
 };
+use serde::{Deserialize, Serialize};
 use std::time::Duration;
+use ts_rs::TS;
 
-/// A host-authenticated later activity row bound to the exact earlier observation.
-pub struct Continuation<'a> {
-    previous: &'a DiagnosticEvidenceRef,
-    request: RequestOrigin<'a>,
-    mechanism: TransactionMetadataWait,
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct TransactionMetadataContinuation<Row> {
+    /// Exact first selected native point. Its body is authenticated separately before a new native admission.
+    pub previous: DiagnosticEvidenceRef,
+    pub request: Box<ActivityRequestFocus<Row>>,
+    pub mechanism: TransactionMetadataWait,
 }
 
-impl<'a> Continuation<'a> {
-    pub fn from_wait(
-        previous: &'a DiagnosticEvidenceRef,
-        parent: &DiagnosticEvidenceRef,
-        request: RequestOrigin<'a>,
-        observed_wait: Option<ActivityWaitClass>,
-        mechanism: TransactionMetadataWait,
+impl<N: RequestSession, L: ActivityLock> TransactionMetadataContinuation<RequestPoint<N, L>> {
+    pub fn after(
+        original: &PostgresPrerequisite<RequestPoint<N, L>>,
+        first: &TransactionMetadataAnswer,
+        request: ActivityRequestFocus<RequestPoint<N, L>>,
     ) -> Option<Self> {
-        (metadata_observation(previous)
-            && request.target.engine() == crate::ID
-            && request.database_writable.is_some()
-            && previous.capture != parent.capture
-            && observed_wait == Some(mechanism.class()))
-        .then_some(Self { previous, request, mechanism })
+        let continuation =
+            Self { previous: first.observation.clone()?, request: Box::new(request), mechanism: first.mechanism };
+        continuation.follows(original, first).then_some(continuation)
     }
 
-    pub fn follows(&self, first: &TransactionMetadataAnswer) -> bool {
-        self.elapsed_after(first).is_some()
+    pub fn is_valid(&self) -> bool {
+        self.request.is_valid()
+            && metadata_observation(&self.previous)
+            && self.request.target.engine() == crate::ID
+            && self.request.database_writable.is_some()
+            && self.previous.capture != self.request.parent.capture
+            && crate::diagnostic_signal::PostgresDiagnosticSignal::observed_wait(&self.request.original)
+                == Some(self.mechanism)
     }
 
-    pub fn due(&self, first: &TransactionMetadataAnswer, cooldown_seconds: u32) -> bool {
-        self.elapsed_after(first).is_some_and(|elapsed| elapsed >= Duration::from_secs(cooldown_seconds.into()))
+    pub fn follows(
+        &self,
+        original: &PostgresPrerequisite<RequestPoint<N, L>>,
+        first: &TransactionMetadataAnswer,
+    ) -> bool {
+        self.elapsed_after(original, first).is_some()
+    }
+
+    pub fn due(
+        &self,
+        original: &PostgresPrerequisite<RequestPoint<N, L>>,
+        first: &TransactionMetadataAnswer,
+        cooldown_seconds: u32,
+    ) -> bool {
+        self.elapsed_after(original, first)
+            .is_some_and(|elapsed| elapsed >= Duration::from_secs(cooldown_seconds.into()))
     }
 
     pub fn matches_original<Actor>(
@@ -46,14 +68,23 @@ impl<'a> Continuation<'a> {
         context: &NativeReadContext,
         point: &PostgresTransactionMetadata<Actor>,
     ) -> bool {
-        reference == self.previous
-            && point.focus == *self.request.actor
+        self.is_valid()
+            && reference == &self.previous
+            && point.focus == self.request.original.key
             && self.elapsed_since(context, point.request_end).is_some()
     }
 
-    fn elapsed_after(&self, first: &TransactionMetadataAnswer) -> Option<Duration> {
-        if !first.is_valid()
-            || first.observation.as_ref() != Some(self.previous)
+    fn elapsed_after(
+        &self,
+        original: &PostgresPrerequisite<RequestPoint<N, L>>,
+        first: &TransactionMetadataAnswer,
+    ) -> Option<Duration> {
+        if !self.is_valid()
+            || !first.is_valid()
+            || original.continuation().is_some()
+            || original.participant() != (&self.request.original.key, &self.request.statement_identity, self.mechanism)
+            || !original.accepts_basis(&first.basis, &first.basis_context.target)
+            || first.observation.as_ref() != Some(&self.previous)
             || first.mechanism != self.mechanism
             || !matches!(first.source_state, SourceState::Collected | SourceState::Partial)
         {
@@ -67,12 +98,12 @@ impl<'a> Continuation<'a> {
         let scope = LocalResourceReadScope::from_context(context).ok()?;
         if end != BlockingRequestState::SameStatement
             || self.request.target.database() != Some(&scope.target)
-            || self.request.partition != &scope.partition
+            || self.request.partition != scope.partition
             || self.request.database_writable != Some(scope.database_writable)
         {
             return None;
         }
-        ObservationBounds::new(&context.observed_until, self.request.observed_at)?
+        ObservationBounds::new(&context.observed_until, &self.request.original_observed_at)?
             .duration()
             .filter(|elapsed| !elapsed.is_zero())
     }

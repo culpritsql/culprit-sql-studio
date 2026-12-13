@@ -46,6 +46,47 @@ fn stale_or_changed_roles_never_qualify_even_without_a_cooldown() {
 }
 
 #[test]
+fn the_initial_metadata_prerequisite_must_name_the_activity_receipt_request() {
+    let trial = trial();
+    let (episode, source, row, reference) = fresh(&trial, "2020-01-01T12:01:10Z", 3);
+    let next = continuation(&episode, &source, &row, &reference);
+    let mut first = episode.source_reads.get(next.question).unwrap().focus.clone();
+    assert!(first.is_valid());
+    let SourceReadPrerequisite::Postgres(PostgresPrerequisite::ObservedTransactionMetadataWait { key, .. }) =
+        &mut first.prerequisite
+    else {
+        unreachable!()
+    };
+    key.request.as_mut().unwrap().generation.push('1');
+    assert!(key.is_valid());
+    assert!(!first.is_valid());
+}
+
+#[test]
+fn restored_metadata_stages_require_one_statement_across_both_observations() {
+    let trial = trial();
+    let (episode, source, row, reference) = fresh(&trial, "2020-01-01T12:01:10Z", 3);
+    let focus = continuation(&episode, &source, &row, &reference);
+    let first = episode.source_reads.get(focus.question).unwrap().clone();
+    let next = crate::telemetry::SourceReadStage { focus, state: SourceReadStageState::Pending };
+    assert!(SourceReadStages::from_stages(vec![first.clone(), next.clone()]).is_ok());
+    let mut changed = first;
+    let SourceReadPrerequisite::Postgres(PostgresPrerequisite::ObservedTransactionMetadataWait {
+        statement_identity,
+        ..
+    }) = &mut changed.focus.prerequisite
+    else {
+        unreachable!()
+    };
+    *statement_identity = culprit_model::NativeIdentity::new("other-statement");
+    assert!(changed.is_valid(), "each isolated stage has a valid shape");
+    assert!(SourceReadStages::from_stages(vec![changed.clone(), next.clone()]).is_err());
+    let mut restored = SourceReadStages::from_stages(vec![changed]).unwrap();
+    assert!(restored.enroll(next).is_err());
+    assert_eq!(restored.len(), 1);
+}
+
+#[test]
 fn a_continuation_can_only_name_the_single_metadata_point() {
     let trial = trial();
     let (episode, source, row, reference) = fresh(&trial, "2020-01-01T12:01:10Z", 3);

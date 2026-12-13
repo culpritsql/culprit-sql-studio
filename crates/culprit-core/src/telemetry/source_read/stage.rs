@@ -61,9 +61,7 @@ impl ReadFocus<SourceReadAnswer> for SourceReadFocus {
 
     fn follows(&self, stages: &SourceReadStages) -> bool {
         match &self.prerequisite {
-            SourceReadPrerequisite::Postgres(proof) => {
-                proof.continuation().is_none_or(|continuation| continuation.follows_first(stages))
-            }
+            SourceReadPrerequisite::Postgres(proof) => Self::follows_initial_metadata(proof, stages),
             _ => true,
         }
     }
@@ -89,7 +87,7 @@ impl ReadFocus<SourceReadAnswer> for SourceReadFocus {
             && (!matches!(state, SourceReadStageState::Recovered) || episode.lifecycle == DiagnosticLifecycle::Resolved)
             && match &self.prerequisite {
                 SourceReadPrerequisite::Mssql(proof) => episode.matches_mssql_prerequisite(proof),
-                SourceReadPrerequisite::Postgres(proof) => proof.matches_episode(episode),
+                SourceReadPrerequisite::Postgres(proof) => episode.matches_postgres_prerequisite(proof),
                 SourceReadPrerequisite::Mysql(proof) => proof.matches_episode(episode),
                 SourceReadPrerequisite::ObservedReadableSecondaryReader { request } => {
                     matches!(
