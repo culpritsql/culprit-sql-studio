@@ -90,7 +90,6 @@ pub mod coverage;
 pub mod dashboard;
 pub mod derived_diagnosis;
 mod diagnostic_ancestry;
-pub mod digest;
 pub mod drift;
 pub mod events;
 pub mod evidence;
@@ -139,14 +138,10 @@ pub use crate::derived_diagnosis::{
     DerivedCaller, DerivedChange, DerivedDiagnosis, DerivedFinding, DerivedIncident, DerivedIncidentMessages,
     DerivedIncidentQuery, DerivedQueryIdentity,
 };
-pub use crate::digest::{
-    Digest, DigestChanges, DigestCounts, DigestDay, DigestDeadlockPattern, DigestDeadlocks, DigestDetail,
-    DigestFinding, DigestIndexAdvice, DigestIndexCreate, DigestIndexDrop, DigestMetric, DigestQuery, DigestTopQuery,
-};
 pub use crate::drift::{Drift, DriftItem, DriftKind, DriftPresence, DriftSide, server_label};
 pub use crate::events::ChangeEvent;
 pub use crate::facts::EngineFact;
-pub use crate::finding_facts::{FindingFacts, PlanBaseline, StatementGrantReference};
+pub use crate::finding_facts::{FindingFacts, StatementGrantReference};
 pub use crate::incident_read::{IncidentAnalysisContext, IncidentEvidenceRelationship, IncidentReadReport};
 pub use crate::local_capture_analysis::{LocalCaptureAnalysisKind, LocalCaptureReadPlan, LocalSnapshotReport};
 pub use crate::maintenance::{

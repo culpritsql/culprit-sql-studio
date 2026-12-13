@@ -5,8 +5,9 @@ use crate::presentation::{
     disclosure::digest_advice,
     mask::{IdentityMasker, mask_finding_id_for_redaction, unique_finding_match},
 };
-use culprit_core::{Digest, DigestFinding, Report};
+use culprit_core::Report;
 use culprit_model::disclosure::SqlDisclosure;
+use culprit_model::reports::digest::{Digest, DigestFinding};
 use culprit_model::{
     ResolvedEngine,
     error::{Error, Result},
@@ -29,7 +30,7 @@ pub(super) fn resolve_prior_ids(
         previous.identity = None;
         return Ok(());
     }
-    if !previous.comparison(published).allows_comparison() {
+    if !published.digest_comparison(previous).allows_comparison() {
         return Ok(());
     }
     // Resolve only within the named check. Submitted selectors can compare with

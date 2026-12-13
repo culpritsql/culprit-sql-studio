@@ -1,5 +1,7 @@
 //! Core finding evidence with exact native or retained source bindings.
 
+use culprit_model::check_evidence::PLAN_VARIANT_MIN_RUNS;
+use culprit_model::reports::digest::PlanBaseline;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -58,64 +60,48 @@ pub struct StatementGrantReference {
     pub identity: culprit_mssql_portable::reports::statements::CachedStatementIdentity,
 }
 
-/// No SQL or parameters: safe to keep in a digest between scans.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct PlanBaseline {
-    pub query: String,
-    pub mean_ms: f64,
-    // Last observed run of the regressed plan. Recovery needs fresh runs after this observation.
-    pub observed_until: String,
-}
-
-use culprit_model::check_evidence::PLAN_VARIANT_MIN_RUNS;
-
-impl PlanBaseline {
-    pub(crate) fn recovery_problem(&self, snapshot: &crate::SnapshotDraft) -> Option<String> {
-        let unknown = || {
-            Some("Fresh, sufficiently sampled plan runs have not established recovery against the earlier fast-plan baseline.".into())
-        };
-        let Some(w) =
-            snapshot.workload.as_ref().filter(|w| w.kind() == Some(culprit_model::WorkloadKind::IntervalHistory))
-        else {
-            return unknown();
-        };
-        if let Some(reason) = snapshot.source_problem(&[crate::source_id::QUERY_STORE]) {
-            return Some(reason);
-        }
-        if snapshot
-            .source_outcome(crate::source_id::QUERY_STORE)
-            .is_some_and(|o| o.state == culprit_model::coverage::SourceState::NotApplicable)
-        {
-            return unknown();
-        }
-        let Some(q) = w.queries.iter().find(|q| q.id == self.query) else { return unknown() };
-        let Some((start, end)) = w
-            .window_start
+pub(crate) fn plan_recovery_problem(baseline: &PlanBaseline, snapshot: &crate::SnapshotDraft) -> Option<String> {
+    let unknown = || {
+        Some("Fresh, sufficiently sampled plan runs have not established recovery against the earlier fast-plan baseline.".into())
+    };
+    let Some(w) = snapshot.workload.as_ref().filter(|w| w.kind() == Some(culprit_model::WorkloadKind::IntervalHistory))
+    else {
+        return unknown();
+    };
+    if let Some(reason) = snapshot.source_problem(&[crate::source_id::QUERY_STORE]) {
+        return Some(reason);
+    }
+    if snapshot
+        .source_outcome(crate::source_id::QUERY_STORE)
+        .is_some_and(|o| o.state == culprit_model::coverage::SourceState::NotApplicable)
+    {
+        return unknown();
+    }
+    let Some(q) = w.queries.iter().find(|q| q.id == baseline.query) else { return unknown() };
+    let Some((start, end)) = w
+        .window_start
+        .as_deref()
+        .and_then(culprit_model::format::epoch_seconds)
+        .zip(w.window_end.as_deref().and_then(culprit_model::format::epoch_seconds))
+    else {
+        return unknown();
+    };
+    let Some(observed) = culprit_model::format::epoch_seconds(&baseline.observed_until) else { return unknown() };
+    if !baseline.mean_ms.is_finite() || baseline.mean_ms < 0.0 || q.workload_plans().is_empty() {
+        return unknown();
+    }
+    let recovered = q.workload_plans().iter().all(|p| {
+        let span = p
+            .first_seen
             .as_deref()
             .and_then(culprit_model::format::epoch_seconds)
-            .zip(w.window_end.as_deref().and_then(culprit_model::format::epoch_seconds))
-        else {
-            return unknown();
-        };
-        let Some(observed) = culprit_model::format::epoch_seconds(&self.observed_until) else { return unknown() };
-        if !self.mean_ms.is_finite() || self.mean_ms < 0.0 || q.workload_plans().is_empty() {
-            return unknown();
-        }
-        let recovered = q.workload_plans().iter().all(|p| {
-            let span = p
-                .first_seen
-                .as_deref()
-                .and_then(culprit_model::format::epoch_seconds)
-                .zip(p.last_seen.as_deref().and_then(culprit_model::format::epoch_seconds));
-            p.executions.is_finite()
-                && p.executions >= PLAN_VARIANT_MIN_RUNS
-                && p.mean_time_ms.is_finite()
-                && p.mean_time_ms >= 0.0
-                && span.is_some_and(|(first, last)| first > observed && last >= first && first >= start && last <= end)
-                && (p.mean_time_ms < self.mean_ms * 2.0 || p.mean_time_ms - self.mean_ms < 5.0)
-        });
-        if recovered { None } else { unknown() }
-    }
+            .zip(p.last_seen.as_deref().and_then(culprit_model::format::epoch_seconds));
+        p.executions.is_finite()
+            && p.executions >= PLAN_VARIANT_MIN_RUNS
+            && p.mean_time_ms.is_finite()
+            && p.mean_time_ms >= 0.0
+            && span.is_some_and(|(first, last)| first > observed && last >= first && first >= start && last <= end)
+            && (p.mean_time_ms < baseline.mean_ms * 2.0 || p.mean_time_ms - baseline.mean_ms < 5.0)
+    });
+    if recovered { None } else { unknown() }
 }

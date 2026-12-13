@@ -7,6 +7,7 @@ use culprit_model::t;
 mod telemetry_finding {
     use super::{Deserialize, Serialize, SnapshotDraft, TS, t};
     use culprit_model::finding::{LockedCheck, PlanIndexUse, Summary};
+    use culprit_model::reports::digest::PlanBaseline;
 
     /// The concrete finding sent by Core, with the portable fields and Core's original evidence in one wire object.
     #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
@@ -241,7 +242,7 @@ mod telemetry_finding {
             finding: &str,
             check: &str,
             queries: &[&str],
-            baseline: Option<&crate::PlanBaseline>,
+            baseline: Option<&PlanBaseline>,
         ) -> Option<String> {
             if let Some(baseline) = baseline {
                 // This bypasses only the missing historical comparison, never a locked, unrun or failed check.
@@ -253,7 +254,8 @@ mod telemetry_finding {
                 {
                     return Some(t!("model.absence.plan_regression_unassessed"));
                 }
-                return baseline.recovery_problem(&self.snapshot).or_else(|| self.refinement_absence_problem(finding));
+                return crate::finding_facts::plan_recovery_problem(baseline, &self.snapshot)
+                    .or_else(|| self.refinement_absence_problem(finding));
             }
             if self.assessments.iter().any(|a| {
                 a.check == check

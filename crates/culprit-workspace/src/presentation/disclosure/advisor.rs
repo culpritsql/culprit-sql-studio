@@ -57,7 +57,10 @@ pub(crate) fn project_advice_messages(advice: &mut IndexAdvice) {
 }
 
 /// Project both the ordinary advisor and any engine-native recommendations exactly once.
-pub(crate) fn digest_advice(advice: &mut culprit_core::DigestIndexAdvice, policy: SqlDisclosure) -> Result<()> {
+pub(crate) fn digest_advice(
+    advice: &mut culprit_model::reports::digest::DigestIndexAdvice,
+    policy: SqlDisclosure,
+) -> Result<()> {
     let project = |table: &mut String, sql: &mut Option<SuggestedSql>| -> Result<()> {
         *sql = sql.as_ref().map(|sql| policy.redact_suggested(sql)).transpose()?;
         *table = if let Some((schema, name)) = table.split_once('.') {
