@@ -50,6 +50,35 @@ fn exact_adverse_original_and_matched_current_work_nominate_distinct_question_an
     assert_eq!(restored, episode);
 }
 #[test]
+fn execution_profile_replay_rechecks_both_current_work_and_activity_receipts() {
+    let fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);
+    let TelemetryRecord::Operational(point) = &fixture.work.record else { panic!() };
+    let matches = |focus: &SourceReadFocus, basis: &ExportedRecord, work: &culprit_protocol::DiagnosticEvidenceRef| {
+        focus.matches_prerequisite_input(&fixture.basis_source, basis, &fixture.work_source, [(work, point)])
+    };
+    assert!(matches(&fixture.focus, &fixture.basis, &fixture.work_ref));
+    let mut basis = fixture.basis.clone();
+    basis.batch_id = digest(b"other-activity-batch");
+    assert!(!matches(&fixture.focus, &basis, &fixture.work_ref));
+
+    let mut focus = fixture.focus.clone();
+    let mut foreign = fixture.work_ref.clone();
+    foreign.payload_sha256 = digest(b"other-work-body");
+    let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentExecutionRequest(proof)) =
+        &mut focus.prerequisite
+    else {
+        panic!()
+    };
+    *proof.observation = foreign.clone();
+    assert!(focus.is_valid());
+    assert!(!matches(&focus, &fixture.basis, &foreign));
+
+    let mut answer = fixture.answer;
+    answer.current_work.row_ordinal = 1;
+    assert!(!answer.is_valid());
+}
+
+#[test]
 fn a_native_parallel_wait_without_an_adverse_original_or_exact_current_work_cannot_enroll() {
     for defect in ["adverse", "report", "scope", "role", "participant", "partial"] {
         let mut fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);

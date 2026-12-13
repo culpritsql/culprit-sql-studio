@@ -2,6 +2,7 @@ use super::TelemetryRecord;
 use culprit_model::NativeQueryIdentity;
 use culprit_mssql::operations::transactions::MssqlCleanupTransaction;
 
+mod current_work;
 mod execution_profile;
 mod output_grant;
 mod query_compilation;

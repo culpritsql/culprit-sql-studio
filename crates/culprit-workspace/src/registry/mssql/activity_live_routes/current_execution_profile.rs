@@ -962,13 +962,11 @@ async fn source_focus_result(origin: StatementOrigin, defect: Option<&str>) -> R
     };
     assert!(candidate.is_valid());
     let TelemetryRecord::Operational(operational) = &work.record else { panic!() };
-    if defect != Some("foreign-receipt") {
-        assert_eq!(
-            candidate.matches_prerequisite_input(&basis_source, &basis, &description, [(&observation, operational)]),
-            defect.is_none() && matches!(origin, StatementOrigin::Application | StatementOrigin::Unknown),
-            "prerequisite consistency must apply the same source-origin refusal as nomination"
-        );
-    }
+    assert_eq!(
+        candidate.matches_prerequisite_input(&basis_source, &basis, &description, [(&observation, operational)]),
+        defect.is_none() && matches!(origin, StatementOrigin::Application | StatementOrigin::Unknown),
+        "replay must apply the same current-work and origin checks as nomination"
+    );
     SourceReadFocus::from_followup_input(
         SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile),
         &episode,
