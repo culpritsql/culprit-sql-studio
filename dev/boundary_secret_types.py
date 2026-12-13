@@ -151,9 +151,12 @@ class TypeScope:
         for arg in arguments(header):
             if arg.startswith("'") or arg.isdigit():
                 continue
-            # Associated bindings (such as Future<Output = T>) are signature types.
-            if "=" in arg and re.match(r"^\w+\s*=", arg):
-                self.type(arg.split("=", 1)[1])
+            # Associated bindings and constraints describe the trait signature.
+            # Only positional arguments can fill a stored type parameter.
+            if binding := re.match(r"^\w+\s*=", arg):
+                self.type(arg[binding.end():])
+            elif constraint := re.match(r"^\w+\s*:(?!:)", arg):
+                self.check_bounds(arg[constraint.end():])
             else:
                 args.append(self.type(arg))
         if tail:
@@ -163,9 +166,12 @@ class TypeScope:
     def bounds(self, text):
         if not text.startswith("+"):
             raise RuntimeError(f"{self.path}: unresolved Rust type suffix {text!r}")
-        for bound in text[1:].split("+"):
-            if not bound.strip().startswith("'"):
-                self.type(bound)
+        self.check_bounds(text[1:])
+
+    def check_bounds(self, text):
+        for bound in split_top_level(text, "+"):
+            if not bound.startswith("'"):
+                self.type(bound.removeprefix("?"))
 
 
 def variable(name):
@@ -317,14 +323,18 @@ class Storage:
     def matches(self, pattern, instance, bindings=None):
         return matches(self.canonical(pattern), self.canonical(instance), bindings)
 
-    def associated_values(self, value):
+    def associated_values(self, value, trail=frozenset()):
         _, interface, member = value.name
+        if value in trail or len(trail) >= MAX_TYPE_DEPTH:
+            raise RuntimeError(f"{interface[0]}: cannot resolve nested associated type {interface[-1]}::{member}")
         receiver, = value.args
+        receivers = self.projection_receivers(receiver, trail | {value})
         found = []
-        for pattern, output in self.projections[interface, member]:
-            bindings = {}
-            if receiver.name[0] == SYMBOL or self.matches(pattern, receiver, bindings):
-                found.append(output.substitute(bindings))
+        for actual in receivers:
+            for pattern, output in self.projections[interface, member]:
+                bindings = {}
+                if actual.name[0] == SYMBOL or self.matches(pattern, actual, bindings):
+                    found.append(output.substitute(bindings))
         if not found:
             # A declaration with no concrete implementor has no storage. A concrete
             # application of the alias still must resolve against an indexed impl.
@@ -333,6 +343,15 @@ class Storage:
             path = self.definitions[receiver.name].path if receiver.name in self.definitions else interface[0]
             raise RuntimeError(f"{path}: unresolved associated type {receiver.name[-1]}::{member}")
         return found
+
+    def projection_receivers(self, receiver, trail):
+        """Resolve the inner association before matching an outer trait implementation."""
+        receiver = self.canonical(receiver)
+        if receiver.name[0] != "<associated>":
+            yield receiver
+            return
+        for projected in self.associated_values(receiver, trail):
+            yield from self.projection_receivers(projected, trail | {receiver})
 
     def reaching(self, names, stop=()):
         reached = {node for node in self.instances if node.name in names}

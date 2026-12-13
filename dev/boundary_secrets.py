@@ -374,7 +374,8 @@ def secret_holders(root, rust, report):
             catalog.seeds.add(owner)
     for target in targets:
         for module in target.modules:
-            catalog.index_associated_names(target, module)
+            resolve = partial(target.resolve, module.name, libraries=libraries)
+            catalog.index_associated_names(target, module, resolve)
     for target in targets:
         for module in target.modules:
             resolve = partial(target.resolve, module.name, libraries=libraries)
@@ -407,13 +408,34 @@ class HolderCatalog:
         self.witnesses = defaultdict(list)
         self.projections = defaultdict(list)
         self.associated = defaultdict(set)
+        self.supertraits = defaultdict(set)
         self.bounds = {}
 
-    def index_associated_names(self, target, module):
-        for trait in re.finditer(r"\btrait\s+(\w+)[^;{}]*\{", module.surface):
+    def index_associated_names(self, target, module, resolve):
+        for trait in re.finditer(r"\btrait\s+(\w+)([^;{}]*)\{", module.surface):
             end = after_balanced(module.syntax, trait.end(), BRACES, "{")
             body = module_surface(module.syntax[trait.end():end-1])
-            self.associated[target.path, *module.name, trait[1]].update(alias[1] for alias in ALIAS.finditer(body))
+            owner = target.path, *module.name, trait[1]
+            self.associated[owner].update(alias[1] for alias in ALIAS.finditer(body))
+            _, tail = generic_header(trait[2])
+            if tail.startswith(":"):
+                parents = re.split(r"\bwhere\b", tail[1:], maxsplit=1)[0]
+                for bound in split_top_level(parents, "+"):
+                    name = PATH.match(bound.lstrip(":"))
+                    if name and (parent := resolve(path_parts(name[0]))):
+                        self.supertraits[owner].add(parent)
+
+    def associated_declarations(self, trait):
+        """The defining trait owns the projection even through multiple inheritance paths."""
+        pending, seen = [trait], set()
+        while pending:
+            owner = pending.pop()
+            if owner in seen:
+                continue
+            seen.add(owner)
+            pending.extend(self.supertraits.get(owner, ()))
+            for member in self.associated.get(owner, ()):
+                yield owner, member
 
     def scope(self, path, resolve, header, owner=None):
         generic, tail = generic_header(header)
@@ -435,9 +457,9 @@ class HolderCatalog:
                 if trait is None:
                     raise RuntimeError(f"{path}: unresolved Rust type bound {name[0]}")
                 interfaces.append(trait)
-                for associated in self.associated.get(trait, ()):
+                for declaring_trait, associated in self.associated_declarations(trait):
                     key = param, associated
-                    projection = ("<associated>", trait, associated)
+                    projection = ("<associated>", declaring_trait, associated)
                     projections[key] = projection if projections.get(key, projection) == projection else None
             constraints[param] = tuple(interfaces)
         scope = TypeScope(path, resolve, bounds, owner, projections)

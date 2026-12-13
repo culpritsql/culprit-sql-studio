@@ -4338,6 +4338,94 @@ class SecretBoundaryTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, r"wire.rs: secret holder Owner implements Debug"):
             self.verify()
 
+    def test_associated_bounds_preserve_the_projection_and_do_not_displace_generic_arguments(self):
+        declarations = """
+            trait Record {}
+            trait Layout { type Source; }
+            struct Public;
+            struct Private;
+            impl Record for u8 {}
+            impl Record for crate::Secret {}
+            impl Layout for Public { type Source = u8; }
+            impl Layout for Private { type Source = crate::Secret; }
+            struct Receipt<D: Layout<Source: Record + Send>>(D::Source);
+        """
+        self.wire.write_text(declarations + "impl std::fmt::Debug for Receipt<Public> {}")
+        self.verify()
+        self.wire.write_text(declarations + "impl std::fmt::Debug for Receipt<Private> {}")
+        with self.assertRaisesRegex(RuntimeError, r"wire.rs: secret holder Receipt implements Debug"):
+            self.verify()
+
+    def test_associated_bounds_check_every_trait_including_nested_constraints(self):
+        for bound in ["Missing", "Send + Missing", "Record<Inner: Send + Missing>"]:
+            with self.subTest(bound=bound):
+                self.wire.write_text(
+                    "trait Layout { type Source; } trait Record { type Inner; }"
+                    f"struct Receipt<D: Layout<Source: {bound}>>(D::Source);"
+                )
+                with self.assertRaisesRegex(RuntimeError, r"wire.rs: unresolved Rust type .*Missing"):
+                    self.verify()
+
+    def test_inherited_associated_fields_follow_the_declaring_trait_once(self):
+        declarations = """
+            trait Export { type Source; }
+            trait Left: Export {}
+            trait Right: Export {}
+            trait Record: Left + Right {}
+            struct Data;
+            struct Private;
+            impl Export for Data { type Source = u8; }
+            impl Export for Private { type Source = crate::Secret; }
+            impl Left for Data {}
+            impl Left for Private {}
+            impl Right for Data {}
+            impl Right for Private {}
+            impl Record for Data {}
+            impl Record for Private {}
+            struct Receipt<D: Record<Source: Send>>(D::Source);
+        """
+        self.wire.write_text(declarations + "impl std::fmt::Debug for Receipt<Data> {}")
+        self.verify()
+        self.wire.write_text(declarations + "impl std::fmt::Debug for Receipt<Private> {}")
+        with self.assertRaisesRegex(RuntimeError, r"wire.rs: secret holder Receipt implements Debug"):
+            self.verify()
+
+    def test_ambiguous_inherited_fields_fail_at_the_field_declaration(self):
+        self.wire.write_text("""
+            trait Export { type Source; }
+            trait Native { type Source; }
+            trait Record: Export + Native {}
+            struct Receipt<D: Record>(D::Source);
+        """)
+        with self.assertRaisesRegex(RuntimeError, r"wire.rs: unresolved associated type D::Source"):
+            self.verify()
+
+    def test_nested_associated_fields_follow_the_specific_source_and_its_dataset(self):
+        declarations = """
+            trait Layout { type Source; }
+            trait Snapshot { type Dataset; }
+            struct Public;
+            struct Private;
+            struct PublicSource;
+            struct PrivateSource;
+            impl Layout for Public { type Source = PublicSource; }
+            impl Layout for Private { type Source = PrivateSource; }
+            impl Snapshot for PublicSource { type Dataset = u8; }
+            impl Snapshot for PrivateSource { type Dataset = crate::Secret; }
+            struct Receipt<D: Layout<Source: Snapshot>> {
+                value: <D::Source as Snapshot>::Dataset,
+            }
+        """
+        self.wire.write_text(declarations + "impl std::fmt::Debug for Receipt<Public> {}")
+        self.verify()
+        self.wire.write_text(declarations + "impl std::fmt::Debug for Receipt<Private> {}")
+        with self.assertRaisesRegex(RuntimeError, r"wire.rs: secret holder Receipt implements Debug"):
+            self.verify()
+        self.wire.write_text(declarations + "struct Other; struct Missing;"
+                             "impl Layout for Other { type Source = Missing; } struct Rejected(Receipt<Other>);")
+        with self.assertRaisesRegex(RuntimeError, "unresolved associated type"):
+            self.verify()
+
     def recursive_session(self, declarations):
         self.wire.write_text("""
             trait Session {}
