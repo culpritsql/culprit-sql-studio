@@ -198,10 +198,9 @@ impl SourceReadFocus {
     /// Query-number candidates include changed incarnations, which the answer must explicitly refuse.
     pub fn retains_result_record(&self, record: &TelemetryRecord) -> bool {
         match &self.prerequisite {
-            SourceReadPrerequisite::Mssql(proof) => proof.result_query().map_or_else(
-                || proof.retains_result_rows(),
-                |query| mssql::retains_query_compilation_record(record, query),
-            ),
+            SourceReadPrerequisite::Mssql(proof) => proof
+                .result_query()
+                .map_or_else(|| proof.retains_result_rows(), |query| record.is_compilation_candidate(query)),
             _ => self.retains_result_rows(),
         }
     }
@@ -210,12 +209,7 @@ impl SourceReadFocus {
     }
     pub fn original_context(&self, source: &CollectionDescription) -> Result<NativeReadContext> {
         match &self.prerequisite {
-            SourceReadPrerequisite::Mssql(
-                MssqlPrerequisite::ObservedQueryHistoryFailure { .. } | MssqlPrerequisite::ObservedWorkerQueue,
-            ) => SourceReadExecutionScope::context_from_source(source),
-            SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCleanupBoundary { .. }) => {
-                source.snapshot_read_context()
-            }
+            SourceReadPrerequisite::Mssql(proof) => source.mssql_prerequisite_context(proof),
             _ => source.activity_read_context(),
         }
     }
@@ -247,9 +241,7 @@ impl SourceReadFocus {
     ) -> bool {
         self.matches_original_structure(source, row)
             && match &self.prerequisite {
-                SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedClientOutputWait { request }) => {
-                    output_wait(request)
-                }
+                SourceReadPrerequisite::Mssql(proof) => proof.output_wait_request().is_none_or(output_wait),
                 _ => true,
             }
     }

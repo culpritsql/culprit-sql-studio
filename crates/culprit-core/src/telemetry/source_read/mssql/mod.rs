@@ -15,21 +15,20 @@ pub type CurrentExecutionPrerequisite =
 pub type MssqlPrerequisite =
     culprit_mssql::source_read::prerequisite::MssqlPrerequisite<crate::telemetry::ActivityObservation>;
 
-pub(in crate::telemetry::source_read) fn retains_query_compilation_record(
-    record: &TelemetryRecord,
-    query: &NativeQueryIdentity,
-) -> bool {
-    match record {
-        TelemetryRecord::Operational(crate::Observation {
-            source,
-            body:
-                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                    crate::facts::MssqlFact::MssqlQueryCompilation(point),
-                )),
-            ..
-        }) if source == crate::source_id::QUERY_COMPILATION => point.identity.query_id == query.query_id,
-        // Omit only known unrelated queries. A foreign family/source survives selection for refusal.
-        _ => true,
+impl TelemetryRecord {
+    pub(in crate::telemetry::source_read) fn is_compilation_candidate(&self, query: &NativeQueryIdentity) -> bool {
+        match self {
+            TelemetryRecord::Operational(crate::Observation {
+                source,
+                body:
+                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                        crate::facts::MssqlFact::MssqlQueryCompilation(point),
+                    )),
+                ..
+            }) if source == crate::source_id::QUERY_COMPILATION => point.identity.query_id == query.query_id,
+            // Omit only known unrelated queries. A foreign family/source survives selection for refusal.
+            _ => true,
+        }
     }
 }
 
