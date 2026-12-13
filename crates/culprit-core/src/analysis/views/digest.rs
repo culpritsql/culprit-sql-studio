@@ -1319,6 +1319,25 @@ mod tests {
     }
 
     #[test]
+    fn masked_deadlock_tables_do_not_merge_independent_patterns() {
+        let source = with_deadlocks(vec![
+            deadlock("2026-10-11T11:00:00Z", "opposite-order", &["first.orders"]),
+            deadlock("2026-10-11T10:00:00Z", "opposite-order", &["second.orders"]),
+            deadlock("2026-10-11T09:00:00Z", "opposite-order", &["first.orders"]),
+        ]);
+        let original = source.snapshot.deadlocks.as_ref().unwrap();
+        let mut displayed = original.clone();
+        for deadlock in &mut displayed.deadlocks {
+            deadlock.objects = vec!["….orders".into()];
+        }
+        let result =
+            super::portable::projected_deadlocks(Some(&displayed), Some(original), None, None, 10, str::to_owned);
+        assert_eq!(result.count, Some(3));
+        assert_eq!(result.patterns.iter().map(|p| p.count).collect::<Vec<_>>(), [2, 1]);
+        assert!(result.patterns.iter().all(|pattern| pattern.tables == ["….orders"]));
+    }
+
+    #[test]
     fn deadlocks_are_grouped_by_pattern_and_counted_since_the_previous_digest() {
         let r = with_deadlocks(vec![
             deadlock("2026-10-11T11:00:00Z", "opposite-order", &["shop.orders", "shop.customers"]),

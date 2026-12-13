@@ -211,6 +211,33 @@ fn overlapping_plan_populations_are_observed_variation_without_a_parameter_cause
 }
 
 #[test]
+fn sharing_preserves_compilation_context_evidence_without_the_compiled_literal() {
+    use culprit_workspace::export::{ExportOptions, finding_detail_in, finding_html_in, finding_markdown_in};
+
+    let mut fast = plan("8", 900.0, 9.0, "2026-10-11T07:44:00Z", "2026-10-11T12:12:00Z");
+    fast.compiled = Some("@tenant = N'compile-selector-62fc84'".into());
+    let source = with_plans(vec![fast, plan("47", 100.0, 300.0, "2026-10-11T07:50:00Z", "2026-10-11T12:13:00Z")]);
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&source.server.engine)).unwrap();
+    let owner = roster.require(&source.server.engine).unwrap();
+    let report = culprit_core::analysis::analyze_admitted(source, &[], &roster, owner).unwrap();
+    let original = find(&report.findings, "parameter-sensitive:8").unwrap();
+    assert!(original.caveats.iter().any(|text| text.contains("compile-selector-62fc84")));
+    let admitted = culprit_core::ResolvedReport::resolve(&report, &roster).unwrap();
+    let options = ExportOptions::default();
+    let detail = finding_detail_in(&admitted, original).unwrap();
+    assert_eq!(detail.caveats.len(), original.caveats.len());
+    assert!(detail.fix.as_ref().unwrap().sql.is_none());
+    for text in [
+        finding_markdown_in(&admitted, original, &options).unwrap(),
+        finding_html_in(&admitted, original, &options).unwrap(),
+        serde_json::to_string(&detail).unwrap(),
+    ] {
+        assert!(text.contains("recorded compilation context"), "{text}");
+        assert!(!text.contains("compile-selector-62fc84"), "{text}");
+    }
+}
+
+#[test]
 fn a_plan_change_on_a_sliver_of_the_workload_is_no_finding() {
     // 6 + 6 runs, a fraction of a percent of database time: 40× slower, and still nothing to act on.
     let s = with_plans(vec![
