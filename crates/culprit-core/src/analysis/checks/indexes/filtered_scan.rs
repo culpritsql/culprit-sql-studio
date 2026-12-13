@@ -64,11 +64,20 @@ pub(crate) fn scan_groups_in<'s>(
     access: culprit_model::engine_access::EngineAccess,
     plans: Option<culprit_model::engine_access::CheckPlans<'_>>,
 ) -> Vec<ScanGroup<'s>> {
+    let admitted = indexed_app_queries(snapshot, access.profile())
+        .filter_map(|(position, query)| Some((position, query, check_query_plan(query, plans)?)));
+    select_scans(snapshot, access, admitted)
+}
+
+pub(super) fn select_scans<'s>(
+    snapshot: &Snapshot,
+    access: culprit_model::engine_access::EngineAccess,
+    admitted: impl Iterator<Item = (usize, &'s QueryStat, crate::analysis::plan_presentation::PlanInput<'s>)>,
+) -> Vec<ScanGroup<'s>> {
     use culprit_checks::indexes::filter_groups::{self, PlanReading};
-    let reading = indexed_app_queries(snapshot, access.profile()).filter_map(|(position, query)| {
-        let plan = check_query_plan(query, plans)?.wire().portable();
+    let reading = admitted.filter_map(|(position, query, input)| {
         let share = query_impact(snapshot, &[query])?.share;
-        Some(PlanReading { position, query, plan, share })
+        Some(PlanReading { position, query, plan: input.wire().portable(), share })
     });
     let profile = access.profile();
     filter_groups::select(

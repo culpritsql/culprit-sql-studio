@@ -121,3 +121,32 @@ fn filtered_scan_keeps_the_original_statement_node_and_disabled_index_after_filt
     assert_eq!(finding.queries[0].plan_node, Some(matched.node.id));
     assert!(finding.summary.contains(&index.name));
 }
+
+#[test]
+fn single_statement_selection_matches_the_catalog_scan_and_excludes_monitoring() {
+    use crate::analysis::indexes::{indexable_scans_for, scan_groups};
+    use crate::analysis::support::check_query_plan;
+
+    let snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
+    let access = crate::analysis::test_engine_access(&snapshot);
+    let roster = culprit_portable_roster::builtin_roster();
+    let plans = crate::CheckEngines::Admitted(&roster).plans();
+    let groups = scan_groups(&snapshot);
+    assert!(!groups.is_empty());
+    for (position, query) in snapshot.queries().iter().enumerate() {
+        let Some(plan) = check_query_plan(query, Some(plans)) else { continue };
+        let expected: Vec<_> = groups
+            .iter()
+            .flat_map(|group| &group.queries)
+            .filter(|scan| scan.position == position)
+            .map(|scan| scan.node.id)
+            .collect();
+        assert_eq!(indexable_scans_for(&snapshot, access, position, query, plan), expected);
+        if !expected.is_empty() {
+            let mut monitor = query.clone();
+            monitor.text = "SELECT * FROM pg_catalog.pg_class".into();
+            let input = check_query_plan(&monitor, Some(plans)).unwrap();
+            assert!(indexable_scans_for(&snapshot, access, position, &monitor, input).is_empty());
+        }
+    }
+}

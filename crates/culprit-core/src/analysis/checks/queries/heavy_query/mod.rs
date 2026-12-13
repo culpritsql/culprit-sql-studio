@@ -3,8 +3,8 @@
 use super::{
     Category, CheckInfo, Finding, LockHolder, QueryStat, check_query_plan, find_lock_holder_in, first_verb,
     heavy_share, index_work_is_material, inserts_repeatable_key, is_monitoring_query_for_check, is_monitoring_query_in,
-    main_statement, names_table, predicate_columns, query_handle, query_handle_of, scan_groups_in, since_phrase_in,
-    squeeze, t, write_targets_with,
+    main_statement, names_table, predicate_columns, query_handle, query_handle_of, since_phrase_in, squeeze, t,
+    write_targets_with,
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::{
@@ -108,11 +108,8 @@ impl Readings<'_> {
             ..Default::default()
         };
         if let Some(input) = plan {
-            proof.indexable_scans = scan_groups_in(snapshot, engine, Some(self.plans))
-                .iter()
-                .flat_map(|group| &group.queries)
-                .filter_map(|scan| (scan.position == position).then_some(scan.node.id))
-                .collect();
+            proof.indexable_scans =
+                crate::analysis::indexes::indexable_scans_for(snapshot, engine, position, query, input);
             proof.key_lookups = key_lookups(snapshot, query, input, engine, self.plans, self.policies);
             proof.material_index_work = index_work_is_material(snapshot, &[query]);
         }

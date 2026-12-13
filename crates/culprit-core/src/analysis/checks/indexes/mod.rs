@@ -129,6 +129,28 @@ fn widen_fix_for(
     }
 }
 
+/// A heavy statement needs only its own admitted plan. The catalog scan groups
+/// statements by table and keys, but each node qualifies independently.
+pub(crate) fn indexable_scans_for<'a>(
+    snapshot: &Snapshot,
+    access: culprit_model::engine_access::EngineAccess,
+    position: usize,
+    query: &'a QueryStat,
+    input: crate::analysis::plan_presentation::PlanInput<'a>,
+) -> Vec<u32> {
+    let admitted = culprit_check_kit::statement_handle::app_queries_with_profile(
+        std::slice::from_ref(query),
+        access.profile(),
+        crate::analysis::support::is_monitoring_text,
+    )
+    .map(|query| (position, query, input));
+    filtered_scan::select_scans(snapshot, access, admitted)
+        .into_iter()
+        .flat_map(|group| group.queries)
+        .map(|scan| scan.node.id)
+        .collect()
+}
+
 /// Whether a table the statements behind a finding read is gone: the catalog no longer lists it, and they all stopped
 /// running (a dropped table stops the statements that read it; one the catalog doesn't list, an indexed view, doesn't).
 /// A table of that name in any schema counts as there (a plan can name one without its schema), and so does every table
