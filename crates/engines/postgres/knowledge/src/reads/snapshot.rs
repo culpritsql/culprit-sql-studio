@@ -6,15 +6,19 @@ use super::{
     workload::{self, CollectedWorkload, WorkloadPlanner},
 };
 use crate::{
-    family::quote_ident_for,
+    family::{quote_ident_for, settings::SettingRow},
     probe::Probe,
-    scan::{PostgresAcquisition, PostgresScan, ScanCatalog, pressure::ScanPressure, statement_io_waits},
+    scan::{
+        PostgresAcquisition, PostgresScan, PostgresWorkload, ScanCatalog, pressure::ScanPressure, statement_io_waits,
+    },
+    settings::cohort::PostgresSettingsRead,
     timescale::jobs::acquisition::SettledJobs,
 };
 use culprit_model::{
     Capability, Coverage, Environment, Result, SnapshotBase, SnapshotBaseFields, UtcInstant,
     catalog::{ColumnInfo, ForeignKey, IndexStat, Setting, StatisticsInfo, TableStat},
     snapshot_options::SnapshotOptions,
+    workload::QueryFamily,
 };
 use culprit_postgres_portable::ID;
 use culprit_protocol::text_query::{QueryRead, query_one};
@@ -48,6 +52,155 @@ pub struct Observations {
     pub schema: Result<CatalogReads>,
     pub server: Result<ServerReads>,
     pub allocations: native::memory::Observation,
+}
+
+#[derive(Default)]
+struct Statements {
+    workload: Option<PostgresWorkload>,
+    families: Vec<QueryFamily>,
+    status: Vec<Setting>,
+    io_ms: f64,
+}
+
+impl Statements {
+    fn record(read: Result<Option<CollectedWorkload>>, probe: &Probe, coverage: &mut Coverage) -> Result<Self> {
+        let statements = match read {
+            Ok(Some(collected)) => Self::collected(collected, coverage),
+            Ok(None) => {
+                coverage.recorded_message(
+                    &sources::STATEMENTS,
+                    culprit_model::SourceState::Unavailable,
+                    culprit_model::message!("provider.postgres.coverage.statements_unavailable"),
+                );
+                Self::default()
+            }
+            Err(error) if workload::stops_session(&error) => return Err(error),
+            Err(error) => {
+                coverage.source_failed(&sources::STATEMENTS, &error);
+                Self::default()
+            }
+        };
+        if !probe.privileged && probe.statements_usable() {
+            coverage.partial(
+                &sources::STATEMENTS,
+                culprit_model::message!(
+                    "provider.postgres.coverage.statements_hidden",
+                    user = quote_ident_for(probe.owner.spec(), &probe.user).unwrap_or_else(|_| "…".to_owned())
+                ),
+            );
+        }
+        Ok(statements)
+    }
+
+    fn collected(collected: CollectedWorkload, coverage: &mut Coverage) -> Self {
+        let CollectedWorkload { workload, families, plan_note, plans_withheld, status, io_ms } = collected;
+        coverage.completed(&sources::STATEMENTS, workload.queries.len());
+        if let Some(message) = plan_note {
+            coverage.note("plans", message);
+        }
+        if let Some(error) = plans_withheld {
+            let mut missing = culprit_model::MissingCapability::new(Capability::QueryPlans, error.message_source());
+            if let Some(hint) = error.hint_source() {
+                missing = missing.with_fix(hint);
+            }
+            coverage.lost_capability(missing);
+        } else if workload.queries.iter().all(|query| query.plan.is_none()) {
+            coverage.withdraw(Capability::QueryPlans);
+        }
+        Self { workload: Some(workload), families, status, io_ms }
+    }
+}
+
+impl CatalogReads {
+    fn record(read: Result<Self>, coverage: &mut Coverage) -> ScanCatalog {
+        let Self { tables, indexes, foreign_keys, columns } = match read {
+            Ok(rows) => rows,
+            Err(error) => {
+                // A failed shared connection applies to each of its sources.
+                for source in [&sources::TABLES, &sources::INDEXES, &sources::FOREIGN_KEYS, &sources::COLUMNS] {
+                    coverage.source_failed(source, &error);
+                }
+                return ScanCatalog::default();
+            }
+        };
+        let tables = coverage.read_rows(&sources::TABLES, tables).unwrap_or_default();
+        let statistics = tables
+            .iter()
+            .map(|t| StatisticsInfo {
+                schema: t.schema.clone(),
+                table: t.name.clone(),
+                name: t.name.clone(),
+                last_updated: t.last_analyze.clone(),
+                rows: t.rows,
+                rows_sampled: None,
+                modifications: t.modifications_since_analyze,
+                auto_created: false,
+            })
+            .collect();
+
+        ScanCatalog {
+            tables,
+            indexes: coverage.read_rows(&sources::INDEXES, indexes).unwrap_or_default(),
+            foreign_keys: coverage.read_rows(&sources::FOREIGN_KEYS, foreign_keys).unwrap_or_default(),
+            columns: coverage.read_rows(&sources::COLUMNS, columns).unwrap_or_default(),
+            statistics,
+            ..Default::default()
+        }
+    }
+}
+
+#[derive(Default)]
+struct ServerEvidence {
+    settings: Vec<Setting>,
+    native_settings: Option<Box<PostgresSettingsRead<SettingRow>>>,
+    pressure: Option<ScanPressure>,
+    unencrypted_sessions: Option<u64>,
+}
+
+impl ServerEvidence {
+    fn record(read: Result<ServerReads>, coverage: &mut Coverage) -> Self {
+        let ServerReads { settings, pressure: (pressure, observed), unencrypted_sessions } = match read {
+            Ok(rows) => rows,
+            Err(error) => {
+                coverage.sources_failed(sources::MISC, &error);
+                return Self::default();
+            }
+        };
+        coverage.merge(observed);
+        let mut evidence = Self { pressure: Some(pressure), unencrypted_sessions, ..Self::default() };
+        match settings {
+            Ok(settings) => {
+                evidence.settings = coverage.read_rows(&sources::SETTINGS, Ok(settings.values)).unwrap_or_default();
+                if let Some(error) = settings.failure {
+                    coverage.source_failed(&sources::SETTINGS, &error);
+                }
+                evidence.native_settings = Some(Box::new(settings.read));
+            }
+            Err(error) => coverage.source_failed(&sources::SETTINGS, &error),
+        }
+        evidence
+    }
+
+    fn record_allocations(&mut self, observation: native::memory::Observation, coverage: &mut Coverage) {
+        let (counters, observed) = observation;
+        coverage.merge(observed);
+        if let Some(counters) = counters {
+            self.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(counters);
+        }
+    }
+
+    fn include_status(&mut self, status: Vec<Setting>, standby: bool) {
+        self.settings.extend(status);
+        // A standby's usage counters reflect its own reads alongside the primary's history.
+        if standby {
+            self.settings.push(Setting {
+                name: culprit_model::catalog::REPLICA_SETTING.into(),
+                value: "standby".into(),
+                default_value: None,
+                scope: "server".into(),
+            });
+        }
+    }
 }
 
 impl Scan<'_> {
@@ -122,12 +275,6 @@ impl Scan<'_> {
         jobs: impl std::future::Future<Output = SettledJobs>,
     ) -> Result<PostgresScan> {
         let Self { probe, connection, environment, host, port, options, started } = self;
-        let Observations { workload, schema, server: misc, allocations: shared_resources } = observations;
-        if let Err(error) = &workload
-            && workload::stops_session(error)
-        {
-            return Err(error.clone());
-        }
         let mut server = probe.server_info();
         // What the sources could read, starting from what the probe found (`culprit_model::Coverage`).
         let mut coverage =
@@ -136,111 +283,13 @@ impl Scan<'_> {
             coverage.request_memory_unavailable_in(probe.owner.label());
         }
 
-        let mut families = Vec::new();
-        let mut statement_status = Vec::new();
-        let statements_io_ms = workload.as_ref().ok().and_then(Option::as_ref).map_or(0.0, |collected| collected.io_ms);
-        let mut workload = match workload {
-            Ok(Some(collected)) => {
-                coverage.completed(&sources::STATEMENTS, collected.workload.queries.len());
-                if let Some(message) = collected.plan_note {
-                    coverage.note("plans", message);
-                }
-                let withheld = collected.plans_withheld.is_some();
-                if let Some(e) = collected.plans_withheld {
-                    let mut missing = culprit_model::MissingCapability::new(Capability::QueryPlans, e.message_source());
-                    if let Some(hint) = e.hint_source() {
-                        missing = missing.with_fix(hint);
-                    }
-                    coverage.lost_capability(missing);
-                }
-                families = collected.families;
-                statement_status = collected.status;
-                if !withheld && collected.workload.queries.iter().all(|q| q.plan.is_none()) {
-                    coverage.withdraw(Capability::QueryPlans);
-                }
-                Some(collected.workload)
-            }
-            Ok(None) => {
-                coverage.recorded_message(
-                    &sources::STATEMENTS,
-                    culprit_model::SourceState::Unavailable,
-                    culprit_model::message!("provider.postgres.coverage.statements_unavailable"),
-                );
-                None
-            }
-            Err(e) => {
-                coverage.source_failed(&sources::STATEMENTS, &e);
-                None
-            }
-        };
-        if !probe.privileged && probe.statements_usable() {
-            coverage.partial(
-                &sources::STATEMENTS,
-                culprit_model::message!(
-                    "provider.postgres.coverage.statements_hidden",
-                    user = quote_ident_for(probe.owner.spec(), &probe.user).unwrap_or_else(|_| "…".to_owned())
-                ),
-            );
-        }
-
-        // Each source through `Coverage::read`: one that fails is a note and its capabilities locked (`sources`).
-        let (tables_out, indexes_out, fks_out, columns_out) = match schema {
-            Ok(CatalogReads { tables, indexes, foreign_keys: fks, columns: cols }) => (
-                coverage.read_rows(&sources::TABLES, tables).unwrap_or_default(),
-                coverage.read_rows(&sources::INDEXES, indexes).unwrap_or_default(),
-                coverage.read_rows(&sources::FOREIGN_KEYS, fks).unwrap_or_default(),
-                coverage.read_rows(&sources::COLUMNS, cols).unwrap_or_default(),
-            ),
-            // The connection they share failed: every one of them did.
-            Err(e) => {
-                for source in [&sources::TABLES, &sources::INDEXES, &sources::FOREIGN_KEYS, &sources::COLUMNS] {
-                    coverage.source_failed(source, &e);
-                }
-                Default::default()
-            }
-        };
-
-        let (mut settings_out, postgres_settings, mut pressure_out, posture_out) = match misc {
-            Ok(ServerReads { settings, pressure: (pressure, read), unencrypted_sessions }) => {
-                coverage.merge(read);
-                match settings {
-                    Ok(settings) => {
-                        let values = coverage.read_rows(&sources::SETTINGS, Ok(settings.values)).unwrap_or_default();
-                        if let Some(error) = &settings.failure {
-                            coverage.source_failed(&sources::SETTINGS, error);
-                        }
-                        (values, Some(Box::new(settings.read)), Some(pressure), unencrypted_sessions)
-                    }
-                    Err(error) => {
-                        coverage.source_failed(&sources::SETTINGS, &error);
-                        (Vec::new(), None, Some(pressure), unencrypted_sessions)
-                    }
-                }
-            }
-            Err(e) => {
-                coverage.sources_failed(sources::MISC, &e);
-                (Vec::new(), None, None, None)
-            }
-        };
-        let (resource_counters, resource_coverage) = shared_resources;
-        coverage.merge(resource_coverage);
-        if let Some(counters) = resource_counters {
-            pressure_out.get_or_insert_with(Default::default).native.resource_counters = Some(counters);
-        }
-        settings_out.extend(statement_status);
-        // A standby's usage counters are its own reads, next to the primary's statement history: say what it is, and the
-        // engine sets its usage counters aside.
-        if probe.standby {
-            settings_out.push(Setting {
-                name: culprit_model::catalog::REPLICA_SETTING.into(),
-                value: "standby".into(),
-                default_value: None,
-                scope: "server".into(),
-            });
-        }
-        // Per-statement native I/O may accumulate across workers. It neither partitions elapsed time nor measures CPU.
-        let waits_out = statement_io_waits(statements_io_ms);
-
+        let Statements { mut workload, families, status, io_ms } =
+            Statements::record(observations.workload, &probe, &mut coverage)?;
+        let mut catalog = CatalogReads::record(observations.schema, &mut coverage);
+        let mut evidence = ServerEvidence::record(observations.server, &mut coverage);
+        evidence.record_allocations(observations.allocations, &mut coverage);
+        evidence.include_status(status, probe.standby);
+        let waits_out = statement_io_waits(io_ms);
         if waits_out.is_empty() {
             coverage.withdraw(Capability::WaitStats);
         } else {
@@ -250,33 +299,18 @@ impl Scan<'_> {
         server.capabilities = have;
         server.missing = missing;
 
-        let statistics = tables_out
-            .iter()
-            .map(|t| StatisticsInfo {
-                schema: t.schema.clone(),
-                table: t.name.clone(),
-                name: t.name.clone(),
-                last_updated: t.last_analyze.clone(),
-                rows: t.rows,
-                rows_sampled: None,
-                modifications: t.modifications_since_analyze,
-                auto_created: false,
-            })
-            .collect();
-
-        let mut catalog = ScanCatalog {
-            tables: tables_out,
-            indexes: indexes_out,
-            columns: columns_out,
-            foreign_keys: fks_out,
-            statistics,
-            ..Default::default()
-        };
         let (mut operational, operations_coverage) =
             operations::collect(primary, probe.version_num, &server.database).await;
         operations_coverage.apply_to(&mut server, &mut notes, &mut sources);
-        let signal_coverage =
-            signals::collect(primary, &probe, &mut catalog, &mut workload, &mut settings_out, &mut pressure_out).await;
+        let signal_coverage = signals::collect(
+            primary,
+            &probe,
+            &mut catalog,
+            &mut workload,
+            &mut evidence.settings,
+            &mut evidence.pressure,
+        )
+        .await;
         signal_coverage.apply_to(&mut server, &mut notes, &mut sources);
         let timescale_coverage =
             timescale::collect(primary, &probe, &mut catalog, &mut operational, &mut workload).await;
@@ -284,7 +318,7 @@ impl Scan<'_> {
         let jobs = if options.collect_native_failures { Some(jobs.await) } else { None };
         let identity = culprit_model::DatabaseIdentity::server(ID, &server.database, host, port, None);
         let (pressure, native_pressure) =
-            pressure_out.map_or((None, None), |pressure| (Some(pressure.base), Some(pressure.native)));
+            evidence.pressure.map_or((None, None), |pressure| (Some(pressure.base), Some(pressure.native)));
         let base = SnapshotBase::assemble(
             SnapshotBaseFields {
                 id: probe.now.replace(['-', ':'], ""),
@@ -305,7 +339,7 @@ impl Scan<'_> {
                 statistics: catalog.statistics,
                 constraints: catalog.constraints,
                 histograms: None,
-                settings: settings_out,
+                settings: evidence.settings,
                 waits: waits_out,
                 resources: Vec::new(),
                 pressure,
@@ -318,7 +352,13 @@ impl Scan<'_> {
             },
             Coverage::default(),
         )?;
-        let input = PostgresAcquisition::new(base, catalog.hypertables, postgres_settings, operational)?;
-        Ok(PostgresScan { input, workload, pressure: native_pressure, unencrypted_sessions: posture_out, jobs })
+        let input = PostgresAcquisition::new(base, catalog.hypertables, evidence.native_settings, operational)?;
+        Ok(PostgresScan {
+            input,
+            workload,
+            pressure: native_pressure,
+            unencrypted_sessions: evidence.unencrypted_sessions,
+            jobs,
+        })
     }
 }
