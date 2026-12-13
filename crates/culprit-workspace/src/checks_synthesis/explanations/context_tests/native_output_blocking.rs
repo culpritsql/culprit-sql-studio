@@ -373,7 +373,7 @@ fn verify_gold(
     assert!(!incident.developer_action.is_empty() && !incident.verification.is_empty());
     assert!(incident.developer_action.contains(&t!("view.output_blocking.action")));
     assert!(incident.verification.contains(&t!("view.output_blocking.verify")));
-    assert!(incident.entry.reasons.contains(&t!("view.output_blocking.limit.cause")));
+    assert!(incident.entry.reasons.iter().any(|reason| reason == &t!("view.output_blocking.limit.cause")));
     assert!(diagnosis.findings.is_empty(), "output retention does not establish a generic network problem");
 }
 #[test]

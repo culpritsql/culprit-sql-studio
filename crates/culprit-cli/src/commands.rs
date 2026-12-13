@@ -9,7 +9,7 @@ use culprit_model::{
     interactive::ExplainMode,
     t,
 };
-use culprit_workspace::Workspace;
+use culprit_workspace::{Workspace, presentation::mask::IdentityMasker};
 
 use crate::output::Out;
 use crate::{
@@ -150,27 +150,25 @@ pub(super) fn drift(ws: &Workspace, a: String, b: String, out: &Out) -> Result<u
         }
         Ok(report)
     };
-    let drift = culprit_workspace::drift_reports_in(&side(&a)?, &side(&b)?, ws.roster())?;
-    out.drift(&drift)?;
+    let left = side(&a)?;
+    let right = side(&b)?;
+    let drift = culprit_workspace::drift_reports_in(&left, &right, ws.roster())?;
+    out.drift(&drift, &IdentityMasker::for_report(&left), &IdentityMasker::for_report(&right))?;
     Ok(0)
 }
 
 pub(super) async fn changes(ws: &Workspace, args: ChangesArgs, out: &Out) -> Result<u8> {
-    out.changes(&ws.timeline().changes(&args.connection, &args.request()).await?)?;
+    let source = ws.require_local_saved_report(&args.connection)?;
+    let changes = source.changes(&args.request()).await?;
+    out.changes(&changes, &source.identity_masker()?)?;
     Ok(0)
 }
 
 pub(super) fn indexes(ws: &Workspace, connection: String, out: &Out) -> Result<u8> {
-    let advice = match select_report_source(ws, &connection, None)? {
-        ReportSource::File(path) => {
-            let report = ws.reports().analyze_file(path)?;
-            let admitted = culprit_workspace::resolve_report(&report, ws.roster())?;
-            culprit_workspace::index_advice_in(&admitted)?
-        }
-        ReportSource::Saved(source) => source.index_advice()?,
-        ReportSource::Alias => ws.reports().index_advice(&connection, Default::default())?,
-    };
-    out.index_advice(&advice)?;
+    let report = load(ws, &connection, None)?;
+    let admitted = culprit_workspace::resolve_report(&report, ws.roster())?;
+    let advice = culprit_workspace::index_advice_in(&admitted)?;
+    out.index_advice(&advice, &report)?;
     Ok(0)
 }
 

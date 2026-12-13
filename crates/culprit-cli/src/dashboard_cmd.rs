@@ -3,8 +3,14 @@
 
 use clap::Args;
 use culprit_core::{Dashboard, Tile, TileStatus, dashboard::TileAction};
-use culprit_model::{error::Result, snapshot_options::SnapshotOptions};
-use culprit_workspace::Workspace;
+use culprit_model::{disclosure::SqlDisclosure, error::Result, snapshot_options::SnapshotOptions};
+use culprit_workspace::{
+    Workspace,
+    presentation::{
+        dashboard::{self, DashboardIdentities},
+        mask::IdentityMasker,
+    },
+};
 
 use crate::{
     ReportSource,
@@ -34,15 +40,6 @@ pub fn run<'a>(ws: &'a Workspace, args: DashboardArgs, out: &'a Out) -> crate::C
     Box::pin(async move {
         let dashboard = match select_report_source(ws, &args.connection, None)? {
             ReportSource::File(path) => from_file(ws, path)?,
-            ReportSource::Alias if !args.scan => {
-                ws.execution()
-                    .dashboard(
-                        &args.connection,
-                        crate::resolve_window_minutes(args.window, args.window_days)?,
-                        !args.no_live,
-                    )
-                    .await?
-            }
             ReportSource::Alias => {
                 from_connection(ws, &args, out, &mut ws.require_local_saved_report(&args.connection)?).await?
             }
@@ -55,7 +52,14 @@ pub fn run<'a>(ws: &'a Workspace, args: DashboardArgs, out: &'a Out) -> crate::C
 
 fn from_file(ws: &Workspace, path: &std::path::Path) -> Result<Dashboard> {
     let report = ws.reports().analyze_file(path)?;
-    culprit_workspace::dashboard_report_in(&culprit_workspace::resolve_report(&report, ws.roster())?)
+    let admitted = culprit_workspace::resolve_report(&report, ws.roster())?;
+    let mut dashboard = culprit_workspace::dashboard_report_in(&admitted)?;
+    let engine = admitted.snapshot().engine();
+    let policy = SqlDisclosure::redacted(engine);
+    // Detached input cannot select a workspace key by claiming a connection name.
+    let identities = DashboardIdentities::from_report(&report);
+    dashboard::project(&mut dashboard, engine, policy, &IdentityMasker::unstamped(), &identities)?;
+    Ok(dashboard)
 }
 
 async fn from_connection(
@@ -90,7 +94,11 @@ async fn from_connection(
             out.current_acquisition(current);
         }
     }
-    source.dashboard(window, !args.no_live).await
+    let selected = source.dashboard(window, !args.no_live).await?;
+    let policy = SqlDisclosure::redacted(selected.engine());
+    let dashboard = selected.present(policy, &source.identity_masker()?)?;
+    source.require_current()?;
+    Ok(dashboard)
 }
 
 #[cfg(test)]
@@ -101,9 +109,7 @@ thread_local! {
 fn print_dashboard(mut dashboard: Dashboard, out: &Out, roster: &culprit_model::Roster) -> Result<()> {
     let connection = dashboard.connection.clone();
     let engine = roster.require(&dashboard.engine)?;
-    let policy = culprit_model::disclosure::SqlDisclosure::redacted(engine);
-    let masker = culprit_workspace::presentation::mask::IdentityMasker::unstamped();
-    culprit_workspace::presentation::dashboard::project(&mut dashboard, engine, policy, &masker, None)?;
+    let policy = SqlDisclosure::redacted(engine);
     for tile in &mut dashboard.tiles {
         tile.next = next(tile, &connection, engine.spec());
     }
@@ -310,6 +316,51 @@ mod tests {
         assert_eq!(factories.load(Ordering::SeqCst), 0);
         assert_eq!(ws.connections().get("shop.json").unwrap().host, "replacement.invalid");
         assert!(!ws.reports().directory("shop.json").unwrap().join("latest.json").exists());
+    }
+
+    #[tokio::test]
+    async fn dashboard_uses_saved_finding_links_only_for_the_selected_owner() {
+        use culprit_model::{AuthKind, REDACTED_PLACEHOLDER, SensitiveKind};
+        use culprit_workspace::{NewConnection, reports, secrets::Memory};
+        use std::{path::Path, sync::Arc};
+
+        let root = tempfile::tempdir().unwrap();
+        let roster = Arc::new(culprit_portable_roster::builtin_roster());
+        let ws = Workspace::create_in(root.path().join("workspace"), roster, Arc::new(Memory::default())).unwrap();
+        let fixture = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.report.json"));
+        let report = ws.reports().analyze_file(fixture).unwrap();
+        let name = &report.snapshot.connection;
+        ws.connections()
+            .add(NewConnection {
+                name: name.clone(),
+                input: "mssql://reader@replay.invalid/culprit_demo".into(),
+                auth: Some(AuthKind::PASSWORD),
+                ..Default::default()
+            })
+            .unwrap();
+        reports::save_for_connection(&ws, name, &report).unwrap();
+        let args =
+            DashboardArgs { connection: name.clone(), window_days: None, window: None, scan: false, no_live: true };
+        let out = Out::new(Format::Json);
+        let mut source = ws.require_local_saved_report(name).unwrap();
+        let saved = from_connection(&ws, &args, &out, &mut source).await.unwrap();
+        let masker = source.identity_masker().unwrap();
+        assert_eq!(saved.database, masker.mask(SensitiveKind::DatabaseName, &report.snapshot.server.database));
+        let current = source.report().unwrap().unwrap();
+        let admitted = culprit_workspace::resolve_report(&current, ws.roster()).unwrap();
+        let published = culprit_workspace::presentation::disclosure::report(&admitted).unwrap();
+        let links = saved.tiles.iter().flat_map(|tile| &tile.items).filter_map(|item| item.finding_id.as_deref());
+        assert!(links.clone().next().is_some());
+        for link in links {
+            assert!(published.findings.iter().any(|finding| finding.id == link), "{link}");
+        }
+
+        // Neither the file's connection name nor a copy placed in the saved directory proves ownership.
+        let detached = from_file(&ws, fixture).unwrap();
+        assert_eq!(detached.database, REDACTED_PLACEHOLDER);
+        reports::save(&ws.reports().directory(name).unwrap(), &report).unwrap();
+        let unowned = from_connection(&ws, &args, &out, &mut source).await.unwrap();
+        assert_eq!(unowned.database, REDACTED_PLACEHOLDER);
     }
 
     #[test]

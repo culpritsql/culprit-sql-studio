@@ -53,8 +53,7 @@ impl SqlLintWorkload for SnapshotWorkload<'_> {
         limitations: &mut Vec<SqlLintLimitation>,
     ) -> Vec<QueryRef> {
         let grammar = self.profile.grammar();
-        let qualified = format!("{schema}.{table}").to_ascii_lowercase();
-        let table_lower = table.to_ascii_lowercase();
+        let target = crate::analysis::support::table_target(self.snapshot, schema, table);
         let mut active = Vec::new();
         for q in self.snapshot.queries() {
             let plan = crate::analysis::support::check_query_plan(q, self.plans);
@@ -70,13 +69,7 @@ impl SqlLintWorkload for SnapshotWorkload<'_> {
                 });
                 continue;
             }
-            if !culprit_check_kit::statement_handle::touches_table(
-                q,
-                plan.map(PlanInput::wire),
-                &qualified,
-                &table_lower,
-                grammar,
-            ) {
+            if !target.touched_by(q, plan.map(PlanInput::wire), grammar) {
                 continue;
             }
             match column {

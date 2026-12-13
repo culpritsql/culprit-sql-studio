@@ -281,8 +281,8 @@ pub fn invalid_original() -> culprit_model::i18n::Message {
 pub fn presentation_limited(shown: usize, total: usize) -> culprit_model::i18n::Message {
     culprit_model::message!(
         "view.group_replication.presentation_limited",
-        shown = format::digits(shown.to_string()),
-        total = format::digits(total.to_string())
+        shown = culprit_model::i18n::MessageValue::Digits(shown.to_string()),
+        total = culprit_model::i18n::MessageValue::Digits(total.to_string())
     )
 }
 

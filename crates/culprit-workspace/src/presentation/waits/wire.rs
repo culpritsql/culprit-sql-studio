@@ -19,6 +19,7 @@ use culprit_model::{
     waits::WaitsReport,
 };
 use serde_json::{Value, json};
+use std::borrow::Cow;
 
 const COMPILATION_ENTRIES: usize = 5;
 const COMPILER_ADMISSION_ENTRIES: usize = 5;
@@ -243,6 +244,7 @@ pub struct RetainedWaits<'a> {
     admitted: &'a ResolvedReport<'a>,
     policy: SqlDisclosure,
     display: ResolvedSnapshot<'a>,
+    waits: Option<WaitsReport>,
     overview: RetainedOverview<'a>,
 }
 
@@ -253,10 +255,10 @@ pub fn with_retained<T>(
 ) -> culprit_model::error::Result<T> {
     let source = admitted.snapshot();
     let policy = policy.for_owner(source.engine());
-    let shared = culprit_core::redact::redact_snapshot_in(source)?;
+    let (shared, waits) = source.shared_waits()?;
     let display = ResolvedSnapshot::open(&shared, source.roster(), source.engine())?.with_policies(source.policies());
     let overview = RetainedOverview::from_snapshot(&display);
-    render(RetainedWaits { admitted, policy, display, overview })
+    render(RetainedWaits { admitted, policy, display, waits, overview })
 }
 
 impl RetainedWaits<'_> {
@@ -271,7 +273,7 @@ impl RetainedWaits<'_> {
 
     /// Retain the complete CLI rows, using the same proven source statement as bounded MCP rows.
     pub fn rows(&self, width: usize) -> Option<WaitsReport> {
-        let mut waits = self.display.waits()?;
+        let mut waits = self.waits.clone()?;
         let policy = self.policy;
         let snapshot = self.admitted.snapshot().wire();
         for query in waits.categories.iter_mut().flat_map(|category| &mut category.queries) {
@@ -334,8 +336,16 @@ fn compact_report(view: RetainedWaits<'_>, masker: &IdentityMasker<'_>) -> culpr
     let policy = view.policy;
     let snapshot = admitted.snapshot().wire();
     let overview = view.overview();
-    let waits = view.display.waits();
-    let activity = waits.as_ref().and_then(|w| w.activity.as_ref()).map(|a| {
+    let waits = view.waits.as_ref();
+    let notes = match waits {
+        Some(report) => Cow::Borrowed(report.notes.as_slice()),
+        None => {
+            let mut notes = vec![culprit_model::t!("mcp.waits.none_note")];
+            notes.extend(overview.activity_unavailable().map(str::to_owned));
+            Cow::Owned(notes)
+        }
+    };
+    let activity = waits.and_then(|w| w.activity.as_ref()).map(|a| {
         json!({
             "period":a.period,
             "categories":a.categories.iter().take(12).map(|c|json!({
@@ -353,7 +363,6 @@ fn compact_report(view: RetainedWaits<'_>, masker: &IdentityMasker<'_>) -> culpr
         })
     });
     let categories: Vec<Value> = waits
-        .as_ref()
         .map(|w| {
             w.categories
                 .iter()
@@ -381,13 +390,9 @@ fn compact_report(view: RetainedWaits<'_>, masker: &IdentityMasker<'_>) -> culpr
     let pressure = view.pressure();
     let mut response = json!({
         "connection": snapshot.connection,
-        "source": waits.as_ref().map(|w| w.source.clone()),
+        "source": waits.map(|w| &w.source),
         "categories": categories,
-        "notes": waits.map(|w| w.notes).unwrap_or_else(|| {
-            let mut notes=vec![culprit_model::t!("mcp.waits.none_note")];
-            notes.extend(overview.activity_unavailable().map(str::to_owned));
-            notes
-        }),
+        "notes": notes,
         "signals": pressure.map(|p| p.signals.iter().map(signal).collect::<Vec<_>>()).unwrap_or_default(),
         "storage": pressure.map(|p| p.files.iter().take(12).map(file).collect::<Vec<_>>()).unwrap_or_default(),
         "replication": pressure.map(|p| p.replicas.as_slice()).unwrap_or_default(),

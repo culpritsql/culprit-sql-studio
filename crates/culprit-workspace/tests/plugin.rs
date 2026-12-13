@@ -1401,7 +1401,7 @@ async fn missing_driver_refuses_before_reading_secrets_minting_tokens_or_opening
             ws.connections()
                 .probe(
                     culprit_workspace::ProbeRequest::Settings {
-                        name: name,
+                        name,
                         settings: &culprit_workspace::ConnectionSettings {
                             environment: Environment::Production,
                             security: None,
@@ -1419,7 +1419,7 @@ async fn missing_driver_refuses_before_reading_secrets_minting_tokens_or_opening
             ws.connections()
                 .probe(
                     culprit_workspace::ProbeRequest::Ssh {
-                        name: name,
+                        name,
                         ssh: Some(culprit_protocol::connection::SshConfig {
                             destination: "canary-bastion.invalid".into(),
                             port: None,

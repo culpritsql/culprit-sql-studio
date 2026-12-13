@@ -9,6 +9,7 @@ use culprit_model::file_kind::FileKind;
 use culprit_model::finding::{Actionability, Category, Confidence, DashboardSignalSlot, Subject, SubjectKind};
 use culprit_model::resources::FileScope;
 use culprit_model::{CheckId, Fix, Result, Severity, SourceState, Unit, format, key, t};
+use culprit_model::{i18n::MessageValue, message};
 
 pub const CAPACITY_WARNING_PERCENT: u32 = 90;
 pub const CAPACITY_ATTENTION_PERCENT: u32 = 95;
@@ -137,18 +138,22 @@ fn words(full: &FullSpace) -> Words {
     f.metric_labels.extend(
         space.parts.iter().filter(|(_, bytes)| bytes.is_finite() && *bytes >= 0.0).map(|(name, _)| name.clone()),
     );
-    let (name, used, capacity) = (&space.name, format::bytes(full.used), format::bytes(full.capacity));
-    f.title = match full.allocation {
+    let name = &space.name;
+    let used = MessageValue::Bytes(full.used);
+    let capacity = MessageValue::Bytes(full.capacity);
+    let title = match full.allocation {
         Allocation::Available => {
-            t!("check.storage_capacity.title.available", name = name, used = used, capacity = capacity)
+            message!("check.storage_capacity.title.available", name = name, used = used, capacity = capacity)
         }
         Allocation::Configured => {
-            t!("check.storage_capacity.title.configured", name = name, used = used, capacity = capacity)
+            message!("check.storage_capacity.title.configured", name = name, used = used, capacity = capacity)
         }
         Allocation::Allocated => {
-            t!("check.storage_capacity.title.allocated", name = name, used = used, capacity = capacity)
+            message!("check.storage_capacity.title.allocated", name = name, used = used, capacity = capacity)
         }
     };
+    f.title = title.render();
+    f.messages.title = Some(title);
     let free = full.free;
     let mut summary = vec![t!("check.storage_capacity.summary.measured", free = format::bytes(free))];
     if full.shared {

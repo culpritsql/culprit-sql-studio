@@ -1,5 +1,4 @@
 use super::test_support::Queries;
-use crate::capture_fixtures::Recovery;
 use culprit_evidence::analytical::test_support::Blobs;
 use culprit_evidence::analytical::test_support::retained::Fault;
 use culprit_evidence::delivery::recovery::reopen;

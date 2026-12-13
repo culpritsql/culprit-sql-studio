@@ -166,7 +166,10 @@ async fn owned_batched_commits_materially_reduce_same_reset_shared_wal_sync_work
         assert_eq!(inc.affected_queries.len(), 1, "{label}");
         assert!(inc.culprit_queries.is_empty() && inc.candidate_queries.is_empty(), "{label}");
         assert_eq!(inc.attribution_status, DerivedAttributionStatus::Unestablished, "{label}");
-        assert!(inc.entry.reasons.contains(&t!("view.commit_pipeline.interval.limit.shared")), "{label}");
+        assert!(
+            inc.entry.reasons.iter().any(|reason| reason == &t!("view.commit_pipeline.interval.limit.shared")),
+            "{label}"
+        );
     }
     assert!(
         report_a.intervals.iter().any(|iv| iv.mechanisms.contains(&CommitPipelineIntervalMechanism::LocalSyncWork))

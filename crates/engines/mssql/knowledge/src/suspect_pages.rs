@@ -2,7 +2,9 @@
 
 use culprit_model::{
     Counter, Coverage, Error, ErrorCode, LocalizedText, Result, Source, SourceState, StateSourceCoverage, UtcInstant,
-    coverage::source_outcome, format, i18n::Message, message,
+    coverage::source_outcome,
+    i18n::{Message, MessageValue},
+    message,
 };
 use culprit_mssql_portable::ID;
 use culprit_protocol::{
@@ -335,8 +337,8 @@ fn explain(read: Option<&CapturedRead<SuspectPages>>, coverage: &Coverage) -> Re
         section.last_reported_time_without_offset = row.last_reported_time_without_offset.clone();
         section.summary = message!(
             "view.suspect_pages.recorded",
-            retained = format::digits(row.retained_rows.get().to_string()),
-            active = format::digits(row.active_rows.get().to_string())
+            retained = MessageValue::Digits(row.retained_rows.get().to_string()),
+            active = MessageValue::Digits(row.active_rows.get().to_string())
         )
         .into();
     }

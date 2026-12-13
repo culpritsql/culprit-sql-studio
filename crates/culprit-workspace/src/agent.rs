@@ -40,7 +40,7 @@ use crate::private_fs;
 /// finding's `Subject` and facts (never a check-name heuristic).
 pub struct AgentVerification {
     pub verification: culprit_core::Verification,
-    pub masked_finding_ids: BTreeMap<String, String>,
+    pub identities: crate::presentation::disclosure::VerificationIdentities,
 }
 
 /// How long a person has to answer an approval request.
@@ -468,19 +468,22 @@ impl AgentRead<'_> {
     }
 
     /// Fingerprint on the admitted route, before a queued audit write can outlive that route.
-    pub fn audit_sql_fingerprint(&self, sql: &str) -> Option<String> {
+    pub fn audit_sql_fingerprint(&self, sql: &str) -> Result<String> {
         self.workspace.audit_sql_fingerprint(Some(&self.admission.route().stored), None, sql)
     }
 
     /// Seal the statement before a queued audit write can outlive the admitted connection.
-    pub fn audit_statement(&self, sql: &str, indexes: &[String]) -> AuditStatement {
+    /// A native operation cannot proceed if its route's key is unavailable.
+    pub fn audit_statement(&self, sql: &str, indexes: &[String]) -> Result<AuditStatement> {
         let route = self.admission.route();
-        self.workspace.prepare_audit_statement(
+        let fingerprint = self.audit_sql_fingerprint(sql)?;
+        Ok(self.workspace.prepare_audit_statement(
             Some(&route.name),
             Some(&route.stored),
             Some(sql),
+            Some(fingerprint),
             (!indexes.is_empty()).then_some(indexes),
-        )
+        ))
     }
 
     pub fn identity_masker(&self) -> Result<crate::presentation::mask::IdentityMasker<'static>> {
@@ -674,10 +677,9 @@ impl AgentRead<'_> {
         id: &str,
         missing: Error,
     ) -> Result<Option<(Report, usize)>> {
-        let masker = self.identity_masker()?;
         let allows_original = self.access() == AgentAccess::Query;
         self.select_saved_report(window_minutes, report_id, |view| {
-            view.finding_index_with_masker(id, allows_original, masker).ok_or(missing)
+            if allows_original { view.finding_index(id) } else { view.finding_index_as_published(id) }.ok_or(missing)
         })
     }
 
@@ -720,14 +722,6 @@ impl AgentRead<'_> {
             select(view)
         });
         self.finish_visible_read(result)
-    }
-
-    pub fn index_advice(&self) -> Result<culprit_core::IndexAdvice> {
-        let report =
-            self.report(None, None)?.ok_or_else(|| crate::reporting::no_saved_report(&self.admission.route().name))?;
-        let roster = self.workspace.roster();
-        let (engine, plans) = crate::reporting::scope(roster.require(&report.snapshot.server.engine)?, roster);
-        culprit_core::analysis::index_advice_in(&report, engine, plans)
     }
 
     pub fn export_finding(
@@ -799,7 +793,7 @@ impl AgentRead<'_> {
         self.finish_visible_read(result)
     }
 
-    pub async fn dashboard(&self, window_minutes: Option<u32>, live: bool) -> Result<culprit_core::Dashboard> {
+    pub async fn dashboard(&self, window_minutes: Option<u32>, live: bool) -> Result<crate::PreparedDashboard> {
         self.require_visible_grant()?;
         let result = self.workspace.execution().dashboard_on(self.admission.route(), window_minutes, live).await;
         self.finish_visible_read(result)
@@ -1147,16 +1141,15 @@ impl Workspace {
         row: Option<&crate::store::StoredConnection>,
         alias: Option<&str>,
         sql: &str,
-    ) -> Option<String> {
+    ) -> Result<String> {
         use crate::redaction_ingress::RedactionIngress;
         let config = &self.paths.config;
         let store = self.secrets.as_ref();
         let ingress = match row {
             Some(row) => RedactionIngress::for_connection(config, store, row),
             None => RedactionIngress::for_unresolved_audit(config, store, alias),
-        }
-        .ok()?;
-        Some(ingress.audit_sql_fingerprint(sql))
+        }?;
+        Ok(ingress.audit_sql_fingerprint(sql))
     }
 
     fn prepare_audit_statement(
@@ -1164,6 +1157,7 @@ impl Workspace {
         alias: Option<&str>,
         saved: Option<&crate::store::StoredConnection>,
         sql: Option<&str>,
+        sql_fingerprint: Option<String>,
         indexes: Option<&[String]>,
     ) -> AuditStatement {
         let policy = saved.and_then(|row| self.roster.resolve(&row.engine).ok()).map(SqlDisclosure::redacted);
@@ -1179,7 +1173,7 @@ impl Workspace {
             policy,
             sql: sql.map(|raw| template(raw, MAX_AUDIT_SQL_CHARS)),
             sql_len: sql.map(str::len),
-            sql_fingerprint: sql.and_then(|raw| self.audit_sql_fingerprint(saved, alias, raw)),
+            sql_fingerprint,
             with_indexes: indexes.map(|indexes| {
                 indexes.iter().take(MAX_AUDIT_INDEXES).map(|ddl| template(ddl, MAX_AUDIT_INDEX_CHARS)).collect()
             }),
@@ -1262,8 +1256,12 @@ impl Workspace {
         let saved = alias
             .filter(|_| entry.sql.is_some() || entry.with_indexes.is_some())
             .and_then(|name| self.store.get(name).ok());
+        // This records a completed or rejected call. Keep the audit trail even for
+        // legacy, unprovisioned workspaces, without substituting an unkeyed digest.
+        let sql = entry.sql.as_deref();
+        let fingerprint = sql.and_then(|text| self.audit_sql_fingerprint(saved.as_ref(), alias, text).ok());
         let statement =
-            self.prepare_audit_statement(alias, saved.as_ref(), entry.sql.as_deref(), entry.with_indexes.as_deref());
+            self.prepare_audit_statement(alias, saved.as_ref(), sql, fingerprint, entry.with_indexes.as_deref());
         self.audit_with_statement(entry, statement)
     }
 
@@ -1430,6 +1428,24 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("culprit-agent-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let ws = Workspace::open_in(&dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+        add_postgres(&ws);
+        (ws, dir)
+    }
+
+    fn keyed_workspace() -> (Workspace, tempfile::TempDir) {
+        let root = tempfile::tempdir().unwrap();
+        let roster = std::sync::Arc::new(culprit_portable_roster::builtin_roster());
+        let ws = Workspace::create_in(
+            root.path().join("workspace"),
+            roster,
+            std::sync::Arc::new(crate::secrets::Memory::default()),
+        )
+        .unwrap();
+        add_postgres(&ws);
+        (ws, root)
+    }
+
+    fn add_postgres(ws: &Workspace) {
         ws.connections()
             .add(NewConnection {
                 name: "pg-demo".into(),
@@ -1437,7 +1453,6 @@ mod tests {
                 ..Default::default()
             })
             .unwrap();
-        (ws, dir)
     }
 
     #[test]
@@ -1702,12 +1717,13 @@ mod tests {
 
     #[test]
     fn queued_audit_arguments_belong_to_the_original_admitted_route() {
-        let (ws, dir) = workspace("queued-audit");
+        let (ws, _root) = keyed_workspace();
         let source = ws.agent_read("pg-demo").unwrap();
         let sql = "SELECT 'PRIVATE_STATEMENT'";
         let ddl = "CREATE INDEX ix ON orders (id) WHERE secret = 'PRIVATE_INDEX'";
-        let admitted = source.audit_statement(sql, &[ddl.into()]);
-        let foreign = source.audit_statement(sql, &[]);
+        let fingerprint = source.audit_sql_fingerprint(sql).unwrap();
+        let admitted = source.audit_statement(sql, &[ddl.into()]).unwrap();
+        let foreign = source.audit_statement(sql, &[]).unwrap();
         let entry = AuditEntry {
             ts: rfc3339(now()),
             client: "test".into(),
@@ -1730,35 +1746,17 @@ mod tests {
         assert_eq!(row.connection.as_deref(), Some("pg-demo"));
         assert_eq!(row.sql.as_deref(), Some("SELECT '?'"));
         assert_eq!(row.sql_len, Some(sql.len()));
-        assert!(row.sql_fingerprint.is_none());
+        assert_eq!(row.sql_fingerprint, Some(fingerprint));
         assert_eq!(row.with_indexes.unwrap(), ["CREATE INDEX ix ON orders (id) WHERE secret = '?'"]);
         let disk = fs::read_to_string(ws.audit_file()).unwrap();
         assert!(!disk.contains("PRIVATE_") && !disk.contains("FORGED_"));
         let _ = fs::remove_dir_all(second);
-        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
     fn audit_records_keyed_fingerprint_per_workspace_without_raw_literals() {
-        let roster = std::sync::Arc::new(culprit_portable_roster::builtin_roster());
-        let root_a = std::env::temp_dir().join(format!("culprit-audit-keyed-a-{}", std::process::id()));
-        let root_b = std::env::temp_dir().join(format!("culprit-audit-keyed-b-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root_a);
-        let _ = fs::remove_dir_all(&root_b);
-        let ws_a =
-            Workspace::create_in(&root_a, roster.clone(), std::sync::Arc::new(crate::secrets::Memory::default()))
-                .unwrap();
-        let ws_b =
-            Workspace::create_in(&root_b, roster, std::sync::Arc::new(crate::secrets::Memory::default())).unwrap();
-        for ws in [&ws_a, &ws_b] {
-            ws.connections()
-                .add(NewConnection {
-                    name: "pg-demo".into(),
-                    input: "postgres://app@localhost:55432/shop".into(),
-                    ..Default::default()
-                })
-                .unwrap();
-        }
+        let (ws_a, _root_a) = keyed_workspace();
+        let (ws_b, _root_b) = keyed_workspace();
         let raw_sql = "SELECT id FROM orders WHERE token = 'keyed-audit-canary'";
         let entry = AuditEntry {
             ts: rfc3339(now()),
@@ -1782,9 +1780,7 @@ mod tests {
         let fp_b = row_b.sql_fingerprint.as_deref().expect("keyed fingerprint from ingress");
         assert!(fp_a.starts_with("redacted-") && fp_b.starts_with("redacted-"));
         assert_ne!(fp_a, fp_b, "fingerprint must be keyed per workspace, not an unsalted hash");
-        assert!(!fs::read_to_string(root_a.join("audit.jsonl")).unwrap().contains("keyed-audit-canary"));
-        let _ = fs::remove_dir_all(root_a);
-        let _ = fs::remove_dir_all(root_b);
+        assert!(!fs::read_to_string(ws_a.audit_file()).unwrap().contains("keyed-audit-canary"));
     }
 
     #[test]

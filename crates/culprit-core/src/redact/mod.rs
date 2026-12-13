@@ -731,27 +731,60 @@ pub(crate) fn redact_finding_for_profile(
     redact_finding_with_grammars(finding, &[grammar], &[grammar], None, profile)
 }
 
-/// A label in prose may only denote the one query that this finding and the admitted scan agree on.
-fn referenced_query_object<'a>(finding: &Finding, snapshot: &'a Snapshot) -> Option<&'a str> {
-    let id = &finding.queries.first()?.id;
-    if finding.queries.iter().any(|reference| &reference.id != id) {
-        return None;
+/// Only the query and the exact native step named by this finding authorize
+/// object labels in its words. Other queries cannot establish a display name.
+fn bind_query_labels(
+    finding: &Finding,
+    snapshot: &Snapshot,
+    profile: &culprit_model::Profile,
+    labels: &mut culprit_model::sql::FindingProseLabels,
+) {
+    let Some(reference) = finding.queries.first() else { return };
+    if finding.queries.iter().any(|other| other.id != reference.id) {
+        return;
     }
-    let mut matches = snapshot.queries().iter().filter(|query| &query.id == id);
-    let name = matches.next()?.object_name.as_deref()?;
-    matches.next().is_none().then_some(name)
+    let mut matching = snapshot.queries().iter().filter(|query| query.id == reference.id);
+    let Some(query) = matching.next() else { return };
+    if matching.next().is_some() {
+        return;
+    }
+    if let Some(name) = query.object_name.as_deref() {
+        labels.include_query_object(name, profile.grammar());
+    }
+    let Some(plan) = query.plan.as_ref().filter(|plan| plan.engine == snapshot.server.engine) else { return };
+    let Some(step) = reference.plan_node else { return };
+    let Some(name) = plan.nodes().into_iter().find(|node| node.id == step).and_then(|node| node.object.as_deref())
+    else {
+        return;
+    };
+    if let Some((schema, table)) = name.split_once('.')
+        && snapshot.tables.iter().any(|row| row.schema == schema && row.name == table)
+    {
+        labels.include_catalog_object(schema, table, None, profile.grammar());
+    }
 }
 
-/// A label that happens to look like a file token is no evidence of its origin. Bind it
-/// to the current subject, the storage reading and this snapshot's file-path stamp.
-fn subject_file_token<'a>(finding: &Finding, snapshot: &'a Snapshot) -> Option<&'a culprit_model::RedactionToken> {
+/// A native file token is usable only with a receipt for this exact subject and path.
+/// Detached files retain no token authority, even when a label looks like a token.
+fn bind_file_labels(finding: &Finding, snapshot: &Snapshot, labels: &mut culprit_model::sql::FindingProseLabels) {
+    if finding.subject.kind != culprit_model::finding::SubjectKind::Database {
+        return;
+    }
     let subject = &finding.subject.name;
-    let stamps = snapshot.redaction_stamps.as_ref()?;
-    let (raw, token) = snapshot.spaces().find_map(|space| {
-        let token = space.name_token.as_ref()?;
-        (subject == &space.name || subject == token.as_str()).then_some((&space.name, token))
-    })?;
-    (stamps.lookup().mask(SensitiveKind::FilePath, raw) == token.as_str()).then_some(token)
+    let stamps = snapshot.redaction_stamps.as_ref().map(RedactionStamps::lookup).unwrap_or_default();
+    let mut bind = |name: &str, token: Option<&culprit_model::RedactionToken>| {
+        let confirmed = token.filter(|token| stamps.mask(SensitiveKind::FilePath, name) == token.as_str());
+        labels.include_file(name, confirmed);
+    };
+    for space in snapshot.spaces() {
+        if subject != &space.name && space.name_token.as_ref().is_none_or(|token| subject != token.as_str()) {
+            continue;
+        }
+        bind(&space.name, space.name_token.as_ref());
+        for part in &space.parts {
+            bind(&part.name, part.name_token.as_ref());
+        }
+    }
 }
 
 fn finding_prose_labels(
@@ -760,9 +793,7 @@ fn finding_prose_labels(
     profile: &culprit_model::Profile,
 ) -> culprit_model::sql::FindingProseLabels {
     let mut labels = culprit_model::sql::FindingProseLabels::default();
-    if let Some(name) = referenced_query_object(finding, snapshot) {
-        labels.include_query_object(name, profile.grammar());
-    }
+    bind_query_labels(finding, snapshot, profile, &mut labels);
     let objects = culprit_checks::deadlocks::deadlock_tables(&finding.base);
     if !objects.is_empty()
         && snapshot.deadlocks.as_ref().is_some_and(|report| {
@@ -773,9 +804,7 @@ fn finding_prose_labels(
             labels.include_deadlock_object(&name, profile);
         }
     }
-    if let Some(token) = subject_file_token(finding, snapshot) {
-        labels.include_file(token);
-    }
+    bind_file_labels(finding, snapshot, &mut labels);
     labels
 }
 

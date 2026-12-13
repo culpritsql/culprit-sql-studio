@@ -24,6 +24,23 @@ pub struct LocalSavedReport<'a> {
 }
 
 impl LocalSavedReport<'_> {
+    /// Derive only from this admitted route. A later alias lookup must never
+    /// choose the key used to publish an earlier read.
+    pub fn identity_masker(&self) -> Result<IdentityMasker<'static>> {
+        self.require_current()?;
+        let masker = self.workspace.identity_masker_for_route(&self.route)?;
+        self.require_current()?;
+        Ok(masker)
+    }
+
+    pub async fn changes(&self, request: &crate::changes::ChangeRequest) -> Result<culprit_core::Changes> {
+        self.workspace.timeline().changes_on(&self.route, request).await
+    }
+
+    pub async fn query_progress(&self, session: &str, with_plan: bool) -> Result<culprit_core::QueryProgress> {
+        self.workspace.execution().query_progress_on(self.route.clone(), session, with_plan).await
+    }
+
     pub fn report(&self) -> Result<Option<Report>> {
         let connections = self.workspace.connections();
         connections.require_current_route(&self.route)?;
@@ -53,14 +70,8 @@ impl LocalSavedReport<'_> {
         call.map(crate::provider_reads::requested_call)
     }
 
-    pub async fn dashboard(&self, window_minutes: Option<u32>, live: bool) -> Result<culprit_core::Dashboard> {
+    pub async fn dashboard(&self, window_minutes: Option<u32>, live: bool) -> Result<crate::PreparedDashboard> {
         self.workspace.execution().dashboard_on(&self.route, window_minutes, live).await
-    }
-
-    pub fn index_advice(&self) -> Result<culprit_core::IndexAdvice> {
-        let report = self.report()?.ok_or_else(|| no_saved_report(&self.route.name))?;
-        let admitted = resolve_report(&report, self.workspace.roster())?;
-        crate::index_advice_in(&admitted)
     }
 
     pub fn select<T>(&self, select: impl FnOnce(ReportSelection<'_>) -> Result<T>) -> Result<Option<(Report, T)>> {
@@ -107,23 +118,16 @@ impl<'a> ReportSelection<'a> {
 
     /// Trusted local callers may use either the original ID or the one a redacted export printed.
     pub fn finding_index(&self, id: &str) -> Option<usize> {
-        let masker = crate::presentation::mask::IdentityMasker::from_snapshot(&self.0.snapshot);
-        self.finding_index_with_masker(id, true, masker)
+        self.select_finding(id, true)
     }
 
-    /// Select the finding whose published id is `id`. Publication is always redacted, so a raw database id does not match.
+    /// Select only the ID that publication of this replay would issue.
     pub fn finding_index_as_published(&self, id: &str) -> Option<usize> {
-        let masker = crate::presentation::mask::IdentityMasker::from_snapshot(&self.0.snapshot);
-        self.finding_index_with_masker(id, false, masker)
+        self.select_finding(id, false)
     }
 
-    pub fn finding_index_with_masker(
-        &self,
-        id: &str,
-        allows_original: bool,
-        masker: crate::presentation::mask::IdentityMasker<'_>,
-    ) -> Option<usize> {
-        let masker = masker.with_findings(&self.0.findings);
+    fn select_finding(&self, id: &str, allows_original: bool) -> Option<usize> {
+        let masker = IdentityMasker::for_report(self.0);
         crate::presentation::mask::unique_finding_match(&self.0.findings, id, allows_original, &masker)
             .map(|(index, _)| index)
     }
@@ -246,7 +250,7 @@ impl Reports<'_> {
             }
             None => None,
         };
-        input.bind_saved_owner(ingress);
+        input.bind_redaction(ingress.map(Arc::new));
         Ok(())
     }
 
@@ -607,13 +611,13 @@ impl Reports<'_> {
                     RedactionIngress::for_detached_digest(&self.paths.config, store, source)
                 }
             })
-            .transpose()?;
+            .transpose()?
+            .map(Arc::new);
 
-        current.bind_redaction_tokens(ingress.as_ref());
         if let Some((input, _)) = &mut previous_rebased {
-            input.bind_redaction_tokens(ingress.as_ref());
+            input.bind_redaction(ingress.clone());
         }
-        let masker = ingress.map(IdentityMasker::keyed);
+        current.bind_redaction(ingress);
         let previous = previous_rebased.map(analyze).transpose()?;
         if previous_digest.is_some() {
             // An imported digest has no native proof for a per-index baseline.
@@ -634,21 +638,18 @@ impl Reports<'_> {
         }
         let current = analyze((current, current_engine))?;
         let source = resolve_report(&current, self.roster)?;
-        let view = DigestView::redacted(&source)?;
-        let advice = digest_advice(&source, engine, plans)?;
+        let view = digest_view(&source)?;
         let digest = if let Some(mut baseline) = previous_digest {
-            digest_publication::resolve_prior_ids(&mut baseline, &current, view.snapshot(), masker.as_ref())?;
-            let mut digest = view.since(&baseline, top, top_queries, engine, advice)?;
+            digest_publication::resolve_prior_ids(&mut baseline, &current, view.snapshot())?;
+            let mut digest = view.since(&baseline, top, top_queries, engine, plans)?;
             digest_baseline::publish_fixed(&mut digest, self.roster);
             digest
         } else {
-            let previous = previous
-                .as_ref()
-                .map(|report| DigestView::redacted(&resolve_report(report, self.roster)?))
-                .transpose()?;
-            view.digest(previous.as_ref(), top, top_queries, engine, advice)?
+            let previous =
+                previous.as_ref().map(|report| digest_view(&resolve_report(report, self.roster)?)).transpose()?;
+            view.digest(previous.as_ref(), top, top_queries, engine, plans)?
         };
-        let digest = with_details_in(&source, &view, digest, masker.as_ref(), previous.as_ref())?;
+        let digest = with_details_in(&source, &view, digest, previous.as_ref())?;
         Ok((digest, current_engine))
     }
 
@@ -822,16 +823,10 @@ pub(crate) fn no_saved_report(name: &str) -> Error {
     Error::not_found(t!("engine.no_saved_report", name = name)).with_hint(t!("engine.scan_first", name = name))
 }
 
-/// The advisor selects candidates on the original evidence. Its private finding links
-/// survive this projection until each row receives its final scoped selector.
-fn digest_advice(
-    report: &ResolvedReport<'_>,
-    engine: EngineAccess,
-    plans: CheckPlans<'_>,
-) -> Result<culprit_core::IndexAdvice> {
-    let mut advice = culprit_core::analysis::index_advice_in(report.wire(), engine, plans)?;
-    crate::presentation::disclosure::digest_advice(&mut advice, report.snapshot())?;
-    Ok(advice)
+/// Preserve private join keys through comparison and issue the public selectors
+/// only after the advisory rows, top queries and finding details have been joined.
+pub(crate) fn digest_view<'a>(source: &ResolvedReport<'a>) -> Result<DigestView<'a>> {
+    DigestView::for_publication(source, crate::presentation::disclosure::project_advice_messages)
 }
 
 /// Render the selected original findings with the same disclosure policy as an export.
@@ -839,13 +834,12 @@ fn with_details_in(
     source: &ResolvedReport<'_>,
     view: &DigestView<'_>,
     mut digest: culprit_core::Digest,
-    masker: Option<&IdentityMasker<'_>>,
     previous: Option<&Report>,
 ) -> Result<culprit_core::Digest> {
     for item in &mut digest.top {
         item.detail = Some(export::finding_detail_shared_in(view, &item.id, source.snapshot())?);
     }
-    digest_publication::project(&mut digest, source.wire(), source.snapshot().engine(), masker, previous)?;
+    digest_publication::project(&mut digest, source.wire(), source.snapshot().engine(), previous)?;
     Ok(digest)
 }
 

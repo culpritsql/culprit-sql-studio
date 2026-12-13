@@ -736,7 +736,7 @@ mod leak {
             ..Default::default()
         };
         hits.project("index-advice", label, advice, |mut advice| {
-            index_advice(&mut advice, policy, &masker, None, roster)?;
+            index_advice(&mut advice, policy, &masker, &[], roster)?;
             Ok(advice)
         });
     }

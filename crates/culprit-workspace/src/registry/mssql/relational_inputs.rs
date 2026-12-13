@@ -35,6 +35,8 @@ use super::MssqlBinding;
 use crate::collector::capture::SourceFactory;
 #[cfg(feature = "mssql-native-tests")]
 use culprit_core::TelemetryProvider;
+#[cfg(feature = "mssql-native-tests")]
+use culprit_protocol::{CollectionBudget, CollectionSubject};
 
 #[cfg(feature = "mssql-native-tests")]
 struct OwnedSqlSource(MssqlBinding);

@@ -1127,7 +1127,15 @@ mod tests {
         let text = cached_plans(&report);
         assert_eq!(text.matches('•').count(), crate::presentation::text::BRIEF_FINDING_LIMIT);
         assert!(text.contains("Original native visibility was incomplete."));
-        assert!(text.contains("No unambiguous native statement was retained."));
+        let reason = t!("engine.cached_plans.limit.unusable");
+        for entry in report.entries.iter().take(crate::presentation::text::BRIEF_FINDING_LIMIT) {
+            let expected = t!(
+                "evidence.cli.cached_plan_entry",
+                definition = entry.definition_key.as_str(),
+                observations = reason.as_str()
+            );
+            assert!(text.contains(&expected), "missing cached plan explanation: {expected}");
+        }
         assert!(text.contains("Retained evidence has its own lifetime."));
         assert!(!text.contains("definition-7"));
     }

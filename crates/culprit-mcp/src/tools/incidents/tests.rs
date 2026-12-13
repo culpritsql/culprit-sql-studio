@@ -39,10 +39,17 @@ use std::{
 };
 use tokio::sync::{Notify, oneshot};
 
-struct Secrets(AtomicUsize);
+#[derive(Default)]
+struct Secrets {
+    source_reads: AtomicUsize,
+    saved: Arc<culprit_workspace::secrets::Memory>,
+}
 impl culprit_workspace::secrets::SecretStore for Secrets {
-    fn get(&self, _: &str) -> Result<Option<Secret>> {
-        self.0.fetch_add(1, Ordering::SeqCst);
+    fn get(&self, account: &str) -> Result<Option<Secret>> {
+        if let Some(key) = self.saved.get(account)? {
+            return Ok(Some(key));
+        }
+        self.source_reads.fetch_add(1, Ordering::SeqCst);
         Ok(Some("private-source-password".into()))
     }
     fn set(&self, _: &str, _: &Secret) -> Result<()> {
@@ -64,6 +71,19 @@ impl Host {
     }
 
     pub(in crate::tools) fn new_with_metrics(metrics: Option<Arc<dyn culprit_cloud::MetricsProvider>>) -> Self {
+        Self::open(metrics, true)
+    }
+
+    pub(in crate::tools) fn unprovisioned() -> Self {
+        Self::open(None, false)
+    }
+
+    /// Roster changes share both the original directory and its secret store.
+    pub(in crate::tools) fn reopen(&self, roster: Arc<culprit_model::Roster>) -> Workspace {
+        Workspace::open_in(&self.directory, roster).with_secrets(self.secrets.clone()).unwrap()
+    }
+
+    fn open(metrics: Option<Arc<dyn culprit_cloud::MetricsProvider>>, provision_key: bool) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let directory = std::env::temp_dir().join(format!(
             "culprit-mcp-resource-{}-{}",
@@ -72,8 +92,13 @@ impl Host {
         ));
         let native = Arc::new(AtomicUsize::new(0));
         let called = native.clone();
-        let secrets = Arc::new(Secrets(AtomicUsize::new(0)));
-        let mut ws = Workspace::open_in(&directory, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
+        let secrets = Arc::new(Secrets::default());
+        let roster = Arc::new(culprit_portable_roster::builtin_roster());
+        if provision_key {
+            // Provision the real workspace key before wrapping the store to count source credential reads.
+            Workspace::create_in(&directory, roster.clone(), secrets.saved.clone()).unwrap();
+        }
+        let mut ws = Workspace::open_in(&directory, roster)
             .with_secrets(secrets.clone())
             .unwrap()
             .with_provider(
@@ -137,7 +162,7 @@ impl Host {
 
     pub(in crate::tools) fn assert_source_free(&self) {
         assert_eq!(self.factory_calls(), 0);
-        assert_eq!(self.secrets.0.load(Ordering::SeqCst), 0);
+        assert_eq!(self.secrets.source_reads.load(Ordering::SeqCst), 0);
     }
 }
 impl Drop for Host {
@@ -442,7 +467,8 @@ async fn canonical_roles_history_clocks_and_nulls_are_preserved_without_native_c
     assert!(incident["entry"]["evidence_available"].as_u64().unwrap() > 0);
     assert!(incident["entry"]["evidence"][0]["availability"].is_string());
     assert_eq!(incident["developer_action"], culprit_model::t!("view.incident_history.next.incomplete"));
-    assert_eq!(incident["verification"], culprit_model::t!("view.synthesis.verify"));
+    let verification = culprit_model::t!("view.synthesis.verify");
+    assert_eq!(incident["verification"], culprit_model::format::escaped_preview(&verification, 1024).text);
     assert!(output["history"]["entries"].as_array().unwrap().iter().any(|row| row["lifecycle"] == "resolved"));
     assert_eq!(output["recorded_before"], "2020-01-01T13:00:00Z");
     host.assert_source_free();
@@ -878,6 +904,36 @@ fn bounded_presentation_keeps_roles_distinct_reports_omissions_and_does_not_clai
         assert_eq!(row["culprit_queries"], json!([]));
         assert_eq!(row["text_truncated"], true);
     }
+}
+
+#[test]
+fn incident_catalog_arguments_escape_quotes_and_controls_once_even_in_advice() {
+    let host = Host::new();
+    let mut report = report(&host.database());
+    let incident = &mut report.incidents[0];
+    let message = culprit_model::message!(
+        "view.incident_history.revision",
+        condition = "user's \"label\"\\query\n\u{1b}end",
+        revision = culprit_model::i18n::MessageValue::Digits("1".into())
+    );
+    incident.messages.developer_action = message.clone();
+    incident.messages.verification = message.clone();
+    incident.messages.mechanism = Some(message.clone());
+    incident.developer_action = message.render();
+    incident.verification = message.render();
+    incident.mechanism = Some(message.render());
+
+    let output = presentation::value(&report).unwrap();
+    let shown = &output["incidents"][0];
+    let expected = culprit_model::t!(
+        "view.incident_history.revision",
+        condition = r#"user\'s \"label\"\\query\n\u{1b}end"#,
+        revision = "1"
+    );
+    for field in ["developer_action", "verification", "mechanism"] {
+        assert_eq!(shown[field], expected, "{field}");
+    }
+    assert_eq!(shown["text_truncated"], false);
 }
 
 #[test]

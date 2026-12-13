@@ -1,6 +1,6 @@
 //! Native correctness against the owned loopback container created by dev/smoke-clickhouse.py.
 
-use culprit_model::{identity::SharedResourceKind, plan::digest};
+use culprit_model::identity::SharedResourceKind;
 mod query_helpers;
 use culprit_core::evidence::CommittedRange;
 
