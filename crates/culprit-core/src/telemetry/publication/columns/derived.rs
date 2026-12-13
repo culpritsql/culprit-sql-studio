@@ -154,3 +154,65 @@ fn change(row: &DerivedChange) -> Result<Change> {
         original_references: cell(&row.inputs)?,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        derived_diagnosis::tests::{description, incident as incident_record},
+        telemetry::{SourceObservation, activity_frame},
+    };
+    use culprit_evidence::analytical::schema::derived;
+    use culprit_model::{identity::DatabaseIdentity, time::SourceContinuity};
+    use culprit_protocol::{SourcePartition, derived_diagnosis::DERIVED_DIAGNOSIS_SOURCE};
+    use serde_json::json;
+
+    #[test]
+    fn activity_context_cannot_supply_a_diagnosis() {
+        let record = TelemetryRecord::DerivedIncident(Box::new(incident_record()));
+        let mut output = ProjectedRow::default();
+        assert!(project(&record, &activity_frame::tests::source(1), &mut output).is_err());
+        assert_eq!(output, ProjectedRow::default());
+    }
+
+    #[test]
+    fn complete_incident_and_digest_match_the_retained_dto() {
+        let mut header = description();
+        header.counts.incidents = 1;
+        let source = CollectionDescription {
+            target: DatabaseIdentity::server(
+                culprit_portable_roster::engine_ids::MSSQL,
+                "app",
+                "fixture.invalid",
+                1433,
+                None,
+            )
+            .into(),
+            partition: SourcePartition::Target,
+            source: DERIVED_DIAGNOSIS_SOURCE.into(),
+            observation: SourceObservation::DerivedDiagnosis(Box::new(header)),
+            continuity: SourceContinuity::Unverified,
+        };
+        let row = incident_record();
+        let details = serde_json::to_value(&row).unwrap();
+        let sha256 = digest(&serde_json::to_vec(&details).unwrap());
+        let mut output = ProjectedRow::default();
+        project(&TelemetryRecord::DerivedIncident(Box::new(row)), &source, &mut output).unwrap();
+        let schema = derived::incidents(&[]).unwrap();
+        schema.project(&output).unwrap();
+        let value = |name| schema.fields().iter().find(|field| field.name == name).unwrap().value(&output).unwrap();
+        assert_eq!(value("Details"), &details);
+        assert_eq!(value("DetailSha256"), &Value::String(sha256));
+        assert_eq!(value("DetailState"), "retained");
+        assert_eq!(value("Revision"), "2");
+        assert_eq!(value("OriginalIntervalFrom"), &Value::Null);
+    }
+
+    #[test]
+    fn full_detail_limit_counts_serialized_bytes_including_the_container() {
+        let overhead = serde_json::to_vec(&json!({"summary": ""})).unwrap().len();
+        let summary = "x".repeat(MAX_DERIVED_RECORD_BYTES - overhead);
+        assert!(detail_digest(&json!({"summary": summary})).is_ok());
+        assert!(detail_digest(&json!({"summary": format!("{summary}x")})).is_err());
+    }
+}

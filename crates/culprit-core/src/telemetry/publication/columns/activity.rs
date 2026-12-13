@@ -51,3 +51,56 @@ pub(super) fn project(row: &ActivityObservation, facts: Value, output: &mut Proj
     }
     .append_to(output)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::telemetry::{ActivityWait, TelemetryRecord, activity::tests::request};
+    use culprit_evidence::analytical::schema::activity;
+    use serde_json::json;
+
+    fn column<'a>(output: &'a ProjectedRow, name: &str) -> &'a Value {
+        Activity::FIELDS.iter().find(|field| field.name == name).unwrap().value(output).unwrap()
+    }
+
+    #[test]
+    fn activity_keeps_request_and_session_lifetimes_and_the_prepared_statement_reference() {
+        let mut row = request("41");
+        row.session_counters.cpu_ms = Some("9007199254740993".into());
+        let record = TelemetryRecord::from(row.clone());
+        let mut reference = cell(&row.statement).unwrap();
+        reference["pointer"] = cell(&record.definition_payloads().next().unwrap().pointer).unwrap();
+        let mut facts = cell(&row).unwrap();
+        facts["statement"] = reference.clone();
+        let mut output = ProjectedRow::default();
+        project(&row, facts, &mut output).unwrap();
+        activity::observations(&[]).unwrap().project(&output).unwrap();
+        assert_eq!(column(&output, "SessionCpuMs"), "9007199254740993");
+        assert_eq!(column(&output, "RequestCpuMs"), "0");
+        assert_eq!(column(&output, "ActivityFacts")["statement"], reference);
+        assert_eq!(column(&output, "WaitOwners"), &Value::Null);
+        assert_eq!(column(&output, "WaitingOnLock"), &Value::Null);
+    }
+
+    #[test]
+    fn empty_wait_details_differ_from_an_absent_wait_and_absent_request_counters() {
+        let mut row = request("42");
+        row.request_counters = None;
+        row.waiting_on_lock = Some(false);
+        row.wait = Some(ActivityWait {
+            class: None,
+            identified_resources: vec![],
+            native_type: Some("IO".into()),
+            elapsed_ms: Some("0".into()),
+            owners: vec![],
+            resources: None,
+        });
+        let mut output = ProjectedRow::default();
+        project(&row, cell(&row).unwrap(), &mut output).unwrap();
+        assert_eq!(column(&output, "WaitResources"), &json!([]));
+        assert_eq!(column(&output, "WaitOwners"), &json!([]));
+        assert_eq!(column(&output, "WaitingOnLock"), &Value::Bool(false));
+        assert_eq!(column(&output, "WaitElapsedMs"), "0");
+        assert_eq!(column(&output, "RequestCpuMs"), &Value::Null);
+    }
+}
