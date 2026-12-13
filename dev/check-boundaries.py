@@ -5281,13 +5281,12 @@ def verify_engine_fact_catalogs(root, rust):
         facade = rust.read(fact_file).code
         enums = pub_enum.findall(facade)
         knowledge_crate = "culprit_mssql" if engine == "mssql" else f"culprit_{engine}_knowledge"
-        knowledge_import = rf"\bpub\s+use\s+{knowledge_crate}\s*::\s*(evidence|facts)\s*::\s*{fact}\s*;"
+        knowledge_import = rf"(?m)^\s*use\s+{knowledge_crate}\s*::\s*(evidence|facts)\s*::\s*{fact}\s*;"
         knowledge_binding = (
             rf"\bpub\s+type\s+{fact}\s*=\s*{knowledge_crate}\s*::"
             rf"\s*(evidence|facts)\s*::\s*{fact}\s*<[^;]+>;")
-        imports = re.findall(knowledge_import, facade) + re.findall(knowledge_binding, facade)
-        if engine != "mssql" and enums == [fact] and not imports:
-            continue
+        binding = knowledge_binding if engine in {"mssql", "mysql", "postgres"} else knowledge_import
+        imports = re.findall(binding, facade)
         if not enums and len(imports) == 1:
             knowledge = root / "crates/engines" / engine / "knowledge"
             modules = [module for path, _ in rust.under(knowledge / "src") for module in rust.modules[path]]
@@ -5300,14 +5299,7 @@ def verify_engine_fact_catalogs(root, rust):
                     path = declaration.path.relative_to(root)
                     raise RuntimeError(f"serde(untagged) forbidden in {path}; keep EngineFact catalogs explicitly tagged")
                 continue
-        if engine == "mssql":
-            raise RuntimeError(
-                f"{fact_file.relative_to(root)} must bind MssqlFact to its Knowledge declaration"
-            )
-        raise RuntimeError(
-            f"{fact_file.relative_to(root)} must define exactly one pub enum ({fact}) "
-            f"or re-export exactly that enum from its knowledge owner; found: {enums}"
-        )
+        raise RuntimeError(f"{fact_file.relative_to(root)} must bind {fact} to its Knowledge declaration")
 
 
 # Current wire types have one declaration. Core and engine adapters may import the owners' types.
