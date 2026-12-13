@@ -7,9 +7,11 @@ use crate::analytical::ProjectionCatalog;
 use crate::analytical::RowProjection;
 use crate::analytical::catalog::PhysicalCatalog;
 use crate::analytical::envelope::Envelope;
+use crate::analytical::evidence::{EvidenceCapture, EvidenceFamily, EvidenceReadBudget, EvidenceReader};
 use crate::analytical::indexes::ExpectedRow;
 use crate::analytical::indexes::IndexKey;
 use crate::analytical::indexes::ProjectionIndexWriter;
+use crate::analytical::indexes::ProjectionIndexes;
 use crate::analytical::projection;
 use crate::analytical::publication;
 use crate::analytical::read_store::AnalyticalReadPage;
@@ -46,6 +48,61 @@ pub struct ReadOnlyStore {
     fleet_queries: AtomicUsize,
 }
 impl<F: FixtureBinding> ReadOnlyFixture<F> {
+    /// Build a deliberately misbound original for rejection tests only.
+    pub async fn capture_selected_for_foreign_owner_refusal(
+        source: Source<F>,
+        rows: Vec<Row<F>>,
+        sequence: u64,
+        at: &str,
+        families: &[EvidenceFamily],
+    ) -> EvidenceCapture<F::Domain> {
+        let until = Self::fixture_until(at);
+        let fixture = Self::capture_for_foreign_owner_refusal_at(source, rows, sequence, at, &until).await;
+        fixture.read_selected(families, EvidenceReadBudget::default()).await
+    }
+
+    /// Seal one second of observations and read the selected families through normal recovery.
+    pub async fn capture_selected(
+        source: Source<F>,
+        rows: Vec<Row<F>>,
+        sequence: u64,
+        at: &str,
+        families: &[EvidenceFamily],
+    ) -> EvidenceCapture<F::Domain> {
+        Self::capture_selected_with_budget(source, rows, sequence, at, families, EvidenceReadBudget::default()).await
+    }
+
+    pub async fn capture_selected_with_budget(
+        source: Source<F>,
+        rows: Vec<Row<F>>,
+        sequence: u64,
+        at: &str,
+        families: &[EvidenceFamily],
+        budget: EvidenceReadBudget,
+    ) -> EvidenceCapture<F::Domain> {
+        let until = Self::fixture_until(at);
+        let fixture = Self::capture_at(source, rows, sequence, at, &until).await;
+        fixture.read_selected(families, budget).await
+    }
+
+    fn fixture_until(at: &str) -> String {
+        (chrono::DateTime::parse_from_rfc3339(at).unwrap() + chrono::Duration::seconds(1)).to_rfc3339()
+    }
+
+    /// Reopen the sealed original with the caller’s selection and read limits.
+    pub async fn read_selected(
+        &self,
+        families: &[EvidenceFamily],
+        budget: EvidenceReadBudget,
+    ) -> EvidenceCapture<F::Domain> {
+        let recovery = TypedRecoveryReader::<F::Domain>::open(self.transport(), self.contract.clone()).await.unwrap();
+        let range = reopen(&recovery, &self.manifest.range_id).await.unwrap();
+        EvidenceReader::new(self.store.clone(), Arc::new(ProjectionIndexes::new(self.transport())))
+            .read_capture(&range, families, budget, Some(&recovery))
+            .await
+            .unwrap()
+    }
+
     pub async fn capture(source: Source<F>, records: Vec<Row<F>>) -> Self {
         Self::capture_at(source, records, 770_001, "2020-01-01T12:00:00Z", "2020-01-01T12:00:01Z").await
     }
