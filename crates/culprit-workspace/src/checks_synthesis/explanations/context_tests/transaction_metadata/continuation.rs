@@ -150,6 +150,38 @@ async fn same_incident_counter_continuation_preserves_initial_candidates_xmin_an
     }
 }
 #[tokio::test]
+async fn a_missing_named_counter_followup_cannot_borrow_an_identical_ambient_original() {
+    let fixture = captures(Continued::Continued, 915_100).await;
+    let revision = history_revision(fixture.revision.clone(), 915_104).await;
+    let ambient = retained(
+        fixture.second.source().clone(),
+        fixture.second.records().iter().map(|row| row.row().record.clone()).collect(),
+        915_105,
+    )
+    .await;
+    let second = fixture.second.verified_original().unwrap().reference(0).unwrap();
+    let foreign = ambient.verified_original().unwrap().reference(0).unwrap();
+    assert_ne!(second.capture, foreign.capture);
+    assert_eq!(second.native_key, foreign.native_key);
+    let output = project_at(
+        &[&revision, &fixture.basis, &fixture.first, &fixture.fresh, &ambient],
+        vec![],
+        "2020-01-01T12:04:00Z",
+    )
+    .unwrap();
+    let incident = &output.incidents[0];
+    assert_first_context(&fixture, incident, 1);
+    assert!(incident.entry.evidence.iter().all(|row| row.reference.as_ref() != Some(&foreign)));
+    assert!(
+        incident
+            .entry
+            .reasons
+            .iter()
+            .any(|text| text.as_str() == culprit_model::t!("view.transaction_metadata.limit.counters"))
+    );
+}
+
+#[tokio::test]
 async fn empty_ended_partial_unknown_changed_reset_or_missing_counter_never_erases_the_first_observation() {
     for (index, case) in [
         Continued::Partial,

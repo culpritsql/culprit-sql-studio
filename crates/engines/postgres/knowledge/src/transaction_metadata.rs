@@ -17,6 +17,7 @@ use ts_rs::TS;
 
 mod answer;
 pub mod continuation;
+pub mod incident;
 pub use answer::TransactionMetadataAnswer;
 pub mod report;
 mod slru_comparison;
