@@ -4,8 +4,8 @@ use super::{
     DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticRecoveryProof, ExportedRecord, NativeActivityIdentity,
     NativeIdentity, PageWaitObservation, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
     PayloadUnavailable, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, WaitResourceKind, actor, analyze_diagnostic_focus,
-    digest, focus_frame, frame, observe,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, WaitResourceKind, actor,
+    analyze_diagnostic_page_wait, digest, focus_frame, frame, observe,
 };
 use crate::telemetry::NativeDataset;
 use crate::telemetry::NativeDiagnosticReport;
@@ -95,7 +95,8 @@ fn scenario_with_role(peers: usize, role: Option<bool>) -> Scenario {
     );
     let rows = [DiagnosticFocusRow { reference: &focused.2[0].0, observation: &focused.2[0].1 }];
     let mapped =
-        analyze_diagnostic_focus(&focused.0, &focused.1, &rows, &observed.checkpoint, "2020-01-01T00:02:03Z").unwrap();
+        analyze_diagnostic_page_wait(&focused.0, &focused.1, &rows, &observed.checkpoint, "2020-01-01T00:02:03Z", None)
+            .unwrap();
     Scenario {
         baseline,
         original,

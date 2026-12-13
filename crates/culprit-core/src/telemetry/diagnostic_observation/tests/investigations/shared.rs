@@ -10,12 +10,11 @@ use super::{
 };
 use crate::telemetry::NativeDataset;
 use crate::telemetry::SnapshotInput;
-use crate::telemetry::analyze_diagnostic_focus_with_intent;
 use crate::telemetry::diagnostic_observation::tests::focus_frame;
 use crate::telemetry::{
     ActivityObservation, DiagnosticCheckpoint, DiagnosticExecutionBinding, DiagnosticInvestigationEvent,
     DiagnosticInvestigationOutcome, DiagnosticRecoveryProof, DiagnosticRevision, DiagnosticSharedOwner,
-    PageWaitFocusPlan, analyze_diagnostic_focus,
+    PageWaitFocusPlan, analyze_diagnostic_page_wait,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::recipes::RecipeSubject;
@@ -414,16 +413,12 @@ fn shared_result_cannot_change_the_database_incident_without_exact_admitted_inte
     let intent = shared.intent();
     let (source, capture) = result(&shared, &intent);
     assert!(intent.matches_result_source(&source));
-    assert!(analyze_diagnostic_focus(&source, &capture, &[], &shared.checkpoint, "2020-01-01T01:00:00Z").is_err());
-    let update = analyze_diagnostic_focus_with_intent(
-        &source,
-        &capture,
-        &[],
-        &shared.checkpoint,
-        "2020-01-01T01:00:00Z",
-        &intent,
-    )
-    .unwrap();
+    assert!(
+        analyze_diagnostic_page_wait(&source, &capture, &[], &shared.checkpoint, "2020-01-01T01:00:00Z", None).is_err()
+    );
+    let update =
+        analyze_diagnostic_page_wait(&source, &capture, &[], &shared.checkpoint, "2020-01-01T01:00:00Z", Some(&intent))
+            .unwrap();
     assert_eq!(update.checkpoint.target, shared.scenario.focus.participant().target);
     assert!(update.checkpoint.episodes.is_empty());
     assert_eq!(update.revisions.len(), 1);
@@ -463,26 +458,26 @@ fn shared_result_cannot_change_the_database_incident_without_exact_admitted_inte
             _ => changed_intent.episode_id = digest(b"unrelated-episode"),
         }
         if mutation == "episode" {
-            let unchanged = analyze_diagnostic_focus_with_intent(
+            let unchanged = analyze_diagnostic_page_wait(
                 &changed_source,
                 &capture,
                 &[],
                 &shared.checkpoint,
                 "2020-01-01T01:00:00Z",
-                &changed_intent,
+                Some(&changed_intent),
             )
             .unwrap();
             assert!(unchanged.revisions.is_empty());
             assert_eq!(unchanged.checkpoint.episodes, shared.checkpoint.episodes);
         } else {
             assert!(
-                analyze_diagnostic_focus_with_intent(
+                analyze_diagnostic_page_wait(
                     &changed_source,
                     &capture,
                     &[],
                     &shared.checkpoint,
                     "2020-01-01T01:00:00Z",
-                    &changed_intent
+                    Some(&changed_intent)
                 )
                 .is_err(),
                 "{mutation}"
@@ -535,13 +530,13 @@ fn resolved_but_owed_shared_analysis_preserves_first_recovery_and_terminal_repla
     ));
     let original_proof = recovery.checkpoint.episodes[0].recovery.clone();
     let (source, capture) = result(&shared, &intent);
-    let update = analyze_diagnostic_focus_with_intent(
+    let update = analyze_diagnostic_page_wait(
         &source,
         &capture,
         &[],
         &recovery.checkpoint,
         "2020-01-01T01:00:00Z",
-        &intent,
+        Some(&intent),
     )
     .unwrap();
     assert_eq!(update.revisions[0].episode.recovery, original_proof);
@@ -550,8 +545,7 @@ fn resolved_but_owed_shared_analysis_preserves_first_recovery_and_terminal_repla
     terminal.episodes[0].analysis = DiagnosticAnalysisStatus::Unresolved;
     terminal.episodes[0].issue = Some(DiagnosticAnalysisIssue::EvidenceUnavailable);
     let replay =
-        analyze_diagnostic_focus_with_intent(&source, &capture, &[], &terminal, "2020-01-01T01:00:00Z", &intent)
-            .unwrap();
+        analyze_diagnostic_page_wait(&source, &capture, &[], &terminal, "2020-01-01T01:00:00Z", Some(&intent)).unwrap();
     assert!(replay.revisions.is_empty());
     assert_eq!(replay.checkpoint.episodes, terminal.episodes);
 }
@@ -571,15 +565,9 @@ fn delayed_middle_parent_keeps_exact_evidence_without_clearing_a_newer_positive_
     shared.scenario.focus = *focus;
     let intent = shared.intent();
     let (source, capture) = result(&shared, &intent);
-    let update = analyze_diagnostic_focus_with_intent(
-        &source,
-        &capture,
-        &[],
-        &third.checkpoint,
-        "2020-01-01T01:00:00Z",
-        &intent,
-    )
-    .unwrap();
+    let update =
+        analyze_diagnostic_page_wait(&source, &capture, &[], &third.checkpoint, "2020-01-01T01:00:00Z", Some(&intent))
+            .unwrap();
     let episode = &update.revisions[0].episode;
     assert_eq!(episode.lifecycle, DiagnosticLifecycle::Active);
     assert!(episode.recovery.is_none());

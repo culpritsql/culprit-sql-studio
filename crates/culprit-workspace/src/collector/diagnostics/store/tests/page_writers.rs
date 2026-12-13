@@ -153,12 +153,13 @@ impl WriterInvestigation {
                 DiagnosticFocusRow { reference: &row.reference, observation }
             })
             .collect::<Vec<_>>();
-        let mut explained = analyze_diagnostic_focus(
+        let mut explained = analyze_diagnostic_page_wait(
             &page_input.source,
             &page_input.parent,
             &page_rows,
             page_input.checkpoint.as_ref().unwrap(),
             "2020-01-01T12:00:01Z",
+            None,
         )
         .unwrap();
         for revision in &mut explained.revisions {

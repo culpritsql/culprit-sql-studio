@@ -1,13 +1,11 @@
 //! Writer-plan evidence continues the original wait incident; it never establishes a latch owner or recovery.
 use super::{
-    CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus,
-    DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocusUpdate,
-    DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticRevision, ReferencedObservation, Result,
-    SourceObservation, TelemetryRecord, invalid,
+    CollectionDescription, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef,
+    DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocusUpdate, DiagnosticInvestigationIntent, DiagnosticReport,
+    ReferencedObservation, Result, SourceObservation, TelemetryRecord, focused_checkpoint, invalid,
 };
-use crate::telemetry::MssqlDiagnosticFocus;
 use crate::telemetry::NativeDiagnosticReport;
-use crate::telemetry::{DiagnosticFocus, PageWaitWriterFocus};
+use crate::telemetry::PageWaitWriterFocus;
 use culprit_mssql::request_work::page_waits::writers::PageWriterTargetState;
 use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 
@@ -23,6 +21,7 @@ pub fn analyze_diagnostic_page_writers(
     analyzed_at: &str,
     intent: Option<&DiagnosticInvestigationIntent>,
 ) -> Result<DiagnosticFocusUpdate> {
+    let checkpoint = focused_checkpoint(source, input, previous, analyzed_at, intent)?;
     let SourceObservation::Snapshot {
         snapshot,
         header: None,
@@ -33,17 +32,12 @@ pub fn analyze_diagnostic_page_writers(
     };
     let context = source.snapshot_read_context()?;
     if !source.observation.covers_request()
-        || !input.is_valid()
-        || !previous.is_valid()
-        || previous.controller_version != DIAGNOSTIC_CONTROLLER_VERSION
         || previous.target != focus.waiter.participant().target
-        || input.source_scope_id != source.captured_range()?.scope_id
         || rows.len() != snapshot.records as usize
         || rows.len() > 1
         || rows.iter().any(|row| {
             !matches!(&row.observation.body, crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWriters(point))) if focus.accepts_observation(&context, point))
         })
-        || intent.is_some_and(|intent| !intent.matches_result_source(source))
     {
         return Err(culprit_model::locate_error!(invalid()));
     }
@@ -53,46 +47,14 @@ pub fn analyze_diagnostic_page_writers(
         }
         row.reference.validate_canonical_record(source, &TelemetryRecord::Operational(row.observation.clone()))?;
     }
-    let mut revisions = Vec::new();
-    let mut episodes = Vec::new();
-    for before in &previous.episodes {
-        let mut next = before.clone();
-        if before.analysis.needs_work()
-            && before.matches_page_wait_writer_focus(focus)
-            && intent.is_none_or(|intent| intent.matches_episode(before))
-        {
-            apply_writer_result(&mut next, source, focus, rows.first());
-            if let Some(mut revision) = DiagnosticRevision::between(Some(before), next.clone(), analyzed_at)? {
-                for reference in
-                    (DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitWriters { focus: focus.clone() }))
-                        .references()
-                {
-                    if !revision.inputs.contains(reference) {
-                        revision.inputs.push(reference.clone());
-                    }
-                }
-                revision.id = revision.expected_id()?;
-                if !revision.is_valid() {
-                    return Err(culprit_model::locate_error!(invalid()));
-                }
-                next = revision.episode.clone();
-                revisions.push(revision);
-            }
-        }
-        if next.retained_in_checkpoint() {
-            episodes.push(next);
-        }
-    }
-    let checkpoint = DiagnosticCheckpoint {
-        controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
-        target: previous.target.clone(),
-        input: input.clone(),
-        episodes,
-    };
-    if !checkpoint.is_valid() {
-        return Err(culprit_model::locate_error!(invalid()));
-    }
-    Ok(DiagnosticFocusUpdate { revisions, checkpoint })
+    checkpoint.apply(
+        focus.references(),
+        |before| before.analysis.needs_work() && before.matches_page_wait_writer_focus(focus),
+        |next| {
+            apply_writer_result(next, source, focus, rows.first());
+            Ok(())
+        },
+    )
 }
 
 fn apply_writer_result(

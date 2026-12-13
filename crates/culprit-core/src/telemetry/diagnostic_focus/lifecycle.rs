@@ -1,0 +1,47 @@
+//! An intent binds its observed execution to the existing logical episode. A shared
+//! resource may supply evidence only under that separately admitted owner.
+use super::{DiagnosticCheckpoint, invalid};
+use crate::telemetry::{
+    CollectionDescription, DiagnosticEpisode, DiagnosticExecutionBinding, DiagnosticInvestigationIntent,
+};
+use culprit_model::Result;
+use culprit_protocol::{
+    CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef,
+    diagnostic_revision::{FocusIntent, FocusedCheckpoint},
+};
+
+impl FocusIntent<DiagnosticEpisode> for DiagnosticInvestigationIntent {
+    fn accepts_episode(&self, episode: &DiagnosticEpisode) -> bool {
+        self.matches_episode(episode)
+    }
+
+    fn shared_owner(&self) -> Option<&DiagnosticEvidenceRef> {
+        match &self.execution {
+            DiagnosticExecutionBinding::Shared { owner } => Some(owner),
+            DiagnosticExecutionBinding::Database | DiagnosticExecutionBinding::NativeRead { .. } => None,
+        }
+    }
+}
+
+pub(super) fn focused_checkpoint<'a>(
+    source: &CollectionDescription,
+    input: &'a DiagnosticCaptureRef,
+    previous: &'a DiagnosticCheckpoint,
+    analyzed_at: &'a str,
+    intent: Option<&'a DiagnosticInvestigationIntent>,
+) -> Result<FocusedCheckpoint<'a, DiagnosticEpisode, DiagnosticInvestigationIntent>> {
+    if input.source_scope_id != source.captured_range()?.scope_id
+        || intent.is_some_and(|intent| !intent.matches_result_source(source))
+    {
+        return Err(culprit_model::locate_error!(invalid()));
+    }
+    let logical_owner = match (&source.target, intent) {
+        (CollectionTarget::Database(_), None) => &source.target,
+        (CollectionTarget::Database(_), Some(intent)) if intent.focus.target().same_resource(&source.target) => {
+            intent.focus.target()
+        }
+        (CollectionTarget::Shared(_), Some(intent)) if intent.shared_owner().is_some() => intent.focus.target(),
+        _ => return Err(culprit_model::locate_error!(invalid())),
+    };
+    FocusedCheckpoint::admit(previous, input, logical_owner, analyzed_at, intent)
+}

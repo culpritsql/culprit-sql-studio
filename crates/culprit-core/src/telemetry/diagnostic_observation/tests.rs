@@ -8,7 +8,7 @@ use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     ActivityWait, DIAGNOSTICS_SOURCE, DiagnosticCaptureDescription, DiagnosticCheckpoint, DiagnosticFocus,
     DiagnosticPopulation, DiagnosticSourceKind, ExportedRecord, PageWaitObservation, SnapshotDataset,
-    SourceObservation, StateSnapshotDescription, analyze_diagnostic_focus,
+    SourceObservation, StateSnapshotDescription, analyze_diagnostic_page_wait,
 };
 use crate::telemetry::{ActivityWaitFocus, ActivityWaitFocusResult, DiagnosticCheckpointPart, DiagnosticFocusRow};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable, digest};
@@ -646,7 +646,8 @@ fn a_focused_missing_actor_preserves_the_original_incident_and_records_an_unreso
         vec![],
     );
     let update =
-        analyze_diagnostic_focus(&focused.0, &focused.1, &[], &first.checkpoint, "2020-01-01T01:00:00Z").unwrap();
+        analyze_diagnostic_page_wait(&focused.0, &focused.1, &[], &first.checkpoint, "2020-01-01T01:00:00Z", None)
+            .unwrap();
     assert!(update.checkpoint.episodes.is_empty(), "terminal historical evidence remains in its immutable revision");
     assert_eq!(update.revisions.len(), 1);
     let episode = &update.revisions[0].episode;
@@ -756,7 +757,8 @@ fn a_later_focused_frame_keeps_its_own_counters_and_never_manufactures_an_owner(
         .map(|(reference, observation)| DiagnosticFocusRow { reference, observation })
         .collect::<Vec<_>>();
     let update =
-        analyze_diagnostic_focus(&focused.0, &focused.1, &rows, &first.checkpoint, "2020-01-01T01:00:00Z").unwrap();
+        analyze_diagnostic_page_wait(&focused.0, &focused.1, &rows, &first.checkpoint, "2020-01-01T01:00:00Z", None)
+            .unwrap();
     let episode = &update.checkpoint.episodes[0];
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Partial);
     assert_eq!(episode.issue, Some(DiagnosticAnalysisIssue::EvidenceUnavailable));
@@ -767,7 +769,8 @@ fn a_later_focused_frame_keeps_its_own_counters_and_never_manufactures_an_owner(
     substituted.request.statement_identity = Some(NativeIdentity::new("different-statement"));
     let rows = [DiagnosticFocusRow { reference: &focused.2[0].0, observation: &substituted }];
     assert!(
-        analyze_diagnostic_focus(&focused.0, &focused.1, &rows, &first.checkpoint, "2020-01-01T01:00:00Z").is_err()
+        analyze_diagnostic_page_wait(&focused.0, &focused.1, &rows, &first.checkpoint, "2020-01-01T01:00:00Z", None)
+            .is_err()
     );
 }
 

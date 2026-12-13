@@ -1,9 +1,9 @@
 //! Current native work explains the original request without resolving its symptom or assigning its cause.
-use super::{DiagnosticCheckpoint, DiagnosticFocusUpdate, DiagnosticRevision, ReferencedObservation, invalid};
+use super::{DiagnosticCheckpoint, DiagnosticFocusUpdate, ReferencedObservation, focused_checkpoint, invalid};
 use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::{
-    CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticEpisode, DiagnosticInvestigationIntent,
-    DiagnosticReport, FocusedRequestResult, StateSnapshotDescription, TelemetryRecord,
+    CollectionDescription, DiagnosticEpisode, DiagnosticInvestigationIntent, DiagnosticReport, FocusedRequestResult,
+    StateSnapshotDescription, TelemetryRecord,
 };
 use culprit_model::error::Result;
 use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
@@ -20,6 +20,7 @@ pub fn analyze_diagnostic_current_request_work(
     analyzed_at: &str,
     intent: Option<&DiagnosticInvestigationIntent>,
 ) -> Result<DiagnosticFocusUpdate> {
+    let checkpoint = focused_checkpoint(source, input, previous, analyzed_at, intent)?;
     let Some((_, snapshot, result)) = source.observation.current_request_work_result() else {
         return Err(culprit_model::locate_error!(invalid()));
     };
@@ -30,14 +31,8 @@ pub fn analyze_diagnostic_current_request_work(
         .ok_or_else(|| culprit_model::locate_error!(invalid()))?;
     if !source.observation.covers_request()
         || !result.is_valid_source(source, snapshot)
-        || !input.is_valid()
-        || !previous.is_valid()
-        || previous.controller_version != DIAGNOSTIC_CONTROLLER_VERSION
-        || source.target.telemetry_id()? != previous.target.telemetry_id()?
-        || input.source_scope_id != source.captured_range()?.scope_id
         || rows.len() != snapshot.records as usize
         || rows.len() > MAX_FOCUSED_REQUEST_OBSERVATIONS
-        || intent.is_some_and(|intent| !intent.matches_result_source(source))
     {
         return Err(culprit_model::locate_error!(invalid()));
     }
@@ -50,42 +45,15 @@ pub fn analyze_diagnostic_current_request_work(
         }
         row.reference.validate_canonical_record(source, &TelemetryRecord::Operational(row.observation.clone()))?;
     }
-    let mut revisions = Vec::new();
-    let mut episodes = Vec::new();
-    for before in &previous.episodes {
-        let mut next = before.clone();
-        if before.analysis.needs_work()
-            && before.matches_current_request_work_focus(focus)
-            && intent.is_none_or(|intent| intent.matches_episode(before))
-        {
-            apply_result(&mut next, result, snapshot, rows.first());
+    checkpoint.apply(
+        [&focus.parent],
+        |before| before.analysis.needs_work() && before.matches_current_request_work_focus(focus),
+        |next| {
             // The original remains pinned after symptom recovery; current counters are never copied into it.
-            if let Some(mut revision) = DiagnosticRevision::between(Some(before), next.clone(), analyzed_at)? {
-                if !revision.inputs.contains(&focus.parent) {
-                    revision.inputs.push(focus.parent.clone());
-                }
-                revision.id = revision.expected_id()?;
-                if !revision.is_valid() {
-                    return Err(culprit_model::locate_error!(invalid()));
-                }
-                next = revision.episode.clone();
-                revisions.push(revision);
-            }
-        }
-        if next.retained_in_checkpoint() {
-            episodes.push(next);
-        }
-    }
-    let checkpoint = DiagnosticCheckpoint {
-        controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
-        target: previous.target.clone(),
-        input: input.clone(),
-        episodes,
-    };
-    if !checkpoint.is_valid() {
-        return Err(culprit_model::locate_error!(invalid()));
-    }
-    Ok(DiagnosticFocusUpdate { revisions, checkpoint })
+            apply_result(next, result, snapshot, rows.first());
+            Ok(())
+        },
+    )
 }
 
 fn apply_result(
