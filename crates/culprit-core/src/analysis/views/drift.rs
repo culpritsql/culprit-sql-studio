@@ -341,6 +341,46 @@ mod tests {
     }
 
     #[test]
+    fn catalog_comparisons_keep_a_quoted_column_distinct_from_two_foreign_key_columns() {
+        use culprit_model::events::EventAction;
+        let mut a = report("same");
+        let mut b = report("same");
+        a.snapshot.taken_at = "2026-10-12T10:00:00Z".into();
+        b.snapshot.taken_at = "2026-10-12T11:00:00Z".into();
+        let original = &mut a.snapshot.foreign_keys[0];
+        original.name = "fk_quoted".into();
+        original.columns = vec!["warehouse,order".into()];
+        original.ref_columns = vec!["site,id".into()];
+        let replacement = &mut b.snapshot.foreign_keys[0];
+        replacement.name = "fk_composite".into();
+        replacement.columns = vec!["warehouse".into(), "order".into()];
+        replacement.ref_columns = vec!["site".into(), "id".into()];
+        let owner = crate::test_support::engine(&culprit_portable_roster::builtin_roster(), &a.snapshot.server.engine);
+        let engine = culprit_model::engine_access::EngineAccess::admitted(owner);
+
+        let drift = super::drift_in(&a, &b, engine, engine);
+        let changes = crate::analysis::history_diff::diff_in(Some(&a.snapshot), &b.snapshot, Vec::new(), engine);
+        for (name, presence, action) in [
+            ("fk_quoted", DriftPresence::OnlyA, EventAction::Dropped),
+            ("fk_composite", DriftPresence::OnlyB, EventAction::Created),
+        ] {
+            assert_eq!(
+                drift.items.iter().filter(|item| item.subject.ends_with(name) && item.presence == presence).count(),
+                1,
+                "{name} in drift"
+            );
+            assert_eq!(
+                changes
+                    .iter()
+                    .filter(|event| event.object.as_deref() == Some(name) && event.action == Some(action))
+                    .count(),
+                1,
+                "{name} in history"
+            );
+        }
+    }
+
+    #[test]
     fn finds_foreign_key_constraint_and_trigger_drift() {
         let mut a = report("staging");
         let mut b = report("prod");
