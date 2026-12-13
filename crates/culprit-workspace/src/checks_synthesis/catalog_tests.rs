@@ -135,6 +135,12 @@ async fn a_catalog_display_subject_cannot_supply_a_native_row_receipt() {
         let row = result.findings.iter().find(|row| row.finding.check == "controlled-capture").unwrap();
         let expected = if declare_table { std::slice::from_ref(&table_row) } else { &[] };
         assert_eq!(row.inputs.as_slice(), expected, "declare_table={declare_table}");
+
+        let mixed = policy.synthesize_captures(&source, &[&tables], "2020-01-01T12:02:00Z", &display()).unwrap();
+        mixed.validate().unwrap();
+        assert!(mixed.description.finding_evaluations.assessments.iter().any(|entry| entry.catalog_inputs == [1]));
+        let companion = mixed.findings.iter().find(|row| row.finding.check == "controlled-capture").unwrap();
+        assert_eq!(companion.inputs.as_slice(), expected, "companion declare_table={declare_table}");
     }
 }
 
