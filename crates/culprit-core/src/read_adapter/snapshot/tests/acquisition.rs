@@ -57,7 +57,7 @@ impl SnapshotReader for Acquired {
     async fn next_batch(&mut self) -> Result<ReadBatch<Row>> {
         self.inner.next_batch().await
     }
-    fn decode(&self, row: &Row, _: &CollectionDescription) -> Result<SnapshotRecord> {
+    fn decode(&self, row: Row, _: &CollectionDescription) -> Result<SnapshotRecord> {
         Ok(SnapshotRecord {
             source: row.source.into(),
             complete_scope: row.complete_scope,

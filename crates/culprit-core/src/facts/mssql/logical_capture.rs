@@ -91,16 +91,14 @@ where
             observation,
         })
     }
-    fn record(&self, row: &LogicalRow, _: &LogicalHeader, _: &CollectionDescription) -> Result<SnapshotRecord> {
+    fn record(&self, row: LogicalRow, _: &LogicalHeader, _: &CollectionDescription) -> Result<SnapshotRecord> {
         let source = self.read.source();
         let record = match (self.read, row) {
-            (LogicalRead::QueryCompilation, LogicalRow::Compilation(point)) => {
-                bind_query_compilation(point.as_ref().clone())?
-            }
+            (LogicalRead::QueryCompilation, LogicalRow::Compilation(point)) => bind_query_compilation(*point)?,
             (LogicalRead::HyperscaleLogComponents, LogicalRow::LogComponent(point)) => Observation::engine_sample(
                 source,
                 point.key()?,
-                EngineFact::Mssql(MssqlFact::HyperscaleLogComponent(point.clone())),
+                EngineFact::Mssql(MssqlFact::HyperscaleLogComponent(point)),
             ),
             _ => return Err(invalid_data()),
         };

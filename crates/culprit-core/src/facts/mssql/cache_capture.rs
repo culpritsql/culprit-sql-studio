@@ -93,7 +93,7 @@ where
             continuity: SourceContinuity::Unverified,
         })
     }
-    fn record(&self, row: &CacheRow, header: &CacheHeader, source: &CollectionDescription) -> Result<SnapshotRecord> {
+    fn record(&self, row: CacheRow, header: &CacheHeader, source: &CollectionDescription) -> Result<SnapshotRecord> {
         let name = header.read.source();
         let (record, complete_scope) = match (header.read, row) {
             (CacheRead::StatementGrants, CacheRow::StatementGrants(row)) => {
@@ -101,7 +101,7 @@ where
                 let record = TelemetryRecord::Operational(Observation::sample(
                     name,
                     row.context.identity.key()?,
-                    ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlStatementGrants(row.clone()))),
+                    ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlStatementGrants(row))),
                 ));
                 (record, complete)
             }
@@ -110,17 +110,17 @@ where
                 let record = TelemetryRecord::Operational(Observation::sample(
                     name,
                     row.context.identity.key()?,
-                    ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlCachedRuntime(row.clone()))),
+                    ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlCachedRuntime(row))),
                 ));
                 (record, complete)
             }
             (CacheRead::Definitions, CacheRow::Definition(read)) => {
-                let definition = bind_cached_definition(read.as_ref().clone(), Some(source))?;
+                let definition = bind_cached_definition(*read, Some(source))?;
                 let complete = definition.is_complete_scope();
                 (object(name, MssqlFact::MssqlCachedDefinition(Box::new(definition)))?, complete)
             }
             (CacheRead::RetainedPlans, CacheRow::Retained(read)) => {
-                let definition = bind_retained_definition(read.as_ref().clone(), Some(source))?;
+                let definition = bind_retained_definition(*read, Some(source))?;
                 let complete = definition.is_complete_scope();
                 (object(name, MssqlFact::MssqlRetainedPlan(Box::new(definition)))?, complete)
             }

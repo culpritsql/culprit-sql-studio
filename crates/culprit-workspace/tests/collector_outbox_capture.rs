@@ -111,9 +111,9 @@ impl SnapshotReader for Reader {
             None => panic!("the completed stream must not be read again"),
         }
     }
-    fn decode(&self, record: &Self::Row, _: &CollectionDescription) -> Result<SnapshotRecord> {
-        let TelemetryRecord::Operational(row) = record else { panic!() };
-        Ok(SnapshotRecord { source: row.source.to_string(), record: record.clone(), complete_scope: true })
+    fn decode(&self, record: Self::Row, _: &CollectionDescription) -> Result<SnapshotRecord> {
+        let TelemetryRecord::Operational(row) = &record else { panic!() };
+        Ok(SnapshotRecord { source: row.source.to_string(), record, complete_scope: true })
     }
     async fn recheck(&mut self, _: &CollectionDescription) -> Result<SnapshotRecheck> {
         self.called("recheck");

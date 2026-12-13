@@ -30,7 +30,7 @@ pub trait SnapshotReader: Send {
     async fn describe(&mut self, request: &CollectionRequest) -> Result<CollectionDescription>;
     async fn begin(&mut self, request: &CollectionRequest) -> Result<()>;
     async fn next_batch(&mut self) -> Result<ReadBatch<Self::Row>>;
-    fn decode(&self, row: &Self::Row, description: &CollectionDescription) -> Result<SnapshotRecord>;
+    fn decode(&self, row: Self::Row, description: &CollectionDescription) -> Result<SnapshotRecord>;
     async fn recheck(&mut self, description: &CollectionDescription) -> Result<SnapshotRecheck>;
     fn query_count(&self) -> u32;
     fn read_metrics(&self) -> Option<ReadWorkMetrics>;
@@ -101,7 +101,7 @@ impl<R: SnapshotReader> SnapshotSource<R> {
                 return Err(invalid_source());
             }
             let decoded =
-                batch.rows.iter().map(|row| self.reader.decode(row, description)).collect::<Result<Vec<_>>>()?;
+                batch.rows.into_iter().map(|row| self.reader.decode(row, description)).collect::<Result<Vec<_>>>()?;
             if decoded.iter().any(|row| {
                 let source = match row.record.native_identity() {
                     NativeRecordIdentity::Operational { source, .. }

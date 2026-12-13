@@ -11,7 +11,7 @@ pub trait PageBinding<R: NativePagedCapture>: Send {
         false
     }
     fn description(&self, header: &R::Header) -> Result<CollectionDescription>;
-    fn record(&self, row: &R::Row, header: &R::Header, description: &CollectionDescription) -> Result<SnapshotRecord>;
+    fn record(&self, row: R::Row, header: &R::Header, description: &CollectionDescription) -> Result<SnapshotRecord>;
     fn settings(&self, settings: R::Settings) -> Result<NativeSettingsContext>;
 }
 
@@ -53,7 +53,7 @@ where
     async fn next_batch(&mut self) -> Result<ReadBatch<Self::Row>> {
         self.native.next_batch().await
     }
-    fn decode(&self, row: &Self::Row, description: &CollectionDescription) -> Result<SnapshotRecord> {
+    fn decode(&self, row: Self::Row, description: &CollectionDescription) -> Result<SnapshotRecord> {
         self.binding.record(row, self.header.as_ref().ok_or_else(invalid_source)?, description)
     }
     async fn recheck(&mut self, _: &CollectionDescription) -> Result<SnapshotRecheck> {
