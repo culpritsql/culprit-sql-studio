@@ -1,12 +1,12 @@
 //! One original native census remains informational: sessions, requests and connections are distinct populations.
 
-use culprit_mssql::activity::session_context::MssqlIdleSessionConnection;
-
 use crate::telemetry::*;
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::{ActivityKey, identity::SessionLifecycle};
 use culprit_model::{Result, format, t};
-use culprit_protocol::reports::session_census_report::{SessionCensusEntry, SessionCensusField, SessionCensusReport};
+use culprit_protocol::reports::session_census_report::{
+    SessionCensusEntry, SessionCensusField as Field, SessionCensusReport,
+};
 use culprit_protocol::{ActivityPopulation, ActivityWaitOwner, activity::ActivityCounters};
 use std::collections::BTreeSet;
 mod client_groups;
@@ -106,12 +106,6 @@ pub fn explain_frame(frame: &ActivityFrameEvidence<'_>) -> Result<SessionCensusR
     })
 }
 
-fn field(key: &str, label: String, value: Option<String>) -> SessionCensusField {
-    SessionCensusField { key: key.into(), label, value }
-}
-fn number(key: &str, label: String, value: Option<&str>) -> SessionCensusField {
-    field(key, label, value.map(|value| format::digits(value.to_owned())))
-}
 fn lifecycle(value: SessionLifecycle) -> String {
     match value {
         SessionLifecycle::Running => t!("view.session_census.state.running"),
@@ -126,132 +120,76 @@ fn entry(row: &ActivityFrameRow<'_>) -> SessionCensusEntry {
     let client = point.client.as_ref();
     let context = point.session_context.as_deref();
     let native_context = context.and_then(|context| context.native.as_deref());
-    let (session_database_id, session_database_name) = match native_context {
-        Some(SessionNativeContext::Mssql(native)) => {
-            (native.session_database_id.clone(), native.session_database_name.clone())
-        }
-        Some(SessionNativeContext::Postgres(native)) => (native.database_oid.clone(), native.database_name.clone()),
-        Some(SessionNativeContext::Mysql(native)) => (None, native.default_database.clone()),
-        None => (None, None),
-    };
-    let native = native_context.and_then(|native| match native {
-        SessionNativeContext::Mssql(native) => Some(native),
-        SessionNativeContext::Postgres(_) | SessionNativeContext::Mysql(_) => None,
-    });
-    let mut fields = vec![
-        field("actor_state", t!("view.session_census.field.actor_state"), Some(point.state.clone())),
-        field("database", t!("view.session_census.field.database"), point.database.clone()),
-        field("session_database_id", t!("view.session_census.field.session_database_id"), session_database_id),
-        field("session_database_name", t!("view.session_census.field.session_database_name"), session_database_name),
-        field(
-            "request_database_id",
-            t!("view.session_census.field.request_database_id"),
-            native.and_then(|native| native.request_database_id.clone()),
+    let (session_database_id, session_database_name, request_database_id) = match native_context {
+        Some(SessionNativeContext::Mssql(native)) => (
+            native.session_database_id.clone(),
+            native.session_database_name.clone(),
+            native.request_database_id.clone(),
         ),
-        field(
+        Some(SessionNativeContext::Postgres(native)) => {
+            (native.database_oid.clone(), native.database_name.clone(), None)
+        }
+        Some(SessionNativeContext::Mysql(native)) => (None, native.default_database.clone(), None),
+        None => (None, None, None),
+    };
+    let mut fields = vec![
+        Field::text("actor_state", t!("view.session_census.field.actor_state"), Some(point.state.clone())),
+        Field::text("database", t!("view.session_census.field.database"), point.database.clone()),
+        Field::text("session_database_id", t!("view.session_census.field.session_database_id"), session_database_id),
+        Field::text(
+            "session_database_name",
+            t!("view.session_census.field.session_database_name"),
+            session_database_name,
+        ),
+        Field::text("request_database_id", t!("view.session_census.field.request_database_id"), request_database_id),
+        Field::text(
             "application",
             t!("view.session_census.field.application"),
             client.and_then(|value| value.application.clone()),
         ),
-        field("login", t!("view.session_census.field.login"), client.and_then(|value| value.user.clone())),
-        field("host", t!("view.session_census.field.host"), client.and_then(|value| value.host.clone())),
-        field(
+        Field::text("login", t!("view.session_census.field.login"), client.and_then(|value| value.user.clone())),
+        Field::text("host", t!("view.session_census.field.host"), client.and_then(|value| value.host.clone())),
+        Field::text(
             "library",
             t!("view.session_census.field.library"),
             context.and_then(|value| value.client_library.clone()),
         ),
-        number(
+        Field::number(
             "client_process",
             t!("view.session_census.field.client_process"),
             context.and_then(|value| value.client_process_id.as_deref()),
         ),
-        number(
+        Field::number(
             "login_age_ms",
             t!("view.session_census.field.login_age"),
             context.and_then(|value| value.login_age_ms.as_deref()),
         ),
-        number(
+        Field::number(
             "last_start_age_ms",
             t!("view.session_census.field.last_start_age"),
             point.last_request_age_ms.as_deref(),
         ),
-        number(
+        Field::number(
             "last_end_age_ms",
             t!("view.session_census.field.last_end_age"),
             context.and_then(|value| value.last_request_end_age_ms.as_deref()),
         ),
-        number(
+        Field::number(
             "current_elapsed_ms",
             t!("view.session_census.field.current_elapsed"),
             point.elapsed_ms.as_deref().filter(|_| point.key.request.is_some()),
         ),
-        number(
+        Field::number(
             "open_transactions",
             t!("view.session_census.field.open_transactions"),
             point.open_transactions.as_ref().map(|value| value.to_string()).as_deref(),
         ),
     ];
-    fields.extend(counter_fields(&point.session_counters, CounterLifetime::Session));
+    append_counter_fields(&mut fields, &point.session_counters, CounterLifetime::Session);
     if let Some(counters) = &point.request_counters {
-        fields.extend(counter_fields(counters, CounterLifetime::CurrentRequest));
+        append_counter_fields(&mut fields, counters, CounterLifetime::CurrentRequest);
     }
-    if let Some(connection) = native.and_then(|native| native.idle_connection.as_ref()) {
-        fields.extend(idle_connection_fields(connection));
-    }
-    if let Some(native) = native {
-        fields.extend([
-            number("session_elapsed_ms", t!("view.session_census.field.session_elapsed"), native.elapsed_ms.as_deref()),
-            field(
-                "native_session_state",
-                t!("view.session_census.field.native_state"),
-                Some(native.native_state.clone()),
-            ),
-            field(
-                "login_established",
-                t!("view.session_census.field.login_established"),
-                Some(if native.login_established {
-                    t!("view.session_census.yes")
-                } else {
-                    t!("view.session_census.no")
-                }),
-            ),
-            field(
-                "has_any_current_request",
-                t!("view.session_census.field.current_presence"),
-                Some(if native.has_current_request {
-                    t!("view.session_census.yes")
-                } else {
-                    t!("view.session_census.no")
-                }),
-            ),
-            number(
-                "tds_protocol",
-                t!("view.session_census.field.tds_protocol"),
-                native.tds_protocol_version.as_deref(),
-            ),
-            field(
-                "native_login_time",
-                t!("view.session_census.field.native_login"),
-                Some(native.times.login_without_offset.clone()),
-            ),
-            field(
-                "native_last_start",
-                t!("view.session_census.field.native_last_start"),
-                native.times.last_request_start_without_offset.clone(),
-            ),
-            field(
-                "native_last_end",
-                t!("view.session_census.field.native_last_end"),
-                native.times.last_request_end_without_offset.clone(),
-            ),
-            field(
-                "request_connection_id",
-                t!("view.session_census.field.request_connection"),
-                native.request_connection_id.clone(),
-            ),
-        ]);
-    }
-    fields.extend(participant_fields(native_context, &point.key));
+    append_participant_fields(&mut fields, native_context, &point.key);
     SessionCensusEntry {
         activity: point.key.clone(),
         reference: row.reference.cloned(),
@@ -267,31 +205,32 @@ fn entry(row: &ActivityFrameRow<'_>) -> SessionCensusEntry {
         fields,
     }
 }
-fn participant_fields(native: Option<&SessionNativeContext>, key: &ActivityKey) -> Vec<SessionCensusField> {
+fn append_participant_fields(fields: &mut Vec<Field>, native: Option<&SessionNativeContext>, key: &ActivityKey) {
     match native {
-        Some(SessionNativeContext::Postgres(native)) => vec![
-            field("backend_type", t!("view.session_census.field.backend_type"), native.backend_type.clone()),
-            field(
+        Some(SessionNativeContext::Mssql(native)) => native.append_census_fields(fields),
+        Some(SessionNativeContext::Postgres(native)) => fields.extend([
+            Field::text("backend_type", t!("view.session_census.field.backend_type"), native.backend_type.clone()),
+            Field::text(
                 "backend_started_utc",
                 t!("view.session_census.field.backend_start"),
                 Some(key.session.generation.clone()),
             ),
-        ],
-        Some(SessionNativeContext::Mysql(native)) => vec![
-            field("thread_type", t!("view.session_census.field.thread_type"), native.thread_type.clone()),
-            field("thread_name", t!("view.session_census.field.thread_name"), native.thread_name.clone()),
-            field(
+        ]),
+        Some(SessionNativeContext::Mysql(native)) => fields.extend([
+            Field::text("thread_type", t!("view.session_census.field.thread_type"), native.thread_type.clone()),
+            Field::text("thread_name", t!("view.session_census.field.thread_name"), native.thread_name.clone()),
+            Field::text(
                 "session_default_schema",
                 t!("view.session_census.field.default_schema"),
                 native.default_database.clone(),
             ),
-            field(
+            Field::text(
                 "current_statement_schema",
                 t!("view.session_census.field.request_schema"),
                 native.request_schema.clone(),
             ),
-        ],
-        _ => Vec::new(),
+        ]),
+        None => (),
     }
 }
 #[derive(Clone, Copy)]
@@ -299,7 +238,7 @@ enum CounterLifetime {
     Session,
     CurrentRequest,
 }
-fn counter_fields(counters: &ActivityCounters, lifetime: CounterLifetime) -> Vec<SessionCensusField> {
+fn append_counter_fields(fields: &mut Vec<Field>, counters: &ActivityCounters, lifetime: CounterLifetime) {
     let (prefix, labels) = match lifetime {
         CounterLifetime::CurrentRequest => (
             "request",
@@ -320,53 +259,27 @@ fn counter_fields(counters: &ActivityCounters, lifetime: CounterLifetime) -> Vec
             ],
         ),
     };
-    let mut fields: Vec<_> = [
-        (&counters.cpu_ms, "cpu"),
-        (&counters.logical_reads, "logical_reads"),
-        (&counters.physical_reads, "physical_reads"),
-        (&counters.writes, "writes"),
-    ]
-    .into_iter()
-    .zip(labels)
-    .map(|((value, key), label)| number(&format!("{prefix}_{key}"), label, value.as_deref()))
-    .collect();
+    fields.extend(
+        [
+            (&counters.cpu_ms, "cpu"),
+            (&counters.logical_reads, "logical_reads"),
+            (&counters.physical_reads, "physical_reads"),
+            (&counters.writes, "writes"),
+        ]
+        .into_iter()
+        .zip(labels)
+        .map(|((value, key), label)| Field::number(&format!("{prefix}_{key}"), label, value.as_deref())),
+    );
     if matches!(lifetime, CounterLifetime::CurrentRequest)
         && let Some(value) = counters.page_server_reads.as_deref()
     {
-        fields.push(number(
+        fields.push(Field::number(
             "request_page_server_reads",
             t!("view.session_census.field.request_page_server_reads"),
             Some(value),
         ));
     }
-    fields
 }
 
 #[cfg(test)]
 mod tests;
-
-fn idle_connection_fields(connection: &MssqlIdleSessionConnection) -> Vec<SessionCensusField> {
-    let (state, id, at) = match connection {
-        MssqlIdleSessionConnection::Observed { connection_id, connected_without_offset } => (
-            t!("view.session_census.idle_connection.observed"),
-            Some(connection_id.clone()),
-            Some(connected_without_offset.clone()),
-        ),
-        MssqlIdleSessionConnection::ScopeUnavailable => {
-            (t!("view.session_census.idle_connection.scope_unavailable"), None, None)
-        }
-        MssqlIdleSessionConnection::Missing => (t!("view.session_census.idle_connection.missing"), None, None),
-        MssqlIdleSessionConnection::Ambiguous => (t!("view.session_census.idle_connection.ambiguous"), None, None),
-        MssqlIdleSessionConnection::VisibilityUnavailable { permitted: Some(false) } => {
-            (t!("view.session_census.idle_connection.denied"), None, None)
-        }
-        MssqlIdleSessionConnection::VisibilityUnavailable { .. } => {
-            (t!("view.session_census.idle_connection.visibility_unknown"), None, None)
-        }
-    };
-    vec![
-        field("idle_connection_state", t!("view.session_census.field.idle_connection_state"), Some(state)),
-        field("idle_connection_id", t!("view.session_census.field.idle_connection_id"), id),
-        field("idle_connection_connected", t!("view.session_census.field.idle_connection_connected"), at),
-    ]
-}

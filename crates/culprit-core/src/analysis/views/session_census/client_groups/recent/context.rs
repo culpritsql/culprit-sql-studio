@@ -1,9 +1,8 @@
 //! Session facts must agree across MARS rows; current-request connection tokens remain separate observations.
 use super::{ClientSession, t};
-use crate::analysis::views::session_census::client_groups::sum;
-use crate::analysis::views::session_census::{field, number};
 use crate::telemetry::{ActivityObservation, SessionNativeContext};
 use culprit_mssql::activity::session_context::MssqlIdleSessionConnection;
+use culprit_protocol::reports::session_census_report::SessionCensusField as Field;
 use std::collections::BTreeSet;
 
 #[derive(PartialEq, Eq)]
@@ -34,10 +33,7 @@ impl<'a> SessionContext<'a> {
     }
 }
 
-pub(in super::super) fn fields(
-    sessions: &[&ClientSession<'_>],
-) -> Vec<culprit_protocol::reports::session_census_report::SessionCensusField> {
-    let physical_reads = sum(sessions, |session| session.recent.as_ref()?.physical_reads);
+pub(in super::super) fn fields(sessions: &[&ClientSession<'_>]) -> Vec<Field> {
     let clients = sessions.iter().filter_map(|session| session.recent.as_ref()).collect::<Vec<_>>();
     let logins = clients.iter().filter_map(|context| context.login).collect::<BTreeSet<_>>();
     let protocols = clients.iter().filter_map(|context| context.protocol).collect::<BTreeSet<_>>();
@@ -48,44 +44,48 @@ pub(in super::super) fn fields(
     let unknown_primary =
         sessions.len() - clients.iter().filter(|context| context.primary_connection().is_some()).count();
     vec![
-        field("reported_login", t!("view.session_census.field.login"), unanimous(&logins, unknown_login)),
-        number("reported_login_labels", t!("view.session_census.recent.field.logins"), Some(&logins.len().to_string())),
-        number(
+        Field::text("reported_login", t!("view.session_census.field.login"), unanimous(&logins, unknown_login)),
+        Field::number(
+            "reported_login_labels",
+            t!("view.session_census.recent.field.logins"),
+            Some(&logins.len().to_string()),
+        ),
+        Field::number(
             "unknown_login_sessions",
             t!("view.session_census.recent.field.unknown_logins"),
             Some(&unknown_login.to_string()),
         ),
-        field(
+        Field::text(
             "native_tds_protocol",
             t!("view.session_census.field.tds_protocol"),
             unanimous(&protocols, unknown_protocol),
         ),
-        number(
+        Field::number(
             "native_tds_codes",
             t!("view.session_census.recent.field.protocols"),
             Some(&protocols.len().to_string()),
         ),
-        number(
+        Field::number(
             "unknown_tds_sessions",
             t!("view.session_census.recent.field.unknown_protocols"),
             Some(&unknown_protocol.to_string()),
         ),
-        number(
+        Field::total(
             "session_physical_reads",
             t!("view.session_census.field.session_physical_reads"),
-            physical_reads.as_deref(),
+            sessions.iter().map(|session| session.recent.as_ref()?.physical_reads),
         ),
-        number(
+        Field::number(
             "known_idle_primary_connections",
             t!("view.session_census.recent.field.primary_connections"),
             Some(&primary.len().to_string()),
         ),
-        number(
+        Field::number(
             "unconfirmed_primary_sessions",
             t!("view.session_census.recent.field.unknown_primary"),
             Some(&unknown_primary.to_string()),
         ),
-        number(
+        Field::number(
             "request_connection_tokens",
             t!("view.session_census.recent.field.request_connections"),
             Some(&request_connections.len().to_string()),

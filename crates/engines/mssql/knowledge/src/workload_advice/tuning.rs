@@ -16,7 +16,7 @@ use culprit_model::plan::{NodeKind, PlanNode, PortablePlan};
 use culprit_model::workload::{QueryStat, Workload};
 use culprit_model::{AdviceDisclosure, AdviceIdentifierQuote, AdviceSql, SensitiveKind, SuggestedSql};
 use culprit_model::{
-    EngineRefusal, FindingId, Fix, MetricKey, ResolvedServer, Result, Severity, SnapshotBase, SnapshotBaseFields, Unit,
+    EngineRefusal, Fix, MetricKey, ResolvedServer, Result, Severity, SnapshotBase, SnapshotBaseFields, Unit,
     WorkloadKind, format, key, t,
 };
 use culprit_mssql_portable::{PROFILE, advice_fragments as sql};
@@ -26,6 +26,7 @@ use super::{
     TuningRecommendation, base_score, decision, declaration, metric, text_metric, verdict,
 };
 
+mod digest;
 mod forced_plans;
 mod index_advice;
 pub mod report;
@@ -166,12 +167,23 @@ fn with_case<C>(value: Decision<()>, case: C) -> Decision<C> {
     }
 }
 
-pub fn create_index_finding_id(table: &str, columns: &[String]) -> Option<FindingId> {
-    FindingId::new(&DECLARATION.id, &create_index_subject_key(table, columns)).ok()
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IndexAction {
+    Create,
+    Drop,
 }
 
-pub fn drop_index_finding_id(table: &str, index: &str) -> Option<FindingId> {
-    FindingId::new(&DECLARATION.id, &drop_index_subject_key(table, index)).ok()
+impl TuningRecommendation {
+    fn index_action(&self) -> Option<(IndexAction, &RecommendedIndex)> {
+        let index = self.index.as_ref()?;
+        if self.kind.eq_ignore_ascii_case("CreateIndex") {
+            Some((IndexAction::Create, index))
+        } else if self.kind.eq_ignore_ascii_case("DropIndex") {
+            Some((IndexAction::Drop, index))
+        } else {
+            None
+        }
+    }
 }
 
 fn create_index_subject_key(table: &str, columns: &[String]) -> String {
@@ -189,14 +201,12 @@ pub fn recommended_create<'a>(
     keys: &[String],
 ) -> Option<&'a TuningRecommendation> {
     tuning.recommendations.iter().find(|r| {
+        let Some((IndexAction::Create, index)) = r.index_action() else { return false };
         waiting(r)
-            && r.kind.eq_ignore_ascii_case("CreateIndex")
-            && r.index.as_ref().is_some_and(|index| {
-                index.schema.eq_ignore_ascii_case(schema)
-                    && index.table.eq_ignore_ascii_case(table)
-                    && !index.columns.is_empty()
-                    && case_insensitive_set(&index.columns) == case_insensitive_set(keys)
-            })
+            && index.schema.eq_ignore_ascii_case(schema)
+            && index.table.eq_ignore_ascii_case(table)
+            && !index.columns.is_empty()
+            && case_insensitive_set(&index.columns) == case_insensitive_set(keys)
     })
 }
 
@@ -295,11 +305,14 @@ fn tuning_cases<'s>(input: &ScanInput<'s, '_>) -> Vec<TuningCase<'s>> {
     let mut out = Vec::new();
 
     for r in tuning.recommendations.iter().filter(|r| waiting(r)) {
-        let Some(index) = &r.index else { continue };
-        if r.kind.eq_ignore_ascii_case("CreateIndex") {
-            out.extend(index_advice::create_index_advice(input, r, index).map(TuningFinding::CreateIndex));
-        } else if r.kind.eq_ignore_ascii_case("DropIndex") {
-            out.extend(index_advice::drop_index_advice(input, r, index).map(TuningFinding::DropIndex));
+        let Some((action, index)) = r.index_action() else { continue };
+        match action {
+            IndexAction::Create => {
+                out.extend(index_advice::create_index_advice(input, r, index).map(TuningFinding::CreateIndex))
+            }
+            IndexAction::Drop => {
+                out.extend(index_advice::drop_index_advice(input, r, index).map(TuningFinding::DropIndex))
+            }
         }
     }
 

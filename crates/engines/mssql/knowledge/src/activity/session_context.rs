@@ -7,6 +7,8 @@ use culprit_protocol::activity::{ActivitySessionContext, NativeSessionDetails};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+pub mod census;
+
 const MAX_NATIVE_DATABASE_NAME_BYTES: usize = 512;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -99,12 +101,16 @@ impl MssqlSessionContext {
                 .is_none_or(|id| key.request.is_some() && native_connection_token(id))
     }
 
+    fn associated_database_id(&self) -> Option<&str> {
+        self.session_database_id.as_deref().filter(|id| *id != "0")
+    }
+
     fn database_context_is_valid(&self, has_request: bool) -> bool {
         self.session_database_id.as_deref().is_none_or(native_database_id)
             && self.session_database_name.as_deref().is_none_or(|name| {
                 !name.is_empty()
                     && name.len() <= MAX_NATIVE_DATABASE_NAME_BYTES
-                    && self.session_database_id.as_deref().is_some_and(|id| id != "0")
+                    && self.associated_database_id().is_some()
             })
             && self.request_database_id.as_deref().is_none_or(|id| has_request && native_database_id(id))
     }

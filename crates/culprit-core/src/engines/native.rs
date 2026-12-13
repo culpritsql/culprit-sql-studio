@@ -246,6 +246,14 @@ pub trait NativeEngineSpec: Send + Sync {
         }
     }
 
+    /// The admitted engine decides whether its workload capture is at risk of running out of space.
+    fn statistics_storage_warning(
+        &self,
+        _settings: &[culprit_model::catalog::Setting],
+    ) -> Option<culprit_model::i18n::Message> {
+        None
+    }
+
     fn native_operational_tiles(
         &self,
         _report: &crate::Report,
