@@ -2,6 +2,20 @@
 use culprit_model::{Result, limits::MAX_RESULT_ROWS as APPLICATION_ROWS};
 use std::future::Future;
 
+/// Only the endpoint identity is required for catalog and workload scope. No driver handles or credentials.
+#[derive(Clone, Copy)]
+pub struct Target<'a> {
+    pub host: &'a str,
+    pub port: u16,
+    pub database: Option<&'a str>,
+}
+
+impl Target<'_> {
+    pub fn requested_database(&self) -> Result<String> {
+        self.database.map(str::to_owned).ok_or_else(crate::probe::needs_database_error)
+    }
+}
+
 /// The host owns the connection, deadlines, cancellation and confirmed shutdown.
 pub trait QueryRead: Send {
     /// Only a currently owned original client may supply this process-local acquisition generation.
@@ -53,6 +67,16 @@ impl From<&[u8]> for Value {
 impl From<Vec<u8>> for Value {
     fn from(value: Vec<u8>) -> Self {
         Self::Bytes(value)
+    }
+}
+impl<T: Into<Value>> From<Option<T>> for Value {
+    fn from(value: Option<T>) -> Self {
+        value.map(Into::into).unwrap_or(Self::Null)
+    }
+}
+impl From<u32> for Value {
+    fn from(value: u32) -> Self {
+        Self::UInt(u64::from(value))
     }
 }
 impl From<u64> for Value {
@@ -280,6 +304,24 @@ pub async fn explain_one(conn: &mut impl QueryRead, sql: &str) -> Result<Option<
 /// A query with bound parameters (the schema name, mostly), so names are never spliced into SQL.
 pub async fn query_with(conn: &mut impl QueryRead, sql: &str, params: Vec<Value>) -> Result<Vec<Rec>> {
     conn.read(sql, params, APPLICATION_ROWS).await
+}
+
+impl crate::replication::StatusColumns for Rec {
+    fn has_column(&self, name: &str) -> bool {
+        self.has_column(name)
+    }
+
+    fn text(&self, name: &str) -> Result<Option<String>> {
+        self.native_text(name)
+    }
+
+    fn unsigned(&self, name: &str) -> Result<Option<u64>> {
+        self.unsigned(name)
+    }
+
+    fn bytes(&self, name: &str) -> Option<&[u8]> {
+        self.text_bytes(name)
+    }
 }
 
 #[cfg(test)]

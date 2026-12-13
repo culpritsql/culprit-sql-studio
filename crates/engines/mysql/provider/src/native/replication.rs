@@ -4,7 +4,7 @@ mod tests;
 use super::*;
 use crate::connect::Flavor;
 use culprit_model::native_counters::NativeCounterSet;
-use culprit_mysql_knowledge::replication::{ReplicationRow, StatusColumns};
+use culprit_mysql_knowledge::replication::ReplicationRow;
 pub(crate) use culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE as SOURCE;
 pub(crate) fn query(flavor: Flavor, version: &str) -> &'static str {
     culprit_mysql_knowledge::operations::replication_query(flavor, version)
@@ -25,22 +25,4 @@ pub(crate) async fn read(reader: &mut impl QueryRead, flavor: Flavor, version: &
 
 pub(crate) fn channel(row: &Rec, flavor: Flavor) -> Result<NativeCounterSet> {
     ReplicationRow::decode(row, flavor)?.into_counter_set()
-}
-
-impl StatusColumns for Rec {
-    fn has_column(&self, name: &str) -> bool {
-        self.has_column(name)
-    }
-
-    fn text(&self, name: &str) -> Result<Option<String>> {
-        self.native_text(name)
-    }
-
-    fn unsigned(&self, name: &str) -> Result<Option<u64>> {
-        self.unsigned(name)
-    }
-
-    fn bytes(&self, name: &str) -> Option<&[u8]> {
-        self.text_bytes(name)
-    }
 }

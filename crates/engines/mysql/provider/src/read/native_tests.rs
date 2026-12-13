@@ -96,7 +96,8 @@ async fn a_client_parameter_mismatch_dispatches_no_execution_and_keeps_the_proto
 #[ignore = "requires the owned MySQL/MariaDB fixture"]
 async fn catalog_resolves_the_selected_schema_and_measures_only_its_table_and_partition_indexes() {
     let database = catalog_schema();
-    let mut connection = connector().connect(Scope::Server).await.unwrap();
+    let mut socket = connector().connect(Scope::Server).await.unwrap();
+    let mut connection = Borrowed(&mut socket);
     let mode = table_name_mode(&mut connection).await;
     let requests = if mode == 0 { database.clone() } else { database.to_ascii_uppercase() };
     let spec = connection_spec(Some(requests));
@@ -279,7 +280,8 @@ async fn catalog_scan_keeps_definitions_and_usage_when_topology_is_denied_or_bou
     let spec = connection_spec(Some(catalog_schema()));
     let good = catalog_scan(&spec).await;
     let route = Arc::new(Connector::new(&spec).unwrap());
-    let mut control = route.connect(Scope::Server).await.unwrap();
+    let mut socket = route.connect(Scope::Server).await.unwrap();
+    let mut control = Borrowed(&mut socket);
     let probe = crate::probe::probe(&mut control, &route).await.unwrap();
     let mode = table_name_mode(&mut control).await;
     let primaries = good
