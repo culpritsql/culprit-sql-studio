@@ -38,11 +38,13 @@ mod shared;
 
 pub use fix::{KindAdvice, Remedy, RunsLever, ScanStep, measure_fix, operator_fix, session_fix, write_cost};
 pub use idle::{DominantWait, ExaminedWait, Idle, IdleKind, WaitOn, WaitWords, dominant_wait, idle_time};
-pub use rewrite::{Catalog, Narrowing, late_filter_rewrite, narrowed_later_fix, or_across_tables};
+pub use rewrite::{Narrowing, RewriteCatalog, or_across_tables};
 pub use shape::{StatementKind, rows_labels, squeeze, statement_kind};
 pub use shared::{average_metrics, describe_node, reads_table};
 
-use crate::indexes::filter_groups::PredicateColumns;
+use crate::indexes::catalog::{KeyLayout, SearchIndex};
+use crate::indexes::filtered_scan::plan_target_in;
+use culprit_check_kit::predicate_columns::predicate_columns;
 use fix::*;
 use idle::NOTHING_READS;
 use rewrite::narrowing_above;
@@ -76,7 +78,6 @@ pub struct QueryProof {
 pub trait Observations: Send + Sync {
     fn read(&self, position: usize) -> QueryProof;
     fn lock_holder(&self, position: usize) -> LockHolder;
-    fn predicate_columns(&self) -> fn(&str) -> PredicateColumns;
     fn index_epoch(&self) -> String;
     fn catalog_has_index_evidence(&self) -> bool;
 }
@@ -222,14 +223,6 @@ fn totals_basis(cx: &Context<'_>, query: &QueryStat) -> Option<String> {
 
 fn is_stopped(cx: &Context<'_>, query: &QueryStat) -> bool {
     cx.snapshot.workload.as_ref().is_some_and(|workload| query_stopped(workload, query, cx.complete).is_some())
-}
-
-fn plan_target(database: &str, policy: &culprit_model::PlanProfile, node: &PlanNode) -> Option<(String, String)> {
-    let name = node.advice_relation(policy)?;
-    if name.catalog.as_ref().is_some_and(|catalog| catalog.as_str() != database) {
-        return None;
-    }
-    Some((name.schema.as_ref()?.as_str().to_owned(), name.relation.as_str().to_owned()))
 }
 
 fn indexes_on<'a>(indexes: &'a [IndexStat], schema: &'a str, table: &'a str) -> impl Iterator<Item = &'a IndexStat> {
@@ -510,7 +503,7 @@ pub fn decide<'a>(
     }
     let mut actionability = Actionability::default();
     if let Some(rewrite) =
-        input.and_then(|plan| late_filter_rewrite(&catalog(cx), q.rows_handled_per_execution(), plan, kind))
+        input.and_then(|plan| catalog(cx).late_filter_rewrite(q.rows_handled_per_execution(), plan, kind))
     {
         plan_node = rewrite.nodes.first().copied();
         verify = Verify::Quoted(rewrite.verify.to_string());
@@ -936,13 +929,14 @@ pub(super) fn advice(summary: String) -> Fix {
     Fix { summary, sql: None, cost: None }
 }
 
-fn catalog<'a>(cx: &'a Context<'a>) -> Catalog<'a> {
-    Catalog {
+fn catalog<'a>(cx: &'a Context<'a>) -> RewriteCatalog<'a, impl Clone + Iterator<Item = SearchIndex<'a>>> {
+    RewriteCatalog {
         plan: cx.profile.plan,
         database: &cx.snapshot.server.database,
-        indexes: &cx.snapshot.indexes,
+        // A leading column is recorded text. This projection has no native
+        // hash-group proof and cannot justify seeking or creating an index.
+        indexes: cx.snapshot.indexes.iter().map(|row| SearchIndex::from_catalog(row, KeyLayout::Unknown)),
         qualified: cx.support.catalog_has_index_evidence(),
-        predicate_columns: cx.support.predicate_columns(),
     }
 }
 

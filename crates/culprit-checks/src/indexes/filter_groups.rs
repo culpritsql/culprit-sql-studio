@@ -15,8 +15,6 @@ pub struct PlanReading<'a, Q> {
     pub share: f64,
 }
 
-pub use culprit_check_kit::predicate_columns::PredicateColumns;
-
 /// Scan selection reads only the catalog facts needed to interpret a plan.
 /// Each projected index retains its original catalog position.
 pub trait ScanCatalog {
