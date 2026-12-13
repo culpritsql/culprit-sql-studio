@@ -861,14 +861,24 @@ impl TableCatalogIndex {
         name: &culprit_model::PlanRelationName,
         grammar: &GrammarProfile,
     ) -> Result<Option<String>, RefineLimitation> {
+        let within_bound = |bytes| {
+            if bytes > MAX_REFINE_TABLE_NAME_BYTES {
+                Err(RefineLimitation::TableNameTooLarge { bytes, max_bytes: MAX_REFINE_TABLE_NAME_BYTES })
+            } else {
+                Ok(())
+            }
+        };
+        // Apply the source bound before allocating a label. Quoting can expand
+        // an otherwise valid name, so the final display also has a bound.
+        let bytes = name
+            .catalog
+            .iter()
+            .chain(&name.schema)
+            .fold(name.relation.as_str().len(), |bytes, part| bytes + 1 + part.as_str().len());
+        within_bound(bytes)?;
         let Some((schema, table)) = Self::local_key(database, name, grammar) else { return Ok(None) };
         let label = culprit_model::plan::format_plan_relation_for_grammar(name, grammar);
-        if label.len() > MAX_REFINE_TABLE_NAME_BYTES {
-            return Err(RefineLimitation::TableNameTooLarge {
-                bytes: label.len(),
-                max_bytes: MAX_REFINE_TABLE_NAME_BYTES,
-            });
-        }
+        within_bound(label.len())?;
         Ok((!self.is_empty() && self.lookup(schema, table).is_none()).then_some(label))
     }
 
@@ -1385,6 +1395,27 @@ mod tests {
                 bytes: huge_table.len(),
                 max_bytes: super::MAX_REFINE_TABLE_NAME_BYTES,
             }),
+        );
+    }
+
+    #[test]
+    fn table_absence_bounds_decoded_qualifiers_and_escaped_output_separately() {
+        let index = TableCatalogIndex::from_names([("shop", "known")], &DOUBLE_GRAMMAR);
+        let limit = super::MAX_REFINE_TABLE_NAME_BYTES;
+        let mut name = culprit_model::PlanRelationName {
+            catalog: None,
+            schema: Some(culprit_model::SqlIdent::new("shop").unwrap()),
+            relation: culprit_model::SqlIdent::new("x".repeat(limit - "shop.".len() + 1)).unwrap(),
+        };
+        assert_eq!(
+            index.missing_relation("fixture", &name, &DOUBLE_GRAMMAR),
+            Err(super::RefineLimitation::TableNameTooLarge { bytes: limit + 1, max_bytes: limit }),
+        );
+        name.schema = None;
+        name.relation = culprit_model::SqlIdent::new("\"".repeat(limit / 2)).unwrap();
+        assert_eq!(
+            index.missing_relation("fixture", &name, &DOUBLE_GRAMMAR),
+            Err(super::RefineLimitation::TableNameTooLarge { bytes: limit + 2, max_bytes: limit }),
         );
     }
 
