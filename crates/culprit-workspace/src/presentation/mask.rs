@@ -732,6 +732,55 @@ mod tests {
     }
 
     #[test]
+    fn activity_and_login_identities_use_the_same_domains_as_their_structured_fields() {
+        use culprit_model::message;
+
+        for (role, domain) in [
+            ("pid", SensitiveKind::SessionId),
+            ("session_generation", SensitiveKind::SessionGeneration),
+            ("request_generation", SensitiveKind::SessionGeneration),
+            ("request", SensitiveKind::NativeIdentity),
+            ("task", SensitiveKind::NativeIdentity),
+            ("xid", SensitiveKind::NativeIdentity),
+            ("role", SensitiveKind::LoginName),
+        ] {
+            assert_eq!(identity_kind_for_key(role), Some(domain));
+        }
+
+        let id = "731204";
+        let digits = || MessageValue::Digits(id.into());
+        let policy = redacted_pg();
+        for message in [
+            message!("view.task_space.entry.title", session = digits(), request = digits(), task = digits()),
+            message!(
+                "check.memory_queue.recorded.identity.value",
+                session = digits(),
+                session_generation = digits(),
+                request = digits(),
+                request_generation = digits()
+            ),
+            message!("provider.postgres.session.own", pid = digits()),
+            message!("incident.pg_cleanup.data", owner = digits(), xid = digits()),
+            message!(
+                "model.workload.source.ysql",
+                scope = MessageValue::keyword("node"),
+                node = digits(),
+                limited = MessageValue::keyword("yes"),
+                role = digits()
+            ),
+        ] {
+            assert!(message.matches_rendering(&message.render()));
+            assert!(message.render().contains(id));
+            let original = culprit_model::i18n::ReportText::from(message);
+            let public = project_report_text(&original, policy, &IdentityMasker::unstamped());
+            let recipe = public.source().unwrap();
+            assert!(recipe.matches_rendering(&public));
+            assert!(!serde_json::to_string(recipe).unwrap().contains(id));
+            assert!(original.contains(id));
+        }
+    }
+
+    #[test]
     fn identity_columns_cannot_publish_typed_numbers_or_localized_measurements() {
         let session = "731204";
         let masker = IdentityMasker::unstamped();
