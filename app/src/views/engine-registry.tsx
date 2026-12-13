@@ -1,14 +1,11 @@
-import type { Capability } from "../gen/Capability";
 import type { TableSignalProps, FindingEvidenceProps } from "../components/BeyondTime";
 import type { JobsViewEvidence, JobsHeaderPresentation } from "../components/Jobs";
 import type { NativeFailureViewEvidence, NativeFailureRowPresentation } from "../components/RetainedNativeFailures";
-import type { SQLDialect } from "@codemirror/lang-sql";
 import type { ComponentType, ReactNode } from "react";
 import type { ArchiveLookupProps } from "../components/ProviderEvidencePanels";
 import type { ActivityHistory } from "../gen/ActivityHistory";
 import type { CleanupSnapshot } from "../gen/CleanupSnapshot";
 import type { DatabaseIdentity } from "../gen/DatabaseIdentity";
-import type { DatabaseProduct } from "../gen/DatabaseProduct";
 import type { DeadlockReport } from "../gen/DeadlockReport";
 import type { Engine } from "../gen/Engine";
 import type { EngineFact } from "../gen/EngineFact";
@@ -25,8 +22,7 @@ import type { SourceState } from "../gen/SourceState";
 import type { StatementGrantReference } from "../gen/StatementGrantReference";
 import type { TableStat } from "../gen/TableStat";
 import type { WindowTelemetry } from "../gen/WindowTelemetry";
-import { admitEngine, databaseProduct, ENGINES } from "../lib/engines";
-import { key } from "../lib/i18n";
+import { admitEngine, ENGINES } from "../lib/engines";
 import { clickhouseViews } from "./clickhouse";
 import { mssqlViews } from "./mssql";
 import { mysqlViews } from "./mysql";
@@ -48,9 +44,6 @@ type QueryCosts = Pick<QueryStat, "costs">;
 type QueryExecutionWindow = { bytes_read: number; memory: number; p95: number | null };
 
 export type NativeEngineViews = {
-  matchesPlanPaste?: (text: string) => boolean;
-  defaultSchema?: string;
-  workloadReadNote?: (capability: Capability) => string | undefined;
   waitHistoryReason?: (snapshot: Pick<Snapshot, "sources">) => string | undefined;
   hasOperationalHealth?: (report: Report) => boolean;
   OperationalHealthLeadCards?: ComponentType<{ report: Report }>;
@@ -92,43 +85,6 @@ export type NativeEngineViews = {
   resolveNodeHealthSummary?: (snapshot: Pick<Snapshot, "server" | "observations" | "sources">) => "available" | "unavailable" | null;
 };
 
-/** A product controls branding and editor presentation. Only an engine can own native evidence panels. */
-type ProductUi = Readonly<{
-  logo: string;
-  editor: (languages: typeof import("@codemirror/lang-sql")) => SQLDialect;
-  fileSecurityNotice?: string;
-}>;
-
-// Vite resolves these assets in the browser. Node-side evidence fixtures also import them.
-function asset(url: URL): string {
-  return url.protocol === "file:" ? decodeURIComponent(url.pathname) : url.href;
-}
-
-const PRODUCTS: Partial<Record<DatabaseProduct, ProductUi>> = {
-  mssql: { logo: asset(new URL("../../../assets/providers/mssql.svg", import.meta.url)), editor: (languages) => languages.MSSQL },
-  postgres: { logo: asset(new URL("../../../assets/providers/postgres.svg", import.meta.url)), editor: (languages) => languages.PostgreSQL },
-  timescale: { logo: asset(new URL("../../../assets/providers/timescale.svg", import.meta.url)), editor: (languages) => languages.PostgreSQL },
-  mysql: { logo: asset(new URL("../../../assets/providers/mysql.svg", import.meta.url)), editor: (languages) => languages.MySQL },
-  mariadb: { logo: asset(new URL("../../../assets/providers/mariadb.svg", import.meta.url)), editor: (languages) => languages.MariaSQL },
-  yugabyte: { logo: asset(new URL("../../../assets/providers/yugabyte.svg", import.meta.url)), editor: (languages) => languages.PostgreSQL },
-  clickhouse: { logo: asset(new URL("../../../assets/providers/clickhouse.svg", import.meta.url)), editor: (languages) => languages.StandardSQL },
-  sqlite: { logo: asset(new URL("../../../assets/providers/sqlite.svg", import.meta.url)), editor: (languages) => languages.SQLite, fileSecurityNotice: key("ui.connection_security.sqlite") },
-};
-for (const presentation of Object.values(PRODUCTS)) Object.freeze(presentation);
-
-function presentation(engine: Engine, product: DatabaseProduct): ProductUi | undefined {
-  if (!admitEngine(engine)?.products.some(({ id }) => id === product)) return undefined;
-  return Object.hasOwn(PRODUCTS, product) ? PRODUCTS[product] : undefined;
-}
-
-export function productUi(engine: Engine, product?: string | null): ProductUi | undefined {
-  return presentation(engine, databaseProduct(engine, product));
-}
-
-export function engineBadgeLogo(engine: Engine, product: DatabaseProduct): string | undefined {
-  return presentation(engine, product)?.logo;
-}
-
 const PANELS: Partial<Record<Engine, Readonly<NativeEngineViews>>> = {
   mssql: mssqlViews,
   postgres: postgresViews,
@@ -144,21 +100,6 @@ const EMPTY_VIEWS: Readonly<NativeEngineViews> = Object.freeze({});
 export function engineViews(engine: Engine): Readonly<NativeEngineViews> | undefined {
   if (!admitEngine(engine)) return undefined;
   return Object.hasOwn(PANELS, engine) ? PANELS[engine] : EMPTY_VIEWS;
-}
-
-/** A clipboard hint only. The admitted parser still decides whether the text is a plan. */
-export function looksLikePlan(text: string): boolean {
-  const trimmed = text.trimStart();
-  return ENGINES.some((engine) => engineViews(engine)?.matchesPlanPaste?.(trimmed) === true);
-}
-
-export function workloadReadNote(capability: Capability | null | undefined): string | undefined {
-  if (!capability) return undefined;
-  for (const engine of ENGINES) {
-    const note = engineViews(engine)?.workloadReadNote?.(capability);
-    if (note !== undefined) return note;
-  }
-  return undefined;
 }
 
 export function healthLeadPanelFor(engine?: Engine): ComponentType<{ snapshot: Snapshot }> | undefined {

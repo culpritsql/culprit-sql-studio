@@ -1,5 +1,5 @@
 import { sectionBody } from "../lib/report-sections";
-import { extractNativeActivityHistory, extractNativeJobs, resolveNativeNodeHealthSummary, workloadReadNote } from "./engine-registry";
+import { extractNativeActivityHistory, extractNativeJobs, resolveNativeNodeHealthSummary } from "./engine-registry";
 import { JobComparisonContext } from "./report-evidence";
 import { GitCompareArrows, Search } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
@@ -8,7 +8,7 @@ import type { ChangeRequest } from "../gen/ChangeRequest";
 import type { Finding } from "../gen/Finding";
 import type { Report } from "../gen/Report";
 import { ago, byPeriod, bytes, count, duration, percent } from "../lib/format";
-import { workloadSource, windowPhrase, windowUnknown } from "../lib/rates";
+import { workloadReadNote, workloadSource, windowPhrase, windowUnknown } from "../lib/rates";
 import { useHotkeys } from "../lib/hotkeys";
 import { key, t, useLanguage } from "../lib/i18n";
 import { changeRequest, setState, useStore } from "../lib/store";

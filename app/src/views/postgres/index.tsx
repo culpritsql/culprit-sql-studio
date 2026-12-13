@@ -88,12 +88,6 @@ function PostgresMetadata({ row }: { row: PostgresLogFailureObservation }) {
 }
 
 export const postgresViews: NativeEngineViews = {
-  defaultSchema: "public",
-  workloadReadNote: (capability) => {
-    if (capability === "statement-stats") return t("ui.workload_unlock.reads_only.pg_stat_statements");
-    return undefined;
-  },
-  matchesPlanPaste: (text) => /"Plan"\s*:\s*\{/.test(text) || /\(cost=[\d.]+\.\.[\d.]+ rows=/.test(text),
   CountedDeadlockDetails,
   SchemaTableFacts: TableSignalFacts,
   hasOperationalHealth: (report: Report) => postgresMultixacts(report.snapshot).length > 0,

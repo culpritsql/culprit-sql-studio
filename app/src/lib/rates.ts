@@ -1,3 +1,6 @@
+import type { Capability } from "../gen/Capability";
+import { admittedAdapters } from "./engine-adapters";
+import * as readNotes from "./providers/workload";
 import type { QueryStat } from "../gen/QueryStat";
 import type { StatementAssessment } from "../gen/StatementAssessment";
 import type { StatementActivity } from "../gen/StatementActivity";
@@ -15,6 +18,15 @@ export function workloadKind(w: Workload): WorkloadKind | null {
 /** The reader's label, separate from the stable source used to compare counters. */
 export function workloadSource(w: Workload): string {
   return w.source_label?.text ?? w.source;
+}
+
+export function workloadReadNote(capability: Capability | null | undefined): string | undefined {
+  if (!capability) return undefined;
+  for (const readNote of admittedAdapters(readNotes)) {
+    const note = readNote(capability);
+    if (note !== undefined) return note;
+  }
+  return undefined;
 }
 
 export type Honest = {

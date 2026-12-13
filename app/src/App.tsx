@@ -14,7 +14,6 @@ import { editorScope } from "./lib/editor-tabs";
 import { when, windowSpan } from "./lib/format";
 import { useHotkeys } from "./lib/hotkeys";
 import { installPlanPaste } from "./lib/plans";
-import { looksLikePlan } from "./views/engine-registry";
 import { getState, lastConnection, loadConnections, notifyError, onScanFailureDisplay, openConnection, scan, setState, useStore, type View } from "./lib/store";
 import { Connections } from "./views/Connections";
 import { Live, openDeadlockGraphs } from "./views/Live";
@@ -78,7 +77,7 @@ export function App() {
   const connectionListFailure = useStore((s) => s.connectionListFailure);
   useEffect(() => onScanFailureDisplay(setScanFailure), []);
 
-  useEffect(() => installPlanPaste(() => getState().view, looksLikePlan), []);
+  useEffect(() => installPlanPaste(() => getState().view), []);
   useEffect(() => startUpdateChecks(), []);
 
   useEffect(() => {

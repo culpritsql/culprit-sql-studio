@@ -9,7 +9,7 @@ import type { Report } from "../gen/Report";
 import type { Snapshot } from "../gen/Snapshot";
 import type { TableStat } from "../gen/TableStat";
 import { admitEngine, ENGINES } from "../lib/engines";
-import { planFileAccept } from "../lib/plans";
+import { engineBadgeLogo, productUi } from "../lib/product-ui";
 import { seventh, withSeventhProfile } from "../test/seventh-engine";
 import { readsPerRun, resourceValue } from "./query-measurements";
 import { partial } from "../test/fixtures";
@@ -19,7 +19,7 @@ import {
   archiveLookupPanels, archivePanels, extractNativeActivityHistory, extractNativeCleanupReads,
   extractNativeFailures, extractNativeJobs, extractNativeSessionMemory, fromNativeFailureFact,
   fromNativeJobsFact, hasNativeHealthEvidence, hasNativeHealthReadIssue, hasNativeInstanceResourceOriginals,
-  engineBadgeLogo, productUi, engineViews, looksLikePlan, hasNativeOperationalHealth, hasNativeTerminationHistory, healthLeadPanelFor, matchNativeCleanupFact,
+  engineViews, hasNativeOperationalHealth, hasNativeTerminationHistory, healthLeadPanelFor, matchNativeCleanupFact,
   matchNativeFailureRow, matchNativeJobEntry, NativeHealthPanels, NativeOperationalHealthCards,
   NativeOperationalHealthDetails, NativeOperationalHealthLeadCards, NativeQueryWork, NativeSchemaIndexRows,
   NativeSchemaTableHeaderPanels, renderNativeJobExecutionTime, resolveNativeJobsHeader, resolveNativeNodeHealthSummary,
@@ -145,17 +145,4 @@ test("an admitted engine can have a complete profile and an empty native registr
     expect(healthLeadPanelFor(seventh)).toBeUndefined();
     expect(engineViews(engine)).toBeUndefined();
   });
-});
-
-test("registered clipboard hints preserve native plan detection and the generated file choices", () => {
-  for (const text of [
-    "   <ShowPlanXML />",
-    '[{"Plan": {"Node Type": "Seq Scan"}}]',
-    '{"query_block": {}}',
-    'Seq Scan (cost=0.00..1.07 rows=7 width=12)',
-    'EXPLAIN: -> Table scan on orders (cost=0.4 rows=1)',
-    'QUERY PLAN\n`--SCAN orders',
-  ]) expect(looksLikePlan(text), text).toBe(true);
-  expect(looksLikePlan("SELECT id FROM orders")).toBe(false);
-  expect(planFileAccept()).toBe(".sqlplan,.json,.txt,.xml");
 });
