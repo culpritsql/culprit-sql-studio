@@ -116,8 +116,6 @@ PageServerReadReport.ts
 PageTaskHolderFocus.ts
 PageWaitWriterExplanation.ts PageWaitWriterFocus.ts PageWaitWriterReport.ts
 ParallelWorkerCounts.ts
-PerformanceCounterAvailability.ts PerformanceCounterEntry.ts
-PerformanceCounterReport.ts
 PlanHistory.ts PlanIndexUse.ts
 PopulationSnapshots.ts PostgresAnswer.ts
 PostgresCopyWorkObservation.ts
