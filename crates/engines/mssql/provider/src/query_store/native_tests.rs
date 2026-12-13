@@ -441,7 +441,7 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
             && row.scope == MeasurementScope::Server
             && row.counts().into_iter().any(|count| count > 0)
     }));
-    let sampled = crate::pressure::sample(&mut wait_reader, false, 1).await.unwrap();
+    let sampled = crate::pressure::sample(&mut wait_reader, crate::waits::Scope::Server, 1).await.unwrap();
     assert!(sampled.seconds >= 1.0);
     assert!(sampled.categories.iter().all(|row| row.wait_ms.is_some_and(|ms| ms.is_finite() && ms >= 0.0)));
     assert_eq!(wait_reader.close().await, SourceShutdown::Quiescent);
