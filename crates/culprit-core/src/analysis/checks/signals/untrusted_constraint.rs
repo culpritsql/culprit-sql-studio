@@ -47,24 +47,27 @@ fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::e
 #[cfg(test)]
 mod tests {
     use super::untrusted_constraint_info;
-    use culprit_model::{Profile, Roster, profile::CapabilityProfile};
+    use culprit_model::{Profile, Roster, profile::ReportingProfile};
     use culprit_postgres_portable::PROFILE as RELATIONAL;
     use culprit_sqlite_portable::PROFILE as FILE;
 
-    const fn borrow_check_switches(owner: &Profile, other: &Profile) -> CapabilityProfile {
-        CapabilityProfile { check_support: other.capabilities.check_support, ..*owner.capabilities }
-    }
-
     #[test]
     fn constraint_checks_follow_validation_support_independently_of_query_families() {
-        static VALIDATION_ONLY: Profile =
-            Profile { capabilities: &borrow_check_switches(&RELATIONAL, &FILE), ..RELATIONAL };
-        static OTHER_CHECKS_ONLY: Profile =
-            Profile { capabilities: &borrow_check_switches(&FILE, &RELATIONAL), ..FILE };
-        let roster = Roster::new([&VALIDATION_ONLY, &OTHER_CHECKS_ONLY], &[]).unwrap();
+        static VALIDATION_ONLY: Profile = Profile {
+            reporting: &ReportingProfile { query_family_grouping: None, ..*RELATIONAL.reporting },
+            ..RELATIONAL
+        };
+        static GROUPING_ONLY: Profile = Profile {
+            reporting: &ReportingProfile {
+                query_family_grouping: RELATIONAL.reporting.query_family_grouping,
+                ..*FILE.reporting
+            },
+            ..FILE
+        };
+        let roster = Roster::new([&VALIDATION_ONLY, &GROUPING_ONLY], &[]).unwrap();
         let info = untrusted_constraint_info(crate::CheckEngines::Admitted(&roster));
         assert_eq!(info.engines, vec![VALIDATION_ONLY.id.clone()]);
         let families = crate::analysis::checks::tuning::query_family_info(crate::CheckEngines::Admitted(&roster));
-        assert_eq!(families.engines, vec![OTHER_CHECKS_ONLY.id.clone()]);
+        assert_eq!(families.engines, vec![GROUPING_ONLY.id.clone()]);
     }
 }
