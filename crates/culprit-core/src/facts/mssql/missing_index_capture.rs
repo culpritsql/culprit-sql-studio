@@ -1,5 +1,7 @@
 //! Scope native optimizer advice to the same database and retain association and visibility gaps.
 
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::{EngineFact, MssqlFact};
 use crate::{
     Observation, ObservationBody,

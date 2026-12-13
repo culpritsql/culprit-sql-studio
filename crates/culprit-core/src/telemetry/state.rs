@@ -1,6 +1,10 @@
 //! Point observations retain native facts and per-source coverage, independently of displayed wording.
+
+use culprit_postgres_knowledge::source_question::DatasetRules as PostgresDatasetRules;
+
 use super::{CollectionDescription, CollectionRequest, Deserialize, Result, Serialize, SourceObservation, TS};
 use culprit_model::error_detail::CollectionStop;
+use culprit_mssql::dataset::DatasetRules;
 use culprit_protocol::{CollectionSubject, SourcePartition, TelemetryStream};
 #[cfg(test)]
 use {
@@ -15,9 +19,9 @@ use {
 mod mssql;
 #[cfg(test)]
 use culprit_model::{coverage::SourceState, error::ErrorCode};
+use culprit_mssql_portable::capture::MssqlDataset;
 pub use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
-pub use culprit_postgres_knowledge::source_question::PostgresDataset;
-pub use mssql::MssqlDataset;
+use culprit_postgres_portable::capture::PostgresDataset;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]

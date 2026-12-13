@@ -4,8 +4,8 @@ use crate::telemetry::valid_key;
 #[cfg(test)]
 use {
     super::{
-        CollectionDescription, ExportedRecord, MssqlDataset, NativeForcedPlan, NativeQueryHint, SnapshotDataset,
-        SourceObservation, StateSnapshotDescription, TelemetryRecord,
+        CollectionDescription, ExportedRecord, NativeForcedPlan, NativeQueryHint, SnapshotDataset, SourceObservation,
+        StateSnapshotDescription, TelemetryRecord,
     },
     culprit_model::{
         CaptureIdentity,
@@ -13,6 +13,7 @@ use {
         plan::{DefinitionPayload, REDACTION_VERSION},
         time::SourceContinuity,
     },
+    culprit_mssql_portable::capture::MssqlDataset,
     culprit_protocol::DefinitionContentKind,
 };
 

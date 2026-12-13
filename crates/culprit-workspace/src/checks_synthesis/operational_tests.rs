@@ -27,12 +27,12 @@ use culprit_protocol::{
 use crate::capture_fixtures::ReadOnlyFixture;
 use crate::capture_fixtures::blocking::BlockingCase;
 use crate::capture_fixtures::cleanup::CleanupCase;
-use culprit_core::telemetry::MssqlDataset;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_evidence::analytical::evidence::EvidenceReader;
 use culprit_evidence::analytical::indexes::ProjectionIndexes;
 use culprit_evidence::delivery::recovery::reopen;
+use culprit_mssql_portable::capture::MssqlDataset;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const RECORDED_AT: &str = "2020-01-01T12:02:00Z";

@@ -3,7 +3,6 @@ use super::{
     table_memory_context, table_memory_point_fits_source,
 };
 use crate::telemetry::CollectionSelection;
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
     CapturedOperationalRead, CapturedSnapshotPosition, CollectionRequest, ExportedRecord, FocusedRecipeKind,
     MAX_RECORDED_OPERATIONAL_READS, RecipeSelector, RecordedOperationalRead, SourceObservation,
@@ -14,6 +13,7 @@ use culprit_model::{
     CaptureIdentity, CaptureRevision, NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage,
 };
 use culprit_model::{error_detail::DeliveryProblem, plan::digest};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionTarget, SourcePartition};
 use culprit_protocol::{CollectionSubject, DiagnosticCaptureRef};
@@ -224,8 +224,10 @@ fn native_selection_is_explicit_and_does_not_widen_generic_snapshot_or_subject_a
     };
     assert!(request.validate().is_ok());
     assert!(
-        RecipeSelector::Focused(FocusedRecipeKind::Mssql(crate::telemetry::MssqlFocusedRecipeKind::TableMemory))
-            .matches(&request)
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            culprit_mssql_portable::capture::MssqlFocusedRecipeKind::TableMemory
+        ))
+        .matches(&request)
     );
     assert!(!RecipeSelector::Collection(request.collection()).matches(&request));
     let mut generic = request.clone();

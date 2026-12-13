@@ -1,5 +1,4 @@
 use super::{CollectionDescription, CollectionTarget, NativeReadContext, SourceObservation};
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{ActivityFrameEvidence, SnapshotDataset, StateSnapshotDescription};
 use culprit_model::coverage::SourceState;
 use culprit_model::identity::DatabaseIdentity;
@@ -7,6 +6,7 @@ use culprit_model::{
     ActivityKey, NativeActivityIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity,
     StateSourceCoverage,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::QueryHistoryPopulationBindingEntry;
 use culprit_protocol::SourcePartition;
 use culprit_protocol::{LocalResourceReadScope, NativeSourceReadScope, QueryHistoryPopulationBinding};

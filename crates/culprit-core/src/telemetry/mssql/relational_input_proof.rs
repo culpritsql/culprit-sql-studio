@@ -4,7 +4,6 @@ use super::{
     CollectionDescription, MssqlCachedDefinition, MssqlCurrentTypeSchema, MssqlRetainedPlanDefinition, Result,
     SnapshotDataset, parameter_context_matches_source,
 };
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{ObjectDefinitionFact, PagedCaptureHeader, SnapshotCaptureHeader, SourceObservation};
 use culprit_model::ObservationBounds;
 use culprit_mssql::plan_cache::definitions::MSSQL_RELATIONAL_INPUT_SCOPE_DOMAIN as SCOPE_DOMAIN;
@@ -12,6 +11,7 @@ pub use culprit_mssql::plan_cache::definitions::{
     MAX_MSSQL_RELATIONAL_INPUT_BINDINGS, MAX_MSSQL_RELATIONAL_INPUT_PROOF_BYTES, MssqlRelationalInputBinding,
     MssqlRelationalInputProof,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionStop;
 
 pub fn source_supports_relational_inputs(source: &CollectionDescription) -> bool {

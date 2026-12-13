@@ -5,8 +5,8 @@ use super::{
     TelemetryRecord,
 };
 use crate::capture_fixtures::fixture;
-use culprit_core::telemetry::MssqlDataset;
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity, workload::StatementOrigin};
+use culprit_mssql_portable::capture::MssqlDataset;
 
 pub fn cached_runtime_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
     [None, Some("0"), Some("9007199254740993")]

@@ -4,7 +4,6 @@ use super::{
     SnapshotDataset, cached_plan_proofs_match, cached_relational_inputs_match, retained_relational_inputs_match,
 };
 use crate::telemetry::MssqlCurrentTypeSchemaStatus;
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
     CachedStatementContext, CachedStatementIdentity, ObjectDefinitionFact, ObjectDefinitionRecord,
     PagedSnapshotDescription, SourceObservation, StateSnapshotDescription, TelemetryRecord,
@@ -18,6 +17,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     workload::StatementOrigin,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 fn source(dataset: SnapshotDataset) -> CollectionDescription {

@@ -1,6 +1,5 @@
 use super::{YugabyteBinding, YugabyteProvider};
 use culprit_core::TelemetryProvider;
-use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Provider, telemetry::*};
 use culprit_model::error::ErrorCode;
 use culprit_model::{
@@ -8,6 +7,7 @@ use culprit_model::{
     runtime_measurement::{RuntimeMetricKey, RuntimeMetricUnit},
 };
 use culprit_model::{Environment, MeasurementScope};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::{ActivityBlockingStatus, ActivityPopulation, CollectionBudget, SourceShutdown};

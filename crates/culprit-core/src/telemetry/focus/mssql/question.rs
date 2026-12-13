@@ -1,12 +1,14 @@
 use super::super::{
     ActivityRequestFocus, ActivityWaitFocus, CollectionDescription, Deserialize, DiagnosticEvidenceRef,
-    DiagnosticFocus, MssqlFocusedRecipeKind, Serialize, SourcePartition, TS,
+    DiagnosticFocus, Serialize, SourcePartition, TS,
 };
 use crate::telemetry::{
-    CollectionSelection, DiagnosticEpisode, FocusedRecipeKind, MssqlDataset, PageTaskHolderFocus, PageWaitWriterFocus,
+    CollectionSelection, DiagnosticEpisode, FocusedRecipeKind, PageTaskHolderFocus, PageWaitWriterFocus,
     RecipeSelector, SnapshotDataset, SnapshotSelectionFocus,
 };
 use culprit_mssql::request_work::page_waits::capture::ActivityRequestSelector;
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::capture::MssqlFocusedRecipeKind;
 use culprit_protocol::NativeReadContext;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

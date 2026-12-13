@@ -1,5 +1,7 @@
 //! Seal and reopen an actual native suspect-page history point after exact controlled seeding.
 
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::OwnedCaptures;
 use crate::registry::mssql::native_captures::Captured;
 use culprit_core::telemetry::*;

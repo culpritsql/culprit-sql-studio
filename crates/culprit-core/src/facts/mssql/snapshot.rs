@@ -1,5 +1,7 @@
 //! Typed SQL Server snapshot accessors over [`crate::SnapshotDraft::observations`].
 
+use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
+
 use super::MssqlFact;
 use crate::facts::EngineFact;
 use crate::operations::MemoryFailureSnapshot;

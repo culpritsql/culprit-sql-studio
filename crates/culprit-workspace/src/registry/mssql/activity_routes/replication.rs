@@ -1,5 +1,7 @@
 //! Composed replication binding, export receipts and scope checks through the installed SQL Server binding.
 
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use crate::registry::mssql::MssqlBinding;
 use culprit_core::{
     TelemetryProvider,

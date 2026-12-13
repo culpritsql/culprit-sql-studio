@@ -1,6 +1,7 @@
 use super::*;
 use culprit_core::evidence::RecoveryRecords;
 use culprit_model::{CaptureIdentity, plan::digest};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::TelemetryStream;
 
 #[tokio::test]

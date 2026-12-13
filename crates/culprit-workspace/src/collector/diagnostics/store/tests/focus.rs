@@ -1,7 +1,7 @@
 use super::*;
-use culprit_core::telemetry::MssqlDataset;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::{coverage::StateSourceCoverage, identity::NativeIdentity, plan::digest, time::SourceContinuity};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{
     CollectionStatus, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle, MAX_DIAGNOSTIC_EPISODES,
     OutboxCaptureState, OutboxLimits, SourceWorkState, collector_fleet::DiagnosticAnalysisIssue,

@@ -3,12 +3,12 @@ use super::{
     NativeReadSettlement, NativeReadWorkIssue, NativeReadWorkState, NativeSessionIntervalSummary,
     NativeSessionReadSummary, NativeSessionReadWork, SessionReadSource,
 };
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
     CollectionDescription, ReadWorkMetrics, SnapshotDataset, SourceObservation, StateSnapshotDescription,
 };
 use culprit_model::plan::{DefinitionPayload, REDACTION_VERSION, digest};
 use culprit_model::{NativeActivityIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::ReadQueryMetrics;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 

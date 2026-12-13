@@ -1,5 +1,7 @@
 //! Keep the sealed candidate roster and canonical size checks with the host's writer question.
 
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::{MssqlFact, bind_activity_point, page_wait_lookup};
 use crate::{
     Observation,

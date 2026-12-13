@@ -5,12 +5,12 @@ use super::{
     cached_payload_sql, hydration_native_inputs, qualified_source,
 };
 use culprit_core::telemetry::MssqlCurrentTypeSchemaStatus;
-use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::{
     MssqlCurrentTableType, MssqlCurrentTypeColumn, MssqlCurrentTypeIndex, MssqlCurrentTypeModule,
     MssqlCurrentTypeParameter, MssqlCurrentTypeSchema, MssqlRelationalInputBinding,
 };
 use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::{MssqlCatalogIndexColumn, MssqlObjectIdentity};
 
 pub fn object_definition_bound_join_evidence() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {

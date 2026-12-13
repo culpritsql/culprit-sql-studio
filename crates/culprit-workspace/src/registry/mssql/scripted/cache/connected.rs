@@ -1,5 +1,6 @@
 use super::*;
 use CacheRead::{Definitions as CachedDefinitions, RetainedPlans, Runtime as CachedRuntime};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
 #[derive(Clone, Copy)]
 enum Owner {

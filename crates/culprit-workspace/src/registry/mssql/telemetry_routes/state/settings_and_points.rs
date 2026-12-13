@@ -7,6 +7,7 @@ use culprit_model::{
     time::ResetMarker,
 };
 use culprit_mssql::{catalog::settings::bounded_budget as settings_budget, resources::counter_capture::wait_budget};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
 
 fn framed_settings_row(row: NativeRow) -> NativeRow {

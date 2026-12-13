@@ -5,7 +5,6 @@ use super::{
     PageWaitRelation, PageWaitRequestState, PayloadUnavailable, SnapshotDataset, SourceContinuity, SourceObservation,
     SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest, frame, observe,
 };
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{ActivityWaitFocus, ActivityWaitFocusResult};
 use crate::telemetry::{
     BuiltinRecipeSafety, CollectionManifest, CollectionRequest, CollectionSelection, DiagnosticInvestigationIntent,
@@ -16,6 +15,7 @@ use crate::telemetry::{
 use culprit_model::ComponentVersion;
 use culprit_model::native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet};
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::ReadQueryMetrics;
 use culprit_protocol::{
     CollectedFile, CollectionBudget, CollectionStatus, CollectionStop, CollectionSubject, EXPORT_FORMAT_VERSION,
@@ -113,7 +113,9 @@ fn scenario() -> Scenario {
     let component = ComponentVersion::package("fixture-native-reader", "1.0.0", Some("native-reader-build-42"));
     let receipt = RecipeCostReceipt {
         purpose: RecipePurpose::Investigation,
-        selector: RecipeSelector::Focused(FocusedRecipeKind::Mssql(crate::telemetry::MssqlFocusedRecipeKind::PageWait)),
+        selector: RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWait,
+        )),
         recipe_id: "fixture.page-wait-focus".into(),
         recipe_version: 1,
         scope: episode.scope.clone().into(),
@@ -151,7 +153,9 @@ fn scenario() -> Scenario {
         id: receipt.recipe_id.clone(),
         version: receipt.recipe_version,
         purpose: RecipePurpose::Investigation,
-        selector: RecipeSelector::Focused(FocusedRecipeKind::Mssql(crate::telemetry::MssqlFocusedRecipeKind::PageWait)),
+        selector: RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWait,
+        )),
         subjects: vec![RecipeSubject::Database],
         budget: CollectionBudget::default(),
         admission: RecipeAdmission::Measured(Box::new(receipt)),
@@ -690,13 +694,15 @@ fn activity_scope(receipt: &mut RecipeCostReceipt) -> &mut DiagnosticScope {
 fn task_holder_cost_receipts_share_the_existing_scoped_identity_and_settled_accounting_requirements() {
     let mut case = scenario();
     case.recipe.id = "fixture.page-task-holder-cost".into();
-    case.recipe.selector =
-        RecipeSelector::Focused(FocusedRecipeKind::Mssql(crate::telemetry::MssqlFocusedRecipeKind::PageTaskHolders));
+    case.recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+        culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageTaskHolders,
+    ));
     let id = case.recipe.id.clone();
     let receipt = case.receipt();
     receipt.recipe_id = id;
-    receipt.selector =
-        RecipeSelector::Focused(FocusedRecipeKind::Mssql(crate::telemetry::MssqlFocusedRecipeKind::PageTaskHolders));
+    receipt.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+        culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageTaskHolders,
+    ));
     assert!(receipt.is_valid(), "bounded structural evidence alone never grants native admission");
     assert!(case.recipe.is_valid());
     let RecipeAdmission::Measured(receipt) = &case.recipe.admission else { panic!() };
@@ -712,8 +718,9 @@ fn task_holder_cost_receipts_share_the_existing_scoped_identity_and_settled_acco
         assert!(!invalid.is_valid(), "{defect}");
     }
     let mut unsupported = (**receipt).clone();
-    unsupported.selector =
-        RecipeSelector::Focused(FocusedRecipeKind::Mssql(crate::telemetry::MssqlFocusedRecipeKind::CacheEntryMemory));
+    unsupported.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+        culprit_mssql_portable::capture::MssqlFocusedRecipeKind::CacheEntryMemory,
+    ));
     assert!(!unsupported.is_valid(), "a cache lookup has no incident-triggered focused-intent cost contract");
 }
 

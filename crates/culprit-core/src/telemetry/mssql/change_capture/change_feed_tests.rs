@@ -1,11 +1,13 @@
-use super::MssqlChangeCaptureFamily;
 use super::{CollectionDescription, Result, change_feed_from_original, test_context};
-use crate::telemetry::{MssqlDataset, SnapshotDataset, SourceObservation, StateSnapshotDescription};
+use crate::telemetry::{SnapshotDataset, SourceObservation, StateSnapshotDescription};
 use culprit_model::t;
 use culprit_model::{
     ErrorCode, SourceContinuity, SourceState, StateSourceCoverage, sections::change_capture::ChangeCaptureEntryKind,
 };
+use culprit_mssql::operations::change_capture::ChangeCaptureSource;
 use culprit_mssql::operations::change_feed::{ChangeFeedReport, MssqlChangeFeedData, MssqlChangeFeedObservation};
+use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionTarget;
 use culprit_protocol::SourcePartition;
 

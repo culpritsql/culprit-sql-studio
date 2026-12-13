@@ -1,5 +1,7 @@
 //! Shared execution is separately qualified; its result still belongs to the original database incident.
 
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::{
     runtime::Runtime,
     support::{Harness, capture_frame},

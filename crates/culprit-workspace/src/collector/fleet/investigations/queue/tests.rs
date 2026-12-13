@@ -12,7 +12,6 @@ use crate::collector::fleet::investigations::tests::support::Harness;
 use crate::collector::fleet::investigations::tests::support::capture_frame;
 use crate::collector::fleet::scheduler::Outcome;
 use crate::collector::fleet::scheduler::Work;
-use culprit_core::telemetry::MssqlDataset;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead as _;
 use culprit_model::{
@@ -21,6 +20,7 @@ use culprit_model::{
     plan::digest,
     time::SourceContinuity,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{
     DiagnosticAnalysisStatus, DiagnosticLifecycle, OutboxLimits, SourceWorkState,
     collector_fleet::DiagnosticAnalysisIssue,

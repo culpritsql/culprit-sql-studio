@@ -80,7 +80,7 @@ pub(in crate::collector::fleet::investigations) async fn paired_harness() -> Har
     let recipe = &mut harness.backend.recipe;
     recipe.id = "fixture.task-holders".into();
     recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-        culprit_core::telemetry::MssqlFocusedRecipeKind::PageTaskHolders,
+        culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageTaskHolders,
     ));
     let RecipeAdmission::Measured(receipt) = &mut recipe.admission else { panic!() };
     receipt.recipe_id = recipe.id.clone();

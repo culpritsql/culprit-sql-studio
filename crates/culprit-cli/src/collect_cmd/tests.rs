@@ -1,4 +1,5 @@
-use culprit_core::telemetry::{MssqlDataset, MysqlDataset};
+use culprit_core::telemetry::MysqlDataset;
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionBudget;
 #[test]
 fn an_explicit_selection_file_never_falls_back_to_default_history_or_echoes_its_contents() {

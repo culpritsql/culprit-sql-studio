@@ -14,7 +14,6 @@ use crate::capture_fixtures::{
     relational_input_question::relational_input_question_fixture,
 };
 use culprit_core::evidence::EvidenceCapture;
-use culprit_core::telemetry::MssqlQuestion;
 use culprit_model::plan::digest;
 use culprit_model::{
     Severity,
@@ -31,6 +30,7 @@ use culprit_model::{
     t,
     time::SourceContinuity,
 };
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_plans::{ScenarioKind, plan_compare::NativeRuntimeInputRelation};
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::EvidenceGapReason;

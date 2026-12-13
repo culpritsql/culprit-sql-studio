@@ -1,5 +1,5 @@
 use super::{CollectionDescription, NativeReadContext, Result, cdc_from_original, test_context};
-use crate::telemetry::{MssqlDataset, SnapshotDataset, SourceObservation, StateSnapshotDescription};
+use crate::telemetry::{SnapshotDataset, SourceObservation, StateSnapshotDescription};
 use culprit_model::t;
 use culprit_model::time::ResetMarker;
 use culprit_model::{
@@ -9,6 +9,7 @@ use culprit_mssql::operations::cdc::{
     CdcReport, MSSQL_CDC_ERRORS_SOURCE, MSSQL_CDC_SCANS_SOURCE, MSSQL_CDC_STATUS_SOURCE, MssqlCdcData, MssqlCdcError,
     MssqlCdcObservation, MssqlCdcPermission, MssqlCdcScanSession, MssqlCdcStatus,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionTarget;
 use culprit_protocol::SourcePartition;
 

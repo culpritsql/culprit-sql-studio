@@ -10,8 +10,6 @@ use crate::capture_fixtures::{
     activity::activity_observation,
     investigations::{memory::request_memory_investigation_fixture, shared::shared_investigation_fixture},
 };
-use culprit_core::telemetry::MssqlDataset;
-use culprit_core::telemetry::MssqlQuestion;
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::MeasurementScope;
 use culprit_model::{
@@ -23,6 +21,8 @@ use culprit_model::{
     runtime_measurement::MeasurementValue,
     time::SourceContinuity,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
     ActivityWaitClass, ActivityWaitOwner, DiagnosticEvidenceRef, NativeReadContext, SourcePartition,
 };
@@ -338,11 +338,12 @@ pub fn assert_worker_starvation_capture(
 #[cfg(test)]
 mod tests {
     use super::{
-        ExportedRecord, MssqlPrerequisite, MssqlQuestion, SourceReadExecutionScope, SourceReadFocus,
-        SourceReadPrerequisite, SourceReadQuestion,
+        ExportedRecord, MssqlPrerequisite, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite,
+        SourceReadQuestion,
     };
     use crate::capture_fixtures::worker_starvation::worker_starvation_basis;
     use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest};
+    use culprit_mssql_portable::capture::MssqlQuestion;
     use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, SourcePartition};
     #[test]
     fn worker_basis_declares_its_actual_controlled_native_owner_before_canonical_receipts_and_refuses_unknowns() {

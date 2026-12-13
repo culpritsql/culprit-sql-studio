@@ -39,3 +39,6 @@ pub fn is_established_login_time(value: &str) -> bool {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod reports;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub mod capture;

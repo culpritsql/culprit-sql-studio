@@ -1,5 +1,7 @@
 //! The actual streamed owner consumes controlled protocol rows; no durable parent/native cost is qualified.
 
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::*;
 use culprit_model::{
     CaptureIdentity, CaptureRevision,

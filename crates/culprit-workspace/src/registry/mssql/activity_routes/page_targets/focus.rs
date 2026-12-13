@@ -1,5 +1,7 @@
 //! Composed focus admission and bound page-wait snapshot redaction through `MssqlBinding`.
 
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::{capture_page_waits, wait_focus_from};
 use crate::registry::mssql::MssqlBinding;
 use culprit_core::{

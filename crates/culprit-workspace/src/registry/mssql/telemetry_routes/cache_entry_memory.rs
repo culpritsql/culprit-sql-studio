@@ -1,5 +1,7 @@
 //! Composed SQL Server cache-entry-memory tests driven through the installed SQL Server binding.
 
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::*;
 use culprit_core::facts::{EngineFact, MssqlFact};
 use culprit_model::{coverage::SourceState, error_detail::CollectionStop};

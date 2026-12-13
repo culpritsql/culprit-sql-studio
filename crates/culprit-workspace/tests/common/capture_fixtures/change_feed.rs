@@ -1,14 +1,15 @@
 //! Synthetic original change-feed points; these do not attest native support or collection cost.
 use super::{
     CollectionDescription, MSSQL_CHANGE_FEED_ERRORS_SOURCE, MSSQL_CHANGE_FEED_SCANS_SOURCE,
-    MSSQL_CHANGE_FEED_STATUS_SOURCE, MssqlChangeCaptureFamily, MssqlChangeFeedAvailability, MssqlChangeFeedData,
-    MssqlChangeFeedError, MssqlChangeFeedObservation, MssqlChangeFeedScanSession, SnapshotDataset, SourceObservation,
+    MSSQL_CHANGE_FEED_STATUS_SOURCE, MssqlChangeFeedAvailability, MssqlChangeFeedData, MssqlChangeFeedError,
+    MssqlChangeFeedObservation, MssqlChangeFeedScanSession, SnapshotDataset, SourceObservation,
     StateSnapshotDescription, TelemetryRecord, valid_change_capture_header,
 };
 pub use crate::fixture_admission::cases::ChangeFeedCase;
-use culprit_core::telemetry::MssqlDataset;
 use culprit_model::ErrorCode;
 use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop, time::SourceContinuity};
+use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
+use culprit_mssql_portable::capture::MssqlDataset;
 
 pub fn change_feed_evidence(case: ChangeFeedCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let context = crate::capture_fixtures::change_capture::context(case != ChangeFeedCase::Secondary);

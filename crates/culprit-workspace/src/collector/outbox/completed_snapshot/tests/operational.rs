@@ -1,10 +1,10 @@
 use super::*;
 use crate::collector::outbox::CompletedCaptureLookup;
-use culprit_core::telemetry::MssqlDataset;
 use culprit_model::{
     error_detail::{CollectionStop, DeliveryProblem, OutboxProblem},
     plan::digest,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{
     CollectionStatus, CollectionTarget, DiagnosticCaptureRef, OutboxCaptureState, SourceShutdown,
     collector_fleet::DiagnosticAttemptReceipt,

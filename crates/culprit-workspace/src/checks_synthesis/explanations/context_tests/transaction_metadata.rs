@@ -4,7 +4,6 @@ use crate::capture_fixtures::transaction_metadata::transaction_metadata_answer;
 use crate::capture_fixtures::transaction_metadata::transaction_metadata_original;
 use crate::capture_fixtures::transaction_metadata::transaction_metadata_result;
 use culprit_core::evidence::EvidenceCapture;
-use culprit_core::telemetry::PostgresQuestion;
 use culprit_model::{
     coverage::{SourceState, StateSourceCoverage},
     derived_diagnosis::DerivedAttributionStatus,
@@ -12,6 +11,7 @@ use culprit_model::{
     plan::{ActivityClient, PayloadUnavailable},
     t,
 };
+use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::{ActivityBlockingStatus, DiagnosticLifecycle, collector_fleet::ActivityPolicy};
 async fn scenario(case: Case, sequence: u64) -> (EvidenceCapture, EvidenceCapture, DiagnosticEpisode) {
     let (basis, result, episode, _) = scenario_with_slru(case, sequence, None).await;

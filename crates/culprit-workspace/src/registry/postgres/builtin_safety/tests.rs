@@ -27,7 +27,7 @@ fn only_the_exact_reader_policies_are_source_validated_and_neither_is_measured()
                 "budget" => changed.budget.max_queries += 1,
                 "selector" => {
                     changed.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-                        culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitTasks,
+                        culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitTasks,
                     ))
                 }
                 "version" => changed.version += 1,

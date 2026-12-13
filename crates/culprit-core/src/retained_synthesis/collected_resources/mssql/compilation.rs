@@ -4,10 +4,10 @@ use crate::collected_resource_analysis::CollectedCompilationAnalysis;
 use crate::retained_synthesis::collected_resources::query_store_definitions::QueryStoreDefinitionCapture;
 use crate::retained_synthesis::collected_resources::*;
 use crate::retained_synthesis::remap_integrity;
-use crate::telemetry::MssqlDataset;
 use culprit_core::analysis::compilation::{CompilationEvidence, check_definition_binding};
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
+use culprit_mssql_portable::capture::MssqlDataset;
 
 pub fn compilation_in(
     capture: &EvidenceCapture,

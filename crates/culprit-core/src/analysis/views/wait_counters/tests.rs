@@ -5,6 +5,7 @@ use super::{
 use crate::SnapshotDraft as Snapshot;
 use crate::telemetry::*;
 use culprit_model::time::SourceContinuity;
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::SourcePartition;
 use std::time::{Duration, SystemTime};
 

@@ -6,11 +6,11 @@ use crate::collector::{
     outbox::{NativeQualificationDecision, NativeQualificationEvidence, NativeQualificationSource},
 };
 use crate::fixture_admission::recorded::{qualification, replica_activity_original};
-use culprit_core::telemetry::MssqlDataset;
-use culprit_core::telemetry::MssqlQuestion;
 use culprit_model::ComponentVersion;
 use culprit_model::Result;
 use culprit_model::{CaptureIdentity, error_detail::CollectionStop, plan::digest};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::RecipeQualificationGap;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, CollectionTarget, NativeSourceReadScope, SourceShutdown, TelemetryStream,

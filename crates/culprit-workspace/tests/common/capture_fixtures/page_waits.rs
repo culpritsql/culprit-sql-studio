@@ -8,13 +8,13 @@ use super::{
     classify_sql_server_page_header,
 };
 use crate::capture_fixtures::{Recovery, activity::activity_evidence_cases, activity_sample, fixture};
-use culprit_core::telemetry::MssqlDataset;
 use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
 use culprit_model::{
     coverage::StateSourceCoverage,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     plan::{DefinitionPayload, digest},
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{
     ActivityWaitOwner, CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, SourcePartition, UnknownWaitOwner,
 };

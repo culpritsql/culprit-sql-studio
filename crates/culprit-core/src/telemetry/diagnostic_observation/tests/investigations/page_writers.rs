@@ -13,10 +13,12 @@ pub(in super::super) fn writer_intent()
 -> (DiagnosticInvestigationIntent, DiagnosticEpisode, RecipeDescriptor, ComponentVersion) {
     let mut original = scenario();
     let (episode, focus) = super::super::page_writers::investigation_case();
-    original.recipe.selector =
-        RecipeSelector::Focused(FocusedRecipeKind::Mssql(crate::telemetry::MssqlFocusedRecipeKind::PageWaitWriters));
-    original.receipt().selector =
-        RecipeSelector::Focused(FocusedRecipeKind::Mssql(crate::telemetry::MssqlFocusedRecipeKind::PageWaitWriters));
+    original.recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+        culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitWriters,
+    ));
+    original.receipt().selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+        culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitWriters,
+    ));
     original.receipt().scope = episode.scope.clone().into();
     let intent = DiagnosticInvestigationIntent::new(
         &episode,
@@ -36,11 +38,13 @@ fn mapping_and_writer_questions_have_distinct_finite_stages_on_the_same_incident
     else {
         panic!()
     };
-    recipe.selector =
-        RecipeSelector::Focused(FocusedRecipeKind::Mssql(crate::telemetry::MssqlFocusedRecipeKind::PageWait));
+    recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+        culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWait,
+    ));
     let RecipeAdmission::Measured(receipt) = &mut recipe.admission else { panic!() };
-    receipt.selector =
-        RecipeSelector::Focused(FocusedRecipeKind::Mssql(crate::telemetry::MssqlFocusedRecipeKind::PageWait));
+    receipt.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+        culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWait,
+    ));
     let mapping = DiagnosticInvestigationIntent::new(
         &episode,
         &recipe,
@@ -64,8 +68,9 @@ fn a_mapping_cost_receipt_cannot_be_reinterpreted_as_writer_work_or_shared_owner
     let (intent, episode, mut recipe, component) = writer_intent();
     let measured_key = intent.qualification.key().unwrap();
     let RecipeAdmission::Measured(receipt) = &mut recipe.admission else { panic!() };
-    receipt.selector =
-        RecipeSelector::Focused(FocusedRecipeKind::Mssql(crate::telemetry::MssqlFocusedRecipeKind::PageWait));
+    receipt.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+        culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWait,
+    ));
     assert_ne!(receipt.key().unwrap(), measured_key);
     assert!(!recipe.is_valid());
     assert!(!intent.matches_admission(&episode, &recipe, &component, &CollectionBudget::default()));

@@ -4,8 +4,8 @@ use super::*;
 use crate::capture_fixtures::temporary_resources::temporary_resource_basis;
 use crate::capture_fixtures::temporary_resources::temporary_resource_result;
 use crate::collector::fleet::investigations::tests::support::capture_frame;
-use culprit_core::telemetry::MssqlQuestion;
 use culprit_model::error_detail::CollectionStop;
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
     CollectionStatus, DiagnosticCaptureRef, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue,
 };

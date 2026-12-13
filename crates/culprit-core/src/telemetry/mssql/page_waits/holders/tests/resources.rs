@@ -1,8 +1,8 @@
 use super::{WaitResourceKind, fixture};
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{CollectionDescription, SnapshotDataset};
 use crate::telemetry::{ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use culprit_model::{SourceContinuity, StateSourceCoverage};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition};
 
 const FIRST: &str = "5:1:42 (LATCH 0x0000000000000044: Class: BUFFER KP: 0 SH: 0 UP: 0 EX: 1 DT: 0 Sublatch: 0 HasWaiters: 1 Task: 0x0000000000000098 AnyReleasor: 0)";

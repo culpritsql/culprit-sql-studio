@@ -1,5 +1,7 @@
 //! Exercise the native Query Store reader and the host's source-read binding against the original request.
 
+use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
+
 use super::*;
 use culprit_core::facts::mssql::{LogicalBinding, bind_activity_point, bind_reader_work};
 use culprit_model::{

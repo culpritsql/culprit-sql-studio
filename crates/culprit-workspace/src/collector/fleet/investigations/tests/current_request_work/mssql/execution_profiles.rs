@@ -5,9 +5,9 @@ use crate::capture_fixtures::current_execution_profile::ExecutionProfileCase;
 use crate::capture_fixtures::current_execution_profile::current_execution_profile_basis;
 use crate::capture_fixtures::current_execution_profile::current_execution_profile_result;
 use crate::capture_fixtures::current_execution_profile::current_execution_profile_work;
-use culprit_core::telemetry::MssqlDataset;
-use culprit_core::telemetry::MssqlQuestion;
 use culprit_model::error_detail::CollectionStop;
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
     ActivityCondition, CollectionStatus, DiagnosticLifecycle, OutboxCaptureState,
     collector_fleet::DiagnosticAnalysisIssue,

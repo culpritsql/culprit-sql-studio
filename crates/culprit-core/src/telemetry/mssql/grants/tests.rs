@@ -2,7 +2,6 @@ use super::{
     CaptureIdentity, CollectionDescription, SnapshotDataset, SourceObservation, SourcePartition,
     StateSnapshotDescription, StatementGrantSnapshot, StatementGrantStatistics,
 };
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{CachedStatementContext, CachedStatementIdentity};
 use culprit_model::{
     NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
@@ -12,6 +11,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable},
     workload::StatementOrigin,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionBudget;
 
 fn row(generation: &str) -> StatementGrantStatistics {

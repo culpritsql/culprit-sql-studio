@@ -180,7 +180,9 @@ fn postgres_question_tags_round_trip_and_claim_their_native_owner() {
             serde_json::json!({"engine": "postgres", "fact": {
                 "kind": "source-question", "data": "transaction-metadata"
             }}),
-            crate::telemetry::SourceReadQuestion::Postgres(crate::telemetry::PostgresQuestion::TransactionMetadata),
+            crate::telemetry::SourceReadQuestion::Postgres(
+                culprit_postgres_portable::capture::PostgresQuestion::TransactionMetadata,
+            ),
         ),
         (
             serde_json::json!({"engine": "postgres", "fact": {
@@ -236,7 +238,9 @@ fn the_knowledge_catalogue_preserves_sql_server_question_tags_and_owner_refusals
     let excluded = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     assert_eq!(
         decoded.captured_question(),
-        Some(crate::telemetry::SourceReadQuestion::Mssql(crate::telemetry::MssqlQuestion::WorkerStarvation))
+        Some(crate::telemetry::SourceReadQuestion::Mssql(
+            culprit_mssql_portable::capture::MssqlQuestion::WorkerStarvation
+        ))
     );
     assert_eq!(serde_json::to_value(&decoded).unwrap(), wire);
     assert!(allowed.admit_value(&decoded).is_ok());

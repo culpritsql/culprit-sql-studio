@@ -3,7 +3,7 @@ use super::{
 };
 use crate::telemetry::{
     CollectionRequest, CollectionSelection, DATABASE_PERFORMANCE_COUNTER_PROFILE, DATABASE_PERFORMANCE_NAME_PROPERTY,
-    ExportedRecord, MssqlDataset, PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE_PROPERTY,
+    ExportedRecord, PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE_PROPERTY,
     PERFORMANCE_COUNTER_ROWS_PROPERTY, TelemetryRecord, database_performance_name_is_admissible,
 };
 use culprit_model::{
@@ -15,6 +15,7 @@ use culprit_model::{
     plan::digest,
     runtime_measurement::MeasurementValue,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition, TelemetryStream};
 
 fn native() -> NativeIdentity {

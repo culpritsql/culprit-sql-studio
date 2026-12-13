@@ -3,8 +3,6 @@ use super::{
     SourcePartition, SourceReadAnswer, SourceReadFocus, SourceReadQuestion, SourceReadStageState, TelemetryRecord,
     TransactionMetadataAnswer, cache, digest, slru,
 };
-use crate::telemetry::PostgresDataset;
-use crate::telemetry::PostgresQuestion;
 use crate::telemetry::{
     ActivityObservation, ActivityWait, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticActivityRow,
     DiagnosticCheckpoint, DiagnosticSignal, ExportedRecord, POSTGRES_TRANSACTION_METADATA_SOURCE, PostgresSlruKind,
@@ -15,6 +13,8 @@ use culprit_model::MeasurementScope;
 use culprit_model::{
     CaptureIdentity, CaptureRevision, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
+use culprit_postgres_portable::capture::PostgresDataset;
+use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::ActivityWaitClass;
 use culprit_protocol::{ActivityPopulation, ActivitySnapshotDescription, collector_fleet::ActivityPolicy};
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};

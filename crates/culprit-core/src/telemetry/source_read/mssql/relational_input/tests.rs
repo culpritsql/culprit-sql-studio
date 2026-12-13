@@ -2,7 +2,6 @@ use super::{
     MssqlAnswer, MssqlPrerequisite, RelationalInputAnswer, RelationalInputGap, RelationalInputSelection,
     TelemetryRecord,
 };
-use crate::telemetry::MssqlQuestion;
 use crate::telemetry::{
     ActivityRequestFocus, CachedStatementContext, CachedStatementIdentity, CollectionDescription,
     CurrentRequestWorkProfile, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint, DiagnosticCurrentRequestWorkRow,
@@ -23,6 +22,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     workload::StatementOrigin,
 };
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
     ActivityCondition, ActivityPopulation, ActivitySnapshotDescription, DiagnosticAnalysisStatus, SourceReadHeader,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},

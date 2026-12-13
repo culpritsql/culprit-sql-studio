@@ -1,6 +1,6 @@
 use super::{CollectionDescription, NativeReadContext, Result, SnapshotDataset};
 use crate::facts::{EngineFact, MssqlFact};
-use crate::telemetry::{CapturedOperationalRead, MssqlDataset};
+use crate::telemetry::CapturedOperationalRead;
 use crate::telemetry::{SourceObservation, StateSnapshotDescription};
 use crate::{Observation, ObservationBody};
 use culprit_model::SourceContinuity;
@@ -8,6 +8,7 @@ pub use culprit_mssql::operations::table_memory::{
     MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory, MssqlTableMemoryMetadata,
 };
 use culprit_mssql::operations::table_memory::{TableMemoryRead, TableMemoryReport};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionStop;
 pub fn table_memory_header_is_valid(snapshot: &StateSnapshotDescription) -> bool {
     snapshot.is_valid()

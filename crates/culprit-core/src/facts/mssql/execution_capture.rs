@@ -1,5 +1,7 @@
 //! Reattach the exact admitted activity and source-read receipt to the native execution profile.
 
+use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
+
 use super::{MssqlFact, current_work_origin};
 use crate::{
     Observation,

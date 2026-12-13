@@ -1,9 +1,9 @@
 use super::super::tests::open;
 use super::*;
 use culprit_core::TelemetryProvider;
-use culprit_core::telemetry::MssqlDataset;
 use culprit_model::error::ErrorCode;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::{CollectionBudget, CollectionSubject};
 use std::path::PathBuf;

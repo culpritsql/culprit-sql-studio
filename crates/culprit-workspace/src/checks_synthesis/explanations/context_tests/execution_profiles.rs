@@ -5,8 +5,8 @@ use crate::capture_fixtures::current_execution_profile::{
     ExecutionProfileCase, current_execution_profile_fixture, current_execution_profile_result,
 };
 use culprit_core::evidence::NativeProjection;
-use culprit_core::telemetry::MssqlQuestion;
 use culprit_model::t;
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
 async fn captures(
     case: ExecutionProfileCase,

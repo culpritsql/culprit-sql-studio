@@ -2,7 +2,6 @@ use super::{
     CollectionDescription, HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent, HyperscaleLogComponentRead,
     SnapshotDataset, component_fits_source,
 };
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
     CapturedOperationalRead, CapturedSnapshotPosition, ExportedRecord, SourceObservation, StateSnapshotDescription,
     TelemetryRecord,
@@ -10,6 +9,7 @@ use crate::telemetry::{
 use culprit_model::identity::DatabaseIdentity;
 use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, CaptureRevision, SourceContinuity, StateSourceCoverage};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, SourcePartition};
 fn point() -> HyperscaleLogComponent {
     serde_json::from_str(include_str!(concat!(

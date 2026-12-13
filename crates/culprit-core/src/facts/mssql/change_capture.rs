@@ -1,5 +1,7 @@
 //! Attach the selected SQL log capture family to the confirmed original database epoch.
 
+use culprit_mssql::operations::change_capture::ChangeCaptureSource;
+
 use crate::{
     Observation,
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},

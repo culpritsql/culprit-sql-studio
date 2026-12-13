@@ -2,12 +2,12 @@ use super::{
     CollectionDescription, HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent, SnapshotDataset,
     SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
-use culprit_core::telemetry::MssqlDataset;
 use culprit_model::{
     coverage::StateSourceCoverage,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     time::SourceContinuity,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::SourcePartition;
 /// Controlled native component reports; these fixtures are not native execution/cost qualification.
 pub fn hyperscale_log_component_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {

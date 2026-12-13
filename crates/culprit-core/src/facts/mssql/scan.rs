@@ -59,9 +59,9 @@ pub fn bind_statement_grants(
     read: culprit_mssql::plan_cache::grants::StatementGrantRead,
 ) -> crate::telemetry::StatementGrantSnapshot {
     use crate::telemetry::{
-        CollectionDescription, MssqlDataset, SnapshotDataset, SourceObservation, StateSnapshotDescription,
-        StatementGrantSnapshot,
+        CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, StatementGrantSnapshot,
     };
+    use culprit_mssql_portable::capture::MssqlDataset;
     let context = read.context;
     StatementGrantSnapshot {
         capture: read.capture,

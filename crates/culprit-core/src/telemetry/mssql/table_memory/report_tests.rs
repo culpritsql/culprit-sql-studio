@@ -2,13 +2,13 @@ use super::{
     CollectionDescription, MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory, MssqlTableMemoryMetadata, Result,
     SnapshotDataset, SourceObservation, StateSnapshotDescription, table_memory_from_original,
 };
-use crate::telemetry::MssqlDataset;
 use culprit_model::{SourceContinuity, SourceState, StateSourceCoverage};
 use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     t,
 };
 use culprit_mssql::operations::table_memory::TableMemoryReport;
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::CollectionStop;
 use culprit_protocol::SourcePartition;

@@ -1,7 +1,6 @@
 //! One shared current-execution acquisition can answer parallel-worker questions and later TVP interpretation.
 //! It never turns a newly observed cache into the historical victim's plan or claims complete profiling.
 use super::{MssqlAnswer, MssqlPrerequisite, TelemetryRecord};
-use crate::telemetry::MssqlQuestion;
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
     ActivityRequestFocus, CollectionDescription, CurrentExecutionProfileEvidence, CurrentRequestWorkProfile,
@@ -16,6 +15,7 @@ use culprit_model::{
     identity::{FocusedRequestBinding, FocusedRequestMembership},
     workload::StatementOrigin,
 };
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{ActivityCondition, DiagnosticLifecycle, SourceReadHeader};
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, TelemetryStream,

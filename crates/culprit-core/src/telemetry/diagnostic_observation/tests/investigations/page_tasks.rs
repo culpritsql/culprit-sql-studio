@@ -7,11 +7,11 @@ use super::{
     owner_manifest, scenario,
 };
 use crate::telemetry::DiagnosticFocusPlan;
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
     ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, ActivityRequestSelector,
     DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint, DiagnosticFocus, mssql_request_statement_identity,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::DiagnosticCaptureRef;
 
 struct PopulationCase {
@@ -69,8 +69,9 @@ impl PopulationCase {
         let fixture = scenario();
         let mut recipe = fixture.recipe;
         recipe.id = "fixture.page-wait-task-population".into();
-        recipe.selector =
-            RecipeSelector::Focused(FocusedRecipeKind::Mssql(crate::telemetry::MssqlFocusedRecipeKind::PageWaitTasks));
+        recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitTasks,
+        ));
         let RecipeAdmission::Measured(receipt) = &mut recipe.admission else { panic!() };
         receipt.recipe_id = recipe.id.clone();
         receipt.selector = recipe.selector.clone();

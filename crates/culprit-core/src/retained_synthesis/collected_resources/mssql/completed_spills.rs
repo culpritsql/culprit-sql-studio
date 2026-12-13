@@ -5,9 +5,9 @@ use super::super::{
     invalid,
 };
 use crate::collected_resource_analysis::CollectedCompletedSpillAnalysis;
-use crate::telemetry::MssqlDataset;
 use culprit_core::analysis::completed_spills::{CompletedSpillEvidence, CompletedSpillRecord};
 use culprit_model::locate_error;
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::DiagnosticCaptureRef;
 
 pub fn completed_spills(

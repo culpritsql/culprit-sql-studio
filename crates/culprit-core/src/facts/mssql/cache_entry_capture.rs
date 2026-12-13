@@ -1,5 +1,7 @@
 //! Bind a whole-cache-entry point to the exact statement selection that the installed reader observed.
 
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::{EngineFact, MssqlFact};
 use crate::{
     Observation, ObservationBody,

@@ -7,7 +7,7 @@ fn population_recipe() -> RecipeDescriptor {
     RecipeDescriptor {
         id: "fixture.paired-task-population".into(),
         selector: RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-            culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitTasks,
+            culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitTasks,
         )),
         ..recipe()
     }

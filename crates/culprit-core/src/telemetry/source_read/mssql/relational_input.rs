@@ -1,7 +1,6 @@
 //! One adverse request may ask about its independently observed current cached plan. The retained plan
 //! never becomes that request's execution, runtime values or a harmful-reuse verdict.
 use super::{MssqlAnswer, MssqlPrerequisite, TelemetryRecord};
-use crate::telemetry::MssqlQuestion;
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
     ActivityRequestFocus, CachedStatementContext, CollectionDescription, CurrentRequestWorkProfile, DiagnosticEpisode,
@@ -16,6 +15,7 @@ use culprit_model::{
     identity::{FocusedRequestBinding, FocusedRequestMembership},
     workload::StatementOrigin,
 };
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{ActivityCondition, SourceReadHeader};
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, TelemetryStream,

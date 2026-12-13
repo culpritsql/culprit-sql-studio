@@ -6,12 +6,12 @@ use super::{
 };
 use crate::capture_fixtures::statement_grants::{StatementGrantCase, statement_grant_evidence};
 use culprit_core::source_id;
-use culprit_core::telemetry::MssqlDataset;
 use culprit_model::ErrorCode;
 use culprit_model::{
     coverage::StateSourceCoverage,
     plan::{DefinitionPayload, PayloadUnavailable},
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::TelemetryRange;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

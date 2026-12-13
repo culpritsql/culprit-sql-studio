@@ -3,6 +3,7 @@ use crate::capture_fixtures::mysql_metadata_context::metadata_lock_original;
 use culprit_core::telemetry::*;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_model::{EngineId, error::ErrorCode};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, MAX_BLOCKING_PARTICIPANTS, NativeRecordIdentity, SourcePartition,
@@ -168,8 +169,9 @@ fn baseline_and_investigation_meaning_is_explicit_without_qualifying_native_cost
     );
     assert!(declarations.iter().all(|recipe| !matches!(
         recipe.selector,
-        RecipeSelector::Focused(FocusedRecipeKind::Mssql(culprit_core::telemetry::MssqlFocusedRecipeKind::PageWait))
-            | RecipeSelector::Collection(TelemetryCollection::Diagnostics | TelemetryCollection::DerivedDiagnosis)
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWait
+        )) | RecipeSelector::Collection(TelemetryCollection::Diagnostics | TelemetryCollection::DerivedDiagnosis)
     )));
 }
 

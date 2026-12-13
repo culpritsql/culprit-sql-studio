@@ -1,5 +1,7 @@
 //! The installed SQL Server catalog owns selection, declarations and advertising for each native reader.
 
+use culprit_mssql_portable::capture::{MssqlChangeCaptureFamily, MssqlDataset, MssqlFocusedRecipeKind, MssqlQuestion};
+
 use culprit_protocol::CollectionSubject;
 mod profiles;
 use super::builtin_safety;

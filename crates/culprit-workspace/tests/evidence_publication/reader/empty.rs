@@ -1,7 +1,6 @@
 use super::*;
 use async_trait::async_trait;
 use culprit_core::evidence::EvidenceCapture;
-use culprit_core::telemetry::MssqlDataset;
 use culprit_evidence::{
     analytical::{
         ProjectionCatalog, RowProjection,
@@ -15,6 +14,7 @@ use culprit_evidence::{
 };
 use culprit_model::{Result, SourceState};
 use culprit_model::{coverage::StateSourceCoverage, error_detail::DeliveryProblem};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::TelemetryStream;
 use serde_json::{Map, Value};
 use std::sync::Arc;

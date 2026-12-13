@@ -164,7 +164,7 @@ pub(in crate::collector::fleet::investigations) async fn fixture() -> Harness {
     let mut writer = harness.backend.recipe.clone();
     writer.id = "fixture.page-wait-writers".into();
     writer.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-        culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitWriters,
+        culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitWriters,
     ));
     let RecipeAdmission::Measured(receipt) = &mut writer.admission else { panic!() };
     receipt.recipe_id = writer.id.clone();
@@ -269,7 +269,7 @@ async fn a_shared_page_question_keeps_its_native_limit_instead_of_acquiring_unqu
         version: 1,
         purpose: RecipePurpose::Investigation,
         selector: RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-            culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitWriters,
+            culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitWriters,
         )),
         subjects: vec![RecipeSubject::Shared(SharedResourceKind::Instance)],
         budget: CollectionBudget::default(),

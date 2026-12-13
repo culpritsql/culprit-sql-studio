@@ -10,6 +10,7 @@ use culprit_model::{
     time::ResetMarker,
 };
 use culprit_mssql::resources::numa_nodes::MssqlNumaNodeKind;
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, CollectionTarget, SourceShutdown, TelemetrySemantics, TelemetryStream,
 };

@@ -31,8 +31,6 @@ fn export_engine_declarations() {
     crate::transaction_metadata::PostgresTransactionMetadata::<()>::export(&config).unwrap();
     crate::transaction_metadata::PostgresSubtransactionCache::<()>::export(&config).unwrap();
     crate::timescale::jobs::evidence::TimescaleJobsSnapshot::<()>::export(&config).unwrap();
-    crate::source_question::PostgresQuestion::export(&config).unwrap();
-    crate::source_question::PostgresDataset::export(&config).unwrap();
     use crate::secondary_recovery::*;
     PostgresReadableSecondaryRecoveryPoint::<(), (), ()>::export(&config).unwrap();
     PostgresRecoveryEndpoint::<(), ()>::export(&config).unwrap();

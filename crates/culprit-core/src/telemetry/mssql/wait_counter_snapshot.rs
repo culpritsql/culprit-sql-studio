@@ -1,10 +1,10 @@
 //! Exact wait inputs retain acquisition authority and native source coverage independently of body visibility.
 use super::{CollectionDescription, MssqlPoolCurrentAuthority, Result, SnapshotDataset, mssql_pool_current_authority};
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::WaitCounterBinding;
 use culprit_model::StateSourceCoverage;
 use culprit_model::error::Error;
 use culprit_mssql::resources::pool::{is_mssql_pool_shared_target, requires_pool_wait_authority};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::wait_semantics::WaitCounterObservation;
 use culprit_protocol::{CollectionBudget, CollectionStop, ObservationReadContext};
 use serde::{Deserialize, Serialize};

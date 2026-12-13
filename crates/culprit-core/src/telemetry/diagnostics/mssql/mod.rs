@@ -4,10 +4,10 @@ use super::{
     DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticSignal, NativeReadContext, Result, SourceObservation,
 };
 use crate::telemetry::{
-    ActivityFrameEvidence, CollectionSelection, FocusedRecipeKind, MssqlDiagnosticFocus, MssqlFocusedRecipeKind,
-    RecipeSelector,
+    ActivityFrameEvidence, CollectionSelection, FocusedRecipeKind, MssqlDiagnosticFocus, RecipeSelector,
 };
 use culprit_model::error_detail::DeliveryProblem;
+use culprit_mssql_portable::capture::MssqlFocusedRecipeKind;
 use culprit_protocol::{PageInvestigation, PagePrerequisite};
 mod participants;
 pub use participants::ReportActivityEvidence;

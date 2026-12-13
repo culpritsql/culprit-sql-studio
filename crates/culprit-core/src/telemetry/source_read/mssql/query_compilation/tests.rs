@@ -2,8 +2,6 @@ use super::{
     MssqlPrerequisite, NativeQueryIdentity, QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection,
     TelemetryRecord,
 };
-use crate::telemetry::MssqlDataset;
-use crate::telemetry::MssqlQuestion;
 use crate::telemetry::{
     CollectionDescription, DiagnosticOriginalCondition, DiagnosticOriginalRow, ExportedRecord,
     MAX_QUERY_COMPILATION_OBSERVATIONS, MssqlCompilationTimings, MssqlQueryCompilation, RuntimeMeasurement,
@@ -22,6 +20,8 @@ use culprit_model::{
     runtime_measurement::{NativeDefinitionReference, NativeMeasurementKey, StatementReferences},
     workload::StatementOrigin,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, SourcePartition};
 use culprit_protocol::{QueryHistoryDescription, QueryHistoryPopulationBinding, SourceReadHeader};
 

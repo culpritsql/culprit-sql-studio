@@ -1,5 +1,7 @@
 //! Own the admitted page/task receipt and its exact wire budget at the host boundary.
 
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::{MssqlFact, bind_activity_point};
 use crate::{
     Observation,

@@ -8,7 +8,6 @@ use crate::evidence::NativeProjection;
 use crate::local_capture_analysis::MssqlCaptureAnalysis;
 use crate::local_capture_analysis::MssqlSnapshotReport;
 use crate::retained_synthesis::checks_synthesis::queries;
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
     CollectionDescription, CompilerAdmissionSnapshot, ExecutionGrantState, ExportedRecord, MappedPageTarget,
     PageTaskHolderRelation, PageWaitObservation, PageWaitRelation, PageWaitRequestState, PageWaitTargetKind,
@@ -23,6 +22,7 @@ use culprit_model::{
     i18n::{Message, ReportText},
     message,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::DiagnosticEvidenceRef;
 pub(super) mod agent_steps;
 

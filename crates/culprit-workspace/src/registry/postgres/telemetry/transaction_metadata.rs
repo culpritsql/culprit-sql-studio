@@ -4,8 +4,8 @@ use super::*;
 #[cfg(test)]
 use culprit_core::read_adapter::FrozenObservation;
 use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, SourceProfileGuard, bind_postgres_transaction};
-use culprit_core::telemetry::PostgresQuestion;
 use culprit_model::{ActivityKey, error::Result, identity::NativeIdentity};
+use culprit_postgres_portable::capture::PostgresQuestion;
 #[cfg(test)]
 use culprit_postgres_provider::capture::FocusedReader;
 use culprit_postgres_provider::capture::TransactionRequest;

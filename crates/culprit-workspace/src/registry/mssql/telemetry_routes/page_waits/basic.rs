@@ -1,6 +1,7 @@
 use super::*;
 use culprit_core::facts::{EngineFact, MssqlFact};
 use culprit_model::{coverage::SourceState, error_detail::CollectionStop, plan::digest};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, NativeReadContext, SourceShutdown, TelemetryRange, TelemetryStream,
 };

@@ -11,8 +11,9 @@ use crate::telemetry::{
     MAX_TRANSACTION_METADATA_OBSERVATIONS, PostgresAnswer, PostgresPrerequisite, SourceReadAnswer,
     TransactionMetadataAnswer, TransactionMetadataWait,
 };
-use crate::telemetry::{MssqlQuestion, PostgresQuestion};
 use culprit_model::identity::BlockingRequestState;
+use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_postgres_portable::capture::PostgresQuestion;
 mod fixture;
 use fixture::*;
 

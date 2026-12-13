@@ -5,12 +5,12 @@ use super::{
     TelemetryRecord,
 };
 use crate::capture_fixtures::{activity_sample, fixture};
-use culprit_core::telemetry::MssqlDataset;
 use culprit_model::{
     coverage::StateSourceCoverage,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 

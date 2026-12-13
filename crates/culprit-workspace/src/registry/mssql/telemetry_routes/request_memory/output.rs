@@ -1,6 +1,7 @@
 use super::*;
 use culprit_core::facts::{EngineFact, MssqlFact};
 use culprit_model::{coverage::SourceState, error_detail::CollectionStop};
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
 
 fn output_row() -> NativeRow {

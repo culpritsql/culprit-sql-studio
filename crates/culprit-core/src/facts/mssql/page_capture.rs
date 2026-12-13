@@ -59,6 +59,7 @@ pub fn page_population_request(
     request: &crate::telemetry::CollectionRequest,
 ) -> culprit_model::error::Result<PagePopulation> {
     use crate::{facts::EngineFact, telemetry::*};
+    use culprit_mssql_portable::capture::MssqlDataset;
     request.validate()?;
     let CollectionSelection::Snapshot {
         dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
@@ -109,6 +110,7 @@ fn bind_page_population(
 ) -> culprit_model::error::Result<FrozenObservation> {
     use crate::{facts::EngineFact, telemetry::*};
     use culprit_model::error_detail::CollectionStop;
+    use culprit_mssql_portable::capture::MssqlDataset;
 
     let focus = match (&request.selection, read.focus.take()) {
         (CollectionSelection::Snapshot { focus: Some(SnapshotSelectionFocus::Wait(focus)), .. }, Some(check)) => {
@@ -147,6 +149,7 @@ fn bind_page_read(
 ) -> culprit_model::error::Result<FrozenObservation> {
     use crate::telemetry::*;
     use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
+    use culprit_mssql_portable::capture::MssqlDataset;
     let stopped = read.stopped();
     let PagePopulationRead { context, snapshot, .. } = read;
     let source = culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS.id;

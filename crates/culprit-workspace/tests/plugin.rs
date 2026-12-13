@@ -42,7 +42,7 @@ fn a_runtime_provider_lists_its_own_recipes_without_a_compiled_provider_or_facto
         version: 1,
         purpose: RecipePurpose::Investigation,
         selector: RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-            culprit_core::telemetry::MssqlFocusedRecipeKind::PageWait,
+            culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWait,
         )),
         subjects: vec![RecipeSubject::Database],
         budget: CollectionBudget::default(),

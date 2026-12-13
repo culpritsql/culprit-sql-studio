@@ -4,11 +4,11 @@ use super::{
     ExportedRecord, FocusSourceState, NativeIdentity, SnapshotDataset, SourceContinuity, SourceObservation,
     StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest, observe, request_memory,
 };
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
     ActivityCompilationAdmissionFocusResult, ActivityRequestFocus, CompilationAdmissionMembership,
     CompilerWaiterObservation, DiagnosticCompilerRow, DiagnosticReport, analyze_diagnostic_compilation_admission,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::ActivityWaitClass;
 
 fn baseline() -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>) {

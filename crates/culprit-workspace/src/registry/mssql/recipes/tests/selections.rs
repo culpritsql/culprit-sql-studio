@@ -1,5 +1,7 @@
 //! Exercise the installed routes with the same original evidence used by the report and recovery fixtures.
 
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::*;
 use culprit_core::facts::mssql as binding;
 use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest};

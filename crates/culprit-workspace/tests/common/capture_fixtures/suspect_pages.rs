@@ -1,7 +1,7 @@
 //! Manufactured retained-history states shared by SDK, local originals and both physical codecs.
 use super::{
-    CollectionDescription, MssqlDataset, RowReceipt, SUSPECT_PAGES_CAPTURE, SnapshotDataset, SourceObservation,
-    TelemetryRecord, retained_suspect_pages, suspect_page_context, suspect_page_observation, suspect_page_sample,
+    CollectionDescription, RowReceipt, SUSPECT_PAGES_CAPTURE, SnapshotDataset, SourceObservation, TelemetryRecord,
+    retained_suspect_pages, suspect_page_context, suspect_page_observation, suspect_page_sample,
 };
 use crate::capture_fixtures::{
     assert_operational_capture,
@@ -13,6 +13,7 @@ use culprit_evidence::{
     original_projection::{OriginalProjection, admit_records_in, validate_native_records},
 };
 use culprit_model::coverage::StateSourceCoverage;
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{EXPORT_FORMAT_VERSION, REPRESENTATION_VERSION, SourcePartition, TelemetryStream};
 
 pub use crate::fixture_admission::cases::SuspectPageHistoryCase;

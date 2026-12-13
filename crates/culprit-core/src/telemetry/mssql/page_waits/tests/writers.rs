@@ -2,7 +2,6 @@ use super::{
     MappedPageTarget, PageTargetScope, PageWaitRelation, PageWaitRequestState, PageWaitTargetKind, SOURCE,
     WaitResourceKind, observation,
 };
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
     ActivityFrameEvidence, ActivityRequestFocus, ActivitySessionContext, ActivityWaitFocus, ExportedRecord,
     SourceObservation, StateSnapshotDescription, TelemetryRecord,
@@ -20,6 +19,7 @@ use culprit_model::{
     identity::SessionLifecycle,
     plan::{DefinitionPayload, PayloadUnavailable, digest},
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::NativeReadContext;
 use culprit_protocol::{ActivityWaitOwner, UnknownWaitOwner};
 use culprit_protocol::{

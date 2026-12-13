@@ -228,7 +228,8 @@ mod fixtures {
 
     #[test]
     fn native_dataset_tags_claim_their_engine_instead_of_their_names() {
-        use crate::telemetry::{PostgresDataset, SnapshotDataset};
+        use crate::telemetry::SnapshotDataset;
+        use culprit_postgres_portable::capture::PostgresDataset;
 
         let dataset = SnapshotDataset::Postgres(PostgresDataset::TransactionMetadata);
         let roster = sqlite_only();

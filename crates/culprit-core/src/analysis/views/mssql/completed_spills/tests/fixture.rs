@@ -3,7 +3,6 @@ use super::{
     MssqlCachedDefinition, MssqlCachedPayload, SourceObservation, TelemetryRecord, cached_statement_read_id, explain,
 };
 use crate::CompletedSpillReport;
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
     CachedRuntimeRead, ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, StateSnapshotDescription,
 };
@@ -20,6 +19,7 @@ use culprit_model::{
 use culprit_mssql::plan_cache::runtime::{
     CachedCounterDistribution, CachedStatementContext, CachedStatementIdentity, CachedStatementRuntime,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::DiagnosticEvidenceRef;
 use culprit_protocol::SourcePartition;
 use std::collections::BTreeMap;

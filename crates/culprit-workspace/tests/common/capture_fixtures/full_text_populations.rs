@@ -4,13 +4,13 @@ use super::{
     MssqlFullTextPopulationMetadata, MssqlFullTextPopulationTarget, SnapshotDataset, SourceObservation,
     StateSnapshotDescription, TelemetryRecord,
 };
-use culprit_core::telemetry::MssqlDataset;
 use culprit_model::{DatabaseIdentity, ErrorCode};
 use culprit_model::{
     coverage::StateSourceCoverage,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     time::SourceContinuity,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::{NativeReadContext, SourcePartition};
 

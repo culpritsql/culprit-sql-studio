@@ -1,5 +1,7 @@
 //! Attach the admitted focus and its receipt to the native compiler read.
 
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::{MssqlFact, bind_activity_point, bind_compiler_gateway};
 use crate::{
     Observation,

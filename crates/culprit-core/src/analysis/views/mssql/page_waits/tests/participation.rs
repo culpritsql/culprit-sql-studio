@@ -5,7 +5,6 @@ use super::{
     SourceObservation, SourceState, StateSnapshotDescription, TelemetryRecord, WaitResourceKind, explain, observation,
     source, t,
 };
-use crate::telemetry::MssqlDataset;
 use crate::{PageWaitActivityEvidence, PageWaitBlockingIssue, PageWaitReport};
 use culprit_model::error::Result;
 use culprit_model::{
@@ -15,6 +14,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     time::SourceContinuity,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{
     ActivityPopulation, ActivitySnapshotDescription, ActivityWaitOwner, DiagnosticEvidenceRef, SourcePartition,
 };
