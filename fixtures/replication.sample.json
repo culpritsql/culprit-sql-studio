@@ -5996,7 +5996,12 @@
         "source": "azure-local-database-replica-state",
         "state": "unavailable",
         "reason": {
-          "text": "The native source reported an error or a visibility restriction; this does not establish empty replication state."
+          "text": "The native source reported an error or a visibility restriction; this does not establish empty replication state.",
+          "source": {
+            "kind": "catalog",
+            "key": "view.replication.source_error",
+            "arguments": {}
+          }
         }
       }
     ],
@@ -7271,7 +7276,12 @@
         "source": "hyperscale-replica-topology",
         "state": "unavailable",
         "reason": {
-          "text": "The native source reported an error or a visibility restriction; this does not establish empty replication state."
+          "text": "The native source reported an error or a visibility restriction; this does not establish empty replication state.",
+          "source": {
+            "kind": "catalog",
+            "key": "view.replication.source_error",
+            "arguments": {}
+          }
         }
       }
     ],
@@ -8046,7 +8056,12 @@
         "source": "pg_replication_slots",
         "state": "unavailable",
         "reason": {
-          "text": "The native source reported an error or a visibility restriction; this does not establish empty replication state."
+          "text": "The native source reported an error or a visibility restriction; this does not establish empty replication state.",
+          "source": {
+            "kind": "catalog",
+            "key": "view.replication.source_error",
+            "arguments": {}
+          }
         }
       }
     ],
@@ -10033,14 +10048,24 @@
         "source": "pg_stat_replication",
         "state": "unavailable",
         "reason": {
-          "text": "The native source reported an error or a visibility restriction; this does not establish empty replication state."
+          "text": "The native source reported an error or a visibility restriction; this does not establish empty replication state.",
+          "source": {
+            "kind": "catalog",
+            "key": "view.replication.source_error",
+            "arguments": {}
+          }
         }
       },
       {
         "source": "pg_replication_slots",
         "state": "unavailable",
         "reason": {
-          "text": "The native source reported an error or a visibility restriction; this does not establish empty replication state."
+          "text": "The native source reported an error or a visibility restriction; this does not establish empty replication state.",
+          "source": {
+            "kind": "catalog",
+            "key": "view.replication.source_error",
+            "arguments": {}
+          }
         }
       }
     ],
