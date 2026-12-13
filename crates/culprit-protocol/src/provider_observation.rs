@@ -205,8 +205,11 @@ pub struct ProviderAcquisitionSummary<Summary> {
     pub readers: Vec<ProviderReaderSummary<Summary>>,
     pub omitted_readers: u32,
 }
-impl<Summary: NativeSummary + Serialize> ProviderAcquisitionSummary<Summary> {
-    pub fn is_valid(&self) -> bool {
+impl<Summary> ProviderAcquisitionSummary<Summary> {
+    pub fn is_valid(&self) -> bool
+    where
+        Summary: NativeSummary + Serialize,
+    {
         valid_observation_id(&self.observation_id)
             && self.route.as_ref().is_none_or(|route| route.matches_observation(&self.observation_id))
             && valid_client_time(&self.client_started_at)
