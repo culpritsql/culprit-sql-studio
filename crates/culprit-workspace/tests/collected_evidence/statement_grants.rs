@@ -5,10 +5,11 @@ use culprit_model::{
     identity::SharedResourceKind,
     native_counters::{CounterUnit, NativeCounterSample},
 };
+use culprit_mssql_portable::reports::statements::StatementGrantReport;
 use culprit_protocol::{CollectionTarget, SourcePartition, TelemetryStream};
 
 use crate::capture_fixtures::statement_grants::StatementGrantCase;
-use culprit_core::collected_resource_analysis::CollectedStatementGrantAnalysis;
+use culprit_core::collected_resource_analysis::CollectedResourceAnalysis;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
 use culprit_model::coverage::SourceState;
@@ -37,7 +38,10 @@ fn original_wrapper(capture: &culprit_core::evidence::EvidenceCapture) -> Statem
     }
 }
 
-fn native_rows_are_referenced_once(analysis: &CollectedStatementGrantAnalysis, original: &StatementGrantSnapshot) {
+fn native_rows_are_referenced_once(
+    analysis: &CollectedResourceAnalysis<StatementGrantReport>,
+    original: &StatementGrantSnapshot,
+) {
     for entry in &analysis.report.entries {
         assert_eq!(entry.snapshot_key, original.key().unwrap());
         assert!(original.observations.iter().any(|row| row.context.identity == entry.identity

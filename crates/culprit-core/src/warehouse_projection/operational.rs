@@ -1,15 +1,15 @@
+use crate::collected_resource_analysis::CollectedResourceAnalysis;
 use crate::{WindowTelemetry, evidence::EvidenceCapture, warehouse_projection::BuiltinWarehouseProjection};
 use culprit_model::error::Result;
+use culprit_model::reports::memory_participants::MemoryParticipantsReport;
 use culprit_protocol::OperationalWindowRead;
 use culprit_protocol::{DiagnosticCaptureRef, WindowNativeClock};
 
 /// A warehouse row and its interpretation are registered together by the native owner.
 pub(super) struct MemoryProjection {
     pub kind: crate::WindowMemoryGrantKind,
-    pub analyze: fn(
-        &EvidenceCapture,
-        &culprit_model::Roster,
-    ) -> Result<crate::collected_resource_analysis::CollectedMemoryParticipantsAnalysis>,
+    pub analyze:
+        fn(&EvidenceCapture, &culprit_model::Roster) -> Result<CollectedResourceAnalysis<MemoryParticipantsReport>>,
 }
 
 pub(super) struct WindowCapture<'a> {
