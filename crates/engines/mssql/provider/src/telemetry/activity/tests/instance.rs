@@ -1,5 +1,6 @@
 //! Controlled native-shaped transport exercises production reader/decoder/closure; not platform/cost acceptance.
 use super::*;
+use crate::activity::ActivityReader;
 use crate::{
     activity::census_scope::CensusScope,
     read::{NativeRead, Parameter, ReadError, ReadResult},

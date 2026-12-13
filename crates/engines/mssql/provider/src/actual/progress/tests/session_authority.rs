@@ -1,5 +1,6 @@
 use super::*;
 use crate::activity::ESTABLISHED_SESSION_SQL;
+use culprit_model::t;
 
 #[tokio::test]
 async fn a_known_unestablished_request_stops_before_statement_enrichment_or_profiles() {

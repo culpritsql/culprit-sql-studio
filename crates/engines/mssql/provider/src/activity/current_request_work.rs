@@ -1,5 +1,3 @@
-pub(crate) use culprit_mssql_knowledge::activity::reads::held::current_request_work::*;
-
 use super::ActivityReader;
 use crate::local_source::Context;
 use crate::read::{Parameter, ReadError};
