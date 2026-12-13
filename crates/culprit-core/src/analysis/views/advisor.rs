@@ -479,6 +479,49 @@ mod tests {
     }
 
     #[test]
+    fn foreign_key_advice_keeps_only_the_longest_unserved_lookup_on_a_root_table() {
+        let mut r = report("pg-demo.report.json");
+        r.snapshot.workload = None;
+        r.findings.clear();
+        let short = r
+            .snapshot
+            .foreign_keys
+            .iter()
+            .find(|key| key.table == "order_items" && key.columns == ["order_id"])
+            .unwrap()
+            .clone();
+        let mut long = short.clone();
+        long.name = "order_items_order_and_product".into();
+        long.columns.push("product_id".into());
+        long.ref_columns.push("product_id".into());
+        let keys = |report: &Report| {
+            advice_for(report)
+                .candidates
+                .into_iter()
+                .filter(|candidate| candidate.source == CandidateSource::ForeignKey && candidate.table == "order_items")
+                .map(|candidate| candidate.keys)
+                .collect::<Vec<_>>()
+        };
+        r.snapshot.foreign_keys = vec![short.clone()];
+        assert_eq!(keys(&r), [short.columns]);
+        r.snapshot.foreign_keys.push(long.clone());
+        for _ in 0..2 {
+            let findings = crate::analysis::indexes::unindexed_fk(&r.snapshot);
+            assert!(
+                findings
+                    .iter()
+                    .any(|finding| Some(&finding.id)
+                        == crate::analysis::indexes::unindexed_fk_finding_id(&long).as_ref())
+            );
+            assert_eq!(keys(&r), [long.columns.clone()]);
+            r.snapshot.foreign_keys.reverse();
+        }
+        let child = r.snapshot.tables.iter_mut().find(|table| table.name == long.table).unwrap();
+        child.partition_of = Some("public.all_items".into());
+        assert!(keys(&r).is_empty());
+    }
+
+    #[test]
     fn ambiguous_table_observations_cannot_authorize_advisor_changes_in_either_order() {
         let mut r = report("mssql-demo.report.json");
         let before = advice_for(&r);
