@@ -1142,6 +1142,7 @@ dependencies = [
  "culprit-read",
  "culprit-warehouse",
  "culprit-workspace",
+ "culprit-yugabyte-portable",
  "libc",
  "minisign-verify",
  "ring",
