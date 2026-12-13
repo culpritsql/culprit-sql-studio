@@ -1,7 +1,6 @@
 //! The persisted answer keeps native input kind separate from execution or harmful-reuse attribution.
 
 use crate::telemetry::{RelationalInputAnswer, RelationalInputGap, RelationalInputSelection};
-use culprit_model::t;
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
