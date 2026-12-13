@@ -3,6 +3,28 @@
 pub mod cohort;
 
 use crate::family::settings::SettingsRead;
+use culprit_check_kit::query_health::{ImageCompression, StatementPolicy};
+use culprit_model::catalog::Setting;
+
+pub const STATEMENT_POLICY: StatementPolicy = StatementPolicy { image_compression, ..StatementPolicy::EMPTY };
+
+const WAL_COMPRESSION: &str = "wal_compression";
+
+/// A session override cannot explain the whole population of recorded writes.
+fn image_compression(settings: &[Setting]) -> Option<ImageCompression> {
+    let mut candidates = settings.iter().filter(|s| s.name.eq_ignore_ascii_case(WAL_COMPRESSION));
+    let setting = candidates.next()?;
+    if candidates.next().is_some() || !setting.scope.eq_ignore_ascii_case("server") {
+        return None;
+    }
+    if setting.is_off() {
+        return Some(ImageCompression::Disabled { setting: WAL_COMPRESSION });
+    }
+    match setting.value.trim().to_ascii_lowercase().as_str() {
+        "on" | "1" | "true" | "yes" | "pglz" | "lz4" | "zstd" => Some(ImageCompression::Enabled),
+        _ => None,
+    }
+}
 
 const SCAN_NAMES: &[&str] = &[
     "pg_stat_statements.max",
@@ -32,7 +54,7 @@ const SCAN_NAMES: &[&str] = &[
     "log_lock_waits",
     "default_statistics_target",
 ];
-const ADVICE_NAMES: &[&str] = &["wal_compression", "constraint_exclusion", "max_slot_wal_keep_size"];
+const ADVICE_NAMES: &[&str] = &[WAL_COMPRESSION, "constraint_exclusion", "max_slot_wal_keep_size"];
 const COLLECTION_NAMES: &[&str] = &[
     "max_parallel_workers_per_gather",
     "statement_timeout",

@@ -23,7 +23,7 @@ pub fn log_volume_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
 
 check!(LogVolumeCheck: log_volume_info, kit = run, evidence = &[Evidence::Query(QueryMeasure::LogBytes)]);
 
-pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> LogVolumeDiagnosis {
+pub(crate) fn bind<'s>(source: crate::ResolvedSnapshot<'s>, base: &SnapshotBase) -> LogVolumeDiagnosis<'s> {
     let access = EngineAccess::admitted(source.engine());
     let plans = crate::CheckEngines::Admitted(source.roster()).plans();
     let snapshot = source.wire();
@@ -41,6 +41,7 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> 
         .collect();
     LogVolumeDiagnosis::bind(
         CheckId::parse(ID).expect("declared check ID"),
+        source.policies(),
         Contributed::new(crate::analysis::portable::scan_origin(source, base), writes),
         crate::analysis::support::query_handle_of,
     )
