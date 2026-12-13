@@ -83,7 +83,7 @@ impl ActivityRequestMemoryFocusResult {
         GrantRoster { subject: self.subject.as_ref(), resource: self.resource.as_ref(), peers: &self.peers }
     }
 
-    fn point(&self) -> Option<GrantPoint<'_>> {
+    pub(in crate::telemetry) fn point(&self) -> Option<GrantPoint<'_>> {
         if !self.focus.is_request_memory_focus()
             || self.source == FocusSourceState::Matched
                 && ObservationBounds::new(&self.focus.original_observed_at, &self.observed_from).is_none()
