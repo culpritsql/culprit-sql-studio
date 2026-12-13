@@ -224,10 +224,13 @@ fn azure_compatibility_level_is_not_read_from_the_version() {
 #[test]
 fn auto_create_statistics_off_is_medium_with_the_vendor_caveat() {
     let mut s = fixture("mssql-demo.json");
-    set(&mut s, "is_auto_create_stats_on", "0");
+    s.settings.iter_mut().find(|row| row.name == "is_auto_create_stats_on").unwrap().value = "0".into();
     let f = found(&mssql::check(&s), "config:auto_create_statistics").cloned().unwrap();
     assert_eq!(f.severity, Severity::Medium);
     assert!(f.caveats[0].contains("SharePoint"));
+    let setting = s.settings.iter_mut().find(|row| row.name == "is_auto_create_stats_on").unwrap();
+    setting.scope = "server".into();
+    assert!(found(&mssql::check(&s), "config:auto_create_statistics").is_none());
 }
 
 // C9: read-only by design (a secondary replica) isn't a size problem; the size limit gets more room, never less.

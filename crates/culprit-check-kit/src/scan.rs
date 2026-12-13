@@ -216,15 +216,19 @@ impl<'s> Scan<'s> {
             .copied()
     }
 
+    /// A check selected for a specific acquisition may recompute evidence directly
+    /// from this scan without accepting the caller's copy of its measurements.
+    pub fn require_origin(&self, origin: &SectionProvenance) -> Result<()> {
+        if Self::matches_origin(self.base, origin) { Ok(()) } else { Err(EngineRefusal::InvalidSource.into()) }
+    }
+
     /// Reopen an owner projection against the exact admitted scan that supplied its evidence.
     pub fn contribution<'a, T: EngineOwners<culprit_model::EngineId>>(
         &self,
         contribution: &'a Contributed<T>,
     ) -> Result<&'a T> {
         let claims = OwnerVisitor::collect(contribution).map_err(|_| EngineRefusal::InvalidSource)?;
-        if !Self::matches_origin(self.base, &contribution.provenance) {
-            return Err(EngineRefusal::InvalidSource.into());
-        }
+        self.require_origin(&contribution.provenance)?;
         let owner = self.engine.id();
         claims.admit(
             |id| if *id == owner { Ok(()) } else { Err(EngineRefusal::InvalidSource) },

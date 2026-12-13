@@ -7,6 +7,38 @@ use culprit_model::coverage::SourceOutcome;
 use culprit_model::i18n::CatalogKey;
 use culprit_model::waits::{NamedWait, WaitScope};
 
+/// The denominator of measured database waits. A missing duration never turns a short
+/// workload period into a lifetime rate, and a zero does not establish a sampled period.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DatabaseWaitWindow {
+    Workload(Option<f64>),
+    Uptime(Option<f64>),
+}
+
+impl DatabaseWaitWindow {
+    pub fn for_scan(scan: &crate::Scan<'_>) -> Self {
+        let fields = scan.base().fields();
+        let hours = |duration: Option<f64>| {
+            duration.filter(|value| value.is_finite() && *value >= culprit_model::time::RATE_MIN_HOURS)
+        };
+        if scan.engine().spec().rounds_windowed_workload_to_intervals()
+            && scan.application_queries().any(|(_, query)| {
+                query.waits.iter().any(|wait| wait.wait_ms.is_some_and(|ms| ms.is_finite() && ms > 0.0))
+            })
+        {
+            Self::Workload(hours(fields.workload.as_ref().and_then(|workload| workload.measurement_hours())))
+        } else {
+            Self::Uptime(hours(fields.pressure.as_ref().and_then(|pressure| pressure.uptime_hours)))
+        }
+    }
+
+    pub fn hours(self) -> Option<f64> {
+        match self {
+            Self::Workload(hours) | Self::Uptime(hours) => hours,
+        }
+    }
+}
+
 pub struct WaitReportInput<'a> {
     pub server: &'a ServerInfo,
     pub settings: &'a [Setting],

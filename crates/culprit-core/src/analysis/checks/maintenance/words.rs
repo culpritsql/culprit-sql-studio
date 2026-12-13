@@ -283,7 +283,7 @@ fn stale_stats_words() {
         let mut s = snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
         s.statistics = stats;
         if !auto {
-            set(&mut s, "is_auto_update_stats_on", "0");
+            s.settings.iter_mut().find(|row| row.name == "is_auto_update_stats_on").unwrap().value = "0".into();
         }
         said_slot("stale-stats", &s)
     };

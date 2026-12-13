@@ -1,35 +1,25 @@
 //! Interpret native synchronous statistics waits against their selected database and time window.
 
-use culprit_check_kit::{
-    CheckDecl, Contributed, Decision, Diagnosis, Scan, Verdict, Wording, Words, evidence::Requirement,
-};
+use culprit_check_kit::{CheckDecl, Decision, Diagnosis, Scan, Verdict, Wording, Words, evidence::Requirement};
 use culprit_model::finding::{Category, Confidence, QueryRef, SubjectKind};
 use culprit_model::workload::QueryStat;
-use culprit_model::{CheckId, EngineOwners, EngineRefusal, Fix, Result, Severity, Unit, format, key, t};
+use culprit_model::{CheckId, Fix, Result, SectionProvenance, Severity, Unit, format, key, t};
 
 use crate::activity::waits::SYNC_STATS_WAIT;
 const MIN_TOTAL_WAIT_MS: f64 = 5_000.0;
 const MIN_HOURLY_WAIT_MS: f64 = 1_000.0;
 const HIGH_HOURLY_WAIT_MS: f64 = 60_000.0;
 
-#[derive(EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct RefreshInput {
-    pub query_positions: Vec<usize>,
-    pub wait_hours: Option<f64>,
-    pub async_off: bool,
-}
-
 pub struct SyncStatsRefreshDiagnosis {
     declaration: CheckDecl,
-    input: Contributed<RefreshInput>,
+    origin: SectionProvenance,
 }
 
 impl SyncStatsRefreshDiagnosis {
-    pub fn bind(id: CheckId, input: Contributed<RefreshInput>) -> Self {
+    pub fn bind(id: CheckId, origin: SectionProvenance) -> Self {
         let mut declaration = super::declaration(id, Category::Configuration);
         declaration.requires = &[Requirement::Observed(|scan| !scan.base().fields().waits.is_empty())];
-        Self { declaration, input }
+        Self { declaration, origin }
     }
 }
 
@@ -41,8 +31,8 @@ impl Diagnosis for SyncStatsRefreshDiagnosis {
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<SyncStatsCase<'s>>>> {
-        let input = scan.contribution(&self.input)?;
-        Ok(sync_stats_cases(scan, input)?.into_iter().map(decision).collect())
+        scan.require_origin(&self.origin)?;
+        Ok(sync_stats_case(scan).into_iter().map(decision).collect())
     }
 
     fn verdict(&self, case: &SyncStatsCase<'_>) -> Verdict {
@@ -65,7 +55,7 @@ pub struct SyncStatsCase<'s> {
     queries: Vec<(&'s QueryStat, f64)>,
 }
 
-fn sync_stats_cases<'s>(scan: &Scan<'s>, input: &RefreshInput) -> Result<Option<SyncStatsCase<'s>>> {
+fn sync_stats_case<'s>(scan: &Scan<'s>) -> Option<SyncStatsCase<'s>> {
     let snapshot = scan.base().fields();
     let db_wait: (f64, Option<f64>) = snapshot
         .waits
@@ -82,14 +72,9 @@ fn sync_stats_cases<'s>(scan: &Scan<'s>, input: &RefreshInput) -> Result<Option<
             (ms + wait_ms, next_tasks)
         });
 
-    let workload = snapshot.workload.as_ref();
-    let mut queries: Vec<_> = input
-        .query_positions
-        .iter()
-        .map(|index| workload.and_then(|workload| workload.queries.get(*index)).ok_or(EngineRefusal::InvalidSource))
-        .collect::<std::result::Result<Vec<_>, _>>()?
-        .into_iter()
-        .filter_map(|q| {
+    let mut queries: Vec<_> = scan
+        .application_queries()
+        .filter_map(|(_, q)| {
             let ms: f64 = q
                 .waits
                 .iter()
@@ -105,15 +90,16 @@ fn sync_stats_cases<'s>(scan: &Scan<'s>, input: &RefreshInput) -> Result<Option<
 
     let wait_ms = db_wait.0.max(query_wait_ms);
     if wait_ms < MIN_TOTAL_WAIT_MS {
-        return Ok(None);
+        return None;
     }
-    let hours = input.wait_hours;
+    let hours = culprit_check_kit::wait_policy::DatabaseWaitWindow::for_scan(scan).hours();
     if let Some(hours) = hours
         && wait_ms / hours < MIN_HOURLY_WAIT_MS
     {
-        return Ok(None);
+        return None;
     }
-    let async_off = input.async_off;
+    let async_off =
+        crate::catalog::settings::database_option_is_off(&snapshot.settings, "is_auto_update_stats_async_on");
     let hourly = hours.map(|h| wait_ms / h);
     let severity = if async_off && hourly.is_some_and(|rate| rate >= HIGH_HOURLY_WAIT_MS) {
         Severity::High
@@ -122,14 +108,7 @@ fn sync_stats_cases<'s>(scan: &Scan<'s>, input: &RefreshInput) -> Result<Option<
     } else {
         Severity::Low
     };
-    Ok(Some(SyncStatsCase {
-        database: &snapshot.server.database,
-        wait_ms,
-        tasks: db_wait.1,
-        async_off,
-        severity,
-        queries,
-    }))
+    Some(SyncStatsCase { database: &snapshot.server.database, wait_ms, tasks: db_wait.1, async_off, severity, queries })
 }
 
 fn verdict(case: &SyncStatsCase<'_>) -> Verdict {

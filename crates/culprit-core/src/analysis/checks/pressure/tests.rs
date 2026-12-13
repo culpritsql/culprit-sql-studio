@@ -1,6 +1,6 @@
 use super::{
     Confidence, Finding, MINUTE_MS, Pressure, Snapshot, WaitClass, checkpoint_pressure, compile_pressure, format,
-    held_cleanup, memory_grant, memory_queue, network_wait, row_lock_waits, tier_limit, waits_window, worker_pressure,
+    held_cleanup, memory_grant, memory_queue, network_wait, row_lock_waits, tier_limit, worker_pressure,
 };
 use crate::analysis::waits::snapshot_with;
 use crate::{ResourceSample, WaitStat};
@@ -614,7 +614,23 @@ fn measured_zero_query_waits_do_not_shorten_the_clock_of_server_memory_waits() {
         wait_ms: Some(0.0),
         tasks: None,
     }];
-    assert_eq!(waits_window(&s, crate::analysis::signals::test_access(&s)), (Some(100.0), false));
+    use culprit_check_kit::wait_policy::DatabaseWaitWindow;
+    let window = |snapshot: &Snapshot| {
+        let pair = snapshot.checked_pair().unwrap();
+        let supplied = culprit_check_kit::Contributions::default();
+        let engine = crate::analysis::signals::test_access(snapshot).resolved();
+        let scan = culprit_check_kit::Scan::open(pair.base(), engine, &supplied).unwrap();
+        DatabaseWaitWindow::for_scan(&scan)
+    };
+    assert_eq!(window(&s), DatabaseWaitWindow::Uptime(Some(100.0)));
+    let query = &mut s.workload.as_mut().unwrap().queries[0];
+    query.waits[0].wait_ms = Some(500.0);
+    query.text = "SELECT * FROM sys.dm_exec_requests".into();
+    assert_eq!(window(&s), DatabaseWaitWindow::Uptime(Some(100.0)));
+    s.workload.as_mut().unwrap().queries[0].text = "SELECT * FROM shop.orders".into();
+    assert_eq!(window(&s), DatabaseWaitWindow::Workload(Some(1.0)));
+    s.workload.as_mut().unwrap().window_hours = Some(0.5);
+    assert_eq!(window(&s), DatabaseWaitWindow::Workload(None));
 }
 
 #[test]
