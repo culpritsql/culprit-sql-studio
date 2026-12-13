@@ -12,6 +12,8 @@ use culprit_model::{
     time::canonical_time,
     valid_digest,
 };
+use culprit_protocol::activity::{ActivityFrameEntry, ActivityIndex};
+use culprit_protocol::blocking::queue::MetadataQueueEvidence;
 use culprit_protocol::{MAX_BLOCKING_PARTICIPANTS, MAX_NATIVE_RELATION_LOCK_MODES};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,29 +22,16 @@ use ts_rs::TS;
 const EXCLUSIVE: &str = "EXCLUSIVE";
 const DURATIONS: [&str; 3] = ["STATEMENT", "TRANSACTION", "EXPLICIT"];
 
-/// The host owns the cross-engine queue result and its native cascade union.
-pub trait MetadataLockQueueEvidence {
-    fn from_tickets(
-        status: MetadataQueueStatus,
-        candidates: Vec<MetadataQueueCandidate>,
-        issues: Vec<MetadataQueueIssue>,
-    ) -> Self;
-    fn status(&self) -> MetadataQueueStatus;
-    fn candidates(&self) -> &[MetadataQueueCandidate];
-    fn issues(&self) -> &[MetadataQueueIssue];
-    fn has_cascades(&self) -> bool;
-}
-
-pub(crate) fn valid_projection(
-    evidence: &impl MetadataLockQueueEvidence,
+pub(crate) fn valid_projection<Resource>(
+    evidence: &MetadataQueueEvidence<Resource, MetadataQueueCandidate>,
     source_scope: &str,
     subject: &ActivityKey,
     cohort: &BTreeSet<&ActivityKey>,
 ) -> bool {
-    evidence.status() == MetadataQueueStatus::Unavailable
-        && !evidence.has_cascades()
-        && evidence.issues().contains(&MetadataQueueIssue::PendingBlockerNotExposed)
-        && match evidence.candidates() {
+    evidence.status == MetadataQueueStatus::Unavailable
+        && evidence.cascades.is_empty()
+        && evidence.issues.contains(&MetadataQueueIssue::PendingBlockerNotExposed)
+        && match evidence.candidates.as_slice() {
             [] => true,
             [candidate] => candidate.belongs_to(source_scope, subject, cohort),
             _ => false,
@@ -136,14 +125,14 @@ fn known_duration(value: &str) -> bool {
 }
 
 /// Ticket selection needs the authenticated frame's membership and scope, never other activity rows.
-pub fn explain<Evidence: MetadataLockQueueEvidence>(
+pub fn explain<Resource, Row: ActivityFrameEntry>(
     point: Option<&MysqlMetadataLockPoint>,
     request_end: BlockingRequestState,
     read_complete: bool,
     qualified_original: bool,
-    qualified_member: impl Fn(&ActivityKey) -> bool,
-    source_scope: impl FnOnce() -> Result<String>,
-) -> Result<Evidence> {
+    index: &ActivityIndex<'_, Row>,
+    source_scope: &str,
+) -> Result<MetadataQueueEvidence<Resource, MetadataQueueCandidate>> {
     let mut issues = BTreeSet::new();
     if !read_complete {
         issues.insert(MetadataQueueIssue::IncompleteRead);
@@ -162,7 +151,7 @@ pub fn explain<Evidence: MetadataLockQueueEvidence>(
             issues.insert(MetadataQueueIssue::NativeVisibilityUnavailable);
         }
         if issues.is_empty()
-            && let Some(candidate) = select(point, qualified_member, source_scope, &mut issues)?
+            && let Some(candidate) = select(point, index, source_scope, &mut issues)?
         {
             candidates.push(candidate);
         }
@@ -170,17 +159,25 @@ pub fn explain<Evidence: MetadataLockQueueEvidence>(
         issues.insert(MetadataQueueIssue::NativeDetailsNotRecorded);
     }
     issues.insert(MetadataQueueIssue::PendingBlockerNotExposed);
-    Ok(Evidence::from_tickets(MetadataQueueStatus::Unavailable, candidates, issues.into_iter().collect()))
+    Ok(MetadataQueueEvidence {
+        status: MetadataQueueStatus::Unavailable,
+        candidates,
+        cascades: vec![],
+        issues: issues.into_iter().collect(),
+    })
 }
 
-fn select(
+fn select<Row: ActivityFrameEntry>(
     point: &MysqlMetadataLockPoint,
-    qualified_member: impl Fn(&ActivityKey) -> bool,
-    source_scope: impl FnOnce() -> Result<String>,
+    index: &ActivityIndex<'_, Row>,
+    source_scope: &str,
     issues: &mut BTreeSet<MetadataQueueIssue>,
 ) -> Result<Option<MetadataQueueCandidate>> {
     let qualified = |ticket: &MysqlMetadataLockTicket| {
-        ticket.is_qualified_actor() && ticket.actor.as_ref().is_some_and(&qualified_member)
+        ticket.is_qualified_actor()
+            && ticket.actor.as_ref().is_some_and(|actor| {
+                index.by_key().contains_key(actor) && index.has_session_generation_authority(&actor.session)
+            })
     };
     let mut roots = point
         .tickets
@@ -199,7 +196,7 @@ fn select(
         return Ok(None);
     };
     Ok(Some(MetadataQueueCandidate {
-        key: candidate_key(&source_scope()?, &point.observed_at, &point.subject, &root.resource)?,
+        key: candidate_key(source_scope, &point.observed_at, &point.subject, &root.resource)?,
         observed_at: point.observed_at.clone(),
         resource: root.resource.clone(),
         affected: point.subject.clone(),

@@ -1,7 +1,8 @@
 //! The native follow-up question and the typed witness it publishes.
-use crate::metadata_locks::queue::{MetadataLockQueueEvidence, valid_projection};
+use crate::metadata_locks::queue::{MetadataQueueCandidate, valid_projection};
 use culprit_model::{ActivityKey, NativeIdentity, ObservationBounds, SourceState, i18n::Message};
 use culprit_protocol::activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession};
+use culprit_protocol::blocking::queue::MetadataQueueEvidence;
 use culprit_protocol::{
     CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_BLOCKING_PARTICIPANTS, NativeReadContext,
     NativeRecordIdentity, SourcePartition, TelemetryStream,
@@ -65,7 +66,7 @@ pub struct MetadataLockContextAnswer<Evidence> {
     pub evidence: Evidence,
 }
 
-impl<Evidence: MetadataLockQueueEvidence> MetadataLockContextAnswer<Evidence> {
+impl<Resource> MetadataLockContextAnswer<MetadataQueueEvidence<Resource, MetadataQueueCandidate>> {
     pub fn is_valid(&self) -> bool {
         let NativeRecordIdentity::Activity(subject) = &self.basis.native_key else { return false };
         let mut record_ids = BTreeSet::new();

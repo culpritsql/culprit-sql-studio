@@ -1,19 +1,11 @@
-//! Point-only native queue proof. Display names, current SQL and wait durations authorize no edge.
-
+//! Bind the native lock enum to the portable queue proof. Ticket-only metadata stays with its own owner.
 use super::{Deserialize, Serialize, TS};
-use crate::telemetry::*;
-use culprit_model::error::Result;
-use culprit_model::{ActivityKey, error_detail::CollectionStop, plan::digest, time::canonical_time};
+use crate::telemetry::{ActivityFrameEvidence, MetadataLockContextReceipt};
+use culprit_model::Result;
 use culprit_mssql::activity::locks::MssqlObjectLockResource;
-use culprit_mysql_knowledge::metadata_locks::queue::MetadataQueueCandidate;
+use culprit_mysql_knowledge::metadata_locks::queue::{self, MetadataQueueCandidate};
 use culprit_postgres_knowledge::secondary_recovery::PostgresRelationLockTag;
-use culprit_protocol::activity::NativeRelationLockEdge;
-use std::collections::{BTreeMap, BTreeSet};
-mod candidates;
-mod native;
-use native::{QueueEdge, QueuePoint, point};
-
-use culprit_model::blocking::{MetadataQueueAffected, MetadataQueueHolder, MetadataQueueIssue, MetadataQueueStatus};
+use culprit_protocol::blocking::queue::{self as proof, QueueLock, QueuePoint};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(tag = "kind", content = "native", rename_all = "kebab-case", deny_unknown_fields)]
@@ -24,237 +16,48 @@ pub enum MetadataQueueResource {
     PostgresRelation(PostgresRelationLockTag),
     MssqlObject(MssqlObjectLockResource),
 }
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct MetadataQueueCascade {
-    pub key: String,
-    pub observed_at: String,
-    pub resource: MetadataQueueResource,
-    /// Native name captured with this point; never a historical/current schema or action authority.
-    pub object_label: Option<String>,
-    pub gatekeeper: ActivityKey,
-    pub requested_mode: String,
-    pub holders: Vec<MetadataQueueHolder>,
-    pub affected: Vec<MetadataQueueAffected>,
+
+pub type MetadataQueueCascade = proof::MetadataQueueCascade<MetadataQueueResource>;
+pub type MetadataQueueEvidence = proof::MetadataQueueEvidence<MetadataQueueResource, MetadataQueueCandidate>;
+
+impl From<PostgresRelationLockTag> for MetadataQueueResource {
+    fn from(value: PostgresRelationLockTag) -> Self {
+        Self::PostgresRelation(value)
+    }
 }
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct MetadataQueueEvidence {
-    pub status: MetadataQueueStatus,
-    pub candidates: Vec<MetadataQueueCandidate>,
-    pub cascades: Vec<MetadataQueueCascade>,
-    pub issues: Vec<MetadataQueueIssue>,
+impl From<MssqlObjectLockResource> for MetadataQueueResource {
+    fn from(value: MssqlObjectLockResource) -> Self {
+        Self::MssqlObject(value)
+    }
+}
+
+impl QueueLock for super::NativeLockEvidence {
+    type Resource = MetadataQueueResource;
+    fn queue_point(&self) -> Option<QueuePoint<Self::Resource>> {
+        match self {
+            Self::Postgres(point) => Some(point.queue_point()),
+            Self::MssqlObject(point) => Some(point.queue_point()),
+            Self::MssqlBlockingSession(_) | Self::MysqlMetadata(_) => None,
+        }
+    }
 }
 
 pub fn metadata_queue(frame: &ActivityFrameEvidence<'_>) -> Result<MetadataQueueEvidence> {
-    if let Some((_, _, result)) = frame.source().metadata_lock_context() {
-        return candidates::explain(frame, result);
-    }
-    let mut issues = BTreeSet::new();
-    if !frame.qualified_blocking_point() {
-        issues.insert(MetadataQueueIssue::UnqualifiedOriginal);
-    }
-    if !frame.read_complete() {
-        issues.insert(MetadataQueueIssue::IncompleteRead);
-    }
-    let mut cases = BTreeMap::new();
-    if issues.is_empty() {
-        let points = points(frame, &mut issues);
-        for (victim_key, victim) in &points {
-            append_cascades(frame, victim_key, victim, &points, &mut cases, &mut issues)?;
-        }
-    }
-    for case in cases.values_mut() {
-        case.affected.sort_by(|a, b| a.actor.cmp(&b.actor));
-        case.affected.dedup_by(|a, b| a.actor == b.actor);
-    }
-    let status = if !cases.is_empty() {
-        MetadataQueueStatus::Observed
-    } else if issues.is_empty() {
-        MetadataQueueStatus::NotEstablished
-    } else {
-        MetadataQueueStatus::Unavailable
+    let point = frame.blocking_frame();
+    let Some((_, _, header)) = frame.source().metadata_lock_context() else {
+        return point.metadata_queue();
     };
-    Ok(MetadataQueueEvidence {
-        status,
-        candidates: vec![],
-        cascades: cases.into_values().collect(),
-        issues: issues.into_iter().collect(),
-    })
-}
-fn points(
-    frame: &ActivityFrameEvidence<'_>,
-    issues: &mut BTreeSet<MetadataQueueIssue>,
-) -> BTreeMap<ActivityKey, QueuePoint> {
-    let mut points = BTreeMap::new();
-    for row in frame.rows().filter(|row| row.observation.waiting_on_lock == Some(true)) {
-        let issue = match point(row.observation) {
-            Some(point) if point.unavailable_issue.is_some() => point.unavailable_issue,
-            Some(point) if !point.participant_matches => Some(MetadataQueueIssue::PointChanged),
-            Some(point) if !point.snapshot_complete || !point.blockers_complete => {
-                Some(MetadataQueueIssue::LockEvidenceLimited)
-            }
-            Some(point) if point.resource.is_none() => Some(MetadataQueueIssue::UnsupportedResource),
-            Some(point) => {
-                points.insert(row.observation.key.clone(), point);
-                None
-            }
-            None => Some(MetadataQueueIssue::NativeDetailsNotRecorded),
-        };
-        if let Some(issue) = issue {
-            issues.insert(issue);
-        }
+    if !header.accepts_frame(frame) {
+        return Err(culprit_model::error_detail::CollectionStop::InvalidPage.error());
     }
-    points
-}
-fn append_cascades(
-    frame: &ActivityFrameEvidence<'_>,
-    victim_key: &ActivityKey,
-    victim: &QueuePoint,
-    points: &BTreeMap<ActivityKey, QueuePoint>,
-    cases: &mut BTreeMap<String, MetadataQueueCascade>,
-    issues: &mut BTreeSet<MetadataQueueIssue>,
-) -> Result<()> {
-    let Some(victim_row) = qualified_row(frame, victim_key) else {
-        issues.insert(MetadataQueueIssue::UnqualifiedParticipant);
-        return Ok(());
-    };
-    for edge in &victim.blockers {
-        if !edge_is(edge, NativeRelationLockEdge::PendingOnlyConflict, issues) {
-            continue;
-        }
-        let Some(gate_key) = edge.actor.as_ref().filter(|key| *key != victim_key) else {
-            continue;
-        };
-        if !reported(victim_row, edge) {
-            issues.insert(MetadataQueueIssue::PointChanged);
-            continue;
-        }
-        let Some(gate) = points.get(gate_key) else {
-            issues.insert(MetadataQueueIssue::NativeDetailsNotRecorded);
-            continue;
-        };
-        let Some(gate_row) = qualified_row(frame, gate_key) else {
-            issues.insert(MetadataQueueIssue::UnqualifiedParticipant);
-            continue;
-        };
-        if !same_point(victim, gate) || edge.waiting_mode.as_ref() != gate.requested_mode.as_ref() {
-            issues.insert(MetadataQueueIssue::PointChanged);
-            continue;
-        }
-        let holders = holders(frame, gate_row, gate, victim_key, issues);
-        if !holders.is_empty() {
-            append_case(frame, gate_row, gate, (victim_key, victim), holders, cases, issues)?;
-        }
-    }
-    Ok(())
-}
-fn holders(
-    frame: &ActivityFrameEvidence<'_>,
-    gate_row: &ActivityObservation,
-    gate: &QueuePoint,
-    victim: &ActivityKey,
-    issues: &mut BTreeSet<MetadataQueueIssue>,
-) -> Vec<MetadataQueueHolder> {
-    let mut holders = Vec::new();
-    for edge in &gate.blockers {
-        if !edge_is(edge, NativeRelationLockEdge::GrantedConflict, issues) {
-            continue;
-        }
-        let Some(actor) = edge.actor.as_ref().filter(|key| *key != &gate_row.key && *key != victim) else {
-            continue;
-        };
-        if qualified_row(frame, actor).is_none() {
-            issues.insert(MetadataQueueIssue::UnqualifiedParticipant);
-            continue;
-        }
-        if !reported(gate_row, edge) {
-            issues.insert(MetadataQueueIssue::PointChanged);
-            continue;
-        }
-        holders
-            .push(MetadataQueueHolder { actor: actor.clone(), granted_modes: edge.conflicting_granted_modes.clone() });
-    }
-    holders.sort_by(|a, b| a.actor.cmp(&b.actor));
-    holders.dedup_by(|a, b| a.actor == b.actor);
-    holders
-}
-fn append_case(
-    frame: &ActivityFrameEvidence<'_>,
-    gate_row: &ActivityObservation,
-    gate: &QueuePoint,
-    victim: (&ActivityKey, &QueuePoint),
-    holders: Vec<MetadataQueueHolder>,
-    cases: &mut BTreeMap<String, MetadataQueueCascade>,
-    issues: &mut BTreeSet<MetadataQueueIssue>,
-) -> Result<()> {
-    let resource = gate.resource.as_ref().ok_or_else(invalid)?.clone();
-    let key = digest(
-        &serde_json::to_vec(&(
-            "metadata-queue-point-v1",
-            frame.source().captured_range()?.scope_id,
-            &gate.observed_at,
-            &gate_row.key,
-            &resource,
-        ))
-        .map_err(|_| invalid())?,
-    );
-    let object_label = gate.object_label.clone();
-    let entry = cases.entry(key.clone()).or_insert_with(|| MetadataQueueCascade {
-        key,
-        observed_at: gate.observed_at.clone(),
-        resource,
-        object_label,
-        gatekeeper: gate_row.key.clone(),
-        requested_mode: gate.requested_mode.as_ref().unwrap().clone(),
-        holders: holders.clone(),
-        affected: Vec::new(),
-    });
-    if entry.holders != holders {
-        issues.insert(MetadataQueueIssue::PointChanged);
-        return Ok(());
-    }
-    entry.affected.push(MetadataQueueAffected {
-        actor: victim.0.clone(),
-        requested_mode: victim.1.requested_mode.as_ref().unwrap().clone(),
-    });
-    Ok(())
-}
-fn edge_is(edge: &QueueEdge, expected: NativeRelationLockEdge, issues: &mut BTreeSet<MetadataQueueIssue>) -> bool {
-    match edge.relation {
-        NativeRelationLockEdge::Unknown => {
-            issues.insert(MetadataQueueIssue::UnknownModeOrEdge);
-            false
-        }
-        NativeRelationLockEdge::GrantedAndPendingConflict => {
-            issues.insert(MetadataQueueIssue::MixedGrantedAndPending);
-            false
-        }
-        actual => actual == expected,
-    }
-}
-fn qualified_row<'a>(frame: &ActivityFrameEvidence<'a>, key: &ActivityKey) -> Option<&'a ActivityObservation> {
-    let row = frame.row(key)?.observation;
-    (frame.has_session_generation_authority(&key.session) && frame.session_rows(&key.session).count() == 1)
-        .then_some(row)
-}
-fn reported(row: &ActivityObservation, edge: &QueueEdge) -> bool {
-    !edge.owner().session().is_some_and(|owner| owner == row.key.session)
-        && row.wait.as_ref().is_some_and(|wait| wait.owners.contains(&edge.owner()))
-}
-fn same_point(a: &QueuePoint, b: &QueuePoint) -> bool {
-    a.resource == b.resource
-        && a.snapshot_rows == b.snapshot_rows
-        && a.snapshot_limit == b.snapshot_limit
-        && canonical_time(&a.observed_at).ok() == canonical_time(&b.observed_at).ok()
-        && a.settled_at == b.settled_at
-}
-fn invalid() -> culprit_model::error::Error {
-    CollectionStop::InvalidPage.error()
+    queue::explain(
+        header.point(frame),
+        header.request.request_end,
+        frame.read_complete(),
+        frame.is_qualified() && frame.context().has_qualified_local_owner(),
+        point.index,
+        point.scope_id,
+    )
 }
 
 impl MetadataQueueResource {
