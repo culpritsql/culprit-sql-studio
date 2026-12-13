@@ -282,7 +282,12 @@ CORE_REPLIES = frozenset({
 # generic signatures. Check the specialization itself so a different shape cannot hide in a shadow.
 CONCRETE_SHADOWS = {
     "CollectionManifest": {
-        "Request": "CollectionRequest", "Investigation": "DiagnosticInvestigationLineage",
+        "Request": (
+            "CollectionRequest<CollectionSelection<NativeDataset, "
+            "ActivityPoint<ActivitySessionContext<SessionNativeContext> | null, NativeLockEvidence>, "
+            "EngineFact, SourceReadFocus, SourceReadExecutionScope>>"
+        ),
+        "Investigation": "DiagnosticInvestigationLineage",
         "Description": "CollectionDescription", "ReadMetrics": "ReadWorkMetrics<NativeSessionReadWork>",
     },
     "WarehouseArtifactRecord": {"Plan": "Plan", "WarehouseDefinitionArtifact<Plan>": "WarehouseDefinitionArtifact"},
