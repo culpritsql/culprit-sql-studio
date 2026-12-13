@@ -334,6 +334,37 @@ async fn discovery_policy_uses_rds_tags_only_when_one_owner_claims_them() {
 }
 
 #[tokio::test]
+async fn discovery_policy_keeps_administrator_lookup_and_default_host_with_the_declaring_owner() {
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MYSQL]).unwrap();
+    let id = "/subscriptions/s/resourceGroups/rg/providers/Microsoft.DBforMySQL/flexibleServers/orders";
+    let mut server = flexible();
+    server["type"] = json!("Microsoft.DBforMySQL/flexibleServers");
+    server["name"] = json!("orders");
+    server["id"] = json!(id);
+    for (administrators, auth) in [(vec![], AuthKind::PASSWORD), (vec![json!({"name":"reader"})], AuthKind::ENTRA)] {
+        let fake = Fake::default();
+        fake.graph.lock().unwrap().push_back(Ok(json!({"data":[server]})));
+        fake.arm
+            .lock()
+            .unwrap()
+            .extend([Ok(json!({"value":administrators})), Ok(json!({"value":[{"name":"mysql"},{"name":"shop"}]}))]);
+        let result = azure_with(&fake, &[], deadline(), DiscoveryScope::Preview(&roster)).await.unwrap();
+        assert_eq!(
+            *fake.arm_calls.lock().unwrap(),
+            [
+                format!("{MANAGEMENT}{id}/administrators?api-version=2023-12-30"),
+                format!("{MANAGEMENT}{id}/databases?api-version=2023-12-30"),
+            ]
+        );
+        assert_eq!(result.items.len(), 1);
+        assert_eq!(result.items[0].host, "orders.mysql.database.azure.com");
+        assert_eq!(result.items[0].database, "shop");
+        assert_eq!(result.items[0].auth, auth);
+        assert!(!result.has_more);
+    }
+}
+
+#[tokio::test]
 async fn flexible_server_and_database_pages_reach_later_matches() {
     let fake = Fake::default();
     let next = format!("{MANAGEMENT}{SERVER}/databases?api-version=2024-08-01&$skiptoken=second");
@@ -485,9 +516,10 @@ fn database_case_is_preserved_and_provider_sized_pages_are_enforced() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut search = Search::new(&[], deadline(), DiscoveryScope::Preview(&roster));
     let profile = roster.require(&engine_ids::POSTGRES).unwrap().spec();
+    let azure = profile.azure_discovery().unwrap();
     search.accept([
-        flexible_database(&server, &engine_ids::POSTGRES, profile, "Reports".into(), true),
-        flexible_database(&server, &engine_ids::POSTGRES, profile, "reports".into(), true),
+        flexible_database(&server, profile, azure, "Reports".into(), true).unwrap(),
+        flexible_database(&server, profile, azure, "reports".into(), true).unwrap(),
     ]);
     assert_eq!(search.result.items.len(), 2, "Distinct PostgreSQL databases must not collapse");
     assert!(graph_entries(&json!({"data":vec![Value::Null;PAGE_SIZE+1]})).is_err());

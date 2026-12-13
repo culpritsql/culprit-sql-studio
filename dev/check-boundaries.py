@@ -2887,6 +2887,7 @@ PROFILE_RECORDS = {
         "Profile", "ConnectionProfile", "PlanProfile", "XmlPlanRedaction", "CatalogProfile", "CapabilityProfile", "ReportingProfile",
         "ConnectValues", "FileConnection", "EvidenceValues", "TlsValues", "TlsModeValues", "StatementMetricValues", "RefusalKeys",
         "ConnectionAuthentication", "ConnectionDisplay", "TableDdlProfile", "NativeReadingPresentation",
+        "CloudDiscovery", "AzureDiscovery", "FlexibleServerDiscovery",
         "ConstraintGuidance", "ConstraintContext",
     )
 } | {
@@ -2901,7 +2902,7 @@ PROFILE_SURFACE_TYPES |= PROFILE_PORTABLE_INPUTS | {identity[-1] for identity in
     "IdentifierQuote", "PredicateCase", "DashCommentRule", "HashLineComment", "LineCommentEnd", "SettingTextLiteral", "PreviewLimit", "Backslash",
     "DollarQuote", "UnicodeQuotes", "DoubleQuote", "SqlToken", "MaintenanceKind", "HistogramStrategy", "IndexVisibility", "LineCommentKind",
     "ImplicitBoundaryException", "RedactCutClause",
-    "RegularIdentifier", "IdentifierChars", "EmptyIdentifier", "EngineRefusal",
+    "RegularIdentifier", "IdentifierChars", "EmptyIdentifier", "EngineRefusal", "RdsTag", "FlexibleEntraSource",
 }
 
 PROFILE_STATIC_TYPES = {

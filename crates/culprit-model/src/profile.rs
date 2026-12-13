@@ -71,6 +71,55 @@ pub type AllowsRedirectTarget = fn(&str, &str, u16, &[(&str, &str)]) -> bool;
 
 pub type BlockingLockKind = fn(Option<&str>, Option<&str>, Option<&str>) -> Option<(u8, u8, Option<String>)>;
 
+/// Native inventory services an engine explicitly supports. Unavailable services
+/// carry the engine's own refusal, independently of support for local connections.
+pub struct CloudDiscovery {
+    pub azure: Result<AzureDiscovery, CatalogKey<'static>>,
+    pub rds: Result<&'static [RdsTag], CatalogKey<'static>>,
+}
+
+#[derive(Clone, Copy)]
+pub struct AzureDiscovery {
+    pub resource_type: &'static str,
+    pub host_suffix: &'static str,
+    /// Flexible servers enumerate databases and sign-in options through ARM.
+    /// Other servers expose databases directly through Resource Graph.
+    pub flexible: Option<FlexibleServerDiscovery>,
+}
+
+#[derive(Clone, Copy)]
+pub struct FlexibleServerDiscovery {
+    pub api_version: &'static str,
+    pub entra: FlexibleEntraSource,
+    pub hidden_databases: &'static [&'static str],
+    pub skip_default: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FlexibleEntraSource {
+    ServerProperty,
+    Administrators,
+}
+
+pub enum RdsTag {
+    Exact(&'static str),
+    Prefix(&'static str),
+}
+
+impl CloudDiscovery {
+    pub fn matches_rds(&self, tag: &str) -> bool {
+        self.rds.is_ok_and(|tags| {
+            tags.iter().any(|rule| match rule {
+                RdsTag::Exact(expected) => expected.eq_ignore_ascii_case(tag),
+                RdsTag::Prefix(prefix) => {
+                    !prefix.is_empty()
+                        && tag.get(..prefix.len()).is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+                }
+            })
+        })
+    }
+}
+
 pub struct ConnectionProfile {
     pub display: ConnectionDisplay,
     /// Additional names accepted when a person explicitly selects this engine.
@@ -111,7 +160,7 @@ pub struct ConnectionProfile {
     /// `None` refuses every redirect away from the configured destination.
     pub allows_redirect_target: Option<AllowsRedirectTarget>,
     pub azure_database_label: &'static str,
-    pub azure_resource_type: Option<&'static str>,
+    pub cloud_discovery: Option<&'static CloudDiscovery>,
     pub read_safety: &'static ReadSafetyProfile,
 }
 
@@ -1020,6 +1069,10 @@ impl Profile {
         self.connection
             .allows_redirect_target
             .is_some_and(|validate| validate(origin_host, target_host, target_port, options))
+    }
+
+    pub fn azure_discovery(&self) -> Option<AzureDiscovery> {
+        self.connection.cloud_discovery?.azure.ok()
     }
 
     pub fn azure_database_label(&self) -> &'static str {

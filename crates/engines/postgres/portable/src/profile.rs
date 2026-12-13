@@ -157,7 +157,25 @@ pub(crate) static CONNECTION: ConnectionProfile = ConnectionProfile {
     ],
     allows_redirect_target: None,
     azure_database_label: "Azure Database for PostgreSQL",
-    azure_resource_type: Some("Microsoft.DBforPostgreSQL/flexibleServers"),
+    #[cfg(feature = "native-profile")]
+    cloud_discovery: Some(&culprit_model::profile::CloudDiscovery {
+        azure: Ok(culprit_model::profile::AzureDiscovery {
+            resource_type: "Microsoft.DBforPostgreSQL/flexibleServers",
+            host_suffix: "postgres.database.azure.com",
+            flexible: Some(culprit_model::profile::FlexibleServerDiscovery {
+                api_version: "2024-08-01",
+                entra: culprit_model::profile::FlexibleEntraSource::ServerProperty,
+                hidden_databases: &["azure_maintenance", "azure_sys"],
+                skip_default: true,
+            }),
+        }),
+        rds: Ok(&[
+            culprit_model::profile::RdsTag::Exact("postgres"),
+            culprit_model::profile::RdsTag::Exact("aurora-postgresql"),
+        ]),
+    }),
+    #[cfg(not(feature = "native-profile"))]
+    cloud_discovery: None,
     read_safety: &READ_SAFETY,
 };
 

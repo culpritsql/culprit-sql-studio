@@ -2948,6 +2948,26 @@ class ArchitectureCeilingTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, r"Profile::legacy:.*Snapshot.*outside the profile type allow-list"):
                     self.measured("Profile", "engine-named spec result variant")
 
+    def test_cloud_discovery_profiles_exclude_capture_evidence_at_every_level(self):
+        model = "crates/culprit-model/src/"
+        self.write(model + "lib.rs", "pub mod profile; pub struct Snapshot;")
+        source = self.write(model + "profile.rs", """
+            pub struct Profile { connection: ConnectionProfile }
+            pub struct ConnectionProfile { cloud: Option<CloudDiscovery> }
+            pub struct CloudDiscovery { rds: RdsTag, azure: AzureDiscovery }
+            pub struct AzureDiscovery { flexible: FlexibleServerDiscovery }
+            pub struct FlexibleServerDiscovery { source: FlexibleEntraSource }
+            pub enum RdsTag { Exact(&'static str) }
+            pub enum FlexibleEntraSource { ServerProperty }
+        """)
+        original = source.read_text()
+        self.assertEqual(self.measured("Profile", "engine-named spec result variant"), [])
+        for field in ("rds: RdsTag", "flexible: FlexibleServerDiscovery", "source: FlexibleEntraSource"):
+            with self.subTest(field=field):
+                source.write_text(original.replace(field, "captured: crate::Snapshot"))
+                with self.assertRaisesRegex(RuntimeError, r"Snapshot.*outside the profile type allow-list"):
+                    self.measured("Profile", "engine-named spec result variant")
+
     def test_profile_walks_fields_callback_types_aliases_and_accessor_results(self):
         core = "crates/culprit-model/src/"
         self.write(core + "lib.rs", """

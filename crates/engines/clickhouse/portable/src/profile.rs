@@ -326,7 +326,13 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     entra_allowed_host_suffixes: &[],
     allows_redirect_target: None,
     azure_database_label: "ClickHouse on Azure",
-    azure_resource_type: None,
+    #[cfg(feature = "native-profile")]
+    cloud_discovery: Some(&culprit_model::profile::CloudDiscovery {
+        azure: Err(culprit_model::catalog_key!("provider.clickhouse.auth")),
+        rds: Err(culprit_model::catalog_key!("provider.clickhouse.auth")),
+    }),
+    #[cfg(not(feature = "native-profile"))]
+    cloud_discovery: None,
     read_safety: &READ_SAFETY,
 };
 
