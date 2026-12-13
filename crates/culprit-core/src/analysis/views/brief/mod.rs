@@ -390,6 +390,13 @@ mod tests {
             events.iter().all(|event| event.object.as_deref() != Some("custom_non_config_metric")),
             "custom non_config_settings policy must filter out custom_non_config_metric from history_diff"
         );
+
+        report_a.snapshot.settings.last_mut().unwrap().name.make_ascii_uppercase();
+        let drift = crate::analysis::drift_with_policies(&report_a, &report_b, access, access, &policies);
+        assert!(
+            drift.items.iter().all(|item| !item.subject.eq_ignore_ascii_case("custom_non_config_metric")),
+            "measurement exclusions apply to both spellings of a matched setting"
+        );
     }
 
     #[test]

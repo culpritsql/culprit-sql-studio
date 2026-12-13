@@ -141,6 +141,28 @@ fn pair() -> (Snapshot, Snapshot) {
 }
 
 #[test]
+fn scan_history_compares_actual_instants_even_within_one_millisecond() {
+    let mut before = demo();
+    before.taken_at = "2026-04-01T10:00:00.000000001Z".into();
+    before.settings = vec![setting("work_mem", "4096")];
+    let mut after = before.clone();
+    after.settings[0].value = "8192".into();
+    let owner = culprit_portable_roster::builtin_roster().require(&after.server.engine).unwrap();
+    let access = EngineAccess::admitted(owner);
+    for (until, expected) in
+        [("2026-04-01T10:00:00.000000002Z", 1), ("2026-04-01T11:00:00.000000001+01:00", 0), ("2026-04-01T10:00:00Z", 0)]
+    {
+        after.taken_at = until.into();
+        let changes = diff_in(Some(&before), &after, vec![], access);
+        assert_eq!(
+            changes.iter().filter(|change| change.object.as_deref() == Some("work_mem")).count(),
+            expected,
+            "{until}"
+        );
+    }
+}
+
+#[test]
 fn every_change_between_two_scans_says_what_it_said() {
     let (before, after) = pair();
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();

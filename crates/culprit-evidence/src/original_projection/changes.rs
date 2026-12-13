@@ -73,12 +73,15 @@ impl<'a, Identity: NativeJobIdentity> ChangeRows<'a, Identity> {
     pub fn settings<D: OriginalProjectionTypes>(
         &mut self,
         comparison: &Comparison<'_, D>,
-        database: Option<&IncidentDatabaseSelector>,
         events: impl IntoIterator<Item = ChangeEvent<Identity>>,
-    ) -> Result<()> {
+    ) -> Result<()>
+    where
+        D::Source: SnapshotEnvelope,
+    {
+        let database = comparison.database()?;
         for event in events {
             let inputs = comparison.references(event.object.as_deref())?;
-            self.admit(database, event, inputs)?;
+            self.admit(Some(&database), event, inputs)?;
         }
         Ok(())
     }

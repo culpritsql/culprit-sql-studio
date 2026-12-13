@@ -1,11 +1,31 @@
 //! Identity and observations used when comparing a catalog to another point in time or another environment.
 use std::collections::BTreeMap;
 
-use culprit_model::catalog::{ForeignKey, TableOptions, TableStat};
+use culprit_model::catalog::{ForeignKey, Setting, TableOptions, TableStat};
 
 use crate::indexes::catalog::SearchIndex;
 
 use crate::table_catalog::{TableKey, folded_key as key};
+
+/// Match settings in the caller's display order. Native measurement exclusions and
+/// setting names share the same case-insensitive identity in history and drift.
+pub(super) fn changed_settings<'a>(
+    settings: impl IntoIterator<Item = &'a Setting>,
+    counterparts: impl IntoIterator<Item = &'a Setting>,
+    measurements: &[&str],
+) -> impl Iterator<Item = (&'a Setting, &'a Setting)> {
+    let mut by_name = BTreeMap::new();
+    for other in counterparts {
+        by_name.entry(other.name.to_ascii_lowercase()).or_insert(other);
+    }
+    settings.into_iter().filter_map(move |setting| {
+        if measurements.iter().any(|name| name.eq_ignore_ascii_case(&setting.name)) {
+            return None;
+        }
+        let other = *by_name.get(&setting.name.to_ascii_lowercase())?;
+        (!setting.value.trim().eq_ignore_ascii_case(other.value.trim())).then_some((setting, other))
+    })
+}
 
 #[derive(Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub(super) struct ForeignKeyDefinition {
