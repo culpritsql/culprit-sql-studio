@@ -20,8 +20,13 @@ async fn live_disappeared_relations_leave_measurements_unknown_and_collection_su
         .connect_unsettled_for_test(culprit_pgwire_host::connect::COLLECTOR)
         .await
         .unwrap();
-    let probe =
-        inspection::probe(&mut &client, &spec.host, inspection::held_connector(&provider).owner()).await.unwrap();
+    let probe = inspection::probe(
+        &mut culprit_pgwire_host::BorrowedQuery(&client),
+        &spec.host,
+        inspection::held_connector(&provider).owner(),
+    )
+    .await
+    .unwrap();
     let api = roster
         .require(&culprit_postgres_portable::ID)
         .unwrap()
