@@ -50,7 +50,7 @@ impl Interaction {
     async fn finish(&mut self, child: &mut OwnedChild) -> io::Result<Output> {
         let mut stdout = Vec::new();
         let status = match self.completion {
-            Completion::Terminate => child.terminate_and_reap().await?.ok_or(io::ErrorKind::TimedOut)?,
+            Completion::Terminate => child.stop_fixture().await?,
             Completion::CloseInput | Completion::KeepInput => {
                 if matches!(self.completion, Completion::CloseInput) {
                     self.close_input();

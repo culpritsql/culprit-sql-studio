@@ -255,8 +255,17 @@ pub struct OwnedChild {
 }
 
 impl OwnedChild {
-    #[allow(clippy::disallowed_types, reason = "culprit-process is the sole child-process spawn wrapper")]
     pub fn spawn(command: Command) -> std::io::Result<Self> {
+        Self::spawn_with_group(command, |wrapped| {
+            #[cfg(unix)]
+            wrapped.wrap(ProcessGroup::leader());
+            #[cfg(windows)]
+            wrapped.wrap(JobObject);
+        })
+    }
+
+    #[allow(clippy::disallowed_types, reason = "culprit-process is the sole child-process spawn wrapper")]
+    fn spawn_with_group(command: Command, configure_group: impl FnOnce(&mut CommandWrap)) -> std::io::Result<Self> {
         let command = command.0;
         #[cfg(windows)]
         let command = {
@@ -266,10 +275,7 @@ impl OwnedChild {
         };
         let mut command = CommandWrap::from(command);
         command.wrap(KillOnDrop);
-        #[cfg(unix)]
-        command.wrap(ProcessGroup::leader());
-        #[cfg(windows)]
-        command.wrap(JobObject);
+        configure_group(&mut command);
         Ok(Self { child: command.spawn()?, finished: false })
     }
 
