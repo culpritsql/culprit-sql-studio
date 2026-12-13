@@ -216,6 +216,10 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     DerivedDiagnosisDescription DerivedFindingAssessment DerivedFindingEvaluations DerivedFindingScope
     DerivedInputReference DerivedChangeEvaluation DerivedChange DerivedQuery DerivedCause
     DerivedIncidentMessages IncidentEvidenceMessages DiagnosticInputIneligibility
+    CommitPipelineContextBinding CommitPipelineCounter CommitPipelineCounterKind CommitPipelineCoverage
+    CommitPipelineIncrease CommitPipelineInterval CommitPipelineIntervalGap CommitPipelineIntervalIssue
+    CommitPipelineIntervalMechanism CommitPipelineIntervalScope CommitPipelineIntervalValue
+    CommitPipelineOriginal CommitPipelineProducerActor CommitPipelineReport CommitPipelineStage
     HeadKind
 """.split())
 
