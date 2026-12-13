@@ -267,11 +267,23 @@ pub enum WaitSum {
 
 impl WaitSum {
     pub fn combine(left: f64, right: f64) -> Self {
-        let total = left + right;
-        if !total.is_finite() || left < 0.0 || right < 0.0 {
-            Self::Unavailable
-        } else if (left > 0.0 && total == right) || (right > 0.0 && total == left) {
-            Self::LowerBound(left.max(right))
+        Self::from_converted_total(left, right, left + right)
+    }
+
+    /// The native owner may have added integers exactly before converting their sum to milliseconds.
+    /// Check the published total against both independently converted observations.
+    pub fn from_converted_total(left: f64, right: f64, total: f64) -> Self {
+        if [left, right, total].into_iter().any(|value| !value.is_finite() || value < 0.0) {
+            return Self::Unavailable;
+        }
+        let larger = left.max(right);
+        let smaller = left.min(right);
+        // Subtracting the larger operand recovers the increment. Whole observations must still
+        // contribute their exact integer value, while fractional timers can have binary roundoff.
+        let increment = total - larger;
+        let rounded_integer = larger.fract() == 0.0 && smaller.fract() == 0.0 && increment != smaller;
+        if (smaller > 0.0 && increment <= 0.0) || rounded_integer {
+            Self::LowerBound(larger)
         } else {
             Self::Measured(total)
         }

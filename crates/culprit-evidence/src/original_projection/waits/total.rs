@@ -20,7 +20,7 @@ impl WaitTotal {
     pub(super) fn add(&mut self, value: &MeasurementValue, unit: RuntimeMetricUnit) -> bool {
         let Some(fragment) = TimeUnitTotal::from_native(unit, value) else { return false };
         let Some(fragment_ms) = fragment.milliseconds() else { return false };
-        if let Some(total) = self.with_fragment(fragment) {
+        if let Some(total) = self.with_fragment(fragment, fragment_ms) {
             *self = total;
             return true;
         }
@@ -32,7 +32,7 @@ impl WaitTotal {
         false
     }
 
-    fn with_fragment(&self, fragment: TimeUnitTotal) -> Option<Self> {
+    fn with_fragment(&self, fragment: TimeUnitTotal, fragment_ms: f64) -> Option<Self> {
         let mut units = self.units.clone();
         if let Some(total) = units.iter_mut().find(|total| total.unit == fragment.unit) {
             total.integer = total.integer.checked_add(fragment.integer).filter(|sum| *sum <= MAX_EXACT_COUNT)?;
@@ -42,6 +42,7 @@ impl WaitTotal {
         }
         let observed_ms =
             units.iter().try_fold(0.0, |sum, total| WaitSum::combine(sum, total.milliseconds()?).measured())?;
+        let observed_ms = WaitSum::from_converted_total(self.observed_ms, fragment_ms, observed_ms).measured()?;
         Some(Self { units, observed_ms })
     }
 }
