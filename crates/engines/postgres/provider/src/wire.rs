@@ -97,7 +97,10 @@ use culprit_postgres_portable::ID;
 use culprit_protocol::connection::ConnectionSpec;
 
 use culprit_postgres_knowledge::{
-    family::session::{self, planner},
+    family::{
+        hypopg,
+        session::{self, planner},
+    },
     probe,
 };
 pub(crate) static POLICY: WirePolicy = WirePolicy {
@@ -143,28 +146,18 @@ pub(crate) fn decode_plan(
 }
 
 pub(crate) static VIRTUAL_INDEXES: VirtualIndexes = VirtualIndexes {
-    namespace_sql: culprit_postgres_knowledge::family::hypopg::NAMESPACE_SQL,
-    statements: |namespace| {
-        let experiment = culprit_postgres_knowledge::family::hypopg::Experiment::from_namespace(
-            namespace,
-            culprit_postgres_portable::PROFILE.dialect(),
-        )?;
-        Ok((experiment.reset_sql, experiment.create_sql))
-    },
-    candidate: |statement, grammar| {
-        if !culprit_model::sql::creates_index_for_grammar(statement, grammar) {
-            return Err(Error::invalid(t!("provider.pgwire.error.not_create_index")));
-        }
-        Ok(culprit_postgres_knowledge::family::hypopg::candidate_argument(statement))
-    },
-    created: culprit_postgres_knowledge::family::hypopg::require_created,
+    namespace_sql: hypopg::NAMESPACE_SQL,
+    statements: hypopg::statements,
+    candidate: hypopg::candidate,
+    created: hypopg::require_created,
 };
 
 #[cfg(test)]
 #[test]
 fn the_registered_virtual_index_experiment_binds_candidates_in_the_selected_namespace() {
-    assert!((VIRTUAL_INDEXES.statements)(None).is_err());
-    let (reset, create) = (VIRTUAL_INDEXES.statements)(Some("system_user")).unwrap();
+    let dialect = crate::fixture_owner().dialect();
+    assert!((VIRTUAL_INDEXES.statements)(None, dialect).is_err());
+    let (reset, create) = (VIRTUAL_INDEXES.statements)(Some("system_user"), dialect).unwrap();
     assert_eq!(reset, r#"SELECT "system_user".hypopg_reset()"#);
     assert_eq!(create, r#"SELECT * FROM "system_user".hypopg_create_index($1)"#);
     let candidate = (VIRTUAL_INDEXES.candidate)(

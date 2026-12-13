@@ -1,27 +1,20 @@
 //! HypoPG statements shared by the PostgreSQL family. Each connection supplies its admitted dialect.
-use culprit_model::{Dialect, Error, ErrorCode, Result, message, t};
+use culprit_model::sql::{
+    creates_index_for_grammar,
+    scanner::{RawSpan, ScanOptions, scan_spanned},
+};
+use culprit_model::{Dialect, Error, ErrorCode, GrammarProfile, Result, message, t};
 
 pub const NAMESPACE_SQL: &str = "SELECT n.nspname AS schema FROM pg_catalog.pg_extension e JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'hypopg'";
 
-#[derive(Debug, PartialEq, Eq)]
-pub struct Experiment {
-    pub reset_sql: String,
-    /// Bind one candidate at a time as a text parameter.
-    pub create_sql: String,
-}
-
-impl Experiment {
-    pub fn from_namespace(namespace: Option<&str>, dialect: &dyn Dialect) -> Result<Self> {
-        let Some(namespace) = namespace.filter(|name| !name.is_empty() && !name.chars().any(char::is_control)) else {
-            return Err(Error::new(ErrorCode::Unsupported, t!("provider.postgres.error.no_hypopg"))
-                .with_hint(t!("provider.postgres.error.no_hypopg_hint")));
-        };
-        let schema = dialect.quote(namespace).map_err(|_| Error::invalid(t!("collection.invalid_source")))?;
-        Ok(Self {
-            reset_sql: format!("SELECT {schema}.hypopg_reset()"),
-            create_sql: format!("SELECT * FROM {schema}.hypopg_create_index($1)"),
-        })
-    }
+/// Reset the selected namespace and bind one candidate as a text parameter.
+pub fn statements(namespace: Option<&str>, dialect: &dyn Dialect) -> Result<(String, String)> {
+    let Some(namespace) = namespace.filter(|name| !name.is_empty() && !name.chars().any(char::is_control)) else {
+        return Err(Error::new(ErrorCode::Unsupported, t!("provider.postgres.error.no_hypopg"))
+            .with_hint(t!("provider.postgres.error.no_hypopg_hint")));
+    };
+    let schema = dialect.quote(namespace).map_err(|_| Error::invalid(t!("collection.invalid_source")))?;
+    Ok((format!("SELECT {schema}.hypopg_reset()"), format!("SELECT * FROM {schema}.hypopg_create_index($1)")))
 }
 
 /// A candidate that produced no virtual index cannot authorize a comparison.
@@ -32,78 +25,84 @@ pub fn require_created(candidate: &str, returned_rows: usize) -> Result<()> {
     Ok(())
 }
 
-/// The provider has already admitted a single CREATE INDEX statement.
-pub fn candidate_argument(stmt: &str) -> String {
-    let mut cleaned = String::with_capacity(stmt.len());
-    let mut chars = stmt.chars().peekable();
-    let mut in_single = false;
-    let mut in_double = false;
-    while let Some(c) = chars.next() {
-        if !in_single && !in_double {
-            if c == '-' && chars.peek() == Some(&'-') {
-                for ch in chars.by_ref() {
-                    if ch == '\n' {
-                        cleaned.push('\n');
-                        break;
-                    }
-                }
-                continue;
-            }
-            if c == '/' && chars.peek() == Some(&'*') {
-                chars.next();
-                while let Some(ch) = chars.next() {
-                    if ch == '*' && chars.peek() == Some(&'/') {
-                        chars.next();
-                        break;
-                    }
-                }
-                cleaned.push(' ');
-                continue;
-            }
-        }
-        if c == '\'' && !in_double {
-            in_single = !in_single;
-        } else if c == '"' && !in_single {
-            in_double = !in_double;
-        }
-        cleaned.push(c);
+/// The wire owner has admitted a single statement. Remove only HypoPG's unsupported
+/// creation modifiers, preserving identifiers, expressions and literals as scanned.
+pub fn candidate(statement: &str, grammar: &GrammarProfile) -> Result<String> {
+    let invalid = || Error::invalid(t!("provider.pgwire.error.not_create_index"));
+    if !creates_index_for_grammar(statement, grammar) {
+        return Err(invalid());
     }
-    let words: Vec<&str> = cleaned.split_whitespace().collect();
-    if let Some(on_pos) = words.iter().position(|w| w.eq_ignore_ascii_case("ON")) {
-        let mut head = Vec::with_capacity(on_pos);
-        let mut i = 0;
-        while i < on_pos {
-            if words[i].eq_ignore_ascii_case("CONCURRENTLY") {
-                i += 1;
-                continue;
-            }
-            if words[i].eq_ignore_ascii_case("IF")
-                && words.get(i + 1).is_some_and(|w| w.eq_ignore_ascii_case("NOT"))
-                && words.get(i + 2).is_some_and(|w| w.eq_ignore_ascii_case("EXISTS"))
-            {
-                i += 3;
-                continue;
-            }
-            head.push(words[i]);
-            i += 1;
+    let mut head = Vec::new();
+    let mut body = String::new();
+    scan_spanned(statement, ScanOptions::for_editor(grammar), |start, end, span| {
+        let raw = &statement[start..end];
+        let comment = matches!(span, RawSpan::LineComment { .. } | RawSpan::BlockComment { .. });
+        if !body.is_empty() {
+            body.push_str(if comment { " " } else { raw });
+        } else if matches!(span,RawSpan::Word(word) if word.eq_ignore_ascii_case("ON")) {
+            body.push_str(raw);
+        } else if !comment && !matches!(span, RawSpan::Whitespace(_)) {
+            head.push(raw);
         }
-        let on_byte = words[on_pos].as_ptr() as usize - cleaned.as_ptr() as usize;
-        return format!("{} {}", head.join(" "), &cleaned[on_byte..]);
+        true
+    });
+    if body.is_empty() || !head.first().is_some_and(|word| word.eq_ignore_ascii_case("CREATE")) {
+        return Err(invalid());
     }
-    words.into_iter().filter(|w| !w.eq_ignore_ascii_case("CONCURRENTLY")).collect::<Vec<_>>().join(" ")
+    let index = head.iter().position(|word| word.eq_ignore_ascii_case("INDEX")).ok_or_else(invalid)?;
+    let mut suffix = &head[index + 1..];
+    if let [word, rest @ ..] = suffix
+        && word.eq_ignore_ascii_case("CONCURRENTLY")
+    {
+        suffix = rest;
+    }
+    if let [if_, not, exists, rest @ ..] = suffix
+        && if_.eq_ignore_ascii_case("IF")
+        && not.eq_ignore_ascii_case("NOT")
+        && exists.eq_ignore_ascii_case("EXISTS")
+    {
+        suffix = rest;
+    }
+    let mut words = head[..=index].to_vec();
+    words.extend_from_slice(suffix);
+    words.push(body.trim_end());
+    Ok(words.join(" "))
 }
 
 #[cfg(test)]
-#[test]
-fn the_extension_receives_create_index_without_unsupported_modifiers() {
-    assert_eq!(
-        candidate_argument("CREATE INDEX CONCURRENTLY idx_orders_user ON public.orders (user_id)"),
-        "CREATE INDEX idx_orders_user ON public.orders (user_id)"
-    );
-    assert_eq!(
-        candidate_argument(
-            "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS idx_orders_open ON public.orders (user_id) WHERE status = 'in  progress'"
-        ),
-        "CREATE UNIQUE INDEX idx_orders_open ON public.orders (user_id) WHERE status = 'in  progress'"
-    );
+mod tests {
+    use super::*;
+    fn argument(statement: &str) -> Result<String> {
+        candidate(statement, culprit_yugabyte_portable::PROFILE.grammar())
+    }
+
+    #[test]
+    fn the_extension_receives_create_index_without_unsupported_modifiers() {
+        assert_eq!(
+            argument("CREATE INDEX CONCURRENTLY idx_orders_user ON public.orders (user_id)").unwrap(),
+            "CREATE INDEX idx_orders_user ON public.orders (user_id)"
+        );
+        assert_eq!(
+            argument(
+                "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS idx_orders_open ON public.orders (user_id) WHERE status = 'in  progress'"
+            ).unwrap(),
+            "CREATE UNIQUE INDEX idx_orders_open ON public.orders (user_id) WHERE status = 'in  progress'"
+        );
+    }
+
+    #[test]
+    fn preserve_quoted_modifiers_and_comment_markers_in_literals() {
+        let candidate = r#"CREATE /* ON */ INDEX CONCURRENTLY "ix  ON  CONCURRENTLY" ON orders (id) WHERE status = $raw$-- a /* value */$raw$"#;
+        assert_eq!(
+            argument(candidate).unwrap(),
+            r#"CREATE INDEX "ix  ON  CONCURRENTLY" ON orders (id) WHERE status = $raw$-- a /* value */$raw$"#
+        );
+    }
+
+    #[test]
+    fn reject_other_statements_and_incomplete_candidates() {
+        for statement in ["DROP INDEX ix", "SELECT 'CREATE INDEX ix ON t(id)'", "CREATE INDEX ix"] {
+            assert!(argument(statement).is_err());
+        }
+    }
 }

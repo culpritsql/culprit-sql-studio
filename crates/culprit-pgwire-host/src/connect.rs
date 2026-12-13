@@ -584,7 +584,7 @@ mod tests {
         let executor = SqlExecutor::with_connector(&specification, connector);
         let experiment = VirtualIndexes {
             namespace_sql: "SELECT 'owned' AS schema",
-            statements: |_| unreachable!("a foreign planner cannot inspect the namespace"),
+            statements: |_, _| unreachable!("a foreign planner cannot inspect the namespace"),
             candidate: |_, _| unreachable!(),
             created: |_, _| unreachable!(),
         };

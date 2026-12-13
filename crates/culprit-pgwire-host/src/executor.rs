@@ -185,7 +185,7 @@ impl SqlExecutor {
         let grammar = self.connector.owner().grammar();
         let statement = culprit_model::sql::single_statement_for_grammar(sql, grammar)?;
         let namespace = query_one(client, experiment.namespace_sql).await?.and_then(|row| row.text("schema"));
-        let (reset_sql, create_sql) = (experiment.statements)(namespace.as_deref())?;
+        let (reset_sql, create_sql) = (experiment.statements)(namespace.as_deref(), self.connector.owner().dialect())?;
         let mut cleanup_needed = false;
         let result = async {
             let elevated = trust::on_catalog(&mut crate::BorrowedQuery(client), policy.elevated).await?;
@@ -252,7 +252,7 @@ pub fn single_statement_error(error: tokio_postgres::Error) -> Error {
 
 pub struct VirtualIndexes {
     pub namespace_sql: &'static str,
-    pub statements: fn(Option<&str>) -> Result<(String, String)>,
+    pub statements: fn(Option<&str>, &dyn culprit_model::Dialect) -> Result<(String, String)>,
     pub candidate: fn(&str, &culprit_model::dialect::GrammarProfile) -> Result<String>,
     pub created: fn(&str, usize) -> Result<()>,
 }
