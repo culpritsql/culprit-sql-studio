@@ -105,6 +105,28 @@ mod tests {
     }
 
     #[test]
+    fn refresh_waits_require_an_explicit_uncontested_disabled_setting_for_configuration_sql() {
+        let cases = [None, Some("unknown"), Some(""), Some("1")];
+        let no_change = |snapshot: &Snapshot| {
+            let findings = crate::analysis::checks::test_kit_run(&SyncStatsRefreshCheck, snapshot);
+            assert_eq!(findings.len(), 1);
+            assert_eq!(findings[0].severity, Severity::Medium);
+            assert!(findings[0].fix.as_ref().unwrap().sql.is_none());
+            assert!(!findings[0].summary.contains(" is OFF"));
+        };
+        for value in cases {
+            no_change(&mssql_snapshot(120_000.0, value, Some(1.5)));
+        }
+        let mut disputed = mssql_snapshot(120_000.0, Some("0"), Some(1.5));
+        let mut conflict = disputed.settings.last().unwrap().clone();
+        conflict.value = "1".into();
+        disputed.settings.push(conflict);
+        no_change(&disputed);
+        disputed.settings.reverse();
+        no_change(&disputed);
+    }
+
+    #[test]
     fn refresh_wait_evidence_cannot_be_reused_for_another_acquisition() {
         let snapshot = mssql_snapshot(120_000.0, Some("0"), Some(1.5));
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
