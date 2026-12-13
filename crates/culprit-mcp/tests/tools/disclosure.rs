@@ -790,7 +790,7 @@ async fn gated_read(
         json!({"connection":CONNECTION})
     };
     setup(&f.ws);
-    let writer = Workspace::open_in(&f.dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+    let writer = f.reopen(std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let change = std::thread::spawn(move || match reached.recv_timeout(Duration::from_secs(10)) {
         Ok(()) => {
             edit(&writer);

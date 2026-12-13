@@ -15,7 +15,7 @@ use crate::collector::{
 use crate::registry::mssql::fixture_source::{FixtureSource, capture_request};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
-use culprit_model::{NativeActivityIdentity, error::Result, identity::FocusedRequestMembership, key};
+use culprit_model::{NativeActivityIdentity, error::Result, identity::FocusedRequestMembership};
 use culprit_model::{blocking::OutputBlockingStatus, limits::OperationGuard};
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mssql_provider::native_test_support::{self, OUTPUT_STREAM_ROWS, OutputRetentionFixture, SourceEndpoint};

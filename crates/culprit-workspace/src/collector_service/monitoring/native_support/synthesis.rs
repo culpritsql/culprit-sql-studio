@@ -47,7 +47,7 @@ impl Synthesizer for ObservingSynthesizer {
         json_size(&output, MAX_DERIVED_OUTPUT_BYTES).map_err(|_| DeliveryProblem::Capacity.error())?;
         // A capture can contain distinct attention and mechanism episodes for one original row.
         // Preserve every output under the same production byte limit and archive row allowance.
-        let engine = input.primary().source().target.engine();
+        let owner = culprit_portable_roster::builtin_roster().require(&input.primary().source().target.engine())?;
         let incident_digests = output
             .incidents
             .iter()
@@ -55,7 +55,7 @@ impl Synthesizer for ObservingSynthesizer {
                 // The public Core operation is also used by canonical export; stored identity is
                 // checked independently by the real writer and BatchManifest validator below.
                 let mut incident = incident.clone();
-                incident.redact(engine);
+                incident.redact_for_grammar(owner.grammar())?;
                 let record = TelemetryRecord::DerivedIncident(Box::new(incident));
                 serde_json::to_vec(&record).map(|bytes| digest(&bytes)).map_err(|_| DeliveryProblem::Integrity.error())
             })
@@ -65,7 +65,7 @@ impl Synthesizer for ObservingSynthesizer {
             .iter()
             .map(|finding| {
                 let mut finding = finding.clone();
-                finding.redact(engine);
+                finding.redact_for_profile(owner.spec())?;
                 serde_json::to_vec(&TelemetryRecord::DerivedFinding(Box::new(finding)))
                     .map(|bytes| digest(&bytes))
                     .map_err(|_| DeliveryProblem::Integrity.error())
@@ -76,7 +76,7 @@ impl Synthesizer for ObservingSynthesizer {
             .iter()
             .map(|change| {
                 let mut change = change.clone();
-                change.redact(engine);
+                change.redact_for_grammar(owner.grammar());
                 serde_json::to_vec(&TelemetryRecord::DerivedChange(Box::new(change)))
                     .map(|bytes| digest(&bytes))
                     .map_err(|_| DeliveryProblem::Integrity.error())
