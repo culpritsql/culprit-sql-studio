@@ -1,6 +1,5 @@
 //! Bind the observed request while preserving the original native page and task evidence.
 use super::bind_activity_point;
-use crate::telemetry::SnapshotInput;
 use crate::telemetry::{PageWaitObservation, PageWaitSnapshot};
 use culprit_mssql::request_work::page_waits::{NativePageWait, NativePageWaitSnapshot};
 use culprit_mssql_portable::reports::focus::FocusSourceState;

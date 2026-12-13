@@ -46,7 +46,7 @@ pub enum CollectionSelection<D, Row, Target, Focus, Execution> {
         until: String,
     },
     Activity {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         focus: Option<Box<ActivityRequestFocus<Row>>>,
     },
