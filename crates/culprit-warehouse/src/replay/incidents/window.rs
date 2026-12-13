@@ -143,6 +143,7 @@ pub(in crate::replay) async fn select<'a, D: ArchiveDomain>(
     if assembly.revisions.len() > MAX_INCIDENT_HISTORY_REVISIONS {
         return Err(capacity());
     }
+    assembly.render_incidents()?;
     check_size(&(&originals, &published, assembly.incidents.values().collect::<Vec<_>>(), &relationships, &gaps))?;
     assembly.session.check()?;
     Ok(SelectedWindow {

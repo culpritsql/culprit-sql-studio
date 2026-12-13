@@ -100,11 +100,11 @@ pub use page_writers::page_wait_writers;
 mod page_task_holders;
 pub use page_task_holders::page_task_holders;
 
-struct Summary<'a> {
+struct Summary<'a, Text> {
     title: &'a str,
     summary: &'a str,
     source: SourceQualification<'a>,
-    limitations: &'a [String],
+    limitations: &'a [Text],
 }
 
 enum SourceQualification<'a> {
@@ -329,7 +329,7 @@ pub fn compilation(report: &CompilationReport) -> String {
             limitations: &report.limitations,
         },
         report.entries.iter().map(|entry| {
-            let mut details = vec![entry.explanation.clone()];
+            let mut details = vec![entry.explanation.to_string()];
             details.extend(native_metrics(&entry.metrics));
             if let Some(statement) = &entry.statement {
                 details.push(statement.explanation.clone());
@@ -340,7 +340,7 @@ pub fn compilation(report: &CompilationReport) -> String {
                     details.push(t!("evidence.cli.compilation.statement_unavailable"));
                 }
             }
-            details.extend([entry.investigation.clone(), entry.verify.clone()]);
+            details.extend([entry.investigation.to_string(), entry.verify.to_string()]);
             (entry.title.as_str(), details)
         }),
     );
@@ -409,12 +409,12 @@ pub fn collected_compilation(
     text
 }
 
-fn append_remaining_limitations(text: &mut String, limitations: &[String]) {
+fn append_remaining_limitations(text: &mut String, limitations: &[impl AsRef<str>]) {
     // Native report qualifications are finite and apply to every row. A finding-count limit must not hide a gap.
     for limitation in limitations.iter().skip(1) {
         crate::presentation::text::append_brief_details(
             text,
-            std::iter::once(limitation.as_str()),
+            std::iter::once(limitation.as_ref()),
             OBSERVATION_DETAIL_CHARS,
         );
     }
@@ -511,7 +511,7 @@ pub fn current_request_work(report: &culprit_core::CurrentRequestWorkReport) -> 
             limitations: &report.limitations,
         },
         report.entries.iter().map(|entry| {
-            let mut details = vec![entry.explanation.clone()];
+            let mut details = vec![entry.explanation.to_string()];
             details.extend(native_metrics(&entry.metrics));
             (entry.title.as_str(), details)
         }),
@@ -526,7 +526,10 @@ fn native_metrics(metrics: &[culprit_core::Metric]) -> impl Iterator<Item = Stri
     })
 }
 
-fn native_work_summary<'a>(summary: Summary<'a>, entries: impl Iterator<Item = (&'a str, Vec<String>)>) -> String {
+fn native_work_summary<'a>(
+    summary: Summary<'a, impl AsRef<str>>,
+    entries: impl Iterator<Item = (&'a str, Vec<String>)>,
+) -> String {
     render_summary(summary, |text| append_native_work_entries(text, entries))
 }
 
@@ -576,7 +579,7 @@ fn cached_plan_observations(entry: &CachedPlanEntry) -> String {
         return entry
             .limitations
             .first()
-            .map(|limitation| limitation.explanation.clone())
+            .map(|limitation| limitation.explanation.to_string())
             .unwrap_or_else(|| t!("evidence.cli.cached_plan_unavailable"));
     };
     let titles = plan
@@ -620,7 +623,10 @@ pub fn participants(report: &MemoryParticipantsReport) -> String {
             limitations: &report.limitations,
         },
         report.entries.iter().map(|entry| {
-            (entry.title.as_str(), vec![entry.explanation.clone(), entry.investigation.clone(), entry.verify.clone()])
+            (
+                entry.title.as_str(),
+                vec![entry.explanation.to_string(), entry.investigation.to_string(), entry.verify.to_string()],
+            )
         }),
     );
     append_remaining_limitations(&mut text, &report.limitations);
@@ -695,11 +701,14 @@ pub fn statement_work(report: &StatementWorkReport) -> String {
     text
 }
 
-fn render<'a>(report: Summary<'_>, titles: impl Iterator<Item = &'a str>) -> String {
+fn render<'a>(report: Summary<'_, impl AsRef<str>>, titles: impl Iterator<Item = &'a str>) -> String {
     render_summary(report, |text| crate::presentation::text::append_brief_titles(text, titles))
 }
 
-fn render_explanations<'a>(report: Summary<'_>, entries: impl Iterator<Item = (&'a str, &'a str)>) -> String {
+fn render_explanations<'a>(
+    report: Summary<'_, impl AsRef<str>>,
+    entries: impl Iterator<Item = (&'a str, &'a str)>,
+) -> String {
     let entries = entries
         .take(crate::presentation::text::BRIEF_FINDING_LIMIT)
         .map(|(title, explanation)| t!("evidence.cli.observation_entry", title = title, explanation = explanation))
@@ -713,7 +722,7 @@ fn render_explanations<'a>(report: Summary<'_>, entries: impl Iterator<Item = (&
     })
 }
 
-fn render_summary(report: Summary<'_>, append_entries: impl FnOnce(&mut String)) -> String {
+fn render_summary(report: Summary<'_, impl AsRef<str>>, append_entries: impl FnOnce(&mut String)) -> String {
     let mut text = format!("{}\n{}", report.title, report.summary);
     match report.source {
         SourceQualification::Single { state, reason } => append_single_source(&mut text, state, reason),
@@ -723,7 +732,7 @@ fn render_summary(report: Summary<'_>, append_entries: impl FnOnce(&mut String))
     // Pure views put their general observation qualification first; words never drive a decision here.
     if let Some(limitation) = report.limitations.first() {
         text.push('\n');
-        text.push_str(limitation);
+        text.push_str(limitation.as_ref());
     }
     text
 }

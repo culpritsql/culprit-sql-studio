@@ -432,6 +432,24 @@ fn mask_message(message: &mut Message, policy: SqlDisclosure, masker: &IdentityM
     });
 }
 
+/// Immediate reports retain the recipe only in memory. Treat imported text,
+/// including a string that resembles a key, as an opaque display value.
+pub(crate) fn project_report_text(
+    text: &culprit_model::i18n::ReportText,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+) -> culprit_model::i18n::ReportText {
+    if policy.allows_original() {
+        return text.clone();
+    }
+    let Some(source) = text.source().filter(|message| message.is_catalog_message()) else {
+        return culprit_model::i18n::ReportText::display_only(policy.opaque(text));
+    };
+    let mut recipe = source.clone();
+    mask_message(&mut recipe, policy, masker);
+    recipe.into()
+}
+
 /// Mask a [`LocalizedText`] per disclosure level: catalog-built text keeps its catalog key with arguments masked by kind;
 /// uncataloged free text is the opaque cut (`"…"` when non-empty), not a value replaced inside kept structure.
 pub fn mask_localized_text(text: &mut LocalizedText, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {

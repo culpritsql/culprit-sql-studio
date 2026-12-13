@@ -21,6 +21,9 @@ impl ArchivedIncident for DerivedIncident {
     fn database(&self) -> Option<&IncidentDatabaseSelector> {
         self.database.as_ref()
     }
+    fn refresh_language(&mut self) -> Result<()> {
+        DerivedIncident::refresh_language(self)
+    }
     fn entry(&self) -> &IncidentHistoryEntry {
         &self.entry
     }

@@ -286,7 +286,7 @@ pub fn summary(
     text: &str,
     state: Option<culprit_core::SourceState>,
     reason: &Option<String>,
-    limitations: &[String],
+    limitations: &[impl serde::Serialize],
     available: usize,
     entries: Vec<Value>,
 ) -> Value {

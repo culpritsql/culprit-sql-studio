@@ -139,7 +139,7 @@ impl TelemetryRecord {
                 })?;
             }
             Self::DerivedIncident(row) => {
-                row.redact_for_grammar(grammar);
+                row.redact_for_grammar(grammar)?;
                 let SourceObservation::DerivedDiagnosis(header) = &source.observation else {
                     return Err(locate_error!(
                         invalid_page(),

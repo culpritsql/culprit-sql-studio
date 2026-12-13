@@ -12,7 +12,7 @@ pub fn member_replication(report: MemberReportView<'_>) -> String {
             limitations: report.limitations,
         },
         report.entries.iter().map(|entry| {
-            let mut details = vec![entry.explanation.clone()];
+            let mut details = vec![entry.explanation.to_string()];
             details.extend(
                 entry
                     .groups

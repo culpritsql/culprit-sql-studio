@@ -133,7 +133,15 @@ impl DerivedIncident {
     }
 
     /// Render again only on a reader-owned copy. Never rewrite a saved artifact to select a language.
-    pub fn render_wording(&mut self) {
+    pub fn refresh_language(&mut self) -> Result<()> {
+        if !self.has_recorded_wording() {
+            return Err(invalid());
+        }
+        self.render_wording();
+        Ok(())
+    }
+
+    fn render_wording(&mut self) {
         let messages = &self.messages;
         self.victim_summary = messages.victim_summary.render();
         self.mechanism = messages.mechanism.as_ref().map(Message::render);

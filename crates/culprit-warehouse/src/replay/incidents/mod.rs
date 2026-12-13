@@ -240,7 +240,18 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
             self.captures.values().map(Arc::as_ref),
             self.session.roster(),
         )?;
+        self.render_incidents()?;
         self.report(request, relationships)
+    }
+
+    // Discovery and duplicate checks compare the saved wording. Translate only
+    // the reader-owned copies after that comparison and the ancestry read.
+    fn render_incidents(&mut self) -> Result<()> {
+        for incident in self.incidents.values_mut() {
+            self.session.check()?;
+            incident.refresh_language()?;
+        }
+        Ok(())
     }
 
     fn admit_retained(&self) -> Result<()> {

@@ -55,6 +55,8 @@ pub trait ArchivedIncident: Clone + PartialEq + Serialize + EngineOwners<EngineI
     fn analysis_id(&self) -> &str;
     fn database(&self) -> Option<&IncidentDatabaseSelector>;
     fn entry(&self) -> &IncidentHistoryEntry;
+    /// Refresh only the copy returned after authenticating the archived evidence.
+    fn refresh_language(&mut self) -> Result<()>;
     fn original_interval(&self) -> Option<&TelemetryInterval>;
     fn revision_reference(&self) -> &DiagnosticEvidenceRef;
     fn fits_description(&self, description: &DerivedDiagnosisDescription) -> bool;
