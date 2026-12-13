@@ -1276,7 +1276,10 @@ def installed_read_catalog(root, engine, rust, provider):
     if not re.fullmatch(r"\s*recipes::read_declarations\(\)\s*", rust_function_body(native, "recipes")):
         return []
     code = recipe_module(root, engine, rust, dict(module_imports(native)).get("recipes"))
-    declarations = rust_function_body(mask_tokens(code, literals=True), "read_declarations")
+    syntax = mask_tokens(code, literals=True)
+    if not re.search(r"\bkind:\s*self\.acquisition\s*,", rust_function_body(syntax, "declaration")):
+        return []
+    declarations = rust_function_body(syntax, "read_declarations")
     if not re.fullmatch(r"\s*REGISTRATIONS\.iter\(\)\.map\(Registration::declaration\)\.collect\(\)\s*", declarations):
         return []
     return registration_table(code)
@@ -1730,6 +1733,28 @@ def installed_frozen_datasets(root, engine, rust):
     return found
 
 
+def installed_instance_datasets(engine, host, provider):
+    """Trace one registered instance read through its selector, host acceptance and native driver."""
+    select = rust_function_body(host, f"{engine}_read_selector")
+    prepare = rust_function_body(host, f"{engine}_capture_selection")
+    discovery = rust_function_body(host, f"bind_{engine}_instance")
+    mapping = f"{engine}_instance_dataset"
+    if not all((
+        re.search(rf"\bInstance\(read\)\s*=>\s*snapshot\({mapping}\(read\)\)", select),
+        re.search(rf"\bReadKind::Instance\(read\)\s*=>\s*\{{\s*let dataset = {mapping}\(read\);", prepare),
+        re.search(r"\brequest\.selection\s*==\s*CollectionSelection::plain_snapshot\(dataset\)", prepare),
+        re.search(r"\bCaptureSelection::Instance\s*\{\s*identity:\s*resource,\s*read\s*\}", prepare),
+        re.search(rf"\bTelemetryCollection::Snapshot\({mapping}\(read\)\)", discovery),
+        re.search(r"\bCaptureSelection::Instance\s*\{\s*identity,\s*read\s*\}\s*=>\s*"
+                  r"instance::source\(connector,\s*identity,\s*read,\s*budget\)", provider),
+    )):
+        return {}
+    handlers = set(re.findall(r"\bInstanceRead::(\w+)\s*=>\s*open::<\1>\(", provider))
+    return {read: dataset for read, dataset in re.findall(
+        r"\bInstanceRead::(\w+)\s*=>\s*SnapshotDataset::(\w+)\s*,", rust_function_body(host, mapping)
+    ) if read in handlers}
+
+
 def registered_capture_datasets(root, engine, provider_files, rust):
     """Follow a registered native selector through its production host dataset binding."""
     binding = root / "crates/culprit-core/src/read_adapter" / f"{engine}.rs"
@@ -1752,6 +1777,7 @@ def registered_capture_datasets(root, engine, provider_files, rust):
     model = root / "crates/culprit-core/src/telemetry/state.rs"
     model_syntax = mask_tokens(rust.read(model).code, literals=True) if model.is_file() else ""
     variants = native_dataset_bindings(host, "\n".join(binding_calls), model_syntax)
+    instances = installed_instance_datasets(engine, host, provider) if typed_route else {}
     native_datasets = dict(re.findall(
         r"(\w+)\s*=>\s*(?:snapshot\(SnapshotDataset|RecipeSelector::Focused\(FocusedRecipeKind)::(\w+)\)", host
     ))
@@ -1762,9 +1788,13 @@ def registered_capture_datasets(root, engine, provider_files, rust):
             end = after_balanced(syntax, call.end(), PARENTHESES, "(")
             args = syntax[call.end():end-1].strip().rstrip(",").strip()
             if call[1] != "snapshot":
-                wrapped = re.fullmatch(r"Acquisition::Snapshot\s*\((.*)\)", args, re.S)
+                instance = re.fullmatch(r"ReadKind::Instance\(InstanceRead::(\w+)\)", args)
+                if instance and instance[1] in instances:
+                    declared.add(instances[instance[1]])
+                    continue
+                wrapped = re.fullmatch(r"ReadKind::Snapshot\s*\((.*)\)", args, re.S)
                 if not wrapped:
-                    direct = re.fullmatch(r"Acquisition::(\w+)", args)
+                    direct = re.fullmatch(r"ReadKind::(\w+)", args)
                     if (
                         typed_route and direct and direct[1] in native_datasets
                         and re.search(rf"\b(?:CaptureSelection|InstanceRead)::{direct[1]}\b[^=]*=>", provider)

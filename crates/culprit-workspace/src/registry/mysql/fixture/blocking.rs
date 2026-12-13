@@ -29,7 +29,7 @@ async fn retained_blocking(version: &str, defect: Option<&str>) -> FrozenObserva
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::SourceRead { focus: Box::new(focus), execution: Box::new(execution) },
-        budget: (declared.clamp)(&CollectionBudget::default()),
+        budget: declared.kind.clamp(&CollectionBudget::default()),
     };
     request.validate().unwrap();
     bind_mysql_frozen(FrozenCapture::Blocking(held), &request).unwrap()
