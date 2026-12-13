@@ -78,3 +78,21 @@ test("shared components cannot import or re-export view composition", () => {
   }
   expect(countSites(component, 'import type { Report } from "../gen/Report";')).toEqual({});
 });
+
+test("only registered browser owners can keep native panels or adapter editors", () => {
+  const code = 'const selected = plan.native.engine === "mssql";';
+  const viewer = "packages/culprit-plan-viewer/src/engines";
+  const wasm = "packages/culprit-wasm/src/engines";
+  for (const folder of [viewer, wasm]) {
+    expect(countSites(`${folder}/mssql/details.tsx`, code)).toEqual({});
+    expect(countSites(`${folder}/invented/details.tsx`, code)).toEqual({ d: 1 });
+    expect(countSites(`${folder}/index.ts`, 'export type { MssqlPlanFacts } from "./mssql/types.js";')).toEqual({});
+    expect(countSites(`${folder}/index.ts`, 'export type { MssqlPlanFacts } from "./invented/types.js";')).not.toEqual({});
+    expect(countSites(`${folder}/index.ts`, 'export { panel } from "./mssql/panel.js";' + code)).not.toEqual({});
+    expect(countSites(`${folder}/index.ts`, 'export { panel } from "./mssql/../mysql/panel.js";')).not.toEqual({});
+  }
+  const editor = 'const type = "clickhouse";';
+  expect(countSites("app/src/lib/archive-adapters/clickhouse/editor.ts", editor)).toEqual({});
+  expect(countSites("app/src/lib/archive-adapters/mysql/editor.ts", editor)).toEqual({ g: 1 });
+  expect(countSites("app/src/lib/archive-adapters/index.ts", editor)).toEqual({ g: 1 });
+});

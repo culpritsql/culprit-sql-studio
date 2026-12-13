@@ -3,8 +3,6 @@ import type { Counts } from "./ui-engine-boundary";
 // Reviewed counts at the start of the open-engine migration. Lower counts as sites move.
 export const reviewed: Record<string, Counts> = {
   "app/src/components/Jobs.tsx": { b: 1 },
-  // ClickHouse is also a warehouse reader. Its archive editor owns the registration and labels.
-  "app/src/lib/archive-connection.ts": { b: 2, g: 2 },
   "app/src/lib/compiled-parameters.ts": { e: 1 },
   "app/src/lib/engines.ts": { e: 1 },
   "app/src/lib/timeline-source.ts": { g: 4 },
