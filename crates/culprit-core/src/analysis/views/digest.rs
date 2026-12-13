@@ -13,6 +13,7 @@ use culprit_model::Severity;
 use culprit_model::finding::SubjectKind;
 use culprit_model::reports::advice::IndexAdvice;
 use culprit_model::reports::digest::{Digest, DigestDeadlocks, DigestFinding, DigestTopQuery};
+use culprit_mssql::catalog::index_operations::contention::history::events::EscalationEvent;
 
 pub fn digest_in(
     source: &ResolvedReport<'_>,
@@ -100,7 +101,7 @@ impl<'a> DigestView<'a> {
             evidence: &raw.base,
             display_title: &display.title,
             display_impact: &display.impact.label,
-            event_count: event_count(raw),
+            event_count: EscalationEvent::recorded(&raw.facts, &raw.metrics).map(|event| event.count()),
             plan_baseline: raw.facts.plan_baseline.as_ref(),
         })
     }
@@ -134,7 +135,7 @@ impl<'a> DigestView<'a> {
 
 fn build(
     view: &DigestView<'_>,
-    baseline: Option<DigestBaseline>,
+    baseline: Option<DigestBaseline<'_, crate::FindingFacts>>,
     top: usize,
     top_queries: usize,
 ) -> culprit_model::error::Result<Digest> {
@@ -157,6 +158,7 @@ fn build(
     let index_advice = portable::compose_index_advice(advice, native_creates, native_drops, top);
     let deadlocks = deadlocks(view, previous_at.as_ref().map(culprit_model::UtcInstant::as_str), top, profile);
 
+    let counters = std::cell::OnceCell::new();
     Ok(portable::compose(
         DigestComposeInput {
             base: paired.base(),
@@ -170,7 +172,16 @@ fn build(
             top,
         },
         |finding| absence_assessed(report, finding),
-        |finding, previous| event_count_since(report, finding, previous),
+        |finding, prior, previous| {
+            let current = EscalationEvent::recorded(&finding.facts, &finding.metrics)?;
+            let earlier = EscalationEvent::recorded(&prior.facts, &prior.metrics)?;
+            current.increase_since(
+                &earlier,
+                previous,
+                report.snapshot.escalations_before.as_ref()?,
+                counters.get_or_init(|| report.snapshot.index_counters()),
+            )
+        },
     ))
 }
 
@@ -232,45 +243,6 @@ fn deadlocks(view: &DigestView<'_>, previous_at: Option<&str>, top: usize, profi
         top,
         |statement| portable::one_line(statement, profile.grammar()),
     )
-}
-
-/// The original retained total, independent of whether its native population can be compared across captures.
-fn event_count(f: &Finding) -> Option<f64> {
-    let metric = match f.facts.refine_role {
-        Some(culprit_model::finding::FindingRole::LockEscalations) => crate::analysis::signals::ESCALATIONS_METRIC,
-        _ => return None,
-    };
-    f.metrics.iter().find(|m| m.is(metric)).map(|m| m.value)
-}
-
-/// Reuse the native per-index comparison only for the exact prior scan selected by this digest.
-fn event_count_since(
-    report: &Report,
-    finding: &culprit_model::finding::Finding<crate::FindingFacts>,
-    previous: &culprit_model::identity::ScanReference,
-) -> Option<f64> {
-    if finding.facts.refine_role != Some(culprit_model::finding::FindingRole::LockEscalations)
-        || previous.id.is_none()
-        || previous.database.is_none()
-    {
-        return None;
-    }
-    let baseline = report.snapshot.escalations_before.as_ref()?;
-    if baseline.reference.as_ref()? != previous {
-        return None;
-    }
-    let tables = report
-        .snapshot
-        .indexes
-        .iter()
-        .filter(|index| format!("{}.{}", index.schema, index.table) == finding.subject.name)
-        .map(|index| (index.schema.as_str(), index.table.as_str()))
-        .collect::<std::collections::BTreeSet<_>>();
-    if tables.len() != 1 {
-        return None;
-    }
-    let (schema, table) = tables.first()?;
-    baseline.since(&report.snapshot.index_counters(), schema, table)
 }
 
 #[cfg(test)]
@@ -482,7 +454,7 @@ mod tests {
         f.facts.refine_role = Some(culprit_model::finding::FindingRole::LockEscalations);
         f.title = "Row locks on orders escalated to a lock on the whole table".into();
         f.metrics = vec![culprit_model::Metric::said(
-            crate::analysis::signals::ESCALATIONS_METRIC,
+            culprit_mssql::catalog::index_operations::contention::history::events::ESCALATIONS_METRIC,
             count,
             culprit_model::Unit::Count,
         )];
@@ -581,8 +553,11 @@ mod tests {
             lock_escalations: count,
             ..Default::default()
         });
+        let owner = culprit_model::finding::CatalogObjectRef::from(&index.base);
         report.snapshot.indexes = vec![index];
-        with_escalations(report, count)
+        let mut report = with_escalations(report, count);
+        report.findings.last_mut().unwrap().facts.catalog_refs = vec![owner];
+        report
     }
 
     #[test]

@@ -184,6 +184,15 @@ pub type NativeExecutionGrant = ExecutionGrantObservation<crate::activity::Mssql
 pub type NativeRequestMemory = RequestMemorySnapshot<crate::activity::MssqlActivityPoint>;
 
 impl<Request> ExecutionGrantObservation<Request> {
+    /// A zero or unknown grant never establishes a reservation.
+    fn positive_granted_kibibytes(&self) -> Option<u64> {
+        self.granted_kibibytes.as_deref()?.parse::<u64>().ok().filter(|amount| *amount > 0)
+    }
+
+    fn has_positive_reservation(&self) -> bool {
+        self.state == ExecutionGrantState::Granted && self.positive_granted_kibibytes().is_some()
+    }
+
     /// Bind the held participant without reinterpreting a reservation's counters, scope or native identity.
     pub fn map_request<Bound>(self, bind: impl FnOnce(Request) -> Bound) -> ExecutionGrantObservation<Bound> {
         ExecutionGrantObservation {

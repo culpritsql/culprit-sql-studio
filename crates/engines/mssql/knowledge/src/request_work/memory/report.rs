@@ -351,8 +351,8 @@ impl ReservationDemand {
                     has_shortfall |= member.admission_relation().is_some();
                 }
                 ExecutionGrantState::Granted => {
-                    let amount = member.observation().granted_kibibytes.as_deref()?.parse::<u64>().ok()?;
-                    if amount == 0 || amount > native_reserved {
+                    let amount = member.observation().positive_granted_kibibytes()?;
+                    if amount > native_reserved {
                         return None;
                     }
                     granted.push(amount);
@@ -451,13 +451,7 @@ impl MaintenanceRole {
         }
         match participant.observation().state {
             ExecutionGrantState::Waiting => Some(Self::Waiting),
-            ExecutionGrantState::Granted
-                if participant
-                    .observation()
-                    .granted_kibibytes
-                    .as_deref()
-                    .is_some_and(|value| value.parse::<u64>().is_ok_and(|value| value > 0)) =>
-            {
+            ExecutionGrantState::Granted if participant.observation().has_positive_reservation() => {
                 Some(Self::Reserved)
             }
             ExecutionGrantState::Granted => None,

@@ -317,7 +317,7 @@ async fn capture(
     assert!(complete.unchanged);
     assert!(ObservationBounds::new(&initial.observed_from, &complete.observed_until).is_some());
     assert_eq!(
-        initial.sources.iter().copied().collect::<std::collections::BTreeSet<_>>(),
+        initial.sources().collect::<std::collections::BTreeSet<_>>(),
         complete.scopes.iter().map(SnapshotScope::source).collect()
     );
     assert_eq!(initial.database.engine, ID);
