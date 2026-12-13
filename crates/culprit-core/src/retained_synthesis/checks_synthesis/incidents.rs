@@ -24,48 +24,51 @@ impl<'a> Batch<'a> {
         originals: &'a [&'a dyn OriginalProjection<NativeProjection>],
     ) -> Result<Self> {
         let explanations = explanations::IncidentExplanations::new(originals);
-        validate_contributing_originals(&revisions, &explanations.originals)?;
+        validate_contributing_originals(&revisions, &explanations)?;
         Ok(Self { revisions, explanations })
     }
 }
 
 fn validate_contributing_originals(
     revisions: &ReferencedRows<'_, DiagnosticRevision>,
-    originals: &IncidentReferences<'_>,
+    explanations: &explanations::IncidentExplanations<'_>,
 ) -> Result<()> {
     // Historical revisions often carry the same answer unchanged. Verify the
     // full response once, never reusing that result for a changed claim.
     let mut verified = std::collections::HashMap::new();
     for (revision, _) in revisions.entries() {
         let episode = &revision.episode;
-        if let Some(report) = &episode.report
-            && let Some((original, position)) = originals.resolve(report.evidence())?
-            && !report.matches_observation(episode, original.source(), original.records()[position].row())
-        {
-            return Err(locate_error!(invalid()));
-        }
         for (focus, answer) in explanations::source_answers::answered_stages(episode) {
             let capture = &answer.result().capture;
             if verified.get(capture) != Some(&(focus, answer)) {
-                explanations::source_answers::verify_answer(originals, focus, answer)?;
+                explanations::source_answers::verify_answer(&explanations.originals, focus, answer)?;
                 verified.insert(capture, (focus, answer));
             }
         }
-        let references = revision.inputs.iter().chain([&episode.first, &episode.latest]).chain(episode.peak.iter());
-        for reference in references {
-            let Some((original, position)) = originals.resolve(reference)? else { continue };
-            let row = original.records()[position].row();
-            if !contributes_to_episode(episode, reference, original.source(), row, originals)? {
-                return Err(locate_error!(invalid()));
-            }
-            let mut owners = culprit_evidence::original_projection::OriginalOwners::default();
-            owners.include(original.source(), [row]).map_err(|_| locate_error!(invalid()))?;
-            if !owners.agree_with(original.source().target.engine()) {
-                return Err(locate_error!(invalid()));
-            }
-        }
+        explanations.validate_ancestry(episode, revision.referenced_evidence()?)?;
     }
     Ok(())
+}
+
+impl explanations::IncidentExplanations<'_> {
+    pub(super) fn validate_ancestry(
+        &self,
+        episode: &DiagnosticEpisode,
+        links: Vec<culprit_protocol::DiagnosticAncestryReference<'_>>,
+    ) -> Result<()> {
+        self.originals.verify_ancestry(episode.scope.target.engine(), links, |reference, source, row| {
+            contributes_to_episode(episode, reference, source, row, &self.originals)
+        })?;
+        // A complete-scope recovery can legitimately have no rows. Its actual
+        // native coverage and clock must still be able to settle this episode.
+        if let Some(proof @ culprit_protocol::DiagnosticRecoveryProof::CompleteScope { capture }) = &episode.recovery
+            && let Some(original) = self.originals.capture(capture)?
+            && !episode.accepts_recovery(proof, original.source(), original.original(), None)
+        {
+            return Err(locate_error!(invalid()));
+        }
+        Ok(())
+    }
 }
 
 fn contributes_to_episode(
@@ -76,22 +79,18 @@ fn contributes_to_episode(
     originals: &IncidentReferences<'_>,
 ) -> Result<bool> {
     let scope = &episode.scope;
-    if source.target.engine() != scope.target.engine() {
+    let primary = episode.report.as_ref().filter(|report| report.evidence() == reference);
+    if primary.is_some_and(|report| !report.matches_observation(episode, source, row)) {
         return Ok(false);
     }
     if let Some(matches) = episode.contributes_original_page(reference, source, row, originals)? {
         return Ok(matches);
     }
     let expected = scope.key()?;
-    if source.diagnostic_scope().and_then(|original| original.key()).is_ok_and(|key| key == expected) {
-        return Ok(true);
-    }
-    if let Some(report) = &episode.report
-        && report.references().any(|entry| entry == reference)
-        && report.evidence().capture_ref() == reference.capture_ref()
-        && report.evidence() == reference
+    if primary.is_some()
+        || source.diagnostic_scope().and_then(|original| original.key()).is_ok_and(|key| key == expected)
     {
-        return Ok(report.matches_observation(episode, source, row));
+        return Ok(true);
     }
     if let DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { parent, key, statement_identity, .. }) =
         &episode.signal
