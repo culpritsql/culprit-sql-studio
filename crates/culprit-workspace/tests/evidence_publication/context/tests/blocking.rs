@@ -85,3 +85,24 @@ async fn selected_ticket_context_projects_only_opaque_focus_execution_and_bounde
     assert!(!serialized.contains("mdl-private-canary"));
     assert!(!serialized.contains("native-login-701"));
 }
+
+#[test]
+fn ticket_publication_rejects_an_execution_owned_by_a_different_engine() {
+    use culprit_protocol::{CollectionTarget, SourcePartition};
+
+    let (mut source, _) = crate::capture_fixtures::mysql_metadata_context::metadata_lock_context_evidence(
+        crate::capture_fixtures::mysql_metadata_context::MetadataLockContextCase::Mysql,
+    );
+    let SourceObservation::Activity { header: Some(ActivityCaptureHeader::SourceRead(header)), .. } =
+        &mut source.observation
+    else {
+        panic!()
+    };
+    let CollectionTarget::Database(target) = &mut header.execution.target else { panic!() };
+    let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut header.execution.partition else { panic!() };
+    target.engine = culprit_portable_roster::engine_ids::POSTGRES;
+    member.engine = target.engine.clone();
+    assert!(culprit_protocol::LocalResourceReadScope::from_context(&header.execution).is_ok());
+    assert!(source.observation.source_read_question().is_none());
+    assert!(observation(&source).is_err());
+}

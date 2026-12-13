@@ -8,6 +8,7 @@ use crate::{
 };
 use culprit_model::MeasurementScope;
 use culprit_model::i18n::ReportText;
+use culprit_protocol::StateSnapshotDescription;
 use family_knowledge::maintenance_progress::MaintenanceProgressSnapshot;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -51,6 +52,12 @@ pub enum PostgresFact<Setting, Row, Focus, Actor, Original, Conflicts, Replay> {
     MaintenanceProgress(Box<PostgresMaintenanceProgressObservation>),
     BlockingMaintenanceProgress(Box<PostgresMaintenanceProgressObservation>),
     TimescaleJobsScope { metadata: Box<TimescaleJobsMetadata> },
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
+enum PublishedSnapshot<'a, D> {
+    Jobs { snapshot: &'a StateSnapshotDescription<D>, metadata: &'a TimescaleJobsMetadata },
 }
 
 impl<Setting, Row, Focus, Actor, Original, Conflicts, Replay>
@@ -110,6 +117,19 @@ impl<Setting, Row, Focus, Actor, Original, Conflicts, Replay>
 
     pub fn is_jobs_fact(&self) -> bool {
         matches!(self, Self::TimescaleJobs { .. })
+    }
+
+    pub fn published_snapshot<'a, D: Serialize>(
+        &'a self,
+        snapshot: &'a StateSnapshotDescription<D>,
+    ) -> Option<impl Serialize + 'a> {
+        let Self::TimescaleJobsScope { metadata } = self else { return None };
+        Some(PublishedSnapshot::Jobs { snapshot, metadata })
+    }
+
+    /// The public blocking closure covers the request only. Its private maintenance sample stays separate.
+    pub fn publishes_blocking_context(&self) -> bool {
+        matches!(self, Self::BlockingMaintenanceProgress(_))
     }
 
     pub fn is_jobs_scope(&self) -> bool {

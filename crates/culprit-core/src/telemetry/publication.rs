@@ -2,7 +2,6 @@
 mod capture;
 mod columns;
 mod context;
-pub(crate) use context::project_mysql_observation;
 mod decode;
 mod investigations;
 mod mssql;
@@ -22,7 +21,7 @@ pub use capture::describe_capture;
 pub(crate) use columns::project_into;
 pub use columns::project_record;
 pub use context::observation;
-pub(crate) use context::{project_postgres_observation, serialize};
+pub(crate) use context::serialize;
 pub use decode::decode_record;
 pub use investigations::{lineage, source_stage};
 #[doc(hidden)]

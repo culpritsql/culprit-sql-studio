@@ -4,20 +4,15 @@ use crate::telemetry::*;
 use culprit_model::CaptureIdentity;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
-use culprit_model::identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership};
+use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
 use culprit_model::locate_error;
 use culprit_model::plan::digest;
 use culprit_protocol::{
     ActivitySnapshotDescription, EventHistoryDescription, QueryHistoryDescription, SampleHistoryDescription,
-    SampleHistoryHeader, activity::BlockingClosureDescription,
+    SampleHistoryHeader,
 };
 use serde::Serialize;
 use serde_json::Value;
-
-mod mysql;
-pub(crate) use mysql::project_mysql_observation;
-mod postgres;
-pub(crate) use postgres::project_observation as project_postgres_observation;
 
 #[derive(Serialize)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
@@ -37,14 +32,6 @@ enum PublicObservation<'a> {
     RetainedSamples(&'a SampleHistoryDescription),
     RetainedEvents(&'a EventHistoryDescription),
     Activity(&'a ActivitySnapshotDescription),
-    FocusedBlockingContext {
-        snapshot: &'a ActivitySnapshotDescription,
-        focus_key: String,
-        binding: FocusedRequestBinding,
-        membership: FocusedRequestMembership,
-        request_end: BlockingRequestState,
-        closure: &'a BlockingClosureDescription,
-    },
     Snapshot(&'a StateSnapshotDescription),
     SnapshotAcquisitionContext {
         snapshot: &'a StateSnapshotDescription,
@@ -145,7 +132,7 @@ pub fn observation(source: &CollectionDescription) -> Result<Value> {
             snapshot,
             header: Some(ActivityCaptureHeader::FocusedBlocking { result }),
             scope: None,
-        } => return focused_blocking(snapshot, result),
+        } => return serialize(result.published_context(snapshot)?),
         SourceObservation::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::FileFeed(range)), scope: None } => {
             PublicObservation::FileFeed {
                 snapshot,
@@ -202,17 +189,6 @@ pub fn observation(source: &CollectionDescription) -> Result<Value> {
         }
     };
     serialize(projected)
-}
-
-fn focused_blocking(snapshot: &ActivitySnapshotDescription, result: &ActivityBlockingFocusResult) -> Result<Value> {
-    serialize(PublicObservation::FocusedBlockingContext {
-        snapshot,
-        focus_key: result.focus.key()?,
-        binding: result.binding,
-        membership: result.membership,
-        request_end: result.request_end,
-        closure: &result.closure,
-    })
 }
 
 pub(crate) fn serialize(projected: impl Serialize) -> Result<Value> {

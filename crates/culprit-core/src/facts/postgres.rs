@@ -57,7 +57,6 @@ impl From<RetentionObservation> for EngineFact {
 
 /// Connects the owner's facts to host captures, receipts, and public report envelopes.
 pub(super) trait PostgresRecords {
-    fn project_observation(&self, source: &SourceObservation) -> culprit_model::error::Result<serde_json::Value>;
     fn prepare_publication(
         &self,
         row: &mut crate::telemetry::publication::PreparedNative,
@@ -125,10 +124,6 @@ pub(super) trait PostgresRecords {
 }
 
 impl PostgresRecords for PostgresFact {
-    fn project_observation(&self, source: &SourceObservation) -> culprit_model::error::Result<serde_json::Value> {
-        crate::telemetry::publication::project_postgres_observation(self, source)
-    }
-
     fn prepare_publication(
         &self,
         row: &mut crate::telemetry::publication::PreparedNative,
