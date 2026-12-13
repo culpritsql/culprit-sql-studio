@@ -27,7 +27,7 @@ async fn fixture(shared: bool, qualified: bool) -> Harness {
     };
     fixture.backend.recipe.id = "fixture.worker-starvation".into();
     fixture.backend.recipe.selector = SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation).selector();
-    let context = SourceReadExecutionScope::context_from_source(&fixture.backend.activity.source).unwrap();
+    let context = fixture.backend.activity.source.source_read_context().unwrap();
     let RecipeAdmission::Measured(receipt) = &mut fixture.backend.recipe.admission else { panic!() };
     receipt.recipe_id = fixture.backend.recipe.id.clone();
     receipt.selector = fixture.backend.recipe.selector.clone();

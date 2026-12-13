@@ -48,7 +48,7 @@ impl Original<'_> {
     }
     fn context(&self) -> Result<NativeReadContext> {
         // This existing owner retains SourceRead logical data namespace separately from actual acquisition.
-        SourceReadExecutionScope::context_from_source(self.source)
+        self.source.source_read_context()
     }
     fn activity_rows(&self) -> Result<Vec<ActivityFrameRow<'_>>> {
         self.rows

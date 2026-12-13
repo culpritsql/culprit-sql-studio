@@ -3,9 +3,9 @@ use super::{
     ActivityRequestFocus, CollectionDescription, Deserialize, Error, ExportedRecord, RequestFocusPolicy, Result,
     Serialize, TS, TelemetryRecord,
 };
-use culprit_model::{error_detail::CollectionStop, identity::SharedResourceKind, time::canonical_time};
+use culprit_model::{error_detail::CollectionStop, time::canonical_time};
 use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
-use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, SourcePartition, TelemetryStream};
+use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, TelemetryStream};
 
 mod question;
 mod receipts;
@@ -148,12 +148,8 @@ impl SourceReadFocus {
     pub fn is_valid(&self) -> bool {
         self.basis.is_valid()
             && self.target.is_valid()
-            && self.question.admission_owner().is_none_or(|owner| owner == self.target.engine())
+            && SourceReadExecutionScope::supports_target(self.question, &self.target)
             && self.prerequisite.is_valid_for(self.question)
-            && (self.target.database().is_some()
-                || self.question.authority() == question::ReadAuthority::LocalOrShared
-                    && matches!(&self.target, CollectionTarget::Shared(resource)
-                        if matches!(resource.kind, SharedResourceKind::Instance | SharedResourceKind::Node)))
             && match &self.prerequisite {
                 SourceReadPrerequisite::Mssql(proof) => proof.accepts_basis(&self.basis, &self.target),
                 SourceReadPrerequisite::Postgres(proof) => proof.accepts_basis(&self.basis, &self.target),

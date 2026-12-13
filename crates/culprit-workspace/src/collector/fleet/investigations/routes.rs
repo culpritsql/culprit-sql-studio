@@ -73,7 +73,7 @@ impl RouteBinding {
                 && self.source.diagnostic_scope().is_ok_and(|current| current == *scope);
         }
         if matches!(&scope.population, DiagnosticPopulation::Source { .. }) {
-            return SourceReadExecutionScope::context_from_source(&self.source).is_ok_and(|context| {
+            return self.source.source_read_context().is_ok_and(|context| {
                 if !context.has_qualified_local_owner()
                     || context.database_writable.is_none()
                     || context.target != scope.target
@@ -101,7 +101,8 @@ impl RouteBinding {
                 .snapshot()
                 .is_some_and(|snapshot| ObservationBounds::new(at, &snapshot.observed_until).is_some());
         }
-        SourceReadExecutionScope::context_from_source(&self.source)
+        self.source
+            .source_read_context()
             .is_ok_and(|context| ObservationBounds::new(at, &context.observed_until).is_some())
     }
 
@@ -136,7 +137,7 @@ impl RouteBindings {
             return true;
         }
         let local_scope = scope.native_epoch.is_some() && scope.partition.is_qualified();
-        let context = SourceReadExecutionScope::context_from_source(source);
+        let context = source.source_read_context();
         let acquired_history = matches!(source.observation, SourceObservation::QueryHistory(_))
             && context.as_ref().is_ok_and(|context| NativeSourceReadScope::from_context(context).is_ok());
         let native_authority = source.observation.activity().is_some()

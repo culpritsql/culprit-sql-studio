@@ -1,8 +1,7 @@
 use super::{
     ActivityRequestFocus, CollectionDescription, CollectionTarget, DiagnosticEvidenceRef, ExportedRecord,
-    MssqlPrerequisite, NativeReadContext, SourcePartition, SourceReadExecutionScope, SourceReadFocus,
-    SourceReadPrerequisite, SourceReadQuestion, SourceReadStage, SourceReadStageState, SourceReadStages,
-    TelemetryRecord,
+    MssqlPrerequisite, NativeReadContext, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite,
+    SourceReadQuestion, SourceReadStage, SourceReadStageState, SourceReadStages, TelemetryRecord,
 };
 use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::MssqlDiagnosticSignal;
@@ -31,6 +30,7 @@ use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::ActivityWaitClass;
 use culprit_protocol::NativeSourceReadScope;
 use culprit_protocol::RecipePurpose;
+use culprit_protocol::SourcePartition;
 use culprit_protocol::recipes::RecipeSubject;
 use culprit_protocol::{
     ActivityPopulation, ActivitySnapshotDescription, DiagnosticAnalysisStatus, DiagnosticLifecycle, ReadQueryMetrics,

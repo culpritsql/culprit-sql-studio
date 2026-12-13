@@ -5,6 +5,7 @@ use crate::{
     value::Val,
 };
 use culprit_mssql_knowledge::source_read::SharedResourceReadScope;
+use culprit_protocol::source_read::SharedReadAuthority;
 use culprit_protocol::{CollectionStop, CollectionTarget, LocalResourceReadScope};
 
 fn with_io(

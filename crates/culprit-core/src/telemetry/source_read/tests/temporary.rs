@@ -271,6 +271,26 @@ fn local_scope_uses_original_native_generation_without_inventing_global_history_
     }
 }
 #[test]
+fn local_receipts_cannot_answer_a_question_owned_by_another_engine() {
+    use culprit_mysql_knowledge::source_question::MysqlQuestion;
+    use culprit_postgres_portable::capture::PostgresQuestion;
+
+    let original = fixture(true);
+    let context = original.source.snapshot_read_context().unwrap();
+    let stored: SourceReadExecutionScope =
+        serde_json::from_slice(&serde_json::to_vec(&original.execution).unwrap()).unwrap();
+    assert_eq!(SourceReadExecutionScope::from_context(original.focus.question, &context).unwrap(), stored);
+    assert!(stored.accepts_question(original.focus.question));
+    for foreign in [
+        SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata),
+        SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext),
+    ] {
+        assert!(SourceReadExecutionScope::from_context(foreign, &context).is_err());
+        assert!(!stored.accepts_question(foreign));
+    }
+}
+
+#[test]
 fn historical_unknown_or_changed_role_is_not_repaired_by_new_execution_authority() {
     let roster = culprit_portable_roster::builtin_roster();
     let original = fixture(true);

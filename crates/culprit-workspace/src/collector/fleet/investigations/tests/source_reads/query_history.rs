@@ -48,7 +48,7 @@ async fn fixture_with_fence(fence: Option<&culprit_evidence::delivery::mutations
     fixture.backend.recipe.selector = SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory).selector();
     let execution = SourceReadExecutionScope::from_context(
         SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory),
-        &SourceReadExecutionScope::context_from_source(&fixture.backend.activity.source).unwrap(),
+        &fixture.backend.activity.source.source_read_context().unwrap(),
     )
     .unwrap();
     let RecipeAdmission::Measured(receipt) = &mut fixture.backend.recipe.admission else { panic!() };
