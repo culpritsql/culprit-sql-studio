@@ -47,16 +47,17 @@ fn verification_casts_keep_native_columns_visible_to_filters_and_sorting() {
 #[test]
 fn nullable_columns_require_a_producer_and_a_distinct_schema_digest() {
     use culprit_model::{error::ErrorDetail, error_detail::DeliveryProblem};
-    let label_schema = |field| Schema::new(LogicalSchema::new("LabelFixture", [field]).unwrap()).unwrap();
+    let label_schema = |field| {
+        let logical = LogicalSchema::new("LabelFixture", [Field::required("RowId", ScalarType::Long), field]).unwrap();
+        Schema::new(logical).unwrap()
+    };
     let nullable = label_schema(Field::optional("Label", ScalarType::String));
     let required = label_schema(Field::required("Label", ScalarType::String));
     assert_ne!(nullable.digest(), required.digest());
-    assert_eq!(
-        nullable.project(&ProjectedRow::default()).unwrap_err().detail,
-        Some(ErrorDetail::Delivery(DeliveryProblem::Integrity))
-    );
-    let unknown = ProjectedRow::from_cells([("Label", Value::Null)]).unwrap();
-    assert_eq!(nullable.project(&unknown).unwrap(), [Value::Null]);
+    let missing = ProjectedRow::from_cells([("RowId", json!(1))]).unwrap();
+    assert_eq!(nullable.project(&missing).unwrap_err().detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    let unknown = ProjectedRow::from_cells([("RowId", json!(1)), ("Label", Value::Null)]).unwrap();
+    assert_eq!(nullable.project(&unknown).unwrap(), [json!(1), Value::Null]);
     assert!(required.project(&unknown).is_err());
 }
 

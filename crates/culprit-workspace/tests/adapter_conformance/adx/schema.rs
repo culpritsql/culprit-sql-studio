@@ -67,17 +67,17 @@ fn schema_changes_cannot_reuse_projection_indexes_and_invalid_column_sets_are_re
 #[test]
 fn a_missing_nullable_producer_cannot_be_read_as_an_absent_or_empty_string() {
     use culprit_model::{error::ErrorDetail, error_detail::DeliveryProblem};
-    let optional = Schema::new("LabelFixture", [Field::optional("Label", ScalarType::String)]).unwrap();
-    let required = Schema::new("LabelFixture", [Field::required("Label", ScalarType::String)]).unwrap();
+    let label_schema =
+        |field| Schema::new("LabelFixture", [Field::required("RowId", ScalarType::Long), field]).unwrap();
+    let optional = label_schema(Field::optional("Label", ScalarType::String));
+    let required = label_schema(Field::required("Label", ScalarType::String));
     assert_ne!(optional.digest(), required.digest());
-    assert_eq!(
-        optional.project(&ProjectedRow::default()).unwrap_err().detail,
-        Some(ErrorDetail::Delivery(DeliveryProblem::Integrity))
-    );
-    let unknown = ProjectedRow::from_cells([("Label", Value::Null)]).unwrap();
-    let empty = ProjectedRow::from_cells([("Label", json!(""))]).unwrap();
-    assert_eq!(optional.project(&unknown).unwrap(), [json!(false), json!("")]);
-    assert_eq!(optional.project(&empty).unwrap(), [json!(true), json!("")]);
+    let missing = ProjectedRow::from_cells([("RowId", json!(1))]).unwrap();
+    assert_eq!(optional.project(&missing).unwrap_err().detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    let unknown = ProjectedRow::from_cells([("RowId", json!(1)), ("Label", Value::Null)]).unwrap();
+    let empty = ProjectedRow::from_cells([("RowId", json!(1)), ("Label", json!(""))]).unwrap();
+    assert_eq!(optional.project(&unknown).unwrap(), [json!(1), json!(false), json!("")]);
+    assert_eq!(optional.project(&empty).unwrap(), [json!(1), json!(true), json!("")]);
     assert!(required.project(&unknown).is_err());
 }
 
