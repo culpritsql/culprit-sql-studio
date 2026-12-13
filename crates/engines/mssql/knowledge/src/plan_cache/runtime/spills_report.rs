@@ -16,6 +16,8 @@ use super::{CachedRuntimeMetric, CachedStatementContext, CachedStatementRuntime}
 use crate::plan_cache::definitions::MssqlCachedPayload;
 
 pub mod binding;
+mod native;
+pub use native::{explain_captured, explain_read, observation_key};
 
 pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
     culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.completed_spills.title"));
@@ -206,7 +208,7 @@ pub fn render(input: CompletedSpillRenderInput<'_>) -> Result<CompletedSpillRepo
     })
 }
 
-pub fn native_source_outcomes(
+fn native_source_outcomes(
     sources: &[StateSourceCoverage],
     counts: &BTreeMap<&str, usize>,
     read_complete: bool,

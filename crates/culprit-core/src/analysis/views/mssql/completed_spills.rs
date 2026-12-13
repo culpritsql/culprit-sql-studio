@@ -9,9 +9,9 @@ use culprit_mssql::plan_cache::runtime::spills_report::{
 use culprit_mssql::plan_cache::runtime::spills_report::{CompletedSpillReference, CompletedSpillReport};
 use culprit_mssql_portable::capture::MssqlDataset;
 
-mod native;
 mod records;
-pub use native::{explain_read, explain_snapshot};
+use culprit_model::locate_error;
+use culprit_mssql::plan_cache::runtime::spills_report::explain_read;
 pub use records::CompletedSpillRecord;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -61,4 +61,27 @@ pub fn explain(
         definition_sources: definitions.as_ref().map_or(&[], |input| input.sources),
         definition_read_complete: definitions.as_ref().map(|input| input.read_complete),
     })
+}
+
+/// An independent captured entry may be displayed under unknown scan identity, with an explicit limit.
+/// A known database/engine/endpoint/incarnation conflict cannot borrow the scan's namespace.
+pub fn explain_snapshot(snapshot: &crate::SnapshotDraft) -> Result<Option<CompletedSpillReport>> {
+    let Some(read) = crate::facts::mssql::cached_runtime(snapshot) else { return Ok(None) };
+    if read.is_captured() {
+        return if snapshot.matches_captured_database(&read.description.target) {
+            explain_read(read).map(Some)
+        } else {
+            Err(locate_error!(invalid()))
+        };
+    }
+    match snapshot.compare_target_namespace(&read.description.target) {
+        culprit_model::time::Comparison::Compatible => explain_read(read).map(Some),
+        culprit_model::time::Comparison::Incompatible(culprit_model::time::ComparisonReason::UnknownIdentity) => {
+            explain_read(read).map(|mut report| {
+                owner::append_namespace_limitation(&mut report.limitations);
+                Some(report)
+            })
+        }
+        _ => Err(locate_error!(invalid())),
+    }
 }

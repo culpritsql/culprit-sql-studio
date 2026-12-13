@@ -1,8 +1,9 @@
 use super::{Evidence, SourceState, explain_read, fixture, t};
 use crate::analysis::views::mssql::completed_spills::explain_snapshot;
-use crate::telemetry::CachedRuntimeRead;
+use crate::telemetry::{CachedRuntimeRead, CapturedOperationalRead};
 use culprit_mssql::plan_cache::runtime::CachedRuntimeMetric;
 use culprit_mssql::plan_cache::runtime::read::CachedRuntimeReadOrigin;
+use culprit_mssql::plan_cache::runtime::spills_report::explain_captured;
 use culprit_mssql::plan_capture::cache::CACHED_RUNTIME_READ_SOURCE;
 use culprit_protocol::CollectionTarget;
 use culprit_protocol::captured_snapshot::{CapturedSnapshotOrigin, CapturedSnapshotPosition};
@@ -31,10 +32,23 @@ fn read(input: &Evidence) -> CachedRuntimeRead {
     read
 }
 
+fn original(read: CachedRuntimeRead) -> CapturedOperationalRead {
+    let CachedRuntimeReadOrigin::Captured(origin) = read.origin else { panic!() };
+    CapturedOperationalRead {
+        origin,
+        description: read.description,
+        observations: read.observations,
+        read_complete: read.read_complete,
+    }
+}
+
 #[test]
 fn one_shared_explanation_preserves_captured_receipts_instead_of_relabelling_local_input_native() {
     let input = Evidence::runtime(Some("9007199254740993"));
-    let view = explain_read(&read(&input)).unwrap();
+    let stored = read(&input);
+    let view = explain_read(&stored).unwrap();
+    let direct = explain_captured(&original(stored)).unwrap();
+    assert_eq!(serde_json::to_value(&view).unwrap(), serde_json::to_value(&direct).unwrap());
     assert_eq!(view.entries[0].observation.captured(), Some(&input.references[0]));
     assert!(view.read_complete);
     assert_eq!((view.native_rows, view.observed_rows), (1, 1));
@@ -58,6 +72,8 @@ fn an_omitted_body_never_loses_original_captured_population_or_its_partial_quali
     positions.clear();
     missing.read_complete = false;
     let view = explain_read(&missing).unwrap();
+    let direct = explain_captured(&original(missing)).unwrap();
+    assert_eq!(serde_json::to_value(&view).unwrap(), serde_json::to_value(&direct).unwrap());
     assert_eq!((view.native_rows, view.observed_rows), (1, 0));
     assert!(!view.read_complete);
     assert_eq!(view.sources[0].state, SourceState::Partial);
@@ -83,6 +99,7 @@ fn canonical_changed_bytes_and_foreign_source_namespace_cannot_reuse_a_captured_
             point.counters.get_mut(&CachedRuntimeMetric::SpilledPages).unwrap().total = "18".into();
         }
         assert!(explain_read(&changed).is_err());
+        assert!(explain_captured(&original(changed)).is_err());
     }
 }
 
