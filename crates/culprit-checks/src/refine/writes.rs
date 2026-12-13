@@ -177,7 +177,7 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C: RefineQueryCosts, V, W, Tb: 
                 share = format::percent(bloat.share)
             )),
             Evidence::Cold { query, rows, log, once } => {
-                if let Some((w, q)) = s.workload.zip(s.query(&query)) {
+                if let Some((w, q)) = s.statements.workload.zip(s.statements.query(&query)) {
                     use culprit_model::i18n::MessageValue;
                     let handle = cx.query_handle_of(q).leading_words();
                     let sentence = match log.per_row {
@@ -221,7 +221,7 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C: RefineQueryCosts, V, W, Tb: 
         columns: s.columns,
         earlier: s.sizes_before,
         taken_at: s.taken_at,
-        workload: s.workload,
+        workload: s.statements.workload,
     };
     for f_entry in findings.iter_mut().filter(|f| joined.contains(&f.finding().id)) {
         let listed = s.complete_queries(f_entry).expect("complete merged query evidence");

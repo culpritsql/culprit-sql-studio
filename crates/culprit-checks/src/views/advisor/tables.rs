@@ -9,16 +9,18 @@ use culprit_model::{
     format, key,
     reports::advice::{AdviceQuery, TableAdvice, TableAdviceKind},
     t,
-    workload::Workload,
 };
 
 use crate::{
     indexes::{CounterReading, catalog::CatalogReview, scan_heavy::full_scans_measured},
     refine::{RefinableFinding, RefineTable},
+    workload_evidence::RecordedStatements,
 };
 
 pub struct TableActivity<'a> {
     pub table: &'a dyn RefineTable,
+    pub partition: bool,
+    pub kind: Option<&'a str>,
     pub seq_scans: Option<f64>,
     pub seq_rows_read: Option<f64>,
     pub is_heap: Option<bool>,
@@ -70,11 +72,11 @@ fn scan_reason(reading: CounterReading, scans: f64, rows: f64, days: f64, querie
 }
 
 /// Keep catalog order, the first ranked finding of each role and its original linked queries.
-pub fn table_advice<'a, F: RefinableFinding, P, C, V, W>(
+pub(super) fn table_advice<'a, F: RefinableFinding, P, C, V, W>(
     catalog: &CatalogReview<'_>,
-    tables: impl IntoIterator<Item = TableActivity<'a>>,
+    tables: impl IntoIterator<Item = &'a TableActivity<'a>>,
     findings: &[F],
-    workload: Option<&Workload<P, C, V, W>>,
+    statements: &RecordedStatements<'_, P, C, V, W>,
     reading: CounterReading,
     since: &str,
 ) -> Vec<TableAdvice> {
@@ -104,8 +106,8 @@ pub fn table_advice<'a, F: RefinableFinding, P, C, V, W>(
             let queries: Vec<_> = f
                 .queries
                 .iter()
-                .filter_map(|r| workload?.query(&r.id))
-                .map(|q| super::advice_query(workload, q))
+                .filter_map(|r| statements.query(&r.id))
+                .map(|q| super::advice_query(statements.workload, q))
                 .collect();
             let reason = scan_reason(reading, scans, rows, days, &queries);
             let mut row =

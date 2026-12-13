@@ -1,6 +1,5 @@
 //! Query relationships come from recorded statement and plan identities, independently of their description.
 
-use culprit_check_kit::evidence::query_is_history;
 use culprit_check_kit::statement_handle::app_queries_with_profile;
 use culprit_check_kit::workload_finding::slow_log_only;
 use culprit_model::finding::{FindingPlanChange, FindingRole};
@@ -95,7 +94,7 @@ fn decide<F: RefinableFinding, P: RefinePlan, C, V: RefinePlanVariant, W, Tb: Re
     cx: &RefineContext<'_, F, P, C, V, W, Tb>,
     findings: &[F],
 ) -> Option<Decision> {
-    cx.snapshot.workload?;
+    cx.snapshot.statements.workload?;
     // Timeline evidence joins the engine's recommendation before that recommendation joins a sensitivity finding.
     if matches!(policy, Policy::PlanStory) {
         if !cx.inputs.matched_tuning_population {
@@ -105,7 +104,7 @@ fn decide<F: RefinableFinding, P: RefinePlan, C, V: RefinePlanVariant, W, Tb: Re
             let facts = f.facts();
             facts.refine_role == Some(FindingRole::TuningAdvice) && facts.recommended_plan.is_some()
         }) {
-            let Some(id) = single(rec).filter(|id| cx.snapshot.query(id).is_some()) else { continue };
+            let Some(id) = single(rec).filter(|id| cx.snapshot.statements.query(id).is_some()) else { continue };
             if let Some(from) = findings.iter().position(|f| {
                 matches!(f.facts().refine_role, Some(FindingRole::Regression | FindingRole::PlanRegression))
                     && single(f) == Some(id)
@@ -117,7 +116,7 @@ fn decide<F: RefinableFinding, P: RefinePlan, C, V: RefinePlanVariant, W, Tb: Re
     }
     for (from, f_entry) in findings.iter().enumerate() {
         let f_facts = f_entry.facts();
-        let Some(q) = single(f_entry).and_then(|id| cx.snapshot.query(id)) else { continue };
+        let Some(q) = single(f_entry).and_then(|id| cx.snapshot.statements.query(id)) else { continue };
         match policy {
             Policy::ScanRegression
                 if matches!(f_facts.refine_role, Some(FindingRole::Regression | FindingRole::PlanRegression)) =>
@@ -165,13 +164,14 @@ pub fn timeline_message<F: RefinableFinding, P: RefinePlan, C, V: RefinePlanVari
     let facts = source.facts();
     match facts.refine_role {
         Some(FindingRole::Regression) => {
-            let workload = cx.snapshot.workload?;
+            let workload = cx.snapshot.statements.workload?;
             let time_noun = culprit_model::message!(
                 "queries.time_noun",
                 of = if slow_log_only(Some(workload)) { "slow_log" } else { "database" }
             );
             let app_queries: Vec<&QueryStat<P, C, V, W>> =
-                app_queries_with_profile(cx.snapshot.queries(), cx.profile, cx.host.is_monitoring_text).collect();
+                app_queries_with_profile(cx.snapshot.statements.queries(), cx.profile, cx.host.is_monitoring_text)
+                    .collect();
             regression_timeline_message_with(
                 workload,
                 cx.snapshot.server.started_at.as_deref(),
@@ -232,12 +232,12 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C, V: RefinePlanVariant, W, Tb:
                 }
             }
             Action::Scan(reads) => {
-                let Some(q) = source.finding().queries.first().and_then(|r| s.query(&r.id)) else {
+                let Some(q) = source.finding().queries.first().and_then(|r| s.statements.query(&r.id)) else {
                     continue;
                 };
                 let named = findings[d.into].finding().queries.len() > 1;
                 let sentence = timeline_message(cx, &source, named);
-                let history = query_is_history(s.workload, q, s.workload_complete);
+                let history = s.statements.is_history(q);
                 let mut added = Vec::new();
                 if let Some(sentence) = sentence {
                     added.push(sentence);

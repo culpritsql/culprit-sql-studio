@@ -107,7 +107,7 @@ fn selected_spilling_sort<P: RefinePlan, C, V, W, Tb: RefineTable>(
     plans: Option<CheckPlans<'_>>,
 ) -> bool {
     let Some(node_id) = reference.plan_node else { return false };
-    let Some(plan) = s.query(&reference.id).and_then(|query| admitted_query_plan(query, plans)) else {
+    let Some(plan) = s.statements.query(&reference.id).and_then(|query| admitted_query_plan(query, plans)) else {
         return false;
     };
     if plan.kind != PlanKind::Actual {
@@ -243,7 +243,7 @@ fn heavy_causes<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
     matched_tuning_population: bool,
     findings: &[F],
 ) -> BTreeMap<String, Vec<(usize, Severity, f64)>> {
-    let own_share = |id: &str| s.workload.and_then(|w| s.query(id).map(|q| w.statement_share(q)));
+    let own_share = |id: &str| s.statements.workload.and_then(|w| s.statements.query(id).map(|q| w.statement_share(q)));
     let mut causes: BTreeMap<String, Vec<(usize, Severity, f64)>> = BTreeMap::new();
     for (at, f_entry) in findings.iter().enumerate() {
         let f = f_entry.finding();
