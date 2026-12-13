@@ -19,7 +19,7 @@ fn selected_table_memory_human_output_keeps_exact_native_metrics_and_every_origi
     for case in TableMemoryCase::ALL {
         let report = report(case);
         let text = table_memory(&report);
-        assert!(text.contains(&report.title));
+        assert!(text.contains(report.title.as_str()));
         assert!(text.contains(&report.summary));
         assert!(text.contains("dbo.Hot"));
         for metric in &report.metrics {

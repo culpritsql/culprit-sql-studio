@@ -19,7 +19,7 @@ fn original_runtime_summary_keeps_native_state_local_time_qualifications_and_no_
     for case in FullTextPopulationCase::ALL {
         let report = report(case);
         let text = full_text_populations(&report);
-        assert!(text.contains(&report.title));
+        assert!(text.contains(report.title.as_str()));
         assert!(text.contains(&report.summary));
         for limitation in &report.limitations {
             assert!(text.contains(limitation));
