@@ -35,6 +35,8 @@ fn recorded_question_collection_is_bounded_unique_and_canonical_without_becoming
     let duplicate = serde_json::to_vec(&vec![pending(&compiler.focus); SourceReadQuestion::COUNT + 1]).unwrap();
     assert!(serde_json::from_slice::<SourceReadStages>(&duplicate).is_err());
     let enrolled = compiler.episode.enroll_source_read(compiler.focus.clone()).unwrap();
+    assert!(enrolled.source_read_needs_admission(&compiler.focus).unwrap());
+    assert!(!enrolled.source_read_needs_admission(&log.focus).unwrap());
     assert!(enrolled.enroll_source_read(log.focus).is_err(), "structural data is not another incident's authority");
 }
 #[test]
@@ -47,6 +49,7 @@ fn exact_focus_transition_preserves_siblings_and_rejects_same_question_rebinding
     let mut foreign = compiler.focus.clone();
     foreign.basis.manifest_sha256 = digest(b"foreign-native-original");
     assert!(foreign.is_valid());
+    assert!(!stages.needs_admission(&foreign, DiagnosticLifecycle::Active));
     let before = stages.clone();
     assert!(
         stages

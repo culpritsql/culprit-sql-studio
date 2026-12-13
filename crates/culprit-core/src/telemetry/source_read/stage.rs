@@ -102,6 +102,20 @@ impl ReadFocus<SourceReadAnswer> for SourceReadFocus {
 }
 
 impl SourceReadFocus {
+    pub(super) fn qualifies_for_enrollment(&self, episode: &DiagnosticEpisode) -> bool {
+        if episode.source_reads.get_focus(self).is_some() {
+            // The episode has already verified this immutable receipt. A newer observation cannot replace it.
+            return true;
+        }
+        self.matches_episode(&SourceReadStageState::Pending, episode)
+            && match &self.prerequisite {
+                SourceReadPrerequisite::Mssql(proof) if proof.requires_latest_original() => {
+                    self.basis.as_ref() == &episode.latest
+                }
+                _ => true,
+            }
+    }
+
     fn basis_matches_episode(&self, episode: &DiagnosticEpisode) -> bool {
         match &self.prerequisite {
             SourceReadPrerequisite::Postgres(proof) => proof.continuation().map_or_else(
