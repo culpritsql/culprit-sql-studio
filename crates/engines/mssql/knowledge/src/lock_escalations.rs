@@ -21,6 +21,7 @@ use std::sync::LazyLock;
 mod candidates;
 
 use super::pressure_checks as kit;
+use crate::catalog::index_operations::contention::history::events::ESCALATIONS_METRIC;
 
 pub fn declaration() -> CheckDecl {
     let mut declaration =
@@ -133,6 +134,7 @@ const ESCALATIONS_MEDIUM_PER_DAY: f64 = 1.0 / 7.0;
 #[derive(Clone, Default, EngineOwners)]
 #[engine_owners(api = culprit_model)]
 struct TableEscalations {
+    members: Vec<String>,
     escalations: f64,
     lock_waits: f64,
     lock_wait_ms: f64,
@@ -418,7 +420,7 @@ fn verdict(case: &EscalatedTable<'_>) -> Verdict {
 
 fn metrics(case: &EscalatedTable<'_>) -> Vec<culprit_check_kit::MetricEvidence> {
     let (t, new) = (&case.counts, case.new.as_ref());
-    let mut metrics = vec![kit::metric(key!("check.lock_escalations.metric.escalations"), t.escalations, Unit::Count)];
+    let mut metrics = vec![kit::metric(ESCALATIONS_METRIC, t.escalations, Unit::Count)];
     if let Some((_, n)) = new {
         metrics.push(kit::metric(key!("check.lock_escalations.metric.since_previous"), *n, Unit::Count));
     }
@@ -438,6 +440,16 @@ fn decision(case: EscalatedTable<'_>) -> Decision<EscalatedTable<'_>> {
     let mut decided = kit::decision(case, &table, SubjectKind::Table, &table);
     let case = &decided.case;
     decided.facts.advice.diagnostic_cleanup = true;
+    decided.facts.catalog_refs = case
+        .counts
+        .members
+        .iter()
+        .map(|name| culprit_model::finding::CatalogObjectRef::Index {
+            schema: case.schema.clone(),
+            table: case.table.clone(),
+            index: name.clone(),
+        })
+        .collect();
     decided.evidence.verification_basis = VerificationBasis::CounterChange;
     decided.evidence.metrics = metrics(case);
     decided.evidence.queries = case

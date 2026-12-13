@@ -282,7 +282,11 @@ fn metrics(hot: &ContendedTable) -> Vec<culprit_check_kit::MetricEvidence> {
         metrics.push(kit::metric(key!("check.hot_rows.metric.per_day"), r, Unit::Ms));
     }
     if escalations > 0.0 {
-        metrics.push(kit::metric(key!("check.lock_escalations.metric.escalations"), escalations, Unit::Count));
+        metrics.push(kit::metric(
+            crate::catalog::index_operations::contention::history::events::ESCALATIONS_METRIC,
+            escalations,
+            Unit::Count,
+        ));
     }
     metrics
 }

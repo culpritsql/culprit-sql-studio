@@ -82,6 +82,3 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &[
 pub(crate) fn test_access(snapshot: &Snapshot) -> EngineAccess {
     EngineAccess::admitted(culprit_portable_roster::builtin_roster().require(&snapshot.server.engine).unwrap())
 }
-
-/// The metric `lock-escalations` (and `hot-rows`) report escalations under; the digest reads it back.
-pub(crate) const ESCALATIONS_METRIC: &str = culprit_model::key!("check.lock_escalations.metric.escalations");

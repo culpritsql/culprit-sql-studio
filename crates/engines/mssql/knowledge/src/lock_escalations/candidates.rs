@@ -14,7 +14,8 @@ use culprit_model::{ResetMarker, catalog::ForeignKey, plan::PortablePlan, sql::m
 use std::collections::BTreeMap;
 
 impl TableEscalations {
-    fn add(&mut self, counters: &IndexContention) {
+    fn add(&mut self, index: &str, counters: &IndexContention) {
+        self.members.push(index.to_owned());
         self.reset = Some(match self.reset.take() {
             None => counters.reset.clone(),
             Some(reset) if reset == counters.reset => reset,
@@ -51,7 +52,7 @@ impl EscalationRead {
         let mut by_table = BTreeMap::<(&str, &str), TableEscalations>::new();
         for (index, counters) in current.observed() {
             if counters.lock_escalations.is_finite() && counters.lock_escalations > 0.0 {
-                by_table.entry((&index.schema, &index.table)).or_default().add(counters);
+                by_table.entry((&index.schema, &index.table)).or_default().add(&index.name, counters);
             }
         }
         let tables = if by_table.is_empty() {

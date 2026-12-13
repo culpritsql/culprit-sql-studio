@@ -7,6 +7,8 @@ use culprit_model::{catalog::IndexStat, format::epoch_seconds, identity::ScanRef
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+pub mod events;
+
 use super::{
     IndexContention, IndexEscalationCounts, IndexLockCounts, index_reset_at_or_before, same_index_counter_generation,
     valid_counter_delta,
@@ -133,6 +135,9 @@ impl<'a> IndexPopulation<'a> {
             groups.entry((&index.schema, &index.table)).or_default().record(index, counters);
         }
         let unique = groups.values().all(|points| !points.duplicate);
+        if !unique {
+            population.rows.retain(|(index, _)| !groups[&(&index.schema, &index.table)].duplicate);
+        }
         for ((schema, table), rows) in groups {
             population.include_table(schema, table, rows, unique);
         }

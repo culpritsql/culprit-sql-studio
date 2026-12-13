@@ -1,7 +1,7 @@
 //! Portable scan digest assembly: counts, finding deltas, day-over-day workload comparisons,
 //! heaviest queries, index advice capping, and deadlock pattern grouping.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use culprit_check_kit::statement_handle::query_handle;
 use culprit_model::reports::advice::IndexAdvice;
@@ -37,23 +37,32 @@ pub struct DigestFindingInput<'a, Facts> {
     pub plan_baseline: Option<&'a PlanBaseline>,
 }
 
-pub struct DigestBaseline {
+/// A display finding may explain a change, but a counter increase also needs the
+/// exact original finding from the selected scan. Repeated IDs cannot select one.
+pub struct DigestBaseline<'a, Facts> {
     reference: ScanReference,
     findings: Vec<DigestFinding>,
+    originals: BTreeMap<&'a str, Option<&'a Finding<Facts>>>,
 }
 
-impl DigestBaseline {
-    pub fn from_scan<'a, Facts: 'a>(
-        reference: ScanReference,
-        findings: impl Iterator<Item = DigestFindingInput<'a, Facts>>,
-    ) -> Self {
-        Self {
-            reference,
-            findings: findings
-                .filter(|input| !input.evidence.inactive)
-                .map(|input| finding_item(&input, None))
-                .collect(),
-        }
+fn record_original<'a, Facts>(
+    originals: &mut BTreeMap<&'a str, Option<&'a Finding<Facts>>>,
+    finding: &'a Finding<Facts>,
+) {
+    originals.entry(finding.id.as_str()).and_modify(|previous| *previous = None).or_insert(Some(finding));
+}
+
+impl<'a, Facts> DigestBaseline<'a, Facts> {
+    pub fn from_scan(reference: ScanReference, findings: impl Iterator<Item = DigestFindingInput<'a, Facts>>) -> Self {
+        let mut originals = BTreeMap::new();
+        let findings = findings
+            .filter(|input| !input.evidence.inactive)
+            .map(|input| {
+                record_original(&mut originals, input.evidence);
+                finding_item(&input, None)
+            })
+            .collect();
+        Self { reference, findings, originals }
     }
 
     /// Imported digests have no private scan ID. Never reuse their display details for a later scan.
@@ -67,27 +76,30 @@ impl DigestBaseline {
         for finding in &mut findings {
             finding.detail = None;
         }
-        Self { reference, findings }
+        Self { reference, findings, originals: BTreeMap::new() }
     }
 
     pub fn observed_at(&self) -> Option<UtcInstant> {
         UtcInstant::parse(&self.reference.taken_at).ok()
     }
 
-    fn changes<Facts>(
+    fn changes(
         &self,
         current: &[DigestFindingInput<'_, Facts>],
         active: &[&DigestFindingInput<'_, Facts>],
         top: usize,
         absence_assessed: impl Fn(&DigestFinding) -> bool,
-        event_increase: impl Fn(&Finding<Facts>, &ScanReference) -> Option<f64>,
+        event_increase: impl Fn(&Finding<Facts>, &Finding<Facts>, &ScanReference) -> Option<f64>,
     ) -> DigestChanges {
         let mut previous = BTreeMap::new();
         for finding in &self.findings {
             previous.entry(finding.id.as_str()).or_insert(finding);
         }
         // A stopped or informational finding is still present in the new scan.
-        let present: BTreeSet<_> = current.iter().map(|input| input.evidence.id.as_str()).collect();
+        let mut present = BTreeMap::new();
+        for input in current {
+            record_original(&mut present, input.evidence);
+        }
         DigestChanges {
             taken_at: self.reference.taken_at.clone(),
             new: active
@@ -107,7 +119,7 @@ impl DigestBaseline {
                     prior.actionability.is_actionable()
                         && prior.verification_basis != VerificationBasis::CounterChange
                         && prior.count.is_none()
-                        && !present.contains(prior.id.as_str())
+                        && !present.contains_key(prior.id.as_str())
                         && absence_assessed(prior)
                 })
                 .take(top)
@@ -125,9 +137,11 @@ impl DigestBaseline {
                 .collect(),
             again: active
                 .iter()
-                .filter(|input| previous.contains_key(input.evidence.id.as_str()))
                 .filter_map(|input| {
-                    let since = event_increase(input.evidence, &self.reference)?;
+                    let id = input.evidence.id.as_str();
+                    let now = (*present.get(id)?)?;
+                    let prior = (*self.originals.get(id)?)?;
+                    let since = event_increase(now, prior, &self.reference)?;
                     (since > 0.0).then(|| DigestFinding { count_since: Some(since), ..finding_item(input, None) })
                 })
                 .take(top)
@@ -141,7 +155,7 @@ pub struct DigestComposeInput<'a, Facts> {
     pub findings: &'a [DigestFindingInput<'a, Facts>],
     pub headline: &'a str,
     pub measurement: Option<MeasurementContext>,
-    pub baseline: Option<DigestBaseline>,
+    pub baseline: Option<DigestBaseline<'a, Facts>>,
     pub top_queries: Vec<DigestTopQuery>,
     pub index_advice: DigestIndexAdvice,
     pub deadlocks: DigestDeadlocks,
@@ -159,7 +173,7 @@ pub struct DigestQueryCandidate<'a, P, C, V, W> {
 pub fn compose<Facts>(
     input: DigestComposeInput<'_, Facts>,
     absence_assessed: impl Fn(&DigestFinding) -> bool,
-    event_increase: impl Fn(&Finding<Facts>, &ScanReference) -> Option<f64>,
+    event_increase: impl Fn(&Finding<Facts>, &Finding<Facts>, &ScanReference) -> Option<f64>,
 ) -> Digest {
     let base = input.base.fields();
     let day = base.workload.as_ref().and_then(day_over_day);
@@ -587,12 +601,29 @@ mod tests {
                 assert!(matches!(finding.id.as_str(), "test:confirmed" | "test:unknown"));
                 finding.id == "test:confirmed"
             },
-            |_, _| panic!("inactive evidence cannot authorize event deltas"),
+            |_, _, _| panic!("inactive evidence cannot authorize event deltas"),
         );
         assert_eq!(changes.fixed.len(), 1);
         assert_eq!(changes.fixed[0].id, "test:confirmed");
         assert_eq!(changes.fixed[0].title, "shared title");
         assert_eq!(changes.fixed[0].impact, "shared impact");
+    }
+
+    #[test]
+    fn ambiguous_or_imported_event_evidence_cannot_authorize_growth() {
+        let repeated = [evidence("same"), evidence("same")];
+        let reference = ScanReference::dated("2026-01-01T00:05:00Z");
+        let inputs = repeated.each_ref().map(projected);
+        for (prior, current) in [
+            (DigestBaseline::from_scan(reference.clone(), repeated.iter().map(projected)), &inputs[..1]),
+            (DigestBaseline::from_scan(reference.clone(), repeated[..1].iter().map(projected)), &inputs[..]),
+            (DigestBaseline::import(reference.clone(), vec![finding_item(&inputs[0], None)]), &inputs[..1]),
+        ] {
+            let active = current.iter().collect::<Vec<_>>();
+            let changes =
+                prior.changes(current, &active, 3, |_| false, |_, _, _| panic!("missing or duplicated original"));
+            assert!(changes.again.is_empty());
+        }
     }
 
     #[test]
@@ -608,8 +639,9 @@ mod tests {
             &active,
             3,
             |_| panic!("both original events are present"),
-            |finding, selected| {
+            |finding, prior_finding, selected| {
                 assert_eq!(selected, &reference);
+                assert_eq!(prior_finding.id, finding.id);
                 match finding.subject.name.as_str() {
                     "rising" => Some(3.0),
                     "flat" => Some(0.0),
@@ -659,7 +691,7 @@ mod tests {
             caveats: Vec::new(),
         });
 
-        let prior = DigestBaseline::import(ScanReference::dated("2026-01-01T00:05:00Z"), vec![submitted]);
+        let prior = DigestBaseline::<()>::import(ScanReference::dated("2026-01-01T00:05:00Z"), vec![submitted]);
         assert_eq!(prior.findings, vec![finding]);
     }
 
