@@ -1025,12 +1025,22 @@ impl Snapshot {
         self.observations.iter().find_map(|obs| obs.body.engine_fact()?.maintenance_progress())
     }
 
-    /// Borrow whichever scheduler/agent/event jobs fact this snapshot carries.
-    pub fn jobs_fact(&self) -> Option<&EngineFact> {
-        self.observations.iter().find_map(|obs| obs.body.engine_fact().filter(|fact| fact.is_jobs_fact()))
+    /// A scheduler capture occupies exactly one unkeyed slot. Its envelope must
+    /// agree with its native owner before any caller can rely on the payload.
+    pub fn jobs_fact(&self) -> culprit_model::Result<Option<&EngineFact>> {
+        let mut jobs = self.observations.iter().filter_map(|row| {
+            let fact = row.body.engine_fact().filter(|fact| fact.is_jobs_fact())?;
+            Some((row, fact))
+        });
+        let Some((row, fact)) = jobs.next() else { return Ok(None) };
+        if jobs.next().is_some() || !row.is_snapshot_envelope(fact) {
+            return Err(culprit_model::EngineRefusal::InvalidSource.into());
+        }
+        Ok(Some(fact))
     }
 
     pub fn jobs_fact_mut(&mut self) -> Option<&mut EngineFact> {
+        self.jobs_fact().ok()??;
         self.observations.iter_mut().find_map(|obs| obs.body.engine_fact_mut().filter(|fact| fact.is_jobs_fact()))
     }
 

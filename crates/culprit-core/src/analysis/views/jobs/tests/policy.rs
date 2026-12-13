@@ -58,7 +58,7 @@ fn replace_target(snapshot: &mut crate::SnapshotDraft, change: &str) {
 #[test]
 fn matching_namespace_reuses_the_raw_view_without_modification_or_inferred_attribution() {
     let snapshot = snapshot();
-    let raw = snapshot.jobs_fact().unwrap();
+    let raw = snapshot.jobs_fact().unwrap().unwrap();
     let expected = explain(
         raw,
         crate::analysis::test_access(&culprit_portable_roster::engine_ids::POSTGRES),
@@ -85,7 +85,7 @@ fn valid_foreign_job_namespaces_are_rejected_without_invalidating_independent_ar
         } else {
             replace_target(&mut snapshot, change);
         }
-        let read = snapshot.jobs_fact().unwrap();
+        let read = snapshot.jobs_fact().unwrap().unwrap();
         assert!(read.is_valid_jobs_read(), "{change}: the original source remains individually valid");
         let before = serde_json::to_value(read).unwrap();
         assert!(
@@ -121,7 +121,7 @@ fn unknown_outer_identity_keeps_exact_independent_positives_with_explicit_namesp
             }
             _ => snapshot.identity.as_mut().unwrap().incarnation = Some("known-outer-db".into()),
         }
-        let read = snapshot.jobs_fact().unwrap();
+        let read = snapshot.jobs_fact().unwrap().unwrap();
         assert_eq!(
             snapshot.compare_target_namespace(&read.jobs_context().unwrap().target).reason(),
             Some(&ComparisonReason::UnknownIdentity)
@@ -147,7 +147,7 @@ fn unknown_outer_identity_keeps_exact_independent_positives_with_explicit_namesp
 fn the_scan_pipeline_retains_conflicting_raw_facts_but_emits_an_unavailable_source_instead_of_a_job_report() {
     let mut snapshot = snapshot();
     replace_target(&mut snapshot, "database");
-    let original = serde_json::to_value(snapshot.jobs_fact()).unwrap();
+    let original = serde_json::to_value(snapshot.jobs_fact().unwrap()).unwrap();
     let report = {
         let snapshot = *snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -158,7 +158,7 @@ fn the_scan_pipeline_retains_conflicting_raw_facts_but_emits_an_unavailable_sour
     let section = report.sections.jobs().unwrap();
     assert_eq!(section.header.status, culprit_model::SectionStatus::Unavailable);
     assert!(section.rows.is_empty());
-    assert_eq!(serde_json::to_value(report.snapshot.jobs_fact()).unwrap(), original);
+    assert_eq!(serde_json::to_value(report.snapshot.jobs_fact().unwrap()).unwrap(), original);
     assert!(report.snapshot.sources.iter().any(|source| source.source == TIMESCALE_JOBS_SOURCE
         && source.state == SourceState::Unavailable
         && source.reason.as_ref().and_then(culprit_model::LocalizedText::source).cloned()
@@ -247,7 +247,7 @@ fn live_timescale_coverage_distinguishes_denied_empty_missing_and_foreign_source
 fn a_foreign_jobs_fact_cannot_supply_a_live_section_under_the_full_roster() {
     let postgres = snapshot();
     let mut mysql = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MYSQL);
-    mysql.set_jobs_fact(postgres.jobs_fact().cloned());
+    mysql.set_jobs_fact(postgres.jobs_fact().unwrap().cloned());
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&mysql.server.engine).unwrap();
     let error = crate::analysis::analyze_admitted(mysql, &[], &roster, owner).unwrap_err();
@@ -267,7 +267,7 @@ fn unavailable_coverage_cannot_mask_duplicate_or_foreign_jobs_evidence() {
 
     let postgres = snapshot();
     let mut mysql = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MYSQL);
-    mysql.set_jobs_fact(postgres.jobs_fact().cloned());
+    mysql.set_jobs_fact(postgres.jobs_fact().unwrap().cloned());
     mysql.record_unavailable_evidence(MYSQL_SCHEDULED_EVENTS_SOURCE, culprit_model::message!("view.jobs.invalid"));
     mysql.record_unavailable_evidence(TIMESCALE_JOBS_SOURCE, culprit_model::message!("view.jobs.invalid"));
     let access = culprit_model::engine_access::EngineAccess::admitted(roster.require(&mysql.server.engine).unwrap());

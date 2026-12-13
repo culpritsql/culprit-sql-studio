@@ -262,7 +262,7 @@ async fn scheduled_events_preserve_original_unknown_results_body_gaps_and_withho
         let admitted = culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
         culprit_core::redact::redact_snapshot_in(&admitted).unwrap()
     };
-    assert!(shared.jobs_fact().is_none());
+    assert!(shared.jobs_fact().unwrap().is_none());
     assert!(
         shared
             .sources

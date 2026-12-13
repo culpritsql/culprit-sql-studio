@@ -9,7 +9,7 @@ use culprit_model::{
     reports::jobs::{
         JobAcquisitionReference, JobExecution, JobExecutionAssessment, JobExecutionEvent, JobExecutionKind,
         JobExecutionPlacement, JobExecutionProjection, JobExecutionSourceCoverage, MAX_JOB_EXECUTION_ENTRIES,
-        MAX_JOB_EXECUTION_RECORDS, NativeJobIdentity,
+        MAX_JOB_EXECUTION_RECORDS, MAX_JOB_EXECUTION_SOURCES, NativeJobIdentity,
     },
     t,
     time::canonical_time,
@@ -68,10 +68,15 @@ fn source_coverage<'a>(
     coverage: &[StateSourceCoverage],
     observations: impl Iterator<Item = &'a str>,
 ) -> Result<Vec<JobExecutionSourceCoverage>> {
+    if coverage.is_empty() || coverage.len() > MAX_JOB_EXECUTION_SOURCES {
+        return Err(locate_error!(invalid()));
+    }
     let mut counts = BTreeMap::new();
-    for source in observations {
-        let count = counts.entry(source).or_insert(0_u32);
-        *count = count.checked_add(1).ok_or_else(invalid)?;
+    for (index, source) in observations.enumerate() {
+        if index >= MAX_JOB_EXECUTION_RECORDS {
+            return Err(locate_error!(invalid()));
+        }
+        *counts.entry(source).or_insert(0_u32) += 1;
     }
     let sources = coverage
         .iter()
@@ -200,34 +205,32 @@ fn event<Identity: NativeJobIdentity + Clone, Time: ExecutionTime, Diagnostics>(
         Ok(bounds) => bounds?,
         Err(error) => return Some(Err(error)),
     };
-    Some((|| {
-        let job = entry.reference.native.job_id();
-        let (title, detail) = if entry.placement == JobExecutionPlacement::SourceQualifiedWindow {
-            (
-                culprit_model::message!("view.jobs.execution.event.active_title", job = &job),
-                culprit_model::message!("view.jobs.execution.event.active_detail"),
-            )
-        } else {
-            let status = match entry.status {
-                JobExecutionStatus::Failed => "failed",
-                JobExecutionStatus::Succeeded => "succeeded",
-                _ => "unknown",
-            };
-            (
-                culprit_model::message!(
-                    "view.jobs.execution.event.title",
-                    job = &job,
-                    status = culprit_model::i18n::MessageValue::keyword(status)
-                ),
-                culprit_model::message!("view.jobs.execution.event.detail"),
-            )
+    let job = entry.reference.native.job_id();
+    let (title, detail) = if entry.placement == JobExecutionPlacement::SourceQualifiedWindow {
+        (
+            culprit_model::message!("view.jobs.execution.event.active_title", job = &job),
+            culprit_model::message!("view.jobs.execution.event.active_detail"),
+        )
+    } else {
+        let status = match entry.status {
+            JobExecutionStatus::Failed => "failed",
+            JobExecutionStatus::Succeeded => "succeeded",
+            _ => "unknown",
         };
-        let mut event =
-            ChangeEvent::new(EventKind::JobExecution, EventSource::Database, subject, &at, title).detail(detail);
-        event.until = until;
-        event.job_execution = Some(JobExecutionEvent { reference: entry.reference.clone(), status: entry.status });
-        Ok(event)
-    })())
+        (
+            culprit_model::message!(
+                "view.jobs.execution.event.title",
+                job = &job,
+                status = culprit_model::i18n::MessageValue::keyword(status)
+            ),
+            culprit_model::message!("view.jobs.execution.event.detail"),
+        )
+    };
+    let mut event =
+        ChangeEvent::new(EventKind::JobExecution, EventSource::Database, subject, &at, title).detail(detail);
+    event.until = until;
+    event.job_execution = Some(JobExecutionEvent { reference: entry.reference.clone(), status: entry.status });
+    Some(Ok(event))
 }
 
 pub fn place_executions<'a, Identity, Time: ExecutionTime, Diagnostics>(
