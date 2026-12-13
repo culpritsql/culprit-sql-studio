@@ -1,3 +1,5 @@
+use crate::query_store::compilation;
+
 fn compilation_columns() -> String {
     format!(
         r#"{identity},
