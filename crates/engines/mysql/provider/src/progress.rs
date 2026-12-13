@@ -16,10 +16,12 @@ use std::sync::Arc;
 
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::connect::Flavor;
-#[cfg(any(test, feature = "native-test-support"))]
+#[cfg(feature = "native-test-support")]
 use culprit_model::StateSourceCoverage;
 #[cfg(any(test, feature = "native-test-support"))]
-use culprit_mysql_knowledge::{reads::capture::progress::bounded_budget, request_work::MysqlCurrentRequestRead};
+use culprit_mysql_knowledge::reads::capture::progress::bounded_budget;
+#[cfg(feature = "native-test-support")]
+use culprit_mysql_knowledge::request_work::MysqlCurrentRequestRead;
 #[cfg(any(test, feature = "native-test-support"))]
 use culprit_protocol::{SourcePartition, request_work::RequestOrigin};
 

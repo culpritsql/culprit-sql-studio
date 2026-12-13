@@ -67,7 +67,7 @@ fn default_and_native_unsupported_profiles_open_no_session_and_return_explicit_c
             (true, native_memory::Availability::InstrumentationDisabled, SourceState::Unavailable),
         ] {
             let mut reader = Read::default();
-            let (snapshot, coverage) = collect_from(&mut reader, requested, availability).await;
+            let (snapshot, coverage) = collect_from(confirmed_capture(&mut reader), requested, availability).await;
             assert!(snapshot.is_none());
             assert_eq!(coverage.outcomes()[0].state, expected);
             assert!(reader.queries.is_empty());
@@ -80,7 +80,8 @@ fn default_and_native_unsupported_profiles_open_no_session_and_return_explicit_c
 fn opt_in_spec_scan_projection_preserves_shared_native_identity_exact_allocations_and_independent_context() {
     crate::reads::testing::complete(async {
         let mut reader = Read::with(frame());
-        let (snapshot, coverage) = collect_from(&mut reader, true, native_memory::Availability::Available).await;
+        let (snapshot, coverage) =
+            collect_from(confirmed_capture(&mut reader), true, native_memory::Availability::Available).await;
         let snapshot = snapshot.unwrap();
         assert!(snapshot.is_valid());
         assert_eq!(snapshot.resource, instance_rows::resource());
@@ -114,7 +115,8 @@ fn only_confirmed_shutdown_can_release_provisional_scan_evidence() {
     crate::reads::testing::complete(async {
         let mut reader = Read::with(frame());
         reader.shutdown = Some(SourceShutdown::Unconfirmed);
-        let (snapshot, coverage) = collect_from(&mut reader, true, native_memory::Availability::Available).await;
+        let (snapshot, coverage) =
+            collect_from(confirmed_capture(&mut reader), true, native_memory::Availability::Available).await;
         assert!(snapshot.is_none());
         assert_eq!(coverage.outcomes()[0].state, SourceState::Unavailable);
         assert_eq!(reader.closed, 1);
@@ -141,7 +143,8 @@ fn expected_resource_is_checked_before_data_and_final_native_identity_changes_di
                 _ => Ok(native_rows::consumer_rows(false, true, true)),
             };
             let mut reader = Read::with(replies);
-            let (snapshot, coverage) = collect_from(&mut reader, true, native_memory::Availability::Available).await;
+            let (snapshot, coverage) =
+                collect_from(confirmed_capture(&mut reader), true, native_memory::Availability::Available).await;
             assert!(snapshot.is_none(), "source context boundary {boundary}");
             assert_eq!(coverage.outcomes()[0].state, SourceState::Unavailable);
             assert_eq!(reader.closed, 1);
@@ -178,7 +181,8 @@ fn disabled_native_tracking_is_reported_even_when_no_foreground_session_was_reta
         after[3] = Ok(native_rows::consumer_rows(false, true, true));
         replies.extend(after);
         let mut reader = Read::with(replies);
-        let (snapshot, coverage) = collect_from(&mut reader, true, native_memory::Availability::Available).await;
+        let (snapshot, coverage) =
+            collect_from(confirmed_capture(&mut reader), true, native_memory::Availability::Available).await;
         assert!(snapshot.unwrap().observations.is_empty());
         assert_eq!(coverage.outcomes()[0].state, SourceState::Partial);
         let reason = culprit_model::t!("provider.mysql.session_memory.tracking_disabled");
@@ -193,7 +197,8 @@ fn missing_statement_permission_preserves_session_facts_as_partial_without_fabri
         let mut replies = frame();
         replies[5] = Err(Error::new(ErrorCode::PermissionDenied, "native event source denied"));
         let mut reader = Read::with(replies);
-        let (snapshot, coverage) = collect_from(&mut reader, true, native_memory::Availability::Available).await;
+        let (snapshot, coverage) =
+            collect_from(confirmed_capture(&mut reader), true, native_memory::Availability::Available).await;
         let snapshot = snapshot.unwrap();
         assert_eq!(snapshot.observations[0].current_bytes.as_deref(), Some("4096"));
         assert!(snapshot.observations[0].current_context.is_none());
@@ -212,7 +217,8 @@ fn terminal_read_failures_stop_at_each_boundary_without_followup_metadata_or_fal
             let mut replies = frame();
             replies[boundary] = Err(CollectionStop::CancellationUnconfirmed.error());
             let mut reader = Read::with(replies);
-            let (snapshot, coverage) = collect_from(&mut reader, true, native_memory::Availability::Available).await;
+            let (snapshot, coverage) =
+                collect_from(confirmed_capture(&mut reader), true, native_memory::Availability::Available).await;
             assert!(snapshot.is_none(), "source boundary {boundary}");
             assert_eq!(coverage.outcomes()[0].state, SourceState::Unavailable);
             assert_eq!(reader.queries.len(), boundary + 1);
@@ -231,14 +237,16 @@ fn a_native_limit_witness_stays_partial_while_a_drained_empty_population_is_empt
             })
             .collect());
         let mut reader = Read::with(replies);
-        let (snapshot, coverage) = collect_from(&mut reader, true, native_memory::Availability::Available).await;
+        let (snapshot, coverage) =
+            collect_from(confirmed_capture(&mut reader), true, native_memory::Availability::Available).await;
         assert_eq!(snapshot.unwrap().observations.len(), native_memory::MAX_ROWS);
         assert_eq!(coverage.outcomes()[0].state, SourceState::Partial);
         let mut replies = native_rows::context_rows();
         replies.push(Ok(vec![]));
         replies.extend(native_rows::context_rows());
         let mut reader = Read::with(replies);
-        let (snapshot, coverage) = collect_from(&mut reader, true, native_memory::Availability::Available).await;
+        let (snapshot, coverage) =
+            collect_from(confirmed_capture(&mut reader), true, native_memory::Availability::Available).await;
         assert!(snapshot.unwrap().observations.is_empty());
         assert_eq!(coverage.outcomes()[0].state, SourceState::Empty);
         assert_eq!(reader.queries.len(), 9);
