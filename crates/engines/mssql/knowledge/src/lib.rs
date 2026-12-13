@@ -54,6 +54,7 @@ pub mod secondary_recovery;
 pub mod session;
 pub mod session_work;
 pub mod source_read;
+pub mod sources;
 pub mod sql_lint;
 pub mod sql_parameter;
 pub mod sql_time;

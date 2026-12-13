@@ -88,6 +88,9 @@ const TABLES: Source = Source { name: crate::collector::ID, reads: "tables", del
     def owner_errors(self, engine, sources):
         provider = Path(f"crates/engines/{engine}/provider")
         self.write(provider / "Cargo.toml", f'[package]\nname = "culprit-{engine}-provider"')
+        if engine == "mssql":
+            self.write(Path("crates/engines/mssql/knowledge/src/sources.rs"), sources)
+            sources = "pub use culprit_mssql_knowledge::sources::*;"
         self.write(provider / "src/sources.rs", sources)
         self.write(SOURCES, "pub const ALL: &[Source] = &[];")
         return list(CHECK.check_sources(self.root))
@@ -150,7 +153,7 @@ pub mod resources {
 }
 """)
         self.assertEqual(self.owner_errors("mssql", f"""
-use culprit_mssql_knowledge::read_sources;
+use crate::read_sources;
 pub const ALL: &[Source] = &[HISTORY];
 pub const HISTORY: Source = Source {{ name: {source}, reads: label, delivers: &[] }};
 """), [])
@@ -161,7 +164,7 @@ pub const HISTORY: Source = Source {{ name: {source}, reads: label, delivers: &[
 pub const NATIVE_ID: &str = "native-cpu-rows";
 pub const OTHER: &str = "unregistered-rows";
 """)
-        reference = f"culprit_mssql_knowledge::{module}::NATIVE_ID"
+        reference = f"crate::{module}::NATIVE_ID"
         sources = f"""pub const ALL: &[Source] = &[CPU];
 pub const CPU: Source = Source {{ name: {reference}, reads: label, delivers: &[] }};"""
         telemetry = Path("crates/culprit-core/src/telemetry/resources.rs")
@@ -179,7 +182,7 @@ pub const CPU: Source = Source {{ name: {reference}, reads: label, delivers: &[]
         self.write(module, """pub const FILES: Source = Source {
     name: crate::pressure::allocation::FILES_ID, reads: label, delivers: &[],
 };""")
-        sources = """pub use culprit_mssql_knowledge::operations::storage::{FILES as TABLES};
+        sources = """pub use crate::operations::storage::{FILES as TABLES};
 pub const ALL: &[Source] = &[TABLES];"""
         self.assertEqual(self.owner_errors("mssql", sources), [])
         self.write(module, 'pub const OTHER: Source = Source { name: "tables", reads: label, delivers: &[] };')
@@ -267,6 +270,19 @@ reads! { Tables(Row) => (catalog::TABLES.name, label, &[]) }
         self.assertFalse(CHECK.exports_source_list(text.removeprefix("pub "), source))
         self.assertFalse(CHECK.exports_source_list(text.replace("SOURCES as ALL", "TABLE as ALL"), source))
 
+    def test_sql_server_driver_must_expose_the_entire_owner_catalog_without_replacement_entries(self):
+        inventory = "pub const QUERY_LOG: Source = Source::QUERY_LOG; pub const ALL: &[Source] = &[QUERY_LOG];"
+        self.assertEqual(self.owner_errors("mssql", inventory), [])
+        path = Path("crates/engines/mssql/provider/src/sources.rs")
+        for changed in [
+            "pub use culprit_mssql_knowledge::sources::ALL;",
+            "pub use culprit_mssql_knowledge::sources::*; pub const ALL: &[Source] = &[];",
+            "pub use another::sources::*;",
+        ]:
+            self.write(path, changed)
+            with self.assertRaisesRegex(ValueError, "complete SQL Server source inventory"):
+                list(CHECK.check_sources(self.root))
+
     def test_owner_read_declaration_resolves_the_projected_id(self):
         declaration = Path("crates/engines/mssql/knowledge/src/read_sources.rs")
         owner = """
@@ -275,17 +291,17 @@ pub mod catalog {
 }
 """
         self.write(declaration, owner)
-        sources = """use culprit_mssql_knowledge::read_sources;
+        sources = """use crate::read_sources;
 pub const ALL: &[Source] = &[TABLES];
 pub const TABLES: Source = Source { name: read_sources::catalog::TABLES.id, reads: label, delivers: &[] };
 """
         self.assertEqual(self.owner_errors("mssql", sources), [])
         self.assertEqual(self.owner_errors("mssql", sources.replace("TABLES.id", "UNKNOWN.id")), [
-            "crates/engines/mssql/provider/src/sources.rs:3: TABLES: cannot resolve owner source ID read_sources::catalog::UNKNOWN.id",
+            "crates/engines/mssql/knowledge/src/sources.rs:3: TABLES: cannot resolve owner source ID read_sources::catalog::UNKNOWN.id",
         ])
         self.write(declaration, owner.replace('"tables"', '"unregistered"'))
         self.assertEqual(self.owner_errors("mssql", sources), [
-            "crates/engines/mssql/provider/src/sources.rs:3: TABLES: uses read_sources::catalog::TABLES.id,"
+            "crates/engines/mssql/knowledge/src/sources.rs:3: TABLES: uses read_sources::catalog::TABLES.id,"
             " which is missing from core's source catalog",
         ])
 
