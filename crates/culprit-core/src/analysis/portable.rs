@@ -126,13 +126,13 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
     let [duplicate, overlap, over_indexed] = indexes::diagnosis::catalog_checks(&catalog);
     let snapshot = source.wire();
     let mut result: Vec<Box<dyn Check + 'a>> = vec![
-        Box::new(indexes::bind_filtered(source, scan.base())),
+        Box::new(indexes::bind_filtered(source, catalog.clone())),
         Box::new(indexes::bind_unused(source, catalog.clone())?),
         Box::new(duplicate),
         Box::new(indexes::bind_foreign_keys(source, catalog.clone())),
         Box::new(overlap),
         Box::new(over_indexed),
-        Box::new(index_health::bind(source, scan.base())?),
+        Box::new(index_health::bind(source, catalog.clone())),
         Box::new(maintenance::stale_stats::bind(source, scan, catalog.clone())),
         Box::new(checks::tuning::query_family::bind(source, inputs.base())),
         Box::new(checks::queries::temp_spill::bind()),

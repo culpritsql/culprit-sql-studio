@@ -95,21 +95,6 @@ pub fn severity_for_time_of(snapshot: &Snapshot, queries: &[&QueryStat], time_ms
     culprit_check_kit::workload_finding::severity_for_time_of(snapshot.workload.as_ref(), queries, time_ms, share)
 }
 
-pub fn severity_for_share_of(snapshot: &Snapshot, queries: &[&QueryStat], share: f64) -> Severity {
-    culprit_check_kit::workload_finding::severity_for_share_of(snapshot.workload.as_ref(), queries, share)
-}
-
-pub fn severity_for_impact(snapshot: &Snapshot, queries: &[&QueryStat], impact: &QueryImpact) -> Severity {
-    culprit_check_kit::workload_finding::severity_for_impact(snapshot.workload.as_ref(), queries, impact)
-}
-
-pub fn severity_for_statement_share(snapshot: &Snapshot, queries: &[&QueryStat], share: f64) -> Severity {
-    snapshot.workload.as_ref().map_or_else(
-        || severity_for_share_of(snapshot, queries, share),
-        |workload| culprit_check_kit::workload_finding::severity_for_statement_share(workload, queries, share),
-    )
-}
-
 pub fn burst_hours(snapshot: &Snapshot, q: &QueryStat, hours: f64) -> f64 {
     culprit_check_kit::workload_finding::burst_hours(snapshot.workload.as_ref(), q, hours)
 }

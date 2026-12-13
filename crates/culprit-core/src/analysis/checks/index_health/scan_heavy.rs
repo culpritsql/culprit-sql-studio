@@ -1,7 +1,7 @@
 //! Supply admitted statement and timing facts to the portable table scan diagnosis.
-use super::{Capability, Category, CheckInfo, Finding, query_impact, scan_groups_in, severity_for_statement_share};
+use super::{Capability, Category, CheckInfo, Finding, scan_groups_in};
 use crate::SnapshotDraft as Snapshot;
-use crate::analysis::checks::indexes::{IndexWriteCost, diagnosis, index_write_cost};
+use crate::analysis::checks::indexes::diagnosis;
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::analysis::support::{check_monitoring_query, check_queries_touching, query_handle_of};
 use culprit_checks::indexes::scan_heavy as portable;
@@ -34,57 +34,42 @@ fn run(
     source: crate::ResolvedSnapshot<'_>,
     scan: &culprit_check_kit::Scan<'_>,
 ) -> culprit_model::error::Result<Vec<Finding>> {
-    let diagnosis = bind(source, scan.base())?;
+    let diagnosis = bind(source, diagnosis::admitted_catalog(source, scan)?);
     Ok(culprit_checks::analyze(scan, source.roster(), &[&diagnosis])?.into_iter().map(Finding::from).collect())
 }
 
 pub(crate) fn bind<'a>(
     source: crate::ResolvedSnapshot<'a>,
-    base: &'a culprit_model::SnapshotBase,
-) -> culprit_model::error::Result<portable::ScanHeavyCheck<'a, impl portable::Measurements<'a>>> {
+    catalog: culprit_checks::indexes::AdmittedCatalog<'a>,
+) -> portable::ScanHeavyCheck<'a, impl portable::Measurements> {
     let snapshot = source.wire();
     let access = culprit_model::engine_access::EngineAccess::admitted(source.engine());
     let plans = crate::CheckEngines::Admitted(source.roster()).plans();
-    let origin = culprit_model::SectionProvenance {
-        engine: source.engine().id(),
-        scan_id: Some(snapshot.id.clone()),
-        database: snapshot.identity.clone(),
-        taken_at: culprit_model::UtcInstant::parse(&snapshot.taken_at)?,
-    };
-    let reading = culprit_check_kit::Contributed::new(origin, diagnosis::counter_reading(snapshot, access));
     let planned = if source.engine().spec().check_support().scan_heavy {
         scan_groups_in(snapshot, access, Some(plans)).into_iter().map(|group| (group.schema, group.table)).collect()
     } else {
         Vec::new()
     };
-    Ok(portable::ScanHeavyCheck::bind(
-        base,
-        reading,
-        Measurements { snapshot, access, plans, base, planned },
+    portable::ScanHeavyCheck::bind(
+        catalog,
+        Measurements { snapshot, access, plans, planned },
         culprit_model::CheckId::parse(ID).expect("declared check ID"),
-    ))
+    )
 }
 
 struct Measurements<'a> {
     snapshot: &'a Snapshot,
     access: culprit_model::engine_access::EngineAccess,
     plans: culprit_model::engine_access::CheckPlans<'a>,
-    base: &'a culprit_model::SnapshotBase,
     planned: Vec<(String, String)>,
 }
 
-impl<'a> portable::Measurements<'a> for Measurements<'a> {
-    fn touching(&self, table: &PortableTable) -> Vec<portable::QueryTouch<'a>> {
+impl portable::Measurements for Measurements<'_> {
+    fn touching(&self, table: &PortableTable) -> Vec<portable::TableRead> {
         let grammar = self.access.grammar();
         check_queries_touching(self.snapshot, &table.schema, &table.name, grammar, Some(self.plans))
             .filter(|row| !check_monitoring_query(row.query, row.plan, self.access.profile()))
-            .filter_map(|row| {
-                Some(portable::QueryTouch {
-                    position: row.position,
-                    query: self.base.queries().get(row.position)?,
-                    access: row.access,
-                })
-            })
+            .map(|row| portable::TableRead { position: row.position, access: row.access })
             .collect()
     }
 
@@ -94,27 +79,8 @@ impl<'a> portable::Measurements<'a> for Measurements<'a> {
             .any(|(schema, name)| table.schema.eq_ignore_ascii_case(schema) && table.name.eq_ignore_ascii_case(name))
     }
 
-    fn impact(&self, queries: &[portable::QueryTouch<'_>]) -> Option<portable::QueryImpact> {
-        let queries = diagnosis::native_queries(self.snapshot, queries.iter().map(|touch| touch.position))?;
-        let impact = query_impact(self.snapshot, &queries)?;
-        Some(portable::QueryImpact {
-            share: impact.share,
-            per_day_ms: impact.per_day_ms,
-            severity: severity_for_statement_share(self.snapshot, &queries, impact.share),
-        })
-    }
-
-    fn all_stopped(&self, queries: &[portable::QueryTouch<'_>]) -> bool {
-        diagnosis::native_queries(self.snapshot, queries.iter().map(|touch| touch.position))
-            .is_some_and(|queries| crate::analysis::all_stopped(self.snapshot, &queries))
-    }
-
     fn handle(&self, query: &PortableQuery) -> culprit_check_kit::statement_handle::Handle {
         query_handle_of(query)
-    }
-
-    fn write_cost(&self, table: &PortableTable) -> Option<IndexWriteCost> {
-        index_write_cost(self.snapshot, self.access, &table.schema, &table.name)
     }
 }
 
@@ -124,8 +90,7 @@ mod tests {
     use crate::CheckEngines;
     use culprit_model::{engine_access::EngineAccess, plan::NodeKind};
 
-    #[test]
-    fn a_registered_check_refuses_an_excluded_plan_but_accepts_absent_plan_evidence() {
+    fn frequent_table_scans() -> super::Snapshot {
         let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
         snapshot.pressure.get_or_insert_with(Default::default).uptime_hours = Some(240.0);
         snapshot.tables.retain(|table| table.name == "orders");
@@ -133,6 +98,56 @@ mod tests {
         table.seq_scans = Some(1_000.0);
         table.rows = Some(100_000.0);
         table.seq_rows_read = Some(100_000_000.0);
+        snapshot
+    }
+
+    #[test]
+    fn a_late_foreign_statement_position_refuses_the_whole_scan_measurement() {
+        use super::{PortableQuery, PortableTable, portable};
+        use culprit_check_kit::{
+            Check, Contributions, Scan,
+            statement_handle::{Handle, TableAccess},
+        };
+
+        struct Reads([usize; 2]);
+
+        impl portable::Measurements for Reads {
+            fn touching(&self, _: &PortableTable) -> Vec<portable::TableRead> {
+                self.0.map(|position| portable::TableRead { position, access: TableAccess::PlanScan }).into()
+            }
+
+            fn filtered_scan_covers(&self, _: &PortableTable) -> bool {
+                false
+            }
+
+            fn handle(&self, query: &PortableQuery) -> Handle {
+                super::query_handle_of(query)
+            }
+        }
+
+        let snapshot = frequent_table_scans();
+        let roster = culprit_portable_roster::builtin_roster();
+        let source = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+        let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
+        let contributions = Contributions::default();
+        let scan = Scan::open(inputs.base(), source.engine(), &contributions).unwrap();
+        let catalog = super::diagnosis::admitted_catalog(source, &scan).unwrap();
+        let statement_count = scan.base().queries().len();
+        assert!(statement_count >= 2);
+        let check = |last| {
+            portable::ScanHeavyCheck::bind(
+                catalog.clone(),
+                Reads([0, last]),
+                culprit_model::CheckId::parse(ID).unwrap(),
+            )
+        };
+        assert!(check(1).run(&scan).is_ok());
+        assert!(check(statement_count).run(&scan).is_err());
+    }
+
+    #[test]
+    fn a_registered_check_refuses_an_excluded_plan_but_accepts_absent_plan_evidence() {
+        let mut snapshot = frequent_table_scans();
         let mut query = snapshot.queries().iter().find(|q| q.plan.is_some()).unwrap().clone();
         query.id = "orders-read".into();
         query.text = "SELECT * FROM public.orders JOIN pg_class ON true WHERE customer_id = $1".into();

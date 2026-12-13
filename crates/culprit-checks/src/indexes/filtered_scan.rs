@@ -9,31 +9,30 @@ use culprit_model::workload::QueryStat;
 use filter_groups::{ScanCatalog, ScanGroup, same_keys};
 use wording::{BetweenScans, NewIndexAdvice};
 
-pub struct QueryImpact {
-    pub share: f64,
-    pub per_day_ms: Option<f64>,
-}
+use culprit_check_kit::engine_policy::AnalysisPolicies;
+use culprit_check_kit::workload_finding::{QueryImpact, severity_for_time_of};
 
 pub trait Measurements<'a>: Send + Sync {
     fn groups(&self) -> Vec<ScanGroup<'a>>;
-    fn impact(&self, group: &ScanGroup<'_>) -> Option<QueryImpact>;
-    fn severity(&self, group: &ScanGroup<'_>, time_ms: f64, share: f64) -> Severity;
-    fn history(&self, position: usize) -> bool;
-    fn disabled(&self, group: &ScanGroup<'_>) -> Option<usize>;
     fn omit_large(&self, schema: &str, table: &str, include: &mut Vec<String>) -> Option<Message>;
-    fn proposed_index(&self, schema: &str, table: &str, keys: &[String], include: &[String]) -> NewIndexAdvice;
     fn restore(&self, position: usize, include: &[String]) -> Fix;
 }
 
 pub struct FilteredCheck<'a, M> {
-    base: &'a SnapshotBase,
+    catalog: AdmittedCatalog<'a>,
+    policies: &'a AnalysisPolicies,
     host: M,
     declaration: CheckDecl,
 }
 
 impl<'a, M: Measurements<'a>> FilteredCheck<'a, M> {
-    pub fn bind(base: &'a SnapshotBase, host: M, id: culprit_model::CheckId) -> Self {
-        Self { base, host, declaration: declaration(id) }
+    pub fn bind(
+        catalog: AdmittedCatalog<'a>,
+        policies: &'a AnalysisPolicies,
+        host: M,
+        id: culprit_model::CheckId,
+    ) -> Self {
+        Self { catalog, policies, host, declaration: declaration(id) }
     }
 }
 
@@ -45,14 +44,12 @@ impl<'a, M: Measurements<'a>> Diagnosis for FilteredCheck<'a, M> {
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        if !std::ptr::eq(scan.base(), self.base) {
-            return Err(EngineRefusal::InvalidSource.into());
-        }
+        self.catalog.require_scan(scan)?;
         Ok(self
             .host
             .groups()
             .into_iter()
-            .filter_map(|group| qualify(self.base, &self.host, group))
+            .filter_map(|group| qualify(&self.catalog, self.policies, &self.host, group))
             .map(decision)
             .collect())
     }
@@ -73,14 +70,21 @@ impl<'a, M: Measurements<'a>> culprit_check_kit::Check for FilteredCheck<'a, M> 
     }
 }
 
-fn qualify<'a>(base: &'a SnapshotBase, host: &dyn Measurements<'a>, group: ScanGroup<'a>) -> Option<FilteredScan<'a>> {
-    let impact = host.impact(&group)?;
+fn qualify<'a>(
+    catalog: &AdmittedCatalog<'a>,
+    policies: &AnalysisPolicies,
+    host: &dyn Measurements<'a>,
+    group: ScanGroup<'a>,
+) -> Option<FilteredScan<'a>> {
+    let base = catalog.base;
+    let mut queries = Vec::with_capacity(group.queries.len());
     let mut time_ms = 0.0;
     for scan in &group.queries {
         let query = base.queries().get(scan.position)?;
         if query.id != scan.query_id {
             return None;
         }
+        queries.push(query);
         let total = scan.plan.total_cost.max(scan.plan.root.subtree_cost);
         let part = if scan.plan.weighed() && total > 0.0 {
             (scan.node.subtree_cost.max(scan.node.self_cost) / total).clamp(0.0, 1.0)
@@ -89,12 +93,13 @@ fn qualify<'a>(base: &'a SnapshotBase, host: &dyn Measurements<'a>, group: ScanG
         };
         time_ms += query.total_time_ms * part;
     }
+    let impact = catalog.impact(&queries)?;
     let fields = base.fields();
     let total = fields.workload.as_ref().map_or(0.0, |w| w.total_time_ms);
     let share = if total > 0.0 { (time_ms / total).min(impact.share) } else { impact.share };
-    let severity = host.severity(&group, time_ms, share);
-    let history = group.positions().all(|position| host.history(position));
-    let disabled = match host.disabled(&group) {
+    let severity = severity_for_time_of(fields.workload.as_ref(), &queries, time_ms, share);
+    let history = queries.iter().all(|query| catalog.history(query));
+    let disabled = match disabled_leading_index(catalog, &group) {
         Some(position) => {
             let index = fields.indexes.get(position).filter(|index| index.is_disabled)?;
             Some((position, index.name.as_str()))
@@ -134,7 +139,14 @@ fn qualify<'a>(base: &'a SnapshotBase, host: &dyn Measurements<'a>, group: ScanG
     } else if let Some((position, name)) = disabled {
         Remedy::Restore { position, name }
     } else {
-        Remedy::Create(host.proposed_index(&group.schema, &group.table, &group.keys, &include))
+        Remedy::Create(NewIndexAdvice::observe(
+            catalog.server,
+            policies,
+            catalog.target(&group.schema, &group.table),
+            &group.keys,
+            &include,
+            catalog.write_cost(&group.schema, &group.table),
+        ))
     };
     Some(FilteredScan {
         catalog_rows: base.table(&group.schema, &group.table).and_then(|row| row.rows),
