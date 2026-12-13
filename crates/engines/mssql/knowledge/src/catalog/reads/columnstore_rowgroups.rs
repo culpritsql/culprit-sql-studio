@@ -1,6 +1,7 @@
 //! Execute the exact selected catalog contracts in the provider's admitted read session.
 use crate::columnstore_rowgroups::{
-    ColumnstoreRowgroup, ColumnstoreTargetProbe, MAX_ROWS, MssqlColumnstoreTarget, ROWGROUPS, TARGET,
+    ColumnstoreRowgroup, ColumnstoreSelection, ColumnstoreTargetProbe, MAX_ROWS, MssqlColumnstoreTarget, ROWGROUPS,
+    TARGET,
 };
 use crate::row::invalid_data;
 use crate::session::{ReadError, SqlServerSession};

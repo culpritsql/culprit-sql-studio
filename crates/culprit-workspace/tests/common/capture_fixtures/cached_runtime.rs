@@ -1,12 +1,12 @@
 //! Completed native statement work retains the exact cache identity and optional spill-page distribution.
 use super::{
-    CachedCounterDistribution, CachedRuntimeMetric, CachedStatementContext, CachedStatementIdentity,
-    CachedStatementRuntime, CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription,
-    TelemetryRecord,
+    CachedCounterDistribution, CachedRuntimeMetric, CachedStatementContext, CachedStatementRuntime,
+    CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
 use crate::capture_fixtures::fixture;
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity, workload::StatementOrigin};
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 
 pub fn cached_runtime_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
     [None, Some("0"), Some("9007199254740993")]

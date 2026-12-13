@@ -3,14 +3,14 @@ use super::{
     TelemetryRecord,
 };
 use crate::telemetry::{
-    ActivityRequestFocus, CachedStatementContext, CachedStatementIdentity, CollectionDescription,
-    CurrentRequestWorkProfile, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint, DiagnosticCurrentRequestWorkRow,
-    DiagnosticEpisode, DiagnosticFocusPlan, DiagnosticReport, DiagnosticRevision, DiagnosticScope, DiagnosticSignal,
-    ExportedRecord, FocusedRequestResult, FocusedSnapshotHeader, MssqlCachedPayload, MssqlCurrentRequestPlan,
-    MssqlCurrentRequestWork, MssqlCurrentRequestWorkObservation, MssqlRetainedPlanDefinition, ObjectDefinitionFact,
-    ObjectDefinitionRecord, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadAnswer,
-    SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState,
-    StateSnapshotDescription, analyze_diagnostic_current_request_work, mssql_request_statement_identity,
+    ActivityRequestFocus, CachedStatementContext, CollectionDescription, CurrentRequestWorkProfile,
+    DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint, DiagnosticCurrentRequestWorkRow, DiagnosticEpisode,
+    DiagnosticFocusPlan, DiagnosticReport, DiagnosticRevision, DiagnosticScope, DiagnosticSignal, ExportedRecord,
+    FocusedRequestResult, FocusedSnapshotHeader, MssqlCachedPayload, MssqlCurrentRequestPlan, MssqlCurrentRequestWork,
+    MssqlCurrentRequestWorkObservation, MssqlRetainedPlanDefinition, ObjectDefinitionFact, ObjectDefinitionRecord,
+    SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadAnswer, SourceReadExecutionScope,
+    SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState, StateSnapshotDescription,
+    analyze_diagnostic_current_request_work, mssql_request_statement_identity,
 };
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, CaptureIdentity, CaptureRevision, NativeActivityIdentity, NativeIdentity,
@@ -23,6 +23,7 @@ use culprit_model::{
     workload::StatementOrigin,
 };
 use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 use culprit_protocol::{
     ActivityCondition, ActivityPopulation, ActivitySnapshotDescription, DiagnosticAnalysisStatus, SourceReadHeader,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},

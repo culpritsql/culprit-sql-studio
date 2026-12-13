@@ -1,3 +1,6 @@
+#[cfg(test)]
+export_bindings!(MssqlAgentJobsSnapshot,);
+
 use super::{MssqlAgentJobsMetadata, agent_metadata_matches_source, invalid};
 use crate::telemetry::{CollectionDescription, SourceObservation};
 use culprit_model::StateSourceCoverage;
@@ -9,9 +12,7 @@ use ts_rs::TS;
 
 mod declared;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[engine_owners(fixed = culprit_mssql_portable::ID)]
 pub struct MssqlAgentJobsSnapshot {
     pub context: NativeReadContext,

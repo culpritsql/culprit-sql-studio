@@ -1,4 +1,7 @@
 //! A native interval, retained samples and event/counter semantics are different contracts.
+#[cfg(test)]
+export_bindings!(SnapshotSelectionFocus, CollectionSelection, SourceObservation, CollectionDescription,);
+
 use crate::telemetry::MetadataLockContextReceipt;
 use culprit_protocol::TelemetryRange;
 
@@ -28,7 +31,6 @@ pub type TelemetryCollection = culprit_protocol::TelemetryCollection<SnapshotDat
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-#[ts(export)]
 pub enum SnapshotSelectionFocus {
     Request(Box<ActivityRequestFocus>),
     Wait(Box<ActivityWaitFocus>),
@@ -36,7 +38,6 @@ pub enum SnapshotSelectionFocus {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
-#[ts(export)]
 pub enum CollectionSelection {
     QueryHistory {
         from: String,
@@ -262,7 +263,6 @@ pub type ActivityCaptureHeader = culprit_protocol::ActivityCaptureHeader<Activit
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub enum SourceObservation {
     Snapshot {
@@ -971,9 +971,7 @@ impl SourceObservation {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[engine_owners(owner = Self::admission_owner)]
 pub struct CollectionDescription {
     pub target: CollectionTarget,

@@ -1,4 +1,7 @@
 //! One request-bound native point shares original-source, membership and read-coverage rules across readers.
+#[cfg(test)]
+export_bindings!(FocusedRequestResult,);
+
 use super::{
     ActivityRequestFocus, CollectionDescription, Deserialize, FocusedSnapshotHeader, Serialize, SnapshotCaptureHeader,
     SnapshotDataset, SourceObservation, StateSnapshotDescription, TS,
@@ -13,7 +16,6 @@ use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub struct FocusedRequestResult {
     /// Retained once in the source descriptor. It is absent for an independent live point.

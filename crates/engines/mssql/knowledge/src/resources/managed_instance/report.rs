@@ -3,48 +3,11 @@ use super::{
     MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceLayout, MssqlManagedInstanceResourceSample,
 };
 use crate::catalog::MssqlCatalogAvailability;
-use culprit_model::{ErrorCode, Result, SourceState, StateSourceCoverage, format, i18n::Message, t};
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
+use culprit_model::{ErrorCode, Result, SourceState, format, i18n::Message, t};
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct ManagedInstanceResourceField {
-    pub key: String,
-    pub label: String,
-    pub availability: MssqlCatalogAvailability,
-    pub native_value: Option<String>,
-    pub value: Option<String>,
-    pub missing_reason: Option<String>,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct ManagedInstanceResourceInterval {
-    pub started_at: String,
-    pub ended_at: String,
-    pub fields: Vec<ManagedInstanceResourceField>,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct ManagedInstanceResourceReport {
-    pub title: String,
-    pub summary: String,
-    pub source_state: SourceState,
-    pub native_source: Option<StateSourceCoverage>,
-    pub read_complete: bool,
-    pub from: Option<String>,
-    pub until: Option<String>,
-    /// Original native reader clock, never the publication head or latest represented interval.
-    pub observed_at: Option<String>,
-    pub native_rows: Option<u32>,
-    pub recorded_rows: Option<u32>,
-    pub observed_rows: u32,
-    pub layout: Option<MssqlManagedInstanceResourceLayout>,
-    pub intervals: Vec<ManagedInstanceResourceInterval>,
-    pub limitations: Vec<String>,
-    pub investigation: String,
-    pub verify: String,
-}
+pub use culprit_mssql_portable::reports::managed_instance::{
+    ManagedInstanceResourceField, ManagedInstanceResourceInterval, ManagedInstanceResourceReport,
+};
 
 pub fn explain(
     history: &MssqlManagedInstanceResourceHistory,
@@ -52,8 +15,7 @@ pub fn explain(
     read_complete: bool,
 ) -> Result<ManagedInstanceResourceReport> {
     history.validate_rows(observations, read_complete)?;
-    let mut report =
-        ManagedInstanceResourceReport::unavailable(&culprit_model::message!("view.mi_resources.unavailable"));
+    let mut report = unavailable(&culprit_model::message!("view.mi_resources.unavailable"));
     report.source_state =
         if !read_complete && matches!(history.coverage.state, SourceState::Collected | SourceState::Partial) {
             SourceState::Partial
@@ -99,31 +61,29 @@ pub fn explain(
     Ok(report)
 }
 
-impl ManagedInstanceResourceReport {
-    pub fn unavailable(reason: &Message) -> Self {
-        Self {
-            title: t!("view.mi_resources.title"),
-            summary: reason.render(),
-            source_state: SourceState::Unavailable,
-            native_source: None,
-            read_complete: false,
-            from: None,
-            until: None,
-            observed_at: None,
-            native_rows: None,
-            recorded_rows: None,
-            observed_rows: 0,
-            layout: None,
-            intervals: vec![],
-            limitations: vec![
-                t!("view.mi_resources.limit.scope"),
-                t!("view.mi_resources.limit.publication"),
-                t!("view.mi_resources.limit.meaning"),
-                t!("view.mi_resources.limit.clock"),
-            ],
-            investigation: t!("view.mi_resources.investigate"),
-            verify: t!("view.mi_resources.verify"),
-        }
+pub fn unavailable(reason: &Message) -> ManagedInstanceResourceReport {
+    ManagedInstanceResourceReport {
+        title: t!("view.mi_resources.title"),
+        summary: reason.render(),
+        source_state: SourceState::Unavailable,
+        native_source: None,
+        read_complete: false,
+        from: None,
+        until: None,
+        observed_at: None,
+        native_rows: None,
+        recorded_rows: None,
+        observed_rows: 0,
+        layout: None,
+        intervals: vec![],
+        limitations: vec![
+            t!("view.mi_resources.limit.scope"),
+            t!("view.mi_resources.limit.publication"),
+            t!("view.mi_resources.limit.meaning"),
+            t!("view.mi_resources.limit.clock"),
+        ],
+        investigation: t!("view.mi_resources.investigate"),
+        verify: t!("view.mi_resources.verify"),
     }
 }
 

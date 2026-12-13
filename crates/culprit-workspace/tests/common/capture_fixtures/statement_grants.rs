@@ -1,7 +1,7 @@
 //! Synthetic original cache-entry facts exercise transport fidelity; no production cost or ownership is inferred.
 use super::{
-    CachedStatementContext, CachedStatementIdentity, CollectionDescription, SnapshotDataset, SourceObservation,
-    StateSnapshotDescription, StatementGrantStatistics, TelemetryRecord,
+    CachedStatementContext, CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+    StatementGrantStatistics, TelemetryRecord,
 };
 use culprit_core::source_id;
 use culprit_model::{DatabaseIdentity, ErrorCode, ResetMarker};
@@ -13,6 +13,7 @@ use culprit_model::{
     workload::StatementOrigin,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -4,8 +4,7 @@ use culprit_protocol::SourcePartition;
 
 pub use culprit_mssql::resources::managed_instance::{
     MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_ROWS, MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_WINDOW_SECONDS,
-    MSSQL_MANAGED_INSTANCE_RESOURCE_PERIOD_MS, MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceLayout,
-    MssqlManagedInstanceResourceSample,
+    MSSQL_MANAGED_INSTANCE_RESOURCE_PERIOD_MS, MssqlManagedInstanceResourceHistory,
 };
 
 pub const MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE: &str =

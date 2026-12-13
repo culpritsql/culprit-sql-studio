@@ -1,4 +1,7 @@
 //! Saved Settings keep their original stream and use the common immutable snapshot receipt owner.
+#[cfg(test)]
+export_bindings!(CapturedPoolSettingsRead, RecordedPoolSettingsRead,);
+
 use super::{MSSQL_POOL_SETTING_NAMES, MssqlPoolSettingsMembership, mssql_pool_settings_membership};
 use crate::telemetry::{
     CapturedSnapshotOrigin, CapturedSnapshotPosition, CollectionDescription, SettingObservation, TelemetryRecord,
@@ -34,7 +37,6 @@ pub fn validate_mssql_pool_settings_read<'a>(
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub struct CapturedPoolSettingsRead {
     pub origin: CapturedSnapshotOrigin,
@@ -78,7 +80,6 @@ impl CapturedPoolSettingsRead {
 /// One explicitly selected original, or its withdrawal. The original remains independently retained in Outbox.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub enum RecordedPoolSettingsRead {
     Captured { read: Box<CapturedPoolSettingsRead> },

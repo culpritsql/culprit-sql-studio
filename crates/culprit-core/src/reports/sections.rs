@@ -1,5 +1,8 @@
 //! Stored sections are a closed union. A missing section and a section
 //! whose source observed no rows are different observations.
+#[cfg(test)]
+export_bindings!(SectionSet, ReportSection,);
+
 use crate::SnapshotDraft;
 use culprit_model::{GenericSection, JobEntryRow, JobsSection, Result, SectionHeader, SectionProvenance, UtcInstant};
 use serde::{Deserialize, Serialize};
@@ -8,12 +11,10 @@ use ts_rs::TS;
 mod coverage;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
-#[ts(export)]
 pub struct SectionSet(Vec<ReportSection>);
 
 #[derive(Clone, Debug, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
-#[ts(export)]
 pub enum ReportSection {
     Generic(Box<GenericSection>),
     Jobs(Box<JobsSection<JobEntryRow>>),
@@ -239,19 +240,19 @@ details! {
         memory_clerks => MemoryClerks(Box<culprit_mssql::resources::memory_clerks::report::MemoryClerkReport>),
         tempdb_metadata_memory => TempdbMetadataMemory(Box<culprit_mssql::resources::tempdb_metadata_memory::report::TempdbMetadataMemoryReport>),
         table_memory => TableMemory(Vec<culprit_mssql::operations::table_memory::TableMemoryReport>),
-        group_replication => GroupReplication(Vec<crate::GroupReplicationReport>),
-        galera => Galera(Vec<crate::GaleraReport>),
+        group_replication => GroupReplication(Vec<culprit_mysql_knowledge::replication_reports::group_replication::GroupReplicationReport>),
+        galera => Galera(Vec<culprit_mysql_knowledge::replication_reports::galera::GaleraReport>),
         full_text_populations => FullTextPopulations(Vec<culprit_mssql::operations::full_text_populations::FullTextPopulationReport>),
         database_properties => DatabaseProperties(Box<culprit_mssql::catalog::database_properties::DatabasePropertiesReport>),
         pool_settings => PoolSettings(Box<culprit_mssql::resources::pool::settings::report::PoolSettingsReport>),
-        managed_instance_resources => ManagedInstanceResources(Box<crate::ManagedInstanceResourceReport>),
-        completed_spills => CompletedSpills(Box<crate::CompletedSpillReport>),
+        managed_instance_resources => ManagedInstanceResources(Box<culprit_mssql_portable::reports::managed_instance::ManagedInstanceResourceReport>),
+        completed_spills => CompletedSpills(Box<culprit_mssql::plan_cache::runtime::spills_report::CompletedSpillReport>),
         page_server_reads => PageServerReads(Box<crate::page_server_read_report::PageServerReadReport>),
         memory_failures => MemoryFailures(Box<crate::retained_failure_report::RetainedFailureReport>),
         request_memory => RequestMemory(Box<crate::MemoryParticipantsReport>),
         session_memory => SessionMemory(Box<crate::MemoryParticipantsReport>),
         page_waits => PageWaits(Box<crate::PageWaitReport>),
-        task_space => TaskSpace(Box<crate::TaskSpaceReport>),
+        task_space => TaskSpace(Box<culprit_mssql_portable::reports::task_space::TaskSpaceReport>),
         query_compilation => QueryCompilation(Box<culprit_mssql::query_store::compilation::report::CompilationReport>),
         compiler_admission => CompilerAdmission(Box<culprit_mssql_portable::reports::admission::CompilerAdmissionReport>),
         hyperscale_log_components => HyperscaleLogComponents(Box<culprit_mssql::resources::hyperscale_log_components::HyperscaleLogComponentReport>),

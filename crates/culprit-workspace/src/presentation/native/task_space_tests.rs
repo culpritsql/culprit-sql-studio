@@ -1,12 +1,14 @@
 use super::*;
 use crate::capture_fixtures::task_space::task_space_evidence_cases;
-use culprit_core::{TaskAllocationActivity, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_model::i18n::ReportText;
 use culprit_model::{
     coverage::{SourceOutcome, SourceState},
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
     t,
 };
+use culprit_mssql_portable::reports::task_space::TaskAllocationActivity;
+use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
 
 fn observation() -> TaskSpaceObservation {
     let (_, records) = task_space_evidence_cases().remove(0);

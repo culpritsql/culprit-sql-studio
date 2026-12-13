@@ -37,7 +37,7 @@ pub(super) fn capture(input: &CompletedSpillEvidence<'_>, dataset: SnapshotDatas
     let mut origin = None;
     let mut capture = None;
     for row in input.rows {
-        if !row.reference.is_valid()
+        if !row.reference.is_valid_with(culprit_protocol::DiagnosticEvidenceRef::is_valid)
             || !row.is_valid()
             || row.stream() != dataset.stream()
             || !keys.insert(row.native_key()?)

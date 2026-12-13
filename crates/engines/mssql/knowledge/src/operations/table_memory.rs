@@ -15,31 +15,20 @@ pub fn is_valid_target(target: &MssqlObjectIdentity) -> bool {
     target.is_valid() && target.database_id <= i32::MAX as u32 && target.object_id <= i32::MAX as u32
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub struct MssqlTableMemoryMetadata {
-    pub observed_at: String,
-    pub schema: String,
-    pub name: String,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub memory_optimized: Option<bool>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub xtp_supported: Option<bool>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub dmv_permission: Option<bool>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub metadata_visible: Option<bool>,
-    pub layout_available: bool,
-}
+pub use culprit_mssql_portable::reports::table_memory::MssqlTableMemoryMetadata;
 pub struct TableMemoryFrame {
     pub origin: TableMemoryOrigin,
     pub point: Option<MssqlTableMemory>,
 }
 
-impl MssqlTableMemoryMetadata {
-    pub fn coverage(&self, records: u32) -> StateSourceCoverage {
+pub trait TableMemoryCoverage: Sized {
+    fn coverage(&self, records: u32) -> StateSourceCoverage;
+    fn is_valid(&self) -> bool;
+    fn available(&self) -> bool;
+}
+
+impl TableMemoryCoverage for MssqlTableMemoryMetadata {
+    fn coverage(&self, records: u32) -> StateSourceCoverage {
         if self.available() {
             return StateSourceCoverage::collected(MSSQL_TABLE_MEMORY_SOURCE.into(), records);
         }
@@ -56,12 +45,12 @@ impl MssqlTableMemoryMetadata {
         StateSourceCoverage::unavailable(MSSQL_TABLE_MEMORY_SOURCE.into(), code, None)
     }
 
-    pub fn is_valid(&self) -> bool {
+    fn is_valid(&self) -> bool {
         ObservationBounds::new(&self.observed_at, &self.observed_at).is_some()
             && self.observed_at.len() <= 64
             && [&self.schema, &self.name].into_iter().all(|name| !name.is_empty() && name.len() <= 2048)
     }
-    pub fn available(&self) -> bool {
+    fn available(&self) -> bool {
         self.memory_optimized == Some(true)
             && self.xtp_supported == Some(true)
             && self.dmv_permission == Some(true)

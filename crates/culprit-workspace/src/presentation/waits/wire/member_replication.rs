@@ -142,8 +142,8 @@ mod tests {
     use super::value;
     use crate::capture_fixtures::galera::GaleraCase;
     use crate::capture_fixtures::galera::galera_evidence;
-    use culprit_core::GaleraReport;
     use culprit_model::disclosure::SqlDisclosure;
+    use culprit_mysql_knowledge::replication_reports::galera::GaleraReport;
 
     fn redacted_policy() -> SqlDisclosure {
         let engine =

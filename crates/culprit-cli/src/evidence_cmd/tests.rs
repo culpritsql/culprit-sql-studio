@@ -541,8 +541,10 @@ fn cached_statement_grants_use_operational_archive_reads_with_explicit_recovery_
 
 #[test]
 fn cached_grant_text_preserves_independent_qualification_and_bounds_entry_explanations() {
-    use culprit_core::{StatementGrantExplanation, StatementGrantReport, telemetry::CachedStatementIdentity};
     use culprit_model::i18n::Message;
+    use culprit_mssql_portable::reports::statements::{
+        CachedStatementIdentity, StatementGrantExplanation, StatementGrantReport,
+    };
     let entry = StatementGrantExplanation {
         snapshot_key: "read-key".into(),
         observation_key: "entry-key".into(),

@@ -10,42 +10,13 @@ use culprit_model::{
     locate_error, t,
 };
 use culprit_protocol::NativeReadContext;
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
-use ts_rs::TS;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub struct FullTextPopulationEntry {
-    pub observation_key: String,
-    pub position: u32,
-    pub observed_at: String,
-    pub status: Option<i32>,
-    pub summary: String,
-    pub metrics: Vec<Metric>,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub struct FullTextPopulationOrigin {
-    pub metadata: MssqlFullTextPopulationMetadata,
-    pub context: NativeReadContext,
-    pub target: MssqlFullTextPopulationTarget,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub struct FullTextPopulationReport {
-    pub original: Option<FullTextPopulationOrigin>,
-    pub source: SourceOutcome,
-    pub read_complete: bool,
-    pub native_rows: Option<u32>,
-    pub observed_rows: u32,
-    pub title: String,
-    pub summary: String,
-    pub limitations: Vec<String>,
-    pub investigation: String,
-    pub verify: String,
-    pub entries: Vec<FullTextPopulationEntry>,
-}
+pub use culprit_mssql_portable::reports::full_text::FullTextPopulationEntry;
+pub type FullTextPopulationOrigin =
+    culprit_mssql_portable::reports::full_text::FullTextPopulationOrigin<culprit_protocol::NativeReadContext>;
+pub type FullTextPopulationReport =
+    culprit_mssql_portable::reports::full_text::FullTextPopulationReport<culprit_protocol::NativeReadContext>;
 
 /// The original selected index and bounded population roster, qualified by its native owner.
 pub struct FullTextPopulationRead<'a> {

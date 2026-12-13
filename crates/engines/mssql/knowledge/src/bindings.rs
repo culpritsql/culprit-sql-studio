@@ -5,9 +5,7 @@ use crate::backup_history::{
     MssqlBackupHistoryProfile, MssqlBackupHistoryScope, MssqlBackupLsns, MssqlBackupRecord, MssqlBackupSoftware,
     MssqlBackupType, MssqlMsdbBackup,
 };
-use crate::columnstore_rowgroups::{
-    ColumnstoreRowgroupEntry, ColumnstoreRowgroupReport, MssqlColumnstoreRowgroup, MssqlColumnstoreTarget,
-};
+use crate::columnstore_rowgroups::MssqlColumnstoreRowgroup;
 use crate::memory_failures::{
     MemoryFailureJsonDocument, MemoryFailureJsonQualification, MemoryFailureSnapshot, MssqlOutOfMemoryObservation,
 };
@@ -20,12 +18,7 @@ use crate::replication::samples::{
 };
 use crate::resources::hyperscale_log_components::HyperscaleLogComponent;
 use crate::resources::log_rates::{ConfiguredLogRateLimits, ConfiguredLogRateRead};
-use crate::resources::managed_instance::report::{
-    ManagedInstanceResourceField, ManagedInstanceResourceInterval, ManagedInstanceResourceReport,
-};
-use crate::resources::managed_instance::{
-    MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceLayout, MssqlManagedInstanceResourceSample,
-};
+use crate::resources::managed_instance::{MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceSample};
 use crate::source_read::SharedResourceReadScope;
 use crate::source_read::query_compilation::{QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection};
 use crate::source_read::temporary::{
@@ -71,7 +64,6 @@ fn export_engine_declarations() {
     crate::request_work::task_space::TaskRequestCheck::export(&config).unwrap();
     crate::request_work::task_space::TaskRequestContext::export(&config).unwrap();
     crate::request_work::task_space::TaskRequestState::export(&config).unwrap();
-    crate::request_work::task_space::TaskSpaceIdentity::export(&config).unwrap();
     crate::request_work::task_space::TaskSpaceObservation::<()>::export(&config).unwrap();
     crate::request_work::task_space::TaskSpaceSnapshot::<()>::export(&config).unwrap();
     crate::request_work::workers::MssqlWorkerRequest::<()>::export(&config).unwrap();
@@ -178,15 +170,11 @@ fn export_engine_declarations() {
     crate::query_store::compilation::MssqlCompilationTimings::export(&config).unwrap();
     crate::query_store::compilation::MssqlQueryCompilation::export(&config).unwrap();
     crate::plan_cache::grants::StatementGrantStatistics::export(&config).unwrap();
-    crate::plan_cache::grants_report::StatementGrantExplanation::export(&config).unwrap();
-    crate::plan_cache::grants_report::StatementGrantRead::export(&config).unwrap();
-    crate::plan_cache::grants_report::StatementGrantReport::export(&config).unwrap();
     crate::plan_cache::memory::CacheEntryMemoryFocus::export(&config).unwrap();
     crate::plan_cache::memory::CacheEntryStatement::export(&config).unwrap();
     crate::plan_cache::memory::CacheKeyAttribute::export(&config).unwrap();
     crate::plan_cache::PlanCacheUse::export(&config).unwrap();
     crate::plan_cache::memory::MssqlCacheEntryMemory::export(&config).unwrap();
-    crate::plan_cache::runtime::CachedStatementIdentity::export(&config).unwrap();
     crate::plan_cache::runtime::CachedStatementContext::export(&config).unwrap();
     crate::plan_cache::runtime::CachedRuntimeMetric::export(&config).unwrap();
     crate::plan_cache::runtime::CachedCounterDistribution::export(&config).unwrap();
@@ -290,16 +278,8 @@ fn export_engine_declarations() {
     crate::operations::transactions::MssqlCleanupHorizon::export(&config).unwrap();
     crate::operations::persistent_versions::MssqlVersionCleanupSweep::export(&config).unwrap();
     crate::operations::persistent_versions::MssqlPersistentVersionStore::export(&config).unwrap();
-    crate::operations::table_memory::MssqlTableMemoryMetadata::export(&config).unwrap();
     crate::operations::table_memory::MssqlTableMemory::export(&config).unwrap();
-    crate::operations::table_memory::TableMemoryOrigin::export(&config).unwrap();
-    crate::operations::table_memory::TableMemoryReport::export(&config).unwrap();
-    crate::operations::full_text_populations::MssqlFullTextPopulationMetadata::export(&config).unwrap();
-    crate::operations::full_text_populations::MssqlFullTextPopulationTarget::export(&config).unwrap();
     crate::operations::full_text_populations::MssqlFullTextPopulation::export(&config).unwrap();
-    crate::operations::full_text_populations::FullTextPopulationEntry::export(&config).unwrap();
-    crate::operations::full_text_populations::FullTextPopulationOrigin::export(&config).unwrap();
-    crate::operations::full_text_populations::FullTextPopulationReport::export(&config).unwrap();
     crate::operations::cdc::MssqlCdcPermission::export(&config).unwrap();
     crate::operations::cdc::MssqlCdcStatus::export(&config).unwrap();
     crate::operations::cdc::MssqlCdcScanSession::export(&config).unwrap();
@@ -323,10 +303,7 @@ fn export_engine_declarations() {
     MssqlBackupSoftware::export(&config).unwrap();
     MssqlBackupType::export(&config).unwrap();
     MssqlMsdbBackup::export(&config).unwrap();
-    ColumnstoreRowgroupEntry::export(&config).unwrap();
-    ColumnstoreRowgroupReport::export(&config).unwrap();
     MssqlColumnstoreRowgroup::export(&config).unwrap();
-    MssqlColumnstoreTarget::export(&config).unwrap();
     ConfiguredLogRateLimits::export(&config).unwrap();
     ConfiguredLogRateRead::export(&config).unwrap();
     HyperscaleLogComponent::export(&config).unwrap();
@@ -342,9 +319,6 @@ fn export_engine_declarations() {
     TemporaryResourceMechanism::export(&config).unwrap();
     SharedResourceReadScope::export(&config).unwrap();
     MssqlExtendedEventsSnapshot::export(&config).unwrap();
-    ManagedInstanceResourceField::export(&config).unwrap();
-    ManagedInstanceResourceInterval::export(&config).unwrap();
-    ManagedInstanceResourceReport::export(&config).unwrap();
     MssqlHyperscaleReplica::export(&config).unwrap();
     AvailabilityGroupContext::export(&config).unwrap();
     AvailabilityReplicaContext::export(&config).unwrap();
@@ -355,7 +329,6 @@ fn export_engine_declarations() {
     MssqlAzureReplicaState::export(&config).unwrap();
     MssqlReplicaDatabaseProgress::export(&config).unwrap();
     MssqlManagedInstanceResourceHistory::export(&config).unwrap();
-    MssqlManagedInstanceResourceLayout::export(&config).unwrap();
     MssqlManagedInstanceResourceSample::export(&config).unwrap();
     MssqlReplicationScope::export(&config).unwrap();
 }

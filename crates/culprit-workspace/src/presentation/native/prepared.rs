@@ -3,14 +3,15 @@
 use super::*;
 use crate::presentation::query_history::{self, Fragment};
 use crate::reports::mssql::IndexedViewsReport;
+use crate::reports::mssql::TableMemoryReport;
 use crate::reports::mssql::{CdcReport, ChangeFeedReport};
 use crate::reports::mssql::{InstanceResourceReport, PoolSettingsReport};
-use culprit_core::reports::mssql::TableMemoryReport;
+use culprit_check_kit::replication::MemberReportView;
 use culprit_core::{
-    GaleraReport, GroupReplicationReport, HistoricalSourceOverhead, IndexConfigurationReport,
-    ManagedInstanceResourceReport, PerformanceCounterReport, ProviderAcquisitionReport, SectionSet,
+    HistoricalSourceOverhead, IndexConfigurationReport, PerformanceCounterReport, ProviderAcquisitionReport, SectionSet,
 };
 use culprit_model::presentation::section::markdown_text_block;
+use culprit_mssql_portable::reports::managed_instance::ManagedInstanceResourceReport;
 
 pub(crate) enum PreparedSection<'a> {
     ManagedInstance(&'a ManagedInstanceResourceReport),
@@ -18,8 +19,8 @@ pub(crate) enum PreparedSection<'a> {
     Numa(&'a [InstanceResourceReport]),
     Cdc(&'a [CdcReport]),
     ChangeFeed(&'a [ChangeFeedReport]),
-    GroupReplication(&'a [GroupReplicationReport]),
-    Galera(&'a [GaleraReport]),
+    GroupReplication(Vec<MemberReportView<'a>>),
+    Galera(Vec<MemberReportView<'a>>),
     QueryHistory(Fragment<'a>),
     TableMemory(&'a [TableMemoryReport]),
     ProviderAcquisition(&'a ProviderAcquisitionReport),
@@ -36,8 +37,12 @@ pub(crate) fn prepared_sections(report: &SectionSet) -> impl Iterator<Item = Pre
         report.numa_nodes().map(PreparedSection::Numa),
         report.cdc().map(PreparedSection::Cdc),
         report.change_feed().map(PreparedSection::ChangeFeed),
-        report.group_replication().map(PreparedSection::GroupReplication),
-        report.galera().map(PreparedSection::Galera),
+        report.group_replication().map(|reports| {
+            PreparedSection::GroupReplication(reports.iter().map(|report| report.public_view()).collect())
+        }),
+        report
+            .galera()
+            .map(|reports| PreparedSection::Galera(reports.iter().map(|report| report.public_view()).collect())),
     ]
     .into_iter()
     .flatten()
@@ -66,11 +71,8 @@ pub fn scan_text(report: &SectionSet, full: bool) -> Vec<String> {
             PreparedSection::Numa(views) => sections.extend(views.iter().map(instance_resources)),
             PreparedSection::Cdc(views) => sections.extend(views.iter().map(cdc)),
             PreparedSection::ChangeFeed(views) => sections.extend(views.iter().map(change_feed)),
-            PreparedSection::GroupReplication(views) => {
-                sections.extend(views.iter().map(|report| member_replication(report.public_view())))
-            }
-            PreparedSection::Galera(views) => {
-                sections.extend(views.iter().map(|report| member_replication(report.public_view())))
+            PreparedSection::GroupReplication(views) | PreparedSection::Galera(views) => {
+                sections.extend(views.into_iter().map(member_replication))
             }
             PreparedSection::QueryHistory(fragment) => sections.push(query_history_fragment(fragment)),
             PreparedSection::TableMemory(views) => sections.extend(views.iter().map(table_memory)),

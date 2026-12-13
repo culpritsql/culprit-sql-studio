@@ -1,4 +1,7 @@
 //! Client-observed collection work. Native CPU and I/O costs remain separate database measurements.
+#[cfg(test)]
+export_bindings!(ReadWorkMetrics, ReadWorkSummary,);
+
 use super::{CollectionDescription, Deserialize, Result, Serialize, TS};
 use culprit_model::{error_detail::DeliveryProblem, plan::DefinitionPayload};
 use culprit_protocol::ReadConnectionWork;
@@ -10,9 +13,7 @@ pub use mssql::{
     NativeReadOwnerBinding, NativeReadSettlement, NativeReadWorkIssue, NativeReadWorkState,
     NativeSessionIntervalSummary, NativeSessionReadSummary, NativeSessionReadWork, ReadPhaseAccounting,
 };
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 pub struct ReadWorkMetrics {
     /// Capture-route self-observation only; no current database identity or full connectivity population.
     #[serde(deserialize_with = "required_connection_work")]
@@ -28,7 +29,6 @@ pub struct ReadWorkMetrics {
 /// previews never cross this boundary; exact client counters and an opaque native-proof reference do.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub struct ReadWorkSummary {
     #[serde(deserialize_with = "required_summary_field")]

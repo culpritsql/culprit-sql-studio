@@ -1,10 +1,10 @@
 //! Bind original catalog telemetry to the owner's native interpretation.
-use crate::GaleraReport;
 use crate::telemetry::{
     CapturedOperationalRead, CollectionDescription, RecordedOperationalRead, SourceObservation, galera_context,
 };
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::{Result, locate_error};
+use culprit_mysql_knowledge::replication_reports::galera::GaleraReport;
 use culprit_mysql_knowledge::replication_reports::{MemberRead, MemberRow, galera as owner};
 pub use owner::unavailable;
 

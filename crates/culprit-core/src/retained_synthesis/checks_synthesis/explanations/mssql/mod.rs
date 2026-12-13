@@ -13,7 +13,6 @@ use crate::telemetry::{
     PageTaskHolderRelation, PageWaitObservation, PageWaitRelation, PageWaitRequestState, PageWaitTargetKind,
     PageWriterRelation, SourceObservation,
 };
-use crate::{TaskSpaceExplanation, TaskSpaceReport};
 use culprit_model::engine_access::EngineAccess;
 use culprit_model::key;
 use culprit_model::locate_error;
@@ -23,6 +22,7 @@ use culprit_model::{
     message,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::task_space::{TaskSpaceExplanation, TaskSpaceReport};
 use culprit_protocol::DiagnosticEvidenceRef;
 pub(super) mod agent_steps;
 

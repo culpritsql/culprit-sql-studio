@@ -4,7 +4,6 @@ use super::{
     ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription,
     TelemetryRecord,
 };
-use culprit_core::{CompletedSpillState, CompletedSpillStatementBinding};
 use culprit_model::{
     coverage::StateSourceCoverage,
     error_detail::CollectionStop,
@@ -13,6 +12,7 @@ use culprit_model::{
     workload::StatementOrigin,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::statements::{CompletedSpillState, CompletedSpillStatementBinding};
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 pub struct CompletedSpillCase {

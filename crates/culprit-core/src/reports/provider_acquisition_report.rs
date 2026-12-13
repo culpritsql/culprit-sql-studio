@@ -1,4 +1,7 @@
 //! Current normal acquisition metadata is distinct from captured historical sources and native authority.
+#[cfg(test)]
+export_bindings!(RecordedProviderAcquisition, ProviderAcquisitionReport, ObservedProbeAttempt, ObservedScanAttempt,);
+
 use crate::ProviderAcquisitionSummary;
 use culprit_model::reports::provider_acquisition::{ProbeOutcome, ProviderReaderExplanation};
 use culprit_model::{ServerInfo, error::Error};
@@ -7,7 +10,6 @@ use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub enum RecordedProviderAcquisition {
     Available { summary: Box<ProviderAcquisitionSummary> },
@@ -15,7 +17,6 @@ pub enum RecordedProviderAcquisition {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub enum ProviderAcquisitionReport {
     Available {
@@ -33,7 +34,6 @@ pub enum ProviderAcquisitionReport {
     },
 }
 #[derive(Serialize, TS, Clone, Debug)]
-#[ts(export)]
 pub struct ObservedProbeAttempt {
     pub outcome: ProbeOutcome,
     pub acquisition: ProviderAcquisitionReport,
@@ -41,7 +41,6 @@ pub struct ObservedProbeAttempt {
 
 #[derive(Serialize, TS, Clone, Debug)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub enum ObservedScanAttempt {
     Complete { report: Box<crate::Report> },

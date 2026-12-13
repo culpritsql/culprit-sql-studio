@@ -1,4 +1,7 @@
 //! Immutable targeted questions and source-issued cost approvals. Structural validity is never native admission.
+#[cfg(test)]
+export_bindings!(RecipeCostReceipt, DiagnosticInvestigationIntent, DiagnosticInvestigationLineage,);
+
 use super::{
     CollectionDescription, CollectionRequest, Deserialize, DiagnosticEpisode, DiagnosticFocus, Error,
     FocusedRecipeKind, NativeReadSettlement, ReadWorkMetrics, RecipeDescriptor, RecipeExecutionAdmission,
@@ -21,7 +24,6 @@ pub use scope::RecipeCostScope;
 /// against the recovered native artifact. Client read metrics alone establish neither native cost nor safety.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub struct RecipeCostReceipt {
     pub recipe_id: String,
@@ -43,7 +45,6 @@ pub struct RecipeCostReceipt {
 /// The selected registration's authenticated cost verifier remains mandatory even when every relation here matches.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub struct DiagnosticInvestigationIntent {
     pub episode_id: String,
@@ -61,7 +62,6 @@ pub struct DiagnosticInvestigationIntent {
 /// It records structural provenance, never permission to dispatch or a replacement for the source's verifier.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 pub struct DiagnosticInvestigationLineage {
     pub intent_key: String,
     /// The admitted question stays immutable when a native header contains only a capture-level association.

@@ -1,6 +1,6 @@
 use super::{
-    CollectionDescription, MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory, MssqlTableMemoryMetadata, Result,
-    SnapshotDataset, SourceObservation, StateSnapshotDescription, table_memory_from_original,
+    CollectionDescription, MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory, Result, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, table_memory_from_original,
 };
 use culprit_model::{SourceContinuity, SourceState, StateSourceCoverage};
 use culprit_model::{
@@ -10,6 +10,7 @@ use culprit_model::{
 use culprit_mssql::operations::table_memory::TableMemoryReport;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use culprit_mssql_portable::reports::table_memory::MssqlTableMemoryMetadata;
 use culprit_protocol::CollectionStop;
 use culprit_protocol::SourcePartition;
 fn original() -> (CollectionDescription, crate::Observation) {

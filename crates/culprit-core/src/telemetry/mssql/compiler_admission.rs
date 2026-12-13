@@ -1,4 +1,7 @@
 //! Optimizer admission is shared context. Gateway counts do not identify a request's pool or a memory holder.
+#[cfg(test)]
+export_bindings!(CompilerAdmissionSnapshot,);
+
 use super::{CollectionDescription, NativeReadContext, Result};
 use crate::telemetry::valid_key;
 use crate::telemetry::{ActivityObservation, CompilationAdmissionMembership, SourceObservation};
@@ -36,9 +39,7 @@ pub fn compiler_gateway_facts(row: &crate::Observation) -> Result<CompilerGatewa
     CompilerGatewayFacts::from_counters(counters)
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 pub struct CompilerAdmissionSnapshot {
     pub source: String,
     /// None when the existing reader acquired neither native clocks nor member authority. Host clocks and a

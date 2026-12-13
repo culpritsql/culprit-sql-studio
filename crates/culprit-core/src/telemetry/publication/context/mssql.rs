@@ -1,7 +1,6 @@
 use super::{
     CompilationAdmissionMembership, DeliveryProblem, FocusSourceState, LocalPointContext, MssqlAgentJobsMetadata,
-    MssqlBackupHistoryScope, MssqlFullTextPopulationMetadata, MssqlManagedInstanceResourceLayout,
-    MssqlReadableResourceLimitation, MssqlResourceReplicaRole, MssqlTableMemoryMetadata, PageWaitRelation,
+    MssqlBackupHistoryScope, MssqlReadableResourceLimitation, MssqlResourceReplicaRole, PageWaitRelation,
     PageWaitRequestState, RequestMemoryMembership, Result, Serialize, SourceObservation, StateSnapshotDescription,
     Value, serialize,
 };
@@ -9,6 +8,12 @@ use crate::facts::MssqlFact;
 use culprit_model::locate_error;
 use culprit_model::wait_resources::ObservedWaitResource;
 use culprit_model::{coverage::StateSourceCoverage, identity::NativeIdentity};
+use culprit_mssql::columnstore_rowgroups::ColumnstoreSelection;
+use culprit_mssql::operations::full_text_populations::FullTextSelection;
+use culprit_mssql_portable::reports::managed_instance::MssqlManagedInstanceResourceLayout;
+use culprit_mssql_portable::reports::{
+    full_text::MssqlFullTextPopulationMetadata, table_memory::MssqlTableMemoryMetadata,
+};
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, SampleHistoryDescription, SampleHistoryHeader};
 
 #[derive(Serialize)]

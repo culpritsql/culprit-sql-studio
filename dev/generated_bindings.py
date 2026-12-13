@@ -34,6 +34,16 @@ PLANS = frozenset(name + ".ts" for name in """
 """.split())
 NATIVE_PLAN = {
     "mssql": frozenset(name + ".ts" for name in """
+        TaskAllocationActivity TaskSpaceCurrentRequest TaskSpaceExplanation TaskSpaceIdentity TaskSpaceReport
+        MssqlTableMemoryMetadata TableMemoryOrigin TableMemoryReport
+        CachedStatementIdentity CompletedSpillEntry CompletedSpillReference CompletedSpillReport
+        CompletedSpillState CompletedSpillStatementBinding StatementGrantExplanation StatementGrantRead
+        StatementGrantReport
+        FullTextPopulationEntry FullTextPopulationOrigin FullTextPopulationReport MssqlFullTextPopulationMetadata
+        MssqlFullTextPopulationTarget
+        ColumnstoreRowgroupEntry ColumnstoreRowgroupReport MssqlColumnstoreTarget
+        ManagedInstanceResourceField ManagedInstanceResourceInterval ManagedInstanceResourceReport
+        MssqlManagedInstanceResourceLayout
         MssqlDataset MssqlFocusedRecipeKind MssqlQuestion
         StorageEntry StorageReport
         CounterRatioEntry CounterRatioReport MssqlResourceGovernorCounterKind PerformanceCounterPopulation
@@ -301,7 +311,7 @@ def binding_owners():
 
             RetainedPlanProvenance MssqlCachedDefinition MssqlCachedPayload MssqlModuleParameters MssqlParameterContextProof MssqlRelationalInputBinding MssqlRelationalInputProof MssqlRetainedPlanDefinition
             ExecutionGrantObservation ExecutionGrantQueue ExecutionGrantResourceObservation ExecutionGrantState MssqlStoredTempdbDataLimits MssqlWorkloadGroupTempdbObservation RequestGrantAssociation RequestMemorySnapshot
-            TaskRequestCheck TaskRequestContext TaskRequestState TaskSpaceIdentity TaskSpaceObservation TaskSpaceSnapshot
+            TaskRequestCheck TaskRequestContext TaskRequestState TaskSpaceObservation TaskSpaceSnapshot
             MssqlWorkerRequest MssqlWorkerStarvationPoint MssqlWorkerBinding MssqlWorkerTask MssqlWorkerWait WorkerContribution WorkerContributionKind WorkerBlockingContribution WorkerStarvationEvidence WorkerStarvationReport
             CompilerWaiterObservation
             ActivityRequestSelector MappedPageTarget MssqlPageTaskWait PageHeaderFacts PageIndexOperationRelation PageIndexOperations PageTargetIdentityBasis PageTargetScope PageWaitAddress PageWaitObject PageWaitRecheck PageWaitRelation PageWaitRequestState PageWaitResolution PageWaitTargetKind PageWaitObservation PageWaitSnapshot
@@ -315,9 +325,9 @@ def binding_owners():
             MssqlSessionReadInterval MssqlSessionReadPoint NativeReadOwnerBinding NativeReadSettlement NativeReadWorkIssue NativeReadWorkState NativeSessionIntervalSummary NativeSessionReadSummary
             MssqlAgentJobActivity MssqlAgentJob MssqlAgentStep ReportedMssqlAgentStep MssqlAgentHistory MssqlAgentContextBound MssqlAgentSession MssqlAgentService MssqlAgentContext MssqlAgentObject MssqlAgentAccess MssqlAgentCapability MssqlAgentAvailability MssqlAgentVisibility MssqlAgentMetadataRecheck MssqlAgentJobsMetadata
             CompileHistory MssqlCompilationStage MssqlCompilationTimings MssqlQueryCompilation
-            StatementGrantExplanation StatementGrantRead StatementGrantReport StatementGrantStatistics
+            StatementGrantStatistics
             CacheEntryMemoryFocus CacheEntryStatement CacheKeyAttribute MssqlCacheEntryMemory
-            CachedStatementIdentity CachedStatementContext CachedRuntimeMetric CachedCounterDistribution CachedStatementRuntime
+            CachedStatementContext CachedRuntimeMetric CachedCounterDistribution CachedStatementRuntime
             MssqlPoolCurrentAuthority MssqlPoolCurrentPoint MssqlPoolNativeMember MssqlPoolNativeLimitation MssqlPoolNativeScope MssqlPoolNativeAuthority MssqlPoolSettingsMembership MssqlPoolSettingsPoint
             PerformanceCounterFamily MssqlResourceGovernorCounterContext
             MssqlDatabaseFile StorageFileSizeBasis
@@ -327,12 +337,12 @@ def binding_owners():
             MssqlInstanceResourceObservation MssqlInstanceSchedulerPoint MssqlInstanceMemoryPoint MssqlPendingIoPoint MssqlIoWaitPoint InstanceResourceRead
             MssqlFact
             ChangeCaptureReports
-            FullTextPopulationEntry FullTextPopulationOrigin FullTextPopulationReport
+
             MssqlCdcData MssqlCdcError MssqlCdcObservation MssqlCdcPermission MssqlCdcScanSession
             MssqlCdcStatus MssqlChangeFeedAvailability MssqlChangeFeedData MssqlChangeFeedError MssqlChangeFeedObservation
-            MssqlChangeFeedScanSession MssqlCleanupHorizon MssqlCleanupTransaction MssqlFullTextPopulation MssqlFullTextPopulationMetadata
-            MssqlFullTextPopulationTarget MssqlPersistentVersionStore MssqlTableMemory MssqlTableMemoryMetadata MssqlVersionCleanupSweep
-            TableMemoryOrigin TableMemoryReport
+            MssqlChangeFeedScanSession MssqlCleanupHorizon MssqlCleanupTransaction MssqlFullTextPopulation
+            MssqlPersistentVersionStore MssqlTableMemory MssqlVersionCleanupSweep
+
             QueueKind QueueSample
 
             MssqlSessionContext MssqlSessionTimeTokens MssqlIdleSessionConnection
@@ -349,16 +359,16 @@ def binding_owners():
             BackupHistoryEntry BackupHistoryReport MssqlAzureSqlBackup MssqlBackupFlags MssqlBackupHistoryObservation
             MssqlBackupHistoryProfile MssqlBackupHistoryScope MssqlBackupLsns MssqlBackupRecord MssqlBackupSoftware
             MssqlBackupType MssqlMsdbBackup
-            ColumnstoreRowgroupEntry ColumnstoreRowgroupReport MssqlColumnstoreRowgroup MssqlColumnstoreTarget
+            MssqlColumnstoreRowgroup
             MemoryFailureJsonDocument MemoryFailureJsonQualification MemoryFailureSnapshot MssqlOutOfMemoryObservation
             SharedResourceReadScope
             QueryCompilationAnswer QueryCompilationGap QueryCompilationSelection
             TemporaryResourceAnswer TemporaryResourceContribution TemporaryResourceMechanism
             ConfiguredLogRateLimits ConfiguredLogRateRead
             HyperscaleLogComponent
-            ManagedInstanceResourceField ManagedInstanceResourceInterval ManagedInstanceResourceReport
+
             MssqlHyperscaleReplica MssqlManagedInstanceResourceHistory
-            MssqlExtendedEventsSnapshot MssqlManagedInstanceResourceLayout MssqlManagedInstanceResourceSample MssqlReplicationScope
+            MssqlExtendedEventsSnapshot MssqlManagedInstanceResourceSample MssqlReplicationScope
             AvailabilityGroupContext AvailabilityReplicaContext AvailabilityReplicaSample GeoReplicationSample
             MssqlAzureReplicaState MssqlReplicaDatabaseProgress
         """.split()),

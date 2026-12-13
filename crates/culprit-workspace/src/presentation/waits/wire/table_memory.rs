@@ -1,5 +1,5 @@
 //! Curated canonical historical values, without raw original manifests or native scope/proof payloads.
-use culprit_core::reports::mssql::TableMemoryReport;
+use crate::reports::mssql::TableMemoryReport;
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
 use serde_json::{Value, json};
 

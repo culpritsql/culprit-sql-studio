@@ -5,6 +5,9 @@
 //! only `<engine>` modules (`engines/<engine>/provider`, `checks/<engine>`, `views/<engine>`) may name or match any
 //! per-engine fact enum.
 
+#[cfg(test)]
+export_bindings!(EngineFact,);
+
 use culprit_model::i18n::ReportText;
 pub mod clickhouse;
 pub mod mssql;
@@ -40,7 +43,6 @@ use culprit_protocol::DefinitionReference;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "engine", content = "fact", rename_all = "lowercase")]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(owner = Self::admission_owner)]
 pub enum EngineFact {

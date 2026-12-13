@@ -1,5 +1,19 @@
 extern crate self as culprit_core;
 
+// Each writer publishes just the listed declarations. Recursive exports rewrite
+// shared dependencies for every root and can shadow their owning crate's files.
+#[cfg(test)]
+macro_rules! export_bindings {
+    ($($declaration:ty),+ $(,)?) => {
+        #[test]
+        fn export_bindings_declared_types() -> std::result::Result<(), ts_rs::ExportError> {
+            let config = ts_rs::Config::from_env();
+            $(<$declaration as ts_rs::TS>::export(&config)?;)+
+            Ok(())
+        }
+    };
+}
+
 pub mod actual;
 pub mod changes;
 pub mod cloud;
@@ -170,10 +184,6 @@ pub use crate::reports::cached_plan_report::{
     CachedPlanEntry, CachedPlanIdentity, CachedPlanLimit, CachedPlanLimitation, CachedPlanPayload, CachedPlanReport,
     CollectedCachedPlanAnalysis,
 };
-pub use crate::reports::completed_spill_report::{
-    CompletedSpillEntry, CompletedSpillReference, CompletedSpillReport, CompletedSpillState,
-    CompletedSpillStatementBinding,
-};
 pub use crate::reports::index_configuration_report::IndexConfigurationReport;
 pub use crate::reports::jobs_report::{
     JobEntry, JobEntryKind, JobExecution, JobExecutionDiagnostics, JobExecutionEvent, JobExecutionIdentity,
@@ -199,11 +209,7 @@ pub use crate::reports::retained_failure_report::RetainedFailureReport;
 pub use crate::reports::source_overhead_report::{
     CollectedSourceOverheadAnalysis, SourceOverheadCaptureSummary, SourceOverheadEvidence, SourceOverheadReport,
 };
-pub use crate::reports::statement_grant_report::{StatementGrantExplanation, StatementGrantRead, StatementGrantReport};
 pub use crate::reports::statement_work_report::{StatementOutcomeCounts, StatementWorkEntry, StatementWorkReport};
-pub use crate::reports::task_space_report::{
-    TaskAllocationActivity, TaskSpaceCurrentRequest, TaskSpaceExplanation, TaskSpaceReport,
-};
 pub use crate::reports::tuning_report::{TuningExplanation, TuningReport};
 pub use crate::reports::{
     blocking_report, cached_plan_report, completed_spill_report, jobs_report, maintenance_blocking_report,
@@ -232,14 +238,8 @@ pub use crate::warehouse_window::{
     prepare_window_report_for_reader, window_native_clock,
 };
 pub use culprit_mssql::backup_history::{BackupHistoryEntry, BackupHistoryReport};
-pub use culprit_mssql::columnstore_rowgroups::{ColumnstoreRowgroupEntry, ColumnstoreRowgroupReport};
-pub use culprit_mssql::resources::managed_instance::report::{
-    ManagedInstanceResourceField, ManagedInstanceResourceInterval, ManagedInstanceResourceReport,
-};
-pub use culprit_mysql_knowledge::replication_reports::galera::{GaleraOrigin, GaleraReport};
-pub use culprit_mysql_knowledge::replication_reports::group_replication::{
-    GroupReplicationOrigin, GroupReplicationReport,
-};
+pub use culprit_mysql_knowledge::replication_reports::galera::GaleraOrigin;
+pub use culprit_mysql_knowledge::replication_reports::group_replication::GroupReplicationOrigin;
 
 #[cfg(test)]
 mod test_support;

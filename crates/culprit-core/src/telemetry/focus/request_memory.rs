@@ -1,4 +1,7 @@
 //! A later execution-grant point can explain a retained request, never absence of that request or its cause.
+#[cfg(test)]
+export_bindings!(RequestMemoryMembership, ActivityRequestMemoryFocusResult,);
+
 use super::{
     ActivityRequestFocus, ActivityScopeBasis, Deserialize, FocusSourceState, NativeIdentity, ObservationBounds,
     Serialize, TS,
@@ -16,7 +19,6 @@ use culprit_mssql::request_work::{
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub enum RequestMemoryMembership {
     Observed,
@@ -27,7 +29,6 @@ pub enum RequestMemoryMembership {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub struct ActivityRequestMemoryFocusResult {
     pub focus: ActivityRequestFocus,

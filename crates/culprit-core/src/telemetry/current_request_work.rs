@@ -1,4 +1,7 @@
 //! One native request's work retains event identity, scope and stage parentage, not spill time or a root cause.
+#[cfg(test)]
+export_bindings!(CurrentRequestWorkSnapshot,);
+
 use super::{
     CollectionDescription, Deserialize, FocusedRequestResult, Serialize, SnapshotDataset, StateSnapshotDescription, TS,
     focused_request_coverage_fits_context,
@@ -41,7 +44,6 @@ pub(crate) fn request_work_fits_source(
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub struct CurrentRequestWorkSnapshot {
     pub profile: CurrentRequestWorkProfile,

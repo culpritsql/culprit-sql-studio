@@ -2,8 +2,8 @@ use super::*;
 use crate::capture_fixtures::table_memory::TableMemoryCase;
 use crate::capture_fixtures::table_memory::table_memory_evidence;
 use culprit_core::Report;
-use culprit_core::reports::mssql::TableMemoryReport;
 use culprit_model::{coverage::SourceState, identity::DatabaseLocation};
+use culprit_mssql::operations::table_memory::TableMemoryReport;
 use culprit_protocol::{CollectionTarget, SourcePartition, SourceShutdown};
 use culprit_workspace::LocalSnapshotAnalysis;
 async fn analyze(captured: &Captured) -> LocalSnapshotAnalysis {

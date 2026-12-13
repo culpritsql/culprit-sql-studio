@@ -1,10 +1,10 @@
 use super::{RetainedActualPlan, RetainedPlanProvenance};
 use crate::telemetry::CachedStatementContext;
-use crate::telemetry::CachedStatementIdentity;
 use crate::telemetry::native_read_context::tests::read_context;
 use culprit_model::ObservationBounds;
 use culprit_model::identity::{NativePlanIdentity, NativeQueryIdentity};
 use culprit_model::workload::StatementOrigin;
+use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 use culprit_protocol::RetainedActualPlanRequest;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 

@@ -1,4 +1,7 @@
 //! Each native cleanup source retains its own acquisition bounds; separate reads are never an atomic owner join.
+#[cfg(test)]
+export_bindings!(CleanupSnapshot,);
+
 use crate::telemetry::valid_key;
 use culprit_model::ObservationBounds;
 use serde::{Deserialize, Serialize};
@@ -7,9 +10,7 @@ use ts_rs::TS;
 
 pub const MAX_CLEANUP_OBSERVATIONS: usize = 10_000;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 pub struct CleanupSnapshot {
     pub source: String,
     pub observed_from: String,

@@ -6,6 +6,9 @@
 //! [`ObservationBody::Engine`] ([`crate::facts::EngineFact`]), which only `<engine>` modules may open.
 //! Samples produced by an owner-declared read retain their typed witness in [`ObservationBody::DeclaredSample`].
 
+#[cfg(test)]
+export_bindings!(Observation, ObservationBody, DeclaredSample,);
+
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -40,7 +43,6 @@ pub(crate) const PROVIDER_ACQUISITION: &str = "provider-acquisition";
 /// [`crate::telemetry::TelemetryRecord::Operational`], and [`crate::telemetry::CapturedOperationalRead`].
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub struct Observation {
     #[ts(as = "culprit_model::SourceId")]
@@ -205,7 +207,6 @@ impl Observation {
 /// records owned by one engine's `facts/<engine>.rs` catalog.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub enum ObservationBody {
     // Live / synthesized snapshot observations
@@ -236,7 +237,6 @@ pub enum ObservationBody {
 /// Native samples already typed by their owner declaration before entering the custody envelope.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[serde(tag = "read", content = "sample", rename_all = "kebab-case")]
-#[ts(export)]
 pub enum DeclaredSample {
     SuspectPages(Box<culprit_mssql::suspect_pages::SuspectPageSample>),
 }

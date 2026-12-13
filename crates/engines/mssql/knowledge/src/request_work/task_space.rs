@@ -21,16 +21,14 @@ fn valid_counter(value: &str) -> bool {
 
 pub const MAX_TASK_SPACE_OBSERVATIONS: usize = 4096;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub struct TaskSpaceIdentity {
-    pub session_id: String,
-    pub request_id: String,
-    pub execution_context_id: String,
+pub use culprit_mssql_portable::reports::task_space::TaskSpaceIdentity;
+
+pub trait TaskSpaceKey: Sized {
+    fn is_valid(&self) -> bool;
 }
 
-impl TaskSpaceIdentity {
-    pub fn is_valid(&self) -> bool {
+impl TaskSpaceKey for TaskSpaceIdentity {
+    fn is_valid(&self) -> bool {
         canonical_id(&self.session_id)
             && self.session_id != "0"
             && canonical_id(&self.request_id)

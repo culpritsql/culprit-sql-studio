@@ -233,15 +233,15 @@ fn saved_waits_use_typed_statuses_and_measured_lag_without_opaque_labels() {
 
 #[test]
 fn participant_views_bound_entries_and_retain_task_identity_without_raw_payloads() {
-    use culprit_core::{
-        PageWaitExplanation, PageWaitReport, PageWaitTaskReference, TaskAllocationActivity, TaskSpaceExplanation,
-        TaskSpaceReport, telemetry::*,
-    };
+    use culprit_core::{PageWaitExplanation, PageWaitReport, PageWaitTaskReference, telemetry::*};
     use culprit_model::{
         ActivityKey, NativeActivityIdentity,
         coverage::SourceState,
         identity::NativeIdentity,
         wait_resources::{ObservedWaitResource, WaitResourceKind},
+    };
+    use culprit_mssql_portable::reports::task_space::{
+        TaskAllocationActivity, TaskSpaceExplanation, TaskSpaceIdentity, TaskSpaceReport,
     };
     let mut data: Report = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -346,8 +346,9 @@ fn participant_views_bound_entries_and_retain_task_identity_without_raw_payloads
 
 #[test]
 fn empty_participant_views_preserve_unknown_partial_and_unavailable_coverage() {
-    use culprit_core::{PageWaitReport, TaskSpaceReport};
+    use culprit_core::PageWaitReport;
     use culprit_model::coverage::SourceState;
+    use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
     let mut data: Report = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../fixtures/mssql-demo.report.json"
@@ -1094,10 +1095,7 @@ fn waits_consumers_receive_the_measured_value_without_display_rounding() {
 
 #[test]
 fn redacted_waits_wire_masks_identities_and_withholds_free_text_while_keeping_measurements() {
-    use culprit_core::{
-        PageWaitExplanation, PageWaitReport, PageWaitTaskReference, TaskAllocationActivity, TaskSpaceExplanation,
-        TaskSpaceReport, telemetry::*,
-    };
+    use culprit_core::{PageWaitExplanation, PageWaitReport, PageWaitTaskReference, telemetry::*};
     use culprit_model::{
         ActivityKey, Metric, NativeActivityIdentity,
         cleanup_report::{CleanupBoundary, CleanupExplanation, CleanupMechanism, CleanupReference, CleanupReport},
@@ -1105,6 +1103,9 @@ fn redacted_waits_wire_masks_identities_and_withholds_free_text_while_keeping_me
         identity::NativeIdentity,
         t,
         wait_resources::{ObservedWaitResource, WaitResourceKind},
+    };
+    use culprit_mssql_portable::reports::task_space::{
+        TaskAllocationActivity, TaskSpaceExplanation, TaskSpaceIdentity, TaskSpaceReport,
     };
     let mut data = compilation_report_data(2);
     let pool_ev = crate::capture_fixtures::pool_settings::pool_settings_evidence(

@@ -99,16 +99,16 @@ pub fn write_prepared_with(
             PreparedSection::GroupReplication(views) => {
                 response["group_replication"] = json!(
                     views
-                        .iter()
-                        .map(|report| member_replication::value_with(report.public_view(), policy, masker))
+                        .into_iter()
+                        .map(|report| member_replication::value_with(report, policy, masker))
                         .collect::<Vec<_>>()
                 )
             }
             PreparedSection::Galera(views) => {
                 response["galera"] = json!(
                     views
-                        .iter()
-                        .map(|report| member_replication::value_with(report.public_view(), policy, masker))
+                        .into_iter()
+                        .map(|report| member_replication::value_with(report, policy, masker))
                         .collect::<Vec<_>>()
                 )
             }
@@ -596,12 +596,15 @@ pub fn page_waits_value_with(
     })
 }
 
-pub fn task_space_value(tasks: &culprit_core::TaskSpaceReport, policy: SqlDisclosure) -> Value {
+pub fn task_space_value(
+    tasks: &culprit_mssql_portable::reports::task_space::TaskSpaceReport,
+    policy: SqlDisclosure,
+) -> Value {
     task_space_value_with(tasks, policy, &IdentityMasker::unstamped())
 }
 
 pub fn task_space_value_with(
-    tasks: &culprit_core::TaskSpaceReport,
+    tasks: &culprit_mssql_portable::reports::task_space::TaskSpaceReport,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
 ) -> Value {

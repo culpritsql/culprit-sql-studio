@@ -1,3 +1,6 @@
+#[cfg(test)]
+export_bindings!(MssqlDiagnosticFocus,);
+
 use super::super::{
     ActivityRequestFocus, ActivityWaitFocus, CollectionDescription, Deserialize, DiagnosticEvidenceRef,
     DiagnosticFocus, Serialize, SourcePartition, TS,
@@ -13,7 +16,6 @@ use culprit_protocol::NativeReadContext;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(fixed = culprit_mssql_portable::ID)]
 pub enum MssqlDiagnosticFocus {

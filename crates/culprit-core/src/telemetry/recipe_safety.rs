@@ -1,4 +1,7 @@
 //! Source-owned safety admission is not a claim of measured database work or portable cost.
+#[cfg(test)]
+export_bindings!(BuiltinRecipeSafety, RecipeExecutionAdmission,);
+
 use super::{
     CollectionDescription, Deserialize, DiagnosticScope, FocusedRecipeKind, RecipeAdmission, RecipeCostReceipt,
     RecipeCostScope, RecipeDescriptor, RecipePurpose, RecipeSelector, Result, Serialize, SourceReadExecutionScope,
@@ -12,7 +15,6 @@ use culprit_protocol::{CollectionBudget, CollectionTarget, DiagnosticEvidenceRef
 /// deserializing these fields, choosing a small budget or recognizing a provider name grants no admission.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub struct BuiltinRecipeSafety {
     pub id: String,
@@ -118,7 +120,6 @@ mod tests {
 /// its exact authenticated ORIGINAL scope; its policy does not contain or invent a portable native epoch.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub enum RecipeExecutionAdmission {
     Measured { receipt: Box<RecipeCostReceipt> },

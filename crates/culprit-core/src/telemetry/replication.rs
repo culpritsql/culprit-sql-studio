@@ -1,4 +1,7 @@
 //! Native replication observations retain direction, identity and unknown values before any UI projection.
+#[cfg(test)]
+export_bindings!(ReplicationFact, ReplicationObservation,);
+
 use super::{CollectionDescription, Deserialize, Result, Serialize, TS};
 use crate::telemetry::valid_key;
 use culprit_model::native_counters::NativeCounterSet;
@@ -12,7 +15,6 @@ use culprit_model::replication::NativeReplicationSample;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub enum ReplicationFact {
     Native(Box<NativeReplicationSample>),
@@ -47,9 +49,7 @@ pub fn mysql_channel_observation(measurements: NativeCounterSet) -> Result<Repli
     Ok(ReplicationObservation { source, fact })
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 pub struct ReplicationObservation {
     pub source: String,
     pub fact: ReplicationFact,

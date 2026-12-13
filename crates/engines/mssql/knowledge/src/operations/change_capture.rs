@@ -16,7 +16,7 @@ use culprit_protocol::{CollectionStop, NativeReadContext};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod presentation;
-pub use presentation::{ChangeCaptureBounds, ChangeCaptureHistory, ChangeCaptureReports};
+pub use presentation::ChangeCaptureReports;
 
 pub use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
 pub trait ChangeCaptureSource: Sized {

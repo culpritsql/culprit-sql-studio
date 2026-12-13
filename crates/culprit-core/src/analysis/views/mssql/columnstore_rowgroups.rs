@@ -1,8 +1,9 @@
 //! The exact selected catalog population remains independent of index health, pressure and physical-stats claims.
 
-use crate::{ColumnstoreRowgroupReport, telemetry::*};
+use crate::telemetry::*;
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::{Result, locate_error};
+use culprit_mssql::columnstore_rowgroups::ColumnstoreRowgroupReport;
 
 pub struct ColumnstoreRowgroupEvidence<'a> {
     pub source: &'a CollectionDescription,

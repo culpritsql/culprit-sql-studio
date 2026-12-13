@@ -1,5 +1,8 @@
 //! Bounded source observations. Export completeness describes reads, never atomicity or proven source continuity.
 
+#[cfg(test)]
+export_bindings!(CollectionRequest, TelemetryRecord,);
+
 use culprit_mssql::dataset::DatasetRules;
 
 pub use culprit_mssql::request_work::page_waits::capture::ActivityRequestSelector;
@@ -146,16 +149,15 @@ pub use mssql::{
     MssqlChangeFeedAvailability, MssqlChangeFeedData, MssqlChangeFeedError, MssqlChangeFeedObservation,
     MssqlChangeFeedScanSession, MssqlCheckConstraint, MssqlCleanupHorizon, MssqlCleanupTransaction,
     MssqlColumnDefinition, MssqlColumnstoreColumn, MssqlColumnstoreConfiguration, MssqlColumnstoreRowgroup,
-    MssqlColumnstoreTarget, MssqlCompilationStage, MssqlCompilationTimings, MssqlCurrentExecutionProfilePoint,
-    MssqlCurrentTypeSchemaExt, MssqlDatabaseFile, MssqlDatabaseFileProfile, MssqlDatabaseReplicaRole,
-    MssqlDatabaseReplicaRoleSource, MssqlDatabaseReplicaRoleUnavailable, MssqlDmlTrigger, MssqlExecutionOperator,
-    MssqlExecutionOperators, MssqlExecutionOperatorsUnavailable, MssqlExecutionProfiles,
-    MssqlExecutionProfilesUnavailable, MssqlExecutionRelationalInputs, MssqlForeignKey, MssqlForeignKeyAction,
-    MssqlForeignKeyColumn, MssqlFullTextChangeTracking, MssqlFullTextIndex, MssqlFullTextPopulation,
-    MssqlFullTextPopulationMetadata, MssqlFullTextPopulationTarget, MssqlHyperscaleReplica, MssqlIndexConfiguration,
-    MssqlIndexCounter, MssqlIndexIdentity, MssqlIndexOperations, MssqlIndexSnapshot, MssqlIndexedViewCatalog,
-    MssqlInstanceMemoryPoint, MssqlInstanceResourceObservation, MssqlInstanceSchedulerPoint, MssqlIoWaitPoint,
-    MssqlModuleParameters, MssqlMsdbBackup, MssqlOperatorThreadCounters, MssqlOperatorThreadProfile,
+    MssqlCompilationStage, MssqlCompilationTimings, MssqlCurrentExecutionProfilePoint, MssqlCurrentTypeSchemaExt,
+    MssqlDatabaseFile, MssqlDatabaseFileProfile, MssqlDatabaseReplicaRole, MssqlDatabaseReplicaRoleSource,
+    MssqlDatabaseReplicaRoleUnavailable, MssqlDmlTrigger, MssqlExecutionOperator, MssqlExecutionOperators,
+    MssqlExecutionOperatorsUnavailable, MssqlExecutionProfiles, MssqlExecutionProfilesUnavailable,
+    MssqlExecutionRelationalInputs, MssqlForeignKey, MssqlForeignKeyAction, MssqlForeignKeyColumn,
+    MssqlFullTextChangeTracking, MssqlFullTextIndex, MssqlFullTextPopulation, MssqlHyperscaleReplica,
+    MssqlIndexConfiguration, MssqlIndexCounter, MssqlIndexIdentity, MssqlIndexOperations, MssqlIndexSnapshot,
+    MssqlIndexedViewCatalog, MssqlInstanceMemoryPoint, MssqlInstanceResourceObservation, MssqlInstanceSchedulerPoint,
+    MssqlIoWaitPoint, MssqlModuleParameters, MssqlMsdbBackup, MssqlOperatorThreadCounters, MssqlOperatorThreadProfile,
     MssqlOutOfMemoryObservation, MssqlPageTaskHolder, MssqlPageTaskHolderPoint, MssqlPageTaskIdentity,
     MssqlPageTaskWait, MssqlPageWriteAccess, MssqlPageWritePlanProof, MssqlParallelExchangeWait,
     MssqlParameterContextProof, MssqlPartitionCompression, MssqlPendingIoPoint, MssqlPersistentVersionStore,
@@ -163,18 +165,17 @@ pub use mssql::{
     MssqlPoolNativeMember, MssqlPoolNativeScope, MssqlPoolOperationalRead, MssqlPoolScopeQualification,
     MssqlQueryCompilation, MssqlRelationalInputBinding, MssqlRelationalInputProof, MssqlReplicaDatabaseProgress,
     MssqlReplicationScope, MssqlRetainedPlanDefinition, MssqlSelectedWorkerPoint, MssqlStatisticsSnapshot,
-    MssqlStoredIndexOptions, MssqlStoredTempdbDataLimits, MssqlTableFullText, MssqlTableMemory,
-    MssqlTableMemoryMetadata, MssqlTableSizeSource, MssqlTableSnapshot, MssqlTableStorageConfiguration,
-    MssqlTableTemporalConfiguration, MssqlVersionCleanupSweep, MssqlWorkerBinding, MssqlWorkerRequest,
-    MssqlWorkerStarvationPoint, MssqlWorkerTask, MssqlWorkerWait, MssqlWorkloadGroupTempdbObservation,
-    NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation, OutputRowsSoFar, PageHeaderFacts,
-    PageIndexOperationRelation, PageIndexOperations, PageTargetIdentityBasis, PageTargetScope, PageTaskHolderFocus,
-    PageTaskHolderObservation, PageTaskHolderRelation, PageTaskHolderTargetCheck, PageWaitAddress, PageWaitObject,
-    PageWaitObservation, PageWaitObservedWait, PageWaitRecheck, PageWaitRelation, PageWaitRequestState,
-    PageWaitResolution, PageWaitSnapshot, PageWaitTargetKind, PageWaitWriterCandidate, PageWaitWriterFocus,
-    PageWaitWriterObservation, PageWaitWriterRequest, PageWriteOperation, PageWriterRelation, PageWriterTargetState,
-    ParallelOperatorContext, ParallelOperatorContextGap, ParallelOperatorObservation, QueueKind, QueueSample,
-    RecordedChangeCaptureHistories, RequestGrantAssociation, RequestMemorySnapshot, SUSPECT_PAGES_CAPTURE,
+    MssqlStoredIndexOptions, MssqlStoredTempdbDataLimits, MssqlTableFullText, MssqlTableMemory, MssqlTableSizeSource,
+    MssqlTableSnapshot, MssqlTableStorageConfiguration, MssqlTableTemporalConfiguration, MssqlVersionCleanupSweep,
+    MssqlWorkerBinding, MssqlWorkerRequest, MssqlWorkerStarvationPoint, MssqlWorkerTask, MssqlWorkerWait,
+    MssqlWorkloadGroupTempdbObservation, NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation,
+    OutputRowsSoFar, PageHeaderFacts, PageIndexOperationRelation, PageIndexOperations, PageTargetIdentityBasis,
+    PageTargetScope, PageTaskHolderFocus, PageTaskHolderObservation, PageTaskHolderRelation, PageTaskHolderTargetCheck,
+    PageWaitAddress, PageWaitObject, PageWaitObservation, PageWaitObservedWait, PageWaitRecheck, PageWaitRelation,
+    PageWaitRequestState, PageWaitResolution, PageWaitSnapshot, PageWaitTargetKind, PageWaitWriterCandidate,
+    PageWaitWriterFocus, PageWaitWriterObservation, PageWaitWriterRequest, PageWriteOperation, PageWriterRelation,
+    PageWriterTargetState, ParallelOperatorContext, ParallelOperatorContextGap, ParallelOperatorObservation, QueueKind,
+    QueueSample, RecordedChangeCaptureHistories, RequestGrantAssociation, RequestMemorySnapshot, SUSPECT_PAGES_CAPTURE,
     StatementGrantSnapshot, StatementGrantStatistics, StorageFileSizeBasis, TempdbMetadataConsumer,
     TempdbMetadataFeature, TuningPlanStatistics, WaitCounterSnapshot, WorkerBlockingContribution, WorkerContribution,
     WorkerContributionKind, WorkerStarvationEvidence, backup_history_context, backup_history_header_is_valid,
@@ -322,8 +323,7 @@ pub use activity::{
 pub use activity_frame::{ActivityFrameEvidence, ActivityFrameRow};
 pub use blocking::ActivityBlockingFocusResult;
 pub use cached_statements::{
-    CachedCounterDistribution, CachedRuntimeMetric, CachedStatementContext, CachedStatementIdentity,
-    CachedStatementRuntime,
+    CachedCounterDistribution, CachedRuntimeMetric, CachedStatementContext, CachedStatementRuntime,
 };
 pub use catalog::{MssqlIndexPresentation, ObjectDefinitionFact, ObjectDefinitionRecord, bind_family_catalog};
 pub use counter_history::{
@@ -344,6 +344,7 @@ pub use counters::{
 use culprit_model::identity::SharedResourceKind;
 use culprit_model::runtime_measurement::{NativeMeasurementKey, WaitMeasurement};
 pub use culprit_mssql::request_work::execution_profile::execution_relational_inputs_match;
+use culprit_mssql::resources::managed_instance::MssqlManagedInstanceResourceSample;
 pub use culprit_mysql_knowledge::digest_history::MYSQL_DIGEST_SOURCE;
 pub use culprit_postgres_knowledge::parallel_workers::{PG_WORKERS_LAUNCHED, PG_WORKERS_REQUESTED};
 pub use culprit_postgres_knowledge::request_work::{
@@ -478,10 +479,9 @@ pub use resources::{
     CapturedManagedInstanceResourceRead, MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_ROWS,
     MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_WINDOW_SECONDS, MSSQL_MANAGED_INSTANCE_RESOURCE_PERIOD_MS,
     MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, MSSQL_READABLE_RESOURCE_HISTORY_SOURCE,
-    MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceLayout, MssqlManagedInstanceResourceSample,
-    MssqlReadableResourceHistory, MssqlReadableResourceLimitation, MssqlResourceReplicaRole, NativeResourceReplicaRole,
-    RecordedManagedInstanceResourceRead, ResourceMeasurement, ResourceSampleRecord, managed_instance_observation,
-    readable_resource_observation,
+    MssqlManagedInstanceResourceHistory, MssqlReadableResourceHistory, MssqlReadableResourceLimitation,
+    MssqlResourceReplicaRole, NativeResourceReplicaRole, RecordedManagedInstanceResourceRead, ResourceMeasurement,
+    ResourceSampleRecord, managed_instance_observation, readable_resource_observation,
 };
 pub(crate) use resources::{managed_instance_history_matches, readable_resource_accepts};
 pub use retained_actual::{RetainedActualPlan, RetainedPlanProvenance};
@@ -505,8 +505,8 @@ pub use state::{
 pub use statement_counters::{StatementCounterEvidence, StatementCounterSnapshot};
 pub use subject::{CollectionResource, MAX_DISCOVERED_RESOURCES, MAX_RESOURCE_COLLECTIONS, ResourceDiscoveryRequest};
 pub use task_space::{
-    MAX_TASK_SPACE_OBSERVATIONS, TaskRequestCheck, TaskRequestContext, TaskRequestState, TaskSpaceIdentity,
-    TaskSpaceObservation, TaskSpaceSnapshot,
+    MAX_TASK_SPACE_OBSERVATIONS, TaskRequestCheck, TaskRequestContext, TaskRequestState, TaskSpaceObservation,
+    TaskSpaceSnapshot,
 };
 pub use temporary_work::{runtime_temporary_space, statement_temporary_work};
 pub use tuning::{TuningFact, TuningObservation};
@@ -518,7 +518,6 @@ pub use yugabyte::{
 };
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
 pub struct CollectionRequest {
     pub subject: CollectionSubject,
     pub selection: CollectionSelection,
@@ -674,7 +673,6 @@ impl CollectionRequest {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "stream", content = "data", rename_all = "kebab-case")]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub enum TelemetryRecord {
     QueryRuntime(RuntimeMeasurement),

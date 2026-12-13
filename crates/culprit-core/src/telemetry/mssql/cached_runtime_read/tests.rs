@@ -4,8 +4,8 @@ use super::{
     cached_statement_read_key, digest, valid_digest,
 };
 use crate::telemetry::{
-    CachedCounterDistribution, CachedRuntimeMetric, CachedStatementContext, CachedStatementIdentity,
-    CachedStatementRuntime, suspect_page_observation,
+    CachedCounterDistribution, CachedRuntimeMetric, CachedStatementContext, CachedStatementRuntime,
+    suspect_page_observation,
 };
 use culprit_model::error::ErrorCode;
 use culprit_model::{SourceContinuity, StateSourceCoverage};
@@ -14,6 +14,7 @@ use culprit_model::{
     workload::StatementOrigin,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 fn read() -> CachedRuntimeRead {

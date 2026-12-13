@@ -1,6 +1,7 @@
 use super::*;
 use crate::capture_fixtures::Recovery;
 use crate::capture_fixtures::completed_spills::completed_spill_evidence_cases;
+use crate::reports::mssql::CompletedSpillReport;
 use culprit_core::analysis::completed_spills::{CompletedSpillEvidence, CompletedSpillRecord};
 use culprit_core::telemetry::*;
 use culprit_model::{

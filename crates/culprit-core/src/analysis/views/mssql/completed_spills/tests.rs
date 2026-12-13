@@ -1,5 +1,5 @@
 use super::{CompletedSpillEvidence, CompletedSpillRecord, CompletedSpillReference, explain, explain_read};
-use crate::{CompletedSpillState, CompletedSpillStatementBinding, telemetry::*};
+use crate::telemetry::*;
 use culprit_model::coverage::SourceState;
 use culprit_model::t;
 use culprit_model::{
@@ -10,6 +10,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     workload::StatementOrigin,
 };
+use culprit_mssql_portable::reports::statements::{CompletedSpillState, CompletedSpillStatementBinding};
 use culprit_protocol::{CollectionTarget, SourcePartition};
 pub(crate) mod fixture;
 use fixture::{Evidence, report};

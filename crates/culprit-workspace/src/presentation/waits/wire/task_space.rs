@@ -1,6 +1,6 @@
 //! Present only canonical task-report context. This transport grants no SQL from the raw task population.
-use culprit_core::{TaskSpaceCurrentRequest, TaskSpaceExplanation};
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
+use culprit_mssql_portable::reports::task_space::{TaskSpaceCurrentRequest, TaskSpaceExplanation};
 use serde_json::{Value, json};
 
 use crate::presentation::mask::{IdentityMasker, mask_activity_key};

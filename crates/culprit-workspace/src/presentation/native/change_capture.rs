@@ -1,6 +1,6 @@
 //! One bounded presentation policy for native CDC and change-feed original reports.
 use super::{SourceQualification, Summary, append_remaining_limitations, native_work_summary, statement};
-use culprit_core::reports::mssql::ChangeCaptureHistory;
+use crate::presentation::change_capture::ChangeCaptureHistory;
 use culprit_model::t;
 const DISPLAY_FIELDS: usize = 5;
 pub(super) fn render(history: ChangeCaptureHistory<'_>) -> String {
