@@ -1,7 +1,7 @@
 //! Only supplied handles invoke the native attribute function. No cache discovery, ranking or plan XML read.
-use crate::cached_statements;
+use crate::plan_cache::reads::cached_statements;
 
-pub(super) fn selected() -> String {
+pub fn selected() -> String {
     let context = cached_statements::context_columns_from("qs", "st", "db.native_value");
     // creation_time is native datetime. Widening its serialized milliseconds to datetime2 can compare unequal
     // to an unchanged native value (.333 vs .3333333 at compatibility 130+).

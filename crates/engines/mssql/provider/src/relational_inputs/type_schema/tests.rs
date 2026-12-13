@@ -1,5 +1,10 @@
 use super::*;
+use crate::value::Rec;
 use crate::{resources::test_support::replace, value::Val};
+use culprit_mssql_portable::plan::{
+    MAX_MSSQL_CURRENT_TYPE_COLUMNS, MAX_MSSQL_CURRENT_TYPE_INDEX_COLUMNS, MAX_MSSQL_CURRENT_TYPE_INDEXES,
+    MAX_MSSQL_CURRENT_TYPE_PARAMETERS, MAX_MSSQL_CURRENT_TYPES, MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus,
+};
 use serde_json::{Value, json};
 
 pub(crate) fn with_schema(row: &Rec) -> Rec {

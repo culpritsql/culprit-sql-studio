@@ -1,15 +1,15 @@
 //! Interactive detail selection is bounded and parameterized; only requested plans invoke the plan-text function.
 use super::{DATABASE_PREDICATE, MAX_HASH_SELECTORS, bind_hashes, hash_placeholders, relation, valid_hash};
-use crate::{
-    query_store::payload::Payload,
-    read::{NativeRead, Parameter, ReadError, invalid_data, optional_integer, optional_text, text},
-    value::Rec,
+use crate::plan_cache::definitions::{
+    MAX_MSSQL_CURRENT_TYPE_SCHEMA_BYTES, MssqlCurrentTypeSchema, MssqlModuleParameters,
 };
-use culprit_model::{Result, plan::PayloadUnavailable};
-use culprit_mssql_knowledge::plan_cache::{
-    definitions::{MAX_MSSQL_CURRENT_TYPE_SCHEMA_BYTES, MssqlCurrentTypeSchema, MssqlModuleParameters},
-    runtime::CachedStatementContext,
-};
+use crate::plan_cache::runtime::CachedStatementContext;
+use crate::query_store::reads::payload::Payload;
+use crate::row::{NativeRow, invalid_data, optional_integer, optional_text, text};
+use crate::session::{ReadError, SqlServerSession};
+use crate::sql_parameter::SqlParameter;
+use culprit_model::Result;
+use culprit_model::plan::PayloadUnavailable;
 use culprit_protocol::{CollectionBudget, CollectionStop};
 use std::collections::BTreeMap;
 
@@ -20,7 +20,7 @@ fn row_allowance(with_plan: bool, current_types: bool) -> usize {
     ROW_ALLOWANCE + if with_plan && current_types { MAX_MSSQL_CURRENT_TYPE_SCHEMA_BYTES } else { 0 }
 }
 
-pub(crate) struct Detail {
+pub struct Detail {
     pub context: CachedStatementContext,
     pub statement: Payload,
     pub plan: Payload,
@@ -38,7 +38,7 @@ impl Detail {
         self.object_name = None;
     }
 }
-pub(crate) async fn read<R: NativeRead>(
+pub async fn read<R: SqlServerSession>(
     reader: &mut R,
     hashes: &[String],
     plans: usize,
@@ -64,8 +64,8 @@ pub(crate) async fn read<R: NativeRead>(
     Ok(details)
 }
 
-async fn verify_plans<R: NativeRead>(reader: &mut R, details: &mut BTreeMap<String, Detail>) -> Result<()> {
-    let mut bindings = crate::relational_inputs::Bindings::default();
+async fn verify_plans<R: SqlServerSession>(reader: &mut R, details: &mut BTreeMap<String, Detail>) -> Result<()> {
+    let mut bindings = crate::plan_cache::reads::relational_inputs::Bindings::default();
     let mut changed = false;
     for detail in details.values_mut() {
         if detail.plan.text().is_none() && detail.module_parameters.is_none() {
@@ -89,8 +89,8 @@ async fn verify_plans<R: NativeRead>(reader: &mut R, details: &mut BTreeMap<Stri
     }
     let verified = match bindings.verify(reader).await {
         Ok(verified) => verified,
-        Err(error) if crate::read::stops_remaining_reads(&error) => return Err(error),
-        Err(_) => crate::relational_inputs::VerifiedBindings::default(),
+        Err(error) if crate::session::stops_remaining_reads(&error) => return Err(error),
+        Err(_) => crate::plan_cache::reads::relational_inputs::VerifiedBindings::default(),
     };
     for detail in details.values_mut() {
         if bindings.contains(&detail.context) && !verified.contains(&detail.context) {
@@ -99,7 +99,7 @@ async fn verify_plans<R: NativeRead>(reader: &mut R, details: &mut BTreeMap<Stri
     }
     Ok(())
 }
-async fn read_batch<R: NativeRead>(
+async fn read_batch<R: SqlServerSession>(
     reader: &mut R,
     batch: &[String],
     with_plan: bool,
@@ -112,9 +112,9 @@ async fn read_batch<R: NativeRead>(
         // Reserve every row's metadata first; deferred rows still return their identity and length facts.
         let payload_budget = budget.page_bytes as usize - pending.len() * row_allowance(with_plan, current_types);
         let mut parameters = vec![
-            Parameter::Integer(i64::from(budget.max_sql_bytes)),
-            Parameter::Integer(i64::from(budget.max_plan_bytes)),
-            Parameter::Integer(payload_budget as i64),
+            SqlParameter::Integer(i64::from(budget.max_sql_bytes)),
+            SqlParameter::Integer(i64::from(budget.max_plan_bytes)),
+            SqlParameter::Integer(payload_budget as i64),
         ];
         bind_hashes(&mut parameters, pending.iter().map(String::as_str))?;
         let sql = sql(with_plan, current_types, pending.len());
@@ -131,7 +131,7 @@ async fn read_batch<R: NativeRead>(
     Ok(())
 }
 fn accept_rows(
-    rows: Vec<Rec>,
+    rows: Vec<NativeRow>,
     selected: &[String],
     with_plan: bool,
     budget: &CollectionBudget,
@@ -146,7 +146,7 @@ fn accept_rows(
         if !seen.insert(selected.clone()) || details.contains_key(selected) {
             return Err(invalid_data());
         }
-        match crate::read::optional_boolean(&row, "payload_included")? {
+        match crate::row::optional_boolean(&row, "payload_included")? {
             Some(true) => {
                 details.insert(selected.clone(), decode(&row, with_plan, budget)?);
             }
@@ -156,7 +156,7 @@ fn accept_rows(
     }
     Ok(deferred)
 }
-pub(crate) fn selectors_per_read(budget: &CollectionBudget, with_plan: bool, current_types: bool) -> Result<usize> {
+pub fn selectors_per_read(budget: &CollectionBudget, with_plan: bool, current_types: bool) -> Result<usize> {
     let bytes = budget.max_sql_bytes as usize + if with_plan { budget.max_plan_bytes as usize } else { 0 };
     let maximum_payload = bytes.saturating_mul(ENCODING_ALLOWANCE);
     let metadata_budget = (budget.page_bytes as usize).saturating_sub(maximum_payload);
@@ -167,13 +167,14 @@ pub(crate) fn selectors_per_read(budget: &CollectionBudget, with_plan: bool, cur
     Ok(rows)
 }
 
-fn decode(row: &Rec, with_plan: bool, budget: &CollectionBudget) -> Result<Detail> {
+fn decode(row: &NativeRow, with_plan: bool, budget: &CollectionBudget) -> Result<Detail> {
     let bytes =
         |column| optional_integer(row, column)?.map(|value| value.try_into().map_err(|_| invalid_data())).transpose();
     let context = super::context(row)?;
-    let module_parameters = if with_plan { crate::relational_inputs::parameters(row, &context)? } else { None };
+    let module_parameters =
+        if with_plan { crate::plan_cache::reads::relational_inputs::parameters(row, &context)? } else { None };
     let current_type_schema = if with_plan {
-        crate::relational_inputs::type_schema::decode(row, &context, module_parameters.as_ref())?
+        crate::plan_cache::reads::relational_inputs::type_schema::decode(row, &context, module_parameters.as_ref())?
     } else {
         None
     };
@@ -195,7 +196,7 @@ fn decode(row: &Rec, with_plan: bool, budget: &CollectionBudget) -> Result<Detai
         current_type_schema,
     })
 }
-pub(crate) fn sql(with_plan: bool, current_types: bool, hash_count: usize) -> String {
+pub fn sql(with_plan: bool, current_types: bool, hash_count: usize) -> String {
     let (plan, plan_read) = if with_plan {
         (
             "CAST(DATALENGTH(qp.query_plan) AS bigint) AS plan_bytes,qp.query_plan AS plan_value,",
@@ -205,9 +206,12 @@ pub(crate) fn sql(with_plan: bool, current_types: bool, hash_count: usize) -> St
         ("CAST(NULL AS bigint) AS plan_bytes,CAST(NULL AS nvarchar(max)) AS plan_value,", String::new())
     };
     let (current_types, current_types_relation) = if with_plan && current_types {
-        (crate::relational_inputs::type_schema::columns(), crate::relational_inputs::type_schema::relation("r"))
+        (
+            crate::plan_cache::reads::relational_inputs::type_schema::columns(),
+            crate::plan_cache::reads::relational_inputs::type_schema::relation("r"),
+        )
     } else if with_plan {
-        (crate::relational_inputs::type_schema::uncollected_columns().into(), String::new())
+        (crate::plan_cache::reads::relational_inputs::type_schema::uncollected_columns().into(), String::new())
     } else {
         (
             "CAST(NULL AS varchar(40)) AS current_type_observed_at,CAST(NULL AS int) AS current_type_visibility,CAST(NULL AS bigint) AS current_type_bytes,CAST(NULL AS nvarchar(max)) AS current_type_schema".into(),
@@ -244,10 +248,10 @@ FROM culprit_packed OPTION(MAXDOP 1)"#,
         statement = super::statement_expression("r", "r.text"),
         encoding = ENCODING_ALLOWANCE,
         context = cache_context_columns(),
-        module = crate::relational_inputs::module_columns("r"),
+        module = crate::plan_cache::reads::relational_inputs::module_columns("r"),
         output_context = "plan_handle,sql_handle,statement_start_offset,statement_end_offset,creation_time,plan_generation_num,database_id,CONVERT(varchar(18),query_hash,1) AS query_hash,source_text_bytes,text_complete,text_prefix,engine_internal,cloud_internal",
         output_module = "module_database_id,module_object_id,module_number",
-        output_types = crate::relational_inputs::type_schema::OUTPUT_COLUMNS,
+        output_types = crate::plan_cache::reads::relational_inputs::type_schema::OUTPUT_COLUMNS,
     )
 }
 
@@ -256,6 +260,3 @@ fn cache_context_columns() -> String {
     // shared projection. Excluding the hash at construction avoids SQL string replacement or duplicate aliases.
     super::context_columns_without_hash_from("r", "r", "r.compilation_database_id")
 }
-
-#[cfg(test)]
-mod tests;

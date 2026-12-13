@@ -1,6 +1,6 @@
 //! One direct lookup per distinct admitted plan in one independently executed post-payload query. Native cache
 //! iteration is not repeated, and no expression masquerades as a second observation through optimizer reuse.
-pub(super) const VERIFY: &str = r#"DECLARE /* culprit */ @plans xml=CONVERT(xml,@P1);
+pub const VERIFY: &str = r#"DECLARE /* culprit */ @plans xml=CONVERT(xml,@P1);
 SELECT /* culprit */ CONVERT(varchar(130),selected.plan_handle,1) AS plan_handle,
  CONVERT(varchar(130),CONVERT(varbinary(64),binding.value),1) AS sql_handle
 FROM @plans.nodes('/plans/plan') selector(x)

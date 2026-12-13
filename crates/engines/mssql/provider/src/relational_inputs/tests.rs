@@ -1,13 +1,19 @@
 use super::*;
 use crate::{
+    read::{Parameter, ReadError},
+    value::Rec,
+};
+use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
 use culprit_model::{Error, ErrorCode, plan::RelationalInputKind, workload::StatementOrigin};
+use culprit_mssql_knowledge::plan_cache::{definitions::MssqlModuleParameters, runtime::CachedStatementContext};
 use culprit_mssql_knowledge::{
     plan_cache::runtime::CachedStatementIdentity,
     plan_capture::{CachedInputContext, PlanInputOrigin, parse_cached_statement},
 };
+use culprit_protocol::CollectionStop;
 
 const HEADER: &str = "CREATE PROC dbo.consume @rows dbo.RowsType READONLY AS SELECT * FROM @rows";
 fn context() -> CachedStatementContext {
