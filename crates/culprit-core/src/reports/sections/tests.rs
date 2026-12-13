@@ -28,12 +28,16 @@ fn reload(saved: Value) -> culprit_model::Result<SectionSet> {
     Ok(sections)
 }
 
-#[test]
-fn a_typed_detail_title_is_bound_and_checked_across_display_only_replay() {
+fn tasks() -> ReportSection {
     let selected = culprit_portable_roster::builtin_roster().resolve(&origin().engine).unwrap();
     let owner = culprit_model::engine_access::EngineAccess::admitted(selected);
     let tasks = crate::analysis::task_space::explain(&[], None, owner).unwrap();
-    let report = NativeDetail::TaskSpace(Box::new(tasks)).bind(origin()).unwrap();
+    NativeDetail::TaskSpace(Box::new(tasks)).bind(origin()).unwrap()
+}
+
+#[test]
+fn a_typed_detail_title_is_bound_and_checked_across_display_only_replay() {
+    let report = tasks();
     let title = message!("view.task_space.title");
     assert_eq!(report.header().title.source(), Some(&title));
     let mut saved = serde_json::to_value(report).unwrap();
@@ -41,6 +45,37 @@ fn a_typed_detail_title_is_bound_and_checked_across_display_only_replay() {
     assert_eq!(restored.iter().next().unwrap().header().title.source(), Some(&title));
     saved["detail"]["body"]["title"] = json!("foreign title");
     assert!(reload(saved).is_err());
+}
+
+#[test]
+fn a_foreign_registered_title_cannot_replace_both_the_body_and_header() {
+    let mut wire = serde_json::to_value(tasks()).unwrap();
+    let foreign = message!("view.counter_ratios.title");
+    wire["header"]["title"] = serde_json::to_value(LocalizedText::new(foreign.clone())).unwrap();
+    wire["detail"]["body"]["title"] = json!(foreign.render());
+    assert!(reload(wire).is_err());
+}
+
+#[test]
+fn a_display_only_title_cannot_silently_change_the_declared_subject() {
+    let mut wire = serde_json::to_value(tasks()).unwrap();
+    let forged = "unverified-title";
+    wire["header"]["title"] = json!({"text": forged});
+    wire["detail"]["body"]["title"] = json!(forged);
+    assert!(reload(wire).is_err());
+}
+
+#[test]
+fn a_title_cannot_gain_an_identity_argument_or_a_foreign_source() {
+    let wire = serde_json::to_value(tasks()).unwrap();
+    let mut hidden = wire.clone();
+    hidden["header"]["title"]["source"]["arguments"]["identity"] =
+        json!({"kind": "text", "value": "private-server-canary"});
+    let mut foreign = wire;
+    foreign["header"]["title"]["source"] = serde_json::to_value(message!("view.counter_ratios.title")).unwrap();
+    for forged in [hidden, foreign] {
+        assert!(reload(forged).is_err());
+    }
 }
 
 #[test]
