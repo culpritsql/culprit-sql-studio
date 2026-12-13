@@ -104,9 +104,8 @@ pub use culprit_mssql::catalog::foreign_keys::{MssqlForeignKey, MssqlForeignKeyA
 pub use culprit_mssql::catalog::index_operations::{MssqlIndexCounter, MssqlIndexIdentity, MssqlIndexOperations};
 pub use culprit_mssql::catalog::indexes::{
     MAX_CURRENT_MSSQL_INDEX_ROWS, MAX_MSSQL_CONFIGURATION_PARTITIONS, MAX_MSSQL_INDEX_COLUMNS, MssqlColumnstoreColumn,
-    MssqlColumnstoreConfiguration, MssqlIndexConfiguration, MssqlIndexParentKind, MssqlIndexSnapshot, MssqlIndexUsage,
-    MssqlIndexUsageCounters, MssqlIndexedViewCatalog, MssqlPartitionCompression, MssqlStoredIndexOptions,
-    mssql_index_rows_are_consistent,
+    MssqlColumnstoreConfiguration, MssqlIndexConfiguration, MssqlIndexSnapshot, MssqlIndexedViewCatalog,
+    MssqlPartitionCompression, MssqlStoredIndexOptions, mssql_index_rows_are_consistent,
 };
 pub use culprit_mssql::catalog::objects::MssqlCatalogObject;
 pub use culprit_mssql::catalog::statistics::MssqlStatisticsSnapshot;

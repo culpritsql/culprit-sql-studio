@@ -41,7 +41,10 @@ pub fn index_configuration(report: &IndexConfigurationReport) -> String {
     }
     output
 }
-pub(super) fn append_entry(output: &mut String, entry: &culprit_core::IndexConfigurationEntry) {
+pub(super) fn append_entry(
+    output: &mut String,
+    entry: &culprit_mssql_portable::reports::catalog::IndexConfigurationEntry,
+) {
     output.push_str("\n\n");
     output.push_str(&t!(
         "view.index_configuration.entry",

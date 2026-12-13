@@ -1,9 +1,8 @@
 //! One original table-catalog corpus reused by SDK, local analysis and both offline stores.
+use super::{CollectionDescription, MssqlTableTemporalConfiguration, TelemetryRecord};
+use crate::capture_fixtures::table_full_text::{TableFullTextCase, table_full_text_evidence};
 pub use crate::fixture_admission::cases::TableTemporalCase;
-use {
-    super::{CollectionDescription, MssqlCatalogAvailability, MssqlTableTemporalConfiguration, TelemetryRecord},
-    crate::capture_fixtures::table_full_text::{TableFullTextCase, table_full_text_evidence},
-};
+use culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability;
 
 pub fn table_temporal_evidence(case: TableTemporalCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (source, mut records) = table_full_text_evidence(match case {

@@ -4,8 +4,6 @@ use super::{CollectionStop, Result};
 mod projection;
 pub use projection::MssqlIndexPresentation;
 
-pub use culprit_mssql::catalog::MssqlCatalogAvailability;
-
 pub(crate) trait MssqlDefinitionFact {
     fn definition_key(&self) -> Result<String>;
     fn is_valid_definition(&self) -> bool;

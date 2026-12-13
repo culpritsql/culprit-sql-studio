@@ -182,10 +182,7 @@ pub use crate::reports::completed_spill_report::{
     CompletedSpillStatementBinding,
 };
 pub use crate::reports::counter_ratio_report::{CounterRatioEntry, CounterRatioReport};
-pub use crate::reports::index_configuration_report::{
-    IndexConfigurationEntry, IndexConfigurationField, IndexConfigurationReport, PartitionConfigurationEntry,
-};
-pub use crate::reports::indexed_views_report::{IndexedViewIndexEntry, IndexedViewsReport};
+pub use crate::reports::index_configuration_report::IndexConfigurationReport;
 pub use crate::reports::instance_resource_report::{
     InstanceResourceField, InstanceResourceGroup, InstanceResourceReport, NumaNodeEntry, NumaNodeField,
     NumaNodeFieldAvailability, NumaNodePopulationReport, NumaNodeReport, ProcessCpuIntervalReport,
@@ -254,8 +251,6 @@ pub use crate::warehouse_window::{
     prepare_window_report_for_reader, window_native_clock,
 };
 pub use culprit_mssql::backup_history::{BackupHistoryEntry, BackupHistoryReport};
-pub use culprit_mssql::catalog::tables::{TableFullTextEntry, TableFullTextReport};
-pub use culprit_mssql::catalog::tables::{TableTemporalEntry, TableTemporalField, TableTemporalReport};
 pub use culprit_mssql::columnstore_rowgroups::{ColumnstoreRowgroupEntry, ColumnstoreRowgroupReport};
 pub use culprit_mssql::configured_log_rates::{
     ConfiguredLogRateEntry, ConfiguredLogRateReport, ConfiguredLogRateScope,

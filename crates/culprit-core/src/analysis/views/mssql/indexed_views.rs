@@ -1,8 +1,10 @@
 //! Bind indexed-view catalog observations to the owner's pure indexed-views interpreter.
+
 use super::table_catalog::MssqlCatalogEvidence;
 use crate::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_model::{Result, locate_error};
 use culprit_mssql::catalog::indexes::indexed_views_report::{self as owner, IndexedViewsReport, invalid};
+use culprit_mssql_portable::reports::catalog::MssqlIndexParentKind;
 
 pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<IndexedViewsReport>> {
     let Some(catalog) = crate::facts::mssql::indexed_views(snapshot) else { return Ok(None) };

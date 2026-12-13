@@ -6,14 +6,7 @@ use ts_rs::TS;
 
 pub const MAX_CURRENT_MSSQL_INDEX_ROWS: usize = 10_000;
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub enum MssqlIndexParentKind {
-    Table,
-    IndexedView,
-}
+pub use culprit_mssql_portable::reports::catalog::MssqlIndexParentKind;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]

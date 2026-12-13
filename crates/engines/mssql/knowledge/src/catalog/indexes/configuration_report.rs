@@ -2,62 +2,17 @@
 use culprit_model::{
     Error, ErrorCode, Result, SourceOutcome, SourceState, format, i18n, key, locate_error, message, t,
 };
-use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::CollectionStop;
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
-use super::{MssqlIndexConfiguration, MssqlIndexParentKind};
+use super::MssqlIndexConfiguration;
 use crate::catalog::MssqlCatalogAvailability;
 
 pub const MAX_ENTRIES: usize = 64;
 pub const MAX_PARTITIONS: usize = 16;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct IndexConfigurationField {
-    pub key: String,
-    pub label: String,
-    pub text: String,
-    pub availability: MssqlCatalogAvailability,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct PartitionConfigurationEntry {
-    pub partition_id: String,
-    pub partition_number: u32,
-    pub hobt_id: String,
-    pub fields: Vec<IndexConfigurationField>,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct IndexConfigurationEntry {
-    pub observation_key: Option<String>,
-    pub parent_kind: MssqlIndexParentKind,
-    pub parent_object: MssqlObjectIdentity,
-    pub parent_schema: String,
-    pub parent_name: String,
-    pub parent_modified_without_offset: String,
-    pub index_id: u32,
-    pub index_name: Option<String>,
-    pub type_code: u32,
-    pub fields: Vec<IndexConfigurationField>,
-    pub partition_identity_availability: MssqlCatalogAvailability,
-    pub partitions_complete: bool,
-    pub retained_partitions: u32,
-    pub presented_partitions: u32,
-    pub partitions_limited: bool,
-    pub partitions: Vec<PartitionConfigurationEntry>,
-    pub limitations: Vec<String>,
-}
+pub use culprit_mssql_portable::reports::catalog::{
+    IndexConfigurationEntry, IndexConfigurationField, PartitionConfigurationEntry,
+};
 
 /// Pure rendered presentation before attaching the Core snapshot-dataset carrier.
 #[derive(Clone, Debug)]

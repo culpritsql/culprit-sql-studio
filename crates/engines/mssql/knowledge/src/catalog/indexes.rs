@@ -15,45 +15,20 @@ pub use configuration::*;
 pub use indexed_views::*;
 pub const MAX_MSSQL_INDEX_COLUMNS: usize = 1024;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub struct MssqlIndexUsageCounters {
-    pub row_present: bool,
-    pub user_seeks: Option<String>,
-    pub user_scans: Option<String>,
-    pub user_lookups: Option<String>,
-    /// Update operations, not rows modified.
-    pub user_updates: Option<String>,
-    pub last_user_seek_without_offset: Option<String>,
-    pub last_user_scan_without_offset: Option<String>,
-    pub last_user_lookup_without_offset: Option<String>,
-    pub last_user_update_without_offset: Option<String>,
-    pub reset: culprit_model::ResetMarker,
-}
-impl MssqlIndexUsageCounters {
-    fn is_valid(&self) -> bool {
-        let counters = [&self.user_seeks, &self.user_scans, &self.user_lookups, &self.user_updates];
-        let times = [
-            &self.last_user_seek_without_offset,
-            &self.last_user_scan_without_offset,
-            &self.last_user_lookup_without_offset,
-            &self.last_user_update_without_offset,
-        ];
-        counters.into_iter().flatten().all(|value| valid_counter(value))
-            && counters.into_iter().all(|value| value.is_some() == self.row_present)
-            && times.into_iter().flatten().all(|at| culprit_model::time::valid_local_time(at))
-            && (self.row_present || times.into_iter().all(Option::is_none))
-            && valid_reset(&self.reset)
-    }
-}
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub enum MssqlIndexUsage {
-    NotCollected,
-    NotApplicable,
-    Observed(Box<MssqlIndexUsageCounters>),
+pub use culprit_mssql_portable::reports::catalog::{MssqlIndexUsage, MssqlIndexUsageCounters};
+fn valid_usage(usage: &MssqlIndexUsageCounters) -> bool {
+    let counters = [&usage.user_seeks, &usage.user_scans, &usage.user_lookups, &usage.user_updates];
+    let times = [
+        &usage.last_user_seek_without_offset,
+        &usage.last_user_scan_without_offset,
+        &usage.last_user_lookup_without_offset,
+        &usage.last_user_update_without_offset,
+    ];
+    counters.into_iter().flatten().all(|value| valid_counter(value))
+        && counters.into_iter().all(|value| value.is_some() == usage.row_present)
+        && times.into_iter().flatten().all(|at| culprit_model::time::valid_local_time(at))
+        && (usage.row_present || times.into_iter().all(Option::is_none))
+        && valid_reset(&usage.reset)
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
@@ -127,7 +102,7 @@ impl MssqlIndexSnapshot {
             && self.reserved_bytes.as_deref().is_none_or(valid_counter)
             && match &self.usage {
                 MssqlIndexUsage::Observed(usage) => {
-                    self.parent_memory_optimized != Some(true) && self.type_code != 4 && usage.is_valid()
+                    self.parent_memory_optimized != Some(true) && self.type_code != 4 && valid_usage(usage)
                 }
                 MssqlIndexUsage::NotApplicable => self.parent_memory_optimized == Some(true) || self.type_code == 4,
                 MssqlIndexUsage::NotCollected => true,

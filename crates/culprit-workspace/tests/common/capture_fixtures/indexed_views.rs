@@ -1,8 +1,9 @@
 //! Manufactured original mixed catalog states use the existing authenticated Indexes codec and source.
-use super::{CollectionDescription, MssqlIndexParentKind, MssqlIndexUsage, SourceObservation, TelemetryRecord};
+use super::{CollectionDescription, SourceObservation, TelemetryRecord};
 use crate::capture_fixtures::index_configuration::{IndexConfigurationCase, index_configuration_evidence};
 pub use crate::fixture_admission::cases::IndexedViewsCase;
 use culprit_model::coverage::StateSourceCoverage;
+use culprit_mssql_portable::reports::catalog::{MssqlIndexParentKind, MssqlIndexUsage};
 
 pub fn indexed_views_evidence(case: IndexedViewsCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, records) = index_configuration_evidence(IndexConfigurationCase::Mixed);

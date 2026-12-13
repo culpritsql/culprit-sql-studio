@@ -1,13 +1,14 @@
 use super::{
-    CollectionDescription, MAX_MSSQL_CONFIGURATION_PARTITIONS, MssqlCatalogAvailability, MssqlCatalogEvidence,
-    MssqlIndexConfiguration, MssqlIndexParentKind, MssqlIndexSnapshot, MssqlIndexUsage, SnapshotDataset,
-    SourceObservation, SourceOutcome, StateSnapshotDescription, explain, explain_snapshot,
+    CollectionDescription, MAX_MSSQL_CONFIGURATION_PARTITIONS, MssqlCatalogEvidence, MssqlIndexConfiguration,
+    MssqlIndexSnapshot, SnapshotDataset, SourceObservation, SourceOutcome, StateSnapshotDescription, explain,
+    explain_snapshot,
 };
 use crate::SnapshotDraft as Snapshot;
 use culprit_model::DatabaseIdentity;
 use culprit_model::{coverage::SourceState, t};
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
 use culprit_mssql::catalog::indexes::configuration_report::{MAX_PARTITIONS, entry};
+use culprit_mssql_portable::reports::catalog::{MssqlCatalogAvailability, MssqlIndexParentKind, MssqlIndexUsage};
 use culprit_protocol::{CollectionTarget, SourcePartition};
 use serde_json::json;
 fn configuration() -> MssqlIndexConfiguration {

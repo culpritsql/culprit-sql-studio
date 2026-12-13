@@ -1,6 +1,6 @@
 use super::{OBSERVATION_DETAIL_CHARS, SourceQualification, Summary, render_summary, statement};
-use culprit_core::TableFullTextReport;
 use culprit_model::t;
+use culprit_mssql_portable::reports::catalog::TableFullTextReport;
 
 pub fn table_full_text(report: &TableFullTextReport) -> String {
     render_summary(
