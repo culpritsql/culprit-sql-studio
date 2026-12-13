@@ -94,6 +94,25 @@ fn query_mut(snapshot: &mut Snapshot) -> &mut QueryStat {
 }
 
 #[test]
+fn the_timeout_diagnosis_and_lock_wait_exclusion_share_a_materiality_boundary() {
+    use crate::analysis::checks::{signals::FailingQueryCheck, test_kit_run};
+    for (failed, executions, diagnosis) in [(4.0, 100.0, false), (5.0, 501.0, false), (5.0, 500.0, true)] {
+        let mut snapshot = capture_for(culprit_portable_roster::engine_ids::MYSQL, 40_000.0);
+        snapshot.workload.as_mut().unwrap().total_executions = executions;
+        let query = query_mut(&mut snapshot);
+        query.executions = executions;
+        query.mean_time_ms = query.total_time_ms / executions;
+        query.costs = Some(crate::QueryCosts {
+            failed: Some(failed),
+            top_error: Some("1205 timeout".into()),
+            ..Default::default()
+        });
+        assert_eq!(test_kit_run(&FailingQueryCheck, &snapshot).len(), usize::from(diagnosis));
+        assert_eq!(lock_waits(&snapshot).len(), usize::from(!diagnosis));
+    }
+}
+
+#[test]
 fn shared_digest_errors_keep_one_timeout_diagnosis_and_do_not_turn_nowait_into_a_failure() {
     use crate::analysis::checks::{signals::FailingQueryCheck, test_kit_run};
     use culprit_portable_roster::engine_ids::{MSSQL, MYSQL};

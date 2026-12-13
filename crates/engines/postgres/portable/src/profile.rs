@@ -591,7 +591,6 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
         storage_comparison: StorageWaitComparison::Checkpoint,
     },
     connection_churn_spec,
-    failing_query_windowed_aborts_without_codes: false,
     replica_lag_kind: ReplicaLagKind::WalSlots,
     replica_table_write_counters_unavailable: true,
     storage_file_grouping: StorageFileGrouping::ClusterFiles,

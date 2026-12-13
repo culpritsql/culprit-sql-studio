@@ -24,6 +24,7 @@ static PLAN_ANALYSIS_POLICY: culprit_check_kit::engine_policy::PlanAnalysisPolic
 pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnalysisPolicy =
     culprit_check_kit::engine_policy::EngineAnalysisPolicy {
         id: &portable::ID,
+        statements: culprit_mssql::error_capture::STATEMENT_POLICY,
         assess_statistics: culprit_mssql::stale_statistics::assess,
         modify_existing_index: culprit_mssql::index_widening::modify_existing_index,
         plan: &PLAN_ANALYSIS_POLICY,
@@ -167,10 +168,6 @@ impl NativeEngineSpec for Mssql {
 
     fn jobs_declaration(&self) -> Option<&'static culprit_check_kit::sections::JobsDecl> {
         Some(&culprit_mssql::agent_jobs::JOBS_SECTION)
-    }
-
-    fn read_committed_snapshot_off(&self, snapshot: &crate::SnapshotDraft) -> bool {
-        culprit_mssql::catalog::settings::read_committed_snapshot(&snapshot.settings) == Some(false)
     }
 
     fn optimizer_candidates(

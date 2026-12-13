@@ -1,4 +1,5 @@
-use super::{Finding, Snapshot, t};
+use super::{Finding, t};
+use crate::SnapshotDraft as Snapshot;
 use crate::analysis::checks::mssql::config as mssql;
 use crate::analysis::checks::postgres::config as postgres;
 use crate::analysis::postgres_settings_fixture::record_settings_acquisition;

@@ -177,9 +177,7 @@ fn preparation() -> Vec<Arc<dyn Prepare>> {
         step("health counters graded only on the evidence", |snapshot, access| {
             crate::analysis::pressure::grade_on_evidence_in(snapshot, access)
         }),
-        step("MariaDB's lock time unknown where it counts the whole run", |snapshot, engine| {
-            lock_time_that_counts_the_run(snapshot, engine)
-        }),
+        step("lock clocks that included the whole run", lock_time_that_counts_the_run),
         step("a scan's filter judged by what its runs measured", crate::analysis::indexes::mark_measured_kept),
     ]
 }
@@ -202,21 +200,18 @@ fn measurement_context(snapshot: &mut Snapshot) {
     }
 }
 
-/// With the slow query log writing to a table, MariaDB reports a logged statement's whole run as its lock time
-/// ([`crate::signals::lock_time_counts_the_run`]): 49,963.3 ms of lock in a run of 49,963.9 ms. The real lock time isn't
-/// kept, so it is unknown (`None`, and no lock wait), never read as waiting by any check (what a heavy query waited
-/// on, how long reads waited on writes). The slow log's own total of lock time is made of such runs too. A note says so.
 fn lock_time_that_counts_the_run(snapshot: &mut Snapshot, engine: culprit_model::engine_access::EngineAccess) {
-    let settings = &snapshot.settings;
-    let product = engine.profile().product(&snapshot.server.product);
-    invalidate_inflated_lock_waits(
-        snapshot.workload.as_mut(),
-        &mut snapshot.waits,
-        &mut snapshot.notes,
-        |q| culprit_mysql_knowledge::lock_capture::lock_time_counts_the_run(settings, q, product),
-        |w| w.category.as_str(),
-        culprit_mysql_knowledge::lock_capture::inflated_lock_time_note,
-    );
+    let Ok(owner) = culprit_model::ResolvedServer::open(&snapshot.server, engine.resolved()) else { return };
+    let policy = crate::engines::builtin_analysis_policies().statements_for(owner.engine());
+    if let Some(timing) = (policy.inflated_lock_time)(owner, &snapshot.settings) {
+        invalidate_inflated_lock_waits(
+            snapshot.workload.as_mut(),
+            &mut snapshot.waits,
+            &mut snapshot.notes,
+            &timing,
+            |w| w.category.as_str(),
+        );
+    }
 }
 
 /// The stages and what runs in each.
@@ -854,6 +849,51 @@ mod tests {
         assert_eq!(unavailable.reason_text(), Some(t!("view.task_space.invalid_capture").as_str()));
         assert!(crate::facts::mssql::task_space(&report.snapshot).is_some(), "invalid native input remains available");
         assert!(report.snapshot.notes.iter().any(|note| note.collector == source));
+    }
+
+    #[test]
+    fn lock_clock_exclusions_follow_the_exact_recorded_measurement() {
+        use culprit_model::catalog::Setting;
+        use culprit_model::waits::WaitClass;
+        use culprit_portable_roster::engine_ids::MYSQL;
+        let mut snapshot = crate::analysis::waits::snapshot_with(MYSQL);
+        let owner = culprit_portable_roster::builtin_roster().require(&MYSQL).unwrap();
+        let access = culprit_model::engine_access::EngineAccess::admitted(owner);
+        snapshot.server.product = "MariaDB 11.8.9".into();
+        snapshot.settings = [("slow_query_log", "on"), ("long_query_time", "1"), ("log_output", "NOT_A_TABLE")]
+            .into_iter()
+            .map(|(name, value)| Setting {
+                name: name.into(),
+                value: value.into(),
+                default_value: None,
+                scope: "server".into(),
+            })
+            .collect();
+        let mut query = crate::analysis::support::tests::sample();
+        query.logical_reads = None;
+        query.total_time_ms = 2500.0;
+        query.waits = vec![WaitStat {
+            mechanism: None,
+            category: WaitClass::Lock.category().into(),
+            wait_type: None,
+            wait_ms: Some(50.0),
+            tasks: None,
+        }];
+        let mut logged = query.clone();
+        logged.max_time_ms = Some(1500.0);
+        query.max_time_ms = Some(60.0);
+        snapshot.workload.as_mut().unwrap().queries = vec![logged, query];
+        snapshot.notes.clear();
+
+        super::lock_time_that_counts_the_run(&mut snapshot, access);
+        assert!(snapshot.notes.is_empty());
+        assert!(snapshot.queries().iter().all(|q| q.observed_wait_ms(WaitClass::Lock) == Some(50.0)));
+
+        snapshot.settings[2].value = "FILE, TABLE".into();
+        super::lock_time_that_counts_the_run(&mut snapshot, access);
+        assert_eq!(snapshot.queries()[0].observed_wait_ms(WaitClass::Lock), None);
+        assert_eq!(snapshot.queries()[1].observed_wait_ms(WaitClass::Lock), Some(50.0));
+        assert_eq!(snapshot.notes.len(), 1);
     }
 
     #[test]

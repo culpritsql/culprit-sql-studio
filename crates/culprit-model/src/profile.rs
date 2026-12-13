@@ -611,7 +611,6 @@ pub struct ReportingProfile {
     pub deadlocks_keep_latest_only: bool,
     pub unstable_query_guidance: UnstableQueryGuidance,
     pub connection_churn_spec: fn(ServerPolicyInput<'_>) -> Option<ConnectionChurnSpec>,
-    pub failing_query_windowed_aborts_without_codes: bool,
     pub replica_lag_kind: ReplicaLagKind,
     /// Table writes and modifications since analyze are unavailable when the provider marks the member as a replica.
     pub replica_table_write_counters_unavailable: bool,
@@ -1559,10 +1558,6 @@ impl Profile {
 
     pub fn connection_churn_spec(&self, server: ServerPolicyInput<'_>) -> Option<ConnectionChurnSpec> {
         (self.reporting.connection_churn_spec)(server)
-    }
-
-    pub fn failing_query_windowed_aborts_without_codes(&self) -> bool {
-        self.reporting.failing_query_windowed_aborts_without_codes
     }
 
     pub fn replica_lag_kind(&self) -> ReplicaLagKind {

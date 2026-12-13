@@ -177,10 +177,6 @@ pub trait NativeEngineSpec: Send + Sync {
         Ok(None)
     }
 
-    fn read_committed_snapshot_off(&self, _snapshot: &crate::SnapshotDraft) -> bool {
-        false
-    }
-
     /// Only owners with a native optimizer request source contribute these candidates.
     fn optimizer_candidates(
         &self,

@@ -1,9 +1,9 @@
 //! Database and server settings that commonly hurt performance or hide the data needed to diagnose it, per engine:
 //! SQL Server (`mssql`), PostgreSQL (`postgres`), MySQL and MariaDB (`mysql`), and SQLite (`sqlite`).
 
+use crate::Finding;
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::analysis::support::{check_query_plan, statement_handle_of};
-use crate::{Finding, SnapshotDraft as Snapshot};
 use culprit_check_kit::statement_handle::Handle;
 use culprit_model::engine_access::EngineAccess;
 use culprit_model::finding::{Category, CheckInfo};
@@ -50,10 +50,6 @@ pub(crate) fn kit_check<'s>(
         EngineAccess::admitted(source.engine()),
         crate::CheckEngines::Admitted(source.roster()).plans(),
     )
-}
-
-pub(crate) fn value<'a>(snapshot: &'a Snapshot, names: &[&str]) -> Option<&'a str> {
-    names.iter().find_map(|n| snapshot.setting(n).map(|s| s.value.as_str()))
 }
 
 pub(crate) fn is_on(v: &str) -> bool {

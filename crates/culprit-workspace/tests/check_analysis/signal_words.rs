@@ -1463,6 +1463,18 @@ fn failing(name: &str, text: &str, runs: f64, costs: culprit_core::QueryCosts) -
 }
 
 #[test]
+fn failure_counts_without_an_owner_policy_cannot_borrow_another_engines_error_advice() {
+    let source = failing(
+        "postgres-demo",
+        "SELECT id FROM shop.orders",
+        100.0,
+        culprit_core::QueryCosts { failed: Some(50.0), top_error: Some("1205 timeout".into()), ..Default::default() },
+    );
+    let findings = super::run_with_additional_support("failing-query", &source, |support| &mut support.failing_query);
+    assert!(findings.is_empty(), "a support flag does not declare a native failure source");
+}
+
+#[test]
 fn failing_runs_on_sql_server() {
     use culprit_core::QueryCosts;
     let read = "SELECT id FROM dbo.orders WHERE customer_id = @P1";
