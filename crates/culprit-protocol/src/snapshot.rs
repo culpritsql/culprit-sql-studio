@@ -223,9 +223,10 @@ impl<D> StateSnapshotDescription<D> {
 impl<D: SnapshotStreams> StateSnapshotDescription<D> {
     pub fn accepts(&self, stream: TelemetryStream, source_key: &str) -> bool {
         self.dataset.snapshot_streams().first() == Some(&stream)
-            && self.sources.iter().any(|source| {
-                source.source == source_key && matches!(source.state, SourceState::Collected | SourceState::Partial)
-            })
+            && self
+                .sources
+                .iter()
+                .any(|source| source.source == source_key && source.records <= self.records && source.admits_row())
     }
 }
 

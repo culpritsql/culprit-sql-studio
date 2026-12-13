@@ -48,7 +48,9 @@ impl<'a> FullTextPopulationRead<'a> {
     }
 
     pub fn contains(&self, point: &MssqlFullTextPopulation) -> bool {
-        point.fits_original(&self.context, self.target, self.metadata)
+        self.coverage.admits_row()
+            && point.position <= self.coverage.records
+            && point.fits_original(&self.context, self.target, self.metadata)
     }
 
     pub fn explain(
@@ -62,11 +64,7 @@ impl<'a> FullTextPopulationRead<'a> {
         }
         let mut positions = BTreeSet::new();
         for (key, point) in &points {
-            if !self.contains(point)
-                || point.key()? != *key
-                || !positions.insert(point.position)
-                || !matches!(self.coverage.state, SourceState::Collected | SourceState::Partial)
-            {
+            if !self.contains(point) || point.key()? != *key || !positions.insert(point.position) {
                 return Err(locate_error!(invalid()));
             }
         }
