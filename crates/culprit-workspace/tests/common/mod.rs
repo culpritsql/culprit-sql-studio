@@ -1,5 +1,6 @@
 //! Controlled originals used only by the Workspace integration binary.
 
+#[cfg(feature = "evidence")]
 use culprit_mssql_portable::capture::MssqlDataset;
 
 pub mod capture_fixtures;
@@ -10,7 +11,9 @@ use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
 };
-use culprit_protocol::{CollectionTarget, wait_semantics::WaitCounterObservation};
+use culprit_protocol::CollectionTarget;
+#[cfg(feature = "evidence")]
+use culprit_protocol::wait_semantics::WaitCounterObservation;
 #[cfg(feature = "adapter-conformance")]
 pub(crate) mod adapter;
 #[cfg(feature = "collector")]
