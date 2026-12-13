@@ -18,11 +18,7 @@ pub fn compiler_admission(capture: &EvidenceCapture) -> Result<CollectedResource
     ) {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
-    let sources = CapturedState::sources(capture, dataset)?;
-    let input = sources
-        .into_iter()
-        .find(|source| source.coverage.source == crate::source_id::COMPILATION_GATEWAYS)
-        .ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
+    let input = CapturedState::selected(capture, dataset, crate::source_id::COMPILATION_GATEWAYS)?;
     let source = input.outcome()?;
     let context = capture
         .source()

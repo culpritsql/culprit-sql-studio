@@ -1,16 +1,12 @@
 //! Counter fractions reuse original authenticated sets and source clocks, without source access or hydration.
-use super::{CapturedState, DeliveryProblem, EvidenceCapture, Result, SnapshotDataset, invalid};
+use super::{CapturedState, EvidenceCapture, Result, SnapshotDataset, invalid};
 use crate::collected_resource_analysis::CollectedResourceAnalysis;
 use crate::retained_synthesis::remap_integrity;
 use culprit_model::locate_error;
 use culprit_mssql_portable::reports::performance::CounterRatioReport;
 
 pub fn counter_ratios(capture: &EvidenceCapture) -> Result<CollectedResourceAnalysis<CounterRatioReport>> {
-    let sources = CapturedState::sources(capture, SnapshotDataset::Operational)?;
-    let input = sources
-        .into_iter()
-        .find(|source| source.coverage.source == crate::source_id::PERFORMANCE_COUNTERS)
-        .ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
+    let input = CapturedState::selected(capture, SnapshotDataset::Operational, crate::source_id::PERFORMANCE_COUNTERS)?;
     let rows = input.rows();
     let bounds = input.bounds()?;
     let samples = rows
