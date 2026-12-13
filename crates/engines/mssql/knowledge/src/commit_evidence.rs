@@ -1,5 +1,7 @@
 //! Interpret native transaction-log evidence without assigning a current producer.
 
+pub mod increases;
+
 use culprit_model::FileKind;
 use culprit_model::native_counters::{CounterNature, NativeCounterSample, NativeCounterSet};
 use culprit_model::{i18n::ReportText, message};
