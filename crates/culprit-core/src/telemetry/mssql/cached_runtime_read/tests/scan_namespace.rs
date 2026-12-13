@@ -24,7 +24,7 @@ fn exact_native_database_namespace_survives_an_endpoint_alias_and_database_renam
         instance: None,
     };
     snapshot.server.database = current.database.clone();
-    assert!(read.matches_native_database(&snapshot));
+    assert!(snapshot.matches_captured_database(&read.description.target));
     assert_eq!(before, serde_json::to_vec(&read.description).unwrap());
     assert!(
         !snapshot.compare_target_namespace(&read.description.target).allows_comparison(),
@@ -50,7 +50,7 @@ fn matching_names_and_endpoints_never_fill_an_unknown_or_changed_native_database
             "changed" => snapshot.identity.as_mut().unwrap().incarnation = Some("replacement-native-guid".into()),
             _ => snapshot.identity = None,
         }
-        assert!(!read.matches_native_database(&snapshot), "{change}");
+        assert!(!snapshot.matches_captured_database(&read.description.target), "{change}");
     }
 }
 
@@ -66,6 +66,6 @@ fn a_native_identifier_cannot_correct_an_identity_that_names_another_scan_engine
             "server-database" => snapshot.server.database = "another-database".into(),
             _ => snapshot.identity.as_mut().unwrap().database = "another-database".into(),
         }
-        assert!(!read.matches_native_database(&snapshot), "{change}");
+        assert!(!snapshot.matches_captured_database(&read.description.target), "{change}");
     }
 }

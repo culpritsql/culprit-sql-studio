@@ -2,6 +2,7 @@
 
 use super::scripted;
 use crate::collector::outbox::{CompletedCaptureBudget, Outbox};
+use culprit_core::analysis::memory_clerks::captured_coverage;
 use culprit_core::{TelemetryProvider, telemetry::*};
 use culprit_model::coverage::SourceState;
 use culprit_model::error_detail::{CollectionStop, OutboxProblem};
@@ -48,7 +49,7 @@ async fn one_pool_original_reopens_to_eof_and_feeds_existing_scan_views_without_
     assert!(original.captured_references().unwrap().len() == original.observations.len());
     let clerks = culprit_core::analysis::memory_clerks::explain_captured(&original).unwrap();
     assert_eq!(clerks.entries.len(), 1);
-    let mut foreign_coverage = original.memory_clerk_source().unwrap().clone();
+    let mut foreign_coverage = captured_coverage(&original).unwrap().clone();
     foreign_coverage.complete_scope = !foreign_coverage.complete_scope;
     let clerk_rows =
         original.observations.iter().filter(|row| row.source == foreign_coverage.source).collect::<Vec<_>>();

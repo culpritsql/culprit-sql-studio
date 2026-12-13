@@ -1,83 +1,43 @@
-//! Canonical OperationalSamples snapshot positions; independent of live observations and native read rights.
-#[cfg(test)]
-export_bindings!(CapturedOperationalRead,);
-
-use super::{CollectionDescription, Deserialize, Error, Result, Serialize, SourceObservation, TS, TelemetryRecord};
-use crate::telemetry::valid_key;
-use culprit_model::{CaptureIdentity, coverage::StateSourceCoverage, error_detail::CollectionStop};
-use culprit_protocol::captured_snapshot::{CapturedSnapshotOrigin, CapturedSnapshotPosition};
+//! Admit the operational sample stream and delegate original membership to Protocol.
+use super::{CollectionDescription, Result, SourceObservation, TelemetryRecord, valid_key};
+use culprit_model::error_detail::CollectionStop;
 use culprit_protocol::{
-    CollectionBudget, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, TelemetryStream,
-    capture_history::{OperationalReceipt, RecordedRead},
+    CollectionBudget, NativeReadContext, TelemetryStream,
+    capture_history::RecordedRead,
+    captured_snapshot::{CapturedPopulation, CapturedSnapshotRead, OperationalSource},
 };
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-pub struct CapturedOperationalRead {
-    pub origin: CapturedSnapshotOrigin,
-    pub description: CollectionDescription,
-    pub observations: Vec<crate::Observation>,
-    /// Body completeness is independent of each original native source's visibility.
-    pub read_complete: bool,
+pub type CapturedOperationalRead = CapturedSnapshotRead<CollectionDescription, crate::Observation>;
+pub type RecordedOperationalRead = RecordedRead<CapturedOperationalRead>;
+
+impl From<crate::Observation> for TelemetryRecord {
+    fn from(row: crate::Observation) -> Self {
+        Self::Operational(row)
+    }
 }
-impl CapturedOperationalRead {
-    /// The caller authenticates the exact original capture, manifest and row membership before conversion.
-    /// No new receipt is issued, and a partial retained body never rewrites original native counts.
-    pub fn captured(
-        description: CollectionDescription,
-        capture: DiagnosticCaptureRef,
-        positions: Vec<CapturedSnapshotPosition>,
-        observations: Vec<crate::Observation>,
-        read_complete: bool,
-    ) -> Result<Self> {
-        let origin = CapturedSnapshotOrigin::captured(&description, capture, positions)?;
-        let read = Self { origin, description, observations, read_complete };
-        read.is_valid().then_some(read).ok_or_else(|| culprit_model::locate_error!(invalid()))
-    }
 
-    pub fn is_valid(&self) -> bool {
-        self.accepts_rows() && self.origin.validate(&self.description, self.records(), self.read_complete).is_ok()
-    }
+impl CapturedPopulation<crate::Observation> for CollectionDescription {
+    type Members<'a> = ();
 
-    pub fn context(&self) -> Result<NativeReadContext> {
-        self.description.snapshot_read_context()
-    }
-
-    pub fn source_coverage(&self, name: &str) -> Option<&StateSourceCoverage> {
-        self.description.observation.snapshot()?.sources.iter().find(|coverage| coverage.source == name)
-    }
-
-    pub fn captured_references(&self) -> Result<Vec<DiagnosticEvidenceRef>> {
-        if !self.accepts_rows() {
+    fn validate_population<'a>(&'a self, observations: &'a [crate::Observation], complete: bool) -> Result<()> {
+        let Some(header) = self.observation.snapshot() else {
             return Err(culprit_model::locate_error!(invalid()));
-        }
-        self.origin.references(&self.description, self.records(), self.read_complete)
-    }
-
-    fn records(&self) -> impl Iterator<Item = TelemetryRecord> + '_ {
-        self.observations.iter().cloned().map(TelemetryRecord::Operational)
-    }
-
-    fn accepts_rows(&self) -> bool {
-        let Some(header) = self.description.observation.snapshot() else {
-            return false;
         };
         if header.dataset.stream() != TelemetryStream::OperationalSamples
             || !header.is_valid()
-            || !self.description.target.is_valid()
-            || !self.description.partition_is_consistent()
-            || !self.description.observation.covers_request()
-            || !valid_key(&self.description.source)
+            || !self.target.is_valid()
+            || !self.partition_is_consistent()
+            || !self.observation.covers_request()
+            || !valid_key(&self.source)
             || header.records > CollectionBudget::upper_limits().max_snapshot_rows
         {
-            return false;
+            return Err(culprit_model::locate_error!(invalid()));
         }
-        let retained_scope = match &self.description.observation {
+        let retained_scope = match &self.observation {
             SourceObservation::Snapshot { header: None, scope, .. } => scope.as_ref(),
             _ => None,
         };
-        let rows = self.observations.iter().map(|row| {
+        let rows = observations.iter().map(|row| {
             if !row.is_valid()
                 || retained_scope.is_some_and(|scope| !scope.accepts_retained_operational_row(header, row))
             {
@@ -85,31 +45,26 @@ impl CapturedOperationalRead {
             }
             Ok((row.source.as_str(), row.key.as_str()))
         });
-        culprit_protocol::captured_snapshot::population::validate(&header.sources, self.read_complete, rows, None)
-            .is_ok()
+        culprit_protocol::captured_snapshot::population::validate(&header.sources, complete, rows, None)
+            .map_err(|_| culprit_model::locate_error!(invalid()))
     }
 }
-fn invalid() -> Error {
+
+impl OperationalSource<crate::Observation> for CollectionDescription {
+    type NativeDataset = super::NativeDataset;
+
+    fn operational_header(&self) -> Option<&super::StateSnapshotDescription> {
+        self.observation.snapshot()
+    }
+
+    fn operational_context(&self) -> Result<NativeReadContext> {
+        self.snapshot_read_context()
+    }
+}
+
+fn invalid() -> culprit_model::Error {
     CollectionStop::InvalidPage.error()
 }
 
 #[cfg(test)]
 mod tests;
-
-pub type RecordedOperationalRead = RecordedRead<CapturedOperationalRead>;
-
-impl OperationalReceipt for CapturedOperationalRead {
-    type NativeDataset = super::NativeDataset;
-
-    fn capture_identity(&self) -> &CaptureIdentity {
-        &self.origin.capture.capture
-    }
-
-    fn is_valid(&self) -> bool {
-        self.is_valid()
-    }
-
-    fn snapshot(&self) -> Option<&super::StateSnapshotDescription> {
-        self.description.observation.snapshot()
-    }
-}

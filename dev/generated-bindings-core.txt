@@ -8,8 +8,6 @@ ActivityReferenceCoverage.ts
 AdviceDisposition.ts AdviceFacts.ts
 ApplicationAdvice.ts AutomaticTuningOption.ts
 CachedPlanIdentity.ts
-CachedRuntimeRead.ts CachedRuntimeReadOrigin.ts
-CapturedManagedInstanceResourceRead.ts CapturedOperationalRead.ts CapturedPoolSettingsRead.ts
 CapturedQueryHistoryRead.ts CapturedQueryHistoryRow.ts
 CapturedSourceAcquisition.ts
 CatalogObjectRef.ts Category.ts CategoryCount.ts

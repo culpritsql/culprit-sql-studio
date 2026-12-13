@@ -1,7 +1,6 @@
 use super::*;
 use crate::reports::fixtures::{ReportFixture, set_section};
 use crate::reports::mssql::QueryStoreStatementExplanation;
-use culprit_core::telemetry::*;
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::{
     CaptureIdentity,

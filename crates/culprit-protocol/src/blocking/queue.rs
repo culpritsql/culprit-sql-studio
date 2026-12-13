@@ -38,6 +38,15 @@ pub struct MetadataQueueEvidence<Resource, Candidate> {
     pub issues: Vec<MetadataQueueIssue>,
 }
 
+impl<Resource, Candidate> MetadataQueueEvidence<Resource, Candidate> {
+    pub fn affecting<'a>(
+        &'a self,
+        waiter: &'a ActivityKey,
+    ) -> impl Iterator<Item = &'a MetadataQueueCascade<Resource>> {
+        self.cascades.iter().filter(move |case| case.affected.iter().any(|affected| &affected.actor == waiter))
+    }
+}
+
 /// A native point plus its coverage verdicts. The display label is attached by the authenticated lock.
 pub struct QueuePoint<Resource> {
     pub observed_at: String,

@@ -1,15 +1,16 @@
-use super::{
-    CachedRuntimeRead, CachedRuntimeReadOrigin, CaptureIdentity, CollectionDescription, SnapshotDataset,
-    SourceObservation, StateSnapshotDescription, cached_statement_read_id, cached_statement_read_key, digest,
-    valid_digest,
-};
+use super::{CachedRuntimeRead, CollectionDescription, SnapshotDataset, SourceObservation};
 use crate::telemetry::NativeDataset;
+use crate::telemetry::StateSnapshotDescription;
 use crate::telemetry::suspect_page_observation;
 use culprit_model::error::ErrorCode;
+use culprit_model::{CaptureIdentity, plan::digest, valid_digest};
 use culprit_model::{SourceContinuity, StateSourceCoverage};
 use culprit_model::{
     native_counters::{CounterUnit, NativeCounterSample},
     workload::StatementOrigin,
+};
+use culprit_mssql::plan_cache::runtime::read::{
+    CachedRuntimeReadOrigin, cached_statement_read_id, cached_statement_read_key,
 };
 use culprit_mssql::plan_cache::runtime::{
     CachedCounterDistribution, CachedRuntimeMetric, CachedStatementContext, CachedStatementRuntime,
@@ -409,3 +410,44 @@ fn even_an_incomplete_body_cannot_declare_more_than_the_protocol_roster_limit() 
 
 mod captured;
 mod scan_namespace;
+
+#[test]
+fn cached_statement_keys_keep_the_original_namespace_and_require_the_sql_server_database() {
+    let read = read();
+    let id = read.read_id().unwrap();
+    let mut source = read.description;
+    for dataset in [
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)),
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)),
+        SnapshotDataset::RetainedPlans,
+    ] {
+        let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
+        snapshot.dataset = dataset;
+        let wire = serde_json::to_vec(&(
+            "native-cached-statement-read-v1",
+            &id,
+            &source.target,
+            &source.partition,
+            &source.source,
+            &source.continuity,
+            dataset,
+            culprit_protocol::canonical_time(&snapshot.observed_from).unwrap(),
+            culprit_protocol::canonical_time(&snapshot.observed_until).unwrap(),
+            &snapshot.sources,
+        ))
+        .unwrap();
+        assert_eq!(cached_statement_read_key(&id, &source).unwrap(), digest(&wire));
+    }
+    source.target = culprit_model::identity::DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::POSTGRES,
+        "owned-db",
+        "owned.invalid",
+        5432,
+        None,
+    )
+    .into();
+    source.partition = SourcePartition::Target;
+    assert!(source.partition_is_consistent());
+    assert!(source.observation.snapshot().unwrap().is_valid());
+    assert!(cached_statement_read_key(&id, &source).is_err());
+}

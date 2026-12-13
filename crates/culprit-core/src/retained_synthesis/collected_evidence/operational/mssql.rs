@@ -120,48 +120,48 @@ impl NativeDataset {
     }
 }
 
-impl CapturedOperationalRead {
-    fn apply_retained_storage(&self, snapshot: &mut Snapshot, complete: bool) -> Result<()> {
-        let Some(header) = self.description.observation.snapshot() else {
+impl Snapshot {
+    fn apply_retained_storage(&mut self, read: &CapturedOperationalRead, complete: bool) -> Result<()> {
+        let Some(header) = read.description.observation.snapshot() else {
             return Ok(());
         };
         if !header.sources.iter().any(|entry| StorageRead::recognizes(&entry.source)) {
             return Ok(());
         }
-        let storage = StorageRead::from_source(&self.description, self.observations.clone(), self.read_complete)?;
+        let storage = StorageRead::from_source(&read.description, read.observations.clone(), read.read_complete)?;
         for coverage in &storage.sources {
-            set_source_state(snapshot, &coverage.source, coverage.state, complete);
+            set_source_state(self, &coverage.source, coverage.state, complete);
         }
-        snapshot.set_spaces(crate::facts::mssql::projected_spaces(&storage));
-        crate::facts::mssql::set_storage_read(snapshot, Some(Box::new(storage)));
+        self.set_spaces(crate::facts::mssql::projected_spaces(&storage));
+        crate::facts::mssql::set_storage_read(self, Some(Box::new(storage)));
         Ok(())
     }
 
-    pub(super) fn apply_retained_cleanup(&self, snapshot: &mut Snapshot) -> Result<()> {
-        if snapshot.server.engine != culprit_portable_roster::engine_ids::MSSQL {
+    fn apply_retained_cleanup(&mut self, read: &CapturedOperationalRead) -> Result<()> {
+        if self.server.engine != culprit_portable_roster::engine_ids::MSSQL {
             return Ok(());
         }
         let mut cleanup = RetainedCleanup::default();
-        for row in &self.observations {
+        for row in &read.observations {
             row.record_cleanup(&mut cleanup)?;
         }
         if let Some(oldest) = cleanup.oldest() {
-            snapshot.pressure.get_or_insert_with(Pressure::default).oldest_transaction = Some(oldest);
+            self.pressure.get_or_insert_with(Pressure::default).oldest_transaction = Some(oldest);
         }
         Ok(())
     }
 
     pub(super) fn apply_retained_posture(
-        &self,
+        &mut self,
         original: &dyn OriginalProjection<NativeProjection>,
-        snapshot: &mut Snapshot,
+        read: &CapturedOperationalRead,
         measured: &mut OperationalEvidence,
     ) -> Result<()> {
-        self.apply_retained_storage(snapshot, original.is_read_complete())?;
-        self.apply_retained_cleanup(snapshot)?;
+        self.apply_retained_storage(read, original.is_read_complete())?;
+        self.apply_retained_cleanup(read)?;
         if original.is_read_complete() {
             let is_azure_sql_db = original.source().partition == SourcePartition::Target;
-            if let Some((point, days)) = self.observations.iter().find_map(|point| {
+            if let Some((point, days)) = read.observations.iter().find_map(|point| {
                 let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::DatabaseProperties(props),
                 )) = &point.body
@@ -174,8 +174,8 @@ impl CapturedOperationalRead {
             }) {
                 let position = observation_position(original, &point.source, &point.key)?;
                 measured.record(FindingCause::IntegrityCheckAge, position);
-                snapshot.posture_or_insert_default().last_integrity_check_days = Some(days);
-                record_posture_collected(snapshot);
+                self.posture_or_insert_default().last_integrity_check_days = Some(days);
+                record_posture_collected(self);
             }
         }
         Ok(())
