@@ -105,7 +105,7 @@ impl<D: CatalogRecipe, R: NativeStreamRead> NativePagedCapture for CatalogReader
         self.authority.as_ref().ok_or_else(invalid_data)?.admit(&mut self.io).await?;
         let limit = self.budget.max_snapshot_rows as usize + 1;
         self.io
-            .begin_stream(&self.recipe.query(layout), super::limit_parameter(limit), limit)
+            .begin_stream(&self.recipe.query(layout), super::limit_parameter(limit)?, limit)
             .await
             .map_err(ReadError::into_error)
     }

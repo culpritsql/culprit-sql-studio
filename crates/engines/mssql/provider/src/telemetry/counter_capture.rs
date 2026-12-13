@@ -164,9 +164,9 @@ impl<R: NativeRead> CounterReader<R> {
         self.check_transport()?;
         let limit = self.max_rows.min(super::MAX_BUFFERED_FAMILY_ROWS);
         let result = match self.point {
-            CounterRead::MemoryFailures => {
-                crate::oom_events::read(&mut self.io, limit).await.map(|rows| rows.map(CounterRows::MemoryFailures))
-            }
+            CounterRead::MemoryFailures => culprit_mssql_knowledge::memory_failures::reads::read(&mut self.io, limit)
+                .await
+                .map(|rows| rows.map(CounterRows::MemoryFailures)),
             CounterRead::Waits => {
                 let scope = match owner {
                     Identity::PoolCurrent(_) => crate::waits::Scope::ElasticPool,

@@ -13,3 +13,4 @@ pub mod grants;
 pub mod relational_inputs;
 #[cfg(feature = "plan-codecs")]
 pub mod retained_definitions;
+pub mod summary;

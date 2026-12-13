@@ -37,6 +37,7 @@ mod columns;
 mod columnstore_rowgroups;
 mod compiler_gateways;
 mod conn;
+#[cfg(test)]
 mod database_identity;
 mod database_properties;
 pub mod deadlocks;
@@ -69,6 +70,7 @@ pub use native_failures::ExtendedEventsCapture;
 pub use read::qualification::AdmitQualificationPhase;
 pub use telemetry::{ChangeCapture, LogicalCapture, ReplicationCapture};
 mod numa_nodes;
+#[cfg(test)]
 mod oom_events;
 mod open_transactions;
 mod operations;
@@ -90,6 +92,7 @@ mod read;
 mod read_metrics;
 pub use read_metrics::{ReaderWork, SourceReadMetrics};
 pub mod capture_recipes;
+#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
 mod recorded;
 mod relational_inputs;
 #[cfg(test)]
@@ -749,7 +752,7 @@ impl MssqlProvider {
         self.pool
             .observe(move |c| {
                 let since = since.clone();
-                Box::pin(async move { recorded::changes(c, &since).await })
+                Box::pin(async move { culprit_mssql_knowledge::catalog::reads::changes::changes(c, &since).await })
             })
             .await
     }

@@ -1,4 +1,5 @@
 //! SQL Server's retained memory-failure buffer. The buffer neither attributes a query nor proves incident counts.
+pub mod reads;
 use crate::{
     ID,
     authority::native_datetime,

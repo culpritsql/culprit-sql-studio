@@ -46,7 +46,6 @@ mod columns;
 mod columnstore_rowgroups;
 pub use columnstore_rowgroups::ColumnstoreCapture;
 pub(crate) use columnstore_rowgroups::open as open_columnstore;
-mod compilation;
 mod compiler_admission;
 pub use compiler_admission::CompilerCapture;
 pub(crate) use compiler_admission::open as open_compiler;

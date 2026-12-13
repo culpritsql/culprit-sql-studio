@@ -71,7 +71,7 @@ pub(in crate::telemetry) trait CacheRecipe: Send + Sync {
     ) -> Result<Option<Self::Layout>>;
     fn query(&self, layout: &Self::Layout) -> String;
     fn parameters(&self, _: &Self::Layout, limit: usize) -> Result<Vec<Parameter>> {
-        Ok(super::limit_parameter(limit))
+        super::limit_parameter(limit)
     }
     fn decode(&self, row: &Rec, layout: &Self::Layout, origin: PlanInputOrigin<'_>) -> Result<CacheRow>;
     fn observe_batch(&self, _: &[Rec], _: &mut Self::Layout) -> Result<()> {
