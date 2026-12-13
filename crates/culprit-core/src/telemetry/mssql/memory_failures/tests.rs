@@ -409,3 +409,37 @@ fn native_buffers_are_omitted_from_the_counters_only_projection() {
     assert!(serde_json::to_value(snap.counters_summary()).unwrap().get("memory_failures").is_none());
     assert_eq!(SnapshotDataset::Mssql(MssqlDataset::MemoryFailures).streams(), &[TelemetryStream::OperationalSamples]);
 }
+
+#[test]
+fn sharing_projects_private_oom_documents_and_descriptions_without_forgetting_native_qualification() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut point = observation();
+    point.oom_cause_desc = "private-oom-cause".into();
+    point.oom_factor_desc = "private-oom-factor".into();
+    point.top_memory_clerks = Some(MemoryFailureJsonDocument::from_raw(r#"[{"name":"private-oom-clerk"}]"#).unwrap());
+    point.possible_leaked_memory_clerks = Some(MemoryFailureJsonDocument::from_raw("{private-oom-json").unwrap());
+    let mut read = snapshot(vec![point.clone()]);
+    read.source = "private-oom-source".into();
+    assert!(read.is_valid());
+    let mut original: crate::SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.json")).unwrap();
+    crate::facts::mssql::set_memory_failures(&mut original, Some(read.clone()));
+    crate::redact::stamp_snapshot_for_test(&mut original);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
+    assert!(!serde_json::to_string(&shared).unwrap().contains("private-oom-"));
+    let retained = crate::facts::mssql::memory_failures(&shared).unwrap();
+    assert!(retained.is_valid());
+    let public = &retained.observations[0];
+    assert_eq!(public.oom_resource_pools, point.oom_resource_pools, "JSON null");
+    assert_eq!(public.top_resource_pools, None, "SQL NULL");
+    assert_eq!(public.top_memory_clerks.as_ref().unwrap().qualification, MemoryFailureJsonQualification::Parsed);
+    assert_eq!(
+        public.possible_leaked_memory_clerks.as_ref().unwrap().qualification,
+        MemoryFailureJsonQualification::Unparsed
+    );
+    assert_eq!(public.oom_cause, point.oom_cause);
+    assert_eq!(public.oom_factor, point.oom_factor);
+    assert_eq!(crate::facts::mssql::memory_failures(&original), Some(&read));
+    let repeated = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap();
+    assert_eq!(crate::facts::mssql::memory_failures(&repeated), Some(retained));
+}
