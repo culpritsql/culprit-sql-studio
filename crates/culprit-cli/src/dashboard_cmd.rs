@@ -270,7 +270,7 @@ mod tests {
         let factories = Arc::new(AtomicUsize::new(0));
         let calls = factories.clone();
         let ws = Arc::new(
-            Workspace::open_in(&home.0, Arc::new(culprit_portable_roster::builtin_roster()))
+            Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()))
                 .with_provider(
                     culprit_portable_roster::engine_ids::POSTGRES,
                     ProviderRegistration::new(

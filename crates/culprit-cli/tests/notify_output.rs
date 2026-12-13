@@ -5,7 +5,7 @@ use std::fs;
 #[test]
 fn discard_uses_human_stderr_and_preserves_the_json_report_and_error_streams() {
     let home = home("notify-output");
-    let root = &home.0;
+    let root = home.path();
     let config = root.join("config.json");
     let batch = root.join("input.json");
     let path = root.join("notify-dedup.json");
@@ -17,8 +17,7 @@ fn discard_uses_human_stderr_and_preserves_the_json_report_and_error_streams() {
     fs::write(&batch, br#"{"evaluated_at":"2026-11-25T12:00:00Z"}"#).unwrap();
 
     let run = |format: &str, dry: bool| {
-        let mut command = cli(&home);
-        command
+        let mut command = cli(&home)
             .args(["collect", "notify", "evaluate", "--format", format, "--config"])
             .arg(&config)
             .arg("--input")
@@ -27,7 +26,7 @@ fn discard_uses_human_stderr_and_preserves_the_json_report_and_error_streams() {
             .env("CULPRIT_LANG", "en")
             .env_remove("CULPRIT_NOTIFY_OUTPUT_TEST_SECRET");
         if dry {
-            command.arg("--dry-run");
+            command = command.arg("--dry-run");
         }
         command.output().unwrap()
     };

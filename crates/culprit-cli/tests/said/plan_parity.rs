@@ -93,7 +93,7 @@ fn cases() -> Vec<Case> {
 #[tokio::test]
 async fn cli_mcp_and_viewer_select_the_same_plan_operator() {
     let h = home("plan-parity");
-    let ws = Arc::new(Workspace::open_in(&h.0, std::sync::Arc::new(culprit_portable_roster::builtin_roster())));
+    let ws = Arc::new(Workspace::open_in(h.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster())));
     for (name, input, engine) in [
         ("mssql-demo", "Server=localhost,14333;Database=culprit_demo", culprit_portable_roster::engine_ids::MSSQL),
         ("pg-demo", "postgres://localhost:55432/demo", culprit_portable_roster::engine_ids::POSTGRES),
