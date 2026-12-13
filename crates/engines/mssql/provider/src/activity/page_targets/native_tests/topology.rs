@@ -13,7 +13,7 @@ use culprit_model::{ObservationBounds, Result, time::canonical_time};
 #[cfg(test)]
 use culprit_mssql_knowledge::request_work::page_waits::PageHeaderFacts;
 use culprit_mssql_knowledge::request_work::page_waits::{
-    MappedPageTarget, PageTargetIdentityBasis, PageWaitTargetKind,
+    MappedPageIdentity, MappedPageTarget, PageTargetIdentityBasis, PageWaitTargetKind,
 };
 #[cfg(feature = "native-test-support")]
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
