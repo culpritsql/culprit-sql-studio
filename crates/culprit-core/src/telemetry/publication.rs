@@ -10,6 +10,14 @@ mod prepared;
 pub(crate) use prepared::MssqlPreparedFact;
 mod worker_contexts;
 
+/// Only owner-curated coverage crosses a selected-read binding. The union is transparent
+/// because each native public context already carries its own wire discriminator.
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+pub(crate) enum SelectedContext<'a> {
+    Mssql(culprit_mssql::publication::LocalPoint<'a, super::SnapshotDataset>),
+}
+
 pub use capture::describe_capture;
 pub(crate) use columns::project_into;
 pub use columns::project_record;
