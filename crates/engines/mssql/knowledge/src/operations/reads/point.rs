@@ -1,21 +1,16 @@
 //! Native DMV families selected by an operational capture.
 use super::cleanup::CleanupFamily;
-use crate::{
-    operations::native,
-    read::{NativeRead, ReadError},
-};
+use crate::operations::current::{OperationalBatch, OperationalPopulation as Population};
+use crate::operations::queues::QueueKind;
+use crate::operations::reads as native;
+use crate::resources::processor::MAX_MSSQL_PROCESSOR_OBSERVATIONS;
+use crate::session::{ReadError, SqlServerSession};
+use crate::{resources::reads as resources, subject::Identity};
 use culprit_model::{Result, Source};
-use culprit_mssql_knowledge::{
-    operations::{
-        current::{OperationalBatch, OperationalPopulation as Population},
-        queues::QueueKind,
-    },
-    resources::processor::MAX_MSSQL_PROCESSOR_OBSERVATIONS,
-};
 use culprit_protocol::CollectionStop;
 
 #[derive(Clone, Copy)]
-pub(super) enum Family {
+pub enum Family {
     Operation(native::Kind),
     FileIo,
     PerformanceCounters,
@@ -28,23 +23,23 @@ pub(super) enum Family {
     InstanceResources,
     Schedulers,
 }
-pub(super) enum Availability {
+pub enum Availability {
     Available,
     MissingMetadata,
     NotApplicable,
 }
-pub(super) fn families() -> Vec<Family> {
+pub fn families() -> Vec<Family> {
     native::Kind::SCAN
         .into_iter()
         .filter(|kind| *kind != native::Kind::Temp)
         .map(Family::Operation)
         .chain([Family::FileIo])
-        .chain(crate::queues::KINDS.into_iter().map(Family::Queue))
+        .chain(native::queues::KINDS.into_iter().map(Family::Queue))
         .chain([CleanupFamily::Tempdb, CleanupFamily::Horizon, CleanupFamily::Persistent].map(Family::Cleanup))
         .collect()
 }
 
-pub(super) fn shared_families() -> Vec<Family> {
+pub fn shared_families() -> Vec<Family> {
     vec![
         Family::Operation(native::Kind::Temp),
         Family::Operation(native::Kind::TempLog),
@@ -64,7 +59,7 @@ impl Family {
             Self::Operation(kind) => kind.source(),
             Self::FileIo => &sources::FILE_LATENCY,
             Self::PerformanceCounters => &sources::PERFORMANCE_COUNTERS,
-            Self::Queue(kind) => crate::queues::source(kind),
+            Self::Queue(kind) => native::queues::source(kind),
             Self::Cleanup(family) => family.source(),
             Self::ProcessorTopology => &sources::PROCESSOR_TOPOLOGY,
             Self::CompilationGateways => &sources::COMPILATION_GATEWAYS,
@@ -87,11 +82,11 @@ impl Family {
             _ => Availability::Available,
         }
     }
-    pub async fn read<R: NativeRead>(
+    pub async fn read<R: SqlServerSession>(
         self,
         reader: &mut R,
         limit: usize,
-        owner: Option<&super::subject::Identity>,
+        owner: Option<&Identity>,
     ) -> Result<Option<OperationalBatch>> {
         let source = self.source().name;
         let complete = |population| Some(OperationalBatch::new(source, population, true));
@@ -100,7 +95,7 @@ impl Family {
                 if limit == 0 {
                     return Err(CollectionStop::RowLimit.error());
                 }
-                let point = crate::resources::read_instance_pressure(reader)
+                let point = resources::instance_admission::read_instance_pressure(reader)
                     .await
                     .map_err(ReadError::into_error)?
                     .observation()?;
@@ -111,11 +106,11 @@ impl Family {
                     complete,
                 )));
             }
-            Self::MemoryClerks => Population::Counters(crate::memory_clerks::read(reader, limit).await?),
-            Self::Schedulers => Population::Counters(crate::schedulers::read(reader, limit).await?),
+            Self::MemoryClerks => Population::Counters(resources::memory_clerks::read(reader, limit).await?),
+            Self::Schedulers => Population::Counters(resources::schedulers::read(reader, limit).await?),
             Self::TempdbMetadataMemory => {
-                let Some(super::subject::Identity::Instance(owner)) = owner else { return Ok(None) };
-                let Some(read) = crate::tempdb_metadata_memory::read(reader, owner, limit).await? else {
+                let Some(Identity::Instance(owner)) = owner else { return Ok(None) };
+                let Some(read) = resources::tempdb_metadata_memory::read(reader, owner, limit).await? else {
                     return Ok(None);
                 };
                 return Ok(Some(OperationalBatch {
@@ -126,14 +121,14 @@ impl Family {
                 }));
             }
             Self::ProcessorTopology => {
-                let cpu = matches!(owner, Some(super::subject::Identity::Instance(_)));
+                let cpu = matches!(owner, Some(Identity::Instance(_)));
                 if limit < if cpu { MAX_MSSQL_PROCESSOR_OBSERVATIONS as usize } else { 3 } {
                     return Err(CollectionStop::RowLimit.error());
                 }
-                Population::Topology(Box::new(crate::processors::read(reader, cpu).await?))
+                Population::Topology(Box::new(resources::processors::read(reader, cpu).await?))
             }
             Self::CompilationGateways => Population::Gateways(
-                crate::compiler_gateways::read(reader, limit)
+                crate::request_work::compiler::reads::read(reader, limit)
                     .await?
                     .iter()
                     .map(|gateway| gateway.sample())
@@ -145,15 +140,17 @@ impl Family {
                 return Ok(Some(OperationalBatch::new(source, Population::Cleanup(Box::new(row)), complete)));
             }
             Self::Operation(kind) => Population::Storage(Box::new(native::read(reader, kind, limit).await?)),
-            Self::FileIo => {
-                Population::Files(crate::storage_io::read(reader, crate::storage_io::Selection::Database, limit).await?)
-            }
+            Self::FileIo => Population::Files(
+                resources::storage_io::read(reader, resources::storage_io::Selection::Database, limit).await?,
+            ),
             Self::PerformanceCounters => {
-                let Some(super::subject::Identity::Instance(owner)) = owner else { return Ok(None) };
-                return Ok(Some(performance_batch(crate::performance::read_for_instance(reader, limit, owner).await?)));
+                let Some(Identity::Instance(owner)) = owner else { return Ok(None) };
+                return Ok(Some(performance_batch(
+                    resources::performance::read_for_instance(reader, limit, owner).await?,
+                )));
             }
             Self::Queue(kind) => {
-                let sample = crate::queues::read(reader, kind).await?;
+                let sample = native::queues::read(reader, kind).await?;
                 let complete = sample.attribution_complete();
                 return Ok(Some(OperationalBatch::new(source, Population::Queue(sample), complete)));
             }
@@ -161,9 +158,7 @@ impl Family {
         Ok(complete(population))
     }
 }
-pub(super) fn performance_batch(
-    read: culprit_mssql_knowledge::resources::performance::PerformanceRead,
-) -> OperationalBatch {
+pub fn performance_batch(read: crate::resources::performance::PerformanceRead) -> OperationalBatch {
     let complete = read.resource_governor_complete;
     OperationalBatch::new(
         crate::sources::PERFORMANCE_COUNTERS.name,

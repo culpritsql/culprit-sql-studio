@@ -8,6 +8,7 @@ use crate::{
 use culprit_model::{Error, ErrorCode, SourceState};
 use culprit_mssql_knowledge::read_sources;
 use culprit_mssql_knowledge::session::SqlServerSession;
+use culprit_mssql_knowledge::{local_source::Context, operations::reads::cleanup::cleanup_read_context};
 use culprit_protocol::{CollectionBudget, CollectionStop, SourcePartition, SourceShutdown};
 use std::sync::{
     Mutex,
@@ -337,4 +338,20 @@ async fn azure_database_cleanup_supports_hyperscale_and_primary_database_under_b
     assert_eq!(refused.query_count(), 2);
     assert_eq!(refused.close().await, SourceShutdown::Quiescent);
     assert!(trace.sql.lock().unwrap().iter().all(|sql| !sql.contains("sys.dm_tran_database_transactions")));
+}
+
+#[tokio::test]
+async fn a_failed_cleanup_retry_retires_the_prior_observation_before_any_followup_read() {
+    let mut script = replies(true);
+    let at = script.len() - 3;
+    script.insert(at, Err(ReadError::Stopped(CollectionStop::Cancelled)));
+    let (mut capture, trace) = capture(script, &CollectionBudget::default());
+    capture.observe().await.unwrap();
+    let error = capture.observe().await.err().unwrap();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::Cancelled);
+    let attempts = capture.query_count();
+    assert!(capture.verify().await.is_err());
+    assert_eq!(capture.query_count(), attempts);
+    assert_eq!(capture.close().await, SourceShutdown::Quiescent);
+    assert_eq!(trace.closed.load(Ordering::SeqCst), 1);
 }

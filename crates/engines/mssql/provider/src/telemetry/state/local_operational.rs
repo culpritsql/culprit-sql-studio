@@ -3,12 +3,12 @@
 use super::{point, subject};
 use crate::operations::native;
 use crate::read::invalid_data;
-use crate::telemetry::cleanup::CleanupFamily;
 use culprit_model::{
     MeasurementScope, Result,
     native_counters::{CounterNature, CounterUnit},
     resources::FileScope,
 };
+use culprit_mssql_knowledge::operations::reads::cleanup::CleanupFamily;
 use culprit_mssql_knowledge::{
     cleanup::capture::CleanupRow,
     operations::{
