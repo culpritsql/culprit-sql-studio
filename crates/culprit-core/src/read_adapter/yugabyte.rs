@@ -1,5 +1,9 @@
 //! Attach YSQL row identities, settings and QPM counters to the selected host dataset.
 
+use culprit_yugabyte_knowledge::{
+    evidence::ysql_operational_source, maintenance_progress::YsqlMaintenanceProgressObservation,
+};
+
 use super::{PageBinding, SnapshotRecord};
 use crate::{Observation, ObservationBody, telemetry::*};
 use culprit_model::{error::Result, error_detail::CollectionStop, plan::DefinitionPayload, time::SourceContinuity};
@@ -236,9 +240,9 @@ where
             OperationalRow::Termination(event) => Observation::sample(
                 source,
                 event.key()?,
-                ObservationBody::Engine(crate::facts::EngineFact::Yugabyte(crate::facts::YugabyteFact::Termination(
-                    Box::new(event.clone()),
-                ))),
+                ObservationBody::Engine(crate::facts::EngineFact::Yugabyte(
+                    culprit_yugabyte_knowledge::evidence::YugabyteFact::Termination(Box::new(event.clone())),
+                )),
             ),
         };
         Ok(SnapshotRecord {

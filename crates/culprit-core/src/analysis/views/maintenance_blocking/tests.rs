@@ -1,7 +1,6 @@
 use super::{
     ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, CollectionDescription, FocusedRequestResult,
-    MaintenanceCommand, MaintenanceProgressEvidence, MaintenanceProgressSnapshot, PostgresIndexBuildProgress,
-    PostgresMaintenanceProgressObservation, PostgresMaintenanceWork, SnapshotDataset, SourceObservation,
+    MaintenanceProgressEvidence, MaintenanceProgressSnapshot, SnapshotDataset, SourceObservation,
     StateSnapshotDescription, TelemetryRecord, explain, t,
 };
 use crate::analysis::views::focused_blocking::tests::evidence;
@@ -12,6 +11,12 @@ use culprit_model::{
     identity::{FocusedRequestBinding, FocusedRequestMembership},
     plan::digest,
     time::SourceContinuity,
+};
+use culprit_postgres_knowledge::{
+    family::maintenance_command::MaintenanceCommand,
+    maintenance_progress::{
+        PostgresIndexBuildProgress, PostgresMaintenanceProgressObservation, PostgresMaintenanceWork,
+    },
 };
 use culprit_protocol::{ActivityWaitOwner, DiagnosticEvidenceRef};
 

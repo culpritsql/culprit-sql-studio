@@ -3,6 +3,9 @@ use culprit_core::telemetry::*;
 use culprit_model::coverage::SourceState;
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
 use culprit_pgwire_host::{NativeRead, QueryRead, ReadSession};
+use culprit_postgres_knowledge::timescale::jobs::evidence::{
+    TIMESCALE_JOB_RUNS_SOURCE, TimescaleJobRun, TimescaleJobState,
+};
 use culprit_postgres_provider::native_test_support::case;
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::text_query::MeteredQuery as _;

@@ -1,5 +1,7 @@
 //! Exact native cache-entry fixtures; these are not a query-hash aggregate or native cost qualification.
 
+use culprit_mssql::plan_cache::{grants::StatementGrantStatistics, runtime::CachedStatementContext};
+
 use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 
 use crate::{SnapshotDraft as Snapshot, source_id, telemetry::*};

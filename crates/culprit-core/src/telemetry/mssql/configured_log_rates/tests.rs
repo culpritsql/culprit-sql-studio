@@ -1,11 +1,11 @@
-use super::super::{
-    CONFIGURED_LOG_RATES_SOURCE, CollectionDescription, ConfiguredLogRateLimits, ConfiguredLogRateRead,
-    SnapshotDataset, configured_log_rate_read,
-};
+use super::super::{CollectionDescription, SnapshotDataset, configured_log_rate_read};
 use crate::telemetry::{ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use culprit_model::identity::DatabaseIdentity;
 use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, CaptureRevision, SourceContinuity, StateSourceCoverage};
+use culprit_mssql::resources::log_rates::{
+    CONFIGURED_LOG_RATES_SOURCE, ConfiguredLogRateLimits, ConfiguredLogRateRead,
+};
 use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, SourcePartition, canonical_time};
 
 fn point() -> ConfiguredLogRateLimits {

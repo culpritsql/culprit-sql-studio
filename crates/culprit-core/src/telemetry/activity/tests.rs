@@ -1,9 +1,10 @@
 use super::{
     ActivityEvidence, ActivityObservation, ActivitySessionContext, ActivityWait, DefinitionPayload,
-    MssqlSessionContext, MssqlSessionTimeTokens, SessionNativeContext,
+    SessionNativeContext,
 };
 use culprit_model::plan::PayloadUnavailable;
 use culprit_model::{ActivityKey, ActivityScopeBasis, NativeActivityIdentity};
+use culprit_mssql::activity::session_context::{MssqlSessionContext, MssqlSessionTimeTokens};
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityCondition, ActivityProgress, ActivityWaitOwner, UnknownWaitOwner,
     activity::ActivityCounters, collector_fleet::ActivityPolicy,

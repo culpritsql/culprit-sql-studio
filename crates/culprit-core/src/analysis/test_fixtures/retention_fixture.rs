@@ -1,6 +1,11 @@
 //! Native retention controls for the analysis unit tests.
 
-use crate::{SnapshotDraft as Snapshot, telemetry::*};
+use culprit_postgres_knowledge::retention::{
+    CleanupHorizon, RetentionCoverage, RetentionHorizon, RetentionObservation, RetentionSnapshot,
+    RetentionSourceCoverage,
+};
+
+use crate::SnapshotDraft as Snapshot;
 use culprit_model::MeasurementScope;
 use culprit_model::{
     NativeActivityIdentity,

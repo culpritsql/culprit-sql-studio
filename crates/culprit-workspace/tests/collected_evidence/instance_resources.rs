@@ -6,6 +6,12 @@ use culprit_model::{
     plan::digest,
     runtime_measurement::MeasurementValue,
 };
+use culprit_mssql::resources::{
+    instance::INSTANCE_RESOURCES_SOURCE,
+    native_fields::MssqlNativeFieldKind,
+    processor::{MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOLS_SOURCE, MssqlCpuHistoryPoint},
+    schedulers::MSSQL_SCHEDULER_FIELDS,
+};
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{CollectionTarget, SourcePartition, TelemetryStream};
 
@@ -85,7 +91,7 @@ async fn instance_points_replay_exact_original_scope_populations_flags_and_pure_
             })
             .collect::<Vec<_>>();
         let read = culprit_core::telemetry::instance_resource_read(&source, &original, true).unwrap();
-        let expected = culprit_core::analysis::instance_resources::explain(&read).unwrap();
+        let expected = culprit_mssql::resources::instance::report::explain(&read).unwrap();
         assert_eq!(analysis.context.source, source);
         assert_eq!(*analysis.report, expected);
         let context = analysis.report.context.as_ref().unwrap().native().unwrap();

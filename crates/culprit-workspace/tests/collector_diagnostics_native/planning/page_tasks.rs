@@ -1,6 +1,7 @@
 use super::*;
 use crate::capture_fixtures::page_task_holders::PageTaskHolderCase;
 use crate::capture_fixtures::page_task_holders::page_task_holder_fixture;
+use culprit_mssql::request_work::mssql_request_statement_identity;
 use culprit_protocol::{ActivityCondition, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue};
 
 fn population_recipe() -> RecipeDescriptor {

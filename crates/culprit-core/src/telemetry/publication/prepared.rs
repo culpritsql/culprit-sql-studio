@@ -1,5 +1,7 @@
 //! Target representation only: native recovery records remain unchanged and own every full payload.
 
+use culprit_mssql::resources::performance::PERFORMANCE_COUNTER_PROFILE_PROPERTY;
+
 use culprit_model::{plan::REDACTION_VERSION, resources::ResourceMetricSample};
 use culprit_protocol::{CollectionStatus, CollectionTarget, DeadlockEvent};
 mod mssql;

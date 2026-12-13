@@ -12,7 +12,11 @@ use culprit_model::{
     runtime_measurement::{NativeDefinitionReference, NativeMeasurementKey, StatementReferences},
     time::{SourceContinuity, TelemetryInterval},
 };
+use culprit_mssql::query_store::page_server_reads::PageServerProperty;
 use culprit_mssql::query_store::page_server_reads::report::explain_statistics;
+use culprit_mssql::query_store::page_server_reads::{
+    PageServerReadAvailability, PageServerReadStatistics, PageServerReadSummary,
+};
 use culprit_protocol::{
     CollectionTarget, DefinitionCoverage, DiagnosticEvidenceRef, QueryHistoryDescription,
     QueryHistoryPopulationBinding, ReferenceCoverage, SourcePartition, TelemetryStream,

@@ -4,17 +4,10 @@ use crate::telemetry::{
     SourceObservation, SourceReadQuestion,
 };
 use culprit_model::ActivityScopeBasis;
-pub use culprit_postgres_knowledge::transaction_metadata::report::TransactionMetadataReport;
 use culprit_postgres_knowledge::transaction_metadata::{ActorWitness, TransactionActor};
 use culprit_postgres_portable::capture::PostgresDataset;
 use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::SourcePartition;
-
-pub use culprit_postgres_knowledge::retention::MAX_TRANSACTION_METADATA_RETAINERS;
-pub use culprit_postgres_knowledge::transaction_metadata::{
-    MAX_TRANSACTION_METADATA_BACKENDS, POSTGRES_TRANSACTION_METADATA_SOURCE, PostgresSlruChange, PostgresSlruChangeGap,
-    PostgresSlruCounterChange, PostgresSlruCounters, PostgresSlruKind, TransactionMetadataWait,
-};
 
 pub type PostgresSubtransactionCache =
     culprit_postgres_knowledge::transaction_metadata::PostgresSubtransactionCache<ActivityObservation>;

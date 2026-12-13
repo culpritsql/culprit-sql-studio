@@ -1,12 +1,13 @@
-use super::{
-    CollectionDescription, MssqlDatabaseFile, OperationalSpace, SnapshotDataset, SourceObservation,
-    StateSnapshotDescription, StorageFileSizeBasis, StoragePopulation, TelemetryRecord,
-};
+use super::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use culprit_model::{
     coverage::StateSourceCoverage,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     plan::digest,
     time::SourceContinuity,
+};
+use culprit_mssql::resources::{
+    files::{MssqlDatabaseFile, StorageFileSizeBasis},
+    space::{OperationalSpace, StoragePopulation},
 };
 use culprit_protocol::{CollectionTarget, SourcePartition};
 pub mod file_summary;

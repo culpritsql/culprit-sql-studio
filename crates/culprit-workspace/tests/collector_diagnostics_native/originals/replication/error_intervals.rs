@@ -1,5 +1,9 @@
 //! Original counter movements must survive pinning, delayed analysis and authenticated archive replay.
 
+use culprit_postgres_knowledge::{
+    replication_errors::PostgresReplicationError, secondary_recovery::PostgresRecoveryConflictKind,
+};
+
 use super::*;
 use culprit_model::ResetMarker;
 use culprit_model::{

@@ -1,15 +1,14 @@
 //! Signals that used to raise false flags, through the whole pipeline: each test is one claim a finding made that the
 //! engine's numbers didn't support, and what Culprit says now.
 
-use culprit_core::{
-    Finding, IndexContention, Pressure, QueryCosts, Report, SnapshotDraft as Snapshot, TableStorage, WaitStat,
-};
+use culprit_core::{Finding, Pressure, QueryCosts, Report, SnapshotDraft as Snapshot, TableStorage, WaitStat};
 use culprit_model::{
     FileKind, Severity,
     catalog::{ColumnInfo, ConstraintIssue, ConstraintKind, Setting},
     resources::{FileIo, Replica, ReplicaRole, Signal, SignalUnit},
     waits::SignalScope,
 };
+use culprit_mssql::catalog::index_operations::contention::IndexContention;
 
 const MB: f64 = 1024.0 * 1024.0;
 const GB: f64 = 1024.0 * MB;
@@ -947,7 +946,7 @@ fn an_explicit_recompile_hint_is_the_planning_time_fix() {
     super::record_compilation_policy(&s.server.engine, query);
     assert_eq!(query.recompile_on_execution, Some(true));
     let c = query.costs.as_mut().unwrap();
-    c.compile_history = Some(culprit_core::signals::CompileHistory {
+    c.compile_history = Some(culprit_mssql::query_store::compilation::CompileHistory {
         count: 300.0,
         total_ms: 6900.0,
         within_window: true,

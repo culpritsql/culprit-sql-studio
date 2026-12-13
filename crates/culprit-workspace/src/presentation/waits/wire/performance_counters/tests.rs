@@ -1,8 +1,10 @@
 use super::*;
 use crate::reports::fixtures::ReportFixture;
-use culprit_core::{PerformanceCounterAvailability, PerformanceCounterEntry, PerformanceCounterReport, telemetry::*};
+use culprit_core::{PerformanceCounterReport, telemetry::*};
 use culprit_model::native_counters::{CounterNature, CounterUnit};
 use culprit_model::{MeasurementScope, Metric, coverage::SourceState, time::ResetMarker};
+use culprit_mssql::resources::performance::PerformanceCounterFamily;
+use culprit_mssql::resources::performance::report::{PerformanceCounterAvailability, PerformanceCounterEntry};
 use culprit_protocol::{NativeReadContext, ObservationReadContext, SourcePartition};
 
 fn saved_report() -> Report {

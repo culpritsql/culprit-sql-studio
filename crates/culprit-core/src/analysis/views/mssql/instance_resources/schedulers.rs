@@ -1,5 +1,7 @@
 //! Bind per-scheduler observation rows to the owner's pure scheduler interpreter.
 
+use culprit_mssql::resources::schedulers::{MAX_MSSQL_SCHEDULERS, scheduler_candidate};
+
 use crate::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_model::{Result, locate_error};
 use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop};

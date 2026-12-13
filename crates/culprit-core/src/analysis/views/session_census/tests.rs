@@ -1,11 +1,12 @@
 use super::{
-    ActivityCensusRead, ActivityEvidence, CounterLifetime, MAX_CENSUS_PRESENTED_ROWS, MssqlIdleSessionConnection,
-    SessionCensusEntry, SessionNativeContext, SourceObservation, SourceState, counter_fields, explain, t,
+    ActivityCensusRead, ActivityEvidence, CounterLifetime, MAX_CENSUS_PRESENTED_ROWS, SessionCensusEntry,
+    SessionNativeContext, SourceObservation, SourceState, counter_fields, explain, t,
 };
 use culprit_model::{
     ActivityScopeBasis, NativeActivityIdentity, coverage::StateSourceCoverage, error_detail::CollectionStop,
     identity::SessionLifecycle,
 };
+use culprit_mssql::activity::session_context::MssqlIdleSessionConnection;
 use culprit_protocol::{activity::ActivityCounters, collector_fleet::ActivityPolicy};
 
 pub(super) fn recorded() -> ActivityCensusRead {

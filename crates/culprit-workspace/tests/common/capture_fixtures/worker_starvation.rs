@@ -1,10 +1,8 @@
 //! Controlled native-shaped corpus shared by controller and canonical EOF consumer controls. No cost proof.
 use super::{
-    ActivityWait, CollectionDescription, ExportedRecord, MSSQL_SCHEDULER_FIELDS, MSSQL_SCHEDULER_OBJECT,
-    MssqlNativeFieldKind, MssqlPrerequisite, MssqlWorkerBinding, MssqlWorkerRequest, MssqlWorkerStarvationPoint,
-    MssqlWorkerTask, MssqlWorkerWait, SnapshotDataset, SourceObservation, SourceReadExecutionScope, SourceReadFocus,
-    SourceReadPrerequisite, SourceReadQuestion, StateSnapshotDescription, TaskRequestCheck, TaskRequestState,
-    TelemetryRecord,
+    ActivityWait, CollectionDescription, ExportedRecord, MssqlPrerequisite, MssqlWorkerRequest,
+    MssqlWorkerStarvationPoint, SnapshotDataset, SourceObservation, SourceReadExecutionScope, SourceReadFocus,
+    SourceReadPrerequisite, SourceReadQuestion, StateSnapshotDescription, TelemetryRecord,
 };
 use crate::capture_fixtures::{
     activity::activity_observation,
@@ -20,6 +18,13 @@ use culprit_model::{
     plan::{DefinitionPayload, digest},
     runtime_measurement::MeasurementValue,
     time::SourceContinuity,
+};
+use culprit_mssql::{
+    request_work::{
+        task_space::{TaskRequestCheck, TaskRequestState},
+        workers::{MssqlWorkerBinding, MssqlWorkerTask, MssqlWorkerWait},
+    },
+    resources::{MSSQL_SCHEDULER_OBJECT, native_fields::MssqlNativeFieldKind, schedulers::MSSQL_SCHEDULER_FIELDS},
 };
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;

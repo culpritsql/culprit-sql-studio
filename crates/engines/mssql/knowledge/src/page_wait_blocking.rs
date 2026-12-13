@@ -103,7 +103,7 @@ impl<Row> BlockingContexts<Row> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::request_work::page_waits::{PageWaitRelation, PageWaitRequestState};
+    use crate::request_work::page_waits::{PageWaitRelation, PageWaitRequestState, RequestPageEvidence};
     use culprit_model::{DatabaseIdentity, EngineId, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 
     #[test]

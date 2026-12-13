@@ -8,9 +8,8 @@ use culprit_model::error::Result;
 use culprit_mysql_knowledge::jobs::{self, EventAcquisition, ScheduledEventRecord};
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext};
 
-pub use jobs::{
-    MysqlEventCatalogLayout, MysqlEventSchedulerSetting, MysqlEventStatus, MysqlEventType, MysqlEventsMetadata,
-    MysqlScheduledEvent, SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE,
+use culprit_mysql_knowledge::jobs::{
+    MysqlEventsMetadata, MysqlScheduledEvent, SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE,
 };
 pub type MysqlEventsSnapshot = jobs::MysqlEventsSnapshot<crate::Observation>;
 pub const MAX_MYSQL_SCHEDULED_EVENTS: usize = jobs::MAX_EVENTS as usize;

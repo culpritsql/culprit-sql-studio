@@ -239,7 +239,7 @@ impl WindowSchemaCatalog {
     }
 }
 
-pub use culprit_clickhouse_knowledge::health::original::WindowClickHouseCapture;
+use culprit_clickhouse_knowledge::health::original::WindowClickHouseCapture;
 
 #[derive(Clone, Debug, Default, Serialize, TS)]
 #[ts(export)]

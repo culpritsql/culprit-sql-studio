@@ -1,14 +1,15 @@
-use super::{MAX_PAGE_WAIT_WRITER_CANDIDATES, PageWaitWriterObservation, PageWriterTargetState, hash, invalid};
+use super::{PageWaitWriterObservation, hash, invalid};
 use crate::telemetry::{ActivityFrameEvidence, ActivityWaitFocus};
-use crate::telemetry::{
-    CollectionDescription, PageWaitAddress, PageWaitObservation, PageWaitRelation, PageWaitRequestState,
-    PageWaitResolution,
-};
+use crate::telemetry::{CollectionDescription, PageWaitObservation};
 use culprit_model::error::Result;
 use culprit_model::wait_resources::WaitResourceKind;
 use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity, ObservationBounds};
 use culprit_mssql::request_work::page_waits::MappedPageIdentity;
 use culprit_mssql::request_work::page_waits::MappedPageTarget;
+use culprit_mssql::request_work::page_waits::writers::{MAX_PAGE_WAIT_WRITER_CANDIDATES, PageWriterTargetState};
+use culprit_mssql::request_work::page_waits::{
+    PageWaitAddress, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
+};
 use culprit_protocol::NativeReadContext;
 use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity, SourcePartition, TelemetryStream};
 use serde::{Deserialize, Serialize};

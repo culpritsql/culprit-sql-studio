@@ -3,6 +3,7 @@ use culprit_model::{
     CaptureIdentity, coverage::StateSourceCoverage, error_detail::OutboxProblem, plan::digest,
     runtime_measurement::MeasurementValue, time::SourceContinuity,
 };
+use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState, PageWaitResolution};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionSubject, CollectionTarget, OutboxCaptureState, SourceWorkState};
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};

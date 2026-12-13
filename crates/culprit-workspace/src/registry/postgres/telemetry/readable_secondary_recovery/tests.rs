@@ -1,5 +1,6 @@
 use super::*;
 use culprit_model::{error::Result, error_detail::CollectionStop, plan::digest};
+use culprit_postgres_knowledge::secondary_recovery::{RecoveryConflictChange, RecoveryConflictDeltaGap};
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, NativeReadContext, SourcePartition, SourceShutdown, TelemetryStream,
 };

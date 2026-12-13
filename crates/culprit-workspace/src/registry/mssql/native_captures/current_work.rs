@@ -1,5 +1,7 @@
 //! Exercise the installed current-work read against both native actor generations and their originals.
 
+use culprit_mssql::request_work::original::MssqlCurrentRequestPlan;
+
 use super::{Captured, OwnedCaptures, require_readable_capture};
 use culprit_core::telemetry::*;
 use culprit_model::{

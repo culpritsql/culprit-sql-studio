@@ -1,5 +1,7 @@
 //! One native Settings original feeds the installed pure pipeline without query-history or current catalog claims.
 
+use culprit_postgres_knowledge::settings::cohort::{PostgresSettingsAcquisition, PostgresSettingsContext};
+
 use super::{
     AnalysisOrigin, OriginalProjection, Result, RetainedAccess, Roster, SourceState, catalogs, finish_retained_report,
     invalid, limit, settings_snapshot_in,

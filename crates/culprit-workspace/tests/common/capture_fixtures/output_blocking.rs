@@ -1,5 +1,8 @@
 //! Canonical controlled originals shared across consumers; no native or cost qualification.
 
+use culprit_mssql::activity::locks::MssqlBlockingSessionPoint;
+use culprit_postgres_knowledge::secondary_recovery::{PostgresRelationLockMode, PostgresRelationLockTag};
+
 use super::{
     ActivityBlockingFocusResult, ActivityWait, CollectionDescription, DiagnosticActivityRow, DiagnosticEpisode,
     DiagnosticFocus, DiagnosticFocusPlan, DiagnosticSignal, ExportedRecord, SourceObservation, TelemetryRecord,

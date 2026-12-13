@@ -905,7 +905,7 @@ fn shared_snapshots_scrub_catalog_literals_and_all_retained_endpoint_references(
     let taken_at = snapshot.taken_at.clone();
     crate::facts::sqlite::set_file_health(
         &mut snapshot,
-        Some(crate::operations::SqliteFileHealth {
+        Some(culprit_sqlite_knowledge::file::SqliteFileHealth {
             wal_bytes: Some(100.0),
             before: Some(culprit_model::measurement::CounterReading { at: taken_at, count: 50.0, reference }),
         }),
@@ -921,8 +921,8 @@ fn shared_snapshots_scrub_catalog_literals_and_all_retained_endpoint_references(
         ],
         ..Default::default()
     });
-    snapshot.tuning = Some(crate::TuningAdvice {
-        recommendations: vec![crate::TuningRecommendation {
+    snapshot.tuning = Some(culprit_mssql::workload_advice::TuningAdvice {
+        recommendations: vec![culprit_mssql::workload_advice::TuningRecommendation {
             script: Some("SELECT 'literal-value-canary'".into()),
             reason: Some("Value 'literal-value-canary' was observed".into()),
             ..Default::default()
@@ -2106,8 +2106,8 @@ fn recommendation_reason_unquoted_canary_is_omitted_from_shared_snapshot() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut snapshot: SnapshotDraft =
         serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
-    snapshot.tuning = Some(crate::TuningAdvice {
-        recommendations: vec![crate::TuningRecommendation {
+    snapshot.tuning = Some(culprit_mssql::workload_advice::TuningAdvice {
+        recommendations: vec![culprit_mssql::workload_advice::TuningRecommendation {
             name: "rec-unquoted".into(),
             kind: "DropIndex".into(),
             reason: Some("Secret tenant_vault_99 index bloat observed".into()),
@@ -2182,17 +2182,17 @@ fn tuning_failure_reason_keeps_known_code_and_withholds_other_text_on_redaction(
     let drop_schema = drop_ix.schema.clone();
     let drop_table = drop_ix.table.clone();
     snapshot.indexes.push(drop_ix);
-    snapshot.tuning = Some(crate::TuningAdvice {
+    snapshot.tuning = Some(culprit_mssql::workload_advice::TuningAdvice {
         plan_scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
         forced_plans: vec![
-            crate::ForcedPlan {
+            culprit_mssql::workload_advice::ForcedPlan {
                 query_id: "7001".into(),
                 plan_id: "47001".into(),
                 failures: 12.0,
                 last_failure_reason: Some("NO_INDEX".into()),
                 ..Default::default()
             },
-            crate::ForcedPlan {
+            culprit_mssql::workload_advice::ForcedPlan {
                 query_id: "7002".into(),
                 plan_id: "47002".into(),
                 failures: 15.0,
@@ -2201,7 +2201,7 @@ fn tuning_failure_reason_keeps_known_code_and_withholds_other_text_on_redaction(
             },
         ],
         hints: vec![
-            crate::QueryHint {
+            culprit_mssql::workload_advice::QueryHint {
                 hint_id: "8001".into(),
                 query_id: "7001".into(),
                 scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
@@ -2209,7 +2209,7 @@ fn tuning_failure_reason_keeps_known_code_and_withholds_other_text_on_redaction(
                 failures: 4.0,
                 last_failure_reason: Some("QUERY_HINT_ERROR".into()),
             },
-            crate::QueryHint {
+            culprit_mssql::workload_advice::QueryHint {
                 hint_id: "8002".into(),
                 query_id: "7002".into(),
                 scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
@@ -2218,13 +2218,13 @@ fn tuning_failure_reason_keeps_known_code_and_withholds_other_text_on_redaction(
                 last_failure_reason: Some("Secret hint failure on tenant_vault_77".into()),
             },
         ],
-        recommendations: vec![crate::TuningRecommendation {
+        recommendations: vec![culprit_mssql::workload_advice::TuningRecommendation {
             name: "rec-drop-canary".into(),
             kind: "DropIndex".into(),
             state: Some("Active".into()),
             score: Some(25.0),
             reason: Some("Secret recommendation reason for tenant_vault_66".into()),
-            index: Some(crate::RecommendedIndex {
+            index: Some(culprit_mssql::workload_advice::RecommendedIndex {
                 schema: drop_schema,
                 table: drop_table,
                 name: Some("ix_orders_canary_drop".into()),

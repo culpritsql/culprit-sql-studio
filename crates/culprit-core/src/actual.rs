@@ -38,7 +38,7 @@ pub struct QueryProgress {
     pub page_server_reads: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub page_server_reads_report: Option<Box<crate::page_server_read_report::PageServerReadExplanation>>,
+    pub page_server_reads_report: Option<Box<culprit_mssql_portable::reports::page_reads::PageServerReadExplanation>>,
     /// Rows the statement has examined so far (MySQL).
     pub rows_examined: Option<f64>,
     pub statement: Option<String>,
@@ -70,6 +70,21 @@ pub struct QueryProgress {
 use culprit_protocol::activity::SessionProgressContext;
 
 impl QueryProgress {
+    /// Bind only a running request to its native page-server count. A session is not an individual request.
+    pub fn explain_page_server_reads(&mut self) -> culprit_model::Result<()> {
+        if self.running != Some(true) || self.session_context.is_some() {
+            self.page_server_reads = None;
+            return Ok(());
+        }
+        self.page_server_reads_report = self
+            .page_server_reads
+            .as_deref()
+            .map(culprit_mssql::query_store::page_server_reads::report::explain_request)
+            .transpose()?
+            .map(Box::new);
+        Ok(())
+    }
+
     pub fn unobserved(session: &str, engine: EngineId, taken_at: String) -> QueryProgress {
         QueryProgress {
             session: session.to_string(),

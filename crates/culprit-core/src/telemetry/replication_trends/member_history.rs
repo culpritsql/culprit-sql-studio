@@ -2,9 +2,8 @@
 use super::{CollectionDescription, TelemetryRecord, replication_scope_complete};
 use crate::telemetry::{DiagnosticOriginalRow, ProviderIncidentSource};
 
-pub use culprit_mysql_knowledge::member_history::{
-    ReplicationMemberCondition, ReplicationMemberCounters, ReplicationMemberIdentity, ReplicationMemberInterval,
-    ReplicationMemberReading,
+use culprit_mysql_knowledge::member_history::{
+    ReplicationMemberIdentity, ReplicationMemberInterval, ReplicationMemberReading,
 };
 
 pub(in crate::telemetry) fn member_reading_in_capture(

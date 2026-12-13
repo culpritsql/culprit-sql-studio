@@ -2,6 +2,9 @@ use super::*;
 use crate::reports::fixtures::{ReportFixture, set_section};
 use culprit_core::telemetry::*;
 use culprit_model::{coverage::StateSourceCoverage, time::canonical_time};
+use culprit_mssql::resources::log_rates::{
+    CONFIGURED_LOG_RATES_SOURCE, ConfiguredLogRateLimits, ConfiguredLogRateRead,
+};
 use culprit_protocol::{NativeReadContext, SourcePartition};
 
 fn report() -> Report {

@@ -6,10 +6,10 @@ use crate::retained_synthesis::remap_integrity;
 use culprit_model::engine_access::EngineAccess;
 use culprit_model::message;
 
-use crate::telemetry::{QueryCompilationAnswer, QueryCompilationSelection};
 use culprit_core::analysis::compilation::CompilationEvidence;
 use culprit_model::SourceState;
 use culprit_model::locate_error;
+use culprit_mssql::source_read::query_compilation::{QueryCompilationAnswer, QueryCompilationSelection};
 
 pub fn append(
     originals: &[&dyn OriginalProjection<NativeProjection>],

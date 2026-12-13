@@ -409,6 +409,9 @@ fn export_protocol_declarations() {
     CollectionReadFields::<(), ()>::export(&config).unwrap();
     SourceCompletionFields::<(), (), ()>::export(&config).unwrap();
     CollectionBudget::export(&config).unwrap();
+    crate::DeadlockEvent::export(&config).unwrap();
+    crate::EventHistoryDescription::export(&config).unwrap();
+    crate::ExportedRecord::<()>::export(&config).unwrap();
     TelemetryStream::export(&config).unwrap();
     TelemetrySemantics::export(&config).unwrap();
     ConnectionTestKind::export(&config).unwrap();

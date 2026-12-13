@@ -1,5 +1,7 @@
 //! Authenticated native Settings inputs use the same pure and canonical Gold path without a provider feature.
 
+use culprit_postgres_knowledge::settings::cohort::PostgresSettingsAcquisition;
+
 use super::*;
 use culprit_core::SnapshotDraft;
 use culprit_core::evidence::EvidenceCapture;

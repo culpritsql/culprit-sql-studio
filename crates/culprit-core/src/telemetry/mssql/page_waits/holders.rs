@@ -2,9 +2,6 @@
 
 use crate::telemetry::ActivityObservation;
 mod focus;
-pub use culprit_mssql::request_work::page_waits::holders::{
-    MAX_PAGE_TASK_HOLDER_ROWS, MssqlPageTaskIdentity, PageTaskHolderRelation,
-};
 pub use focus::PageTaskHolderFocus;
 pub type MssqlPageTaskHolder =
     culprit_mssql::request_work::page_waits::holders::MssqlPageTaskHolder<ActivityObservation>;

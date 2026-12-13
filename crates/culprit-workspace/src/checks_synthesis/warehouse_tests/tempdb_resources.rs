@@ -4,6 +4,8 @@
 //! PVS/ADR retention vs tempdb data/log capacity vs XTP metadata memory vs shared PFS/GAM/SGAM,
 //! missing task generations, request reuse, and recovery before enrichment.
 
+use culprit_mssql::request_work::{memory::ExecutionGrantState, task_space::TaskRequestState};
+
 use super::*;
 use crate::capture_fixtures::{
     cleanup::{CleanupCase, cleanup_evidence},

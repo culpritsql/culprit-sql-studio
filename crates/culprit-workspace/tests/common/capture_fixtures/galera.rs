@@ -1,11 +1,9 @@
 //! One original MariaDB node corpus for all offline consumers, without a provider/native qualification claim.
 use super::{
-    CollectionDescription, ExportedRecord, MARIADB_GALERA_FIELDS, MariadbGaleraMetadata, MariadbGaleraPoint,
-    SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord, galera_context,
+    CollectionDescription, ExportedRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+    TelemetryRecord, galera_context,
 };
 pub use crate::fixture_admission::cases::GaleraCase;
-use culprit_core::telemetry::MARIADB_GALERA_SOURCE;
-use culprit_core::telemetry::MysqlDataset;
 use culprit_model::{
     CaptureIdentity,
     coverage::StateSourceCoverage,
@@ -13,6 +11,9 @@ use culprit_model::{
     time::SourceContinuity,
 };
 use culprit_model::{ErrorCode, SourceState};
+use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
+use culprit_mysql_knowledge::galera::MARIADB_GALERA_SOURCE;
+use culprit_mysql_knowledge::galera::{MARIADB_GALERA_FIELDS, MariadbGaleraMetadata, MariadbGaleraPoint};
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 pub fn galera_evidence(case: GaleraCase) -> (CollectionDescription, Vec<TelemetryRecord>) {

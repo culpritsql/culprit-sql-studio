@@ -1,7 +1,7 @@
 #[cfg(test)]
 pub(crate) use crate::analysis::support::counters_may_be_reset;
 pub(crate) use crate::analysis::support::{
-    LargeIncludes, app_queries_in, check_query_plan, counter_days, counter_days_for_rate, counter_rate_per_day,
+    app_queries_in, check_query_plan, counter_days, counter_days_for_rate, counter_rate_per_day,
     counters_may_be_reset_in, counters_measure_a_day_in, create_filtered_index_sql_in, drop_large_includes_in,
     fits_index_filter, large_includes_in, query_impact, severity_for_impact, severity_for_statement_share,
     severity_for_time_of, since_phrase_in, supports_online_index_in, watched_days_in, writes_per_day,
@@ -28,7 +28,7 @@ mod unindexed_fk;
 mod unused_index;
 
 pub(crate) use crate::analysis::checks::mssql::missing_index::{
-    Candidate, MissingIndexCheck, ParameterizedFilter, Remainder, compared_to, is_literal, merge_candidates_in,
+    MissingIndexCheck, ParameterizedFilter, Remainder, compared_to, is_literal, merge_candidates_in,
 };
 #[cfg(test)]
 pub(crate) use crate::analysis::checks::mssql::missing_index::{filter_equalities, merge_candidates, same_literal};

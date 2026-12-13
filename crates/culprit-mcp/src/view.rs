@@ -1073,8 +1073,8 @@ mod tests {
         observed.running = Some(true);
         observed.page_server_reads = Some("9007199254740993".into());
         observed.page_server_reads_report =
-            Some(Box::new(culprit_core::page_server_read_report::PageServerReadExplanation {
-                availability: culprit_core::telemetry::PageServerReadAvailability::Available,
+            Some(Box::new(culprit_mssql_portable::reports::page_reads::PageServerReadExplanation {
+                availability: culprit_mssql_portable::reports::page_reads::PageServerReadAvailability::Available,
                 title: "Native request evidence".into(),
                 summary: "One original request lifetime".into(),
                 metrics: vec![culprit_model::Metric::said_text(

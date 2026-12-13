@@ -8,13 +8,14 @@ use super::{
 use crate::telemetry::{ActivityWaitFocus, ActivityWaitFocusResult};
 use crate::telemetry::{
     BuiltinRecipeSafety, CollectionManifest, CollectionRequest, CollectionSelection, DiagnosticInvestigationIntent,
-    DiagnosticInvestigationLineage, DiagnosticScope, FocusedRecipeKind, MssqlSessionReadWork, NativeReadSettlement,
-    NativeReadWorkIssue, ReadWorkMetrics, RecipeAdmission, RecipeCostReceipt, RecipeCostScope, RecipeDescriptor,
-    RecipeExecutionAdmission, RecipeSelector, RecipeSubject, SnapshotSelectionFocus,
+    DiagnosticInvestigationLineage, DiagnosticScope, FocusedRecipeKind, MssqlSessionReadWork, ReadWorkMetrics,
+    RecipeAdmission, RecipeCostReceipt, RecipeCostScope, RecipeDescriptor, RecipeExecutionAdmission, RecipeSelector,
+    RecipeSubject, SnapshotSelectionFocus,
 };
 use culprit_model::ComponentVersion;
 use culprit_model::native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet};
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
+use culprit_mssql::resources::session_read::{NativeReadSettlement, NativeReadWorkIssue};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::ReadQueryMetrics;
 use culprit_protocol::RecipePurpose;

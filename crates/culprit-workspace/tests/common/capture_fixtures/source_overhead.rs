@@ -37,6 +37,9 @@ pub fn native_source_overhead_read_metrics() -> ReadWorkMetrics {
         NativeActivityIdentity,
         identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     };
+    use culprit_mssql::resources::session_read::{
+        MssqlSessionReadInterval, MssqlSessionReadPoint, NativeReadSettlement,
+    };
     use culprit_protocol::{NativeReadContext, SourcePartition};
     let mut metrics = source_overhead_read_metrics();
     let context = NativeReadContext {

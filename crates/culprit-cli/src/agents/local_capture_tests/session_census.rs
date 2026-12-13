@@ -234,10 +234,10 @@ async fn recent_client_group_omission_counts_use_the_existing_response_cap_witho
             else {
                 unreachable!()
             };
-            let Some(MssqlIdleSessionConnection::Observed { connection_id, .. }) = &mut native.idle_connection else {
-                unreachable!()
-            };
-            *connection_id = format!("37dd5a75-5bb6-4487-89a7-{index:012}");
+            let mut connection = json!(native.idle_connection);
+            assert_eq!(connection["state"], "observed");
+            connection["connection_id"] = json!(format!("37dd5a75-5bb6-4487-89a7-{index:012}"));
+            native.idle_connection = serde_json::from_value(connection).unwrap();
             TelemetryRecord::from(row)
         })
         .collect::<Vec<_>>();

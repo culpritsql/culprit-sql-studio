@@ -1,6 +1,6 @@
 use super::{
-    ActivityObservation, ActivitySessionContext, CachedStatementContext, ChangeEvent, DerivedIncidentMessages,
-    Deserialize, Finding, IncidentHistoryEntry, Result, Serialize, TS, TelemetryRecord, invalid,
+    ActivityObservation, ActivitySessionContext, ChangeEvent, DerivedIncidentMessages, Deserialize, Finding,
+    IncidentHistoryEntry, Result, Serialize, TS, TelemetryRecord, invalid,
 };
 use culprit_model::{
     ActivityKey,
@@ -9,6 +9,7 @@ use culprit_model::{
     plan::{ActivityClient, DefinitionPayload},
     time::TelemetryInterval,
 };
+use culprit_mssql::plan_cache::runtime::CachedStatementContext;
 use culprit_protocol::{
     ActivityWaitOwner, DiagnosticEvidenceRef, IncidentDatabaseSelector, NativeRecordIdentity,
     derived_diagnosis::{DerivedCause, DerivedDiagnosisDescription, DerivedQuery},

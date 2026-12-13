@@ -1,5 +1,8 @@
 use super::*;
 use culprit_model::{error_detail::DeliveryProblem, plan::digest};
+use culprit_postgres_knowledge::{
+    family::maintenance_command::MaintenanceCommand, maintenance_progress::PostgresMaintenanceWork,
+};
 use culprit_protocol::TelemetryStream;
 use std::collections::BTreeSet;
 

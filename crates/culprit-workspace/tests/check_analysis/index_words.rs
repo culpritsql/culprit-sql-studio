@@ -1764,8 +1764,9 @@ verify: Re-scan after migrating shop.ticket_events.event_guid to `binary(16)`: t
         target.foreign_keys.clone_from(&s.foreign_keys);
         // YSQL's indexes say how DocDB shards them, or nothing is judged.
         for i in &mut target.indexes {
-            i.docdb = (engine == culprit_portable_roster::engine_ids::YUGABYTE)
-                .then(|| culprit_core::signals::DocdbIndex { hash_columns: Vec::new(), tablets: Some(1) });
+            i.docdb = (engine == culprit_portable_roster::engine_ids::YUGABYTE).then(|| {
+                culprit_yugabyte_knowledge::catalog_scan::DocdbIndex { hash_columns: Vec::new(), tablets: Some(1) }
+            });
         }
         pin("unindexed-fk", &target, "unindexed-fk:uuid-text:shop.ticket_events(event_guid)", expected);
     }
@@ -1854,13 +1855,13 @@ caveat: Missing-index suggestions are per-query and ignore the cost of maintaini
     );
     let m = s.missing_indexes.iter_mut().find(|m| m.table == "order_items").unwrap();
     m.include = names(&["a1", "a2", "a3", "a4", "a5", "a6", "a7"]);
-    s.tuning = Some(culprit_core::TuningAdvice {
-        recommendations: vec![culprit_core::TuningRecommendation {
+    s.tuning = Some(culprit_mssql::workload_advice::TuningAdvice {
+        recommendations: vec![culprit_mssql::workload_advice::TuningRecommendation {
             name: "IR_1".into(),
             kind: "CreateIndex".into(),
             state: Some("Active".into()),
             score: Some(64.0),
-            index: Some(culprit_core::RecommendedIndex {
+            index: Some(culprit_mssql::workload_advice::RecommendedIndex {
                 schema: "shop".into(),
                 table: "order_items".into(),
                 name: Some("nci_wi_order_items_1".into()),

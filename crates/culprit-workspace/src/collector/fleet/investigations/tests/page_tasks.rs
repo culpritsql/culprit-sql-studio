@@ -1,5 +1,7 @@
 //! Existing scheduler/Outbox owners run sealed synthetic native facts. These are not native cost approvals.
 
+use culprit_mssql::request_work::mssql_request_statement_identity;
+
 use super::{
     runtime::Runtime,
     support::{Frame, Harness, capture_frame},

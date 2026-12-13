@@ -1,8 +1,7 @@
-use super::{
-    CachedStatementRuntime, CompletedSpillReference, ObjectDefinitionRecord, Result, TelemetryRecord, invalid,
-};
+use super::{CompletedSpillReference, ObjectDefinitionRecord, Result, TelemetryRecord, invalid};
 use culprit_model::locate_error;
 use culprit_model::plan::digest;
+use culprit_mssql::plan_cache::runtime::CachedStatementRuntime;
 use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity, TelemetryStream};
 
 /// The storage owner authenticates these original rows. Pure validation also checks their canonical receipt binding.

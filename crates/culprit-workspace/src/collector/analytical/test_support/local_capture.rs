@@ -274,7 +274,7 @@ fn selection(source: &CollectionDescription) -> CollectionSelection {
             focus: Box::new(SourceReadFocus::for_metadata_lock_request(result.request.focus.clone()).unwrap()),
             execution: Box::new(
                 SourceReadExecutionScope::from_context(
-                    SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext),
+                    source.observation.source_read_question().expect("a captured metadata-lock question"),
                     &header.execution,
                 )
                 .unwrap(),

@@ -1,11 +1,9 @@
 //! One exact original population, shared by SDK and both physical warehouse codecs.
 use super::{
-    CollectionDescription, MeasurementScope, PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE_PROPERTY,
-    PERFORMANCE_COUNTER_ROWS_PROPERTY, ResetMarker, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+    CollectionDescription, MeasurementScope, ResetMarker, SnapshotDataset, SourceObservation, StateSnapshotDescription,
     TelemetryRecord,
 };
 pub use crate::fixture_admission::cases::DatabasePerformanceCounterCase;
-use culprit_core::telemetry::{DATABASE_PERFORMANCE_COUNTER_PROFILE, DATABASE_PERFORMANCE_NAME_PROPERTY};
 use culprit_model::{
     coverage::StateSourceCoverage,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
@@ -13,6 +11,10 @@ use culprit_model::{
     plan::digest,
     runtime_measurement::MeasurementValue,
     time::SourceContinuity,
+};
+use culprit_mssql::resources::performance::{DATABASE_PERFORMANCE_COUNTER_PROFILE, DATABASE_PERFORMANCE_NAME_PROPERTY};
+use culprit_mssql::resources::performance::{
+    PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE_PROPERTY, PERFORMANCE_COUNTER_ROWS_PROPERTY,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::SourcePartition;

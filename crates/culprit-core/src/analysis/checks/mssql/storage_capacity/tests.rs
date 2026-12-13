@@ -3,6 +3,7 @@ use crate::{SnapshotDraft as Snapshot, operations::SpaceUsage};
 use culprit_model::coverage::StateSourceCoverage;
 use culprit_model::{FileKind, resources::FileScope};
 use culprit_mssql::pressure_checks::storage_capacity::{CAPACITY_ATTENTION_PERCENT, CAPACITY_WARNING_PERCENT};
+use culprit_mssql::resources::space::{OperationalSpace, StoragePopulation};
 use culprit_protocol::ObservationReadContext;
 
 fn findings(snapshot: &Snapshot) -> Vec<Finding> {

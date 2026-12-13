@@ -1,6 +1,8 @@
 //! An original lock incident is independent evidence alongside the completed scalar access work.
 //! Fixture coordination never turns client submission, elapsed time or a plan shape into lock ownership.
 
+use culprit_mssql::plan_cache::runtime::CachedStatementContext;
+
 use super::*;
 use culprit_model::{ActivityScopeBasis, NativeActivityIdentity, Severity};
 use culprit_mssql_provider::native_test_support::HeldBlocker;

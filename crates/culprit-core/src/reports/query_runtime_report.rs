@@ -3,6 +3,8 @@
 #[cfg(test)]
 export_bindings!(QueryRuntimeFragmentEntry, QueryRuntimeFragmentReport,);
 
+use culprit_mssql::query_store::page_server_reads::PageServerReadStatistics;
+
 use crate::telemetry::*;
 use culprit_model::coverage::SourceState;
 use culprit_model::runtime_measurement::NativeMeasurementKey;
@@ -22,7 +24,8 @@ pub struct QueryRuntimeFragmentEntry {
     pub metrics: Vec<QueryRuntimeFragmentMetric>,
     /// Existing five native page-server statistics retain their independent availability and units.
     pub page_server_reads: Option<Box<PageServerReadStatistics>>,
-    pub page_server_explanation: Option<Box<crate::page_server_read_report::PageServerReadExplanation>>,
+    pub page_server_explanation:
+        Option<Box<culprit_mssql::query_store::page_server_reads::report::PageServerReadExplanation>>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]

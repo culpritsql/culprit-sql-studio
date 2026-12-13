@@ -1,9 +1,8 @@
 //! Controlled native maintenance points exercise archive semantics, never production work authority.
 use super::{
     ActivityRequestFocus, CollectionDescription, CollectionRequest, CollectionSelection, ExportedRecord,
-    FocusedRequestResult, MaintenanceCommand, PostgresIndexBuildProgress, PostgresMaintenanceProgressObservation,
-    PostgresMaintenanceWork, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
-    YsqlIndexBuildProgress, YsqlMaintenanceProgressObservation, bind_postgres_maintenance, bind_yugabyte_maintenance,
+    FocusedRequestResult, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
+    bind_postgres_maintenance, bind_yugabyte_maintenance,
 };
 use crate::capture_fixtures::{activity::activity_observation, fixture};
 use culprit_model::{
@@ -16,10 +15,17 @@ use culprit_model::{
     time::SourceContinuity,
 };
 use culprit_model::{EngineId, MeasurementScope};
+use culprit_postgres_knowledge::{
+    family::maintenance_command::MaintenanceCommand,
+    maintenance_progress::{
+        PostgresIndexBuildProgress, PostgresMaintenanceProgressObservation, PostgresMaintenanceWork,
+    },
+};
 use culprit_protocol::{
     ActivityPopulation, ActivitySnapshotDescription, CollectionBudget, CollectionSubject, DiagnosticEvidenceRef,
     SourcePartition,
 };
+use culprit_yugabyte_knowledge::maintenance_progress::{YsqlIndexBuildProgress, YsqlMaintenanceProgressObservation};
 mod non_index;
 
 pub fn maintenance_progress_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {

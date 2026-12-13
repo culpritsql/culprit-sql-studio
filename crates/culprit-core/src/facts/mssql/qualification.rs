@@ -1,6 +1,8 @@
 //! Project the original sealed capture into the SQL Server qualification policy.
+
 use crate::{RecipeQualificationAssessment, telemetry::*};
 use culprit_model::error::Result;
+use culprit_mssql::resources::session_read::NativeSessionIntervalSummary;
 use culprit_mssql::resources::session_read::qualification::{measurement_interval, qualification_gaps};
 
 pub fn assess_recipe_qualification(

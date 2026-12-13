@@ -1,8 +1,4 @@
-use super::{
-    FocusedRequestResult, MaintenanceCommand, MaintenanceProgressSnapshot, PostgresIndexBuildProgress,
-    PostgresMaintenanceProgressObservation, PostgresMaintenanceWork, YsqlIndexBuildProgress,
-    YsqlMaintenanceProgressObservation, explain, t,
-};
+use super::{FocusedRequestResult, MaintenanceProgressSnapshot, explain, t};
 use crate::facts::{EngineFact, PostgresFact};
 use culprit_model::DatabaseIdentity;
 use culprit_model::coverage::SourceState;
@@ -14,7 +10,14 @@ use culprit_model::{
         FocusedRequestBinding, FocusedRequestMembership, NativeIdentity, SharedResourceIdentity, SharedResourceKind,
     },
 };
+use culprit_postgres_knowledge::{
+    family::maintenance_command::MaintenanceCommand,
+    maintenance_progress::{
+        PostgresIndexBuildProgress, PostgresMaintenanceProgressObservation, PostgresMaintenanceWork,
+    },
+};
 use culprit_protocol::{NativeReadContext, SourcePartition};
+use culprit_yugabyte_knowledge::maintenance_progress::{YsqlIndexBuildProgress, YsqlMaintenanceProgressObservation};
 
 mod waits;
 

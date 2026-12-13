@@ -1,5 +1,7 @@
 //! Actual controller/scheduler/Outbox ownership with controlled native facts; no test approves native source cost.
 
+use culprit_mssql::source_read::temporary::{TemporaryResourceContribution, TemporaryResourceMechanism};
+
 use super::*;
 use crate::capture_fixtures::temporary_resources::temporary_resource_basis;
 use crate::capture_fixtures::temporary_resources::temporary_resource_result;

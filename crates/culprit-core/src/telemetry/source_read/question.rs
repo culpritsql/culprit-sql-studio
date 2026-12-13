@@ -1,11 +1,10 @@
 //! A source question is an admitted read, not evidence that the read took place.
 //! Native catalogs own the selector, execution authority and prompt for each question.
-use super::{
-    CollectionDescription, Deserialize, MysqlQuestion, NativeReadContext, Result, Serialize, SourceReadPrerequisite, TS,
-};
+use super::{CollectionDescription, Deserialize, NativeReadContext, Result, Serialize, SourceReadPrerequisite, TS};
 use crate::telemetry::{RecipeSelector, SnapshotDataset, TelemetryCollection};
 use culprit_model::i18n::Message;
 use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_mysql_knowledge::source_question::MysqlQuestion;
 use culprit_postgres_portable::capture::PostgresQuestion;
 
 #[derive(Clone, Copy, PartialEq, Eq)]

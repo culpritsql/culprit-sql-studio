@@ -49,6 +49,7 @@ fn request() -> CollectionRequest {
 #[test]
 fn a_valid_header_cannot_fall_back_to_a_builtin_outside_the_supplied_roster() {
     use culprit_core::telemetry::*;
+    use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
     use culprit_protocol::CollectionSubject;
 
     let (source, _) = crate::common::runtime_distributions::runtime_distribution_evidence_cases().remove(2);
@@ -73,6 +74,7 @@ fn a_valid_header_cannot_fall_back_to_a_builtin_outside_the_supplied_roster() {
 #[test]
 fn empty_capture_headers_cannot_publish_a_foreign_dataset() {
     use culprit_core::telemetry::*;
+    use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
     use culprit_protocol::{CollectionSubject, CollectionTarget};
 
     let (owned, rows) = crate::common::runtime_distributions::runtime_distribution_evidence_cases().remove(2);
@@ -110,6 +112,7 @@ fn foreign_rows_are_refused_during_append_and_record_reopen() {
     use crate::common::runtime_distributions::runtime_distribution_evidence_cases;
     use culprit_core::telemetry::*;
     use culprit_model::plan::digest;
+    use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
     use culprit_protocol::{CollectionSubject, DiagnosticEvidenceRef};
 
     let (source, rows) = runtime_distribution_evidence_cases().remove(0);
@@ -237,7 +240,8 @@ fn final_header_verification_rejects_clock_member_source_byte_hash_and_count_tam
                 match change {
                     "clock" => point.observed_at = "2020-01-01T12:00:02Z".into(),
                     "member" => {
-                        point.member = culprit_core::engines::ysql_node_member("11111111111111111111111111111111")
+                        point.member =
+                            culprit_yugabyte_knowledge::statements::node_member("11111111111111111111111111111111")
                     }
                     "source" => row.source.0.push_str("-tampered"),
                     _ => unreachable!(),
@@ -357,6 +361,7 @@ fn paged_snapshots_stream_before_counts_exist_and_commit_only_with_matching_fina
 fn object_definition_stream_counts_and_seals_typed_versions_without_becoming_an_operational_sample() {
     use culprit_core::telemetry::*;
     use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
+    use culprit_mssql::catalog::{columns::MssqlColumnDefinition, foreign_keys::MssqlForeignKey};
     use culprit_protocol::TelemetryStream;
     let foreign_key: MssqlForeignKey = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),

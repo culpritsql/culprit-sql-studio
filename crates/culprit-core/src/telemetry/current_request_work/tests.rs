@@ -1,8 +1,7 @@
 use super::{
     ActivityKey, CollectionDescription, CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, FocusedRequestResult,
-    MysqlCurrentRequestWork, MysqlCurrentRequestWorkObservation, MysqlStageEvent, MysqlStageObservation,
-    MysqlStageUnavailable, NativeIdentity, SnapshotDataset, StateSnapshotDescription, StateSourceCoverage,
-    bind_mysql_request_work, mysql_request_work_fits_source,
+    NativeIdentity, SnapshotDataset, StateSnapshotDescription, StateSourceCoverage, bind_mysql_request_work,
+    mysql_request_work_fits_source,
 };
 use crate::telemetry::{
     ActivityRequestFocus, CollectionRequest, CollectionSelection, ExportedRecord, SnapshotSelectionFocus,
@@ -15,6 +14,10 @@ use culprit_model::{
     identity::{FocusedRequestBinding, FocusedRequestMembership},
     native_counters::{CounterUnit, NativeCounterSample},
     plan::{REDACTION_VERSION, digest},
+};
+use culprit_mysql_knowledge::request_work::{
+    MysqlCurrentRequestWork, MysqlCurrentRequestWorkObservation, MysqlStageEvent, MysqlStageObservation,
+    MysqlStageUnavailable,
 };
 use culprit_protocol::{ActivityPopulation, ActivitySnapshotDescription};
 use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, SourcePartition};

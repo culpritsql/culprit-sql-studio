@@ -3082,7 +3082,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
     def test_fact_facade_requires_the_enum_from_its_own_knowledge_package(self):
         facade = self.write(
             "crates/culprit-core/src/facts/clickhouse.rs",
-            "pub use culprit_clickhouse_knowledge::evidence::ClickhouseFact;",
+            "use culprit_clickhouse_knowledge::evidence::ClickhouseFact;",
         )
         knowledge = "crates/engines/clickhouse/knowledge/"
         self.write(knowledge + "Cargo.toml", '[package]\nname = "culprit-clickhouse-knowledge"')
@@ -3095,16 +3095,18 @@ class ArchitectureCeilingTests(unittest.TestCase):
 
         verify()
         for invalid in (
-            "pub use other_knowledge::evidence::ClickhouseFact;",
+            "use other_knowledge::evidence::ClickhouseFact;",
+            "pub use culprit_clickhouse_knowledge::evidence::ClickhouseFact;",
+            "pub enum ClickhouseFact { Local }",
             facade.read_text() + "\npub enum ClickhouseFact {}",
         ):
             with self.subTest(invalid=invalid):
                 facade.write_text(invalid)
-                with self.assertRaisesRegex(RuntimeError, "must define exactly one pub enum"):
+                with self.assertRaisesRegex(RuntimeError, "must bind ClickhouseFact to its Knowledge declaration"):
                     verify()
-        facade.write_text("pub use culprit_clickhouse_knowledge::evidence::ClickhouseFact;")
+        facade.write_text("use culprit_clickhouse_knowledge::evidence::ClickhouseFact;")
         typed_fact.write_text("pub type ClickhouseFact = String;")
-        with self.assertRaisesRegex(RuntimeError, "must define exactly one pub enum"):
+        with self.assertRaisesRegex(RuntimeError, "must bind ClickhouseFact to its Knowledge declaration"):
             verify()
         typed_fact.write_text("#[serde(untagged)]\npub enum ClickhouseFact { Sample }")
         with self.assertRaisesRegex(RuntimeError, r"serde\(untagged\) forbidden"):
@@ -3121,11 +3123,11 @@ class ArchitectureCeilingTests(unittest.TestCase):
         native = self.write(knowledge + "src/facts.rs", "pub enum PostgresFact<Actor> { Sample(Actor) }")
         BOUNDARIES.verify_engine_fact_catalogs(self.root, BOUNDARIES.RustSources(self.root))
         native.write_text("pub type PostgresFact<Actor> = Actor;")
-        with self.assertRaisesRegex(RuntimeError, "must define exactly one pub enum"):
+        with self.assertRaisesRegex(RuntimeError, "must bind PostgresFact to its Knowledge declaration"):
             BOUNDARIES.verify_engine_fact_catalogs(self.root, BOUNDARIES.RustSources(self.root))
         native.write_text("pub enum PostgresFact<Actor> { Sample(Actor) }")
         facade.write_text("pub type PostgresFact = culprit_other_knowledge::facts::PostgresFact<Actor>;")
-        with self.assertRaisesRegex(RuntimeError, "must define exactly one pub enum"):
+        with self.assertRaisesRegex(RuntimeError, "must bind PostgresFact to its Knowledge declaration"):
             BOUNDARIES.verify_engine_fact_catalogs(self.root, BOUNDARIES.RustSources(self.root))
 
     def test_foundation_protocol_refuses_an_engine_variant(self):

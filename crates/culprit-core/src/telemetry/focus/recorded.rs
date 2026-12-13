@@ -4,9 +4,10 @@ use super::{
 };
 use crate::facts::ClickHouseInvestigationSelection;
 use crate::telemetry::{
-    ClickHouseInvestigation, CollectionSelection, DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticScope,
-    DiagnosticSignal, DiagnosticSourceKind, ExportedRecord, FocusedRecipeKind, RecipeSelector,
+    CollectionSelection, DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticScope, DiagnosticSignal,
+    DiagnosticSourceKind, ExportedRecord, FocusedRecipeKind, RecipeSelector,
 };
+use culprit_clickhouse_knowledge::evidence::ClickHouseInvestigation;
 use culprit_clickhouse_knowledge::health::original::recorded_execution_target;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

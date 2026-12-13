@@ -1,10 +1,14 @@
 use super::{
-    CollectionDescription, MysqlEventCatalogLayout, MysqlEventSchedulerSetting, MysqlEventStatus, MysqlEventType,
-    MysqlEventsMetadata, MysqlEventsSnapshot, MysqlScheduledEvent, SnapshotDataset, SourceContinuity,
-    SourceObservation, StateSnapshotDescription, StateSourceCoverage, reopen_mysql_events,
+    CollectionDescription, MysqlEventsSnapshot, SnapshotDataset, SourceContinuity, SourceObservation,
+    StateSnapshotDescription, StateSourceCoverage, reopen_mysql_events,
 };
-use crate::telemetry::{ExportedRecord, MYSQL_SCHEDULED_EVENTS_SOURCE, TelemetryRecord};
+use crate::telemetry::{ExportedRecord, TelemetryRecord};
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use culprit_mysql_knowledge::jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE;
+use culprit_mysql_knowledge::jobs::{
+    MysqlEventCatalogLayout, MysqlEventSchedulerSetting, MysqlEventStatus, MysqlEventType, MysqlEventsMetadata,
+    MysqlScheduledEvent,
+};
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 fn read() -> MysqlEventsSnapshot {
     let point = MysqlScheduledEvent {

@@ -1,4 +1,3 @@
-use super::{PageServerReadAvailability, PageServerReadStatistics, PageServerReadSummary};
 use crate::telemetry::RuntimeMeasurementExt;
 use crate::telemetry::{
     CapturedReadRef, CapturedRecordReference, CapturedStreamRows, CollectionDescription, ExportedRecord,
@@ -9,6 +8,10 @@ use culprit_model::{CaptureIdentity, CaptureRevision, SourceContinuity, Telemetr
 use culprit_model::{
     plan::digest,
     runtime_measurement::{NativeMeasurementKey, StatementReferences},
+};
+use culprit_mssql::query_store::page_server_reads::PageServerProperty;
+use culprit_mssql::query_store::page_server_reads::{
+    PageServerReadAvailability, PageServerReadStatistics, PageServerReadSummary,
 };
 use culprit_protocol::{QueryHistoryDescription, QueryHistoryPopulationBinding};
 use culprit_protocol::{SourcePartition, TelemetryStream};

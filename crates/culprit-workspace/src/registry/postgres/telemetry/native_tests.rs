@@ -1,5 +1,9 @@
 //! Full capture uses the common controller and files, not a provider-specific export path.
 
+use culprit_postgres_knowledge::retention::{
+    CleanupHorizon, RetentionCoverage, RetentionSnapshot, RetentionSourceCoverage,
+};
+
 use super::*;
 use crate::collector::capture::SourceFactory;
 use crate::collector::capture::collect_once;

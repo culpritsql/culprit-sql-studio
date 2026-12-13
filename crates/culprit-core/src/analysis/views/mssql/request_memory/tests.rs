@@ -6,6 +6,7 @@ use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     plan::{DefinitionPayload, PayloadUnavailable},
 };
+use culprit_mssql::request_work::memory::{ExecutionGrantQueue, ExecutionGrantState, RequestGrantAssociation};
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_protocol::{NativeReadContext, SourcePartition};
 use serde_json::json;

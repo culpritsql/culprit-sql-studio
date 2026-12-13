@@ -1,21 +1,21 @@
 //! Controlled native-shaped Agent facts exercise transport, not native cost or production availability.
-use super::{
-    CollectionDescription, MssqlAgentAccess, MssqlAgentAvailability, MssqlAgentCapability, MssqlAgentContext,
-    MssqlAgentContextBound, MssqlAgentHistory, MssqlAgentJob, MssqlAgentJobActivity, MssqlAgentJobsMetadata,
-    MssqlAgentMetadataRecheck, MssqlAgentObject, MssqlAgentService, MssqlAgentSession, MssqlAgentStep,
-    MssqlAgentVisibility, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
-};
+use super::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 pub use crate::fixture_admission::cases::MssqlAgentJobsCase;
-use culprit_core::telemetry::{
-    MSSQL_AGENT_CONTEXT_SOURCE, MSSQL_AGENT_HISTORY_SOURCE, MSSQL_AGENT_JOBS_SOURCE, MSSQL_AGENT_SOURCES,
-    MSSQL_AGENT_STEPS_SOURCE,
-};
 use culprit_model::{DatabaseIdentity, ErrorCode};
 use culprit_model::{
     coverage::StateSourceCoverage,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     plan::digest,
     time::SourceContinuity,
+};
+use culprit_mssql::agent_jobs::{
+    CONTEXT as MSSQL_AGENT_CONTEXT_SOURCE, HISTORY as MSSQL_AGENT_HISTORY_SOURCE, JOBS as MSSQL_AGENT_JOBS_SOURCE,
+    SOURCES as MSSQL_AGENT_SOURCES, STEPS as MSSQL_AGENT_STEPS_SOURCE,
+};
+use culprit_mssql::agent_jobs::{
+    MssqlAgentAccess, MssqlAgentAvailability, MssqlAgentCapability, MssqlAgentContext, MssqlAgentContextBound,
+    MssqlAgentHistory, MssqlAgentJob, MssqlAgentJobActivity, MssqlAgentJobsMetadata, MssqlAgentMetadataRecheck,
+    MssqlAgentObject, MssqlAgentService, MssqlAgentSession, MssqlAgentStep, MssqlAgentVisibility,
 };
 use culprit_protocol::{CollectionTarget, SourcePartition};
 

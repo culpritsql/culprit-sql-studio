@@ -7,9 +7,7 @@ use culprit_mssql::backup_history::BackupHistoryCoverage;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionStop;
 
-pub use culprit_mssql::backup_history::{
-    MAX_ROWS as MAX_MSSQL_BACKUP_HISTORY_ROWS, MssqlBackupHistoryObservation, SOURCE as MSSQL_BACKUP_HISTORY_SOURCE,
-};
+use culprit_mssql::backup_history::{MssqlBackupHistoryObservation, SOURCE as MSSQL_BACKUP_HISTORY_SOURCE};
 use culprit_mssql_portable::reports::backup::MssqlBackupHistoryScope;
 
 pub(crate) fn backup_history_point_fits_source(

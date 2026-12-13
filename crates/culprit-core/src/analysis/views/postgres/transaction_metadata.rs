@@ -1,5 +1,7 @@
 //! Bind the closed original answer to the owner's pure transaction-metadata interpretation.
 
+use culprit_postgres_knowledge::transaction_metadata::{TransactionMetadataAnswer, report::TransactionMetadataReport};
+
 use crate::telemetry::*;
 use culprit_model::Result;
 use culprit_model::error_detail::CollectionStop;

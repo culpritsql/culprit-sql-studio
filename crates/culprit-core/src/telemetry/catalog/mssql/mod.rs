@@ -3,7 +3,6 @@
 use super::{CollectionStop, Result};
 
 mod projection;
-pub use projection::MssqlIndexPresentation;
 
 pub(crate) trait MssqlDefinitionFact {
     fn definition_key(&self) -> Result<String>;

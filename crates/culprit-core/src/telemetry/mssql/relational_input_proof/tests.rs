@@ -1,13 +1,11 @@
 use super::{
-    CollectionDescription, MAX_MSSQL_RELATIONAL_INPUT_BINDINGS, MAX_MSSQL_RELATIONAL_INPUT_PROOF_BYTES,
-    MssqlCachedDefinition, MssqlRelationalInputBinding, MssqlRelationalInputProof, MssqlRetainedPlanDefinition,
-    SnapshotDataset, cached_plan_proofs_match, cached_relational_inputs_match, retained_relational_inputs_match,
+    CollectionDescription, MssqlCachedDefinition, MssqlRetainedPlanDefinition, SnapshotDataset,
+    cached_plan_proofs_match, cached_relational_inputs_match, retained_relational_inputs_match,
 };
 use crate::telemetry::{
-    CachedStatementContext, ObjectDefinitionFact, ObjectDefinitionRecord, PagedSnapshotDescription, SourceObservation,
+    ObjectDefinitionFact, ObjectDefinitionRecord, PagedSnapshotDescription, SourceObservation,
     StateSnapshotDescription, TelemetryRecord,
 };
-use crate::telemetry::{MssqlCachedPayload, MssqlModuleParameters};
 use culprit_model::SharedResourceKind;
 use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage};
@@ -16,6 +14,12 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     workload::StatementOrigin,
 };
+use culprit_mssql::plan_cache::definitions::{
+    MAX_MSSQL_RELATIONAL_INPUT_BINDINGS, MAX_MSSQL_RELATIONAL_INPUT_PROOF_BYTES, MssqlRelationalInputBinding,
+    MssqlRelationalInputProof,
+};
+use culprit_mssql::plan_cache::definitions::{MssqlCachedPayload, MssqlModuleParameters};
+use culprit_mssql::plan_cache::runtime::CachedStatementContext;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlCurrentTypeSchema;
 use culprit_mssql_portable::plan::MssqlCurrentTypeSchemaStatus;

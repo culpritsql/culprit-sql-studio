@@ -1,13 +1,13 @@
-use super::{
-    ExecutionGrantObservation, ExecutionGrantQueue, ExecutionGrantResourceObservation, ExecutionGrantState,
-    NativeReadContext, RequestGrantAssociation, RequestMemorySnapshot,
-};
+use super::{ExecutionGrantObservation, NativeReadContext, RequestMemorySnapshot};
 use crate::telemetry::TelemetryRecord;
 use culprit_model::MeasurementScope;
 use culprit_model::SharedResourceKind;
 use culprit_model::identity::DatabaseIdentity;
 use culprit_model::plan::{ActivityClient, DefinitionPayload, REDACTION_VERSION};
 use culprit_model::{ActivityScopeBasis, NativeIdentity, SharedResourceIdentity};
+use culprit_mssql::request_work::memory::{
+    ExecutionGrantQueue, ExecutionGrantResourceObservation, ExecutionGrantState, RequestGrantAssociation,
+};
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 

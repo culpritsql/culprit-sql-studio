@@ -1500,18 +1500,19 @@ mod tests {
             let mut r = fixture_report(id, 60);
             r.snapshot.taken_at = at.into();
             r.snapshot.server.started_at = Some("2026-10-01T00:00:00Z".into());
-            r.snapshot.indexes[0].contention = Some(culprit_core::IndexContention {
-                source_owner: Some(culprit_model::identity::SharedResourceIdentity {
-                    engine: engine_ids::MSSQL,
-                    kind: culprit_model::identity::SharedResourceKind::Node,
-                    namespace: culprit_model::identity::NativeIdentity::new("controlled-native-cluster"),
-                    native: culprit_model::identity::NativeIdentity::new("controlled-native-member"),
-                }),
-                reset: culprit_model::time::ResetMarker::Generation("controlled-native-index-generation".into()),
-                row_lock_waits: 1.0,
-                row_lock_wait_ms: 13_000.0,
-                ..Default::default()
-            });
+            r.snapshot.indexes[0].contention =
+                Some(culprit_mssql::catalog::index_operations::contention::IndexContention {
+                    source_owner: Some(culprit_model::identity::SharedResourceIdentity {
+                        engine: engine_ids::MSSQL,
+                        kind: culprit_model::identity::SharedResourceKind::Node,
+                        namespace: culprit_model::identity::NativeIdentity::new("controlled-native-cluster"),
+                        native: culprit_model::identity::NativeIdentity::new("controlled-native-member"),
+                    }),
+                    reset: culprit_model::time::ResetMarker::Generation("controlled-native-index-generation".into()),
+                    row_lock_waits: 1.0,
+                    row_lock_wait_ms: 13_000.0,
+                    ..Default::default()
+                });
             r
         };
         let old = make("20261018T100000", "2026-10-18T10:00:00Z");

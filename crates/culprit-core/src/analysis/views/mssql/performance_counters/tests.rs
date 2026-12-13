@@ -1,12 +1,7 @@
 use super::{
-    CollectionDescription, DATABASE_PERFORMANCE_COUNTER_PROFILE, DATABASE_PERFORMANCE_NAME_PROPERTY,
-    MSSQL_RESOURCE_GOVERNOR_COUNTER_KIND, MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE,
-    MSSQL_RESOURCE_GOVERNOR_REQUEST_PROPERTY, PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE,
-    PERFORMANCE_COUNTER_PROFILE_PROPERTY, PERFORMANCE_COUNTER_ROWS_PROPERTY, PerformanceCounterEvidence,
-    PerformanceCounterReport, Result, Snapshot, SnapshotDataset, SourceObservation, SourceOutcome,
-    StateSnapshotDescription, explain_in, explain_snapshot_in,
+    CollectionDescription, PerformanceCounterEvidence, PerformanceCounterReport, Result, Snapshot, SnapshotDataset,
+    SourceObservation, SourceOutcome, StateSnapshotDescription, explain_in, explain_snapshot_in,
 };
-use crate::PerformanceCounterAvailability;
 use culprit_model::MeasurementScope;
 use culprit_model::{coverage::SourceState, t, time::ResetMarker};
 use culprit_model::{
@@ -19,6 +14,13 @@ use culprit_model::{
     plan::digest,
     runtime_measurement::MeasurementValue,
     time::SourceContinuity,
+};
+use culprit_mssql::resources::performance::report::PerformanceCounterAvailability;
+use culprit_mssql::resources::performance::{
+    DATABASE_PERFORMANCE_COUNTER_PROFILE, DATABASE_PERFORMANCE_NAME_PROPERTY, MSSQL_RESOURCE_GOVERNOR_COUNTER_KIND,
+    MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE, MSSQL_RESOURCE_GOVERNOR_REQUEST_PROPERTY,
+    PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE, PERFORMANCE_COUNTER_PROFILE_PROPERTY,
+    PERFORMANCE_COUNTER_ROWS_PROPERTY,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};

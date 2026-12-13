@@ -1,5 +1,7 @@
 //! Existing archive staging/projection/EOF proofs exercise the actual resource+window service; no native source runs.
 
+use culprit_clickhouse_knowledge::evidence::ClickHouseObservation;
+
 use super::lifecycle::fixture::Fixture;
 use super::*;
 use culprit_core::{telemetry::*, *};
@@ -672,7 +674,7 @@ async fn clickhouse_window_refuses_families_that_disagree_on_the_captured_popula
         declared_source,
         second.identity().key().unwrap(),
         ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(
-            culprit_core::facts::ClickhouseFact::Observation(Box::new(second)),
+            culprit_clickhouse_knowledge::evidence::ClickhouseFact::Observation(Box::new(second)),
         )),
     )));
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };

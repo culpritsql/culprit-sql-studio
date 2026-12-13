@@ -1,7 +1,6 @@
 use super::{
-    CollectionDescription, MSSQL_SCHEDULER_FIELDS, MSSQL_SCHEDULER_OBJECT, MssqlNativeFieldKind, Result,
-    SchedulerReport, Snapshot, SnapshotDataset, SourceObservation, StateSnapshotDescription, explain_snapshot,
-    explain_source,
+    CollectionDescription, Result, SchedulerReport, Snapshot, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, explain_snapshot, explain_source,
 };
 use crate::Pressure;
 use culprit_model::{MeasurementScope, t};
@@ -15,6 +14,9 @@ use culprit_model::{
 use culprit_model::{
     coverage::{SourceOutcome, SourceState},
     time::ResetMarker,
+};
+use culprit_mssql::resources::{
+    MSSQL_SCHEDULER_OBJECT, native_fields::MssqlNativeFieldKind, schedulers::MSSQL_SCHEDULER_FIELDS,
 };
 use culprit_protocol::{CollectionTarget, SourcePartition};
 use std::collections::BTreeMap;

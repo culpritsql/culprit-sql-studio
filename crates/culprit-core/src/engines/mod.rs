@@ -28,11 +28,9 @@ pub(crate) mod yugabyte;
 use culprit_model::IndexVisibility;
 #[cfg(test)]
 pub(crate) use culprit_mssql_portable::mssql_statement_keywords;
-pub use culprit_mysql_knowledge::activity::wait_category as mysql_wait_category;
 pub use inputs::{PlanView, ResolvedConnection};
 pub use inputs::{ResolvedReport, ResolvedSnapshot};
 // Host fixture composition uses the owner’s production statement identity.
-pub use culprit_mysql_knowledge::activity::activity_statement_identity as mysql_activity_statement_identity;
 pub(crate) use native::native_spec_for_id;
 pub use native::recorded_capability_label;
 pub(crate) use native::retained_settings_product_id;
@@ -66,8 +64,6 @@ pub fn builtin_analysis_policies() -> &'static culprit_check_kit::engine_policy:
         .expect("built-in engine analysis policies must have unique ids")
     })
 }
-pub use culprit_postgres_knowledge::family::activity::statement_identity as postgres_activity_statement_identity;
-pub use culprit_yugabyte_knowledge::statements::node_member as ysql_node_member;
 
 pub(crate) mod admission_ids {
     pub(crate) use culprit_portable_roster::engine_ids::CLICKHOUSE;

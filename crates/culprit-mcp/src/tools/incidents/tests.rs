@@ -353,23 +353,26 @@ fn sql_server_session(evidence: DiagnosticEvidenceRef) -> DerivedCaller {
             last_request_end_age_ms: None,
             client_library: None,
             client_process_id: None,
-            native: Some(Box::new(SessionNativeContext::Mssql(MssqlSessionContext {
-                native_state: "running".into(),
-                login_established: true,
-                tds_protocol_version: None,
-                elapsed_ms: None,
-                session_database_id: None,
-                session_database_name: None,
-                request_database_id: None,
-                times: MssqlSessionTimeTokens {
-                    login_without_offset: "2020-01-01T12:00:00.0000000".into(),
-                    last_request_start_without_offset: None,
-                    last_request_end_without_offset: None,
-                },
-                has_current_request: true,
-                request_connection_id: None,
-                idle_connection: None,
-            }))),
+            native: Some(Box::new(SessionNativeContext::Mssql(
+                serde_json::from_value(json!({
+                    "native_state":"running",
+                    "login_established":true,
+                    "tds_protocol_version":null,
+                    "elapsed_ms":null,
+                    "session_database_id":null,
+                    "session_database_name":null,
+                    "request_database_id":null,
+                    "times":{
+                        "login_without_offset":"2020-01-01T12:00:00.0000000",
+                        "last_request_start_without_offset":null,
+                        "last_request_end_without_offset":null
+                    },
+                    "has_current_request":true,
+                    "request_connection_id":null,
+                    "idle_connection":null,
+                }))
+                .unwrap(),
+            ))),
         })),
         evidence,
     }

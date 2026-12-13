@@ -1,5 +1,7 @@
 //! Host-bound cached/retained plan proof, export and replay tests routed through `MssqlBinding`.
 
+use culprit_mssql::plan_cache::definitions::{MssqlCachedDefinition, MssqlRetainedPlanDefinition};
+
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::super::MssqlBinding;

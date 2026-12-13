@@ -8,7 +8,7 @@ use super::{
     AnalysisOrigin, AnalysisPolicy, OriginalProjection, Result, RetainedAccess, Roster, SourceOutcome, SourceState,
     catalogs, finish_retained_report, invalid, limit, source_id,
 };
-use crate::{PlanCacheUse, Pressure, Report, WaitStat, telemetry::*};
+use crate::{Pressure, Report, WaitStat, telemetry::*};
 use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation};
 use culprit_model::{
     MeasurementScope,
@@ -16,6 +16,7 @@ use culprit_model::{
     locate_error,
     resources::{CleanupHolder, OpenTransaction, TransactionActivity},
 };
+use culprit_mssql::plan_cache::PlanCacheUse;
 use std::collections::BTreeMap;
 
 pub struct RetainedOperationalAnalysis {

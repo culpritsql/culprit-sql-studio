@@ -3,6 +3,19 @@ use culprit_core::telemetry::*;
 use culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability;
 use culprit_workspace::reports::fixtures::ReportFixture;
 
+fn full_text_index(enabled: bool, change_tracking: Option<&str>) -> Value {
+    json!({
+        "availability":MssqlCatalogAvailability::Available,
+        "index":{
+            "unique_index_id":1,
+            "catalog_id":2,
+            "enabled":enabled,
+            "change_tracking":change_tracking,
+            "last_crawl_completed":true
+        }
+    })
+}
+
 #[test]
 fn single_table_schema_projects_original_native_catalog_values_and_never_a_stale_derived_summary() {
     let mut report: Report = serde_json::from_str(include_str!(concat!(
@@ -11,16 +24,7 @@ fn single_table_schema_projects_original_native_catalog_values_and_never_a_stale
     )))
     .unwrap();
     let table = &mut report.snapshot.tables[0];
-    table.mssql_mut().full_text = Some(MssqlTableFullText {
-        availability: MssqlCatalogAvailability::Available,
-        index: Some(MssqlFullTextIndex {
-            unique_index_id: Some(1),
-            catalog_id: Some(2),
-            enabled: Some(false),
-            change_tracking: None,
-            last_crawl_completed: Some(true),
-        }),
-    });
+    table.mssql_mut().full_text = serde_json::from_value(full_text_index(false, None)).unwrap();
     let name = format!("{}.{}", table.schema, table.name);
     let retained = table.mssql.clone();
     let expected = culprit_core::analysis::table_catalog::full_text_for_tables(
@@ -89,11 +93,12 @@ fn selected_table_storage_configuration_preserves_native_nulls_scope_and_unavail
         (None, None, None),
     ] {
         let selected = &mut report.snapshot.tables[0];
-        selected.mssql_mut().storage_configuration = Some(MssqlTableStorageConfiguration {
-            memory_optimized,
-            durability,
-            durability_desc: description.map(str::to_owned),
-        });
+        selected.mssql_mut().storage_configuration = serde_json::from_value(json!({
+            "memory_optimized":memory_optimized,
+            "durability":durability,
+            "durability_desc": description,
+        }))
+        .unwrap();
         let name = selected.qualified();
         let value = super::table(&report, &name).unwrap();
         assert_eq!(value["storage_configuration"]["memory_optimized"], json!(memory_optimized));
@@ -147,11 +152,12 @@ fn storage_configuration_is_selected_by_its_original_table_and_invalid_native_pa
     .unwrap();
     let table = &mut report.snapshot.tables[0];
     let name = table.qualified();
-    table.mssql_mut().storage_configuration = Some(MssqlTableStorageConfiguration {
-        memory_optimized: Some(true),
-        durability: Some(1),
-        durability_desc: Some("SCHEMA_ONLY".into()),
-    });
+    table.mssql_mut().storage_configuration = serde_json::from_value(json!({
+        "memory_optimized":true,
+        "durability":1,
+        "durability_desc":"SCHEMA_ONLY",
+    }))
+    .unwrap();
     let mut other = table.clone();
     other.name = "IndependentTable".into();
     other.mssql = None;
@@ -210,16 +216,7 @@ fn table_full_text_withholds_engine_source_reason_on_stats_and_keeps_it_on_query
     )))
     .unwrap();
     let table = &mut report.snapshot.tables[0];
-    table.mssql_mut().full_text = Some(MssqlTableFullText {
-        availability: MssqlCatalogAvailability::Available,
-        index: Some(MssqlFullTextIndex {
-            unique_index_id: Some(1),
-            catalog_id: Some(2),
-            enabled: Some(true),
-            change_tracking: Some(MssqlFullTextChangeTracking::Automatic),
-            last_crawl_completed: Some(true),
-        }),
-    });
+    table.mssql_mut().full_text = serde_json::from_value(full_text_index(true, Some("automatic"))).unwrap();
     let name = format!("{}.{}", table.schema, table.name);
     let source = report
         .snapshot

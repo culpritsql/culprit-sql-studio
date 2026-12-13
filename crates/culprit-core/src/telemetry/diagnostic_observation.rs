@@ -3,10 +3,11 @@ use super::{
     ActivityEvidence, ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, CollectionDescription,
     DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocus, DiagnosticFocusPlan,
     DiagnosticRecoveryProof, DiagnosticRevision, DiagnosticScope, DiagnosticSignal, Error, ReferencedObservation,
-    Result, TelemetryRecord, TransactionMetadataWait, diagnostic_baseline_can_resolve,
+    Result, TelemetryRecord, diagnostic_baseline_can_resolve,
 };
 use culprit_model::wait_resources::WaitResourceKind;
 use culprit_model::{ActivityScopeBasis, error_detail::CollectionStop, time::ObservationBounds, waits::WaitMechanism};
+use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataWait;
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityCondition, ActivityWaitClass, DiagnosticAnalysisStatus, DiagnosticCaptureRef,
     DiagnosticLifecycle,

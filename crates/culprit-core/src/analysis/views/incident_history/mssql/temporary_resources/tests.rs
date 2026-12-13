@@ -1,8 +1,10 @@
-use crate::telemetry::{TemporaryResourceAnswer, TemporaryResourceContribution, TemporaryResourceMechanism};
 use culprit_model::coverage::SourceState;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_model::plan::digest;
 use culprit_model::t;
+use culprit_mssql::source_read::temporary::{
+    TemporaryResourceAnswer, TemporaryResourceContribution, TemporaryResourceMechanism,
+};
 use culprit_protocol::TelemetryStream;
 use culprit_protocol::{NativeReadContext, SourcePartition};
 use culprit_protocol::{NativeRecordIdentity, batch_id};

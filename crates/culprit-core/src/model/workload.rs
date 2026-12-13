@@ -42,7 +42,7 @@ pub struct PlanVariant {
     /// reads and runtime timing. Multiple fragments retain only explicitly derived statistics.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub page_server_reads: Option<Box<crate::telemetry::PageServerReadSummary>>,
+    pub page_server_reads: Option<Box<culprit_mssql::query_store::page_server_reads::PageServerReadSummary>>,
 }
 
 impl culprit_model::workload::VariantIdentity for PlanVariant {

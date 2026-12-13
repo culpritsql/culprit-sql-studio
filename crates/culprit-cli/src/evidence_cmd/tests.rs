@@ -439,7 +439,7 @@ fn maintenance_text_retains_native_phase_and_exact_counters_without_private_read
             database_oid: "16384".into(),
             relation: None,
             index: None,
-            command: MaintenanceCommand::CreateIndex,
+            command: serde_json::from_value(serde_json::json!("create-index")).unwrap(),
             phase: phase.into(),
             wait: None,
             title: t!("view.maintenance_progress.entry.title", session = "61"),

@@ -1,8 +1,13 @@
 //! A selected plan's object/index write access is distinct from physical-page contribution or latch ownership.
 
+use culprit_mssql::request_work::page_waits::{
+    PageWaitRequestState,
+    writers::{MssqlPageWriteAccess, PageWriterRelation, PageWriterTargetState},
+};
+
 use culprit_mssql::request_work::page_waits::MappedPageTarget;
 
-use crate::{MaintenanceClassification, telemetry::*};
+use crate::MaintenanceClassification;
 use culprit_model::coverage::SourceState;
 use culprit_model::i18n::ReportText;
 use culprit_model::{

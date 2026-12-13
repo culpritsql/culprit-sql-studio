@@ -10,6 +10,7 @@ use culprit_model::{
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable, REDACTION_VERSION},
     t,
 };
+use culprit_mssql::request_work::page_waits::writers::{PageWriterRelation, PageWriterTargetState};
 
 fn report(case: PageWriterCase, row_available: bool, source_available: bool) -> PageWaitWriterReport {
     report_with(case, row_available, source_available, |_| {})

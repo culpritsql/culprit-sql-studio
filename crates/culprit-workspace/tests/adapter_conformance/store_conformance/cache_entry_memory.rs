@@ -1,5 +1,6 @@
 use super::*;
 use culprit_model::{error_detail::DeliveryProblem, plan::digest};
+use culprit_mssql::plan_cache::memory::MAX_CACHE_ENTRY_STATEMENTS;
 use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 

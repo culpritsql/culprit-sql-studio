@@ -1,9 +1,9 @@
 //! Authenticate the native receiver verdict against the same original row and incident.
 use super::{
-    CollectionDescription, MysqlPurgedGtids, ProviderIncidentSource, ReplicationFact, ReplicationIncident,
-    ReplicationObservation,
+    CollectionDescription, ProviderIncidentSource, ReplicationFact, ReplicationIncident, ReplicationObservation,
 };
 use crate::telemetry::OriginalObservationVerdict;
+use culprit_mysql_knowledge::incidents::MysqlPurgedGtids;
 
 pub fn mysql_purged_gtids_from_observation(row: &ReplicationObservation) -> Option<MysqlPurgedGtids<'_>> {
     let ReplicationFact::Native(point) = &row.fact else { return None };

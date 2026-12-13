@@ -1,16 +1,18 @@
 //! Adjacent scheduled captures support exact native counter intervals. Each provider owns its counter semantics.
 use super::{
     CollectionDescription, DiagnosticOriginalEvidence, DiagnosticOriginalRow, DiagnosticSourceKind, PostgresErrorFrame,
-    PostgresErrorInterval, ProviderIncident, ProviderIncidentSource, ReplicationMemberInterval, Result,
-    SnapshotCaptureHeader, SnapshotDataset, SourceObservation, TelemetryRecord, diagnostic_original_source_kind,
+    ProviderIncident, ProviderIncidentSource, Result, SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
+    TelemetryRecord, diagnostic_original_source_kind,
 };
 use crate::telemetry::replication_trends::ReplicationMemberReceipt;
 use culprit_model::{error_detail::CollectionStop, plan::digest};
+use culprit_mysql_knowledge::member_history::ReplicationMemberInterval;
+use culprit_postgres_knowledge::replication_errors::PostgresErrorInterval;
 use culprit_protocol::DiagnosticEvidenceRef;
 mod history;
 mod mysql;
 use culprit_mysql_knowledge::admission_history::MysqlConnectionRefusalInterval;
-pub use culprit_mysql_knowledge::digest_history::MysqlDigestFrame;
+use culprit_mysql_knowledge::digest_history::MysqlDigestFrame;
 use culprit_mysql_knowledge::digest_history::MysqlDigestRegression;
 use culprit_mysql_knowledge::innodb_purge::InnodbPurgeBacklog;
 use culprit_mysql_knowledge::innodb_waits::InnodbWaitInterval;

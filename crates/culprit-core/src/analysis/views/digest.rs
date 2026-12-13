@@ -841,7 +841,7 @@ mod tests {
         let mut index = report.snapshot.indexes[0].clone();
         index.schema = "dbo".into();
         index.table = "orders".into();
-        index.contention = Some(crate::IndexContention {
+        index.contention = Some(culprit_mssql::catalog::index_operations::contention::IndexContention {
             source_owner: Some(SharedResourceIdentity {
                 engine: culprit_portable_roster::engine_ids::MSSQL,
                 kind: SharedResourceKind::Node,
@@ -1101,14 +1101,14 @@ mod tests {
     #[test]
     fn azure_index_recommendations_join_the_advice() {
         let mut s = report().snapshot;
-        s.tuning = Some(crate::TuningAdvice {
-            recommendations: vec![crate::TuningRecommendation {
+        s.tuning = Some(culprit_mssql::workload_advice::TuningAdvice {
+            recommendations: vec![culprit_mssql::workload_advice::TuningRecommendation {
                 name: "IR_1".into(),
                 kind: "CreateIndex".into(),
                 state: Some("Active".into()),
                 score: Some(64.0),
                 script: Some("CREATE NONCLUSTERED INDEX [nci_1] ON [shop].[orders] ([channel], [created_at])".into()),
-                index: Some(crate::RecommendedIndex {
+                index: Some(culprit_mssql::workload_advice::RecommendedIndex {
                     schema: "shop".into(),
                     table: "orders".into(),
                     name: Some("nci_1".into()),

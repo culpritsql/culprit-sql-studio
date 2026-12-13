@@ -6,9 +6,8 @@ use super::{
 };
 use crate::telemetry::{
     ActivityWait, DIAGNOSTICS_SOURCE, DiagnosticCaptureDescription, DiagnosticCheckpoint, DiagnosticFocus,
-    DiagnosticPopulation, DiagnosticSourceKind, ExportedRecord, FocusSourceState, PageWaitObservation,
-    PageWaitRelation, PageWaitRequestState, PageWaitResolution, SnapshotDataset, SourceObservation,
-    StateSnapshotDescription, analyze_diagnostic_focus,
+    DiagnosticPopulation, DiagnosticSourceKind, ExportedRecord, FocusSourceState, PageWaitObservation, SnapshotDataset,
+    SourceObservation, StateSnapshotDescription, analyze_diagnostic_focus,
 };
 use crate::telemetry::{ActivityWaitFocus, ActivityWaitFocusResult, DiagnosticCheckpointPart, DiagnosticFocusRow};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable, digest};
@@ -17,6 +16,7 @@ use culprit_model::{
     StateSourceCoverage,
 };
 use culprit_model::{EngineId, MeasurementScope, identity::DatabaseIdentity, wait_resources::ObservedWaitResource};
+use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState, PageWaitResolution};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::ActivityWaitOwner;
 use culprit_protocol::{ActivityPopulation, ActivitySnapshotDescription, activity::ActivityCounters};

@@ -1,9 +1,9 @@
 //! Source-reported reasons attached to the exact original report independently of how episodes group.
 use super::{
-    CollectionDescription, Deserialize, MysqlPurgedGtids, OriginalIncidentDetail, ProviderIncident, Serialize, TS,
-    TelemetryRecord,
+    CollectionDescription, Deserialize, OriginalIncidentDetail, ProviderIncident, Serialize, TS, TelemetryRecord,
 };
 use crate::telemetry::{DiagnosticOriginalCondition, DiagnosticSignal};
+use culprit_mysql_knowledge::incidents::MysqlPurgedGtids;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]

@@ -1,5 +1,9 @@
 //! Composed holder binding, evidence compatibility and identity-receipt conformance over `MssqlBinding`.
 
+use culprit_mssql::request_work::page_waits::{
+    PageWaitRelation, holders::PageTaskHolderRelation, writers::PageWriterTargetState,
+};
+
 use super::{capture_activity, capture_page_waits, holder_focus};
 use crate::capture_fixtures::{
     compatible_read::{require_readable_source, require_successful_reads},

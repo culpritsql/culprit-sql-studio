@@ -62,10 +62,10 @@ pub use engines::{NativeEngineSpec, native_spec};
 pub use engines::{ResolvedReport, ResolvedSnapshot};
 pub use finding::{Finding, Report, canonical_index_key, snapshot_index_usage};
 pub use model::{
-    IndexNative, IndexStat, LiveState, MssqlIndexExt, MssqlTableExt, PlanAttachment, PlanHistory, PlanVariant,
-    QueryCostsNative, QueryNative, QueryStat, REPLICA_SETTING, ResourceSample, SNAPSHOT_FORMAT, SessionActionRequest,
-    SessionActionRoute, Snapshot, SnapshotAcquisition, SnapshotDeclaration, SnapshotDraft, SnapshotNative, TableNative,
-    TableStat, WaitStat, Workload, WorkloadNative, WorkloadPlanSlot,
+    IndexNative, IndexStat, LiveState, PlanAttachment, PlanHistory, PlanVariant, QueryCostsNative, QueryNative,
+    QueryStat, REPLICA_SETTING, ResourceSample, SNAPSHOT_FORMAT, SessionActionRequest, SessionActionRoute, Snapshot,
+    SnapshotAcquisition, SnapshotDeclaration, SnapshotDraft, SnapshotNative, TableNative, TableStat, WaitStat,
+    Workload, WorkloadNative, WorkloadPlanSlot,
 };
 pub use native_log_analysis::{ImportedNativeEvents, NativeLogAnalysis};
 pub use native_log_analysis::{NativeLogArtifact, NativeLogFormat};
@@ -73,8 +73,7 @@ pub use plan::PlanSample;
 pub use plan_format::PlanFormat;
 pub use provenance::ReportEvidence;
 pub use signals::{
-    ContentionBaseline, CountBaseline, EscalationBaseline, IndexContention, IndexEscalationCounts, IndexLockCounts,
-    QueryCosts, SizeBaseline, TableStorage, escalations_by_table,
+    ContentionBaseline, CountBaseline, EscalationBaseline, QueryCosts, SizeBaseline, TableStorage, escalations_by_table,
 };
 
 pub mod advice;
@@ -121,9 +120,8 @@ mod warehouse_fleet;
 mod warehouse_window;
 
 pub use crate::advice::{
-    AdviceQuery, AutomaticTuningOption, CandidateSource, CleanupKind, ForcedPlan, IndexAdvice, IndexCandidate,
-    IndexCleanup, MergedRequest, PlanCacheUse, QueryHint, RecommendedIndex, TableAdvice, TableAdviceKind, TuningAdvice,
-    TuningRecommendation,
+    AdviceQuery, CandidateSource, CleanupKind, IndexAdvice, IndexCandidate, IndexCleanup, MergedRequest, TableAdvice,
+    TableAdviceKind,
 };
 pub use crate::blocking::{BlockNode, Blocking, BlockingChain, LockWait};
 pub use crate::check::{Check, CheckEngines, Diagnosis};
@@ -192,12 +190,9 @@ pub use crate::reports::jobs_report::{
 pub use crate::reports::maintenance_blocking_report::MaintenanceBlockingReport;
 pub use crate::reports::maintenance_progress_report::{MaintenanceProgressEntry, MaintenanceProgressReport};
 pub use crate::reports::page_wait_report::{
-    PageTaskHolderBound, PageTaskHolderExplanation, PageTaskHolderReport, PageWaitActivityEvidence,
-    PageWaitWriterExplanation, PageWaitWriterReport, page_wait_blocking_participation,
+    PageWaitActivityEvidence, PageWaitWriterExplanation, PageWaitWriterReport, page_wait_blocking_participation,
 };
-pub use crate::reports::performance_counter_report::{
-    PerformanceCounterAvailability, PerformanceCounterEntry, PerformanceCounterReport,
-};
+pub use crate::reports::performance_counter_report::PerformanceCounterReport;
 pub use crate::reports::provider_acquisition_report::{
     ObservedProbeAttempt, ObservedScanAttempt, ProviderAcquisitionReport, RecordedProviderAcquisition,
 };
@@ -208,10 +203,9 @@ pub use crate::reports::source_overhead_report::{
 };
 pub use crate::reports::statement_work_report::{StatementOutcomeCounts, StatementWorkEntry, StatementWorkReport};
 pub use crate::reports::{
-    blocking_report, cached_plan_report, completed_spill_report, jobs_report, maintenance_blocking_report,
-    maintenance_progress_report, page_server_read_report, page_wait_report, query_runtime_report, query_wait_report,
-    replication_report, retained_failure_report, source_overhead_report, statement_grant_report, statement_work_report,
-    task_space_report, tuning_report,
+    blocking_report, cached_plan_report, jobs_report, maintenance_blocking_report, maintenance_progress_report,
+    page_server_read_report, page_wait_report, query_runtime_report, query_wait_report, replication_report,
+    retained_failure_report, source_overhead_report, statement_work_report,
 };
 pub use crate::runtime_population::{PopulationAcquisition, PopulationSnapshots};
 pub use crate::source_acquisition::{
@@ -227,14 +221,12 @@ pub use crate::warehouse_connection::{
     WarehouseIncidentView, WarehouseRecovery,
 };
 pub use crate::warehouse_window::{
-    WarehouseWindowReport, WindowActivityPoint, WindowClickHouseCapture, WindowJobsPoint, WindowMemoryClerkPoint,
-    WindowMemoryGrantKind, WindowMemoryGrantPoint, WindowOriginal, WindowPublishedAnalysis, WindowPublishedChange,
-    WindowPublishedFinding, WindowReplicationPoint, WindowResourceCapture, WindowSchemaCatalog, WindowSpillPoint,
-    WindowStoragePoint, WindowTelemetry, WindowWaitDelta, WindowWaitInterval, WindowWorkload,
-    prepare_window_report_for_reader, window_native_clock,
+    WarehouseWindowReport, WindowActivityPoint, WindowJobsPoint, WindowMemoryClerkPoint, WindowMemoryGrantKind,
+    WindowMemoryGrantPoint, WindowOriginal, WindowPublishedAnalysis, WindowPublishedChange, WindowPublishedFinding,
+    WindowReplicationPoint, WindowResourceCapture, WindowSchemaCatalog, WindowSpillPoint, WindowStoragePoint,
+    WindowTelemetry, WindowWaitDelta, WindowWaitInterval, WindowWorkload, prepare_window_report_for_reader,
+    window_native_clock,
 };
-pub use culprit_mysql_knowledge::replication_reports::galera::GaleraOrigin;
-pub use culprit_mysql_knowledge::replication_reports::group_replication::GroupReplicationOrigin;
 
 #[cfg(test)]
 mod test_support;

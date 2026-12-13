@@ -16,10 +16,8 @@ fn scan(case: TableTemporalCase) -> Report {
     else {
         panic!()
     };
-    report.snapshot.tables[0].mssql = Some(culprit_core::MssqlTableExt {
-        temporal_configuration: Some(native.temporal_configuration.clone()),
-        ..Default::default()
-    });
+    report.snapshot.tables[0].mssql = None;
+    report.snapshot.tables[0].mssql_mut().temporal_configuration = Some(native.temporal_configuration.clone());
     report
 }
 #[test]

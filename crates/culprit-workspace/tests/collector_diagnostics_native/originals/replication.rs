@@ -10,6 +10,7 @@ use culprit_model::{
     replication::NativeReplicationSample,
     time::SourceContinuity,
 };
+use culprit_mssql::replication::samples::{AvailabilityReplicaSample, MssqlReplicaDatabaseProgress};
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
     CollectionTarget, DiagnosticLifecycle, NativeReadContext, SourcePartition, collector_fleet::ActivityPolicy,

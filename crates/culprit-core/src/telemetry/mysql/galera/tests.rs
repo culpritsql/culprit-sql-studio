@@ -1,15 +1,16 @@
 use super::{
-    CollectionDescription, MARIADB_GALERA_FIELDS, MariadbGaleraMetadata, MariadbGaleraPoint, SnapshotDataset,
-    StateSnapshotDescription, galera_context, galera_point_fits_source,
+    CollectionDescription, SnapshotDataset, StateSnapshotDescription, galera_context, galera_point_fits_source,
 };
-use crate::telemetry::MARIADB_GALERA_SOURCE;
+use crate::telemetry::SourceObservation;
 use crate::telemetry::{
     CollectionRequest, CollectionSelection, DiagnosticOriginalCondition, ExportedRecord, ProviderIncident,
     TelemetryRecord,
 };
-use crate::telemetry::{MysqlDataset, SourceObservation};
 use culprit_model::SourceContinuity;
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, StateSourceCoverage};
+use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
+use culprit_mysql_knowledge::galera::MARIADB_GALERA_SOURCE;
+use culprit_mysql_knowledge::galera::{MARIADB_GALERA_FIELDS, MariadbGaleraMetadata, MariadbGaleraPoint};
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition};
 fn point() -> MariadbGaleraPoint {
     MariadbGaleraPoint {

@@ -6,6 +6,7 @@ use culprit_core::telemetry::*;
 use culprit_model::coverage::SourceOutcome;
 use culprit_model::i18n::ReportText;
 use culprit_model::{format, plan::DefinitionPayload, t};
+use culprit_mssql::request_work::page_waits::{report::holders::PageTaskHolderReport, writers::PageWriterTargetState};
 
 fn report(case: PageTaskHolderCase, row_available: bool, source_available: bool) -> PageTaskHolderReport {
     let (source, rows) = page_task_holder_evidence(case);

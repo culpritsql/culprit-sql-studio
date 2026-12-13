@@ -21,9 +21,9 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
     crate::source_id::TIMESCALE_HYPERTABLES,
     crate::source_id::TIMESCALE_CHUNKS,
     crate::source_id::TIMESCALE_INDEXES,
-    crate::telemetry::TIMESCALE_JOBS_SOURCE,
-    crate::telemetry::TIMESCALE_JOB_RUNS_SOURCE,
-    crate::telemetry::TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
+    culprit_postgres_knowledge::timescale::jobs::evidence::TIMESCALE_JOBS_SOURCE,
+    culprit_postgres_knowledge::timescale::jobs::evidence::TIMESCALE_JOB_RUNS_SOURCE,
+    culprit_postgres_knowledge::timescale::jobs::evidence::TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
     culprit_model::coverage::sources::WORKLOAD,
     culprit_model::coverage::sources::QUERY_COSTS,
     culprit_model::coverage::sources::SETTINGS,
@@ -264,10 +264,10 @@ impl NativeEngineSpec for Postgres {
         ARCHIVE_PLACEHOLDERS
     }
     fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str] {
-        use crate::telemetry::{
+        use crate::{SnapshotOptIn::*, source_id};
+        use culprit_postgres_knowledge::timescale::jobs::evidence::{
             TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE,
         };
-        use crate::{SnapshotOptIn::*, source_id};
 
         match opt_in {
             SharedResources => &[source_id::SHARED_MEMORY_ALLOCATIONS],

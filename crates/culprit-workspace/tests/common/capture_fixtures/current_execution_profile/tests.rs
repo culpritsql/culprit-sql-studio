@@ -1,14 +1,15 @@
 use super::{
     CurrentExecutionProfileAnswer, DiagnosticEpisode, DiagnosticSignal, ExecutionProfileCase, ExportedRecord,
-    FocusedSnapshotHeader, MssqlCurrentExecutionProfilePoint, MssqlExecutionProfiles, SnapshotCaptureHeader,
-    SourceObservation, SourceReadFocus, SourceReadQuestion, TelemetryRecord, capture,
-    current_execution_profile_fixture, current_execution_profile_fixture_without_exchange_wait,
+    FocusedSnapshotHeader, MssqlCurrentExecutionProfilePoint, SnapshotCaptureHeader, SourceObservation,
+    SourceReadFocus, SourceReadQuestion, TelemetryRecord, capture, current_execution_profile_fixture,
+    current_execution_profile_fixture_without_exchange_wait,
 };
 use culprit_core::telemetry::{
     CurrentExecutionPrerequisite, MssqlAnswer, MssqlPrerequisite, SourceReadAnswer, SourceReadPrerequisite,
     SourceReadStageState,
 };
 use culprit_model::{coverage::StateSourceCoverage, plan::digest};
+use culprit_mssql::request_work::execution_profile::MssqlExecutionProfiles;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition};
 #[test]

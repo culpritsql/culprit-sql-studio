@@ -1,13 +1,13 @@
 use super::{
-    CollectionDescription, MSSQL_FULL_TEXT_POPULATIONS_SOURCE, MssqlFullTextPopulation, NativeReadContext,
-    SnapshotDataset, SourceContinuity, SourceObservation, StateSnapshotDescription, full_text_point_fits_source,
-    full_text_population_context,
+    CollectionDescription, NativeReadContext, SnapshotDataset, SourceContinuity, SourceObservation,
+    StateSnapshotDescription, full_text_point_fits_source, full_text_population_context,
 };
 use crate::telemetry::{
     CollectionRequest, CollectionSelection, ExportedRecord, RecipeSelector, TelemetryCollection, TelemetryRecord,
 };
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, StateSourceCoverage};
 use culprit_model::{error::ErrorCode, identity::DatabaseIdentity};
+use culprit_mssql::operations::full_text_populations::{MSSQL_FULL_TEXT_POPULATIONS_SOURCE, MssqlFullTextPopulation};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_mssql_portable::reports::full_text::{MssqlFullTextPopulationMetadata, MssqlFullTextPopulationTarget};

@@ -1,5 +1,10 @@
 //! Compare disabled, enabled and genuinely failed CDC originals through Workspace.
 
+use culprit_mssql::{
+    operations::cdc::{MssqlCdcData, MssqlCdcPermission, MssqlCdcScanSession, MssqlCdcStatus},
+    resources::session_read::NativeReadSettlement,
+};
+
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::{Captured, OwnedCaptures};

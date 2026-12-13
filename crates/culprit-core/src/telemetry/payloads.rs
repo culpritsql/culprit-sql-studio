@@ -1,11 +1,11 @@
 //! One inventory of definition payloads and their locations in the native export contract.
 use culprit_protocol::DefinitionContentKind;
 
-#[cfg(test)]
-use super::{MssqlColumnDefinition, ObjectDefinitionRecord};
 use super::{ObjectDefinitionFact, TelemetryRecord, TuningFact};
 use culprit_model::plan::DefinitionPayload;
 use std::borrow::Cow;
+#[cfg(test)]
+use {super::ObjectDefinitionRecord, culprit_mssql::catalog::columns::MssqlColumnDefinition};
 
 use culprit_protocol::DefinitionReference;
 fn reference<'a>(

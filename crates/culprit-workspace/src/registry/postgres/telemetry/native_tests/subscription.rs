@@ -1,5 +1,7 @@
 //! The original counters and their reset must survive the normal producer and signed row identity.
 
+use culprit_postgres_knowledge::replication_errors::{PostgresReplicationError, PostgresSubscriptionConflict};
+
 use super::owned_fixture::{Captured, capture_parent, specification};
 use super::*;
 use culprit_model::native_counters::NativeCounterSet;

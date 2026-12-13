@@ -1,9 +1,10 @@
-use super::{MssqlCachedPayload, MssqlModuleParameters, MssqlRetainedPlanDefinition};
-use crate::telemetry::{CachedStatementContext, ObjectDefinitionFact, ObjectDefinitionRecord, TelemetryRecord};
+use crate::telemetry::{ObjectDefinitionFact, ObjectDefinitionRecord, TelemetryRecord};
 use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION, digest},
     workload::StatementOrigin,
 };
+use culprit_mssql::plan_cache::definitions::{MssqlCachedPayload, MssqlModuleParameters, MssqlRetainedPlanDefinition};
+use culprit_mssql::plan_cache::runtime::CachedStatementContext;
 use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 
 fn payload(text: &str) -> MssqlCachedPayload {

@@ -12,13 +12,11 @@ export_bindings!(
 
 use super::captured_snapshot::exported_bytes_end_with_record;
 use super::{
-    ActivityCaptureHeader, ActivityRequestFocus, ActivityRequestSelector, ActivityWaitFocus, CollectionDescription,
-    Deserialize, DiagnosticExecutionBinding, DiagnosticFocus, DiagnosticInvestigationEvent,
-    DiagnosticInvestigationIntent, Error, ExecutionGrantObservation, ExportedRecord, FocusedSnapshotHeader,
-    MAX_FOCUSED_COMPILER_GATEWAYS, MAX_PAGE_WAIT_WRITER_CANDIDATES, MssqlPageTaskWait, PageTaskHolderFocus,
-    PageWaitWriterFocus, ReplicationPressurePoint, Result, Serialize, SnapshotCaptureHeader, SourceObservation,
-    SourceReadStageState, SourceReadStages, TS, TelemetryRecord, TransactionMetadataWait, exact_counter,
-    replication_scope_complete, valid_utc_instant,
+    ActivityCaptureHeader, ActivityRequestFocus, ActivityWaitFocus, CollectionDescription, Deserialize,
+    DiagnosticExecutionBinding, DiagnosticFocus, DiagnosticInvestigationEvent, DiagnosticInvestigationIntent, Error,
+    ExecutionGrantObservation, ExportedRecord, FocusedSnapshotHeader, PageTaskHolderFocus, PageWaitWriterFocus,
+    ReplicationPressurePoint, Result, Serialize, SnapshotCaptureHeader, SourceObservation, SourceReadStageState,
+    SourceReadStages, TS, TelemetryRecord, exact_counter, replication_scope_complete, valid_utc_instant,
 };
 use crate::telemetry::valid_key;
 use culprit_model::coverage::SourceState;
@@ -30,6 +28,11 @@ use culprit_model::{
     time::{ObservationBounds, canonical_time},
     valid_digest,
 };
+use culprit_mssql::request_work::{
+    compiler::MAX_FOCUSED_COMPILER_GATEWAYS,
+    page_waits::{MssqlPageTaskWait, capture::ActivityRequestSelector, writers::MAX_PAGE_WAIT_WRITER_CANDIDATES},
+};
+use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataWait;
 use culprit_protocol::{
     ActivityCondition, CollectionTarget, MAX_BLOCKING_PARTICIPANTS, NativeReadContext, NativeRecordIdentity,
     SourcePartition, TelemetryStream, collector_fleet::ActivityPolicy,
@@ -44,11 +47,11 @@ mod originals;
 mod tasks;
 pub(super) use originals::OriginalCaptureClassifier;
 pub use originals::{
-    ClickHouseOriginalCondition, DiagnosticInputIneligibility, DiagnosticInputQualification,
-    DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticSourceKind, MysqlPurgedGtids, OriginalIncidentDetail,
-    OriginalObservationVerdict, PostgresCleanupPin, ProviderIncident, ProviderIncidentSource, ReplicationIncident,
-    diagnostic_original_input_qualification, diagnostic_original_observed_until, diagnostic_original_source_kind,
-    mysql_purged_gtids_from_observation, original_revision,
+    DiagnosticInputIneligibility, DiagnosticInputQualification, DiagnosticOriginalCondition, DiagnosticPopulation,
+    DiagnosticSourceKind, OriginalIncidentDetail, OriginalObservationVerdict, PostgresCleanupPin, ProviderIncident,
+    ProviderIncidentSource, ReplicationIncident, diagnostic_original_input_qualification,
+    diagnostic_original_observed_until, diagnostic_original_source_kind, mysql_purged_gtids_from_observation,
+    original_revision,
 };
 mod transition;
 
@@ -922,7 +925,7 @@ impl DiagnosticReport {
             }
             Self::CurrentRequestWork { .. } => true,
             Self::PageWait { blocking_contexts, .. } => {
-                blocking_contexts.len() <= crate::page_wait_report::MAX_PAGE_WAIT_BLOCKING_CONTEXTS
+                blocking_contexts.len() <= culprit_mssql::page_wait_blocking::MAX_PAGE_WAIT_BLOCKING_CONTEXTS
                     && unique_references(blocking_contexts)
                     && blocking_contexts
                         .iter()
@@ -934,7 +937,7 @@ impl DiagnosticReport {
                     && page.as_ref() != self.evidence()
                     && (1..=MAX_PAGE_WAIT_WRITER_CANDIDATES).contains(&candidates.len())
                     && unique_references(candidates)
-                    && blocking_contexts.len() <= crate::page_wait_report::MAX_PAGE_WAIT_BLOCKING_CONTEXTS
+                    && blocking_contexts.len() <= culprit_mssql::page_wait_blocking::MAX_PAGE_WAIT_BLOCKING_CONTEXTS
                     && unique_references(blocking_contexts)
                     && candidates.iter().chain(blocking_contexts).all(|reference| {
                         reference.stream == TelemetryStream::ActivityObservations

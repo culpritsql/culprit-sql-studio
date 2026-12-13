@@ -2,12 +2,13 @@
 #[cfg(test)]
 export_bindings!(CapturedPoolSettingsRead, RecordedPoolSettingsRead,);
 
-use super::{MSSQL_POOL_SETTING_NAMES, MssqlPoolSettingsMembership, mssql_pool_settings_membership};
+use super::mssql_pool_settings_membership;
 use crate::telemetry::{
     CapturedSnapshotOrigin, CapturedSnapshotPosition, CollectionDescription, SettingObservation, TelemetryRecord,
 };
 use culprit_model::error::Error;
 use culprit_model::error::Result;
+use culprit_mssql::resources::pool::settings::{MSSQL_POOL_SETTING_NAMES, MssqlPoolSettingsMembership};
 use culprit_protocol::{CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;

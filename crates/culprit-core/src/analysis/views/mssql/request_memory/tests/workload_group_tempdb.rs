@@ -9,6 +9,7 @@ use culprit_model::identity::NativeIdentity;
 use culprit_model::identity::{SessionLifecycle, SharedResourceKind};
 use culprit_model::t;
 use culprit_mssql::request_work::memory::{ExecutionGrantState, GrantStatementRelationship, RequestGrantAssociation};
+use culprit_mssql::request_work::memory::{MssqlStoredTempdbDataLimits, MssqlWorkloadGroupTempdbObservation};
 use culprit_protocol::NativeReadContext;
 use culprit_protocol::SourcePartition;
 

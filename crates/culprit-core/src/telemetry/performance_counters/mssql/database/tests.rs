@@ -1,11 +1,7 @@
 use super::{
     CollectionDescription, NativeCounterSet, Result, SnapshotDataset, SourceObservation, StateSnapshotDescription,
 };
-use crate::telemetry::{
-    CollectionRequest, CollectionSelection, DATABASE_PERFORMANCE_COUNTER_PROFILE, DATABASE_PERFORMANCE_NAME_PROPERTY,
-    ExportedRecord, PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE_PROPERTY,
-    PERFORMANCE_COUNTER_ROWS_PROPERTY, TelemetryRecord, database_performance_name_is_admissible,
-};
+use crate::telemetry::{CollectionRequest, CollectionSelection, ExportedRecord, TelemetryRecord};
 use culprit_model::{
     CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
@@ -14,6 +10,10 @@ use culprit_model::{
     native_counters::{CounterNature, CounterRatioKind, CounterRatioSupport, NativeCounterRatio, NativeCounterSample},
     plan::digest,
     runtime_measurement::MeasurementValue,
+};
+use culprit_mssql::resources::performance::{
+    DATABASE_PERFORMANCE_COUNTER_PROFILE, DATABASE_PERFORMANCE_NAME_PROPERTY, PERFORMANCE_COUNTER_CLOCK_PROPERTY,
+    PERFORMANCE_COUNTER_PROFILE_PROPERTY, PERFORMANCE_COUNTER_ROWS_PROPERTY, database_performance_name_is_admissible,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition, TelemetryStream};

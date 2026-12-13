@@ -1,16 +1,14 @@
 //! Real native field layouts with controlled exact integer boundary values; no live database or inferred owner.
 use super::{
     ActivityRequestFocus, CollectionDescription, CollectionRequest, CollectionSelection, ExportedRecord,
-    FocusedRequestResult, MaintenanceCommand, PostgresMaintenanceProgressObservation, PostgresMaintenanceWork,
-    SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord, activity_observation,
-    bind_postgres_maintenance, fixture, original_source,
+    FocusedRequestResult, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
+    activity_observation, bind_postgres_maintenance, fixture, original_source,
 };
 use crate::capture_fixtures::Recovery;
 #[cfg(test)]
 use culprit_core::telemetry::FocusedSnapshotHeader;
 #[cfg(test)]
 use culprit_core::telemetry::SnapshotCaptureHeader;
-use culprit_core::telemetry::{PostgresAnalyzeProgress, PostgresClusterProgress, PostgresVacuumProgress};
 use culprit_model::{ActivityKey, NativeActivityIdentity};
 use culprit_model::{
     ActivityScopeBasis,
@@ -18,6 +16,13 @@ use culprit_model::{
     identity::{FocusedRequestBinding, FocusedRequestMembership, NativeIdentity},
     plan::{DefinitionPayload, digest},
     time::SourceContinuity,
+};
+use culprit_postgres_knowledge::maintenance_progress::{
+    PostgresAnalyzeProgress, PostgresClusterProgress, PostgresVacuumProgress,
+};
+use culprit_postgres_knowledge::{
+    family::maintenance_command::MaintenanceCommand,
+    maintenance_progress::{PostgresMaintenanceProgressObservation, PostgresMaintenanceWork},
 };
 use culprit_protocol::CollectionStop;
 #[cfg(test)]
@@ -240,10 +245,11 @@ fn original_focus(source: &CollectionDescription, name: &str, command: Maintenan
 #[cfg(test)]
 mod tests {
     use super::{
-        CollectionTarget, ExportedRecord, FocusedSnapshotHeader, MaintenanceCommand, SnapshotCaptureHeader,
-        SourceObservation, TelemetryRecord, evidence_cases, fixture,
+        CollectionTarget, ExportedRecord, FocusedSnapshotHeader, SnapshotCaptureHeader, SourceObservation,
+        TelemetryRecord, evidence_cases, fixture,
     };
     use culprit_model::identity::NativeIdentity;
+    use culprit_postgres_knowledge::family::maintenance_command::MaintenanceCommand;
     use culprit_protocol::SourcePartition;
 
     #[test]

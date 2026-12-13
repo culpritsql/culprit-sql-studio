@@ -17,11 +17,11 @@ pub(super) fn redact(snapshot: &mut SnapshotDraft) -> culprit_model::error::Resu
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        SnapshotDraft,
-        telemetry::{PageServerReadAvailability, PageServerReadStatistics, PageServerReadSummary},
-    };
+    use crate::SnapshotDraft;
     use culprit_model::identity::NativeIdentity;
+    use culprit_mssql::query_store::page_server_reads::{
+        PageServerReadAvailability, PageServerReadStatistics, PageServerReadSummary,
+    };
 
     fn original() -> SnapshotDraft {
         let mut snapshot: SnapshotDraft =

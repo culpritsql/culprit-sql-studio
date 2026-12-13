@@ -1,5 +1,10 @@
 //! Optional owned concurrent-index cases. Source reads remain read-only; fixture writers are separate.
 
+use culprit_postgres_knowledge::{
+    family::maintenance_command::MaintenanceCommand,
+    maintenance_progress::{PostgresIndexWaitPhase, PostgresMaintenanceWork},
+};
+
 use super::owned_fixture;
 use culprit_core::telemetry::*;
 use culprit_model::{

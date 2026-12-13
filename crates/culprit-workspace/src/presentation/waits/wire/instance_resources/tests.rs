@@ -7,6 +7,7 @@ use culprit_model::{
     coverage::StateSourceCoverage,
     native_counters::{CounterNature, CounterUnit},
 };
+use culprit_mssql::resources::processor::MSSQL_CPU_POOLS_SOURCE;
 use culprit_mssql_portable::reports::instance::{SchedulerEntry, SchedulerField, SchedulerFieldAvailability};
 use culprit_protocol::{DiagnosticCaptureRef, ObservationReadContext};
 

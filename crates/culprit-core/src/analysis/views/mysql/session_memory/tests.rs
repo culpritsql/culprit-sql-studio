@@ -1,8 +1,8 @@
 use super::{SessionMemoryObservation, SourceOutcome, explain};
-use crate::telemetry::*;
 use culprit_model::coverage::SourceState;
 use culprit_model::t;
 use culprit_model::{NativeActivityIdentity, identity::NativeIdentity};
+use culprit_mysql_knowledge::session_memory::SessionMemoryContext;
 
 fn observation(id: &str) -> SessionMemoryObservation {
     SessionMemoryObservation {

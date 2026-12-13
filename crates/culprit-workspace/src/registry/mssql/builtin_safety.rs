@@ -236,7 +236,7 @@ fn compute_template_fingerprint() -> String {
         include_str!("../../../../culprit-core/src/telemetry/observation.rs"),
         include_str!("../../../../culprit-core/src/telemetry/source_partition.rs"),
         include_str!("../../../../culprit-core/src/telemetry/native_read_context.rs"),
-        include_str!("../../../../culprit-core/src/telemetry/mssql/cache_entry_memory.rs"),
+        include_str!("../../../../engines/mssql/knowledge/src/plan_cache/memory.rs"),
         include_str!("../../../../culprit-core/src/telemetry/mssql/current_execution_profile.rs"),
         include_str!("../../../../culprit-core/src/telemetry/readable_secondary_recovery.rs"),
     ];

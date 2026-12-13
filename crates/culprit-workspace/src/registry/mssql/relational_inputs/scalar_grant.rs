@@ -1,6 +1,11 @@
 //! The live fixture keeps the native clients. Workspace qualifies only the sealed captures and reopens them
 //! after those clients retire; the report and copied receipt rows never become native reader authority.
 
+use culprit_mssql::{
+    plan_cache::definitions::MssqlRetainedPlanDefinition,
+    request_work::memory::{ExecutionGrantState, RequestGrantAssociation},
+};
+
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 
 use super::*;

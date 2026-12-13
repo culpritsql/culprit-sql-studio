@@ -1,3 +1,8 @@
+use culprit_clickhouse_knowledge::evidence::{
+    CLICKHOUSE_OPERATIONAL_SOURCE, CLICKHOUSE_PRESSURE_SOURCE, ClickHouseExecution, ClickHouseExecutionPressure,
+    ClickHouseFailure, ClickHouseObservation, ClickHousePopulation, ClickHousePressureEvent, ClickHouseQueryFamily,
+    ClickHouseQueryResources, ClickHouseRequestIdentity, ClickHouseViewEvent,
+};
 use culprit_core::telemetry::*;
 use culprit_model::DatabaseIdentity;
 use culprit_model::{coverage::StateSourceCoverage, plan::DefinitionPayload, time::SourceContinuity};
@@ -51,7 +56,7 @@ pub fn clickhouse_failure() -> (CollectionDescription, TelemetryRecord) {
         source_name,
         failure.identity().key().unwrap(),
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(
-            culprit_core::facts::ClickhouseFact::Observation(Box::new(failure)),
+            culprit_clickhouse_knowledge::evidence::ClickhouseFact::Observation(Box::new(failure)),
         )),
     ));
     (source, record)
@@ -118,7 +123,7 @@ pub fn clickhouse_failure_with_family() -> (CollectionDescription, Vec<Telemetry
         source_name,
         family.identity().key().unwrap(),
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(
-            culprit_core::facts::ClickhouseFact::Observation(Box::new(family)),
+            culprit_clickhouse_knowledge::evidence::ClickhouseFact::Observation(Box::new(family)),
         )),
     ));
     (source, vec![failure, record])
@@ -147,7 +152,7 @@ pub fn clickhouse_incident_capture() -> (CollectionDescription, Vec<TelemetryRec
         sibling.source_name(),
         sibling.identity().key().unwrap(),
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(
-            culprit_core::facts::ClickhouseFact::Observation(Box::new(sibling)),
+            culprit_clickhouse_knowledge::evidence::ClickhouseFact::Observation(Box::new(sibling)),
         )),
     )));
     (source, records)
@@ -179,7 +184,7 @@ pub fn clickhouse_archive_capture() -> (CollectionDescription, Vec<TelemetryReco
             point.source_name(),
             point.identity().key().unwrap(),
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(
-                culprit_core::facts::ClickhouseFact::Observation(Box::new(point)),
+                culprit_clickhouse_knowledge::evidence::ClickhouseFact::Observation(Box::new(point)),
             )),
         )));
     }

@@ -52,31 +52,7 @@ async fn cdc_local_mcp_action_reuses_original_native_outcomes_without_source_cal
 #[tokio::test]
 async fn cdc_local_mcp_caps_original_errors_at_five_without_new_error_or_event_feed_claims() {
     let (mut source, records) = cdc_evidence(CdcCase::ErrorAndProgress);
-    let template = records
-        .iter()
-        .find(|record| matches!(record,TelemetryRecord::Operational(row)if row.source==MSSQL_CDC_ERRORS_SOURCE))
-        .unwrap()
-        .clone();
-    let mut rows = records
-        .into_iter()
-        .filter(|record| !matches!(record,TelemetryRecord::Operational(row)if row.source==MSSQL_CDC_ERRORS_SOURCE))
-        .collect::<Vec<_>>();
-    for position in 1..=7 {
-        let mut row = template.clone();
-        let TelemetryRecord::Operational(record) = &mut row else { unreachable!() };
-        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlCdc(point),
-        )) = &mut record.body
-        else {
-            unreachable!()
-        };
-        point.position = position;
-        record.key = point.key().unwrap();
-        rows.push(row);
-    }
-    let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { unreachable!() };
-    header.records = rows.len() as u32;
-    header.sources.iter_mut().find(|source| source.source == MSSQL_CDC_ERRORS_SOURCE).unwrap().records = 7;
+    let rows = repeat_change_errors(&mut source, records, 7);
     let mut fixture = LocalCaptureFixture::snapshot(source, rows).await;
     drop(fixture.outbox.take());
     let calls = Arc::new(AtomicUsize::new(0));

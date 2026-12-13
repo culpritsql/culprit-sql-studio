@@ -8,6 +8,7 @@ use culprit_model::{
 };
 use culprit_model::{MeasurementScope, coverage::SourceState};
 use culprit_model::{RedactionStamps, RedactionToken, SensitiveKind};
+use culprit_mssql::resources::readable_history::MssqlResourceReplicaRole;
 use culprit_protocol::DiagnosticCaptureRef;
 use std::collections::BTreeMap;
 

@@ -7,10 +7,6 @@ use culprit_model::identity::NativeIdentity;
 use culprit_protocol::{NativeReadContext, TelemetryStream};
 mod channels;
 mod member_history;
-pub use member_history::{
-    ReplicationMemberCondition, ReplicationMemberCounters, ReplicationMemberIdentity, ReplicationMemberInterval,
-    ReplicationMemberReading,
-};
 pub(in crate::telemetry) use member_history::{ReplicationMemberReceipt, member_reading_in_capture};
 mod history;
 mod mysql;

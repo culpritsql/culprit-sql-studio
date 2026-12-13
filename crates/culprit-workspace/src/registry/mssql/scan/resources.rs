@@ -4,8 +4,8 @@ use super::harness::{binding, compose, denied, extend, route_probe, scan_options
 use culprit_core::{
     Provider, ResourceSample, TelemetryProvider,
     telemetry::{
-        CollectionRead, CollectionRequest, CollectionSelection, MssqlResourceReplicaRole, NativeResourceReplicaRole,
-        ResourceSampleRecord, SettingNature, SourceCompletion, TelemetryRecord,
+        CollectionRead, CollectionRequest, CollectionSelection, NativeResourceReplicaRole, ResourceSampleRecord,
+        SettingNature, SourceCompletion, TelemetryRecord,
     },
 };
 use culprit_model::MeasurementScope;
@@ -13,6 +13,7 @@ use culprit_model::{
     NativeIdentity, SharedResourceIdentity, SharedResourceKind,
     resources::{DataIoAccounting, ResourceLimitBasis, ResourceStatistic, ResourceUnit},
 };
+use culprit_mssql::resources::readable_history::MssqlResourceReplicaRole;
 use culprit_mssql::{
     resources::pool::settings::{MSSQL_POOL_SETTING_NAMES, bounded_budget as pool_settings_budget},
     row::{NativeRow, Val},

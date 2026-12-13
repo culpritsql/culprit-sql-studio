@@ -13,6 +13,10 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable},
 };
 use culprit_mssql::request_work::page_waits::PageTargetScope;
+use culprit_mssql::request_work::page_waits::{
+    MSSQL_SHARED_TEMPDB_DATABASE_KIND, MSSQL_TEMPDB_PRIMARY_FILE_KIND, PageIndexOperationRelation, PageIndexOperations,
+    PageWaitAddress, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
+};
 use culprit_mssql_portable::reports::page_waits::PageTargetIdentityBasis;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{ActivityWaitOwner, CollectionTarget, SourcePartition, TelemetryStream};

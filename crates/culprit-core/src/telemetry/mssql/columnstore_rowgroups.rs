@@ -8,9 +8,7 @@ use culprit_mssql::columnstore_rowgroups::ColumnstoreSelection;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionStop;
 
-pub use culprit_mssql::columnstore_rowgroups::{
-    MAX_ROWS as MAX_COLUMNSTORE_ROWGROUPS, MssqlColumnstoreRowgroup, SOURCE as MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE,
-};
+use culprit_mssql::columnstore_rowgroups::{MssqlColumnstoreRowgroup, SOURCE as MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE};
 use culprit_mssql_portable::reports::columnstore::MssqlColumnstoreTarget;
 
 pub fn columnstore_point_fits_source(point: &MssqlColumnstoreRowgroup, source: &CollectionDescription) -> bool {

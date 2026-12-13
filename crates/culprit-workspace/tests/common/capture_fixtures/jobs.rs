@@ -1,18 +1,21 @@
 //! Synthetic installed-view points exercise existing archive protocols, never native work qualification.
 use super::{
     CollectionDescription, CollectionRequest, CollectionSelection, ExportedRecord, SnapshotDataset, SourceObservation,
-    StateSnapshotDescription, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE,
-    TelemetryRecord, TimescaleContinuousAggregate, TimescaleInvalidation, TimescaleJobLastRun, TimescaleJobProcedure,
-    TimescaleJobProcedureOrigin, TimescaleJobRun, TimescaleJobRunVisibility, TimescaleJobRunWindow, TimescaleJobState,
-    TimescaleJobStatistics, TimescaleJobTimestamp, TimescaleJobViewCapability, TimescaleJobViewKind,
-    TimescaleJobViewState, TimescaleJobsMetadata, TimescaleMaterialization, TimescaleMaterializationObjective,
-    TimescaleRelationLabel, TimescaleReportedJobProcedure, TimescaleReportedJobState,
+    StateSnapshotDescription, TelemetryRecord,
 };
 pub use crate::fixture_admission::cases::JobsCase;
 use culprit_model::{DatabaseIdentity, ErrorCode};
 use culprit_model::{
     coverage::StateSourceCoverage, error_detail::CollectionStop, identity::NativeIdentity, plan::digest,
     time::SourceContinuity,
+};
+use culprit_postgres_knowledge::timescale::jobs::evidence::{
+    TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE,
+    TimescaleContinuousAggregate, TimescaleInvalidation, TimescaleJobLastRun, TimescaleJobProcedure,
+    TimescaleJobProcedureOrigin, TimescaleJobRun, TimescaleJobRunVisibility, TimescaleJobRunWindow, TimescaleJobState,
+    TimescaleJobStatistics, TimescaleJobTimestamp, TimescaleJobViewCapability, TimescaleJobViewKind,
+    TimescaleJobViewState, TimescaleJobsMetadata, TimescaleMaterialization, TimescaleMaterializationObjective,
+    TimescaleRelationLabel, TimescaleReportedJobProcedure, TimescaleReportedJobState,
 };
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition};
 

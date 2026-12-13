@@ -1,6 +1,9 @@
 //! Build the native compact baseline from the host snapshot or authenticated originals.
-use super::{CompilationBaseline, CompilationCounterPoint, MAX_QUERY_COMPILATION_OBSERVATIONS, NativeReadContext};
+use super::NativeReadContext;
 use culprit_model::error::Result;
+use culprit_mssql::query_store::compilation::baseline::{
+    CompilationBaseline, CompilationCounterPoint, MAX_QUERY_COMPILATION_OBSERVATIONS,
+};
 use culprit_protocol::CollectionStop;
 
 pub fn compilation_counter_point(row: &crate::Observation) -> Result<CompilationCounterPoint> {

@@ -1,4 +1,5 @@
 //! Manufactured original native points for canonical replay; these are not native runtime or cost qualification.
+
 use super::{
     ActivityCaptureHeader, ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, ActivityWait,
     CollectionDescription, SourceObservation, TelemetryRecord,
@@ -11,6 +12,7 @@ use culprit_model::{
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
 };
 use culprit_postgres_knowledge::relation_locks::{PostgresLockBlocker, PostgresLockPoint};
+use culprit_postgres_knowledge::secondary_recovery::{PostgresRelationLockMode, PostgresRelationLockTag};
 use culprit_protocol::ActivityWaitOwner;
 
 pub use crate::fixture_admission::cases::MetadataQueueCase;

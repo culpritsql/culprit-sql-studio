@@ -97,6 +97,14 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::FindingId::export(&config)?;
     crate::MetricKey::export(&config)?;
     crate::SourceId::export(&config)?;
+    crate::Error::export(&config)?;
+    crate::ErrorCode::export(&config)?;
+    crate::ErrorDetail::export(&config)?;
+    crate::error::NamedRule::export(&config)?;
+    crate::error_detail::StatementProblem::export(&config)?;
+    crate::error_detail::LexError::export(&config)?;
+    crate::error_detail::OutboxProblem::export(&config)?;
+    crate::error_detail::DeliveryProblem::export(&config)?;
     crate::StoreKind::export(&config)?;
     crate::Comparison::export(&config)?;
     crate::ComparisonReason::export(&config)?;

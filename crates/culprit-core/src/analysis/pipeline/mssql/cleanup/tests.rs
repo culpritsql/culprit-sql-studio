@@ -12,6 +12,14 @@ use culprit_model::{
     cleanup_report::CleanupMechanism,
     resources::{CleanupHolder, TransactionActivity},
 };
+use culprit_mssql::operations::{
+    persistent_versions::MssqlPersistentVersionStore,
+    transactions::{MssqlCleanupHorizon, MssqlCleanupTransaction},
+};
+use culprit_postgres_knowledge::retention::{
+    CleanupHorizon, RetentionHorizon, RetentionObservation, RetentionQueryContext, RetentionQueryRelationship,
+    RetentionSourceCoverage,
+};
 use serde_json::json;
 
 fn snapshot() -> Snapshot {

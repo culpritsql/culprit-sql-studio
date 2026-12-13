@@ -1,6 +1,8 @@
 //! The native PSP fixture supplies its exact measured populations and two selected cache incarnations.
 //! Workspace owns Check Kit composition, canonical files, and reopening after the native actor is retired.
 
+use culprit_mssql::plan_cache::definitions::MssqlRetainedPlanDefinition;
+
 use culprit_model::{error::Result, limits::OperationGuard, plan::DefinitionPayload};
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::DiagnosticEvidenceRef;

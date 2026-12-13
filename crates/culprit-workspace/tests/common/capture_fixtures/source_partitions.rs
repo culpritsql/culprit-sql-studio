@@ -1,6 +1,6 @@
 use super::{
-    CachedCounterDistribution, CollectionDescription, MssqlCachedPayload, ObjectDefinitionFact, ObjectDefinitionRecord,
-    SnapshotDataset, SourceObservation, TelemetryRecord,
+    CollectionDescription, ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, SourceObservation,
+    TelemetryRecord,
 };
 use crate::capture_fixtures::{
     activity::{activity_evidence_cases, activity_observation, assert_activity_capture},
@@ -15,6 +15,7 @@ use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     plan::{DefinitionPayload, PayloadUnavailable, digest},
 };
+use culprit_mssql::plan_cache::{definitions::MssqlCachedPayload, runtime::CachedCounterDistribution};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{ActivityPopulation, CollectionTarget, SourcePartition};
 

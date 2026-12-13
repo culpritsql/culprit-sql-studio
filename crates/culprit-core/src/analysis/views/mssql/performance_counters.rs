@@ -1,5 +1,7 @@
 //! Bind performance-counter observations to the owner's pure counter interpreter.
 
+use culprit_mssql::resources::performance::{MssqlResourceGovernorCounterSet, resource_governor_candidate};
+
 use crate::{PerformanceCounterReport, SnapshotDraft as Snapshot, telemetry::*};
 use culprit_model::coverage::SourceOutcome;
 use culprit_model::{Result, locate_error};

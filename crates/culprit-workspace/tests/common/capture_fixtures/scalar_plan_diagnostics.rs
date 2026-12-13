@@ -1,6 +1,8 @@
 //! One selected sealed original supplies structural diagnostics after native shutdown. Values, SQL, XML and
 //! native attribute text never enter this output; comparison of redacted text supplies no original binding.
 
+use culprit_mssql::plan_cache::definitions::MssqlRetainedPlanDefinition;
+
 use culprit_core::telemetry::*;
 use culprit_model::plan::DefinitionPayload;
 use serde_json::{Value, json};

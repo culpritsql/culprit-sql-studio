@@ -1,9 +1,10 @@
-use super::{
-    CollectionDescription, MSSQL_CDC_ERRORS_SOURCE, MSSQL_CDC_SCANS_SOURCE, MSSQL_CDC_STATUS_SOURCE, MssqlCdcData,
-    MssqlCdcError, MssqlCdcObservation, MssqlCdcPermission, MssqlCdcStatus, SourceContinuity, StateSnapshotDescription,
-};
+use super::{CollectionDescription, SourceContinuity, StateSnapshotDescription};
 use crate::telemetry::{ExportedRecord, SnapshotDataset, SourceObservation, TelemetryRecord};
 use culprit_model::{CaptureIdentity, StateSourceCoverage};
+use culprit_mssql::operations::cdc::{
+    MSSQL_CDC_ERRORS_SOURCE, MSSQL_CDC_SCANS_SOURCE, MSSQL_CDC_STATUS_SOURCE, MssqlCdcData, MssqlCdcError,
+    MssqlCdcObservation, MssqlCdcPermission, MssqlCdcStatus,
+};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 fn point() -> MssqlCdcObservation {

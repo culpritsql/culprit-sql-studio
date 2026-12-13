@@ -1,5 +1,6 @@
 use super::*;
 use culprit_model::{coverage::StateSourceCoverage, error_detail::DeliveryProblem, resources::DataIoAccounting};
+use culprit_mssql::resources::readable_history::MssqlResourceReplicaRole;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::TelemetryStream;
 use serde_json::Value;

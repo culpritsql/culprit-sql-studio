@@ -1,11 +1,7 @@
 //! Native-shaped original Common inputs reuse the authentic capture; no native/cost qualification is implied.
 use super::{
-    CollectionDescription, MeasurementScope, PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE_PROPERTY,
-    PERFORMANCE_COUNTER_ROWS_PROPERTY, ResetMarker, SourceObservation, TelemetryRecord,
+    CollectionDescription, MeasurementScope, ResetMarker, SourceObservation, TelemetryRecord,
     resource_governor::{ResourceGovernorCounterCase, resource_governor_counter_evidence},
-};
-use culprit_core::telemetry::{
-    MSSQL_COMMON_COUNTER_PROFILE, PerformanceCounterFamily, PerformanceCounterInstances, resource_governor_counter_set,
 };
 use culprit_model::native_counters::{CounterNature, CounterRatioIssue};
 use culprit_model::{
@@ -13,6 +9,12 @@ use culprit_model::{
     native_counters::{CounterRatioKind, CounterRatioSupport, CounterUnit, NativeCounterRatio, NativeCounterSample},
     plan::digest,
     runtime_measurement::MeasurementValue,
+};
+use culprit_mssql::resources::performance::{
+    MSSQL_COMMON_COUNTER_PROFILE, PerformanceCounterFamily, PerformanceCounterInstances, resource_governor_counter_set,
+};
+use culprit_mssql::resources::performance::{
+    PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE_PROPERTY, PERFORMANCE_COUNTER_ROWS_PROPERTY,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

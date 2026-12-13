@@ -4,11 +4,14 @@ use crate::{
     Observation, ObservationBody, ResourceSample, SnapshotNative,
     operations::IndexUsageScope,
     source_id,
-    telemetry::{CompilationSnapshot, CompilerAdmissionSnapshot, DATABASE_PROPERTIES_SOURCE, MSSQL_AGENT_JOBS_SOURCE},
+    telemetry::{CompilationSnapshot, CompilerAdmissionSnapshot},
 };
 use culprit_model::posture::PostureSnapshot;
 use culprit_model::{Coverage, MeasurementScope, SnapshotBaseFields};
 use culprit_mssql::scan::{MssqlScanOriginals, ScanIndexUsageScope};
+use culprit_mssql::{
+    agent_jobs::JOBS as MSSQL_AGENT_JOBS_SOURCE, catalog::database_properties::DATABASE_PROPERTIES_SOURCE,
+};
 
 pub fn bind_database_property(
     point: culprit_mssql::catalog::database_properties::DatabasePropertiesObservation,

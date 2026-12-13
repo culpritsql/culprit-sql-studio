@@ -5,10 +5,8 @@ export_bindings!(HyperscaleLogComponentRead,);
 use super::{CollectionDescription, NativeReadContext, Result, SnapshotDataset};
 use crate::telemetry::TelemetryCollection;
 use culprit_model::error::Error;
+use culprit_mssql::resources::hyperscale_log_components::HyperscaleLogComponent;
 use culprit_mssql::resources::hyperscale_log_components::{ComponentPoint, ComponentRead};
-pub use culprit_mssql::resources::hyperscale_log_components::{
-    HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent, MAX_HYPERSCALE_LOG_COMPONENT_ROWS,
-};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};

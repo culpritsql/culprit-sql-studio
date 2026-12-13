@@ -6,8 +6,8 @@ use super::{
     recovery_fits_source, recovery_point_key,
 };
 use crate::telemetry::ReadableSecondaryRecoveryAnswer;
+use culprit_mssql::replication::recovery::MssqlRecoveryEndpoint;
 use culprit_mssql::replication::recovery::RecoveryEndpoints;
-pub use culprit_mssql::replication::recovery::{MssqlRecoveryEndpoint, MssqlRedoRequest};
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]

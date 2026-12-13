@@ -1,5 +1,6 @@
 //! Actual changed scan projection on an admitted disposable endpoint. Boxed compatibility never qualifies
 //! Hyperscale positive counters, an Azure-only collection route or production cost admission.
+
 use super::*;
 use crate::read::measurement::MeasuredRead;
 use crate::read::measurement::shutdown_state;
@@ -9,6 +10,7 @@ use crate::test_support::query_store_probes::ProbePolicy;
 use crate::test_support::receipt_directory;
 use crate::test_support::save_cost_receipt;
 use culprit_model::plan::digest;
+use culprit_mssql_knowledge::query_store::page_server_reads::PageServerProperty;
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use serde_json::{Value, json};

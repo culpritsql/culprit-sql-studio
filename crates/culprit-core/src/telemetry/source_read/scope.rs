@@ -1,9 +1,10 @@
 //! An admitted source read carries the acquisition authority required by its question.
 use super::question::ReadAuthority;
 use super::{
-    CollectionDescription, CollectionTarget, Deserialize, NativeReadContext, Result, Serialize,
-    SharedResourceReadScope, SourcePartition, SourceReadQuestion, TS, hash, invalid,
+    CollectionDescription, CollectionTarget, Deserialize, NativeReadContext, Result, Serialize, SourcePartition,
+    SourceReadQuestion, TS, hash, invalid,
 };
+use culprit_mssql::source_read::SharedResourceReadScope;
 use culprit_protocol::CollectionSubject;
 use culprit_protocol::NativeSourceReadScope;
 

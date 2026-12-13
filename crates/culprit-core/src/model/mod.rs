@@ -60,7 +60,7 @@ mod telemetry_model {
     };
     use culprit_protocol::Session;
 
-    pub use culprit_mssql::catalog::projection::{MssqlIndexExt, MssqlTableExt};
+    use culprit_mssql::catalog::projection::{MssqlIndexExt, MssqlTableExt};
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
     #[ts(export)]
@@ -167,7 +167,7 @@ mod telemetry_model {
         pub last_read: Option<String>,
         pub definition: Option<String>,
         /// Lock and latch waits on this index (SQL Server).
-        pub contention: Option<crate::signals::IndexContention>,
+        pub contention: Option<culprit_mssql::catalog::index_operations::contention::IndexContention>,
         /// The latest it may have been created (UTC), set by a scan only when something says it may be new: an earlier
         /// scan saw its table without it, or the database dated a change to its table that no earlier scan was there to
         /// see, or its usage counters started over (`counters_since`). Its usage counters cover the time since at least.
@@ -193,7 +193,7 @@ mod telemetry_model {
         pub filter_facts: Option<IndexFilterFacts>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
-        pub docdb: Option<crate::signals::DocdbIndex>,
+        pub docdb: Option<culprit_yugabyte_knowledge::catalog_scan::DocdbIndex>,
     }
 
     impl IndexStat {
@@ -419,9 +419,9 @@ mod telemetry_model {
                 /// Statements that differ only in literal values (Query Store query_hash, pg_stat_statements entries).
                 pub query_families: Vec<culprit_model::workload::QueryFamily>,
                 /// Single-use plans in the plan cache (SQL Server).
-                pub plan_cache: Option<crate::advice::PlanCacheUse>,
+                pub plan_cache: Option<culprit_mssql::plan_cache::PlanCacheUse>,
                 /// Query Store's tuning recommendations, forced plans and hints (SQL Server).
-                pub tuning: Option<crate::advice::TuningAdvice>,
+                pub tuning: Option<culprit_mssql::workload_advice::TuningAdvice>,
                 /// Deadlocks the engine recorded in the last day (graphs on SQL Server and MySQL, a counter on Postgres).
                 pub deadlocks: Option<culprit_model::deadlock::DeadlockReport>,
                 /// Constraints the optimizer can't rely on: unchecked against existing rows or switched off.
@@ -434,7 +434,7 @@ mod telemetry_model {
                 /// Exact compiler counters from one earlier native read, independent of selected runtime populations.
                 #[serde(skip_serializing_if = "Option::is_none")]
                 #[ts(optional)]
-                pub compilations_before: Option<crate::telemetry::CompilationBaseline>,
+                pub compilations_before: Option<culprit_mssql::query_store::compilation::baseline::CompilationBaseline>,
                 /// Per-index lock counters read by an earlier scan of this database; absent without comparable history.
                 pub contention_before: Option<crate::signals::ContentionBaseline>,
                 /// pg_stat_statements' eviction rounds an earlier scan counted, set from the scans Culprit keeps: what tells rounds
@@ -604,6 +604,5 @@ mod telemetry_model {
 }
 
 pub use telemetry_model::{
-    IndexStat, LiveState, MssqlIndexExt, MssqlTableExt, REPLICA_SETTING, ResourceSample, SnapshotDeclaration,
-    SnapshotDraft, TableStat, WaitStat,
+    IndexStat, LiveState, REPLICA_SETTING, ResourceSample, SnapshotDeclaration, SnapshotDraft, TableStat, WaitStat,
 };

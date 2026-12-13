@@ -1,4 +1,5 @@
 //! Canonical native-shaped ticket cohorts, not actual engine execution or native-work qualification.
+
 #[cfg(test)]
 use super::MysqlPrerequisite;
 #[cfg(test)]
@@ -6,9 +7,8 @@ use super::SourceReadPrerequisite;
 use super::{
     ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, ActivitySessionContext,
     ActivityWait, CollectionDescription, DiagnosticActivityRow, DiagnosticEpisode, DiagnosticSignal, ExportedRecord,
-    MetadataLockContextDescription, MetadataLockContextReceipt, MysqlSessionContext, SessionNativeContext,
-    SourceObservation, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, TelemetryRecord,
-    observe_diagnostic_activity,
+    MetadataLockContextDescription, MetadataLockContextReceipt, SessionNativeContext, SourceObservation,
+    SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, TelemetryRecord, observe_diagnostic_activity,
 };
 use crate::capture_fixtures::{
     Recovery,
@@ -16,7 +16,6 @@ use crate::capture_fixtures::{
     session_census::{SessionCensusCase, session_census_evidence},
 };
 pub use crate::fixture_admission::cases::MetadataLockContextCase;
-use culprit_core::telemetry::MysqlQuestion;
 use culprit_core::{LockWait, blocking::*};
 use culprit_model::MeasurementScope;
 use culprit_model::{
@@ -26,6 +25,12 @@ use culprit_model::{
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable, digest},
     time::SourceContinuity,
 };
+use culprit_mysql_knowledge::metadata_locks::{
+    MysqlMetadataLockAvailability, MysqlMetadataLockOrigin, MysqlMetadataLockPoint, MysqlMetadataLockResource,
+    MysqlMetadataLockTicket, MysqlMetadataTransactionEvent,
+};
+use culprit_mysql_knowledge::session_context::MysqlSessionContext;
+use culprit_mysql_knowledge::source_question::MysqlQuestion;
 use culprit_protocol::{
     ActivityPopulation, ActivitySnapshotDescription, DiagnosticEvidenceRef, MAX_BLOCKING_LOOKUPS,
     MAX_BLOCKING_PARTICIPANTS, NativeReadContext,
@@ -334,11 +339,12 @@ pub fn assert_metadata_lock_context_capture(
 #[cfg(test)]
 mod original_statement_controls {
     use super::{
-        DiagnosticSignal, MysqlPrerequisite, MysqlQuestion, SourceReadFocus, SourceReadPrerequisite,
-        SourceReadQuestion, TelemetryRecord,
+        DiagnosticSignal, MysqlPrerequisite, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
+        TelemetryRecord,
     };
     use crate::capture_fixtures::mysql_metadata_context::metadata_lock_original;
     use culprit_model::{identity::NativeIdentity, plan::DefinitionPayload};
+    use culprit_mysql_knowledge::source_question::MysqlQuestion;
     #[test]
     fn native_lock_signal_uses_its_exact_original_focus_and_receipt_without_a_second_statement_token() {
         let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap();

@@ -249,7 +249,7 @@ async fn evaluate_arm(
         transaction: None,
     };
     actor.statement_identity =
-        Some(culprit_core::engines::postgres_activity_statement_identity(pid, backend_gen, query_gen));
+        Some(culprit_postgres_knowledge::family::activity::statement_identity(pid, backend_gen, query_gen));
     actor.state = "active".into();
     actor.scope = ActivityScopeBasis::SessionDatabase;
     actor.database = probe_source.target.database().map(|db| db.database.clone());

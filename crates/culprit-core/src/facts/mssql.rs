@@ -1,5 +1,22 @@
 //! SQL Server native facts (`MssqlFact`).
 
+use culprit_mssql::{
+    agent_jobs::JOBS as MSSQL_AGENT_JOBS_SOURCE,
+    catalog::database_properties::DATABASE_PROPERTIES_SOURCE,
+    operations::{cdc::MSSQL_CDC_STATUS_SOURCE, transactions::MssqlCleanupHorizon},
+    plan_capture::cache::CACHED_RUNTIME_READ_SOURCE,
+    request_work::{
+        execution_profile::{MssqlExecutionOperators, MssqlExecutionProfiles},
+        original::MssqlCurrentRequestPlan,
+        page_waits::capture::ActivityRequestSelector,
+        task_space::TaskRequestContext,
+    },
+    resources::{
+        files::MssqlDatabaseFile, hyperscale_log_components::HYPERSCALE_LOG_COMPONENTS_SOURCE,
+        pool::settings::MSSQL_POOL_SETTINGS_SOURCE,
+    },
+};
+
 use culprit_mssql::native_failures::extended_events::MssqlExtendedEventsSnapshot;
 use culprit_mssql_portable::plan::MssqlExtendedEventObservation;
 
@@ -204,9 +221,9 @@ pub(crate) trait MssqlHostFact {
         &self,
         source: &CollectionDescription,
     ) -> Option<(FocusedRequestMembership, &ActivityObservation)>;
-    fn as_cluster_health(&self) -> Option<&crate::operations::ClusterHealth>;
-    fn as_multixact(&self) -> Option<&crate::operations::FreezeAge>;
-    fn as_file_health(&self) -> Option<&crate::operations::SqliteFileHealth>;
+    fn as_cluster_health(&self) -> Option<&culprit_mysql_knowledge::galera::ClusterHealth>;
+    fn as_multixact(&self) -> Option<&culprit_postgres_knowledge::maintenance::FreezeAge>;
+    fn as_file_health(&self) -> Option<&culprit_sqlite_knowledge::file::SqliteFileHealth>;
     fn is_valid_sample(&self) -> bool;
     fn matches_sample_key(&self, key: &str) -> bool;
     fn matches_sample_source(&self, source: &str) -> bool;
@@ -261,15 +278,15 @@ impl MssqlHostFact for MssqlFact {
         }
     }
 
-    fn as_cluster_health(&self) -> Option<&crate::operations::ClusterHealth> {
+    fn as_cluster_health(&self) -> Option<&culprit_mysql_knowledge::galera::ClusterHealth> {
         None
     }
 
-    fn as_multixact(&self) -> Option<&crate::operations::FreezeAge> {
+    fn as_multixact(&self) -> Option<&culprit_postgres_knowledge::maintenance::FreezeAge> {
         None
     }
 
-    fn as_file_health(&self) -> Option<&crate::operations::SqliteFileHealth> {
+    fn as_file_health(&self) -> Option<&culprit_sqlite_knowledge::file::SqliteFileHealth> {
         None
     }
 

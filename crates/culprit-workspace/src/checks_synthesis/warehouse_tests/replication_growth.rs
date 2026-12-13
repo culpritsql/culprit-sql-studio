@@ -2,6 +2,7 @@ use super::*;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
 use culprit_model::events::EventKind;
+use culprit_mysql_knowledge::incidents::MysqlPurgedGtids;
 
 fn galera_sample(
     case: crate::capture_fixtures::galera::GaleraCase,

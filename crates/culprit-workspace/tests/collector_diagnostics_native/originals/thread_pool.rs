@@ -5,6 +5,10 @@ use culprit_model::{
     plan::digest,
     time::SourceContinuity,
 };
+use culprit_mysql_knowledge::{
+    galera::MARIADB_SERVER_UID_NAMESPACE,
+    thread_pool::{MARIADB_THREAD_POOL_GROUPS, MariadbThreadGroup},
+};
 use culprit_protocol::{CollectionTarget, DiagnosticLifecycle, SourcePartition};
 
 fn source(second: u32, count: u32, complete: bool) -> CollectionDescription {

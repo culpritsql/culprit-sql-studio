@@ -1,5 +1,7 @@
 //! Authenticate the actual paired page-task original and its exact native holder request.
 
+use culprit_mssql::request_work::page_waits::PageWaitResolution;
+
 use super::{Captured, OwnedCaptures, require_readable_capture};
 use crate::capture_fixtures::page_holder::{NativeHolderEvidence, identity_receipt, validate_actual_points};
 use culprit_core::{

@@ -7,13 +7,14 @@ use super::{
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::waits::snapshot_with;
-use crate::{IndexContention, Pressure, QueryCosts, TableStorage, WaitStat};
+use crate::{Pressure, QueryCosts, TableStorage, WaitStat};
 use culprit_model::SignalScope;
 use culprit_model::{Unit, finding::Confidence};
 use culprit_model::{
     catalog::{ColumnHistogram, ConstraintIssue, ConstraintKind},
     resources::{Replica, ReplicaRole, Signal, SignalUnit},
 };
+use culprit_mssql::catalog::index_operations::contention::IndexContention;
 use std::collections::BTreeMap;
 
 const GB: f64 = 1024.0 * 1024.0 * 1024.0;
@@ -118,7 +119,7 @@ fn repeated_compilation_keeps_per_query_memory_separate_from_frequency_and_execu
     query.costs = Some(QueryCosts {
         plan_ms: Some(6000.0),
         plans: Some(100.0),
-        compile_history: Some(crate::signals::CompileHistory {
+        compile_history: Some(culprit_mssql::query_store::compilation::CompileHistory {
             count: 100.0,
             total_ms: 6000.0,
             within_window: true,

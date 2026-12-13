@@ -1,6 +1,9 @@
 //! Native operation progress remains separate from incident causality, completion and resource ownership.
 
-use crate::telemetry::*;
+use culprit_postgres_knowledge::{
+    family::maintenance_command::MaintenanceCommand, maintenance_progress::PostgresIndexBuildWait,
+};
+
 use culprit_model::i18n::ReportText;
 use culprit_model::{
     ActivityKey,
