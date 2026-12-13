@@ -182,6 +182,25 @@ fn qualified_native_frame_preserves_every_owner_and_unresolved_prepared_transact
 }
 
 #[test]
+fn the_same_activity_rows_cannot_authenticate_another_final_request_guard() {
+    let (source, _, rows) = fixture(true);
+    let frame = ActivityFrameEvidence::new(&source, &borrowed(&rows), true).unwrap();
+    assert!(source.accepts_blocking_frame(&frame));
+
+    let mut changed = source.clone();
+    let SourceObservation::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } =
+        &mut changed.observation
+    else {
+        unreachable!()
+    };
+    result.request_end = BlockingRequestState::Changed;
+    let other = ActivityFrameEvidence::new(&changed, &borrowed(&rows), true).unwrap();
+    assert!(changed.accepts_blocking_frame(&other));
+    assert!(!changed.accepts_blocking_frame(&frame));
+    assert!(!source.accepts_blocking_frame(&other));
+}
+
+#[test]
 fn current_native_authority_does_not_upgrade_the_original_target_namespace() {
     let (source, result, rows) = fixture(false);
     let frame = ActivityFrameEvidence::new(&source, &borrowed(&rows), true).unwrap();
