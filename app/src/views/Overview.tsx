@@ -234,9 +234,8 @@ function Header({
   );
   const flags: Flag[] = w ? planFlags(w, compareSince) : [];
   if (changes?.since) flags.push({ at: Date.parse(changes.since), label: t("ui.overview.since_flag"), tone: "anchor" });
-  // Under 20 hours of history a "per day" figure would be an extrapolation: show what was measured, and over how long.
   const hours = w?.window_hours ?? null;
-  const short = w != null && (hours == null || hours < 20);
+  const daily = summary.workload_assessment?.per_day;
   const emptyHistory = queryHistoryEmptyState(report);
   const span = !w
     ? ""
@@ -257,13 +256,13 @@ function Header({
       <p>{headlineTail(report)}</p>
       <div className="vitals">
         <div className="vital">
-          <div className="label">{short ? t("ui.overview.db_time") : t("ui.overview.db_time_per_day")}</div>
-          <div className="value">{w ? duration(short || hours == null ? w.total_time_ms : perDay(w.total_time_ms, hours)) : "—"}</div>
+          <div className="label">{daily ? t("ui.overview.db_time_per_day") : t("ui.overview.db_time")}</div>
+          <div className="value">{w ? duration(daily?.time_ms ?? w.total_time_ms) : "—"}</div>
           <div className="hint" title={w ? t("ui.overview.workload_title", { queryCount: w.query_count, queries: count(w.query_count), runCount: w.total_executions, runs: count(w.total_executions), span }) : undefined}>
             {w
-              ? short || hours == null
+              ? !daily
                 ? span
-                : t("ui.overview.workload_hint", { span, queryCount: w.query_count, queries: count(w.query_count), runCount: perDay(w.total_executions, hours), runs: count(perDay(w.total_executions, hours)) })
+                : t("ui.overview.workload_hint", { span, queryCount: w.query_count, queries: count(w.query_count), runCount: daily.runs, runs: count(daily.runs) })
               : emptyHistory?.kind === "choose-group" ? emptyHistory.detail : t("ui.overview.no_workload")}
           </div>
         </div>
@@ -317,18 +316,13 @@ function compactSpan(hours: number): string {
   return t("ui.overview.span.minutes", { count: String(Math.max(1, Math.round(hours * 60))) });
 }
 
-function perDay(value: number, hours: number): number {
-  return hours > 0 ? (value * 24) / hours : value;
-}
-
 function headlineTail(report: Report): string {
   const empty = queryHistoryEmptyState(report);
   if (empty?.kind === "choose-group") return empty.detail;
   const w = report.snapshot.workload;
-  const share = report.summary.top_share;
+  if (report.summary.takeaway) return report.summary.takeaway;
   const span = w ? windowPhrase(w) : "";
   if (report.summary.opportunities === 0) return w ? t("ui.overview.headline.nothing_over", { span }) : t("ui.overview.headline.nothing");
-  if (w && share != null && share >= 0.05) return t("ui.overview.headline.top_share", { share: percent(share), span });
   if (w) return t("ui.overview.headline.based_on", { source: workloadSource(w), span });
   return t("ui.overview.headline.no_workload");
 }

@@ -1,4 +1,5 @@
 import type { QueryStat } from "../gen/QueryStat";
+import type { StatementAssessment } from "../gen/StatementAssessment";
 import type { StatementActivity } from "../gen/StatementActivity";
 import type { Report } from "../gen/Report";
 import type { Workload } from "../gen/Workload";
@@ -16,9 +17,6 @@ export function workloadSource(w: Workload): string {
   return w.source_label?.text ?? w.source;
 }
 
-/** Below this, a per-day figure would be a forecast from a sliver of data; show what was measured instead. */
-export const PER_DAY_MIN_HOURS = 20;
-
 export type Honest = {
   /** True when values are per day; false when they are totals over the measured span. */
   perDay: boolean;
@@ -26,7 +24,6 @@ export type Honest = {
   suffix: string;
   /** Column header for counts: "Runs/day" or "Runs". */
   runsHeader: string;
-  value: (total: number) => number;
 };
 
 /** Whether nobody can say how long the workload covers: a source that didn't say, or a log without timestamps. The
@@ -57,23 +54,18 @@ export function runsSaid(summary: { runs_said: { query: string; runs: string }[]
   return new Map(summary.runs_said.map((r) => [r.query, r.runs]));
 }
 
-/** Per-day rates for windows long enough to mean something, measured totals otherwise. */
-export function honest(w: Workload): Honest {
-  const { perDay, value } = rate(w);
+/** Use a daily unit only when the report supplied measured daily figures. */
+export function honest(report: Report): Honest {
+  const perDay = report.summary.workload_assessment?.per_day != null;
   return perDay
-    ? { perDay, suffix: t("ui.rates.per_day"), runsHeader: t("ui.rates.runs_per_day"), value }
-    : { perDay, suffix: t("ui.rates.over", { window: windowPhrase(w) }), runsHeader: t("ui.rates.runs"), value };
-}
-
-/** `honest` without its words, for figures worked out per statement. */
-function rate(w: Workload): Pick<Honest, "perDay" | "value"> {
-  const hours = w.window_hours;
-  return hours != null && hours >= PER_DAY_MIN_HOURS ? { perDay: true, value: (v) => (v * 24) / hours } : { perDay: false, value: (v) => v };
+    ? { perDay, suffix: t("ui.rates.per_day"), runsHeader: t("ui.rates.runs_per_day") }
+    : { perDay, suffix: t("ui.rates.over", { window: windowPhrase(report.snapshot.workload!) }), runsHeader: t("ui.rates.runs") };
 }
 
 /** A statement's share of database time, runs and average run as every surface states them. */
 export type Figures = {
   share: number;
+  shareBand: StatementAssessment["share_band"] | null;
   /** Runs a day where `perDay`, otherwise the runs counted (see `Honest`, `said`). */
   runs: number;
   perDay: boolean;
@@ -111,24 +103,40 @@ function figureIndex(summary: Summary): FigureIndex {
   return index;
 }
 
-/** What `report` states of statement `q` (culprit-core's `Workload::cost_of`): on a source of running totals, what
- * Culprit's own scans measured where they cover a day or more (`summary.over_scans`), its totals over the window
- * otherwise; runs a rate a day would misstate (a burst, a few runs) as their count and how they came
- * (`summary.runs_said`). Both worked out by the core, never again here. */
+const positions = new WeakMap<QueryStat[], WeakMap<QueryStat, number>>();
+
+/** Statement positions refer to the original workload order, independent of filtering and sorting.
+ * Legacy reports and mismatched workloads carry no assessment for this query. */
+export function assessmentFor(report: Report, query: QueryStat): StatementAssessment | undefined {
+  const statements = report.summary.workload_assessment?.statements;
+  const queries = report.snapshot.workload?.queries;
+  if (!queries || !statements || statements.length !== queries.length) return undefined;
+  let index = positions.get(queries);
+  if (!index) {
+    index = new WeakMap(queries.map((entry, position) => [entry, position]));
+    positions.set(queries, index);
+  }
+  const position = index.get(query);
+  return position == null ? undefined : statements[position];
+}
+
+/** Statement rates, shares and bursts come from the same assessment the checks use.
+ * Without a measured rate, preserve the original count. */
 export function figures(report: Report, q: QueryStat): Figures {
   const w = report.snapshot.workload!;
-  const rates = rate(w);
+  const assessment = assessmentFor(report, q);
   const index = figureIndex(report.summary);
   const scans = index.scans.get(q.id);
+  const figures = {
+    share: assessment?.share ?? scans?.share ?? (w.total_time_ms > 0 ? q.total_time_ms / w.total_time_ms : 0),
+    shareBand: assessment?.share_band ?? null,
+    mean: scans?.mean_ms ?? q.mean_time_ms,
+    over: scans?.over ?? null,
+    totals: scans?.totals ?? null,
+    activity: scans?.activity ?? null,
+  };
+  if (scans?.activity) return { ...figures, runs: scans.activity.runs, perDay: false, said: scans.runs };
   const said = index.said.get(q.id) ?? null;
-  const share = scans?.share ?? (w.total_time_ms > 0 ? q.total_time_ms / w.total_time_ms : 0);
-  const mean = scans?.mean_ms ?? q.mean_time_ms;
-  const over = scans?.over ?? null;
-  const totals = scans?.totals ?? null;
-  const activity = scans?.activity ?? null;
-  if (activity) return { share, runs: activity.runs, perDay: false, said: scans!.runs, mean, over, totals, activity };
-  // A burst, or fewer runs than days: the count, never a rate.
-  if (said != null) return { share, runs: scans?.counted ?? q.executions, perDay: false, said, mean, over, totals, activity };
-  if (scans?.runs_per_day != null) return { share, runs: scans.runs_per_day, perDay: true, said, mean, over, totals, activity };
-  return { share, runs: rates.value(q.executions), perDay: rates.perDay, said, mean, over, totals, activity };
+  const rate = said == null ? assessment?.runs_per_day ?? scans?.runs_per_day : null;
+  return { ...figures, runs: rate ?? scans?.counted ?? q.executions, perDay: rate != null, said };
 }

@@ -4,7 +4,6 @@ import { sameIoContext } from "./file-io";
 import type { FileIo } from "../gen/FileIo";
 import type { OpenTransaction } from "../gen/OpenTransaction";
 import type { Finding } from "../gen/Finding";
-import type { QueryStat } from "../gen/QueryStat";
 import type { Replica } from "../gen/Replica";
 import type { Report } from "../gen/Report";
 import type { SignalStatus } from "../gen/SignalStatus";
@@ -19,10 +18,6 @@ export function findingStatus(finding: Finding | undefined): SignalStatus {
 export function worstFinding(report: Report, matches: (f: Finding) => boolean): Finding | undefined {
   const rank = { high: 2, medium: 1, low: 0 };
   return report.findings.filter((f) => isActionable(f) && matches(f)).sort((a, b) => rank[b.severity] - rank[a.severity])[0];
-}
-
-export function querySignalStatus(report: Report, query: QueryStat, matches: (finding: Finding) => boolean): SignalStatus {
-  return findingStatus(worstFinding(report, (f) => matches(f) && f.queries.some((q) => q.id === query.id)));
 }
 
 export function tableSignalWarning(report: Report, table: TableStat, matches: (finding: Finding) => boolean): boolean {

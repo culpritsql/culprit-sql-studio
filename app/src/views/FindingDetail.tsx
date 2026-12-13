@@ -23,7 +23,7 @@ import { ago, count, duration, findingMetric, percent, rowCount } from "../lib/f
 import { useHotkeys } from "../lib/hotkeys";
 import { t } from "../lib/i18n";
 import { aboutThePlan, doesRealWork, hottestStep, rowsRead } from "../lib/plan-format";
-import { figures, honest } from "../lib/rates";
+import { figures } from "../lib/rates";
 import { setState, toast, toggleDismissed, useStore } from "../lib/store";
 import { copyAndTell } from "../lib/clipboard";
 import { useCanOpenFixInEditor } from "../components/OpenFixInEditor";
@@ -288,9 +288,6 @@ function QueryCard({ report, query, node }: { report: Report; query: QueryStat; 
   // Share, runs and average as the report states them: over Culprit's scans where they measured it.
   const stated = w ? figures(report, query) : null;
   const share = w && w.total_time_ms > 0 ? stated!.share : null;
-  // Per day only over a long enough window; a few minutes of data stays a measured count, and a burst (or fewer runs
-  // than days) its count with when it ran.
-  const rates = w ? honest(w) : null;
   const ran = stated?.said ?? null;
   return (
     <div
@@ -308,7 +305,7 @@ function QueryCard({ report, query, node }: { report: Report; query: QueryStat; 
         <span>
           {ran != null
             ? ran
-            : <><b>{count(stated ? stated.runs : query.executions)}</b>{" "}{(stated?.perDay ?? rates?.perDay)
+            : <><b>{count(stated ? stated.runs : query.executions)}</b>{" "}{stated?.perDay
               ? t("ui.finding_detail.runs_per_day", { n: stated ? stated.runs : query.executions })
               : t("ui.finding_detail.runs", { n: stated ? stated.runs : query.executions })}</>}
         </span>
