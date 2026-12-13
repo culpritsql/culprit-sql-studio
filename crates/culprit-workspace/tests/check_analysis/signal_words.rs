@@ -3485,6 +3485,38 @@ fn scanned_before(s: &mut Snapshot, hours: f64, table: &str, escalations: f64, r
 }
 
 #[test]
+fn lock_escalations_disclose_measured_counts_and_dates_without_trusting_numeric_prose() {
+    use culprit_model::i18n::{Message, MessageValue};
+
+    let mut snapshot = escalated("support_tickets", 5.0, 0.0, Some("2026-09-11T12:13:47Z"));
+    scanned_before(&mut snapshot, 6.0, "support_tickets", 2.0, None);
+    let roster = culprit_portable_roster::builtin_roster();
+    let source = culprit_core::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    let mut finding = run("lock-escalations", &snapshot).pop().unwrap().1;
+    let projected = culprit_core::redact::redact_finding_in(&finding, &source).unwrap();
+    assert_eq!(projected.title, finding.title);
+    assert!(projected.title.contains("3 times since Oct 11, 06:13 UTC"), "{}", projected.title);
+    assert!(
+        projected.summary.contains("3 times since the previous scan, on Oct 11 at 06:13 UTC"),
+        "{}",
+        projected.summary
+    );
+    assert!(projected.summary.contains("It counted 5 in all since these counters were reset (Sep 11)"));
+    assert!(projected.facts.messages.title.as_ref().unwrap().matches_rendering(&projected.title));
+    assert!(projected.facts.messages.summary.as_ref().unwrap().matches_rendering(&projected.summary));
+
+    // A plausible-looking date or count supplied as text must still pass through the free-text policy.
+    let recipe = finding.facts.messages.title.as_mut().unwrap();
+    let Message::Catalog { arguments, .. } = recipe else { panic!("expected an escalation catalog title") };
+    arguments.insert("since".into(), MessageValue::Text("Oct 11, 06:13 UTC WHERE account = 823154".into()));
+    arguments.insert("count".into(), MessageValue::Text("973621".into()));
+    finding.title = recipe.render();
+    let forged = culprit_core::redact::redact_finding_in(&finding, &source).unwrap();
+    assert!(finding.title.contains("973621") && finding.title.contains("823154"));
+    assert!(!forged.title.contains("973621") && !forged.title.contains("823154"), "{}", forged.title);
+}
+
+#[test]
 fn lock_escalations_on_a_first_scan() {
     let mut findings = Vec::new();
     // Once a day or more on average, with a write that changes thousands of rows a run.
