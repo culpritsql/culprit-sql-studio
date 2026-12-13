@@ -78,7 +78,7 @@ impl NativeEngineSpec for Yugabyte {
         }
     }
 
-    fn legacy_setting_projection(&self) -> Option<super::LegacySettingProjection> {
+    fn plain_setting_projection(&self) -> Option<super::PlainSettingProjection> {
         Some(crate::telemetry::SettingObservation::to_yugabyte_setting)
     }
 

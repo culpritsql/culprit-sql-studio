@@ -89,7 +89,7 @@ mod tests {
 
     fn observation() -> SettingObservation {
         SettingObservation {
-            source: "scoped settings".into(),
+            source: crate::source_id::SCOPED_SETTINGS.into(),
             namespace: "sys.database_scoped_configurations".into(),
             name: "MAXDOP".into(),
             scope: culprit_model::MeasurementScope::Database,

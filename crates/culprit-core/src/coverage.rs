@@ -71,10 +71,10 @@ pub mod source_id {
     pub const LIVE_LOCKS: &str = "live_locks";
     pub const METADATA_LOCKS: &str = "metadata_locks";
 
-    pub const DATABASE_SETTINGS: &str = "database settings";
+    pub const DATABASE_SETTINGS: &str = culprit_mssql::read_sources::catalog::DATABASE_SETTINGS.id;
     pub const SCOPED_SETTINGS: &str = culprit_mssql::read_sources::catalog::SCOPED_SETTINGS.id;
-    pub const SERVER_SETTINGS: &str = "server settings";
-    pub const QUERY_STORE_SETTINGS: &str = "query store settings";
+    pub const SERVER_SETTINGS: &str = culprit_mssql::read_sources::catalog::SERVER_SETTINGS.id;
+    pub const QUERY_STORE_SETTINGS: &str = culprit_mssql::read_sources::query_store::QUERY_STORE_SETTINGS.id;
     pub const ADVICE_SETTINGS: &str = "advice settings";
     pub const SERVER_VARIABLES: &str = "server variables";
     pub const WAITS: &str = "waits";

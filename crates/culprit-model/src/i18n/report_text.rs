@@ -17,8 +17,8 @@ impl ReportText {
         Message::catalog(key, &[]).into()
     }
 
-    /// The declaration owns the title. Even matching body and header text cannot name
-    /// another subject. An old display-only header stays raw after its wording checks out.
+    /// Only the producer or a saved header can supply the declared title. Matching
+    /// display text alone carries no evidence of which section produced it.
     pub fn checked_title<'a>(
         &'a self,
         key: CatalogKey<'static>,
@@ -28,7 +28,7 @@ impl ReportText {
         let declared = Message::catalog(key, &[]);
         (header.text() == self.as_str()
             && self.source().is_none_or(|source| Some(source) == header.source())
-            && header.source().is_none_or(|source| *source == declared)
+            && header.source() == Some(&declared)
             && declared.matches_rendering(header.text()))
         .then_some(header)
     }

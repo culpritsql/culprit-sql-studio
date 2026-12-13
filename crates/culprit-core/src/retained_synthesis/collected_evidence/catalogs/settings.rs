@@ -78,9 +78,8 @@ pub(crate) fn project_with_owner(
     if let Some(setting) = declared_setting(original, value, &engine, false)? {
         return setting.ok_or(Issue::PartialCatalog);
     }
-    let project = crate::engines::native_spec_for_id(&engine)
-        .legacy_setting_projection()
-        .ok_or(Issue::UnqualifiedCatalogScope)?;
+    let project =
+        crate::engines::native_spec_for_id(&engine).plain_setting_projection().ok_or(Issue::UnqualifiedCatalogScope)?;
     project(value).ok_or(Issue::PartialCatalog)
 }
 
