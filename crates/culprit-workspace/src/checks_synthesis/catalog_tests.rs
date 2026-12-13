@@ -20,8 +20,10 @@ use culprit_model::{
 };
 #[cfg(test)]
 use culprit_portable_roster::engine_ids;
+#[cfg(feature = "collector")]
+use culprit_protocol::{CollectionStatus, DiagnosticCaptureRef, TelemetryStream};
 use culprit_protocol::{
-    CollectionStatus, CollectionTarget, DiagnosticCaptureRef, SourcePartition, TelemetryStream,
+    CollectionTarget, SourcePartition,
     derived_diagnosis::{DerivedChangeEvaluation, DerivedFindingScope},
 };
 

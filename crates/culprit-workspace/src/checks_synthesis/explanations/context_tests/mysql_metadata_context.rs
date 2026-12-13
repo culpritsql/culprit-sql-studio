@@ -4,8 +4,10 @@ use crate::capture_fixtures::mysql_metadata_context::metadata_lock_context_resul
 use crate::capture_fixtures::mysql_metadata_context::metadata_lock_original;
 use culprit_model::derived_diagnosis::DerivedAttributionStatus;
 use culprit_mysql_knowledge::source_question::MysqlQuestion;
+#[cfg(feature = "collector")]
+use culprit_protocol::CollectionStatus;
 use culprit_protocol::{
-    CollectionStatus, SourcePartition,
+    SourcePartition,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
 async fn scenario(

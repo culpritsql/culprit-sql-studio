@@ -5,11 +5,9 @@ use crate::capture_fixtures::mssql_schema_catalogs::MssqlSchemaCatalogCase as Ca
 use culprit_core::SnapshotDraft;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
-use culprit_model::{
-    Capability,
-    coverage::SourceState,
-    derived_diagnosis::{DerivedContextIssue, DerivedInputRole},
-};
+#[cfg(feature = "collector")]
+use culprit_model::derived_diagnosis::DerivedInputRole;
+use culprit_model::{Capability, coverage::SourceState, derived_diagnosis::DerivedContextIssue};
 
 async fn schemas(primary: &dyn OriginalProjection<NativeProjection>, case: Case) -> Vec<EvidenceCapture> {
     let mut originals = Vec::new();

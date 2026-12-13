@@ -150,6 +150,7 @@ libc = "0.2"
 winapi-util = { version = "0.1", optional = true }
 
 [dev-dependencies]
+culprit-collector.workspace = true
 culprit-process = { workspace = true, features = ["test-support"] }
 culprit-yugabyte-portable = { path = "../engines/yugabyte/portable", default-features = false, features = ["plan-codecs"] }
 culprit-warehouse = { workspace = true, features = ["test-support"] }
