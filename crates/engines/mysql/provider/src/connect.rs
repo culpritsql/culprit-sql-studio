@@ -22,6 +22,7 @@ use mysql_async::{Conn, DriverError, IoError, OptsBuilder, SslOpts};
 
 /// Marks Culprit's own statements so workload collection leaves them out of the application's history.
 use crate::native_profile::NativeProfile;
+use culprit_mysql_knowledge::reads::session::{VERSION_SQL, require_version};
 
 pub use culprit_mysql_knowledge::reads::session::TAG;
 const DEFAULT_STATEMENT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -339,8 +340,8 @@ impl Connector {
             Some(flavor) => *flavor,
             None => {
                 let version: Option<String> =
-                    conn.query_first(format!("SELECT VERSION() {TAG}")).await.map_err(map_error)?;
-                self.record_version(version.unwrap_or_default())
+                    conn.query_first(format!("{VERSION_SQL} {TAG}")).await.map_err(map_error)?;
+                self.record_version(require_version(version)?)
             }
         };
         let timeout = session_timeout_sql(flavor, DEFAULT_STATEMENT_TIMEOUT);

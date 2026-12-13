@@ -383,11 +383,7 @@ async fn initialize(
             RowOutput::buffered(),
         )
         .await?;
-    let version = rows
-        .first()
-        .ok_or_else(|| CollectionStop::InvalidPage.error())?
-        .native_text("version")?
-        .ok_or_else(|| CollectionStop::InvalidPage.error())?;
+    let version = culprit_mysql_knowledge::reads::session::read_version(&rows)?;
     let flavor = Flavor::of_version(&version);
     if let Some(profile) = connector.profile() {
         profile.verify_version(flavor, &version)?;

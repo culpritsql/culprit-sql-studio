@@ -4,6 +4,17 @@ use std::future::Future;
 
 pub const TAG: &str = "/* culprit */";
 pub const VERSION_SQL: &str = "SELECT VERSION() AS version";
+
+/// Session setup and bounded collection use the same native version evidence.
+pub fn require_version(value: Option<String>) -> Result<String> {
+    value.filter(|version| !version.trim().is_empty()).ok_or_else(invalid_native_row)
+}
+
+pub fn read_version(rows: &[Rec]) -> Result<String> {
+    let [row] = rows else { return Err(invalid_native_row()) };
+    require_version(row.native_text("version")?)
+}
+
 mod same_connection;
 pub use same_connection::SameConnection;
 
@@ -356,6 +367,23 @@ impl crate::replication::StatusColumns for Rec {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_requires_one_nonempty_native_text_value() {
+        let version = |value| Rec::from_values(vec![("version", value)]);
+        let valid = version(Value::Bytes(b"10.6-MariaDB".to_vec()));
+        assert_eq!(read_version(std::slice::from_ref(&valid)).unwrap(), "10.6-MariaDB");
+        for rows in [
+            vec![],
+            vec![valid.clone(), valid],
+            vec![version(Value::Null)],
+            vec![version(Value::UInt(8))],
+            vec![version(Value::Bytes(b" ".to_vec()))],
+            vec![version(Value::Bytes(vec![0xff]))],
+        ] {
+            assert!(read_version(&rows).is_err());
+        }
+    }
 
     #[test]
     fn values_render_as_text() {
