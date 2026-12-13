@@ -483,7 +483,7 @@ impl AgentRead<'_> {
         )
     }
 
-    pub fn identity_masker(&self) -> crate::presentation::mask::IdentityMasker<'static> {
+    pub fn identity_masker(&self) -> Result<crate::presentation::mask::IdentityMasker<'static>> {
         self.workspace.identity_masker_for_route(self.admission.route())
     }
 
@@ -674,7 +674,7 @@ impl AgentRead<'_> {
         id: &str,
         missing: Error,
     ) -> Result<Option<(Report, usize)>> {
-        let masker = self.identity_masker();
+        let masker = self.identity_masker()?;
         let allows_original = self.access() == AgentAccess::Query;
         self.select_saved_report(window_minutes, report_id, |view| {
             view.finding_index_with_masker(id, allows_original, masker).ok_or(missing)

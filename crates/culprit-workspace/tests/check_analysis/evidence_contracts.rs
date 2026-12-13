@@ -1279,7 +1279,7 @@ fn detached_report_entry_points_clear_tokens_from_both_replay_copies() {
     let route = ws.agent_read(name).unwrap();
     let owned = route.report(None, None).unwrap().unwrap();
     let finding = owned.findings.iter().find(|f| f.check == "slow-storage").unwrap();
-    let masker = route.identity_masker();
+    let masker = route.identity_masker().unwrap();
     let published_id = culprit_workspace::presentation::mask::mask_finding_id_for_redaction(finding, &masker);
     let path_name = &owned.snapshot.pressure.as_ref().unwrap().files[0].name;
     let route_token = masker.stamp(culprit_model::SensitiveKind::FilePath, path_name).unwrap();

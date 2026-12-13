@@ -367,6 +367,7 @@ impl Workspace {
             })
             .await?
             .ok_or_else(|| verify_unscanned(name))?;
+        let masker = self.identity_masker_for_route(route)?;
         let mut options = before.snapshot.options.clone().unwrap_or_else(SnapshotOptions::default);
         if let Some(population) = before.snapshot.workload.as_ref().and_then(|workload| workload.population.clone()) {
             options.workload_population = Some(population);
@@ -387,7 +388,7 @@ impl Workspace {
         let verification = match observation.finish_call(result).into_result() {
             Ok(after) => {
                 let findings = before.findings.iter().chain(&after.requested.findings);
-                let masker = self.identity_masker_for_route(route).with_findings(findings.clone());
+                let masker = masker.with_findings(findings.clone());
                 let masked_finding_ids: std::collections::BTreeMap<String, String> = findings
                     .clone()
                     .map(|finding| {

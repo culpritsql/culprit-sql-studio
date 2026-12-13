@@ -656,7 +656,7 @@ async fn check_job_history(access: AgentAccess) {
     let digest = digest(raw_reference.as_bytes());
     let (observation, expected_reference, expected_key) = match access {
         AgentAccess::Stats => {
-            let masker = workspace.agent_read("local-evidence").unwrap().identity_masker();
+            let masker = workspace.agent_read("local-evidence").unwrap().identity_masker().unwrap();
             let observation = masker.mask(SensitiveKind::ObservationId, &receipt.capture.observation_id);
             let reference = masker.mask(SensitiveKind::NativeIdentity, &raw_reference);
             let key = masker.mask(SensitiveKind::ObservationId, &history_key);
@@ -820,6 +820,7 @@ async fn jobs_refuses_changed_saved_authority_before_the_body_and_rechecks_after
             .agent_read("local-evidence")
             .unwrap()
             .identity_masker()
+            .unwrap()
             .mask(SensitiveKind::ObservationId, &fixture.manifest.capture.observation_id);
         let id = token.as_str();
         assert!(culprit_model::RedactionToken::parse(id).is_ok());
