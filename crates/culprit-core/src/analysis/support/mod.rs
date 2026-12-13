@@ -4,7 +4,6 @@ pub(crate) use mssql::request_memory;
 #[cfg(test)]
 pub(crate) mod tests;
 
-pub(crate) use culprit_check_kit::statement_handle::write_targets_with;
 pub use handles::{
     app_queries_in, is_monitoring_query_in, query_handle, query_handle_of, statement_handle, statement_handle_of,
 };

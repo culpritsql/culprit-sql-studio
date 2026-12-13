@@ -4,14 +4,14 @@ use culprit_model::{key, t};
 
 pub const REPLICATION_EMPTY: &str = key!("view.dashboard.replication.none_sqlite");
 pub const WAIT_UNAVAILABLE: &str = key!("view.dashboard.waits.sqlite");
-pub const SKIP_UNDEFINED_SECONDARY_INDEX_DDL: bool = true;
 
 pub fn table_ddl_source(is_virtual: bool) -> culprit_model::catalog::TableDdlSource {
     use culprit_model::catalog::TableDdlSource;
     if is_virtual {
         TableDdlSource::CapturedOnly(culprit_model::message!("ui.schema_model.virtual_missing"))
     } else {
-        TableDdlSource::catalog()
+        use culprit_model::catalog::CatalogDdl;
+        TableDdlSource::Catalog(CatalogDdl { captured_indexes_only: true, ..CatalogDdl::standard() })
     }
 }
 

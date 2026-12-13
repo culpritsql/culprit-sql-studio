@@ -30,8 +30,8 @@ pub struct StatementContribution {
     pub id: String,
     pub counter: usize,
     pub definition: usize,
-    pub earlier: Option<crate::DiagnosticEvidenceRef>,
-    pub baseline: Option<crate::DiagnosticEvidenceRef>,
+    pub earlier: Option<usize>,
+    pub baseline: Option<usize>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
