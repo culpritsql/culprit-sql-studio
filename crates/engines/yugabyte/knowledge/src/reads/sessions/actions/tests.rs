@@ -1,7 +1,7 @@
 use super::*;
-use culprit_pgwire::rows::Row;
+use crate::reads::fixture_owner;
 use culprit_protocol::CollectionStop;
-use culprit_yugabyte_portable::ID;
+use culprit_protocol::text_query::Row;
 use std::collections::VecDeque;
 
 const NODE: &str = "3d2d9e10555b4ae2a683a8402505e416";
@@ -102,7 +102,6 @@ async fn act(reader: &mut Reader, target: &SessionActionTarget, action: SessionA
 
 #[tokio::test]
 async fn canonical_native_key_and_request_generation_reach_only_the_local_guarded_signal() {
-    let roster = crate::native_roster();
     let target = original_target().await;
     assert_eq!(target.context.database_writable, None, "YSQL recovery state is not database updateability proof");
     assert!(target.is_valid_for(SessionAction::Cancel));
@@ -111,7 +110,7 @@ async fn canonical_native_key_and_request_generation_reach_only_the_local_guarde
     assert_eq!(target.activity.request.as_ref().unwrap().generation, REQUEST);
     let session = &target.activity.session;
     assert_eq!(
-        roster.require(&ID).unwrap().spec().live_session_id(&session.id, &session.generation),
+        fixture_owner().spec().live_session_id(&session.id, &session.generation),
         format!("{NODE}/42/{BACKEND}")
     );
     let mut reader = attempt(point(BACKEND, REQUEST, "app"), NODE, "2020-01-01T05:00:00Z", true);
@@ -195,7 +194,6 @@ async fn unknown_native_role_is_not_rewritten_to_match_a_claimed_known_role() {
 
 #[tokio::test]
 async fn the_source_offers_actions_only_for_qualified_rows_and_retains_the_production_refusal() {
-    let roster = crate::native_roster();
     let target = original_target().await;
     let native_session = &target.activity.session;
     let mut session = culprit_protocol::Session {
@@ -203,7 +201,7 @@ async fn the_source_offers_actions_only_for_qualified_rows_and_retains_the_produ
         progress_eligible: None,
         sql_context: None,
         activity_key: None,
-        id: roster.require(&ID).unwrap().spec().live_session_id(&native_session.id, &native_session.generation),
+        id: fixture_owner().spec().live_session_id(&native_session.id, &native_session.generation),
         action_target: Some(target),
         user: None,
         application: None,
@@ -224,21 +222,20 @@ async fn the_source_offers_actions_only_for_qualified_rows_and_retains_the_produ
         waiting_on_lock: None,
     };
     assert_eq!(
-        offered(std::slice::from_ref(&session), culprit_model::Environment::Local, crate::fixture_owner().spec()),
+        offered(std::slice::from_ref(&session), culprit_model::Environment::Local, fixture_owner().spec()),
         vec![SessionAction::Cancel, SessionAction::Terminate]
     );
     assert!(
-        offered(std::slice::from_ref(&session), culprit_model::Environment::Production, crate::fixture_owner().spec())
+        offered(std::slice::from_ref(&session), culprit_model::Environment::Production, fixture_owner().spec())
             .is_empty()
     );
     session.action_target.as_mut().unwrap().activity.request = None;
     assert_eq!(
-        offered(std::slice::from_ref(&session), culprit_model::Environment::Local, crate::fixture_owner().spec()),
+        offered(std::slice::from_ref(&session), culprit_model::Environment::Local, fixture_owner().spec()),
         vec![SessionAction::Terminate]
     );
     session.action_target = None;
     assert!(
-        offered(std::slice::from_ref(&session), culprit_model::Environment::Local, crate::fixture_owner().spec())
-            .is_empty()
+        offered(std::slice::from_ref(&session), culprit_model::Environment::Local, fixture_owner().spec()).is_empty()
     );
 }

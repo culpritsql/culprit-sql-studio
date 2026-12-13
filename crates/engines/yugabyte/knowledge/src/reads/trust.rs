@@ -29,14 +29,4 @@ pub async fn own_ysql_text_from(
         .and_then(|row| row.text("query")))
 }
 
-pub fn withheld(owners: &[String]) -> culprit_model::Error {
-    use culprit_model::{Error, ErrorCode, message};
-    Error::new(ErrorCode::PermissionDenied, message!("provider.pgwire.plans.withheld", owners = owners.join(", ")))
-        .with_hint(message!("provider.pgwire.plans.monitoring_login"))
-}
-
-pub fn not_its_own() -> culprit_model::Error {
-    use culprit_model::{Error, ErrorCode, message};
-    Error::new(ErrorCode::PermissionDenied, message!("provider.pgwire.plans.not_its_own"))
-        .with_hint(message!("provider.pgwire.plans.monitoring_login"))
-}
+pub use crate::family::session::{not_its_own, withheld};

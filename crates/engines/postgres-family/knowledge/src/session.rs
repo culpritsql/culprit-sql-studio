@@ -57,6 +57,18 @@ pub async fn session_is_own(reader: &mut dyn QueryRead, pid: i32) -> Result<bool
     Ok(matches!(rows.as_slice(), [row] if row.value("own")==Some(Some("t"))))
 }
 
+pub fn withheld(owners: &[String]) -> culprit_model::Error {
+    use culprit_model::{Error, ErrorCode, message};
+    Error::new(ErrorCode::PermissionDenied, message!("provider.pgwire.plans.withheld", owners = owners.join(", ")))
+        .with_hint(message!("provider.pgwire.plans.monitoring_login"))
+}
+
+pub fn not_its_own() -> culprit_model::Error {
+    use culprit_model::{Error, ErrorCode, message};
+    Error::new(ErrorCode::PermissionDenied, message!("provider.pgwire.plans.not_its_own"))
+        .with_hint(message!("provider.pgwire.plans.monitoring_login"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

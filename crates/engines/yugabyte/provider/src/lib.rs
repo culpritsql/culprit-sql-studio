@@ -1,7 +1,7 @@
 //! Native YSQL catalogs and DocDB measurements, sharing only PostgreSQL wire transport and SQL execution.
 mod collect;
 use culprit_yugabyte_knowledge::plan_capture as native_plan;
-use culprit_yugabyte_knowledge::reads::{global, history, native, probe, trust};
+use culprit_yugabyte_knowledge::reads::{global, history, probe, trust};
 pub use native_plan::YugabytePlan;
 mod paged;
 mod progress;
@@ -257,23 +257,8 @@ impl YugabyteProvider {
     }
 
     pub async fn query_progress(&self, id: &str, with_plan: bool) -> Result<YsqlProgress> {
-        let (mut progress, allowed) = progress::read(&self.connector, id, with_plan).await?;
-        if allowed && progress.phase.is_none() {
-            if let Some(statement) = &progress.statement {
-                match self.explain(statement, ExplainMode::Estimated).await {
-                    Ok(plan) => progress.plan = Some(plan),
-                    Err(_) => {
-                        progress.note = Some(culprit_yugabyte_knowledge::interactive::append_unplanned_note(
-                            progress.note.as_deref(),
-                        ));
-                    }
-                }
-            }
-        } else if with_plan && progress.running == Some(true) && progress.phase.is_none() {
-            let unauthorized = t!("provider.yugabyte.progress.not_authorized");
-            progress.note = Some(format!("{} {unauthorized}", progress.note.as_deref().unwrap_or_default()));
-        }
-        Ok(progress)
+        let observation = progress::read(&self.connector, id, with_plan).await?;
+        Ok(culprit_yugabyte_knowledge::reads::progress::with_estimate(self, observation, with_plan).await)
     }
 
     pub async fn interrupt_session(

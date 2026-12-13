@@ -1,15 +1,21 @@
 //! YSQL observation policy over one borrowed session. The driver owns connection lifetime,
 //! cancellation, wall-clock scheduling and execution of user statements.
+pub mod activity;
 pub mod ash;
 pub mod catalog;
 pub mod global;
 pub mod history;
 pub mod index_usage;
 pub mod native;
+pub mod operational;
+pub mod paged;
 pub mod probe;
+pub mod progress;
 pub mod resources;
+pub mod sessions;
 pub mod terminations;
 pub mod trust;
+pub mod waits;
 pub mod workload;
 
 use crate::{

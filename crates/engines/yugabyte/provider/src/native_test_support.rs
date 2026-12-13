@@ -1,6 +1,5 @@
 //! Native operations used by the Workspace integration fixtures for a held YSQL session.
 pub use crate::progress::read_session as read_session_progress;
-pub use crate::progress::{test_capture as capture_progress, test_index_work as index_work};
 pub use crate::read::substep_deadline;
 pub use culprit_yugabyte_knowledge::probe::timestamp;
 pub use culprit_yugabyte_knowledge::reads::capture_plans;
@@ -9,6 +8,9 @@ pub use culprit_yugabyte_knowledge::reads::history::collect as collect_plan_hist
 pub use culprit_yugabyte_knowledge::reads::history::stored as read_stored_plan;
 pub use culprit_yugabyte_knowledge::reads::index_usage::read as read_index_usage;
 pub use culprit_yugabyte_knowledge::reads::workload::read as read_workload;
+pub use culprit_yugabyte_knowledge::{
+    maintenance_progress::decode_index_work as index_work, reads::progress::capture as capture_progress,
+};
 
 use culprit_model::{Result, snapshot_options::SnapshotOptions, waits::ActivityHistory};
 use culprit_pgwire::ObservedSession;
