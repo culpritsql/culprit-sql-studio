@@ -22,26 +22,26 @@ pub use plan_share::{finding_step_share, finding_step_with};
 pub type NoShareReason<'a, Query> = dyn Fn(PlanInput<'a>, &'a Query, &'a PlanNode) -> Option<String> + 'a;
 
 /// Borrowed inputs needed to render one agent brief without binding to Core's concrete report type.
-pub struct BriefInput<'a, P, C, V, W, T> {
+pub struct BriefInput<'a, P, C, V, W> {
     pub connection: &'a str,
     pub product: &'a str,
     pub database: &'a str,
     pub environment: Environment,
     pub taken_at: &'a str,
-    pub workload: Option<&'a Workload<P, C, V, W, T>>,
+    pub workload: Option<&'a Workload<P, C, V, W>>,
     pub foreign_keys: &'a [ForeignKey],
     pub profile: &'a Profile,
     pub owner: Option<ResolvedEngine>,
     pub owner_rules: &'a BriefRules,
     pub all_rules: &'a [&'a BriefRules],
-    pub plan_for_query: &'a dyn Fn(&'a QueryStat<P, C, V, W, T>) -> Option<PlanInput<'a>>,
-    pub no_share_reason: &'a NoShareReason<'a, QueryStat<P, C, V, W, T>>,
-    pub idle_kind: &'a dyn Fn(&'a QueryStat<P, C, V, W, T>) -> Option<IdleKind>,
+    pub plan_for_query: &'a dyn Fn(&'a QueryStat<P, C, V, W>) -> Option<PlanInput<'a>>,
+    pub no_share_reason: &'a NoShareReason<'a, QueryStat<P, C, V, W>>,
+    pub idle_kind: &'a dyn Fn(&'a QueryStat<P, C, V, W>) -> Option<IdleKind>,
 }
 
 /// Render the markdown brief for one finding.
-pub fn render_agent_brief<'a, P, C, V, W, T, Facts: PortableFacts>(
-    input: &BriefInput<'a, P, C, V, W, T>,
+pub fn render_agent_brief<'a, P, C, V, W, Facts: PortableFacts>(
+    input: &BriefInput<'a, P, C, V, W>,
     finding: &Finding<Facts>,
     disclosure: culprit_model::AdviceDisclosure,
 ) -> culprit_model::Result<String> {
@@ -164,10 +164,10 @@ pub fn render_agent_brief<'a, P, C, V, W, T, Facts: PortableFacts>(
 /// The share of database time a finding's statement is said to take, on every surface that lists its statements (the
 /// brief, the exports): the one its findings are weighed by (`Workload::statement_share`), over Culprit's scans where
 /// they measured it, otherwise its time weighed by how long its plan was cached (`share_of`).
-pub fn query_share<P, C, V, W, T, Facts>(
-    workload: &Workload<P, C, V, W, T>,
+pub fn query_share<P, C, V, W, Facts>(
+    workload: &Workload<P, C, V, W>,
     _finding: &Finding<Facts>,
-    q: &QueryStat<P, C, V, W, T>,
+    q: &QueryStat<P, C, V, W>,
 ) -> f64 {
     workload.statement_share(q)
 }
@@ -181,12 +181,12 @@ struct PlanStep<'a> {
 }
 
 impl<'a> PlanStep<'a> {
-    fn select<P, C, V, W, T, Facts: PortableFacts>(
+    fn select<P, C, V, W, Facts: PortableFacts>(
         finding: &Finding<Facts>,
         reference: &QueryRef,
-        query: &'a QueryStat<P, C, V, W, T>,
+        query: &'a QueryStat<P, C, V, W>,
         input: PlanInput<'a>,
-        no_share_reason: &NoShareReason<'a, QueryStat<P, C, V, W, T>>,
+        no_share_reason: &NoShareReason<'a, QueryStat<P, C, V, W>>,
     ) -> Option<Self> {
         let node = plan_share::finding_step_with(finding, reference, input)?;
         let no_share_reason =

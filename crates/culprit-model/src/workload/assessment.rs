@@ -24,7 +24,7 @@ pub struct DailyWorkload {
 
 impl DailyWorkload {
     /// The dashboard and workload summary use the same measured counters and horizon.
-    pub fn measured<P, C, V, W, T>(workload: &Workload<P, C, V, W, T>) -> Option<Self> {
+    pub fn measured<P, C, V, W>(workload: &Workload<P, C, V, W>) -> Option<Self> {
         let valid = |amount: &f64| amount.is_finite() && *amount >= 0.0;
         Some(Self {
             time_ms: workload.per_day_measured(workload.total_time_ms).filter(valid)?,

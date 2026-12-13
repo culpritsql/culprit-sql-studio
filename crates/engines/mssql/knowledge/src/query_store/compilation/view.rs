@@ -97,10 +97,10 @@ pub fn coverage(
     CompilationCoverage { source: source.map(|source| source.state), clock_regression, statement_unavailable }
 }
 
-pub fn workload_query_for<'q, P, C, V, W, T>(
-    queries: &'q [QueryStat<P, C, V, W, T>],
+pub fn workload_query_for<'q, P, C, V, W>(
+    queries: &'q [QueryStat<P, C, V, W>],
     native: &MssqlQueryCompilation,
-) -> Option<&'q QueryStat<P, C, V, W, T>> {
+) -> Option<&'q QueryStat<P, C, V, W>> {
     let mut matches = queries.iter().filter(|query| query.native_identity.as_ref() == Some(&native.identity));
     let query = matches.next()?;
     matches.next().is_none().then_some(query)

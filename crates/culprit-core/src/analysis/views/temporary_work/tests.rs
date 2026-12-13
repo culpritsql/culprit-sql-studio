@@ -1,12 +1,12 @@
-use super::{StatementTemporaryWork, evidence, explain, t};
-use culprit_model::{Unit, key};
+use super::{StatementTemporaryWork, explain, t};
+use culprit_model::{Counter, Unit, key};
 
 fn blocks() -> StatementTemporaryWork {
     StatementTemporaryWork::BlockIo {
         source: "native-query-statistics".into(),
         bytes_per_block: Some(16_384),
-        read_blocks: Some("0".into()),
-        written_blocks: Some("18446744073709551615".into()),
+        read_blocks: Some(Counter::new(0)),
+        written_blocks: Some(Counter::new(u64::MAX)),
         read_time_ms: Some(0.0),
         write_time_ms: Some(100_000.25),
     }
@@ -15,7 +15,7 @@ fn blocks() -> StatementTemporaryWork {
 #[test]
 fn native_counts_and_parallel_resource_time_remain_unclamped_independent_measurements() {
     let work = blocks();
-    let report = explain(evidence(&work).unwrap());
+    let report = explain(&work).unwrap();
     let read = report.metrics.iter().find(|metric| metric.is(key!("view.temporary_work.read_blocks"))).unwrap();
     assert_eq!(read.text.as_deref(), Some("0"));
     let writes = report.metrics.iter().find(|metric| metric.is(key!("view.temporary_work.written_blocks"))).unwrap();
@@ -30,11 +30,11 @@ fn native_counts_and_parallel_resource_time_remain_unclamped_independent_measure
 fn table_counts_and_native_zero_do_not_turn_into_byte_time_or_memory_requirements() {
     let work = StatementTemporaryWork::TableCreation {
         source: "native-digest".into(),
-        created_tables: Some("4".into()),
-        disk_tables: Some("0".into()),
-        sort_merge_passes: Some("2".into()),
+        created_tables: Some(Counter::new(4)),
+        disk_tables: Some(Counter::new(0)),
+        sort_merge_passes: Some(Counter::new(2)),
     };
-    let report = explain(evidence(&work).unwrap());
+    let report = explain(&work).unwrap();
     assert_eq!(report.metrics.len(), 3);
     assert!(report.metrics.iter().all(|metric| metric.unit == Unit::Text));
     assert_eq!(
@@ -58,7 +58,7 @@ fn weighted_space_observations_never_become_writes_or_a_simultaneous_peak() {
         bytes_per_page: 8192,
         usage_pages_total: 1.5,
     };
-    let report = explain(evidence(&work).unwrap());
+    let report = explain(&work).unwrap();
     assert_eq!(report.metrics[0].value, 1.5);
     assert_eq!(report.metrics[0].unit, Unit::Pages);
     assert!(report.metrics.iter().all(|metric| !metric.is(key!("view.temporary_work.written_blocks"))));
@@ -76,11 +76,11 @@ fn invalid_native_facts_cannot_be_worded_and_absent_units_or_metrics_stay_absent
     *read_blocks = None;
     *read_time_ms = None;
     *write_time_ms = None;
-    let report = explain(evidence(&work).unwrap());
+    let report = explain(&work).unwrap();
     assert_eq!(report.metrics.len(), 1);
-    let StatementTemporaryWork::BlockIo { written_blocks, .. } = &mut work else { unreachable!() };
-    *written_blocks = Some("-1".into());
-    assert!(evidence(&work).is_none());
+    let StatementTemporaryWork::BlockIo { bytes_per_block, .. } = &mut work else { unreachable!() };
+    *bytes_per_block = Some(1234);
+    assert!(explain(&work).is_none());
 }
 
 #[test]
@@ -88,7 +88,7 @@ fn native_explanations_localize_without_interpreting_the_source_identifier() {
     let work = blocks();
     for language in ["en", "es", "fr", "de"] {
         culprit_model::i18n::scope(language, || {
-            let report = explain(evidence(&work).unwrap());
+            let report = explain(&work).unwrap();
             assert_eq!(report.title, t!("view.temporary_work.blocks.title"));
             assert_eq!(report.metrics[1].text.as_deref(), Some("18446744073709551615"));
             assert_eq!(report.verify, t!("view.temporary_work.verify"));
@@ -106,10 +106,10 @@ fn metadata_only_unknown_objects_are_not_worded_as_recorded_temporary_measuremen
         read_time_ms: None,
         write_time_ms: None,
     };
-    assert!(evidence(&work).is_none());
+    assert!(explain(&work).is_none());
     let StatementTemporaryWork::BlockIo { written_blocks, .. } = &mut work else { unreachable!() };
-    *written_blocks = Some("0".into());
-    let report = explain(evidence(&work).unwrap());
+    *written_blocks = Some(Counter::new(0));
+    let report = explain(&work).unwrap();
     assert_eq!(report.metrics[0].text.as_deref(), Some("0"));
     let tables = StatementTemporaryWork::TableCreation {
         source: "native".into(),
@@ -117,5 +117,5 @@ fn metadata_only_unknown_objects_are_not_worded_as_recorded_temporary_measuremen
         disk_tables: None,
         sort_merge_passes: None,
     };
-    assert!(evidence(&tables).is_none());
+    assert!(explain(&tables).is_none());
 }

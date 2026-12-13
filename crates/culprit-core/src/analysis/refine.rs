@@ -108,7 +108,6 @@ pub(super) type CoreRefineSnapshot<'a> = RefineSnapshot<
     crate::signals::QueryCosts,
     crate::PlanVariant,
     crate::WaitStat,
-    crate::StatementTemporaryWork,
     crate::TableStat,
 >;
 
@@ -184,7 +183,6 @@ pub(super) fn with_context<R>(
             crate::signals::QueryCosts,
             crate::PlanVariant,
             crate::WaitStat,
-            crate::StatementTemporaryWork,
             crate::TableStat,
         >,
     ) -> R,

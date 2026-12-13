@@ -128,14 +128,7 @@ fn split_statement(
             QueryCosts::default()
         });
         evidence = attached.into_evidence();
-        Ok(QueryEvidence {
-            plan: bound.direct,
-            plan_history: bound.history,
-            costs,
-            plans: row.plans,
-            waits: row.waits,
-            temporary_work: row.temporary_work,
-        })
+        Ok(QueryEvidence { plan: bound.direct, plan_history: bound.history, costs, plans: row.plans, waits: row.waits })
     })?;
     Ok((portable, evidence))
 }
@@ -186,7 +179,6 @@ mod tests {
                             .then(|| DocdbStatementMetrics { read_requests: Some(0.0), ..Default::default() }),
                         plans: row.plans,
                         waits: row.waits,
-                        temporary_work: row.temporary_work,
                     })
                 })
             })

@@ -128,9 +128,9 @@ pub fn redact_plan_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
     culprit_plans::redact_plan_in(view.wire(), scoped_view(registrations, &admission))
 }
 
-pub fn with_insights_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static, C, V, W, T>(
+pub fn with_insights_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static, C, V, W>(
     view: PlanView<'_, F>,
-    workload: &crate::plan_runs::WorkloadPlan<'_, F, C, V, W, T>,
+    workload: &crate::plan_runs::WorkloadPlan<'_, F, C, V, W>,
     registrations: &[PlanRegistration<F, E>],
 ) -> Result<Option<PresentedPlanView>> {
     if !workload.matches(view) {

@@ -112,7 +112,7 @@ impl StatementQueryMetrics {
 
     /// Assemble the shared QueryStat shape once. The caller remains responsible for the exact original identity
     /// and SQL definition. Counter reset times are deliberately not first_seen execution timestamps.
-    pub fn into_query<P, C, V, W, T>(self, id: String, text: String, costs: Option<C>) -> QueryStat<P, C, V, W, T> {
+    pub fn into_query<P, C, V, W>(self, id: String, text: String, costs: Option<C>) -> QueryStat<P, C, V, W> {
         QueryStat {
             recompile_on_execution: None,
             native_identity: None,

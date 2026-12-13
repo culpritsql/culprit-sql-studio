@@ -201,8 +201,8 @@ pub fn cte_write_target_for_grammar(text: &str, grammar: &GrammarProfile) -> Opt
     readings.iter().all(|t| read(t, grammar).as_deref() == Some(first.as_str())).then_some(first)
 }
 
-pub fn resolve_write_targets_for_grammar<P, C, V, W, T>(
-    queries: &mut [crate::workload::QueryStat<P, C, V, W, T>],
+pub fn resolve_write_targets_for_grammar<P, C, V, W>(
+    queries: &mut [crate::workload::QueryStat<P, C, V, W>],
     grammar: &GrammarProfile,
 ) {
     for q in queries {
