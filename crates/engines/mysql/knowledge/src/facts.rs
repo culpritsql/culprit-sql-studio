@@ -161,20 +161,6 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
         }
     }
 
-    pub fn is_valid_native_failures_read(&self) -> bool {
-        match self {
-            Self::ErrorLog(s) => s.is_valid(),
-            _ => false,
-        }
-    }
-
-    pub fn native_failures_count(&self) -> Option<usize> {
-        match self {
-            Self::ErrorLog(s) => Some(s.observations.len()),
-            _ => None,
-        }
-    }
-
     pub fn is_operational_health(&self) -> bool {
         matches!(self, Self::ClusterHealth(_))
     }
@@ -183,8 +169,9 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
         matches!(self, Self::ScheduledEvents { .. })
     }
 
-    pub fn is_native_failures_fact(&self) -> bool {
-        matches!(self, Self::ErrorLog(_))
+    pub fn native_failure_buffer(&self) -> Option<&dyn culprit_check_kit::sections::failures::NativeFailureBuffer> {
+        let Self::ErrorLog(buffer) = self else { return None };
+        Some(buffer.as_ref())
     }
 
     pub fn singleton_envelope(&self) -> Option<(&str, MeasurementScope)> {

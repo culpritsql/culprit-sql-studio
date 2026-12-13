@@ -45,10 +45,10 @@ pub use views::{
     backup_history, cache_entry_memory, cleanup, columnstore_rowgroups, compilation, completed_spills,
     configured_log_rates, connection_outcomes, current_request_work, focused_blocking, history_diff,
     hyperscale_log_components, instance_resources, jobs, maintenance, maintenance_blocking, maintenance_progress,
-    memory_clerks, memory_failures, native_failures, page_server_reads, page_waits, performance_counters,
-    query_runtime_fragments, query_store_definitions, query_wait_fragments, replication, request_memory,
-    runtime_distributions, session_census, source_overhead, statement_grants, statement_work, storage, suspect_pages,
-    table_catalog, tempdb_metadata_memory, wait_counters, waits,
+    memory_clerks, native_failures, page_server_reads, page_waits, performance_counters, query_runtime_fragments,
+    query_store_definitions, query_wait_fragments, replication, request_memory, runtime_distributions, session_census,
+    source_overhead, statement_grants, statement_work, storage, suspect_pages, table_catalog, tempdb_metadata_memory,
+    wait_counters, waits,
 };
 
 use std::sync::Arc;

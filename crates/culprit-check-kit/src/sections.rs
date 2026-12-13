@@ -9,6 +9,8 @@ use culprit_model::{
 };
 use culprit_model::{i18n::ReportText, message};
 
+pub mod failures;
+
 pub const JOBS_SECTION_ID: &str = "jobs";
 
 /// The declaration owns the same fixed, argument-free heading for production and replay.

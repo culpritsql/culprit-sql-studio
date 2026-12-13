@@ -1,66 +1,42 @@
 use super::*;
 use culprit_model::i18n::ReportText;
-use culprit_model::{
-    Error, SourceOutcome, SourceState, format, key, locate_error, sections::RetainedFailureExplanation, t,
-};
+use culprit_model::{Error, SourceOutcome, format, key, locate_error, sections::RetainedFailureExplanation, t};
 use culprit_model::{i18n::Message, message};
 
-pub struct MemoryFailureMeaning {
-    pub title: ReportText,
-    pub summary: String,
-    pub limitations: Vec<ReportText>,
-    pub entries: Vec<RetainedFailureExplanation>,
-}
+use culprit_check_kit::sections::failures::FailureSource;
+use culprit_protocol::{DiagnosticInputQualification, reports::retained_failure_report::RetainedFailureReport};
 
-pub fn explain(evidence: &MemoryFailureSnapshot, source: Option<&SourceOutcome>) -> Result<MemoryFailureMeaning> {
-    validate_input(evidence, source)?;
-    let cases = evidence
-        .observations
-        .iter()
-        .map(|observation| MemoryFailureCase { observation, cause: NativeMemoryCause::of(observation.oom_cause) });
-    let mut limitations = vec![
-        ReportText::from(message!("view.memory_failures.limit.retention")),
-        ReportText::from(message!("view.memory_failures.limit.clock")),
-        ReportText::from(message!("view.memory_failures.limit.attribution")),
-    ];
-    if evidence.resource.is_none() {
-        limitations.push(ReportText::from(message!("view.memory_failures.limit.unowned")));
-    }
-    match source.map(|source| source.state) {
-        None => limitations.push(ReportText::from(message!("view.memory_failures.limit.source_unknown"))),
-        Some(SourceState::Partial) => {
-            limitations.push(ReportText::from(message!("view.memory_failures.limit.source_partial")))
-        }
-        Some(SourceState::Unavailable | SourceState::NotApplicable) => {
-            limitations.push(ReportText::from(message!("view.memory_failures.limit.source_unavailable")));
-        }
-        Some(SourceState::Collected | SourceState::Empty) => {}
-    }
-    Ok(MemoryFailureMeaning {
-        title: super::REPORT_TITLE.display(),
-        summary: if evidence.observations.is_empty() {
-            t!("view.memory_failures.summary.empty")
-        } else {
-            t!(
-                "view.memory_failures.summary.retained",
-                n = evidence.observations.len(),
-                count = format::count(evidence.observations.len() as f64)
-            )
-        },
-        limitations,
-        entries: cases.map(render).collect(),
-    })
-}
-fn validate_input(evidence: &MemoryFailureSnapshot, source: Option<&SourceOutcome>) -> culprit_model::Result<()> {
-    let inconsistent_source = source.is_some_and(|source| {
-        *source.source != *evidence.source
-            || (!evidence.observations.is_empty()
-                && matches!(source.state, SourceState::Empty | SourceState::Unavailable | SourceState::NotApplicable))
-    });
-    if !evidence.is_valid() || inconsistent_source {
+pub fn explain<Source>(
+    evidence: &MemoryFailureSnapshot,
+    source: Option<&SourceOutcome>,
+    input: DiagnosticInputQualification<Source>,
+) -> Result<RetainedFailureReport<Source>> {
+    let buffer = FailureSource::new(&evidence.source, &evidence.observations, evidence.resource.as_ref());
+    if !evidence.is_valid() || !buffer.accepts(source) {
         return Err(locate_error!(Error::invalid(t!("view.memory_failures.invalid_capture"))));
     }
-    Ok(())
+    let limitations = buffer.limitations(
+        vec![
+            message!("view.memory_failures.limit.retention").into(),
+            message!("view.memory_failures.limit.clock").into(),
+            message!("view.memory_failures.limit.attribution").into(),
+        ],
+        Vec::new(),
+        source,
+    );
+    let summary = if buffer.count == 0 {
+        t!("view.memory_failures.summary.empty")
+    } else {
+        t!("view.memory_failures.summary.retained", n = buffer.count, count = format::count(buffer.count as f64))
+    };
+    let entries = evidence
+        .observations
+        .iter()
+        .map(|observation| {
+            render(MemoryFailureCase { observation, cause: NativeMemoryCause::of(observation.oom_cause) })
+        })
+        .collect();
+    Ok(RetainedFailureReport::new(input, source, super::REPORT_TITLE.display(), summary, limitations, entries))
 }
 
 struct MemoryFailureCase<'a> {
