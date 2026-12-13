@@ -171,3 +171,51 @@ fn retained_typed_fixes_require_the_collection_owner_on_export_and_replay() {
         assert!(TelemetryRecord::export(&source, &capture, foreign_record).is_err());
     }
 }
+
+#[test]
+fn reopened_mysql_operational_counters_must_still_belong_to_their_original_native_source() {
+    use crate::telemetry::StateSnapshotDescription;
+    use culprit_model::{
+        MeasurementScope, NativeIdentity, StateSourceCoverage,
+        native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
+    };
+    use culprit_mysql_knowledge::{
+        ID,
+        operations::{FILES, WAITS},
+    };
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = crate::test_support::engine(&roster, &ID);
+    let export = |source: &'static str, dataset| {
+        let scope = MeasurementScope::Server;
+        let sample = NativeCounterSet {
+            identity: NativeIdentity::new("wait/io/file/innodb/innodb_data_file"),
+            scope,
+            counters: vec![NativeCounterSample {
+                nature: CounterNature::Cumulative,
+                ..NativeCounterSample::gauge("tasks", 1, CounterUnit::Count, scope, WAITS, "tasks")
+            }],
+            properties: [("timed".into(), "NO".into())].into(),
+            ratios: vec![],
+            ratio_gaps: vec![],
+        };
+        let row = crate::Observation::from_counters(source, sample).unwrap();
+        let receipt = CollectionDescription {
+            target: DatabaseIdentity::server(ID, "shop", "fixture.invalid", 3306, None).into(),
+            partition: SourcePartition::Target,
+            source: "mysql-operational".into(),
+            continuity: SourceContinuity::Unverified,
+            observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
+                dataset,
+                observed_from: "2026-01-02T03:04:05Z".into(),
+                observed_until: "2026-01-02T03:04:06Z".into(),
+                records: 1,
+                sources: vec![StateSourceCoverage::collected(source.into(), 1)],
+            }),
+        };
+        TelemetryRecord::Operational(row).into_export(&receipt, owner.spec())
+    };
+    export(WAITS, SnapshotDataset::Operational).unwrap();
+    assert!(export(FILES, SnapshotDataset::Operational).is_err());
+    assert!(export(WAITS, SnapshotDataset::Cleanup).is_err());
+}

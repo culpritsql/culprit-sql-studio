@@ -25,6 +25,8 @@ pub const TABLE_IO: &str = "performance_schema.table_io_waits_summary_by_table";
 pub const WAITS: &str = "performance_schema.events_waits_summary_global_by_event_name";
 pub const FILES: &str = "performance_schema.file_summary_by_instance";
 pub const TRANSACTIONS: &str = "information_schema.innodb_trx";
+/// The native object accompanying the purge limit in an InnoDB metric row.
+pub(crate) const PURGE_LIMIT_OBJECT: &str = "global_variables";
 pub const INNODB_PURGE_LIMIT: &str = "innodb_max_purge_lag";
 pub const INNODB_HISTORY_LENGTH: &str = "trx_rseg_history_len";
 #[derive(Clone, Copy)]
@@ -178,6 +180,10 @@ pub const STATUS: &[Status] = &[
     status!("Innodb_history_list_length", Count, Gauge),
 ];
 impl Status {
+    pub(crate) fn records_member(&self) -> bool {
+        matches!(self.name, REFUSALS | FLUSH_AGE)
+    }
+
     pub(crate) fn measurement(&self) -> (MeasurementUnit, MeasurementNature) {
         let unit = match self.unit {
             CounterUnit::Seconds => MeasurementUnit::Seconds,
@@ -338,7 +344,7 @@ pub fn status_counter_set(
         })
         .collect();
     let mut properties = BTreeMap::new();
-    if let Some(member) = member.filter(|_| matches!(spec.name, REFUSALS | FLUSH_AGE)) {
+    if let Some(member) = member.filter(|_| spec.records_member()) {
         properties.insert("counter_member".into(), member.telemetry_id()?);
     }
     let set = NativeCounterSet {
