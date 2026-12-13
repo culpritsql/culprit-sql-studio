@@ -9,7 +9,7 @@ use culprit_model::{
     interactive::ExplainMode,
     t,
 };
-use culprit_workspace::Workspace;
+use culprit_workspace::{Workspace, presentation::mask::IdentityMasker};
 
 use crate::output::Out;
 use crate::{
@@ -150,13 +150,17 @@ pub(super) fn drift(ws: &Workspace, a: String, b: String, out: &Out) -> Result<u
         }
         Ok(report)
     };
-    let drift = culprit_workspace::drift_reports_in(&side(&a)?, &side(&b)?, ws.roster())?;
-    out.drift(&drift)?;
+    let left = side(&a)?;
+    let right = side(&b)?;
+    let drift = culprit_workspace::drift_reports_in(&left, &right, ws.roster())?;
+    out.drift(&drift, &IdentityMasker::for_report(&left), &IdentityMasker::for_report(&right))?;
     Ok(0)
 }
 
 pub(super) async fn changes(ws: &Workspace, args: ChangesArgs, out: &Out) -> Result<u8> {
-    out.changes(&ws.timeline().changes(&args.connection, &args.request()).await?)?;
+    let source = ws.require_local_saved_report(&args.connection)?;
+    let changes = source.changes(&args.request()).await?;
+    out.changes(&changes, &source.identity_masker()?)?;
     Ok(0)
 }
 
