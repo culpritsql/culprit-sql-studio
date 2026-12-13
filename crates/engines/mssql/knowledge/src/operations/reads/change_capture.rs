@@ -134,7 +134,13 @@ impl Capture {
         }
         .map_err(ReadError::into_error)
     }
-    pub async fn observe(&mut self, io: &mut impl SqlServerSession) -> Result<ChangeCaptureFrame> {
+}
+
+#[async_trait::async_trait]
+impl crate::session::FrozenDeclaration for Capture {
+    type Frame = ChangeCaptureFrame;
+
+    async fn observe<S: SqlServerSession>(&mut self, io: &mut S) -> Result<ChangeCaptureFrame> {
         self.context = None;
         let context = Context::read(io, &self.host, self.port).await?;
         require_owner(&context)?;
@@ -202,7 +208,7 @@ impl Capture {
         self.context = Some((context, until));
         Ok(ChangeCaptureFrame { family: self.family, context: read, records, sources })
     }
-    pub async fn verify(&self, io: &mut impl SqlServerSession) -> Result<bool> {
+    async fn verify<S: SqlServerSession>(&self, io: &mut S) -> Result<bool> {
         let (original, until) = self.context.as_ref().ok_or_else(invalid_data)?;
         let after = original.recheck(io, &self.host, self.port).await?;
         require_owner(&after)?;

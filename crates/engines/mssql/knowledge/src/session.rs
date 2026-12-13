@@ -9,6 +9,18 @@ use crate::{
 use culprit_model::{Error, ErrorCode, ErrorDetail, Result, time::canonical_time};
 use culprit_protocol::CollectionStop;
 
+/// A complete bounded observation whose owner must be confirmed on the original session.
+#[async_trait::async_trait]
+pub trait FrozenDeclaration: Send + Sync {
+    type Frame: Send;
+    /// Recheck authority before publishing a buffered page, even when no further query is required.
+    fn check_lifetime<S: SqlServerSession>(&self, _io: &S) -> Result<()> {
+        Ok(())
+    }
+    async fn observe<S: SqlServerSession>(&mut self, io: &mut S) -> Result<Self::Frame>;
+    async fn verify<S: SqlServerSession>(&self, io: &mut S) -> Result<bool>;
+}
+
 /// Bound arguments and transport cap of a single declared native stream.
 pub struct StreamQuery {
     pub sql: String,
