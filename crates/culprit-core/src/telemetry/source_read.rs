@@ -9,6 +9,7 @@ use culprit_protocol::{
 };
 
 mod question;
+mod receipts;
 #[macro_use]
 mod answer;
 pub use answer::SourceReadAnswer;
@@ -227,10 +228,7 @@ impl SourceReadFocus {
         self.is_valid()
             && source.target.telemetry_id().ok() == self.target.telemetry_id().ok()
             && self.original_condition_matches(source, &row.record)
-            && self.basis.validate_canonical_record(source, &row.record).is_ok()
-            && self.basis.capture == row.capture
-            && row.batch_id == self.basis.batch_id
-            && row.payload_sha256().is_ok_and(|digest| digest == self.basis.payload_sha256)
+            && receipts::verify_export(source, &self.basis, row).is_ok()
     }
 
     fn matches_original_with(

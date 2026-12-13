@@ -2,7 +2,7 @@
 //! never becomes that request's execution, runtime values or a harmful-reuse verdict.
 
 use super::{MssqlPrerequisite, TelemetryRecord};
-use crate::telemetry::source_read::invalid;
+use crate::telemetry::source_read::{invalid, receipts::verify_export};
 use crate::telemetry::{
     ActivityRequestFocus, CollectionDescription, CurrentRequestWorkProfile, DiagnosticEpisode, DiagnosticReport,
     DiagnosticSignal, ExportedRecord, ObjectDefinitionFact, SnapshotDataset, SourceReadFocus, SourceReadPrerequisite,
@@ -140,10 +140,7 @@ impl SourceReadFocus {
         }
         let Some(point) = current_plan_point(source, &row.record) else { return Ok(None) };
         if !episode.matches_current_request_work_focus(point.focus)
-            || reference.validate_canonical_record(source, &row.record).is_err()
-            || reference.capture != row.capture
-            || reference.batch_id != row.batch_id
-            || row.payload_sha256()? != reference.payload_sha256
+            || verify_export(source, reference, row).is_err()
             || point.context.origin != StatementOrigin::Application
         {
             return Err(culprit_model::locate_error!(invalid()));

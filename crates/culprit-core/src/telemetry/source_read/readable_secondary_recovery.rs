@@ -2,7 +2,7 @@
 use super::{
     ActivityRequestFocus, CollectionDescription, Deserialize, DiagnosticEvidenceRef, ExportedRecord, NativeReadContext,
     NativeRecordIdentity, Result, Serialize, SourcePartition, SourceReadFocus, SourceReadPrerequisite,
-    SourceReadQuestion, TS, TelemetryRecord, TelemetryStream, invalid,
+    SourceReadQuestion, TS, TelemetryStream, invalid,
 };
 use crate::telemetry::{DiagnosticEpisode, DiagnosticSignal};
 use culprit_model::ObservationBounds;
@@ -35,15 +35,7 @@ impl SourceReadFocus {
         {
             return Ok(None);
         }
-        let TelemetryRecord::Activity(original) = &row.record else { return Ok(None) };
-        reference.validate_canonical_record(source, &row.record)?;
-        if row.capture != reference.capture
-            || row.batch_id != reference.batch_id
-            || row.payload_sha256()? != reference.payload_sha256
-        {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        let Some(request) = episode.original_request_focus(source, original, reference)? else { return Ok(None) };
+        let Some(request) = episode.request_from_activity_export(source, reference, row)? else { return Ok(None) };
         if !request.is_readable_secondary_recovery_focus() {
             return Ok(None);
         }

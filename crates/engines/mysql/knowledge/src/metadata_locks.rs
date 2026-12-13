@@ -10,6 +10,8 @@ use culprit_protocol::{CollectionTarget, MAX_BLOCKING_PARTICIPANTS};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+pub mod queue;
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
@@ -100,24 +102,6 @@ impl MysqlMetadataLockTicket {
             && self.matched
             && self.settled
             && self.owner_event_id.as_deref().is_some_and(|id| unsigned(id, true))
-    }
-    pub fn known_mode(&self) -> bool {
-        matches!(
-            self.mode.as_str(),
-            "SHARED"
-                | "SHARED_HIGH_PRIO"
-                | "SHARED_READ"
-                | "SHARED_WRITE"
-                | "SHARED_WRITE_LOW_PRIO"
-                | "SHARED_UPGRADABLE"
-                | "SHARED_READ_ONLY"
-                | "SHARED_NO_WRITE"
-                | "SHARED_NO_READ_WRITE"
-                | "EXCLUSIVE"
-        )
-    }
-    pub fn known_duration(&self) -> bool {
-        matches!(self.duration.as_str(), "STATEMENT" | "TRANSACTION" | "EXPLICIT")
     }
 }
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]

@@ -1,5 +1,5 @@
 //! A result-output request can ask about its reservation; the answer never identifies a slow client or network cause.
-use super::{MssqlPrerequisite, TelemetryRecord};
+use super::MssqlPrerequisite;
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
     ActivityRequestFocus, CollectionDescription, DiagnosticEpisode, DiagnosticSignal, ExportedRecord, SnapshotDataset,
@@ -41,14 +41,7 @@ impl SourceReadFocus {
         {
             return Ok(None);
         }
-        let TelemetryRecord::Activity(original) = &row.record else { return Ok(None) };
-        if reference.capture != row.capture
-            || reference.batch_id != row.batch_id
-            || reference.payload_sha256 != row.payload_sha256()?
-        {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        let Some(request) = episode.original_request_focus(source, original, reference)? else { return Ok(None) };
+        let Some(request) = episode.request_from_activity_export(source, reference, row)? else { return Ok(None) };
         if !request.is_output_memory_focus() {
             return Ok(None);
         }
