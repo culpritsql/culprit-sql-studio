@@ -446,7 +446,7 @@ async fn metadata_baseline_retains_waiter_generation_and_idle_context_without_a_
         .expect("retain the idle connection without pretending its transaction count was queried");
     assert!(owner.open_transactions.is_none());
     for original in [owner, waiter] {
-        let native = &original.session;
+        let native = &original.session_context;
         assert_eq!(native.default_database.as_deref(), Some("culprit_smoke"));
         assert_eq!(native.thread_type.as_deref(), Some("FOREGROUND"));
         assert!(native.is_client_thread(original.command.as_deref()));

@@ -77,6 +77,12 @@ pub struct ActivityPoint<Session, Lock> {
     pub statement_maintenance: Option<StatementMaintenance>,
 }
 
+impl<Session, Lock> crate::StatementPayload for ActivityPoint<Session, Lock> {
+    fn recorded_statement(&self) -> &DefinitionPayload {
+        &self.statement
+    }
+}
+
 impl<Session, Lock> ActivityPoint<Session, Lock> {
     /// Bind native context and locks without decoding, cloning or reinterpreting a row.
     pub fn map_native<BoundSession, BoundLock>(
