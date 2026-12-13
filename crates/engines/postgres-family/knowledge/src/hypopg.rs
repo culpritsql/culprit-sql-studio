@@ -5,7 +5,13 @@ use culprit_model::sql::{
 };
 use culprit_model::{Dialect, Error, ErrorCode, GrammarProfile, Result, message, t};
 
-pub const NAMESPACE_SQL: &str = "SELECT n.nspname AS schema FROM pg_catalog.pg_extension e JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'hypopg'";
+use culprit_protocol::text_query::{QueryRead, Row, query_one};
+
+const NAMESPACE_SQL: &str = "SELECT n.nspname AS schema FROM pg_catalog.pg_extension e JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'hypopg'";
+
+pub async fn namespace(reader: &mut (impl QueryRead + ?Sized)) -> Result<Option<String>> {
+    Ok(query_one(reader, NAMESPACE_SQL).await?.and_then(|row| row.text("schema")))
+}
 
 /// Reset the selected namespace and bind one candidate as a text parameter.
 pub fn statements(namespace: Option<&str>, dialect: &dyn Dialect) -> Result<(String, String)> {
@@ -17,12 +23,22 @@ pub fn statements(namespace: Option<&str>, dialect: &dyn Dialect) -> Result<(Str
     Ok((format!("SELECT {schema}.hypopg_reset()"), format!("SELECT * FROM {schema}.hypopg_create_index($1)")))
 }
 
-/// A candidate that produced no virtual index cannot authorize a comparison.
-pub fn require_created(candidate: &str, returned_rows: usize) -> Result<()> {
-    if returned_rows == 0 {
-        return Err(Error::invalid(message!("provider.postgres.error.no_virtual_index", statement = candidate)));
+/// HypoPG returns an OID and a name. Older releases expose the name only
+/// by position. A missing or empty name cannot authorize a comparison.
+pub fn created_names(candidate: &str, rows: &[Row]) -> Result<Vec<String>> {
+    let absent = || Error::invalid(message!("provider.postgres.error.no_virtual_index", statement = candidate));
+    if rows.is_empty() {
+        return Err(absent());
     }
-    Ok(())
+    rows.iter()
+        .map(|row| {
+            let name = match row.value("indexname") {
+                Some(value) => value.map(str::to_owned),
+                None => row.text_at(1),
+            };
+            name.filter(|name| !name.is_empty()).ok_or_else(absent)
+        })
+        .collect()
 }
 
 /// The wire owner has admitted a single statement. Remove only HypoPG's unsupported
@@ -74,6 +90,28 @@ mod tests {
     use super::*;
     fn argument(statement: &str) -> Result<String> {
         candidate(statement, culprit_yugabyte_portable::PROFILE.grammar())
+    }
+
+    #[test]
+    fn created_names_prefer_labels_and_require_a_name_for_each_returned_index() {
+        let candidate = "CREATE INDEX on orders (id)";
+        let named = Row::from_fields([
+            ("indexname".into(), Some("by_name".into())),
+            ("other".into(), Some("not_the_name".into())),
+        ]);
+        let positional = Row::from_fields([
+            ("indexrelid".into(), Some("142".into())),
+            ("legacy_label".into(), Some("by_position".into())),
+        ]);
+        assert_eq!(created_names(candidate, &[named.clone(), positional]).unwrap(), ["by_name", "by_position"]);
+        assert!(created_names(candidate, &[]).is_err());
+        for malformed in [
+            Row::from_fields([("indexrelid".into(), Some("142".into()))]),
+            Row::from_fields([("indexname".into(), None), ("other".into(), Some("not_the_name".into()))]),
+            Row::from_fields([("indexrelid".into(), Some("142".into())), ("legacy_label".into(), Some(String::new()))]),
+        ] {
+            assert!(created_names(candidate, &[named.clone(), malformed]).is_err());
+        }
     }
 
     #[test]

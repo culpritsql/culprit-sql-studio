@@ -26,6 +26,11 @@ impl Row {
         self.value(column).flatten().map(str::to_owned)
     }
 
+    /// Text by zero-based position for declarations whose native column label can vary.
+    pub fn text_at(&self, index: usize) -> Option<String> {
+        self.columns.get(index)?.1.clone()
+    }
+
     /// Retain exact unsigned native text. NULL is unknown; absent columns and noncanonical values are invalid.
     pub fn unsigned_text(&self, column: &str) -> Result<Option<String>> {
         match self.value(column) {
