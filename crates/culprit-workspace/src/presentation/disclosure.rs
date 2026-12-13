@@ -1105,6 +1105,7 @@ pub fn query_progress(
 #[cfg(test)]
 mod tests {
     use crate::reports::mssql::QueryStoreStatementExplanation;
+    use culprit_model::reports::verification::{Verification, VerifiedFinding, VerifyStatus};
 
     use culprit_model::finding::IndexNote;
 
@@ -1431,17 +1432,17 @@ mod tests {
         assert_eq!(progress.taken_at, "not-a-time");
         assert_eq!(progress.state.as_deref(), Some("CANARY_STATE"));
 
-        let mut verification = culprit_core::Verification {
+        let mut verification = Verification {
             connection: "shop".into(),
             before_report_id: Some("canary-before-report-id".into()),
             after_report_id: Some("canary-after-report-id".into()),
             before_taken_at: "CANARY_BAD_BEFORE_TIME".into(),
             after_taken_at: "2026-10-11T14:00:00Z".into(),
             summary: "POISONED_VERIFY_SUMMARY_CANARY".into(),
-            findings: vec![culprit_core::VerifiedFinding {
+            findings: vec![VerifiedFinding {
                 id: "missing-index:canary_db.shop.orders(secret_col)".into(),
                 title: "CANARY_FIXED_TITLE".into(),
-                status: culprit_core::VerifyStatus::Fixed,
+                status: VerifyStatus::Fixed,
                 before: Some("CANARY_BEFORE_IMPACT".into()),
                 after: None,
                 note: None,
@@ -1485,7 +1486,7 @@ mod tests {
         let mapped = "slow-query:query-7";
         let mut known = BTreeMap::new();
         known.insert(mapped.to_owned(), "published-slow-query".to_owned());
-        let mut verification = culprit_core::Verification {
+        let mut verification = Verification {
             connection: "shop".into(),
             before_report_id: Some(kept_scan.into()),
             after_report_id: Some("canary-after-report-id".into()),
@@ -1493,27 +1494,27 @@ mod tests {
             after_taken_at: "2026-10-11T14:00:00Z".into(),
             summary: "POISONED_VERIFY_SUMMARY_CANARY".into(),
             findings: vec![
-                culprit_core::VerifiedFinding {
+                VerifiedFinding {
                     id: mapped.into(),
                     title: "CANARY_STILL_TITLE".into(),
-                    status: culprit_core::VerifyStatus::StillPresent,
+                    status: VerifyStatus::StillPresent,
                     before: Some("CANARY_STILL_BEFORE".into()),
                     after: Some("CANARY_STILL_AFTER".into()),
                     note: None,
                 },
-                culprit_core::VerifiedFinding {
+                VerifiedFinding {
                     id: "missing-index:canary_db.shop.orders(secret_col)".into(),
                     title: "CANARY_FIXED_TITLE".into(),
-                    status: culprit_core::VerifyStatus::Fixed,
+                    status: VerifyStatus::Fixed,
                     before: Some("CANARY_BEFORE_IMPACT".into()),
                     after: None,
                     note: None,
                 },
             ],
-            new_findings: vec![culprit_core::VerifiedFinding {
+            new_findings: vec![VerifiedFinding {
                 id: "unused-index:canary_db.shop.ix_new".into(),
                 title: "CANARY_NEW_TITLE".into(),
-                status: culprit_core::VerifyStatus::New,
+                status: VerifyStatus::New,
                 before: None,
                 after: Some("CANARY_NEW_AFTER".into()),
                 note: None,
@@ -1531,7 +1532,7 @@ mod tests {
         assert_eq!(verification.new_findings[0].id, "[unknown]");
         assert_eq!(
             verification.summary,
-            culprit_core::verification::summary(&verification.findings, verification.new_findings.len())
+            culprit_model::reports::verification::summary(&verification.findings, verification.new_findings.len())
         );
         assert!(!verification.summary.contains("POISONED_VERIFY_SUMMARY_CANARY"));
     }

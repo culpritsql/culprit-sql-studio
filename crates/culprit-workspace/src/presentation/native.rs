@@ -1,8 +1,9 @@
 use crate::reports::mssql::CompilationReport;
 use culprit_core::{
-    CachedPlanEntry, CachedPlanReport, MemoryParticipantsReport, RetainedFailureReport, StatementWorkReport,
+    CachedPlanEntry, CachedPlanReport, RetainedFailureReport, StatementWorkReport,
     collected_analysis::{CollectedQueryAnalysis, CollectedQueryAnalysisResult},
 };
+use culprit_model::reports::memory_participants::MemoryParticipantsReport;
 use culprit_model::{
     coverage::{SourceOutcome, SourceState},
     derived_diagnosis::CollectedQueryPopulation,
@@ -438,7 +439,7 @@ pub fn compiler_admission(report: &culprit_mssql_portable::reports::admission::C
     )
 }
 
-pub fn maintenance(report: &culprit_core::MaintenanceReport) -> String {
+pub fn maintenance(report: &culprit_protocol::maintenance::MaintenanceReport) -> String {
     native_work_summary(
         Summary {
             title: &report.title,
@@ -1231,7 +1232,7 @@ mod tests {
             limitations: vec![ReportText::display_only("only the recorded observation is covered")],
             admission_resources: vec![],
             entries: (0..8)
-                .map(|index| culprit_core::MemoryParticipantExplanation {
+                .map(|index| culprit_model::reports::memory_participants::MemoryParticipantExplanation {
                     observation_key: format!("native-{index}"),
                     observation_identity: culprit_model::identity::NativeIdentity::new(format!("native-{index}")),
                     mechanism: None,

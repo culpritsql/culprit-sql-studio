@@ -402,6 +402,14 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::reports::drift::DriftKind::export(&config)?;
     crate::reports::drift::DriftPresence::export(&config)?;
     crate::reports::drift::DriftSide::export(&config)?;
+    crate::reports::memory_participants::MemoryGrantAdmission::export(&config)?;
+    crate::reports::memory_participants::MemoryParticipantExplanation::export(&config)?;
+    crate::reports::memory_participants::MemoryParticipantMechanism::export(&config)?;
+    crate::reports::memory_participants::MemoryParticipantReference::export(&config)?;
+    crate::reports::memory_participants::MemoryParticipantsReport::export(&config)?;
+    crate::reports::verification::Verification::export(&config)?;
+    crate::reports::verification::VerifiedFinding::export(&config)?;
+    crate::reports::verification::VerifyStatus::export(&config)?;
     crate::reports::jobs::JobAcquisitionReference::export(&config)?;
     crate::reports::jobs::JobExecutionKind::export(&config)?;
     crate::reports::jobs::JobExecutionPlacement::export(&config)?;

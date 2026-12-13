@@ -5,8 +5,9 @@ use crate::fixture_admission::parse_plan_fixture as parse_plan;
 use culprit_portable_roster::engine_ids;
 use std::collections::HashSet;
 
-use culprit_core::{Report, VerifyStatus, compare_reports};
+use culprit_core::{Report, compare_reports};
 use culprit_model::EngineId;
+use culprit_model::reports::verification::VerifyStatus;
 use culprit_plans::{ChangeKind, ScenarioKind};
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_workspace::export::{self, ExportFormat, ExportNote, ExportOptions};

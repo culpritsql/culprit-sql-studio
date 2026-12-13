@@ -3,6 +3,7 @@
 mod completed_runtime;
 use async_trait::async_trait;
 use culprit_core::{Check, Finding, LiveState, PopulationSnapshots, Provider, SnapshotDraft as Snapshot};
+use culprit_model::reports::verification::VerifyStatus;
 use culprit_model::{
     ServerInfo,
     check_evidence::CheckEvidence,
@@ -426,9 +427,9 @@ async fn redacted_verification_preserves_selected_finding_links_and_withholds_un
     let options = culprit_workspace::VerifyOptions { report_id: Some(&selected.snapshot.id), finding_ids: &targets };
     let verified = workspace.verify_redacted("shop", options).await.unwrap();
     assert_eq!(verified.findings.len(), 2);
-    assert_eq!(verified.findings[0].status, culprit_core::VerifyStatus::StillPresent);
+    assert_eq!(verified.findings[0].status, VerifyStatus::StillPresent);
     assert_eq!(verified.findings[0].id, public.id.as_str());
-    assert_eq!(verified.findings[1].status, culprit_core::VerifyStatus::Unknown);
+    assert_eq!(verified.findings[1].status, VerifyStatus::Unknown);
     assert_eq!(verified.findings[1].id, "[unknown]");
     let json = serde_json::to_string(&verified).unwrap();
     assert!(!json.contains(original.id.as_str()));
@@ -462,7 +463,7 @@ async fn fresh_scan_does_not_confer_its_key_on_an_unowned_verification_baseline(
     };
     let verified = workspace.verify_redacted("shop", options).await.unwrap();
     assert_eq!(verified.before_report_id.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
-    assert_eq!(verified.findings[0].status, culprit_core::VerifyStatus::StillPresent);
+    assert_eq!(verified.findings[0].status, VerifyStatus::StillPresent);
     assert_eq!(verified.findings[0].id, alias);
 }
 

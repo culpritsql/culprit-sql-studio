@@ -3,6 +3,7 @@
 use crate::presentation::mask::{IdentityMasker, mask_finding_id_for_redaction, unique_scoped_finding_match};
 use culprit_core::Report;
 use culprit_model::disclosure::SqlDisclosure;
+use culprit_model::reports::verification::{Verification, VerifiedFinding, VerifyStatus};
 use std::collections::BTreeMap;
 
 pub struct VerificationIdentities {
@@ -44,9 +45,9 @@ impl VerificationIdentities {
     }
 }
 
-/// One shared disclosure projection for [`culprit_core::Verification`] across MCP, CLI, and Markdown export.
+/// One shared disclosure projection for [`Verification`] across MCP, CLI, and Markdown export.
 pub fn verification(
-    verification: &mut culprit_core::Verification,
+    verification: &mut Verification,
     identities: Option<&VerificationIdentities>,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
@@ -57,9 +58,9 @@ pub fn verification(
     redact_verification(verification, identities, masker);
 }
 
-/// Redact a [`culprit_core::Verification`] unconditionally (used by [`verification`] and redacted Markdown export).
+/// Redact a [`Verification`] unconditionally (used by [`verification`] and redacted Markdown export).
 pub fn redact_verification(
-    verification: &mut culprit_core::Verification,
+    verification: &mut Verification,
     identities: Option<&VerificationIdentities>,
     masker: &IdentityMasker<'_>,
 ) {
@@ -77,7 +78,7 @@ pub fn redact_verification(
             *text = "…".to_owned();
         }
     };
-    let culprit_core::Verification {
+    let Verification {
         connection: _,
         before_report_id,
         after_report_id,
@@ -106,8 +107,8 @@ pub fn redact_verification(
         }
     }
     for finding in findings.iter_mut() {
-        let culprit_core::VerifiedFinding { id, title, status, before, after, note } = finding;
-        if *status == culprit_core::VerifyStatus::Unknown && before.is_none() && after.is_none() {
+        let VerifiedFinding { id, title, status, before, after, note } = finding;
+        if *status == VerifyStatus::Unknown && before.is_none() && after.is_none() {
             *id = "[unknown]".into();
             *title = REDACTED_PLACEHOLDER.into();
             opaque_opt(note);
@@ -120,12 +121,12 @@ pub fn redact_verification(
         opaque_opt(note);
     }
     for finding in new_findings.iter_mut() {
-        let culprit_core::VerifiedFinding { id, title, status: _, before, after, note } = finding;
+        let VerifiedFinding { id, title, status: _, before, after, note } = finding;
         *id = public_id(id);
         opaque(title);
         opaque_opt(before);
         opaque_opt(after);
         opaque_opt(note);
     }
-    *summary = culprit_core::verification::summary(findings, new_findings.len());
+    *summary = culprit_model::reports::verification::summary(findings, new_findings.len());
 }

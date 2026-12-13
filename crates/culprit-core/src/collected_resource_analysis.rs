@@ -72,9 +72,8 @@ pub struct CollectedTableFullTextAnalysis {
     pub report: Box<culprit_mssql_portable::reports::catalog::TableFullTextReport>,
 }
 
-use crate::{
-    MemoryParticipantsReport, RetainedFailureReport, StatementWorkReport, collected_analysis::CollectedEvidenceContext,
-};
+use crate::{RetainedFailureReport, StatementWorkReport, collected_analysis::CollectedEvidenceContext};
+use culprit_model::reports::memory_participants::MemoryParticipantsReport;
 use culprit_mssql::request_work::page_waits::report::PageWaitReport;
 use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
 use culprit_mysql_portable::reports::RuntimeDistributionReport;
@@ -199,7 +198,7 @@ pub struct CollectedCompilerAdmissionAnalysis {
 #[derive(Clone, Debug, Serialize, TS)]
 pub struct CollectedMaintenanceAnalysis {
     pub context: CollectedEvidenceContext,
-    pub report: crate::MaintenanceReport,
+    pub report: culprit_protocol::maintenance::MaintenanceReport,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]

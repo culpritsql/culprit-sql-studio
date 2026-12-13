@@ -1,5 +1,4 @@
 use super::{associated, observation};
-use crate::MemoryParticipantsReport;
 use crate::analysis::views::mssql::request_memory::RequestMemoryEvidence;
 use crate::telemetry::ExecutionGrantObservation;
 use crate::telemetry::*;
@@ -7,6 +6,7 @@ use culprit_model::coverage::SourceOutcome;
 use culprit_model::coverage::SourceState;
 use culprit_model::identity::NativeIdentity;
 use culprit_model::identity::{SessionLifecycle, SharedResourceKind};
+use culprit_model::reports::memory_participants::MemoryParticipantsReport;
 use culprit_model::t;
 use culprit_mssql::request_work::memory::{ExecutionGrantState, GrantStatementRelationship, RequestGrantAssociation};
 use culprit_mssql::request_work::memory::{MssqlStoredTempdbDataLimits, MssqlWorkloadGroupTempdbObservation};

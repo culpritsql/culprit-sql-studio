@@ -2,6 +2,7 @@
 
 use crate::analysis::pipeline::operational_reports::ReportPreparation;
 use crate::{NativeDetail, SharedDetail};
+use culprit_model::reports::memory_participants::MemoryParticipantsReport;
 
 impl culprit_mssql::operational_sections::OperationalSections for ReportPreparation<'_> {
     fn suspect_pages(&mut self) {
@@ -218,7 +219,7 @@ impl culprit_mssql::operational_sections::OperationalSections for ReportPreparat
 fn explained_request_memory(
     snapshot: &mut super::Snapshot,
     access: culprit_model::engine_access::EngineAccess,
-) -> Option<crate::MemoryParticipantsReport> {
+) -> Option<MemoryParticipantsReport> {
     let captured = snapshot.pressure.as_ref()?.native.request_memory.as_ref()?;
     let source = snapshot.sources.iter().find(|source| *source.source == *captured.source);
     let result = if captured.is_valid_for_database(&snapshot.server.database) {

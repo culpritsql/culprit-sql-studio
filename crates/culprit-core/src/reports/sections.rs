@@ -4,6 +4,7 @@
 export_bindings!(SectionSet, ReportSection,);
 
 use crate::SnapshotDraft;
+use culprit_model::reports::memory_participants::MemoryParticipantsReport;
 use culprit_model::{GenericSection, JobEntryRow, JobsSection, Result, SectionHeader, SectionProvenance, UtcInstant};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -251,8 +252,8 @@ details! {
         completed_spills => CompletedSpills(Box<culprit_mssql::plan_cache::runtime::spills_report::CompletedSpillReport>),
         page_server_reads => PageServerReads(Box<crate::page_server_read_report::PageServerReadReport>),
         memory_failures => MemoryFailures(Box<crate::retained_failure_report::RetainedFailureReport>),
-        request_memory => RequestMemory(Box<crate::MemoryParticipantsReport>),
-        session_memory => SessionMemory(Box<crate::MemoryParticipantsReport>),
+        request_memory => RequestMemory(Box<MemoryParticipantsReport>),
+        session_memory => SessionMemory(Box<MemoryParticipantsReport>),
         page_waits => PageWaits(Box<culprit_mssql::request_work::page_waits::report::PageWaitReport>),
         task_space => TaskSpace(Box<culprit_mssql_portable::reports::task_space::TaskSpaceReport>),
         query_compilation => QueryCompilation(Box<culprit_mssql::query_store::compilation::report::CompilationReport>),
