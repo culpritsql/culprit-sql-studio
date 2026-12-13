@@ -90,7 +90,7 @@ where
                 TelemetryRecord::Setting(SettingObservation::from_family_setting(row.clone(), Some(&header.node))?)
             }
             (PageRead::Schema(SchemaRead::Catalog(kind)), PageRow::Catalog(observed, row)) if kind == *observed => {
-                let definition = bind_family_catalog(kind, row.clone(), &header.database_oid.to_string())?;
+                let definition = row.bind(kind, &header.database_oid.to_string())?;
                 catalog(definition, None, header, kind == culprit_protocol::CatalogDefinitionKind::Statistics)?
             }
             (PageRead::Schema(SchemaRead::Tables | SchemaRead::Indexes), PageRow::Relation(row)) => {

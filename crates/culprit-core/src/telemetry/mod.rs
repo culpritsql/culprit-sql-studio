@@ -328,9 +328,7 @@ pub use cached_statements::{
     CachedCounterDistribution, CachedRuntimeMetric, CachedStatementContext, CachedStatementIdentity,
     CachedStatementRuntime,
 };
-pub use catalog::{
-    MssqlCatalogAvailability, MssqlIndexPresentation, ObjectDefinitionFact, ObjectDefinitionRecord, bind_family_catalog,
-};
+pub use catalog::{MssqlCatalogAvailability, MssqlIndexPresentation, ObjectDefinitionFact, ObjectDefinitionRecord};
 pub use counter_history::{
     CounterIncidentFrame, CounterIncidentInterval, MysqlDigestFrame, MysqlOperationalFrame, counter_history_barrier,
     counter_history_depth, counter_history_namespace, counter_history_predecessor, counter_history_predecessors,

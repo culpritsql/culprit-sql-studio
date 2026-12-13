@@ -1,12 +1,7 @@
 //! Versioned native catalog facts are definitions, independent of counters and rendered messages.
 use super::{Deserialize, NativeRetainedPlan, QueryDefinition, Result, Serialize, TS};
 use crate::telemetry::valid_key;
-use culprit_model::{
-    error_detail::CollectionStop,
-    identity::NativeIdentity,
-    plan::{DefinitionPayload, PayloadUnavailable, digest},
-    valid_digest,
-};
+use culprit_model::{error_detail::CollectionStop, plan::digest, valid_digest};
 #[cfg(test)]
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 mod mssql;
@@ -14,31 +9,7 @@ pub(in crate::telemetry) use super::primitives::valid_local_time as local_time;
 pub(crate) use mssql::MssqlDefinitionFact;
 pub use mssql::{MssqlCatalogAvailability, MssqlIndexPresentation};
 
-use culprit_model::catalog::{CatalogExpression, NativeCatalogDefinition};
-
-/// Bind one selected family row to its admitted database and existing record envelope.
-pub fn bind_family_catalog(
-    kind: culprit_protocol::CatalogDefinitionKind,
-    row: culprit_postgres_knowledge::family::catalog::CatalogRow,
-    database_oid: &str,
-) -> Result<NativeCatalogDefinition> {
-    use culprit_postgres_knowledge::family::catalog::DefinitionIdentity as _;
-    if row.definition.is_some() {
-        return Err(CollectionStop::InvalidPage.error());
-    }
-    let definition = row.has_definition.then_some(CatalogExpression {
-        native_sha256: None,
-        payload: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
-    });
-    let value = NativeCatalogDefinition {
-        identity: NativeIdentity::new(row.native_id).qualified("database_oid", database_oid),
-        object_type: kind.object_type().into(),
-        properties: row.properties,
-        definition,
-        predicate: None,
-    };
-    value.is_valid().then_some(value).ok_or_else(|| CollectionStop::InvalidPage.error())
-}
+use culprit_model::catalog::NativeCatalogDefinition;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
@@ -126,8 +97,9 @@ impl ObjectDefinitionRecord {
 
 #[cfg(test)]
 mod tests {
-    use super::{DefinitionPayload, MssqlObjectIdentity, PayloadUnavailable};
+    use super::MssqlObjectIdentity;
     use culprit_model::catalog::{CatalogExpression, MAX_CATALOG_EXPRESSION_BYTES};
+    use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 
     #[test]
     fn catalog_expressions_keep_native_versions_and_bound_bodies() {
@@ -180,30 +152,5 @@ mod tests {
         assert_ne!(first.key().unwrap(), recreated.key().unwrap());
         recreated.created_without_offset.push('Z');
         assert!(!recreated.is_valid());
-    }
-}
-
-#[cfg(test)]
-mod family_catalog_tests {
-    use super::{DefinitionPayload, NativeIdentity, PayloadUnavailable, bind_family_catalog};
-
-    use culprit_postgres_knowledge::family::catalog::{CatalogRow, DefinitionKind};
-
-    #[test]
-    fn catalog_binding_records_withholding_without_fabricating_a_digest() {
-        let row = CatalogRow {
-            native_id: "42:1".into(),
-            properties: [("column_name".into(), "status".into())].into(),
-            definition: None,
-            has_definition: true,
-        };
-        let bound = bind_family_catalog(DefinitionKind::Columns, row.clone(), "12").unwrap();
-        assert_eq!(bound.identity, NativeIdentity::new("42:1").qualified("database_oid", "12"));
-        assert_eq!(bound.object_type, "column");
-        let expression = bound.definition.unwrap();
-        assert!(expression.native_sha256.is_none());
-        assert_eq!(expression.payload, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
-        let private = CatalogRow { definition: Some("'private'".into()), ..row };
-        assert!(bind_family_catalog(DefinitionKind::Columns, private, "12").is_err());
     }
 }
