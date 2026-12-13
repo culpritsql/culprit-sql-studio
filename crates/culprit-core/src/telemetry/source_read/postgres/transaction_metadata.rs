@@ -3,18 +3,13 @@ use super::{
     CollectionDescription, DiagnosticEvidenceRef, ExportedRecord, Result, SourceReadFocus, SourceReadQuestion,
 };
 use crate::telemetry::source_read::invalid;
-use crate::telemetry::{
-    SnapshotCaptureHeader, SourceObservation, SourceReadExecutionScope, TelemetryRecord,
-    transaction_metadata_fits_source,
-};
+use crate::telemetry::transaction_metadata_fits_source;
 use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataAnswer;
 use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::DiagnosticCaptureRef;
-use culprit_protocol::SourceReadHeader;
 
 impl SourceReadFocus {
     /// Bind one PostgreSQL result to the original observed request and source capture.
-    /// Call `focus.transaction_metadata_answer(...)` in place of `TransactionMetadataAnswer::from_originals(focus, ...)`.
     pub fn transaction_metadata_answer(
         &self,
         original_source: &CollectionDescription,
@@ -25,56 +20,31 @@ impl SourceReadFocus {
     ) -> Result<TransactionMetadataAnswer> {
         let (key, _, mechanism) =
             self.transaction_metadata_participant().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-        let SourceObservation::Snapshot {
-            snapshot,
-            header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { focus_key, execution: result_context })),
-            scope: Some(_),
-        } = &source.observation
-        else {
-            return Err(culprit_model::locate_error!(invalid()));
-        };
-        if source.observation.source_read_question()
-            != Some(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata))
-        {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        let execution = SourceReadExecutionScope::from_context(self.question, result_context)?;
-        if self.question != SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata)
-            || !self.matches_basis(original_source, original, &execution)
-            || !source.partition_is_consistent()
-            || !source.observation.covers_request()
-            || *focus_key != self.key()?
-            || !capture.is_valid()
-            || capture.capture == self.basis.capture
-            || source.captured_range()?.scope_id != capture.source_scope_id
-            || snapshot.records as usize != rows.len()
-            || rows.len() > 1
-        {
+        let result = self.snapshot_result(
+            SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata),
+            original_source,
+            original,
+            source,
+            capture,
+        )?;
+        if result.snapshot.records as usize != rows.len() || rows.len() > 1 {
             return Err(culprit_model::locate_error!(invalid()));
         }
         let mut observation = None;
         let mut request_end = None;
         let mut overflowed_backends = vec![];
         if let Some((reference, row)) = rows.first() {
-            reference.validate_canonical_record(source, &row.record)?;
-            let TelemetryRecord::Operational(crate::Observation {
+            let crate::Observation {
                 body:
                     crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
                         crate::facts::PostgresFact::PostgresTransactionMetadata(point),
                     )),
                 ..
-            }) = &row.record
+            } = result.point(reference, row)?
             else {
                 return Err(culprit_model::locate_error!(invalid()));
             };
-            if reference.capture_ref() != *capture
-                || reference.capture != row.capture
-                || reference.row_ordinal != 0
-                || reference.batch_id != row.batch_id
-                || reference.payload_sha256 != row.payload_sha256()?
-                || !transaction_metadata_fits_source(point, source)
-                || point.focus != *key
-            {
+            if reference.row_ordinal != 0 || !transaction_metadata_fits_source(point, source) || point.focus != *key {
                 return Err(culprit_model::locate_error!(invalid()));
             }
             observation = Some((*reference).clone());
@@ -85,9 +55,9 @@ impl SourceReadFocus {
             basis: self.basis.as_ref().clone(),
             basis_context: self.original_context(original_source)?,
             result: capture.clone(),
-            result_context: result_context.as_ref().clone(),
+            result_context: result.context.clone(),
             mechanism,
-            source_state: snapshot.coverage_state()?,
+            source_state: result.snapshot.coverage_state()?,
             observation,
             request_end,
             overflowed_backends,
