@@ -83,6 +83,7 @@ pub use read_metrics::{ReaderWork, SourceReadMetrics};
 pub mod capture_recipes;
 mod recorded;
 mod relational_inputs;
+#[cfg(test)]
 mod replica;
 mod replication;
 mod request_memory;
