@@ -1,24 +1,17 @@
 //! Bind Query Store archive receipts and workload plans to the owner's pure page-server-reads interpreter.
 
-use culprit_mssql::query_store::page_server_reads::declared_availability;
-
-use super::query_store_definitions::{QueryStoreDefinitionEvidence, runtime_query_identity};
+use super::query_store_definitions::QueryStoreDefinitionEvidence;
 use crate::{
     Workload,
-    page_server_read_report::*,
+    page_server_read_report::PageServerReadReport,
     telemetry::{CapturedReadRef, CapturedRecordReference, CollectionDescription, RuntimeMeasurement, TelemetryRecord},
 };
 use culprit_model::coverage::SourceOutcome;
 use culprit_model::{Result, locate_error};
-use culprit_mssql::query_store::definitions::binding::DefinitionIndex;
 use culprit_mssql::query_store::page_server_reads::report::{
-    self as owner, ArchiveEntryInput, ArchiveRenderInput, MAX_DETAIL_ENTRIES, PageServerReadEntryData,
-    PageServerReadEntryIdentityData, PageServerReadReportData, WorkloadPlanInput, invalid,
+    self as owner, ArchiveRead, ArchiveRuntime, WorkloadPlanInput, invalid,
 };
 use culprit_protocol::{ReferenceCoverage, TelemetryStream};
-
-mod snapshot;
-pub use snapshot::explain_snapshot;
 
 pub struct RuntimeEvidence<'a> {
     pub reference: CapturedRecordReference,
@@ -45,44 +38,37 @@ pub fn explain_archive(input: PageServerReadEvidence<'_>) -> Result<PageServerRe
     if selected != selected_rows {
         return Err(locate_error!(invalid()));
     }
-    let availability = declared_availability(source.query_history())?;
-    let definitions = definitions.map(|input| input.for_history(source, read)).transpose()?;
-    let mut entries = Vec::with_capacity(rows.len().min(MAX_DETAIL_ENTRIES));
-    for row in rows {
-        let identity =
-            definitions.as_ref().map(|_| runtime_query_identity(source, &row.runtime.key)).transpose()?.flatten();
-        if entries.len() == MAX_DETAIL_ENTRIES {
-            continue;
-        }
-        let statement = definitions
-            .as_ref()
-            .map(|index| owner::render_statement(index, &row.runtime.key, identity.as_ref()))
-            .transpose()?;
-        entries.push(ArchiveEntryInput {
-            informational_reference: row.reference.is_informational(),
-            reference: row.reference.clone(),
-            native: row.runtime.key.clone(),
-            executions: &row.runtime.executions,
-            statistics: row.runtime.page_server_reads.as_deref(),
-            statement,
-        });
-    }
-    let data = owner::render_archive(ArchiveRenderInput {
-        source: source.source.clone(),
-        availability,
-        reference_coverage: reference_coverage.clone(),
+    let original = ArchiveRead {
+        name: &source.source,
+        history: source.query_history().ok_or_else(|| locate_error!(invalid()))?,
+        read,
+        reference_coverage,
         selected_rows,
-        observed_rows: rows.len(),
         read_complete,
-        entries,
-        definition_read: definitions.as_ref().map(DefinitionIndex::report),
-        definition_same_capture: definitions.as_ref().is_some_and(DefinitionIndex::shares_original_capture),
-    })?;
-    Ok(into_report(data, Some(Box::new(read.clone()))))
+        definitions: definitions.map(|input| input.for_history(source, read)).transpose()?,
+    };
+    owner::render_archive(
+        source,
+        original,
+        rows.iter().map(|row| ArchiveRuntime {
+            reference: &row.reference,
+            informational_reference: row.reference.is_informational(),
+            runtime: row.runtime,
+        }),
+    )
+}
+
+pub fn explain_snapshot(snapshot: &crate::SnapshotDraft) -> Result<Option<PageServerReadReport>> {
+    let Some(workload) = snapshot.workload.as_ref() else { return Ok(None) };
+    owner::explain_scan(&workload.source, plans(workload), &snapshot.sources)
 }
 
 pub fn explain_workload(workload: &Workload, source: Option<&SourceOutcome>) -> Result<PageServerReadReport> {
-    let plans = workload.queries.iter().flat_map(|query| {
+    owner::explain_workload_plans(&workload.source, plans(workload), source)
+}
+
+fn plans(workload: &Workload) -> impl Iterator<Item = WorkloadPlanInput<'_>> {
+    workload.queries.iter().flat_map(|query| {
         query.plans.iter().filter_map(move |plan| {
             let summary = plan.page_server_reads.as_deref()?;
             Some(WorkloadPlanInput {
@@ -93,61 +79,7 @@ pub fn explain_workload(workload: &Workload, source: Option<&SourceOutcome>) -> 
                 summary,
             })
         })
-    });
-    owner::explain_workload_plans::<CapturedRecordReference>(&workload.source, plans, source)
-        .map(|data| into_report(data, None))
-}
-
-fn into_report(
-    data: PageServerReadReportData<CapturedRecordReference>,
-    runtime_read: Option<Box<CapturedReadRef>>,
-) -> PageServerReadReport {
-    PageServerReadReport {
-        source: data.source,
-        availability: data.availability,
-        read_complete: data.read_complete,
-        selected_rows: data.selected_rows,
-        observed_rows: data.observed_rows,
-        presentation_limited: data.presentation_limited,
-        source_state: data.source_state,
-        source_reason: data.source_reason,
-        title: data.title,
-        summary: data.summary,
-        limitations: data.limitations,
-        entries: data.entries.into_iter().map(into_entry).collect(),
-        runtime_read,
-        reference_coverage: data.reference_coverage,
-        definition_read: data.definition_read,
-    }
-}
-
-fn into_entry(entry: PageServerReadEntryData<CapturedRecordReference>) -> PageServerReadEntry {
-    let identity = match entry.identity {
-        PageServerReadEntryIdentityData::RuntimeFragment { reference, native } => {
-            PageServerReadEntryIdentity::RuntimeFragment { reference, native }
-        }
-        PageServerReadEntryIdentityData::RecordedPlan {
-            query_label,
-            plan_label,
-            native_plan,
-            native_fragment,
-            native_fragments,
-            execution_type,
-        } => PageServerReadEntryIdentity::RecordedPlan {
-            query_label,
-            plan_label,
-            native_plan,
-            native_fragment,
-            native_fragments,
-            execution_type,
-        },
-    };
-    PageServerReadEntry {
-        identity,
-        executions: entry.executions,
-        explanation: entry.explanation,
-        statement: entry.statement,
-    }
+    })
 }
 
 #[cfg(test)]

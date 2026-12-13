@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { PageServerReads } from "../views/mssql/PageServerReads";
-import type { PageServerReadReport } from "../gen/PageServerReadReport";
+import type { PageServerReadReport } from "../views/mssql/reports";
 import { EXACT_PAGE_SERVER_PAGES, pageServerReadReport } from "../test/page-server-reads";
 import { t } from "./i18n";
 

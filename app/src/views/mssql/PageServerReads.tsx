@@ -1,5 +1,4 @@
-import type { PageServerReadEntry } from "../../gen/PageServerReadEntry";
-import type { PageServerReadReport } from "../../gen/PageServerReadReport";
+import type { PageServerReadEntry, PageServerReadReport } from "./reports";
 import type { SourceOutcome } from "../../gen/SourceOutcome";
 import { digits } from "../../lib/format";
 import { SOURCE_IDS } from "../../lib/health-sources";

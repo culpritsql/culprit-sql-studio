@@ -7,6 +7,7 @@ use culprit_protocol::{
 };
 
 use crate::row::{NativeRow, integer, text};
+use culprit_protocol::query_definitions::{DefinitionSource, StatementReferencesExt};
 
 /// Query Store binds signed 64-bit native identifiers. Signs, separators and
 /// whitespace are not numeric input at this boundary.
@@ -20,7 +21,8 @@ pub fn definition_id(value: &str) -> Result<i64> {
 }
 
 /// A query reference can be incomplete. A contradictory plan reference is always invalid.
-pub fn runtime_query_reference(
+pub fn runtime_query_identity(
+    source: &impl DefinitionSource,
     key: &culprit_model::runtime_measurement::NativeMeasurementKey,
 ) -> Result<Option<NativeQueryIdentity>> {
     if let Some(plan) = &key.references.plan
@@ -28,10 +30,8 @@ pub fn runtime_query_reference(
     {
         return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
-    let Some(reference) = &key.references.query else { return Ok(None) };
-    let identity =
-        NativeQueryIdentity { query_id: reference.native.id.clone(), qualifiers: reference.native.qualifiers.clone() };
-    Ok(Some(identity))
+    key.references.bind_plan_definition(source, None)?;
+    Ok(key.references.query_identity().filter(query_store_query_identity_is_complete))
 }
 
 pub fn query_identity(row: &NativeRow) -> Result<NativeQueryIdentity> {
