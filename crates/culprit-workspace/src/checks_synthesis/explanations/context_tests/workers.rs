@@ -166,6 +166,11 @@ async fn detached_worker_answer_requires_the_only_position_in_its_capture() {
         )
         .unwrap();
     assert!(answer.is_valid());
+    let mut other = answer.clone();
+    let culprit_protocol::NativeRecordIdentity::Operational { key, .. } = &mut other.point.native_key else { panic!() };
+    *key = culprit_model::plan::digest(b"distinct-worker-point");
+    assert!(other.point.is_valid());
+    assert!(!other.is_valid());
     answer.point.row_ordinal = 1;
     assert!(!answer.is_valid());
 }
