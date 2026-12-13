@@ -43,7 +43,7 @@ impl<'a> CpuPopulations<'a> {
             populations.observed += 1;
             Ok((row.source, row.key))
         });
-        crate::read_contract::population::validate(coverages, complete, keys, None)
+        culprit_protocol::captured_snapshot::population::validate(coverages, complete, keys, None)
             .map_err(|_| locate_error!(invalid()))?;
         Ok(populations)
     }

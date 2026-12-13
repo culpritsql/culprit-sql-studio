@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
 
+pub mod population;
 mod references;
 pub use references::{CapturedPosition, CapturedReadBinding, CapturedReadRef, CapturedRecordReference};
 

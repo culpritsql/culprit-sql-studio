@@ -10,7 +10,6 @@ use culprit_protocol::{
     CollectionBudget, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, TelemetryStream,
     capture_history::{OperationalReceipt, RecordedRead},
 };
-use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -78,32 +77,16 @@ impl CapturedOperationalRead {
             SourceObservation::Snapshot { header: None, scope, .. } => scope.as_ref(),
             _ => None,
         };
-        let mut counts = header
-            .sources
-            .iter()
-            .map(|coverage| (coverage.source.as_str(), (coverage, 0usize)))
-            .collect::<BTreeMap<_, _>>();
-        let mut keys = BTreeSet::new();
-        for row in &self.observations {
-            let Some((coverage, count)) = counts.get_mut(row.source.as_str()) else {
-                return false;
-            };
+        let rows = self.observations.iter().map(|row| {
             if !row.is_valid()
                 || retained_scope.is_some_and(|scope| !scope.accepts_retained_operational_row(header, row))
-                || !matches!(
-                    coverage.state,
-                    culprit_model::coverage::SourceState::Collected | culprit_model::coverage::SourceState::Partial
-                )
-                || !keys.insert((row.source.as_str(), row.key.as_str()))
-                || *count >= coverage.records as usize
             {
-                return false;
+                return Err(culprit_model::locate_error!(invalid()));
             }
-            *count += 1;
-        }
-        counts.values().all(|(coverage, count)| {
-            *count <= coverage.records as usize && (!self.read_complete || *count == coverage.records as usize)
-        })
+            Ok((row.source.as_str(), row.key.as_str()))
+        });
+        culprit_protocol::captured_snapshot::population::validate(&header.sources, self.read_complete, rows, None)
+            .is_ok()
     }
 }
 fn invalid() -> Error {
