@@ -22,6 +22,19 @@ impl ReportText {
         &self.0
     }
 
+    /// Compare a display-only wire value with a separately recorded message. Never
+    /// replace an existing producer's recipe or infer one from the displayed words.
+    pub fn matching_localized<'a>(&'a self, stored: Option<&'a LocalizedText>) -> &'a LocalizedText {
+        if self.source().is_none()
+            && let Some(recorded) = stored
+            && recorded.text() == self.as_str()
+            && recorded.source().is_some_and(|recipe| recipe.matches_rendering(recorded.text()))
+        {
+            return recorded;
+        }
+        self.localized()
+    }
+
     pub fn as_str(&self) -> &str {
         self.0.text()
     }

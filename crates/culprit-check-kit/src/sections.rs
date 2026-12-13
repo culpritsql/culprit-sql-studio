@@ -190,15 +190,46 @@ pub struct SectionCoverage {
 
 impl SectionCoverage {
     pub fn record(&mut self, source: &SourceId, state: Option<SourceState>, reason: Option<&LocalizedText>) {
+        self.record_reason(source, state, None, |_| reason.cloned());
+    }
+
+    /// On replay the report body has a display string. The corresponding header slot
+    /// keeps its recipe only if the stored wording and all typed arguments still agree.
+    pub fn record_report(
+        &mut self,
+        source: &SourceId,
+        state: Option<SourceState>,
+        reason: Option<&ReportText>,
+        saved: Option<&SectionHeader>,
+    ) {
+        self.record_reason(source, state, saved, |stored| reason.map(|text| text.matching_localized(stored).clone()));
+    }
+
+    fn record_reason(
+        &mut self,
+        source: &SourceId,
+        state: Option<SourceState>,
+        saved: Option<&SectionHeader>,
+        reason: impl FnOnce(Option<&LocalizedText>) -> Option<LocalizedText>,
+    ) {
         self.sources.push(SectionSource { source: source.clone(), state });
-        if let Some(reason) = reason {
-            match state {
-                Some(SourceState::Unavailable | SourceState::NotApplicable) => {
-                    self.unavailable_reasons.push(SectionReason { source: source.clone(), message: reason.clone() });
+        match state {
+            Some(SourceState::Unavailable | SourceState::NotApplicable) => {
+                let stored = saved
+                    .and_then(|header| header.unavailable_reasons.get(self.unavailable_reasons.len()))
+                    .filter(|item| item.source == *source)
+                    .map(|item| &item.message);
+                if let Some(message) = reason(stored) {
+                    self.unavailable_reasons.push(SectionReason { source: source.clone(), message });
                 }
-                Some(SourceState::Partial) => self.limitations.push(reason.clone()),
-                _ => {}
             }
+            Some(SourceState::Partial) => {
+                let stored = saved.and_then(|header| header.limitations.get(self.limitations.len()));
+                if let Some(message) = reason(stored) {
+                    self.limitations.push(message);
+                }
+            }
+            _ => {}
         }
     }
 
