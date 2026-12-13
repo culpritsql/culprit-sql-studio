@@ -104,12 +104,7 @@ impl CatalogContext {
         // Both admission paths have validated the native payloads. Require the exact
         // corresponding receipts before a selected clock may supply context.
         for (_, original) in &heads {
-            let source = original.source();
-            culprit_evidence::original_projection::references::validate_projection(
-                *original,
-                &source.captured_range()?.scope_id,
-                source.observation.collection().streams(),
-            )?;
+            crate::retained_synthesis::original_projection::verified_range(*original)?;
         }
         for (_, original) in &heads {
             culprit_evidence::original_projection::admit_records_in(
