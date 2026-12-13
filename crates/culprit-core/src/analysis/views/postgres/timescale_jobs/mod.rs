@@ -1,33 +1,40 @@
-use crate::analysis::views::jobs::executions::{RecordedExecutions, reference};
-use crate::analysis::views::jobs::invalid;
+use crate::analysis::views::jobs::executions::RecordedExecutions;
 use crate::{
-    JobEntry, JobEntryKind, JobExecution, JobExecutionDiagnostics, JobExecutionIdentity, JobExecutionProjection,
-    JobExecutionTime, JobsReport, telemetry::*,
+    JobEntry, JobEntryKind, JobExecutionDiagnostics, JobExecutionIdentity, JobExecutionProjection, JobExecutionTime,
+    JobsReport, telemetry::TimescaleJobsSnapshot,
 };
-use culprit_model::reports::jobs::{JobAcquisitionReference, JobExecutionPlacement, MAX_JOB_EXECUTION_ENTRIES};
-use culprit_model::{Result, locate_error};
-use culprit_postgres_knowledge::timescale::jobs::evidence::TIMESCALE_JOBS_SOURCE;
-
-pub(crate) mod executions;
-use culprit_postgres_knowledge::timescale::jobs::ScheduleEntry;
+use culprit_model::{Result, reports::jobs::MAX_JOB_EXECUTION_ENTRIES};
+use culprit_postgres_knowledge::timescale::jobs::{
+    ScheduleEntry,
+    evidence::{SchedulerRow, TimescaleJobPoint},
+    recorded::RunIdentity,
+};
 
 impl crate::analysis::views::jobs::NativeSchedule for TimescaleJobsSnapshot {
     fn executions(&self, read_complete: bool) -> Result<RecordedExecutions<'_>> {
-        let namespace_bytes = serde_json::to_vec(&(
-            TIMESCALE_JOBS_SOURCE,
-            &self.metadata.extension,
-            self.metadata.run_view,
-            self.metadata.run_view.and_then(|view| self.metadata.view(view)),
-        ))
-        .map_err(|_| locate_error!(invalid()))?;
-
         RecordedExecutions::bind(
             &self.context,
             &self.sources,
             &self.observations,
             read_complete,
-            &namespace_bytes,
-            executions::entry,
+            &self.execution_namespace()?,
+            |binding| {
+                let Some((_, _, TimescaleJobPoint::Run(point))) = binding.row.scheduler_point() else {
+                    return Ok(None);
+                };
+                Ok(Some(binding.attach(
+                    point.recorded_execution()?,
+                    |identity| match identity {
+                        RunIdentity::History(run) => JobExecutionIdentity::TimescaleHistory(run),
+                        RunIdentity::Error(error) => JobExecutionIdentity::TimescaleError(error),
+                    },
+                    |clock| JobExecutionTime::Utc {
+                        started_at: clock.started_at,
+                        reported_until: clock.reported_until,
+                    },
+                    JobExecutionDiagnostics::Postgres,
+                )))
+            },
         )
     }
 

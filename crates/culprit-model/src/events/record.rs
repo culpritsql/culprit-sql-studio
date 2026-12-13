@@ -164,22 +164,27 @@ impl<Identity> ChangeEvent<Identity> {
         let Some(job) = &self.job_execution else {
             return self.kind != EventKind::JobExecution;
         };
+        let Ok((key, subject)) = job.reference.verified() else { return false };
+        let Ok(instant) = canonical_time(&self.at) else { return false };
+        // Projection stamps the ID in UTC. A saved timestamp may carry an equivalent offset.
+        let prefix = format!("{}:{key}:", EventKind::JobExecution.slug());
+        let Some(stamp) = self.id.strip_prefix(&prefix) else { return false };
         if self.kind != EventKind::JobExecution
             || self.source != EventSource::Database
             || self.after.is_some()
             || self.action.is_some()
             || self.table.is_some()
             || self.object.is_some()
-            || !job.reference.key().is_ok_and(|key| self.id == format!("job-execution:{key}:{}", self.at))
+            || (stamp != self.at && stamp != instant)
         {
             return false;
         }
-        match job.reference.native.timeline() {
+        match subject.timeline {
             JobTimeline::RecordedStart(started_at) => {
                 let Ok(started_at) = canonical_time(started_at) else {
                     return false;
                 };
-                canonical_time(&self.at).is_ok_and(|at| at == started_at)
+                instant == started_at
                     && self.until.as_deref().is_none_or(|until| ObservationBounds::new(&self.at, until).is_some())
             }
             JobTimeline::ObservedActive => {

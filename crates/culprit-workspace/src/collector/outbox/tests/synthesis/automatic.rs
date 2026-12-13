@@ -148,20 +148,22 @@ impl Synthesizer for JobChangeAnalysis {
         let (native, status) = if self.foreign {
             change.until = Some(description.observed_until.clone());
             (
-                JobExecutionIdentity::MssqlAgentActive {
+                JobExecutionIdentity::MssqlAgentActive(culprit_mssql::agent_jobs::recorded::AgentActiveIdentity {
                     job_id: "orders".into(),
                     agent_session_id: "1".into(),
                     started_without_offset: "2020-01-01T10:00:00".into(),
-                },
+                }),
                 JobExecutionStatus::InProgress,
             )
         } else {
             (
-                JobExecutionIdentity::TimescaleHistory {
-                    job_id: "orders".into(),
-                    run_id: "1".into(),
-                    started_at: at.clone(),
-                },
+                JobExecutionIdentity::TimescaleHistory(
+                    culprit_postgres_knowledge::timescale::jobs::recorded::TimescaleHistoryIdentity {
+                        job_id: "orders".into(),
+                        run_id: "1".into(),
+                        started_at: at.clone(),
+                    },
+                ),
                 JobExecutionStatus::Failed,
             )
         };
