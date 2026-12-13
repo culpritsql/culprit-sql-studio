@@ -10,7 +10,7 @@ pub(crate) fn explain(
     let source_id = captured.source.clone();
     let source = snapshot.sources.iter().find(|source| *source.source == *source_id);
     let result = if captured.fits_database(&snapshot.server.database) {
-        crate::analysis::compiler_admission::explain(captured, source)
+        captured.explain(source)
     } else {
         Err(culprit_model::error::Error::invalid(t!("view.compiler_admission.invalid")))
     };
