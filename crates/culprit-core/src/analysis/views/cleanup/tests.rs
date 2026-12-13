@@ -279,6 +279,25 @@ fn independently_qualified_retention_boundaries_preserve_all_ties_and_unknown_or
 }
 
 #[test]
+fn one_empty_native_horizon_cannot_hide_a_contradictory_positive_retention_population() {
+    let population = population();
+    let mut empty = horizon();
+    empty.source = population.sources[0].source.clone().into();
+    assert!(empty.is_valid() && population.is_valid());
+    for state in [SourceState::Empty, SourceState::Collected] {
+        let result = explain(
+            CleanupEvidence { retention: Some(&population), native: &[&empty] },
+            &[source(&empty.source, state)],
+        );
+        if state == SourceState::Empty {
+            assert!(result.is_err(), "empty cannot account for either positive holder");
+        } else {
+            assert_eq!(result.unwrap().entries.len(), 3);
+        }
+    }
+}
+
+#[test]
 fn missing_or_partial_retention_metadata_preserves_positive_holders_without_complete_boundaries() {
     let population = population();
     let mut rows = population
