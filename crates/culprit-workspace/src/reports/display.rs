@@ -17,7 +17,7 @@ struct DisplayFields<'a> {
     locked: &'a [culprit_model::finding::LockedCheck],
     summary: &'a culprit_model::finding::Summary,
     assessments: &'a [culprit_model::check_evidence::CheckAssessment],
-    #[serde(skip_serializing_if = "<[culprit_core::RefinementDecision]>::is_empty")]
+    #[serde(skip_serializing_if = "<[culprit_model::refinement::RefinementDecision]>::is_empty")]
     refinement: &'a [culprit_model::refinement::RefinementDecision],
     #[serde(skip_serializing_if = "Option::is_none")]
     provenance: &'a Option<culprit_model::analysis_provenance::AnalysisProvenance>,

@@ -2,7 +2,6 @@ use super::*;
 use culprit_model::Secret;
 use culprit_model::{
     AuthKind,
-    cloud::aws,
     error::{Error, ErrorCode, FailureClass, Result},
     t,
 };

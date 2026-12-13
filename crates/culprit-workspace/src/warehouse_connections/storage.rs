@@ -3,7 +3,7 @@
 use super::*;
 use crate::private_fs;
 use culprit_model::{
-    error::{self, Error, Result},
+    error::{Error, Result},
     error_detail::DeliveryProblem,
 };
 use culprit_model::{plan::digest, valid_digest};

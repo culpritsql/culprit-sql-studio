@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use culprit_core::connection_security::ConnectionReview;
 use culprit_model::{
     AuthKind, EngineId, Environment,
-    error::{Error, ErrorCode, Result},
+    error::{Error, Result},
     t,
 };
 use culprit_model::{Profile, ResolvedEngine, Roster};

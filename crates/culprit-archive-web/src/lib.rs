@@ -1,7 +1,7 @@
 //! Source-free HTTP handler for shared browser access to telemetry archives.
 //! Contains zero database drivers, zero collector schedulers and zero write-store features.
 #[cfg(test)]
-use {culprit_core::WarehouseAzureProfile, culprit_portable_roster::engine_ids as ids};
+use culprit_core::WarehouseAzureProfile;
 
 mod disclosure;
 mod request_policy;
