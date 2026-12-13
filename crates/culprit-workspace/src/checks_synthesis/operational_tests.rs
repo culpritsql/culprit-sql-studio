@@ -128,7 +128,6 @@ fn database_log(source: &CollectionDescription) -> OperationalSpace {
 
 #[tokio::test]
 async fn retained_capacity_and_reuse_link_only_the_establishing_allocation_in_either_order() {
-    use culprit_mssql::resources::space::{filegroup_name, log_name};
     let source = mssql_database_base(
         SnapshotDataset::Operational,
         vec![
@@ -138,7 +137,6 @@ async fn retained_capacity_and_reuse_link_only_the_establishing_allocation_in_ei
         3,
     );
     let log = database_log(&source);
-    let database = source.target.database().unwrap().database.as_str();
     let data = |name: &str, used: &str| OperationalSpace {
         kind: FileKind::Data,
         population: StoragePopulation::WritableOnlineDataFilegroups,
@@ -164,17 +162,19 @@ async fn retained_capacity_and_reuse_link_only_the_establishing_allocation_in_ei
         let output = policy().synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
         output.validate().unwrap();
         let original = capture.verified_original().unwrap();
-        for (check, name, position) in [
-            ("log-reuse-blocked", log_name(database), log_position),
-            ("storage-capacity", log_name(database), log_position),
-            ("storage-capacity", filegroup_name(database, "busy"), 1),
+        // The 92% log is informative for capacity but exceeds the separate reuse threshold.
+        // The 95% constrained filegroup needs attention. Their display names are redacted.
+        for (check, severity, position) in [
+            ("log-reuse-blocked", Severity::High, log_position),
+            ("storage-capacity", Severity::Low, log_position),
+            ("storage-capacity", Severity::Medium, 1),
         ] {
             let row = output
                 .findings
                 .iter()
-                .find(|row| row.finding.check == check && row.finding.subject.name == name)
-                .unwrap_or_else(|| panic!("missing {check} on {name}"));
-            assert_eq!(row.inputs, [original.reference(position).unwrap()], "{check} on {name}");
+                .find(|row| row.finding.check == check && row.finding.severity == severity)
+                .unwrap_or_else(|| panic!("missing {check} at {severity:?}"));
+            assert_eq!(row.inputs, [original.reference(position).unwrap()], "{check} at {severity:?}");
             assert!(!serde_json::to_string(&row.finding).unwrap().contains("private-point-"));
         }
         records.reverse();
