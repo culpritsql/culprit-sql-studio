@@ -18,10 +18,17 @@ const SAMPLE_INTERVAL: Duration = Duration::from_millis(10);
 const MAX_PHASES: usize = 32;
 const MAX_OBSERVER_QUERIES: u32 = 512;
 const OBSERVER_TOTAL_TIMEOUT_MS: u32 = 60_000;
+#[cfg(feature = "native-test-support")]
 mod lifecycle;
 mod observation;
 mod result_trace;
-pub(crate) use lifecycle::assert_no_followup;
+pub(crate) async fn assert_no_followup(reader: &mut MeasuredRead) {
+    let queries = reader.queries();
+    assert!(reader.owner.query("SELECT /* culprit fixture forbidden followup */ 1", vec![], 1).await.is_err());
+    assert_eq!(reader.queries(), queries, "a retired or uncertain owner cannot admit follow-up native SQL");
+}
+
+#[cfg(feature = "native-test-support")]
 pub(crate) use lifecycle::lifecycle_cases;
 use observation::{await_observed, measured_result, settled_sample};
 use result_trace::ResultTrace;
@@ -181,6 +188,7 @@ impl MeasuredRead {
         })
     }
 
+    #[cfg(feature = "native-test-support")]
     pub(crate) fn active_seen(&self) -> Arc<AtomicBool> {
         self.active_seen.clone()
     }

@@ -1,6 +1,6 @@
 //! Native response limits and retained report limits are independent: shared payloads can recur in many reports.
-use super::*;
-use culprit_mssql_knowledge::scan::serialized_size;
+use crate::{scan::serialized_size, scan_workload::Workload};
+use culprit_model::Result;
 
 const MAX_RETAINED_WORKLOAD_BYTES: usize = 64 * 1024 * 1024;
 
@@ -20,7 +20,7 @@ impl WorkloadBudget {
     pub(super) fn retain(
         &mut self,
         workload: &Workload,
-        statements: &std::collections::HashMap<String, crate::query_store::costs::CompilationStatement>,
+        statements: &std::collections::HashMap<String, crate::query_store::reads::statement::CompilationStatement>,
     ) -> Result<()> {
         match serialized_size(&(workload, statements), self.remaining) {
             Ok(bytes) => {

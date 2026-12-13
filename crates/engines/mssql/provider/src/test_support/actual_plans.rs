@@ -43,7 +43,7 @@ pub(crate) async fn actual_plan_capture(
 
 /// Some native metadata statements return no showplan. The response still has to drain within all retention
 /// limits; absent XML establishes neither a zero execution grant nor production cost qualification.
-#[cfg(any(test, feature = "native-test-support"))]
+#[cfg(feature = "native-test-support")]
 pub(super) async fn metadata_plans(
     client: &mut MsClient,
     sql: &str,

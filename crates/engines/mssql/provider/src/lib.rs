@@ -15,7 +15,9 @@ mod advice;
 mod backup_history {
     pub(crate) mod tests;
 }
+#[cfg(test)]
 mod cache_entry_memory;
+#[cfg(test)]
 mod cache_summary;
 #[cfg(any(test, feature = "native-test-support"))]
 mod cached_definitions;
@@ -24,7 +26,6 @@ mod cached_payload;
 #[cfg(any(test, feature = "native-test-support"))]
 mod cached_runtime;
 mod cached_statements;
-pub(crate) use culprit_mssql_knowledge::catalog::reads::{constraints, visibility as catalog_visibility};
 #[cfg(test)]
 mod cdc {
     pub(crate) mod tests;
@@ -37,6 +38,7 @@ mod check_constraints;
 mod collect;
 mod columns;
 mod columnstore_rowgroups;
+#[cfg(test)]
 mod compiler_gateways;
 mod conn;
 #[cfg(test)]
@@ -46,7 +48,9 @@ mod database_properties;
 pub mod deadlocks;
 mod foreign_keys;
 mod full_text_populations;
+#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
 mod grants;
+#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
 mod index_operations;
 mod indexes;
 mod instance;
@@ -61,7 +65,9 @@ pub use telemetry::{
 pub use telemetry::{DeadlockCapture, DeadlockSelection};
 mod live;
 mod local_source;
+#[cfg(test)]
 mod memory_clerks;
+#[cfg(test)]
 mod memory_failures;
 mod missing_indexes;
 #[cfg(any(test, feature = "native-test-support"))]
@@ -76,21 +82,25 @@ pub use telemetry::{ChangeCapture, LogicalCapture, ReplicationCapture};
 mod numa_nodes;
 #[cfg(test)]
 mod oom_events;
+#[cfg(test)]
 mod open_transactions;
+#[cfg(any(test, feature = "native-test-support"))]
 mod operations;
-mod page_waits;
 mod partitions;
+#[cfg(test)]
 mod performance;
 mod periods;
 use culprit_mssql_knowledge::plan_capture as mssql;
-#[cfg(all(feature = "native-test-support", debug_assertions))]
+#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
 pub mod native_test_support;
 #[cfg(test)]
 mod plan_tests;
 mod pressure;
 mod probe;
+#[cfg(test)]
 mod processors;
 mod query_store;
+#[cfg(test)]
 mod queues;
 mod read;
 mod read_metrics;
@@ -98,18 +108,25 @@ pub use read_metrics::{ReaderWork, SourceReadMetrics};
 pub mod capture_recipes;
 #[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
 mod recorded;
+#[cfg(any(test, feature = "native-test-support"))]
 mod relational_inputs;
 #[cfg(test)]
 mod replica;
+#[cfg(test)]
 mod replication;
+#[cfg(test)]
 mod request_memory;
+#[cfg(test)]
 mod resource_counters;
 mod resources;
 #[cfg(any(test, feature = "native-test-support"))]
 mod retained_definitions;
 pub mod safety;
+#[cfg(any(test, feature = "native-test-support"))]
 mod schedulers;
+#[cfg(test)]
 mod settings;
+#[cfg(test)]
 mod signals;
 pub mod sources;
 pub(crate) use culprit_mssql_knowledge::sql_time;
@@ -118,6 +135,7 @@ mod statement_origin;
 mod statistics;
 mod storage_io;
 mod tables;
+#[cfg(test)]
 mod task_space;
 pub use telemetry::budgets as capture_budgets;
 mod telemetry;
@@ -139,10 +157,13 @@ mod tempdb_metadata_memory;
 mod test_support;
 mod triggers;
 mod value;
+#[cfg(test)]
 mod version_store;
+#[cfg(test)]
 mod waits;
 #[cfg(test)]
 mod words;
+#[cfg(any(test, feature = "native-test-support"))]
 mod workload;
 
 use culprit_model::{

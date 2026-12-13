@@ -1,92 +1,8 @@
-//! Pressure signals and the "right now" wait sample: performance counters, wait totals, request queues and the oldest open
-//! transaction. Read-only and tagged; a read that fails leaves its signal out.
-
-pub(crate) use culprit_mssql_knowledge::resources::scan_pressure::{
-    PressureReadings as PressureReading,
-    history::CollectedPressure,
-    signals::{
-        compilation_waiting_signal, oldest_transaction_signal, pending_grants_signal, resource_signals,
-        threadpool_now_signal, version_store_signal,
-    },
-};
-use culprit_mssql_knowledge::resources::scan_pressure::{
-    history::{HistoryRead, project_history},
-    sample::SampleReading,
-};
-#[cfg(test)]
-pub(crate) use culprit_mssql_knowledge::resources::scan_pressure::{
-    sample::{sample_method, sample_notes},
-    signals::{counter_signals, sampled_signals, wait_total_signals},
-};
-use std::time::{Duration, Instant, SystemTime};
-
-use crate::probe::Probe;
-use crate::read::{NativeRead, ReadError, ReadSession};
-use crate::waits;
+//! Keep native wait sampling on the same connection across the requested delay.
+use crate::read::NativeRead;
 use culprit_model::waits::WaitSample;
-
-async fn counters<R: NativeRead>(reader: &mut R) -> culprit_model::Result<crate::performance::PerformanceRead> {
-    crate::performance::read(reader, crate::performance::MAX_COUNTERS).await
-}
-
-pub(crate) async fn collect(pool: std::sync::Arc<crate::conn::Pool>, probe: &Probe) -> CollectedPressure {
-    let azure = probe.is_azure_sql_database();
-    let history = history(pool.clone(), azure).await;
-    let mut captured = project_history(probe, history);
-    let p = &mut captured.pressure;
-    let coverage = &mut captured.coverage;
-    p.base.signals.extend(crate::queues::application(pool.clone(), probe, coverage).await);
-    if let Some(compilers) = crate::compiler_gateways::collect(pool.clone(), probe, coverage).await {
-        p.base.signals.extend(compilers.signals);
-        captured.compiler_gateways = Some(compilers.samples);
-    }
-    if let Some(topology) = crate::processors::collect(pool.clone(), probe, coverage).await {
-        (p.base.cpus, p.base.numa_nodes) = topology.application();
-        if let Some(cpu) = topology.into_cpu_counters() {
-            p.resource_counters.get_or_insert_with(Vec::new).push(cpu);
-        }
-    }
-    let version_store = crate::version_store::application(pool.clone(), probe, coverage).await;
-    if let Some(bytes) = version_store.tempdb_bytes {
-        p.base.signals.push(version_store_signal(bytes));
-    }
-    p.base.signals.extend(version_store.persistent_signal());
-    let transactions =
-        crate::open_transactions::collect(pool, probe, coverage, version_store.tempdb_cleanup_context()).await;
-    p.base.oldest_transaction = transactions.oldest;
-    if let Some(seconds) = p.base.oldest_transaction.as_ref().map(|transaction| transaction.seconds) {
-        p.base.signals.push(oldest_transaction_signal(seconds));
-    }
-    captured.cleanup = culprit_mssql_knowledge::cleanup::capture::ScanCleanup {
-        persistent_versions: version_store.persistent,
-        transactions: transactions.cleanup,
-    };
-    captured
-}
-
-/// Every projection uses one native wait snapshot, published only after its owner confirms close.
-async fn history(pool: std::sync::Arc<crate::conn::Pool>, azure: bool) -> HistoryRead {
-    let mut reader = ReadSession::new(pool, culprit_protocol::CollectionBudget::default());
-    history_from(&mut reader, azure).await
-}
-
-async fn history_from<R: NativeRead>(reader: &mut R, azure: bool) -> HistoryRead {
-    let scope = waits::Scope::for_scan(azure);
-    let from = SystemTime::now();
-    let waits = waits::read(reader, scope, crate::waits::MAX_WAIT_TYPES).await.map_err(ReadError::into_error);
-    let until = SystemTime::now();
-    // Only acquisition is timed here. No later pooled Probe supplies a native clock, reset or member.
-    let wait_context = culprit_protocol::ObservationReadContext::collector(from, until).ok();
-    let counters = match &waits {
-        Err(error) if crate::read::stops_remaining_reads(error) => Err(error.clone()),
-        _ => counters(reader).await,
-    };
-    if reader.close().await == culprit_protocol::SourceShutdown::Unconfirmed {
-        let error = culprit_protocol::CollectionStop::CancellationUnconfirmed.error();
-        return HistoryRead { waits: Err(error.clone()), counters: Err(error), wait_context };
-    }
-    HistoryRead { waits, counters, wait_context }
-}
+use culprit_mssql_knowledge::resources::scan_pressure::sample::SampleReading;
+use std::time::{Duration, Instant};
 
 /// Two readings of wait totals and counters `seconds` apart; the difference is what happened in between.
 pub(crate) async fn sample<R: NativeRead>(
@@ -101,6 +17,22 @@ pub(crate) async fn sample<R: NativeRead>(
     let second = SampleReading::read(reader, azure).await?;
     first.finish(second, taken_at, seconds, started.elapsed().as_secs_f64().max(1.0))
 }
+
+#[cfg(test)]
+use crate::{probe::Probe, waits};
+#[cfg(test)]
+use culprit_mssql_knowledge::resources::scan_pressure::history::{HistoryRead, project_history};
+#[cfg(test)]
+pub(crate) use culprit_mssql_knowledge::resources::scan_pressure::signals::{
+    oldest_transaction_signal, pending_grants_signal, resource_signals, threadpool_now_signal, version_store_signal,
+};
+#[cfg(test)]
+pub(crate) use culprit_mssql_knowledge::resources::scan_pressure::{
+    sample::{sample_method, sample_notes},
+    signals::{counter_signals, sampled_signals, wait_total_signals},
+};
+#[cfg(test)]
+use culprit_mssql_knowledge::scan::areas::pressure::history_from;
 
 #[cfg(test)]
 mod tests {

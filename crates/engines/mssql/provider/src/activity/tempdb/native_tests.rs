@@ -139,10 +139,10 @@ async fn prove_task_space(
     verify_capture: impl AsyncFnOnce(crate::MssqlProvider, TaskSpaceObservation, crate::SourceReadMetrics, u32),
 ) {
     wait_for_fixture_request(pool.clone(), session).await;
-    let budget = crate::task_space::bounded_budget(&CollectionBudget::default());
+    let budget = culprit_mssql_knowledge::scan::areas::task_space::bounded_budget(&CollectionBudget::default());
     assert_eq!(
         (budget.max_queries, budget.statement_timeout_ms, budget.total_timeout_ms),
-        (crate::task_space::MAX_BOXED_QUERIES, 1000, 5000)
+        (culprit_mssql_knowledge::scan::areas::task_space::MAX_BOXED_QUERIES, 1000, 5000)
     );
     let mut reader = ActivityReader::new(
         RecordedRead { owner: ReadSession::new(pool.clone(), budget.clone()), calls: vec![] },
@@ -181,7 +181,7 @@ async fn prove_task_space(
     compare_native_task(pool.clone(), task).await;
     assert_eq!(
         reader.query_count(),
-        crate::task_space::MAX_BOXED_QUERIES,
+        culprit_mssql_knowledge::scan::areas::task_space::MAX_BOXED_QUERIES,
         "all native owner and task reads include collector completion"
     );
     assert_eq!(reader.session().calls[3].row_limit, MAX_NATIVE_ROWS + 1);

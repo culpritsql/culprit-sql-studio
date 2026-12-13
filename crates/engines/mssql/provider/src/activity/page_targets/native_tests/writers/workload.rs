@@ -1,11 +1,15 @@
 //! Stable, fixed-size updates keep a real owned target observable without holding or fabricating a latch.
+#[cfg(feature = "native-test-support")]
+use super::super::fixture::{Fixture, execute};
 use super::super::{
-    fixture::{Fixture, actors, execute, invalid},
+    fixture::{actors, invalid},
     workload::WRITERS_PER_PATTERN,
 };
 use crate::value::Rec;
 use culprit_model::Result;
-use std::{collections::BTreeMap, time::Instant};
+use std::collections::BTreeMap;
+#[cfg(feature = "native-test-support")]
+use std::time::Instant;
 
 const ACTORS: usize = WRITERS_PER_PATTERN * 2;
 pub(super) const MAX_ITERATIONS: u64 = 16_384;
@@ -61,6 +65,7 @@ fn roles() -> Vec<Role> {
     roles
 }
 
+#[cfg(feature = "native-test-support")]
 impl Fixture {
     pub(in crate::activity::page_targets::native_tests) async fn prepare_writer_pages(&mut self) -> Result<()> {
         self.require_idle_workload()?;

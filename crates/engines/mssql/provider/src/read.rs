@@ -21,7 +21,7 @@ use std::{sync::Arc, time::Duration};
 use culprit_model::ErrorCode;
 use culprit_model::{Error, Result};
 pub(crate) use culprit_mssql_knowledge::session::SqlServerSession;
-pub(crate) use culprit_mssql_knowledge::session::{ReadError, ReadResult, one, source_failure, stops_remaining_reads};
+pub(crate) use culprit_mssql_knowledge::session::{ReadError, ReadResult, one};
 use culprit_protocol::{CollectionBudget, CollectionStop};
 use futures_util::TryStreamExt;
 use tiberius::{Query, QueryItem};
@@ -99,20 +99,6 @@ pub(crate) trait NativeRead: SqlServerSession {
     }
 }
 
-/// Adapt the provider's existing close fence to the lower read contract.
-pub(crate) struct ReadSettlement<'a, R>(pub(crate) &'a mut R);
-
-#[async_trait::async_trait]
-impl<R: NativeRead> culprit_protocol::SettledSession for ReadSettlement<'_, R> {
-    fn generation(&self) -> Option<u64> {
-        self.0.connection_generation()
-    }
-
-    async fn settle_session(&mut self) -> culprit_protocol::SourceShutdown {
-        self.0.close().await
-    }
-}
-
 #[async_trait::async_trait]
 pub(crate) trait NativeStreamRead: NativeRead {
     async fn begin_read(&mut self, query: culprit_mssql_knowledge::session::StreamQuery) -> ReadResult<()> {
@@ -121,8 +107,6 @@ pub(crate) trait NativeStreamRead: NativeRead {
     async fn begin_stream(&mut self, sql: &str, parameters: Vec<Parameter>, row_limit: usize) -> ReadResult<()>;
     async fn next_batch(&mut self) -> ReadResult<ReadBatch>;
 }
-
-const APPLICATION_PAGE_BYTES: u32 = 8 * 1024 * 1024;
 
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub(crate) mod scripted;
@@ -189,7 +173,7 @@ impl ReadSession {
         Self::new(pool, Self::application_budget())
     }
     pub(crate) fn application_budget() -> CollectionBudget {
-        CollectionBudget { page_bytes: APPLICATION_PAGE_BYTES, ..Default::default() }
+        culprit_mssql_knowledge::scan::application_budget()
     }
     pub(crate) fn new(pool: Arc<Pool>, budget: CollectionBudget) -> Self {
         let deadline = Instant::now() + Duration::from_millis(budget.total_timeout_ms.into());
@@ -519,10 +503,7 @@ impl ReadSession {
     }
 
     pub(crate) async fn finish<T>(&mut self, result: Result<T>) -> Result<T> {
-        if self.close().await == culprit_protocol::SourceShutdown::Unconfirmed {
-            return Err(CollectionStop::CancellationUnconfirmed.error());
-        }
-        result
+        culprit_mssql_knowledge::session::finish(self, result).await
     }
 }
 
@@ -788,10 +769,13 @@ mod tests {
     fn collection_profile_totals_intersect_the_original_caller_and_reserve_setup_once() {
         for maximum in [1, 2, 9, 10, 11] {
             let caller = CollectionBudget { max_queries: maximum, ..Default::default() };
-            let native = crate::request_memory::bounded_budget(&caller);
+            let native = culprit_mssql_knowledge::scan::areas::request_memory::bounded_budget(&caller);
             let total = ReadSession::budget_including_setup(&caller, native);
             assert_eq!(total.max_queries, maximum.min(10));
-            let rebound = ReadSession::budget_including_setup(&total, crate::request_memory::bounded_budget(&total));
+            let rebound = ReadSession::budget_including_setup(
+                &total,
+                culprit_mssql_knowledge::scan::areas::request_memory::bounded_budget(&total),
+            );
             assert_eq!(rebound, total, "repeated recipe/source clamping cannot renew the setup allowance");
             if maximum > 1 {
                 let reader =

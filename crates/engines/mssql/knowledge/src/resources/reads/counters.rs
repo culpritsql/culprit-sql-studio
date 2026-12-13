@@ -2,7 +2,7 @@
 use crate::activity::profile::{ActivityBinding, supports_builtin_census};
 use crate::database_identity::{GovernanceProjection, profile};
 use crate::resources::counter_capture::{CounterFrame, CounterRead, CounterRows};
-use crate::resources::reads::history::pool::{MssqlPoolCurrentAuthority, MssqlPoolScopeQualification};
+use crate::resources::pool::{MssqlPoolCurrentAuthority, MssqlPoolScopeQualification};
 use crate::row::invalid_data;
 use crate::session::{MAX_BUFFERED_FAMILY_ROWS, SqlServerSession, source_failure};
 use crate::subject;

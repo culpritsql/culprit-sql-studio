@@ -12,6 +12,15 @@ pub(crate) struct FrozenReader<R, D> {
 }
 
 impl<R: NativeRead, D: FrozenDeclaration> FrozenReader<R, D> {
+    #[cfg(feature = "native-test-support")]
+    pub(crate) fn fixture_session_mut(&mut self) -> &mut R {
+        &mut self.io
+    }
+    #[cfg(any(test, feature = "native-test-support"))]
+    pub(crate) fn session(&self) -> &R {
+        &self.io
+    }
+
     pub(crate) fn bind(io: R, declaration: D) -> Self {
         Self { io, declaration }
     }

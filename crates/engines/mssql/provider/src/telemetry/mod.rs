@@ -3,6 +3,7 @@ mod backup_history;
 mod blocking;
 pub mod budgets;
 mod cache_entry_memory;
+mod held;
 pub use cache_entry_memory::CacheEntryCapture;
 pub(crate) use cache_entry_memory::open as open_cache_entry;
 #[cfg(test)]
@@ -31,7 +32,6 @@ mod pool_settings;
 pub use pool_settings::PoolSettingsCapture;
 pub(crate) use pool_settings::open as open_pool_settings;
 mod missing_indexes;
-use culprit_mssql_knowledge::session::clock as native_clock;
 pub use missing_indexes::MissingIndexCapture;
 pub(crate) use missing_indexes::open as open_missing_indexes;
 mod query_plan;

@@ -287,7 +287,8 @@ impl Probe {
     ) -> LocalBoxFuture<'a, Result<()>> {
         Box::pin(async move {
             owned_case::require_active(&self.cancellation)?;
-            let source_budget = crate::request_memory::bounded_budget(&CollectionBudget::default());
+            let source_budget =
+                culprit_mssql_knowledge::scan::areas::request_memory::bounded_budget(&CollectionBudget::default());
             let observer_cap = source_budget
                 .max_queries
                 .checked_add(2)

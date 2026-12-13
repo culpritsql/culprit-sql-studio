@@ -14,3 +14,20 @@ pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
         ..requested.clone()
     }
 }
+
+pub fn focused_budget(requested: &CollectionBudget) -> CollectionBudget {
+    let mut budget = bounded_budget(requested);
+    budget.max_snapshot_rows = budget.max_snapshot_rows.min(1);
+    budget.page_rows = budget.page_rows.min(1);
+    budget
+}
+
+/// A selected page plus its finite roster, guarded payload and final source checks.
+pub fn writer_budget(requested: &CollectionBudget) -> CollectionBudget {
+    const MAX_WRITER_QUERIES: u32 = 28;
+    CollectionBudget {
+        max_queries: requested.max_queries.min(MAX_WRITER_QUERIES),
+        max_plan_bytes: requested.max_plan_bytes.min(64 * 1024),
+        ..focused_budget(requested)
+    }
+}

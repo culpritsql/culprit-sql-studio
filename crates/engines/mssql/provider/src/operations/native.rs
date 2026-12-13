@@ -1,3 +1,4 @@
+#[cfg(test)]
 pub(crate) use culprit_mssql_knowledge::operations::reads::*;
 #[cfg(test)]
 use culprit_protocol::CollectionStop;

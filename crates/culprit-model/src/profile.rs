@@ -332,20 +332,19 @@ pub struct PlanNotInWork {
     pub kind: NotInWorkKind,
     pub repeated_nodes: fn(&PlanNode) -> Option<Vec<&PlanNode>>,
     pub title: CatalogKey<'static>,
-    pub detail: CatalogKey<'static>,
+    pub detail: fn(&str) -> crate::i18n::Message,
 }
 
 pub struct PlanCorrelatedSubquery {
     /// The plan cost covers one subquery execution, as opposed to all executions at the parent.
     pub cost_per_use: bool,
-    pub detail: CatalogKey<'static>,
-    pub detail_with_table: CatalogKey<'static>,
+    pub detail: fn(Option<&str>) -> crate::i18n::Message,
 }
 
 pub struct PlanBufferedLoop {
-    pub misjudged_detail: CatalogKey<'static>,
-    pub estimate_fix: CatalogKey<'static>,
-    pub verify: CatalogKey<'static>,
+    pub misjudged_detail: fn() -> crate::i18n::Message,
+    pub estimate_fix: fn(&str) -> crate::i18n::Message,
+    pub verify: fn(&str) -> crate::i18n::Message,
 }
 
 /// How this engine's own catalog numbers qualify its plans.

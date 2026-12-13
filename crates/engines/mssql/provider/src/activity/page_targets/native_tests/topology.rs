@@ -4,16 +4,22 @@ use super::fixture::Fixture;
 use super::fixture::invalid;
 #[cfg(feature = "native-test-support")]
 use crate::activity::{IdentityDetail, ReadOptions};
+#[cfg(feature = "native-test-support")]
 use crate::{
     activity::ActivityReader,
-    read::{Parameter, ReadError, integer, text},
+    read::{Parameter, ReadError},
+};
+use crate::{
+    read::{integer, text},
     value::Rec,
 };
-use culprit_model::{ObservationBounds, Result, time::canonical_time};
+#[cfg(feature = "native-test-support")]
+use culprit_model::ObservationBounds;
+use culprit_model::{Result, time::canonical_time};
 #[cfg(test)]
 use culprit_mssql_knowledge::request_work::page_waits::PageHeaderFacts;
 use culprit_mssql_knowledge::request_work::page_waits::{
-    MappedPageIdentity, MappedPageTarget, PageTargetIdentityBasis, PageWaitTargetKind,
+    MappedPageTarget, PageTargetIdentityBasis, PageWaitTargetKind,
 };
 #[cfg(feature = "native-test-support")]
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
@@ -23,7 +29,10 @@ use std::collections::BTreeMap;
 #[cfg(feature = "native-test-support")]
 use std::{panic::AssertUnwindSafe, time::Duration};
 
-use super::super::{chronological, context, mapped_target, rows::PageAddress};
+use super::super::rows::PageAddress;
+#[cfg(feature = "native-test-support")]
+use super::super::{chronological, context, mapped_target};
+use culprit_mssql_knowledge::request_work::page_waits::MappedPageIdentity;
 
 mod branch;
 pub(crate) mod reuse;
@@ -64,6 +73,7 @@ IF @@ROWCOUNT<>1 THROW 51000,'owned heap key quota incomplete',1;"#;
 
 // Documented PAGE resource_description is file_id:page_id; its optional HoBT must actually match
 // the exact owned partition. No unsupported page_allocations, raw-page decoder or Task pointer is used.
+#[cfg(feature = "native-test-support")]
 const LOCATORS: &str = r#"SELECT TOP(@P1) /* culprit fixture exact owned PAGE locator */
  l.resource_database_id AS database_id,l.resource_description AS file_page,
  l.resource_type,l.request_mode,l.request_status,l.request_session_id,
@@ -184,6 +194,7 @@ fn pages(database: u32, rows: &[Rec]) -> Result<BTreeMap<PageAddress, LocatedPag
     Ok(targets)
 }
 
+#[cfg(feature = "native-test-support")]
 async fn mapping(reader: &mut ActivityReader) -> Result<Vec<MappedPageTarget>> {
     Box::pin(async {
         let initial = Box::pin(context::initial(reader)).await?;
