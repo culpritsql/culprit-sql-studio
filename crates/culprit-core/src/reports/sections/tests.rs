@@ -79,14 +79,14 @@ fn a_title_cannot_gain_an_identity_argument_or_a_foreign_source() {
 }
 
 #[test]
-fn legacy_display_only_sections_round_trip_without_inventing_message_recipes() {
+fn a_saved_declared_section_requires_its_recorded_title_even_if_the_words_match() {
     let source = LocalizedText::raw("original native wording");
-    let mut legacy = serde_json::to_value(counters(SourceState::Partial, source)).unwrap();
-    legacy["header"]["title"].as_object_mut().unwrap().remove("source");
-    let reloaded = reload(legacy.clone()).unwrap();
+    let mut saved = serde_json::to_value(counters(SourceState::Partial, source)).unwrap();
+    let reloaded = reload(saved.clone()).unwrap();
     let section = reloaded.iter().next().unwrap();
-    assert!(section.header().title.source().is_none());
-    assert_eq!(serde_json::to_value(section).unwrap(), legacy);
+    assert_eq!(serde_json::to_value(section).unwrap(), saved);
+    assert!(saved["header"]["title"].as_object_mut().unwrap().remove("source").is_some());
+    assert!(reload(saved).is_err());
 }
 
 #[test]

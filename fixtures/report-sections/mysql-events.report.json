@@ -84,7 +84,12 @@
       "header": {
         "id": "jobs",
         "title": {
-          "text": "Scheduled events"
+          "text": "Scheduled events",
+          "source": {
+            "kind": "catalog",
+            "key": "view.mysql_events.title",
+            "arguments": {}
+          }
         },
         "provenance": {
           "engine": "mysql",

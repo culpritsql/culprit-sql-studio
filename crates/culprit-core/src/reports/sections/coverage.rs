@@ -35,10 +35,12 @@ impl DetailCoverage {
         let Some((first, rest)) = reports.split_first() else {
             return Ok(Self::new(LocalizedText::default()));
         };
+        let coverage = Self::titled(title(first), declared, saved)?;
+        // One recorded heading covers the whole group. Replayed bodies carry display strings.
         for report in rest {
-            title(report).checked_title(declared, None).ok_or(EngineRefusal::InvalidSource)?;
+            title(report).checked_title(declared, Some(&coverage.title)).ok_or(EngineRefusal::InvalidSource)?;
         }
-        Self::titled(title(first), declared, saved)
+        Ok(coverage)
     }
 
     fn measured(mut self, count: u32) -> Self {
