@@ -15,6 +15,11 @@ pub trait CatalogSource: SnapshotEnvelope<Dataset = DatasetFields<Self::NativeDa
         self.snapshot().filter(|header| header.dataset.is_catalog())
     }
 
+    fn supports_standalone_catalog(&self) -> bool {
+        self.target().database().is_some()
+            && self.snapshot().is_some_and(|header| header.dataset.supports_standalone_catalog())
+    }
+
     /// An inconsistent native partition cannot contribute a catalog or receive one.
     fn catalog_scope(&self) -> Option<CatalogScope<'_>>;
 }

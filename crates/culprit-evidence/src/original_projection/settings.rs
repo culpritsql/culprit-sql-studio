@@ -1,18 +1,13 @@
 //! A settings change needs two complete native observations. Clock order alone
 //! cannot establish a common source, physical owner, or configuration roster.
-use super::{
-    OriginalProjection, OriginalProjectionTypes, SelectedOriginals,
-    catalog::{CatalogPolicy, CatalogSource},
-    invalid,
-    state::SnapshotEnvelope,
-};
+use super::{OriginalProjection, OriginalProjectionTypes, catalog::CatalogScope, invalid};
 use chrono::{DateTime, FixedOffset};
 use culprit_model::{
     MeasurementScope, Result, catalog::Setting, derived_diagnosis::DerivedContextIssue as Issue,
     error_detail::DeliveryProblem, locate_error, time::canonical_time,
 };
 use culprit_protocol::{
-    DiagnosticEvidenceRef, SourcePartition,
+    DiagnosticEvidenceRef, SourcePartition, StateSnapshotDescription,
     derived_diagnosis::DerivedChangeEvaluation,
     synthesis_catalog::{CatalogCutoff, CatalogRole},
 };
@@ -41,40 +36,52 @@ struct SettingsPair<'a, D: OriginalProjectionTypes> {
     observed_until: String,
 }
 
-impl<'a, D: OriginalProjectionTypes> Selection<'a, D> {
-    pub fn select(originals: &SelectedOriginals<'a, D>, policy: CatalogPolicy) -> Result<Self>
-    where
-        D::Source: CatalogSource,
-    {
-        let cutoff = CatalogCutoff::at(originals.primary().collected_from())?;
-        let mut selected = Self { pair: None, issues: Vec::new() };
-        let mut candidates = Vec::new();
-        for (input, &original) in originals.all().iter().enumerate() {
-            let Some(header) = original
-                .source()
-                .snapshot()
-                .filter(|header| header.dataset == culprit_protocol::DatasetFields::Settings)
-            else {
-                continue;
-            };
-            let Some(source) = policy.qualify(originals.primary().source(), original.source()) else {
-                selected.issue(Issue::UnqualifiedCatalogScope);
-                continue;
-            };
-            let role = if input == 0 { CatalogRole::Primary } else { CatalogRole::Companion };
-            match cutoff.admit(original.collected_until(), role) {
-                Ok(until) => candidates.push(Candidate {
-                    original,
-                    input,
-                    until,
-                    key: (source.name, source.partition),
-                    observed_from: &header.observed_from,
-                    observed_until: &header.observed_until,
-                }),
-                Err(Issue::UnknownCatalogClock) => return Err(locate_error!(invalid())),
-                Err(issue) => selected.issue(issue),
-            }
+/// Settings share the authenticated catalog candidates and their qualified native owners.
+/// The comparison still ends at the primary start, including for a standalone catalog.
+pub(super) struct Candidates<'a, D: OriginalProjectionTypes> {
+    cutoff: CatalogCutoff,
+    records: Vec<Candidate<'a, D>>,
+    selected: Selection<'a, D>,
+}
+
+impl<'a, D: OriginalProjectionTypes> Candidates<'a, D> {
+    pub(super) fn new(start: &str) -> Result<Self> {
+        Ok(Self {
+            cutoff: CatalogCutoff::at(start)?,
+            records: Vec::new(),
+            selected: Selection { pair: None, issues: Vec::new() },
+        })
+    }
+
+    pub(super) fn consider<Dataset>(
+        &mut self,
+        input: usize,
+        original: &'a dyn OriginalProjection<D>,
+        header: &'a StateSnapshotDescription<Dataset>,
+        scope: Option<CatalogScope<'a>>,
+    ) -> Result<()> {
+        let Some(source) = scope else {
+            self.selected.issue(Issue::UnqualifiedCatalogScope);
+            return Ok(());
+        };
+        let role = if input == 0 { CatalogRole::Primary } else { CatalogRole::Companion };
+        match self.cutoff.admit(original.collected_until(), role) {
+            Ok(until) => self.records.push(Candidate {
+                original,
+                input,
+                until,
+                key: (source.name, source.partition),
+                observed_from: &header.observed_from,
+                observed_until: &header.observed_until,
+            }),
+            Err(Issue::UnknownCatalogClock) => return Err(locate_error!(invalid())),
+            Err(issue) => self.selected.issue(issue),
         }
+        Ok(())
+    }
+
+    pub(super) fn finish(self) -> Result<Selection<'a, D>> {
+        let Self { records: mut candidates, mut selected, .. } = self;
         candidates.sort_by_key(|candidate| candidate.until);
         let [older @ .., previous, current] = candidates.as_slice() else { return Ok(selected) };
         if previous.until == current.until || older.last().is_some_and(|earlier| earlier.until == previous.until) {
@@ -99,11 +106,9 @@ impl<'a, D: OriginalProjectionTypes> Selection<'a, D> {
         }
         Ok(selected)
     }
+}
 
-    pub fn endpoints(&self) -> impl Iterator<Item = &'a dyn OriginalProjection<D>> + '_ {
-        self.pair.iter().flat_map(|pair| [pair.previous, pair.current])
-    }
-
+impl<'a, D: OriginalProjectionTypes> Selection<'a, D> {
     pub fn compare(
         mut self,
         read: impl Fn(&dyn OriginalProjection<D>) -> std::result::Result<Configurations, Issue>,

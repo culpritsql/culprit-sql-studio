@@ -1,27 +1,15 @@
 //! Bind the selected configuration originals to the installed native history evaluator.
 use super::{DerivedChange, EngineAccess, EngineId, OutputBudget, Result, RetainedAccess, TelemetryRecord};
-use crate::evidence::{NativeProjection, NativeRange};
+use crate::evidence::NativeProjection;
 use crate::retained_synthesis::collected_evidence::catalogs;
-use culprit_evidence::original_projection::references::verified_range;
 use culprit_evidence::original_projection::state::complete_catalog;
 use culprit_evidence::original_projection::{
-    OriginalProjection, SelectedOriginals,
-    settings::{Comparison, ComparisonPlan, Configurations, Selection},
+    OriginalProjection,
+    settings::{Comparison, Configurations},
 };
 use culprit_model::derived_diagnosis::DerivedContextIssue;
 use culprit_protocol::settings::SettingNature;
 use culprit_protocol::{IncidentDatabaseSelector, derived_diagnosis::DerivedDiagnosisDescription};
-
-pub(super) fn select<'a>(
-    selection: &SelectedOriginals<'a, NativeProjection>,
-    engine: RetainedAccess<'_>,
-) -> Result<ComparisonPlan<'a, NativeProjection>> {
-    let selected = Selection::select(selection, catalogs::selection::policy(engine))?;
-    for endpoint in selected.endpoints() {
-        verified_range::<NativeRange>(endpoint)?;
-    }
-    Ok(selected.compare(|original| configurations(original, engine.id())))
-}
 
 pub(super) fn project_in(
     comparison: Comparison<'_, NativeProjection>,
@@ -70,7 +58,7 @@ pub(super) fn project_in(
     Ok(output)
 }
 
-fn configurations(
+pub(super) fn configurations(
     original: &dyn OriginalProjection<NativeProjection>,
     engine: EngineId,
 ) -> std::result::Result<Configurations, DerivedContextIssue> {
