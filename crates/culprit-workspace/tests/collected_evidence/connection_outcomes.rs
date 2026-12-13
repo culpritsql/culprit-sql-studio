@@ -20,13 +20,10 @@ async fn authenticated_archive_outcomes_use_the_same_pure_view_with_all_original
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(FAMILY).await;
         assert_connection_outcome_capture(&capture, &source, &records);
-        let rows = records
-            .into_iter()
-            .map(|record| {
-                let TelemetryRecord::Operational(row) = record else { panic!("native counter set") };
-                row
-            })
-            .collect();
+        let rows = records.iter().map(|record| {
+            let TelemetryRecord::Operational(row) = record else { panic!("native counter set") };
+            row
+        });
         let raw = ConnectionOutcomeSnapshot::from_source(&source, rows).unwrap();
         let expected = culprit_core::analysis::connection_outcomes::explain(&raw, true).unwrap();
         let actual = culprit_workspace::collected_resources::connection_outcomes(&capture).unwrap();
