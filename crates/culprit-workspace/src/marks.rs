@@ -35,6 +35,7 @@ impl Mark {
     pub fn event(&self) -> ChangeEvent {
         let mut event = ChangeEvent::new(EventKind::Mark, EventSource::Mark, &self.id, &self.at, self.text.clone());
         event.by = Some(self.by.clone());
+        event.mark_id = Some(self.id.clone());
         event
     }
 }
@@ -154,6 +155,24 @@ mod tests {
             assert!(!serde_json::to_string(&error).unwrap().contains("CANARY_MARKS_26ac"));
             assert_eq!(std::fs::read(&file).unwrap(), before);
         }
+    }
+
+    #[test]
+    fn timeline_retains_the_original_mark_identifier_independently_of_the_event_id() {
+        let mark = Mark {
+            id: "Deploy:Blue".into(),
+            at: "2026-10-11T14:05:00Z".into(),
+            text: "release".into(),
+            by: "app".into(),
+            created_at: "2026-10-11T14:05:00Z".into(),
+        };
+        let mut wire = serde_json::to_value(mark.event()).unwrap();
+        let event: ChangeEvent = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(event.mark_id.as_deref(), Some(mark.id.as_str()));
+        wire.as_object_mut().unwrap().remove("mark_id");
+        let legacy: ChangeEvent = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(legacy.mark_id, None);
+        assert_eq!(serde_json::to_value(legacy).unwrap(), wire);
     }
 
     #[test]

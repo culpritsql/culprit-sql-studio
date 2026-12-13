@@ -105,6 +105,40 @@ for (const [engine, label, input, options] of [
   });
 }
 
+test("only the current pasted route can supply defaults after a delayed preview", async ({ page }) => {
+  await page.goto("/");
+  await installTestApi(page);
+  await page.evaluate(async () => {
+    const path = "/src/lib/api.ts";
+    const { api } = await import(path) as typeof import("../src/lib/api");
+    const client = await api();
+    const parse = client.parseConnection;
+    client.parseConnection = async (...args) => {
+      const current = await parse(...args);
+      if (current.database !== "old") return current;
+      const response = Promise.withResolvers<void>();
+      Object.assign(window, { releasePreview: () => response.resolve() });
+      await response.promise;
+      return { ...current, suggested_name: "retired name" };
+    };
+  });
+  await page.getByRole("button", { name: "New connection", exact: true }).click();
+  await page.getByRole("button", { name: "Database type", exact: true }).click();
+  await page.getByRole("option").filter({ hasText: "MySQL / MariaDB" }).click();
+  const input = page.getByLabel("Connection string", { exact: true });
+  await input.fill("mariadb://reader@db.example.com/old?ssl-mode=DISABLED");
+  await page.waitForFunction(() => "releasePreview" in window);
+  await input.fill("mariadb://reader@db.example.com/current?ssl-mode=REQUIRED");
+  const mode = page.getByLabel("TLS mode", { exact: true });
+  await expect(mode).toHaveValue("REQUIRED");
+  const name = page.locator(".new-conn .form-grid input").first();
+  await name.fill("chosen-name");
+  await page.evaluate(() => (window as Window & typeof globalThis & { releasePreview(): void }).releasePreview());
+  await expect(mode).toHaveValue("REQUIRED");
+  await expect(name).toHaveValue("chosen-name");
+  await expect(page.locator(".new-conn .new-conn-help")).toContainText("/current");
+});
+
 test("A new connection can recover from TLS failure and override its pasted mode", async ({ page }) => {
   await page.goto("/"); await installTestApi(page);
   await page.getByRole("button", { name: "New connection", exact: true }).click();
