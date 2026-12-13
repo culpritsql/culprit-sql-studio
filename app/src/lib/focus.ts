@@ -39,7 +39,12 @@ export function useFocusTrap(ref: RefObject<HTMLElement | null>, active = true, 
         event.preventDefault(); first.focus();
       }
     };
-    const onBlur = () => queueMicrotask(contain);
+    const onBlur = (event: FocusEvent) => {
+      // During native Tab navigation focusout runs before the next control becomes active.
+      // Refocusing the root here would interrupt that move inside the dialog.
+      if (event.relatedTarget instanceof Node && root.contains(event.relatedTarget)) return;
+      queueMicrotask(contain);
+    };
     const observer = new MutationObserver(contain);
     observer.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ["disabled", "hidden"] });
     document.addEventListener("focusin", contain, true);
