@@ -805,6 +805,34 @@ async fn missing_rows_and_publication_are_read_gaps_without_a_healthy_plan_verdi
     }
 }
 
+#[test]
+fn missing_payloads_do_not_let_cached_and_retained_statements_exchange_sources() {
+    let (cache, cached) = case(0);
+    let (retention, retained) = case(1);
+    let roster = crate::fixture_admission::fixture_roster();
+    let replay = |source: &CollectionDescription, row: &TelemetryRecord| {
+        collected_resources::explain_cached_plan_original_in(
+            source,
+            source.observation.snapshot().unwrap().dataset,
+            definition(row),
+            roster,
+        )
+    };
+    let restricted = replay(&cache, &cached[1]).unwrap();
+    assert!(matches!(restricted.identity, Some(CachedPlanIdentity::Mssql(_))));
+    assert!(restricted.plan.is_none());
+    assert!(restricted.limitations.iter().any(|limitation| matches!(
+        limitation.reason,
+        CachedPlanLimit::PayloadUnavailable {
+            payload: CachedPlanPayload::EstimatedPlan,
+            reason: PayloadUnavailable::Restricted,
+        }
+    )));
+    assert!(replay(&retention, &retained[0]).unwrap().plan.is_some());
+    assert!(replay(&retention, &cached[1]).is_err());
+    assert!(replay(&cache, &retained[0]).is_err());
+}
+
 #[tokio::test]
 async fn a_retained_plan_cannot_claim_another_querys_definition_at_export_or_replay() {
     let (source, rows) = case(2);
