@@ -95,12 +95,6 @@ pub fn boundaries(
     [CleanupHorizon::Data, CleanupHorizon::Catalog, CleanupHorizon::SharedCatalog]
         .into_iter()
         .map(|horizon| {
-            let comparable = population
-                .holders
-                .iter()
-                .flat_map(|row| &row.horizons)
-                .filter(|native| native.protects.contains(&horizon))
-                .all(|native| native.transactions_behind.is_some());
             let oldest_observed =
                 population.oldest_observed(horizon).into_iter().map(reference).collect::<Result<_>>()?;
             Ok(CleanupBoundary {
@@ -108,7 +102,6 @@ pub fn boundaries(
                 complete: metadata_complete
                     && source_complete
                     && canonical_complete
-                    && comparable
                     && population.is_horizon_complete(horizon),
                 oldest_observed,
             })

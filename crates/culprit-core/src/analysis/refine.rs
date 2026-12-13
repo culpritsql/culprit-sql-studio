@@ -1,19 +1,17 @@
 //! Core adapter binding `SnapshotDraft` and native proofs to `culprit_checks::refine`.
 
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use crate::{Finding, FindingFacts, QueryStat, SnapshotDraft as Snapshot};
+use culprit_check_kit::maintenance::RetentionSlotProof;
 #[cfg(test)]
 use culprit_checks::refine::longest_return;
 use culprit_checks::refine::{
     BUILTIN_POLICIES, PortableFacts, RefinableFinding, RefineContext, RefineHost, RefinePolicy, RefineQueryCosts,
-    RefineSnapshot, RefineTable, RefinementInputs, RetentionSlotProof,
+    RefineSnapshot, RefineTable, RefinementInputs,
 };
 #[cfg(test)]
 use culprit_model::finding::{FindingCause, SubjectKind};
-use culprit_model::resources::CleanupHolder;
-use culprit_model::resources::CleanupHorizon;
 
 use crate::analysis::pipeline::Refine;
 use crate::analysis::support;
@@ -127,31 +125,12 @@ pub(super) fn core_snapshot<'a>(
 }
 
 pub(super) fn retention_slot_proofs(snapshot: &Snapshot) -> Vec<RetentionSlotProof> {
-    let Some(retention) = snapshot.pressure.as_ref().and_then(|p| p.native.retention.as_ref()).filter(|r| r.is_valid())
-    else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for horizon in [CleanupHorizon::Data, CleanupHorizon::Catalog, CleanupHorizon::SharedCatalog] {
-        if !retention.is_horizon_complete(horizon) || retention.oldest_observed(horizon).len() != 1 {
-            continue;
-        }
-        let mut seen_keys = BTreeSet::new();
-        for holder in &retention.holders {
-            if holder.holder != CleanupHolder::ReplicationSlot {
-                continue;
-            }
-            let Ok(key) = holder.key() else { continue };
-            if !seen_keys.insert(key.clone()) {
-                continue;
-            }
-            let Some(age) = holder.transactions_behind(horizon).filter(|age| *age > 0) else {
-                continue;
-            };
-            out.push(RetentionSlotProof { key, horizon, name: holder.name.clone(), transactions: age as f64 });
-        }
-    }
-    out
+    snapshot
+        .pressure
+        .as_ref()
+        .and_then(|pressure| pressure.native.retention.as_ref())
+        .map(culprit_postgres_knowledge::retention::RetentionSnapshot::unique_slot_proofs)
+        .unwrap_or_default()
 }
 
 pub(super) fn core_inputs(snapshot: &Snapshot) -> RefinementInputs {
