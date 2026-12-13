@@ -3,7 +3,7 @@
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Verdict, Wording, Words,
 };
-use culprit_model::finding::{Actionability, Category, Confidence, Subject, SubjectKind};
+use culprit_model::finding::{Actionability, Category, Confidence, FindingCause, FindingFacts, Subject, SubjectKind};
 use culprit_model::{
     CheckId, Engine, EngineRefusal, Fix, MetricKey, Result, ServerInfo, Severity, SnapshotBase, Unit, format, t,
 };
@@ -34,7 +34,13 @@ fn verdict(severity: Severity, actionability: Actionability) -> Verdict {
     Verdict { severity, actionability, confidence: Confidence::High, category: Category::Posture }
 }
 
-fn db_decision<T>(scan: &Scan<'_>, case: T, metrics: Vec<MetricEvidence>) -> Decision<T> {
+fn db_decision<T>(
+    scan: &Scan<'_>,
+    case: T,
+    metrics: Vec<MetricEvidence>,
+    basis: impl FnOnce(&T) -> Option<FindingCause>,
+) -> Decision<T> {
+    let cause = basis(&case);
     let database = &scan.server().database;
     Decision {
         subject_key: database.clone(),
@@ -44,7 +50,7 @@ fn db_decision<T>(scan: &Scan<'_>, case: T, metrics: Vec<MetricEvidence>) -> Dec
             verification_basis: culprit_model::finding::VerificationBasis::Rescan,
             ..Default::default()
         },
-        facts: Default::default(),
+        facts: FindingFacts { cause, ..Default::default() },
         rate_basis: Default::default(),
         tense: culprit_check_kit::Tense::Current,
         case,
@@ -82,6 +88,9 @@ fn number(key: &'static str, value: f64, unit: Unit) -> Result<MetricEvidence> {
 
 macro_rules! posture_rule {
     ($supported:ident, $decide:ident) => {
+        posture_rule!($supported, $decide, |_| None);
+    };
+    ($supported:ident, $decide:ident, $cause:expr) => {
         pub fn declaration(id: CheckId) -> CheckDecl {
             let mut declaration = CheckDecl::new(id, Category::Posture);
             declaration.applicability = Applicability::Where($supported);
@@ -110,7 +119,7 @@ macro_rules! posture_rule {
                     .and_then(|measurements| $decide(scan, measurements))
                     .map(|case| {
                         let metrics = metrics(&case)?;
-                        Ok(db_decision(scan, case, metrics))
+                        Ok(db_decision(scan, case, metrics, $cause))
                     })
                     .into_iter()
                     .collect()

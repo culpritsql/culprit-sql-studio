@@ -471,6 +471,8 @@ pub enum FindingCause {
     HotUpdates,
     PlanCache,
     SynchronousStatisticsRefresh,
+    FullBackupAge,
+    IntegrityCheckAge,
     StatisticsCapture,
     TableRewrite,
     VolatileDefault,
