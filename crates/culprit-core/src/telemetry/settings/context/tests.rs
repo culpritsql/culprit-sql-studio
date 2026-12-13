@@ -214,12 +214,25 @@ fn retained_settings_preserve_original_product() {
     }
 }
 
+fn native_mssql_row(
+    catalog: culprit_mssql::catalog::settings::SettingsCatalog,
+    field: &str,
+) -> culprit_mssql::catalog::settings::SettingRow {
+    use culprit_mssql::catalog::settings::{SettingRow, SettingsCatalog};
+    use culprit_mssql::query_store::options::OptionNature;
+    let nature = if catalog == SettingsCatalog::QueryStore { OptionNature::State } else { OptionNature::Configuration };
+    let mut row = SettingRow::new(catalog, field.into(), nature, Some("5".into()));
+    if catalog == SettingsCatalog::Server {
+        row.value_in_use = Some("8".into());
+    }
+    row
+}
+
 #[test]
 fn sql_server_settings_require_the_captured_catalog_scope_and_source() {
     use crate::telemetry::SettingObservation;
     use culprit_model::MeasurementScope;
-    use culprit_mssql::catalog::settings::{SettingRow, SettingsCatalog};
-    use culprit_mssql::query_store::options::OptionNature;
+    use culprit_mssql::catalog::settings::SettingsCatalog;
 
     let context = NativeSettingsContext { format: NativeSettingsFormat::MssqlSettings, version: "16".into() };
     for (catalog, field) in [
@@ -228,10 +241,7 @@ fn sql_server_settings_require_the_captured_catalog_scope_and_source() {
         (SettingsCatalog::Server, "cost threshold for parallelism"),
         (SettingsCatalog::QueryStore, "readonly_reason"),
     ] {
-        let mut row = SettingRow::new(catalog, field.into(), OptionNature::Configuration, Some("5".into()));
-        if catalog == SettingsCatalog::Server {
-            row.value_in_use = Some("8".into());
-        }
+        let row = native_mssql_row(catalog, field);
         let live = row.application().unwrap();
         let actual: SettingObservation = row.into();
         assert_eq!(context.project(&actual).as_ref(), Some(&live));
@@ -254,8 +264,7 @@ fn sql_server_settings_require_the_captured_catalog_scope_and_source() {
 #[test]
 fn recorded_sql_server_settings_refuse_grouped_and_substituted_source_names() {
     use crate::telemetry::SettingObservation;
-    use culprit_mssql::catalog::settings::{SettingRow, SettingsCatalog};
-    use culprit_mssql::query_store::options::OptionNature;
+    use culprit_mssql::catalog::settings::SettingsCatalog;
     let context = NativeSettingsContext { format: NativeSettingsFormat::MssqlSettings, version: "16".into() };
     for (catalog, field, wrong) in [
         (SettingsCatalog::Scoped, "MAXDOP", SettingsCatalog::Database),
@@ -263,10 +272,7 @@ fn recorded_sql_server_settings_refuse_grouped_and_substituted_source_names() {
         (SettingsCatalog::Database, "compatibility_level", SettingsCatalog::Scoped),
         (SettingsCatalog::Server, "cost threshold for parallelism", SettingsCatalog::QueryStore),
     ] {
-        let mut row = SettingRow::new(catalog, field.into(), OptionNature::Configuration, Some("5".into()));
-        if catalog == SettingsCatalog::Server {
-            row.value_in_use = Some("8".into());
-        }
+        let row = native_mssql_row(catalog, field);
         let mut saved: SettingObservation = row.into();
         assert!(context.project(&saved).is_some());
         for source in [culprit_model::coverage::sources::SETTINGS, wrong.source()] {
