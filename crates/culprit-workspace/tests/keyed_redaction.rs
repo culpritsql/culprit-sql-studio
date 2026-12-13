@@ -824,6 +824,7 @@ async fn owned_selection_and_route_replay_preserve_stamps_only_with_provenance_a
         ws.reports().select_at("shop", &report_id, never_select).err().unwrap(),
         ws.reports().at("shop", &report_id).err().unwrap(),
         ws.agent_read("shop").unwrap().identity_masker().err().unwrap(),
+        ws.agent_read("shop").unwrap().audit_statement("SELECT 1", &[]).err().unwrap(),
     ] {
         assert_eq!(error.code, ErrorCode::PermissionDenied);
         assert_eq!(error.message, culprit_model::t!("engine.secrets.redaction_key_unavailable"));
