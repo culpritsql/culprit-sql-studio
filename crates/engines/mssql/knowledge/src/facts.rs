@@ -30,6 +30,7 @@ use crate::resources::instance::MssqlInstanceResourceObservation;
 use crate::resources::pool::{MssqlPoolCurrentAuthority, settings::MssqlPoolSettingsMembership};
 use crate::resources::readable_history::MssqlReadableResourceHistory;
 use crate::resources::session_read::MssqlSessionReadWork;
+use crate::resources::session_read::qualification::accounting::MssqlQualificationReadWork;
 use crate::workload_advice::capture::TuningEvidence;
 use crate::workload_advice::originals::{NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation};
 use culprit_model::plan::DefinitionPayload;
@@ -101,7 +102,7 @@ pub enum MssqlFact<
     CapturedOperationalRead,
     Row,
     CapturedQueryHistoryRead,
-    SessionQualification,
+    Session,
 > {
     SourceQuestion(MssqlQuestion),
     FocusedRequestMemoryScope {
@@ -200,7 +201,7 @@ pub enum MssqlFact<
     GeoLink(Box<GeoReplicationSample>),
     HyperscaleReplica(Box<MssqlHyperscaleReplica>),
     AzureReplicaState(Box<MssqlAzureReplicaState>),
-    MssqlSessionReadWork(Box<MssqlSessionReadWork<SessionQualification>>),
+    MssqlSessionReadWork(Box<MssqlSessionReadWork<MssqlQualificationReadWork<Session>>>),
 
     // Source-observation header scopes
     MssqlReadableResources(Box<MssqlReadableResourceHistory>),
@@ -290,7 +291,7 @@ impl<
     CapturedOperationalRead,
     Row,
     CapturedQueryHistoryRead,
-    SessionQualification,
+    Session,
 >
     MssqlFact<
         RequestPoint<NativeSession, Lock>,
@@ -300,7 +301,7 @@ impl<
         CapturedOperationalRead,
         Row,
         CapturedQueryHistoryRead,
-        SessionQualification,
+        Session,
     >
 {
     pub fn retained_catalog_dataset<D>(&self) -> Option<culprit_protocol::DatasetFields<D>> {

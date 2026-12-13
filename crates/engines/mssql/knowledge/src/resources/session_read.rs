@@ -52,6 +52,25 @@ pub enum NativeReadWorkState {
     Unavailable,
 }
 
+impl NativeReadWorkState {
+    fn from_evidence(
+        settlement: NativeReadSettlement,
+        issue: Option<NativeReadWorkIssue>,
+        binding: NativeReadOwnerBinding,
+    ) -> Self {
+        if issue.is_some()
+            || settlement == NativeReadSettlement::Unconfirmed
+            || binding == NativeReadOwnerBinding::Contradictory
+        {
+            Self::Unavailable
+        } else if settlement == NativeReadSettlement::Quiescent {
+            Self::Settled
+        } else {
+            Self::Observing
+        }
+    }
+}
+
 /// Dataset ownership and the independently observed source-session owner are separate facts.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -230,17 +249,26 @@ impl<Qualification> MssqlSessionReadWork<Qualification> {
     pub fn has_unconfirmed_work(&self) -> bool {
         self.settlement == NativeReadSettlement::Unconfirmed
     }
+    /// Only a quiescent, explicitly unobserved connection can lack native work before dispatch.
+    pub fn is_unobserved_after_failed_acquisition(&self) -> bool {
+        self.settlement == NativeReadSettlement::Quiescent
+            && self.issue == Some(NativeReadWorkIssue::NativeScopeUnqualified)
+            && self.interval.is_none()
+            && self.qualification_work.is_none()
+    }
+
+    pub fn owner_binding(
+        &self,
+        source: Option<SessionReadSource<'_>>,
+        database_writable: impl FnOnce() -> Option<bool>,
+    ) -> NativeReadOwnerBinding {
+        self.interval
+            .as_ref()
+            .map_or(NativeReadOwnerBinding::Unverified, |interval| interval.binding(source, database_writable))
+    }
+
     pub fn state(&self, binding: NativeReadOwnerBinding) -> NativeReadWorkState {
-        if self.issue.is_some()
-            || self.settlement == NativeReadSettlement::Unconfirmed
-            || binding == NativeReadOwnerBinding::Contradictory
-        {
-            NativeReadWorkState::Unavailable
-        } else if self.settlement == NativeReadSettlement::Quiescent {
-            NativeReadWorkState::Settled
-        } else {
-            NativeReadWorkState::Observing
-        }
+        NativeReadWorkState::from_evidence(self.settlement, self.issue, binding)
     }
     pub fn summary(&self, reference: String, binding: NativeReadOwnerBinding) -> NativeSessionReadSummary {
         let state = self.state(binding);
@@ -346,16 +374,7 @@ impl culprit_protocol::read_metrics::NativeSummary for NativeSessionReadSummary 
     /// Structural replay validation only. An opaque reference never restores native identity or grants.
     fn is_valid(&self) -> bool {
         let Self { reference, settlement, issue, binding, state, interval } = self;
-        let expected = if issue.is_some()
-            || *settlement == NativeReadSettlement::Unconfirmed
-            || *binding == NativeReadOwnerBinding::Contradictory
-        {
-            NativeReadWorkState::Unavailable
-        } else if *settlement == NativeReadSettlement::Quiescent {
-            NativeReadWorkState::Settled
-        } else {
-            NativeReadWorkState::Observing
-        };
+        let expected = NativeReadWorkState::from_evidence(*settlement, *issue, *binding);
         valid_digest(reference)
             && *state == expected
             && match interval {

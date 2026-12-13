@@ -128,7 +128,7 @@ impl TelemetrySource for AttemptSource {
         metrics.connection_work = self.recorder.snapshot().map(Box::new);
         if self.case == Case::ChargedConnectionFailure {
             metrics.native_session_work =
-                Some(Box::new(culprit_core::telemetry::NativeSessionReadWork::mssql(MssqlSessionReadWork {
+                Some(Box::new(culprit_core::telemetry::NativeSessionReadWork::from(MssqlSessionReadWork {
                     qualification_work: None,
                     settlement: NativeReadSettlement::Quiescent,
                     issue: Some(NativeReadWorkIssue::NativeScopeUnqualified),

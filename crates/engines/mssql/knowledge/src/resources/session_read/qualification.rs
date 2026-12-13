@@ -1,5 +1,6 @@
 //! Paid SQL Server read phases. Preparation and observation each own unqualified session work and actual SET work.
 use super::{MssqlSessionReadWork, SourceSessionWork};
+pub mod accounting;
 use culprit_protocol::CollectionBudget;
 use culprit_protocol::read_metrics::ClientReadMetrics;
 use serde::Serialize;
@@ -106,8 +107,6 @@ impl Phase {
         let session_valid = self.session.as_ref().is_none_or(valid_source_session_work);
         valid_phase_accounting(
             self.queries,
-            true,
-            true,
             self.client.is_valid() && session_valid,
             self.session_setup.is_valid(),
             self.client.task_count(),
@@ -115,23 +114,14 @@ impl Phase {
     }
 }
 
-pub fn valid_phase_accounting(
-    queries: u32,
-    unnested: bool,
-    setup_unqualified: bool,
-    metrics_valid: bool,
-    setup_valid: bool,
-    tasks: u64,
-) -> bool {
+fn valid_phase_accounting(queries: u32, metrics_valid: bool, setup_valid: bool, tasks: u64) -> bool {
     queries <= CollectionBudget::upper_limits().max_queries
-        && unnested
-        && setup_unqualified
         && metrics_valid
         && setup_valid
         && tasks <= u64::from(queries)
 }
 
-pub fn valid_qualification_accounting(
+fn valid_qualification_accounting(
     aggregate_budget: &CollectionBudget,
     preparation_valid: bool,
     observer_valid: bool,
@@ -145,27 +135,61 @@ fn valid_source_session_work(work: &SourceSessionWork) -> bool {
             .is_ok_and(|bytes| bytes.len() <= super::MAX_NATIVE_SESSION_WORK_BYTES)
 }
 
-/// Engine-owned qualification accounting view shared by Knowledge's `Qualification` and Core's
-/// `MssqlQualificationReadWork`.
-pub struct AccountingView<'a> {
-    pub valid: bool,
-    pub settled: bool,
-    pub tasks: u64,
-    pub bytes: Option<u64>,
-    pub settlement: Option<super::NativeReadSettlement>,
-    pub issue: Option<super::NativeReadWorkIssue>,
-    pub interval: Option<&'a super::MssqlSessionReadInterval>,
+/// Borrowed counters for both live and recorded evidence. Only the original session supplies the interval.
+struct AccountingView<'a> {
+    valid: bool,
+    settled: bool,
+    tasks: u64,
+    bytes: Option<u64>,
+    settlement: Option<super::NativeReadSettlement>,
+    issue: Option<super::NativeReadWorkIssue>,
+    interval: Option<&'a super::MssqlSessionReadInterval>,
 }
 
-pub struct PhaseView<'a> {
-    pub queries: u32,
-    pub valid: bool,
-    pub metrics: AccountingView<'a>,
-    pub setup: AccountingView<'a>,
+struct PhaseView<'a> {
+    queries: u32,
+    valid: bool,
+    metrics: AccountingView<'a>,
+    setup: AccountingView<'a>,
+}
+
+impl<'a> AccountingView<'a> {
+    fn new<Q>(
+        valid: bool,
+        client_settled: bool,
+        tasks: u64,
+        bytes: Option<u64>,
+        session: Option<&'a MssqlSessionReadWork<Q>>,
+    ) -> Self {
+        Self {
+            valid,
+            settled: client_settled && session.is_none_or(|work| !work.has_unconfirmed_work() && work.issue.is_none()),
+            tasks,
+            bytes,
+            settlement: session.map(|work| work.settlement),
+            issue: session.and_then(|work| work.issue),
+            interval: session.and_then(|work| work.interval.as_deref()),
+        }
+    }
+
+    fn live<Q>(client: &ClientReadMetrics, session: Option<&'a MssqlSessionReadWork<Q>>, valid: bool) -> Self {
+        Self::new(valid, client.is_settled(), client.task_count(), client.charged_bytes(), session)
+    }
+}
+
+impl Phase {
+    fn view(&self) -> PhaseView<'_> {
+        PhaseView {
+            queries: self.queries,
+            valid: self.is_valid(),
+            metrics: AccountingView::live(&self.client, self.session.as_ref(), self.client.is_valid()),
+            setup: AccountingView::live::<Qualification>(&self.session_setup, None, self.session_setup.is_valid()),
+        }
+    }
 }
 
 /// Numerical-window admission only. This supplies neither grant nor active-cancellation certification.
-pub fn covers_source_window(
+fn covers_source_window(
     aggregate_budget: &CollectionBudget,
     valid: bool,
     preparation: &PhaseView<'_>,
@@ -263,6 +287,21 @@ impl SourceReadMetrics {
                     && serde_json::to_vec(&NativeSessionEnvelope::new(work))
                         .is_ok_and(|bytes| bytes.len() <= super::MAX_NATIVE_SESSION_WORK_BYTES)
             })
+    }
+
+    /// Only qualification on this original session can cover the source's measured work.
+    pub fn covers_source(&self, queries: u32) -> bool {
+        let Some(paid) = self.session.as_ref().and_then(|work| work.qualification_work.as_deref()) else {
+            return false;
+        };
+        covers_source_window(
+            &paid.aggregate_budget,
+            paid.is_valid(),
+            &paid.preparation.view(),
+            &paid.observer.view(),
+            &AccountingView::live(&self.client, self.session.as_ref(), self.is_valid()),
+            queries,
+        )
     }
 
     pub fn session_work_digest(&self) -> Option<String> {

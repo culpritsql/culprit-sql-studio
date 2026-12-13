@@ -682,7 +682,7 @@ fn native_ownership_must_be_settled_before_client_accounting_can_form_a_cost_rec
         let mut scenario = scenario();
         let receipt = scenario.receipt();
         receipt.read_metrics.native_session_work =
-            Some(Box::new(crate::telemetry::NativeSessionReadWork::mssql(MssqlSessionReadWork {
+            Some(Box::new(crate::telemetry::NativeSessionReadWork::from(MssqlSessionReadWork {
                 qualification_work: None,
                 settlement,
                 issue: Some(NativeReadWorkIssue::MissingFinalObservation),

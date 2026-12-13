@@ -211,6 +211,9 @@ fn export_engine_declarations() {
     crate::operations::transactions::CleanupSnapshot::<()>::export(&config).unwrap();
     crate::resources::space::read::StorageRead::<()>::export(&config).unwrap();
     crate::operations::change_capture::history::RecordedChangeCaptureHistories::<()>::export(&config).unwrap();
+    crate::resources::session_read::qualification::accounting::ReadPhaseAccounting::<()>::export(&config).unwrap();
+    crate::resources::session_read::qualification::accounting::MssqlQualificationReadWork::<()>::export(&config)
+        .unwrap();
     crate::facts::MssqlFact::<(), (), (), (), (), (), (), ()>::export(&config).unwrap();
     crate::catalog::check_constraints::MssqlCheckConstraint::export(&config).unwrap();
     crate::catalog::columns::MssqlColumnDefinition::export(&config).unwrap();
