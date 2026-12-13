@@ -1,4 +1,5 @@
 //! Resource observations and optional-read admission shared by all session consumers.
+pub mod counters;
 pub mod history;
 pub mod instance_admission;
 pub mod memory_clerks;
