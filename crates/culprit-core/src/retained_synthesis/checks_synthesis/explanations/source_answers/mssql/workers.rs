@@ -47,15 +47,13 @@ pub fn append(
             Ok(query)
         }
         WorkerParticipant::Assigned(request) => actor(
-            original,
-            position,
+            answer.point.clone(),
             identity(request, None),
             DerivedCausalRoleKind::AssignedWorkerContributor,
             queries::qualified_caller(request, &answer.point),
         ),
         WorkerParticipant::Blocking { owner, caller } => actor(
-            original,
-            position,
+            answer.point.clone(),
             DerivedQueryIdentity::NativeWaitOwner(owner.clone()),
             DerivedCausalRoleKind::NativeBlockingOwner,
             caller.and_then(|request| queries::qualified_caller(request, &answer.point)),
