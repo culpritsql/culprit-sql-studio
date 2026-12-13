@@ -2,6 +2,7 @@
 use crate::telemetry::{MssqlQualificationReadWork, NativeSessionReadWork, ReadPhaseAccounting, ReadWorkMetrics};
 use culprit_mssql::resources::session_read::qualification::{CapturedRead, Phase, Qualification};
 use culprit_protocol::read_metrics::ClientReadMetrics;
+use culprit_protocol::read_metrics::NativeWork;
 
 pub fn bind_reader_work(metrics: CapturedRead<ClientReadMetrics>) -> ReadWorkMetrics {
     ReadWorkMetrics {
@@ -21,7 +22,12 @@ fn bind_qualification(proof: Qualification<ClientReadMetrics>) -> MssqlQualifica
 fn bind_phase(phase: Phase<ClientReadMetrics>) -> ReadPhaseAccounting {
     ReadPhaseAccounting {
         queries: phase.queries,
-        metrics: Box::new(ReadWorkMetrics::from_mssql_session(phase.client, phase.session)),
+        metrics: Box::new(ReadWorkMetrics {
+            native_session_work: phase
+                .session
+                .map(|session| Box::new(NativeSessionReadWork::mssql(session.into_unqualified()))),
+            ..phase.client.into()
+        }),
         session_setup: Box::new(phase.session_setup.into()),
     }
 }

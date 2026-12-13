@@ -5,6 +5,7 @@ export_bindings!(NativeSessionReadWork,);
 use crate::telemetry::CollectionDescription;
 use culprit_model::error::Result;
 use culprit_model::{error_detail::DeliveryProblem, plan::digest};
+use culprit_protocol::read_metrics::NativeWork;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -48,53 +49,8 @@ impl NativeSessionReadWork {
         }
     }
 
-    // A failed fresh acquisition may retain an explicit unavailable-accounting record without ever
-    // observing a native session. Other unavailable states can follow native work and are not empty.
-    pub(in crate::telemetry) fn is_unobserved_after_failed_acquisition(&self) -> bool {
-        self.is_valid()
-            && self.as_mssql().is_some_and(|work| {
-                work.settlement == NativeReadSettlement::Quiescent
-                    && work.issue == Some(NativeReadWorkIssue::NativeScopeUnqualified)
-                    && work.interval.is_none()
-                    && work.qualification_work.is_none()
-            })
-    }
-    pub fn is_valid(&self) -> bool {
-        self.as_mssql().is_some_and(|work| work.is_valid(MssqlQualificationReadWork::is_valid))
-            && serde_json::to_vec(self).is_ok_and(|bytes| bytes.len() <= MAX_NATIVE_SESSION_WORK_BYTES)
-    }
-    /// Native ownership settlement is independent of interval availability and cost qualification.
-    pub(in crate::telemetry::read_metrics) fn is_settled(&self) -> bool {
-        self.is_valid() && self.settlement() == NativeReadSettlement::Quiescent
-    }
-
     pub fn settlement(&self) -> NativeReadSettlement {
         self.as_mssql().map_or(NativeReadSettlement::Unconfirmed, |work| work.settlement)
-    }
-    pub fn has_unconfirmed_work(&self) -> bool {
-        self.as_mssql().is_none_or(MssqlSessionReadWork::has_unconfirmed_work)
-    }
-    pub fn summary(&self, source: Option<&CollectionDescription>) -> Result<NativeSessionReadSummary> {
-        if !self.is_valid() {
-            return Err(DeliveryProblem::Integrity.error());
-        }
-        let reference = digest(&serde_json::to_vec(self).map_err(|_| DeliveryProblem::Integrity.error())?);
-        let work = self.as_mssql().ok_or_else(|| DeliveryProblem::Integrity.error())?;
-        let binding = work.interval.as_ref().map_or(NativeReadOwnerBinding::Unverified, |interval| {
-            interval.binding(
-                source.map(|source| SessionReadSource { target: &source.target, partition: &source.partition }),
-                || {
-                    source.and_then(|source| {
-                        source
-                            .activity_read_context()
-                            .or_else(|_| source.snapshot_read_context())
-                            .ok()
-                            .and_then(|context| context.database_writable)
-                    })
-                },
-            )
-        });
-        Ok(work.summary(reference, binding))
     }
 
     /// Engine-neutral check that this work holds a settled, source-bound native server-side cost measurement
@@ -125,6 +81,57 @@ impl NativeSessionReadWork {
                         )
                 })
         })
+    }
+}
+
+impl NativeWork for NativeSessionReadWork {
+    type Source = CollectionDescription;
+    type Summary = NativeSessionReadSummary;
+
+    // A failed fresh acquisition may retain an explicit unavailable-accounting record without ever
+    // observing a native session. Other unavailable states can follow native work and are not empty.
+    fn is_unobserved_after_failed_acquisition(&self) -> bool {
+        self.is_valid()
+            && self.as_mssql().is_some_and(|work| {
+                work.settlement == NativeReadSettlement::Quiescent
+                    && work.issue == Some(NativeReadWorkIssue::NativeScopeUnqualified)
+                    && work.interval.is_none()
+                    && work.qualification_work.is_none()
+            })
+    }
+    fn is_valid(&self) -> bool {
+        self.as_mssql().is_some_and(|work| work.is_valid(MssqlQualificationReadWork::is_valid))
+            && serde_json::to_vec(self).is_ok_and(|bytes| bytes.len() <= MAX_NATIVE_SESSION_WORK_BYTES)
+    }
+    /// Native ownership settlement is independent of interval availability and cost qualification.
+    fn is_settled(&self) -> bool {
+        self.is_valid() && self.settlement() == NativeReadSettlement::Quiescent
+    }
+
+    fn has_unconfirmed_work(&self) -> bool {
+        self.as_mssql().is_none_or(MssqlSessionReadWork::has_unconfirmed_work)
+    }
+    fn summary(&self, source: Option<&CollectionDescription>) -> Result<NativeSessionReadSummary> {
+        if !self.is_valid() {
+            return Err(DeliveryProblem::Integrity.error());
+        }
+        let reference = digest(&serde_json::to_vec(self).map_err(|_| DeliveryProblem::Integrity.error())?);
+        let work = self.as_mssql().ok_or_else(|| DeliveryProblem::Integrity.error())?;
+        let binding = work.interval.as_ref().map_or(NativeReadOwnerBinding::Unverified, |interval| {
+            interval.binding(
+                source.map(|source| SessionReadSource { target: &source.target, partition: &source.partition }),
+                || {
+                    source.and_then(|source| {
+                        source
+                            .activity_read_context()
+                            .or_else(|_| source.snapshot_read_context())
+                            .ok()
+                            .and_then(|context| context.database_writable)
+                    })
+                },
+            )
+        });
+        Ok(work.summary(reference, binding))
     }
 }
 

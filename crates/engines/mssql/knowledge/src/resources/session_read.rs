@@ -342,9 +342,9 @@ fn difference(before: &Option<String>, after: Option<&String>) -> Option<String>
     count(after)?.checked_sub(count(before)?).map(|value| value.to_string())
 }
 
-impl NativeSessionReadSummary {
+impl culprit_protocol::read_metrics::NativeSummary for NativeSessionReadSummary {
     /// Structural replay validation only. An opaque reference never restores native identity or grants.
-    pub fn is_valid(&self) -> bool {
+    fn is_valid(&self) -> bool {
         let Self { reference, settlement, issue, binding, state, interval } = self;
         let expected = if issue.is_some()
             || *settlement == NativeReadSettlement::Unconfirmed

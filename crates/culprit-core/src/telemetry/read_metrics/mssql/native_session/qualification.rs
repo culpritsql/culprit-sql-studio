@@ -10,6 +10,7 @@ use culprit_mssql::resources::session_read::qualification::{
     AccountingView, PhaseView, covers_source_window, valid_phase_accounting, valid_qualification_accounting,
 };
 use culprit_protocol::CollectionBudget;
+use culprit_protocol::read_metrics::NativeWork;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
