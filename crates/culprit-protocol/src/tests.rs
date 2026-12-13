@@ -453,6 +453,11 @@ fn export_protocol_declarations() {
     CollectedAnalysisRecord::<()>::export(&config).unwrap();
     CollectedEvidenceContext::<(), ()>::export(&config).unwrap();
     CollectedEvidenceMetrics::export(&config).unwrap();
+    CollectedWindowInput::export(&config).unwrap();
+    CollectedWindowGap::export(&config).unwrap();
+    CollectedWindowSupersession::export(&config).unwrap();
+    CollectedComparisonGap::export(&config).unwrap();
+
     EvidenceGap::export(&config).unwrap();
     EvidenceGapReason::export(&config).unwrap();
     PublishedResourceCoverage::export(&config).unwrap();

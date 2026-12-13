@@ -188,6 +188,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     CurrentRecoveryTarget RecoveryLabel RecoveryTransport
     CapturedRange CollectedFile CollectorConnectionOutcome DefinitionContentKind
     CollectedAnalysisRecord CollectedEvidenceContext CollectedEvidenceMetrics EvidenceGap EvidenceGapReason
+    CollectedWindowInput CollectedWindowGap CollectedWindowSupersession CollectedComparisonGap
     protocol/PublishedDatabaseResourceFields protocol/PublishedResourcesFields PublishedResourceCoverage PublishedResourceCursor PublishedResourceGap
     PublishedResourcePosition PublishedResourceRequest PublishedResourceSelector PublishedResourceTime PublishedResourceWindow
     WarehouseArtifactGap WarehouseArtifactQuery WarehouseArtifactRecord protocol/WarehouseArtifactReportFields WarehouseArtifactScope

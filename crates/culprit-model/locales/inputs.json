@@ -54,7 +54,7 @@
     "feature.synthesis": "crates/culprit-synthesis/locales/synthesis",
     "feature.telemetry": "crates/culprit-protocol/locales/telemetry",
     "feature.warehouse": "crates/culprit-warehouse/locales/warehouse",
-    "feature.workload": "crates/culprit-core/locales/workload",
+    "feature.workload": "crates/culprit-protocol/locales/workload",
     "feature.workspace": "crates/culprit-workspace/locales/workspace",
     "front.app": "app/locales",
     "front.archive-web": "crates/culprit-archive-web/locales",

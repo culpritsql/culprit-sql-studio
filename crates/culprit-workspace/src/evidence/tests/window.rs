@@ -16,6 +16,7 @@ use culprit_model::{
     time::{SourceContinuity, canonical_time},
 };
 use culprit_portable_roster::engine_ids;
+use culprit_protocol::CollectedWindowGap;
 use culprit_protocol::{
     DEFAULT_WAREHOUSE_WINDOW_PAGE_ROWS, DiagnosticLifecycle, IncidentEvidenceAvailability, PublishedResourceRequest,
     PublishedResourceWindow, SampleHistoryDescription, WarehouseWindowGap, WarehouseWindowQuery, WarehouseWindowView,

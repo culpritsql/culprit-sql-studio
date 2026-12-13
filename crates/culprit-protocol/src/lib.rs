@@ -90,6 +90,7 @@ pub use snapshot::{
     PagedSnapshotDescription, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotStreams,
     StateSnapshotDescription, TelemetryCollection,
 };
+mod collected_window;
 mod stream;
 mod subject;
 pub mod synthesis_archived_advice;
@@ -124,6 +125,9 @@ pub use capture::{
     EngineTypes, MAX_CURSOR_BYTES, ObservationFrame, Sample, SourceCompletionFields,
 };
 pub use capture_files::{CaptureArtifact, CaptureFileAdmission, CaptureFileDomain, CaptureFileManifest};
+pub use collected_window::{
+    CollectedComparisonGap, CollectedWindowGap, CollectedWindowInput, CollectedWindowSupersession,
+};
 pub use counter_history::{CounterEndpoint, MAX_COUNTER_HISTORY_SPAN};
 pub use credentials::{
     AccessKeyCredential, AccessKeyProvider, BearerTokenProvider, CredentialResolver, DatabaseCredential,

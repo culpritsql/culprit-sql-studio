@@ -2583,7 +2583,7 @@ prefixes = [
 ]
 
 [owners."feature.workload"]
-fragment = "crates/culprit-core/locales/workload"
+fragment = "crates/culprit-protocol/locales/workload"
 prefixes = [
   "window.comparison.",
   "window.reader.",
