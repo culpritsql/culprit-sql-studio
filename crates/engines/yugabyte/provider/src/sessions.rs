@@ -15,10 +15,12 @@ pub(crate) async fn live(connector: &Connector, environment: Environment) -> Res
 
 pub(crate) async fn interrupt(
     connector: &Connector,
+    environment: Environment,
     target: &SessionActionTarget,
     action: SessionAction,
 ) -> Result<SessionActionOutcome> {
-    let budget = actions::budget();
+    let budget =
+        culprit_yugabyte_knowledge::family::session::actions::action_budget(environment, actions::ACTION_QUERIES)?;
     let mut reader = culprit_pgwire_host::ReadSession::new(connector.clone(), budget.clone());
     let result = actions::interrupt_from(&mut reader, &connector.host, connector.port, target, action, &budget).await;
     reader.finish(result).await
