@@ -76,7 +76,7 @@ pub(crate) fn age(taken_at: &str) -> Option<String> {
 
 /// "production", "staging", "development", "local": an environment as a word in a line.
 pub(crate) fn environment_word(environment: Environment) -> String {
-    t!("cli.environment", environment = format!("{environment:?}").to_lowercase())
+    t!("cli.environment", environment = environment.as_str())
 }
 
 /// "Estimated plan": a plan's kind as a label.
@@ -890,6 +890,18 @@ impl Out {
     }
 }
 
+#[derive(serde::Serialize)]
+struct QueryOperator<'a> {
+    op: &'static str,
+    object: Option<String>,
+    index: Option<String>,
+    predicate: Option<std::borrow::Cow<'a, str>>,
+    cost_share: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    time_share: Option<f64>,
+    warnings: &'a [culprit_model::plan::PlanWarning],
+}
+
 fn query_json_in(admitted: &culprit_core::ResolvedReport<'_>, q: &QueryStat) -> culprit_core::Result<Value> {
     let policy = SqlDisclosure::redacted(admitted.snapshot().engine());
     let report = admitted.wire();
@@ -901,24 +913,23 @@ fn query_json_in(admitted: &culprit_core::ResolvedReport<'_>, q: &QueryStat) -> 
         .transpose()?;
     let hot = view.and_then(|view| {
         use culprit_plans::view::{StepShare, hottest_step_in};
-        let (n, share) = hottest_step_in(culprit_core::analysis::plan_presentation::PlanInput::from_view(view).portable())?;
+        let input = culprit_core::analysis::plan_presentation::PlanInput::from_view(view);
+        let (node, share) = hottest_step_in(input.portable())?;
         let plan_policy = policy.for_owner(view.policy());
-        let (object, index) = plan_policy.plan_labels(n);
-        let mut operator = json!({
-            "op": format!("{:?}", n.kind),
-            "object": object,
-            "index": index,
-            "predicate": n.predicate.as_deref().map(|sql| plan_policy.expression(sql)),
-            "cost_share": match share {
-                StepShare::EstimatedCost(cost) => Some(cost),
-                StepShare::MeasuredTime { .. } => culprit_core::analysis::plan_presentation::PlanInput::from_view(view).step_share(n),
-            },
-            "warnings": n.warnings,
-        });
-        if let StepShare::MeasuredTime { share, .. } = share {
-            operator["time_share"] = json!(share);
-        }
-        Some(operator)
+        let (object, index) = plan_policy.plan_labels(node);
+        let (cost_share, time_share) = match share {
+            StepShare::EstimatedCost(cost) => (Some(cost), None),
+            StepShare::MeasuredTime { share, .. } => (input.step_share(node), Some(share)),
+        };
+        Some(QueryOperator {
+            op: node.kind.public_operator(),
+            object,
+            index,
+            predicate: node.predicate.as_deref().map(|sql| plan_policy.expression(sql)),
+            cost_share,
+            time_share,
+            warnings: &node.warnings,
+        })
     });
     Ok(json!({
         "id": q.id,

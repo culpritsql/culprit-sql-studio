@@ -2,6 +2,12 @@
 
 Each release's notes are its section below: the release workflow publishes them on GitHub, and the desktop app shows them when it offers the update. A release without a section here isn't drafted.
 
+## Unreleased
+
+### Changed
+
+- **CLI report JSON and exit codes.** Successful `scan`, `findings` and `analyze` commands now return `schema_version` 1 with `snapshot` and `findings` at the top level. `report_path` appears only for `scan` without `--full`. Update scripts that read a nested report or rely on an unversioned shape. When a named finding is still present, `verify` now exits with `3` instead of `2`, matching a triggered `--fail-on` threshold. Invalid command usage continues to exit with `2`.
+
 ## 0.6.5
 
 ### Added

@@ -35,6 +35,26 @@ pub enum NodeKind {
     Other,
 }
 
+impl NodeKind {
+    /// Public operator labels in redacted plans, CLI JSON and MCP summaries.
+    /// These identifiers predate the lower-case node kind used on the plan wire.
+    pub const fn public_operator(self) -> &'static str {
+        match self {
+            Self::Scan => "Scan",
+            Self::Seek => "Seek",
+            Self::Lookup => "Lookup",
+            Self::Join => "Join",
+            Self::Sort => "Sort",
+            Self::Aggregate => "Aggregate",
+            Self::Spool => "Spool",
+            Self::Parallelism => "Parallelism",
+            Self::Modify => "Modify",
+            Self::Compute => "Compute",
+            Self::Other => "Other",
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]

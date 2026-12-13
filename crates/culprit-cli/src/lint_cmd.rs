@@ -23,8 +23,7 @@ pub(crate) struct LintSqlArgs {
     /// Saved report or snapshot file to lint against (instead of the connection's latest scan).
     #[arg(long)]
     pub(crate) report: Option<PathBuf>,
-    /// Exit with code 3 if any finding is at least this severe (for CI).
-    #[arg(long, value_enum)]
+    #[arg(long, value_enum, help = culprit_model::t!("cli.scan.fail_on", code = crate::EXIT_FINDINGS.to_string()))]
     pub(crate) fail_on: Option<SeverityArg>,
 }
 

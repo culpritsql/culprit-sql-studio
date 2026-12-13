@@ -3,9 +3,7 @@ mod html;
 mod markdown;
 use crate::presentation::mask::{IdentityMasker, mask_finding_id_for_redaction};
 pub use culprit_core::export::{ExportFile, ExportFormat, ExportNote, ExportOptions};
-use culprit_core::{
-    Confidence, Environment, Finding, Plan, Report, ResolvedSnapshot, Result, Severity, engines::PlanView, t,
-};
+use culprit_core::{Confidence, Finding, Plan, Report, ResolvedSnapshot, Result, Severity, engines::PlanView, t};
 pub use culprit_plans::export::{file_stem, native_extension};
 pub(crate) use culprit_plans::export::{node_label_for_grammar, rows_phrase};
 pub use html::{finding_html_in, report_html_in};
@@ -144,10 +142,6 @@ fn finding_no_share_reason(
     )
 }
 
-fn environment_id(environment: Environment) -> String {
-    format!("{environment:?}").to_lowercase()
-}
-
 fn severity_id(severity: Severity) -> &'static str {
     match severity {
         Severity::High => "high",
@@ -208,7 +202,7 @@ pub(crate) fn exported_at() -> String {
 
 fn server_line(export: &ReportExport<'_>) -> String {
     let s = &export.published_report().snapshot;
-    t!("engine.export.server_line", product = &s.server.product, environment = environment_id(s.environment))
+    t!("engine.export.server_line", product = &s.server.product, environment = s.environment.as_str())
 }
 
 #[cfg(test)]
