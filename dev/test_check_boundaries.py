@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import call, patch
 
 
+from test_boundary_pgwire import PgwireBoundaryTests
 from test_signature_probes import SignatureProbeTests  # Run external signature probes in the standing gate.
 
 SPEC = importlib.util.spec_from_file_location("check_boundaries", Path(__file__).with_name("check-boundaries.py"))
