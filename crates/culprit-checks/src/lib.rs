@@ -40,6 +40,8 @@ pub mod stale_statistics;
 pub mod summary;
 pub mod temporary_work;
 pub mod temporary_work_evidence;
+#[cfg(test)]
+mod test_grammar;
 pub mod unstable_query;
 pub mod untrusted_constraint;
 pub mod views;
