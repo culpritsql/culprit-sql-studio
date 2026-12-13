@@ -1,6 +1,5 @@
 #[cfg(test)]
 use crate::value::Rec;
-pub(crate) use culprit_mssql_knowledge::query_store::runtime_fields::columns;
 #[cfg(test)]
 pub(crate) fn with_nullable_columns(row: &Rec) -> Rec {
     use crate::value::Val;
