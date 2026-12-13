@@ -33,6 +33,10 @@ async fn original_table_catalog_states_share_the_scan_interpretation_without_cur
         assert_table_metadata_capture(&capture, &source, &records);
         let analysis = collected_resources::table_full_text(&capture).unwrap();
         assert_eq!(analysis.context.source, source);
+        assert_eq!(
+            serde_json::to_value(&analysis).unwrap(),
+            serde_json::json!({"context": &analysis.context, "report": &*analysis.report})
+        );
         assert_eq!(analysis.report.native_rows, Some(records.len() as u32));
         assert_eq!(analysis.report.observed_rows, records.len() as u32);
         assert_eq!(

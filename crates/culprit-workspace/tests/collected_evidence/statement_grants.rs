@@ -62,6 +62,10 @@ async fn archived_native_entries_reuse_the_scan_view_with_exact_capture_context_
         )
         .unwrap();
         assert_eq!(serde_json::to_value(&pure).unwrap(), serde_json::to_value(&analysis.report).unwrap());
+        assert_eq!(
+            serde_json::to_value(&analysis).unwrap(),
+            serde_json::json!({"context": &analysis.context, "report": &pure})
+        );
         assert_eq!(analysis.context.records.len(), records.len());
         assert_eq!(analysis.report.entries.len(), records.len());
         assert!(analysis.context.read_gaps.is_empty());
