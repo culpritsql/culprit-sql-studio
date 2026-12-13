@@ -24,8 +24,8 @@ use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop,
 use culprit_mssql_portable::capture::MssqlFocusedRecipeKind;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::{
-    ActivitySnapshotDescription, CollectionSubject, DiagnosticCaptureRef, NativeReadContext, NativeRecordIdentity,
-    SampleHistoryHeader, SourcePartition, SourceReadHeader,
+    CollectionSubject, DiagnosticCaptureRef, NativeReadContext, NativeRecordIdentity, SampleHistoryHeader,
+    SourcePartition,
 };
 
 use super::MssqlFact;
@@ -59,25 +59,7 @@ pub(crate) trait MssqlCaptureFact {
         header: &SampleHistoryHeader,
         row: &ResourceMeasurement,
     ) -> bool;
-    fn is_valid_focused_blocking_scope(
-        &self,
-        _snapshot: &ActivitySnapshotDescription,
-        _result: &ActivityBlockingFocusResult,
-    ) -> bool;
-    fn is_valid_activity_source_read_header(
-        &self,
-        _snapshot: &ActivitySnapshotDescription,
-        _header: &SourceReadHeader,
-    ) -> bool;
-    fn is_valid_activity_source_read_source(
-        &self,
-        _source: &CollectionDescription,
-        _snapshot: &ActivitySnapshotDescription,
-        _header: &SourceReadHeader,
-    ) -> bool;
-    fn accepts_activity_row(&self, _row: &ActivityObservation) -> bool;
     fn snapshot_collection(&self, snapshot: &StateSnapshotDescription) -> TelemetryCollection;
-    fn activity_blocking_result(&self) -> Option<&crate::telemetry::ActivityBlockingFocusResult>;
     fn scope_activity_focus(&self) -> Option<&ActivityRequestFocus>;
     fn scope_diagnostic_focus(&self) -> Option<DiagnosticFocus>;
     fn scope_focus_key(&self) -> culprit_model::error::Result<Option<String>>;
@@ -100,8 +82,6 @@ pub(crate) trait MssqlCaptureFact {
     fn selection_activity_focus(&self) -> Option<&ActivityRequestFocus>;
     fn selection_requires_authenticated_parent(&self) -> bool;
     fn selection_diagnostic_focus(&self, dataset: SnapshotDataset) -> Option<DiagnosticFocus>;
-    fn is_recorded_execution_selection(&self, _dataset: SnapshotDataset) -> bool;
-    fn matches_recorded_execution_scope(&self, _dataset: SnapshotDataset, _scope: &DiagnosticScope) -> bool;
     fn accepts_retained_operational_row(&self, snapshot: &StateSnapshotDescription, row: &crate::Observation) -> bool;
     fn accepts_scoped_operational_row(
         &self,
@@ -221,35 +201,6 @@ impl MssqlCaptureFact for MssqlFact {
             }
     }
 
-    fn is_valid_focused_blocking_scope(
-        &self,
-        _snapshot: &ActivitySnapshotDescription,
-        _result: &ActivityBlockingFocusResult,
-    ) -> bool {
-        false
-    }
-
-    fn is_valid_activity_source_read_header(
-        &self,
-        _snapshot: &ActivitySnapshotDescription,
-        _header: &SourceReadHeader,
-    ) -> bool {
-        false
-    }
-
-    fn is_valid_activity_source_read_source(
-        &self,
-        _source: &CollectionDescription,
-        _snapshot: &ActivitySnapshotDescription,
-        _header: &SourceReadHeader,
-    ) -> bool {
-        false
-    }
-
-    fn accepts_activity_row(&self, _row: &ActivityObservation) -> bool {
-        false
-    }
-
     fn snapshot_collection(&self, snapshot: &StateSnapshotDescription) -> TelemetryCollection {
         let dataset = match self {
             Self::FocusedRequestMemoryScope { .. } => SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
@@ -274,10 +225,6 @@ impl MssqlCaptureFact for MssqlFact {
             _ => snapshot.dataset,
         };
         TelemetryCollection::Snapshot(dataset)
-    }
-
-    fn activity_blocking_result(&self) -> Option<&crate::telemetry::ActivityBlockingFocusResult> {
-        None
     }
 
     fn scope_activity_focus(&self) -> Option<&ActivityRequestFocus> {
@@ -838,14 +785,6 @@ impl MssqlCaptureFact for MssqlFact {
             }
             _ => None,
         }
-    }
-
-    fn is_recorded_execution_selection(&self, _dataset: SnapshotDataset) -> bool {
-        false
-    }
-
-    fn matches_recorded_execution_scope(&self, _dataset: SnapshotDataset, _scope: &DiagnosticScope) -> bool {
-        false
     }
 
     fn accepts_retained_operational_row(&self, snapshot: &StateSnapshotDescription, row: &crate::Observation) -> bool {

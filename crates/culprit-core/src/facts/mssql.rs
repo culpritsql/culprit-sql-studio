@@ -217,9 +217,6 @@ pub(crate) trait MssqlHostFact {
         &self,
         source: &CollectionDescription,
     ) -> Option<(FocusedRequestMembership, &ActivityObservation)>;
-    fn as_cluster_health(&self) -> Option<&culprit_mysql_knowledge::galera::ClusterHealth>;
-    fn as_multixact(&self) -> Option<&culprit_postgres_knowledge::maintenance::FreezeAge>;
-    fn as_file_health(&self) -> Option<&culprit_sqlite_knowledge::file::SqliteFileHealth>;
     fn is_valid_sample(&self) -> bool;
     fn matches_sample_key(&self, key: &str) -> bool;
     fn matches_sample_source(&self, source: &str) -> bool;
@@ -234,8 +231,6 @@ pub(crate) trait MssqlHostFact {
         Self: Sized;
     fn is_valid_jobs_read(&self) -> bool;
     fn jobs_context(&self) -> Option<&NativeReadContext>;
-    fn maintenance_progress(&self) -> Option<&MaintenanceProgressSnapshot>;
-    fn maintenance_progress_mut(&mut self) -> Option<&mut MaintenanceProgressSnapshot>;
     fn singleton_envelope(&self) -> Option<(&str, culprit_model::MeasurementScope)>;
     fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool;
     fn matches_current_request_work_snapshot(
@@ -243,13 +238,6 @@ pub(crate) trait MssqlHostFact {
         profile: CurrentRequestWorkProfile,
         context: &NativeReadContext,
         result: &FocusedRequestResult,
-    ) -> bool;
-    fn is_maintenance_progress_sample(&self) -> bool;
-    fn fits_maintenance_progress_source(&self, _source: &CollectionDescription) -> bool;
-    fn matches_maintenance_progress_snapshot(
-        &self,
-        _context: &NativeReadContext,
-        _result: &FocusedRequestResult,
     ) -> bool;
 }
 
@@ -272,18 +260,6 @@ impl MssqlHostFact for MssqlFact {
             }
             _ => None,
         }
-    }
-
-    fn as_cluster_health(&self) -> Option<&culprit_mysql_knowledge::galera::ClusterHealth> {
-        None
-    }
-
-    fn as_multixact(&self) -> Option<&culprit_postgres_knowledge::maintenance::FreezeAge> {
-        None
-    }
-
-    fn as_file_health(&self) -> Option<&culprit_sqlite_knowledge::file::SqliteFileHealth> {
-        None
     }
 
     fn is_valid_sample(&self) -> bool {
@@ -527,14 +503,6 @@ impl MssqlHostFact for MssqlFact {
         }
     }
 
-    fn maintenance_progress(&self) -> Option<&MaintenanceProgressSnapshot> {
-        None
-    }
-
-    fn maintenance_progress_mut(&mut self) -> Option<&mut MaintenanceProgressSnapshot> {
-        None
-    }
-
     fn singleton_envelope(&self) -> Option<(&str, culprit_model::MeasurementScope)> {
         use crate::source_id;
         use culprit_model::MeasurementScope;
@@ -586,22 +554,6 @@ impl MssqlHostFact for MssqlFact {
             }
             _ => false,
         }
-    }
-
-    fn is_maintenance_progress_sample(&self) -> bool {
-        false
-    }
-
-    fn fits_maintenance_progress_source(&self, _source: &CollectionDescription) -> bool {
-        false
-    }
-
-    fn matches_maintenance_progress_snapshot(
-        &self,
-        _context: &NativeReadContext,
-        _result: &FocusedRequestResult,
-    ) -> bool {
-        false
     }
 }
 
