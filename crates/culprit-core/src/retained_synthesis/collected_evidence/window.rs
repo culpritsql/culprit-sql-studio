@@ -6,7 +6,7 @@ use super::{
     invalid, output_size_error, populations, prepare_population, validation,
 };
 use crate::evidence::NativeProjection;
-use crate::{CollectedQueryWindowAnalysis, CollectedWindowComparison, CollectedWindowSection, telemetry::*};
+use crate::{CollectedQueryWindowAnalysis, CollectedWindowComparison, CollectedWindowSection};
 use culprit_evidence::original_projection::{
     OriginalProjection,
     window::{
@@ -167,10 +167,9 @@ fn section(
         ))
         .map_err(|_| locate_error!(invalid()))?,
     );
-    let originals = parts.iter().map(|part| part.original).collect::<Vec<_>>();
     let catalog = parts[0].catalog.clone();
     let engine = RetainedAccess::resolve(roster, original.source().target.engine())?;
-    let (prepared, comparison) = comparison::prepare(parts, &originals, &observed, engine, check)?;
+    let (prepared, comparison) = comparison::prepare(parts, &observed, engine, check)?;
     let policy = AnalysisPolicy {
         analysis_key: &analysis_key,
         pipeline,

@@ -271,7 +271,7 @@ fn workload(
         limitations.push(limit(None, CollectedAnalysisLimit::RuntimeDenominatorUnavailable));
         return Ok(None);
     };
-    let hours = validation::hours(&history.interval.from, &history.interval.until)?;
+    let hours = culprit_evidence::original_projection::window::hours(&history.interval.from, &history.interval.until)?;
     Ok(Some(Workload {
         population: match population {
             CollectedQueryPopulation::Population { identity } => Some(identity.clone()),

@@ -1,7 +1,7 @@
 //! Native scope and available definition bindings for retained windows.
-use super::{OriginalProjection, Result, TelemetryRecord, validation};
+use super::{OriginalProjection, Result, validation};
 use crate::evidence::NativeProjection;
-use crate::telemetry::ExportedRecord;
+use crate::telemetry::{ExportedRecord, TelemetryRecord};
 use culprit_evidence::original_projection::window::{NativeInterval, sections::DefinitionKey};
 use culprit_protocol::SourcePartition;
 

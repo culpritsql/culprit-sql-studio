@@ -1,6 +1,6 @@
 //! Compare whole, contiguous native intervals using the original measurement populations.
 //! The caller owns native grouping and plan binding. A missing population is never zero.
-use super::{PreparedPopulation, invalid};
+use super::{Population, PreparedPopulation, Query, invalid, time};
 use chrono::{DateTime, FixedOffset};
 use culprit_model::{
     Result,
@@ -9,7 +9,7 @@ use culprit_model::{
     locate_error,
     native_counters::MAX_EXACT_COUNT,
     time::canonical_time,
-    workload::{PlanVariant, QueryStat, TimelineSource, Workload},
+    workload::{PlanVariant, TimelineSource},
 };
 use culprit_protocol::{CollectedComparisonGap, CollectedWindowInput, PublishedResourceWindow};
 use std::collections::{BTreeMap, BTreeSet};
@@ -109,10 +109,6 @@ impl PeriodSelection {
     }
 }
 
-fn time(value: &str) -> Result<DateTime<FixedOffset>> {
-    DateTime::parse_from_rfc3339(value).map_err(|_| locate_error!(invalid()))
-}
-
 /// Comparison requires one whole continuous chain. A missing interval is not zero workload.
 fn native_boundaries<'a>(
     inputs: impl ExactSizeIterator<Item = &'a CollectedWindowInput>,
@@ -155,9 +151,6 @@ fn retain_boundary(
     }
     Ok(())
 }
-
-type Population<P, C, R, W> = PreparedPopulation<Workload<P, C, PlanVariant<R>, W>>;
-type Query<P, C, R, W> = QueryStat<P, C, PlanVariant<R>, W>;
 
 fn queries<P, C, R, W>(prepared: &Population<P, C, R, W>) -> BTreeMap<&str, &Query<P, C, R, W>> {
     prepared.workload.iter().flat_map(|workload| &workload.queries).map(|query| (query.id.as_str(), query)).collect()

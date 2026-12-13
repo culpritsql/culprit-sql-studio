@@ -1,7 +1,7 @@
 //! A section may join only adjoining intervals of one qualified population and catalog.
 //! Native definitions stay borrowed. An available body can contradict a prior body with
 //! the same key, but a missing body cannot establish a conflict or repair a missing ID.
-use super::{OriginalProjection, OriginalProjectionTypes, PreparedPopulation, invalid};
+use super::{OriginalProjection, OriginalProjectionTypes, PreparedPopulation, invalid, time};
 use chrono::{DateTime, FixedOffset};
 use culprit_model::{Result, derived_diagnosis::CollectedQueryPopulation, locate_error};
 use culprit_protocol::{
@@ -68,7 +68,6 @@ impl<'a, D: OriginalProjectionTypes, W, C> PopulationWindows<'a, D, W, C> {
             read_complete: original.is_read_complete(),
             queries: prepared.query_inputs.clone(),
         };
-        let time = |value: &str| DateTime::parse_from_rfc3339(value).map_err(|_| locate_error!(invalid()));
         let from = time(&input.interval.from)?;
         let until = time(&input.interval.until)?;
         if until <= from {

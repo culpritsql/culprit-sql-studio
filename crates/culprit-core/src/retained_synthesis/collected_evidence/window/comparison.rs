@@ -1,19 +1,19 @@
 //! The native merge owner composes the periods and the full retained workload exactly once.
 use super::{
-    CollectedWindowComparison, OriginalProjection, Part, PreparedPopulation, PublishedResourceWindow, Result,
-    RetainedAccess, invalid, merge, selection,
+    CollectedWindowComparison, Part, PreparedPopulation, PublishedResourceWindow, Result, RetainedAccess, invalid,
+    merge, selection,
 };
-use crate::evidence::NativeProjection;
 use culprit_evidence::original_projection::window::comparison::{PeriodSelection, RULES_VERSION};
 use culprit_model::{changes::CompareOptions, locate_error};
+use merge::NativeInputs;
 
 pub(super) fn prepare(
     mut parts: Vec<Part<'_>>,
-    originals: &[&dyn OriginalProjection<NativeProjection>],
     observed: &PublishedResourceWindow,
     engine: RetainedAccess<'_>,
     check: &dyn Fn() -> Result<()>,
 ) -> Result<(PreparedPopulation, CollectedWindowComparison)> {
+    let native = NativeInputs::from_parts(&parts)?;
     let first = parts.first().ok_or_else(|| locate_error!(invalid()))?;
     let mut comparison = CollectedWindowComparison {
         rules_version: RULES_VERSION.into(),
@@ -30,10 +30,7 @@ pub(super) fn prepare(
         &mut comparison.gaps,
     )?
     else {
-        return Ok((
-            merge::prepare(parts.into_iter().map(|part| part.prepared), originals, observed, engine)?,
-            comparison,
-        ));
+        return Ok((native.prepare(parts.into_iter().map(|part| part.prepared), observed, engine)?, comparison));
     };
     let recent_parts = parts.split_off(periods.recent);
     let baseline_parts = parts.split_off(periods.baseline);
@@ -52,7 +49,7 @@ pub(super) fn prepare(
     }
     populations.extend([before, after]);
     check()?;
-    Ok((merge::prepare(populations, originals, observed, engine)?, comparison))
+    Ok((native.prepare(populations, observed, engine)?, comparison))
 }
 
 fn merge_parts(
@@ -60,6 +57,6 @@ fn merge_parts(
     observed: &PublishedResourceWindow,
     engine: RetainedAccess<'_>,
 ) -> Result<PreparedPopulation> {
-    let originals = parts.iter().map(|part| part.original).collect::<Vec<_>>();
-    merge::prepare(parts.into_iter().map(|part| part.prepared), &originals, observed, engine)
+    let native = NativeInputs::from_parts(&parts)?;
+    native.prepare(parts.into_iter().map(|part| part.prepared), observed, engine)
 }
