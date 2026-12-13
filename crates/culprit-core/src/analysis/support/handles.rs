@@ -6,10 +6,12 @@ use culprit_model::engine_access::CheckPlans;
 use culprit_check_kit::statement_handle::{Handle, TableAccess, TableTarget};
 
 pub(crate) fn table_target(snapshot: &Snapshot, schema: &str, table: &str) -> TableTarget {
-    let mut candidates = snapshot.tables.iter().filter(|row| row.name.eq_ignore_ascii_case(table));
-    let unambiguous =
-        candidates.next().is_some_and(|row| row.schema.eq_ignore_ascii_case(schema)) && candidates.next().is_none();
-    TableTarget::new(&snapshot.server.database, schema, table, unambiguous)
+    TableTarget::from_catalog(
+        &snapshot.server.database,
+        schema,
+        table,
+        snapshot.tables.iter().map(|row| (row.schema.as_str(), row.name.as_str())),
+    )
 }
 
 /// A table match keeps its position in the original workload even when earlier queries were filtered.

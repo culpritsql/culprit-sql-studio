@@ -3,11 +3,8 @@
 //! last-page contention on indexes, constraints the optimizer can't trust, missing histograms, non-HOT updates and
 //! table bloat. Pure functions of the snapshot; each says plainly what its engine measures.
 
-pub(crate) use crate::analysis::support::{
-    check_monitoring_query, check_queries_touching, log_lock_waits, query_handle_of,
-};
+pub(crate) use crate::analysis::support::{log_lock_waits, query_handle_of};
 pub(crate) use crate::{Finding, QueryStat, SnapshotDraft as Snapshot};
-pub(crate) use culprit_check_kit::statement_handle::first_verb;
 #[cfg(test)]
 pub(crate) use culprit_model::Severity;
 #[cfg(test)]

@@ -112,6 +112,19 @@ impl TableTarget {
         Self { database: database.to_owned(), schema: schema.to_owned(), table: table.to_owned(), unambiguous }
     }
 
+    /// Only a unique name in this database can bind an unqualified reference.
+    pub fn from_catalog<'a>(
+        database: &str,
+        schema: &str,
+        table: &str,
+        names: impl Iterator<Item = (&'a str, &'a str)>,
+    ) -> Self {
+        let mut candidates = names.filter(|(_, name)| name.eq_ignore_ascii_case(table));
+        let unambiguous = candidates.next().is_some_and(|(owner, _)| owner.eq_ignore_ascii_case(schema))
+            && candidates.next().is_none();
+        Self::new(database, schema, table, unambiguous)
+    }
+
     pub fn schema_table(&self) -> (&str, &str) {
         (&self.schema, &self.table)
     }

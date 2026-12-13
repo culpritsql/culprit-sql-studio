@@ -20,6 +20,7 @@ pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnaly
     culprit_check_kit::engine_policy::EngineAnalysisPolicy {
         id: &portable::ID,
         statements: culprit_postgres_knowledge::settings::STATEMENT_POLICY,
+        large_value_advice: Some(&culprit_postgres_knowledge::json_columns::ADVICE),
         assess_statistics: culprit_postgres_knowledge::stale_statistics::assess,
         modify_existing_index: culprit_postgres_knowledge::index_advice::modify_existing_index,
         plan: &PLAN_ANALYSIS_POLICY,
@@ -129,10 +130,6 @@ impl NativeEngineSpec for Postgres {
             inspect_slot: Some(portable::advice_fragments::family::slot_inspection_sql),
             ..Default::default()
         }
-    }
-
-    fn large_value_advice(&self) -> Option<&'static culprit_check_kit::table_advice::NativeTableAdvice> {
-        Some(&culprit_postgres_knowledge::json_columns::ADVICE)
     }
 
     fn prepared_owner_checks<'a>(

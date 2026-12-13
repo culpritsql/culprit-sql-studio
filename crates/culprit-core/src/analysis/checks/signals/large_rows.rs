@@ -1,13 +1,11 @@
-//! Supply admitted statement-to-table links and optional owner advice to the large-row check.
+//! Bind table advice to the same admitted scan and policies as the workload checks.
 
-use super::{Category, CheckInfo, Finding, check_monitoring_query, check_queries_touching, first_verb, t};
+use super::{Category, CheckInfo, Finding, t};
 use crate::analysis::evidence::Requirement as Evidence;
 #[cfg(test)]
 use crate::{QueryStat, SnapshotDraft as Snapshot};
-use culprit_check_kit::{Contributed, Scan};
-use culprit_checks::large_rows::{LargeRowsDiagnosis, StatementLink};
-#[cfg(test)]
-use culprit_checks::large_rows::{StatementUse, TableContext};
+use culprit_check_kit::Scan;
+use culprit_checks::large_rows::LargeRowsDiagnosis;
 
 const ID: &str = "large-rows";
 
@@ -28,36 +26,20 @@ check!(
     evidence = &[Evidence::Tables(culprit_check_kit::evidence::requirements::TableMeasure::RowSize)],
 );
 
-pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &culprit_model::SnapshotBase) -> LargeRowsDiagnosis {
-    let snapshot = source.wire();
-    let plans = crate::CheckEngines::Admitted(source.roster()).plans();
-    let grammar = source.engine().grammar();
-    let links = snapshot
-        .tables
-        .iter()
-        .enumerate()
-        .filter(|(_, table)| table.lob_bytes.is_some())
-        .map(|(position, table)| {
-            let queries = check_queries_touching(snapshot, &table.schema, &table.name, grammar, Some(plans))
-                .filter(|row| !check_monitoring_query(row.query, row.plan, source.engine().spec()))
-                .map(|row| StatementLink { position: row.position, writes: writes_rows(&row.query.text) })
-                .collect();
-            (position, queries)
-        })
-        .collect();
+pub(crate) fn bind<'a>(
+    source: crate::ResolvedSnapshot<'a>,
+    base: &culprit_model::SnapshotBase,
+) -> LargeRowsDiagnosis<'a> {
     LargeRowsDiagnosis::bind(
         culprit_model::CheckId::parse(ID).expect("declared check ID"),
-        Contributed::new(crate::analysis::portable::scan_origin(source, base), links),
-        crate::native_spec(source.engine()).large_value_advice(),
+        crate::analysis::portable::scan_origin(source, base),
+        source.plans(),
+        source.policies(),
     )
 }
 
 fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
-}
-
-fn writes_rows(text: &str) -> bool {
-    first_verb(text).is_some_and(|(_, word)| word != "select")
 }
 
 #[cfg(test)]
@@ -80,11 +62,10 @@ pub(crate) fn restate_large_rows_in(
         .iter()
         .map(|query| {
             let position = snapshot.queries().iter().position(|row| std::ptr::eq(row, *query))?;
-            let portable = base.workload.as_ref()?.queries.get(position)?;
-            Some(StatementUse { query: portable, writes: writes_rows(&query.text) })
+            base.workload.as_ref()?.queries.get(position)
         })
         .collect::<Option<Vec<_>>>()?;
-    let context = TableContext {
+    let context = culprit_checks::large_rows::TableContext {
         profile,
         server: &base.server,
         columns: &base.columns,
