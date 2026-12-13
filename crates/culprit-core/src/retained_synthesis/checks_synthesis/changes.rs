@@ -1,14 +1,13 @@
 //! Bind the selected configuration originals to the installed native history evaluator.
 use super::{
-    DerivedChange, EngineAccess, EngineId, OutputBudget, Result, RetainedAccess, SettingNature, SnapshotDataset,
-    TelemetryRecord,
+    DerivedChange, EngineAccess, EngineId, OutputBudget, Result, RetainedAccess, SettingNature, TelemetryRecord,
 };
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::collected_evidence::catalogs;
 use culprit_evidence::original_projection::state::complete_catalog;
 use culprit_evidence::original_projection::{
     OriginalProjection, SelectedOriginals,
-    settings::{Comparison, ComparisonPlan, Configurations, Selection, SettingsSource},
+    settings::{Comparison, ComparisonPlan, Configurations, Selection},
 };
 use culprit_model::derived_diagnosis::DerivedContextIssue;
 use culprit_protocol::{IncidentDatabaseSelector, derived_diagnosis::DerivedDiagnosisDescription};
@@ -17,18 +16,7 @@ pub(super) fn select<'a>(
     selection: &SelectedOriginals<'a, NativeProjection>,
     engine: RetainedAccess<'_>,
 ) -> Result<ComparisonPlan<'a, NativeProjection>> {
-    let selected = Selection::select(selection, |original| {
-        let source = original.source();
-        let header = catalogs::selection::catalog_snapshot(source)
-            .filter(|header| header.dataset == SnapshotDataset::Settings)?;
-        Some(SettingsSource {
-            name: &source.source,
-            partition: &source.partition,
-            observed_from: &header.observed_from,
-            observed_until: &header.observed_until,
-            qualified: catalogs::selection::same_scope_with(selection.primary(), original, engine),
-        })
-    })?;
+    let selected = Selection::select(selection, catalogs::selection::policy(engine))?;
     for endpoint in selected.endpoints() {
         crate::retained_synthesis::original_projection::verified_range(endpoint)?;
     }

@@ -33,15 +33,7 @@ impl CatalogCutoff {
             .map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))
     }
 
-    pub fn admit(
-        self,
-        until: &str,
-        same_scope: bool,
-        role: CatalogRole,
-    ) -> std::result::Result<DateTime<FixedOffset>, Issue> {
-        if !same_scope {
-            return Err(Issue::UnqualifiedCatalogScope);
-        }
+    pub fn admit(self, until: &str, role: CatalogRole) -> std::result::Result<DateTime<FixedOffset>, Issue> {
         let until = DateTime::parse_from_rfc3339(until).map_err(|_| Issue::UnknownCatalogClock)?;
         if matches!(role, CatalogRole::Companion) && until > self.at {
             return Err(Issue::CatalogNotRetainedAsOf);
@@ -88,7 +80,11 @@ impl<'a, Original: ?Sized, Dataset: Eq + Copy> CatalogHeads<'a, Original, Datase
         until: &str,
         same_scope: bool,
     ) -> Result<()> {
-        let until = match self.as_of.admit(until, same_scope, CatalogRole::Companion) {
+        if !same_scope {
+            self.issue(Issue::UnqualifiedCatalogScope);
+            return Ok(());
+        }
+        let until = match self.as_of.admit(until, CatalogRole::Companion) {
             Ok(until) => until,
             Err(issue) => {
                 self.issue(issue);

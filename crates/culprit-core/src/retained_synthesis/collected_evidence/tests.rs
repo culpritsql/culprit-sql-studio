@@ -298,6 +298,59 @@ fn snapshot_source(
     }
 }
 
+fn local_settings(target: CollectionTarget) -> CollectionDescription {
+    let member = SharedResourceIdentity {
+        engine: target.engine(),
+        kind: SharedResourceKind::Node,
+        namespace: NativeIdentity::new("cluster"),
+        native: NativeIdentity::new("node-1"),
+    };
+    let mut source = snapshot_source(target, "settings", SnapshotDataset::Settings, 0);
+    source.partition = SourcePartition::InstanceLocal { member: Some(member), epoch: Some("generation-1".into()) };
+    source
+}
+
+#[test]
+fn shared_cluster_catalogs_do_not_make_settings_portable_across_nodes() {
+    let engine = culprit_portable_roster::engine_ids::YUGABYTE;
+    let roster = culprit_portable_roster::builtin_roster();
+    let policy = catalogs::selection::policy(RetainedAccess::resolve(&roster, engine.clone()).unwrap());
+    let mut database =
+        culprit_model::identity::DatabaseIdentity::server(engine, "orders", "cluster.example.test", 5433, None);
+    database.incarnation = Some("orders-owner".into());
+    let primary = local_settings(database.into());
+    let tables = snapshot_source(primary.target.clone(), "tables", SnapshotDataset::Tables, 0);
+    let global_settings = snapshot_source(primary.target.clone(), "settings", SnapshotDataset::Settings, 0);
+    assert!(policy.qualify(&primary, &tables).is_some());
+    assert!(policy.qualify(&primary, &global_settings).is_none());
+    assert!(policy.qualify(&primary, &primary).is_some());
+    let mut other = primary.clone();
+    let SourcePartition::InstanceLocal { epoch, .. } = &mut other.partition else { unreachable!() };
+    *epoch = Some("generation-2".into());
+    assert!(other.partition_is_consistent());
+    assert!(policy.qualify(&primary, &other).is_none());
+}
+
+#[test]
+fn only_the_history_acquisition_can_qualify_settings_from_a_specific_local_owner() {
+    let (mut primary, _) = captures::orders_history();
+    let roster = culprit_portable_roster::builtin_roster();
+    let policy = catalogs::selection::policy(RetainedAccess::resolve(&roster, primary.target.engine()).unwrap());
+    let mut local = local_settings(primary.target.clone());
+    let SourceObservation::QueryHistory(history) = &mut primary.observation else { unreachable!() };
+    history.acquisition_owner = None;
+    assert!(policy.qualify(&primary, &local).is_none());
+    let SourceObservation::QueryHistory(history) = &mut primary.observation else { unreachable!() };
+    let mut acquisition = local.snapshot_read_context().unwrap();
+    acquisition.database_writable = Some(true);
+    history.acquisition_owner = Some(Box::new(acquisition));
+    assert!(policy.qualify(&primary, &local).is_some());
+    let SourcePartition::InstanceLocal { member: Some(node), .. } = &mut local.partition else { unreachable!() };
+    node.native = NativeIdentity::new("node-2");
+    assert!(local.partition_is_consistent());
+    assert!(policy.qualify(&primary, &local).is_none());
+}
+
 #[tokio::test]
 async fn standalone_catalog_keeps_tables_with_an_unqualified_partial_companion() {
     let mut pg = culprit_model::identity::DatabaseIdentity::server(
