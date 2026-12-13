@@ -150,6 +150,7 @@ pub mod connection_outcomes;
 pub mod incident_history;
 
 pub mod hot_updates;
+pub mod index_advice;
 pub mod jit_overhead;
 
 pub mod table_bloat;

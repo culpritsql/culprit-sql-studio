@@ -1,5 +1,6 @@
 //! Native advice for the file database. The host supplies the admitted name and binds the advice.
-use culprit_model::{ServerInfo, key, t};
+use culprit_check_kit::index_remedy::{ExistingIndexAdvice, ExistingIndexChange};
+use culprit_model::{key, t};
 
 pub const REPLICATION_EMPTY: &str = key!("view.dashboard.replication.none_sqlite");
 pub const WAIT_UNAVAILABLE: &str = key!("view.dashboard.waits.sqlite");
@@ -14,23 +15,22 @@ pub fn table_ddl_source(is_virtual: bool) -> culprit_model::catalog::TableDdlSou
     }
 }
 
-pub enum ExistingIndexChange {
-    Separate { reason: String },
-    Restore { sql: culprit_model::AdviceSql, summary: String },
-}
-
-pub fn existing_index_change(server: &ServerInfo, disabled: bool, name: &str, schema: &str) -> ExistingIndexChange {
-    if disabled {
-        use culprit_sqlite_portable::advice_fragments as sql;
-        let mut builder = culprit_model::AdviceSql::builder();
-        builder
-            .fragment(sql::REINDEX)
-            .qualified_object(&[schema, name], &sql::ADVICE_SYNTAX, culprit_model::AdviceIdentifierQuote::Engine)
-            .fragment(sql::SEMICOLON);
-        ExistingIndexChange::Restore { sql: builder.build(), summary: t!("common.bring_back.sqlite", index = name) }
-    } else {
-        ExistingIndexChange::Separate {
-            reason: t!("common.widen_index.no_include", engine = culprit_sqlite_portable::PROFILE.server_name(server)),
-        }
+pub fn modify_existing_index(change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
+    if !change.index.is_disabled {
+        return change.separate_index(|| {
+            t!("common.widen_index.no_include", engine = culprit_sqlite_portable::PROFILE.server_name(change.server()))
+        });
     }
+    use culprit_sqlite_portable::advice_fragments as sql;
+    let index = change.index;
+    let mut builder = culprit_model::AdviceSql::builder();
+    builder
+        .fragment(sql::REINDEX)
+        .qualified_object(
+            &[&index.schema, &index.name],
+            &sql::ADVICE_SYNTAX,
+            culprit_model::AdviceIdentifierQuote::Engine,
+        )
+        .fragment(sql::SEMICOLON);
+    change.restore(Some(builder.build().into()), t!("common.bring_back.sqlite", index = &index.name))
 }

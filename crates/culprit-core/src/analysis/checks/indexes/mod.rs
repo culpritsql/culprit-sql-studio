@@ -2,8 +2,8 @@
 pub(crate) use crate::analysis::support::counters_may_be_reset;
 pub(crate) use crate::analysis::support::{
     check_query_plan, counter_days_for_rate, counters_may_be_reset_in, counters_measure_a_day_in,
-    create_filtered_index_sql_in, drop_large_includes_in, large_includes_in, query_impact, severity_for_impact,
-    severity_for_time_of, since_phrase_in, supports_online_index_in, writes_per_day,
+    create_filtered_index_sql_in, large_includes_in, query_impact, severity_for_impact, severity_for_time_of,
+    since_phrase_in, supports_online_index_in, writes_per_day,
 };
 pub(crate) use crate::{Finding, IndexStat, QueryStat, SnapshotDraft as Snapshot};
 pub(crate) use culprit_model::finding::{Category, CheckInfo};
@@ -50,7 +50,7 @@ pub(crate) use unused_index::{UnusedIndexCheck, invalid_index_finding_id, unused
 pub(crate) const CHECKS: &[super::BuiltinCheck] =
     &[&MissingIndexCheck, &FilteredScanCheck, &UnusedIndexCheck, &DuplicateIndexCheck, &UnindexedFkCheck];
 
-pub(crate) use crate::engines::ExistingIndexAdvice as Widening;
+use culprit_check_kit::index_remedy::ExistingIndexAdvice;
 
 /// The one way Culprit widens an existing index: rebuild it with `include` added to its included columns, keeping
 /// everything else it is (unique or not, its filter, its keys in their order and direction, the columns it already
@@ -67,7 +67,7 @@ pub(crate) use crate::engines::ExistingIndexAdvice as Widening;
 /// `include` when it can. Used by the missing-index finding, the index advisor and the filtered-scan finding; a plan
 /// insight that wants an index to cover a lookup can use it too.
 #[cfg(test)]
-pub(crate) fn widen_index(snapshot: &Snapshot, existing: &IndexStat, include: &[String]) -> Widening {
+pub(crate) fn widen_index(snapshot: &Snapshot, existing: &IndexStat, include: &[String]) -> ExistingIndexAdvice {
     widen_index_in(snapshot, crate::analysis::test_engine_access(snapshot), existing, include)
 }
 
@@ -76,22 +76,13 @@ pub(crate) fn widen_index_in(
     access: culprit_model::engine_access::EngineAccess,
     existing: &IndexStat,
     include: &[String],
-) -> Widening {
-    widen_index_for(&snapshot.server, access, existing, include)
-}
-
-fn widen_index_for(
-    server: &culprit_model::ServerInfo,
-    access: culprit_model::engine_access::EngineAccess,
-    existing: &IndexStat,
-    include: &[String],
-) -> Widening {
-    let engine = access.resolved();
-    let Ok(server) = culprit_model::ResolvedServer::open(server, engine) else {
-        return Widening::Refused(t!("view.plan_advice.index.definitions_unavailable"));
-    };
-    let change = crate::engines::ExistingIndexChange::new(server, existing, include);
-    crate::native_spec(engine).modify_existing_index(&change)
+) -> ExistingIndexAdvice {
+    crate::engines::builtin_analysis_policies().modify_existing_index(
+        &snapshot.server,
+        access.resolved(),
+        &existing.base,
+        include,
+    )
 }
 
 /// [`widen_index`] as a fix: the statement, or, where none is safe, the sentence that says why and no SQL.
@@ -106,19 +97,7 @@ pub(crate) fn widen_fix_in(
     existing: &IndexStat,
     include: &[String],
 ) -> Fix {
-    widen_fix_for(&snapshot.server, access, existing, include)
-}
-
-fn widen_fix_for(
-    server: &culprit_model::ServerInfo,
-    access: culprit_model::engine_access::EngineAccess,
-    existing: &IndexStat,
-    include: &[String],
-) -> Fix {
-    match widen_index_for(server, access, existing, include) {
-        Widening::Applicable(fix) => fix,
-        Widening::Refused(why) => Fix { summary: why, sql: None, cost: None },
-    }
+    widen_index_in(snapshot, access, existing, include).into_fix()
 }
 
 /// A heavy statement needs only its own admitted plan. The catalog scan groups

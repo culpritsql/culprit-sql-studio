@@ -1,6 +1,7 @@
 //! Select indexable scans using admitted plans and measured or estimated selectivity.
 use super::catalog::SearchIndex;
 use super::filtered_scan::{leading_index, measured_keeps_few_in, plan_target_in, scan_rows_in};
+use culprit_check_kit::index_remedy::{CatalogIndex, IndexShape};
 use culprit_check_kit::predicate_columns::predicate_columns;
 use culprit_model::plan::{
     INDEX_KEEPS_AT_MOST, NodeKind, PlanNode, PortablePlan, condition_count, fixed_filtered_guess,
@@ -23,15 +24,36 @@ pub trait ScanCatalog {
     fn indexes(&self) -> impl Iterator<Item = SearchIndex<'_>>;
 
     /// A named plan reference cannot choose between competing captured definitions.
-    /// Keep the original position so a writer never needs to resolve a name again.
-    fn named_index(&self, schema: &str, table: &str, name: &str) -> Option<(usize, SearchIndex<'_>)> {
-        let mut candidates = self.indexes().enumerate().filter(|(_, row)| {
+    fn named_index(&self, schema: &str, table: &str, name: &str) -> Option<SearchIndex<'_>> {
+        let mut candidates = self.indexes().filter(|row| {
             row.index.schema.eq_ignore_ascii_case(schema)
                 && row.index.table.eq_ignore_ascii_case(table)
                 && row.index.name.eq_ignore_ascii_case(name)
         });
         let index = candidates.next()?;
         candidates.next().is_none().then_some(index)
+    }
+
+    /// Keep the original position on the scored definition for report references.
+    fn remedy_indexes(
+        &self,
+        shape: IndexShape<'_>,
+        grammar: &culprit_model::GrammarProfile,
+        asking: &[(&str, &str)],
+    ) -> Vec<CatalogIndex<'_>> {
+        self.indexes()
+            .enumerate()
+            .filter(|(_, row)| shape.targets(&row.index.schema, &row.index.table))
+            .map(|(position, row)| {
+                CatalogIndex::from_observation(
+                    position,
+                    row.index,
+                    row.layout.can_seek(shape.equality),
+                    grammar,
+                    asking,
+                )
+            })
+            .collect()
     }
 }
 

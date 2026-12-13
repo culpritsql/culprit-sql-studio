@@ -480,7 +480,7 @@ pub fn scan_rows_in(
         return separate_access();
     }
     if let Some(name) = &node.names.index {
-        let (_, definition) = catalog.named_index(schema, table, name.as_str())?;
+        let definition = catalog.named_index(schema, table, name.as_str())?;
         if definition.index.filter.is_some() {
             return separate_access();
         }

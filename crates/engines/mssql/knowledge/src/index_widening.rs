@@ -1,9 +1,52 @@
 //! SQL Server decisions for index changes, over already-qualified catalog and recommendation rows.
 
+use culprit_check_kit::index_remedy::{ExistingIndexAdvice, ExistingIndexChange};
 use culprit_model::{EngineRefusal, Fix, ResolvedServer, SqlIdent, format, t};
 
 use culprit_model::{AdviceFragment, AdviceIdentifierQuote::Engine, AdviceSql, AdviceSqlBuilder, SuggestedSql};
 use culprit_mssql_portable::{ID, PROFILE, advice_fragments as sql};
+
+pub fn modify_existing_index(change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
+    match mssql_widening(change) {
+        Ok(advice) => advice,
+        Err(_) => change.separate_index(|| t!("view.plan_advice.index.definitions_unavailable")),
+    }
+}
+
+fn mssql_widening(change: &ExistingIndexChange<'_>) -> culprit_model::error::Result<ExistingIndexAdvice> {
+    let index = change.index;
+    let schema = SqlIdent::new(&index.schema)?;
+    let table = SqlIdent::new(&index.table)?;
+    let name = SqlIdent::new(&index.name)?;
+    let target = IndexTarget { schema: &schema, table: &table, name: &name };
+    let keys = index
+        .columns
+        .iter()
+        .map(|key| {
+            let (column, descending) = key.strip_suffix(" DESC").map_or((key.as_str(), false), |column| (column, true));
+            Ok(IndexKey { column: SqlIdent::new(column)?, descending })
+        })
+        .collect::<culprit_model::error::Result<Vec<_>>>()?;
+    let identifiers =
+        |names: &[String]| names.iter().map(SqlIdent::new).collect::<culprit_model::error::Result<Vec<_>>>();
+    let includes = identifiers(&index.include)?;
+    let requested = identifiers(change.requested)?;
+    let existing = ExistingIndex {
+        target,
+        keys: &keys,
+        includes: &includes,
+        filter: index.filter.as_deref().map_or(IndexFilter::Unfiltered, IndexFilter::CatalogPredicate),
+        unique: index.is_unique,
+        clustered: index.is_clustered,
+        primary_key: index.is_primary_key,
+        disabled: index.is_disabled,
+        size_bytes: index.size_bytes,
+    };
+    Ok(match assess_widening(change.admitted_server(), &existing, &requested)? {
+        WideningDecision::Applicable(assessment) => ExistingIndexAdvice::Applicable(assessment.word()),
+        WideningDecision::Refused(refusal) => ExistingIndexAdvice::Refused(refusal.word(target, &requested)),
+    })
+}
 
 #[derive(Clone, Copy)]
 pub struct IndexTarget<'a> {

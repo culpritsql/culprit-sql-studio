@@ -21,6 +21,7 @@ pub mod frozen_capture;
 pub mod galera;
 pub mod group_replication;
 pub mod histograms;
+pub mod index_advice;
 pub mod instance;
 pub mod jobs;
 pub mod native_failures;

@@ -3,8 +3,8 @@ use super::{
     Snapshot, counters_may_be_reset, duplicate_index, filtered_scan, unindexed_fk, unused_index, watched_long_enough,
     widen_fix, widen_index, write_cost, write_cost_of,
 };
-use crate::engines::ExistingIndexAdvice as Widening;
 use culprit_check_kit::index_filter::{compared_to, filter_equalities, same_literal};
+use culprit_check_kit::index_remedy::ExistingIndexAdvice as Widening;
 use culprit_model::plan::NodeKind;
 mod filter_proof;
 mod usage_scope;

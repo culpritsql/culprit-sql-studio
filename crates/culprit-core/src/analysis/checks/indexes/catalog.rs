@@ -1,49 +1,17 @@
 //! Bind portable catalog decisions to the scan's exact rows and admitted SQL writer.
-use super::{NewIndexAdvice, Snapshot, Widening};
-use culprit_check_kit::index_remedy::{self, CatalogIndex, FilterEvidence, IndexFix, IndexShape};
+use super::{IndexCatalogRows, NewIndexAdvice, Snapshot};
+use culprit_check_kit::index_remedy::{self, IndexFix, IndexShape};
+use culprit_checks::indexes::filter_groups::ScanCatalog;
 use culprit_model::engine_access::EngineAccess;
 use culprit_model::workload::{QueryStat, Workload};
-
-fn catalog<'a>(
-    snapshot: &'a Snapshot,
-    shape: IndexShape<'_>,
-    linked: &[(&str, &str)],
-    access: EngineAccess,
-) -> Vec<CatalogIndex<'a>> {
-    snapshot
-        .indexes
-        .iter()
-        .enumerate()
-        .filter(|(_, row)| shape.targets(&row.schema, &row.table))
-        .map(|(row, index)| CatalogIndex {
-            row,
-            schema: &index.schema,
-            table: &index.table,
-            name: &index.name,
-            keys: index.key_names(),
-            include: &index.include,
-            filter: FilterEvidence::from_queries(
-                access.grammar(),
-                &index.table,
-                index.filter.as_deref(),
-                index.filter_facts.as_ref(),
-                linked,
-            ),
-            equality_usable: index.key_layout().can_seek(shape.equality),
-            is_disabled: index.is_disabled,
-            is_clustered: index.is_clustered,
-            is_primary_key: index.is_primary_key,
-            is_unique: index.is_unique,
-        })
-        .collect()
-}
 
 pub(crate) fn serving_index(
     snapshot: &Snapshot,
     shape: IndexShape<'_>,
     access: EngineAccess,
 ) -> Option<(usize, Vec<String>)> {
-    index_remedy::serving_index(&catalog(snapshot, shape, &[], access), shape)
+    let catalog = IndexCatalogRows::from_snapshot(snapshot);
+    index_remedy::serving_index(&catalog.remedy_indexes(shape, access.grammar(), &[]), shape)
 }
 
 pub(crate) fn table_gone<P, C, V, W>(
@@ -65,17 +33,16 @@ pub(crate) fn fix<P, C, V, W>(
     workload: Option<&Workload<P, C, V, W>>,
     linked: &[&QueryStat<P, C, V, W>],
     access: EngineAccess,
+    policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
 ) -> IndexFix {
     let statements: Vec<_> = linked.iter().map(|q| (q.id.as_str(), q.text.as_str())).collect();
-    let indexes = catalog(snapshot, shape, &statements, access);
+    let catalog = IndexCatalogRows::from_snapshot(snapshot);
+    let indexes = catalog.remedy_indexes(shape, access.grammar(), &statements);
     index_remedy::choose_fix(
         &indexes,
         shape,
         linked.len(),
-        |row, include| {
-            matches!(super::widen_index_in(snapshot, access, &snapshot.indexes[row], include), Widening::Applicable(_))
-        },
-        |row, include| super::widen_fix_in(snapshot, access, &snapshot.indexes[row], include),
+        |definition, include| policies.modify_existing_index(&snapshot.server, access.resolved(), definition, include),
         |keys, include, summary| {
             let gone = table_gone(snapshot, shape.table, workload, linked);
             NewIndexAdvice::for_catalog(snapshot, access, shape.schema, shape.table, gone)

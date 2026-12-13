@@ -1,5 +1,5 @@
 //! YugabyteDB: PostgreSQL's SQL grammar over DocDB's distributed LSM storage.
-use super::{ExistingIndexAdvice, ExistingIndexChange, NativeEngineSpec, OperationalDashboard, key, t};
+use super::{NativeEngineSpec, OperationalDashboard, key};
 use crate::retained_synthesis::collected_evidence::catalogs;
 
 use culprit_yugabyte_portable as portable;
@@ -9,6 +9,7 @@ pub(super) struct Yugabyte;
 pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnalysisPolicy =
     culprit_check_kit::engine_policy::EngineAnalysisPolicy {
         id: &portable::ID,
+        modify_existing_index: culprit_yugabyte_knowledge::index_advice::modify_existing_index,
         plan: &culprit_check_kit::engine_policy::PlanAnalysisPolicy::DEFAULT,
         brief_rules: &portable::BRIEF_RULES,
         non_config_settings: &["datfrozenxid_age", culprit_postgres_knowledge::statements::EVICTIONS_SETTING],
@@ -133,13 +134,6 @@ impl NativeEngineSpec for Yugabyte {
     ) -> culprit_model::error::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
         let base = catalog.base();
         Ok(vec![Box::new(retry_diagnosis(source, base))])
-    }
-
-    fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
-        if !change.index.is_disabled {
-            return change.separate_index(|| t!("common.widen_index.yugabyte", index = &change.index.name));
-        }
-        change.restore(None, t!("common.bring_back.yugabyte", index = &change.index.name))
     }
 
     fn table_ddl_source(&self, table: &crate::TableStat) -> culprit_model::catalog::TableDdlSource {

@@ -20,7 +20,12 @@ pub trait IndexChanges {
     fn omit_large(&self, schema: &str, table: &str, include: &mut Vec<String>) -> Option<String>;
     fn table_gone(&self, table: &str) -> bool;
     fn fix(&self, shape: IndexShape<'_>, access: EngineAccess) -> IndexFix;
-    fn widen(&self, position: usize, include: &[String], access: EngineAccess) -> Option<Fix>;
+    fn widen(
+        &self,
+        definition: &culprit_model::catalog::IndexStat,
+        include: &[String],
+        access: EngineAccess,
+    ) -> Option<Fix>;
 }
 
 pub struct CatalogAdvice<'a, C, A> {
@@ -172,11 +177,11 @@ impl<C: ScanCatalog, A: IndexChanges> CatalogAdvice<'_, C, A> {
         let access = self.access?;
         let [_, seek_id] = ids else { return None };
         let name = lookup.lookup_index_from(identified_node(nodes, *seek_id)?)?;
-        let (position, index) = self.catalog.named_index(schema, table, name.as_str())?;
-        if !index.fits_filter(access.grammar(), self.statement) {
+        let definition = self.catalog.named_index(schema, table, name.as_str())?;
+        if !definition.fits_filter(access.grammar(), self.statement) {
             return None;
         }
-        self.changes.widen(position, include, access)
+        self.changes.widen(definition.index, include, access)
     }
 }
 
