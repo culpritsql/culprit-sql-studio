@@ -1550,6 +1550,15 @@ fn large_rows_flags_json_column_on_large_postgres_tables() {
             .unwrap()
             .contains("TYPE jsonb USING raw_event::jsonb")
     );
+    let roster = culprit_portable_roster::builtin_roster();
+    let no_advice = culprit_check_kit::engine_policy::AnalysisPolicies::default();
+    let source = crate::ResolvedSnapshot::resolve(&s, &roster).unwrap().with_policies(&no_advice);
+    let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
+    let slots = culprit_check_kit::Contributions::default();
+    let scan = inputs.scan(&slots).unwrap();
+    let diagnosis = super::large_rows::bind(source, scan.base());
+    let custom = crate::analysis::checks::findings_from_diagnosis(source, &scan, &diagnosis).unwrap();
+    assert!(custom.iter().all(|finding| finding.id != f.id), "the caller omitted this engine's JSON policy");
 }
 
 #[test]
