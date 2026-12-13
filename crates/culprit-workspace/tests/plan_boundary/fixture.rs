@@ -104,3 +104,15 @@ pub(super) fn mark_parallel_settings(plan: &mut Plan, owner: &culprit_model::Eng
         assert_eq!(projected.facts().cost_threshold_for_parallelism, plan.facts().cost_threshold_for_parallelism);
     }
 }
+
+/// These conversion fixtures use explicit names in [db] or local aliases.
+pub(super) fn apply_changed_columns(plan: &mut Plan, columns: &[culprit_checks::plan_catalog::CatalogColumn<'_>]) {
+    let policy = crate::fixture_admission::admit_plan(plan).policy();
+    culprit_checks::plan_catalog::apply_changed_columns(
+        plan,
+        columns,
+        "db",
+        policy,
+        culprit_core::engines::builtin_analysis_policies(),
+    );
+}

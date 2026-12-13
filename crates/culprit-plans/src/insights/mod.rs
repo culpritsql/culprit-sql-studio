@@ -50,7 +50,7 @@ use parallelism::*;
 pub(crate) use parameters::{LookupReadComparison, lookup_read_comparison};
 pub use parameters::{RetainedParameterMechanism, retained_parameter_mechanism_in};
 use predicates::*;
-pub use predicates::{MismatchAdvice, converts_column, current_conversions, mismatch_fix};
+pub use predicates::{MismatchAdvice, mismatch_fix};
 use query::*;
 use statistics::*;
 pub use statistics::{StaleIndexStatistics, stale_index_statistics_detail, stale_index_statistics_in};

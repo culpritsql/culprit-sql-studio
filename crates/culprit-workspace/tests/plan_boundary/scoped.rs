@@ -233,7 +233,7 @@ fn scoped_catalog_marks_preserve_workload_slots_and_plan_owners() {
             let view = PlanView::resolve(plan, &roster).unwrap();
             let detached = insights::mark_plan_in(view, admitted).unwrap();
             let mut query_mark = plan.clone();
-            insights::mark_query_in(&mut query_mark, &query.text, view.policy()).unwrap();
+            insights::mark_query_with(&mut query_mark, &query.text, view.policy(), admitted.policies()).unwrap();
             for plan in [&detached, &query_mark, workload[index].as_ref().unwrap(), keys[index].as_ref().unwrap()] {
                 assert_eq!(plan.engine, view.id());
                 assert_eq!(plan.root.id, view.wire().root.id);
@@ -270,7 +270,7 @@ fn mixed_owner_catalog_uses_the_snapshot_and_the_plans_own_native_policy() {
 
     let foreign_policy = admitted.engine().plan_policy();
     let before = serde_json::to_vec(&plan).unwrap();
-    assert!(insights::mark_query_in(&mut plan, "SELECT * FROM orders", foreign_policy).is_err());
+    assert!(insights::mark_query_with(&mut plan, "SELECT * FROM orders", foreign_policy, admitted.policies()).is_err());
     assert_eq!(serde_json::to_vec(&plan).unwrap(), before);
 }
 
