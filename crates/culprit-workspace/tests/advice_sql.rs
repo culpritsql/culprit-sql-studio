@@ -77,10 +77,11 @@ fn set_setting(s: &mut Snapshot, name: &str, value: &str) {
 
 #[test]
 fn product_generated_sql_fields_are_never_typed_as_strings() {
-    use culprit_core::{DriftItem, Tile};
+    use culprit_core::DriftItem;
     use culprit_model::catalog::TableDdlItem;
     use culprit_model::plan::{DeadlockFix, PlanInsight};
     use culprit_model::reports::advice::{IndexCandidate, IndexCleanup, TableAdvice};
+    use culprit_model::reports::dashboard::Tile;
     use culprit_model::reports::digest::{DigestIndexCreate, DigestIndexDrop};
     use culprit_model::{AdviceSql, CapabilityAction, Fix, SettingChange, SuggestedSql};
 
@@ -132,7 +133,7 @@ fn legacy_bare_string_advice_in_saved_wire_types_is_refused() {
         "legacy string PlanInsight.fix_sql must be refused with a typed error"
     );
     assert!(
-        serde_json::from_str::<culprit_core::Tile>(
+        serde_json::from_str::<culprit_model::reports::dashboard::Tile>(
             r#"{"key":"statistics","title":"Query statistics","status":"watch","takeaway":"t","detail":null,"metrics":[],"items":[],"fix_sql":"ALTER DATABASE CURRENT SET QUERY_STORE = ON;","next":null}"#
         )
         .is_err(),

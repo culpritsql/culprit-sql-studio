@@ -6,10 +6,8 @@ use culprit_model::{
     t,
 };
 
-use super::{
-    ItemKindOutput, MetricFormat, TileItemOutput, TileKeyOutput, TileMetricOutput, TileOutput, TileStatusOutput,
-    severity_status, signal_status, signal_value,
-};
+use super::{severity_status, signal_status, signal_value};
+use culprit_model::reports::dashboard::{ItemKind, MetricFormat, Tile, TileItem, TileKey, TileMetric, TileStatus};
 
 pub struct OperationalHealthFinding<'a> {
     pub id: &'a str,
@@ -38,13 +36,13 @@ pub struct HealthTileInput<'a> {
     pub operational_findings: &'a [OperationalHealthFinding<'a>],
 }
 
-pub fn health(input: HealthTileInput<'_>) -> TileOutput {
+pub fn health(input: HealthTileInput<'_>) -> Tile {
     let profile = input.profile;
     let Some(raw_signals) = input.signals else {
         if input.has_operational_health {
             return attach_operational(
                 input.operational_findings,
-                TileOutput::new(TileKeyOutput::Health, TileStatusOutput::Info, t!("view.dashboard.health.operational")),
+                Tile::new(TileKey::Health, TileStatus::Info, t!("view.dashboard.health.operational")),
             );
         }
         let engine = profile.label().to_string();
@@ -53,7 +51,7 @@ pub fn health(input: HealthTileInput<'_>) -> TileOutput {
         } else {
             t!("view.dashboard.health.serverless", engine = &engine)
         };
-        let mut tile = TileOutput::new(TileKeyOutput::Health, TileStatusOutput::Unavailable, headline);
+        let mut tile = Tile::new(TileKey::Health, TileStatus::Unavailable, headline);
         tile.detail = Some(match input.missing_note {
             Some(note) => note,
             None if !profile.abilities().sessions => t!("view.dashboard.health.serverless_detail", engine = &engine),
@@ -73,13 +71,13 @@ pub fn health(input: HealthTileInput<'_>) -> TileOutput {
     let bad = signals.iter().filter(|s| s.status == SignalStatus::Bad).count();
     let watch = signals.iter().filter(|s| s.status == SignalStatus::Watch).count();
     let mut status = if bad > 0 {
-        TileStatusOutput::Bad
+        TileStatus::Bad
     } else if watch > 0 {
-        TileStatusOutput::Watch
+        TileStatus::Watch
     } else if graded > 0 {
-        TileStatusOutput::Good
+        TileStatus::Good
     } else {
-        TileStatusOutput::Info
+        TileStatus::Info
     };
     let mut takeaway = match signals.first().filter(|s| matches!(s.status, SignalStatus::Bad | SignalStatus::Watch)) {
         Some(worst) => match &worst.healthy {
@@ -95,13 +93,13 @@ pub fn health(input: HealthTileInput<'_>) -> TileOutput {
         None if graded > 0 => t!("view.dashboard.health.all_healthy", count = graded.to_string()),
         None => t!("view.dashboard.health.ungraded", n = signals.len(), count = signals.len().to_string()),
     };
-    let mut items: Vec<TileItemOutput> = Vec::new();
+    let mut items: Vec<TileItem> = Vec::new();
     // An old open transaction holds back cleanup on every engine; it earns a row of its own.
     if let Some(tx) = input.oldest_transaction.as_ref() {
         let tx_status =
-            input.held_cleanup_finding.as_ref().map(|f| severity_status(f.severity)).unwrap_or(TileStatusOutput::Info);
-        let mut item = TileItemOutput::new(
-            ItemKindOutput::Signal,
+            input.held_cleanup_finding.as_ref().map(|f| severity_status(f.severity)).unwrap_or(TileStatus::Info);
+        let mut item = TileItem::new(
+            ItemKind::Signal,
             signal_id::OLDEST_TRANSACTION,
             t!("view.dashboard.health.oldest_transaction"),
         );
@@ -112,7 +110,7 @@ pub fn health(input: HealthTileInput<'_>) -> TileOutput {
         });
         item.status = Some(tx_status);
         if let Some(assessed) = &input.held_cleanup_finding
-            && tx_status >= TileStatusOutput::Watch
+            && tx_status >= TileStatus::Watch
             && status < tx_status
         {
             status = tx_status;
@@ -121,12 +119,12 @@ pub fn health(input: HealthTileInput<'_>) -> TileOutput {
         items.push(item);
     }
     items.extend(signals.iter().take(8).map(|s| {
-        let mut item = TileItemOutput::new(ItemKindOutput::Signal, s.key.clone(), s.label.clone());
+        let mut item = TileItem::new(ItemKind::Signal, s.key.clone(), s.label.clone());
         item.value = Some(signal_value(s));
         item.status = Some(signal_status(s.status));
         item
     }));
-    let mut tile = TileOutput::new(TileKeyOutput::Health, status, takeaway);
+    let mut tile = Tile::new(TileKey::Health, status, takeaway);
     let more = (bad + watch).saturating_sub(1);
     tile.detail = if more > 0 {
         Some(t!("view.dashboard.health.more", n = more, count = more.to_string()))
@@ -135,19 +133,19 @@ pub fn health(input: HealthTileInput<'_>) -> TileOutput {
     };
     let healthy = graded - bad - watch;
     tile.metrics = vec![
-        TileMetricOutput::measured(
+        TileMetric::measured(
             "bad",
             catalog_key!("view.dashboard.health.metric.bad"),
             Some(bad as f64),
             MetricFormat::Integer,
         ),
-        TileMetricOutput::measured(
+        TileMetric::measured(
             "watch",
             catalog_key!("view.dashboard.health.metric.watch"),
             Some(watch as f64),
             MetricFormat::Integer,
         ),
-        TileMetricOutput::measured(
+        TileMetric::measured(
             "healthy",
             catalog_key!("view.dashboard.health.metric.healthy"),
             Some(healthy as f64),
@@ -158,14 +156,14 @@ pub fn health(input: HealthTileInput<'_>) -> TileOutput {
     attach_operational(input.operational_findings, tile)
 }
 
-pub fn attach_operational(findings: &[OperationalHealthFinding<'_>], mut tile: TileOutput) -> TileOutput {
+pub fn attach_operational(findings: &[OperationalHealthFinding<'_>], mut tile: Tile) -> Tile {
     for f in findings.iter().take(3) {
-        let status = if f.actionable { severity_status(f.severity) } else { TileStatusOutput::Info };
-        if status >= TileStatusOutput::Watch && status > tile.status {
+        let status = if f.actionable { severity_status(f.severity) } else { TileStatus::Info };
+        if status >= TileStatus::Watch && status > tile.status {
             tile.status = status;
             tile.takeaway = f.title.to_string();
         }
-        let mut item = TileItemOutput::new(ItemKindOutput::Finding, f.id, f.title);
+        let mut item = TileItem::new(ItemKind::Finding, f.id, f.title);
         item.finding_id = Some(f.id.to_string());
         item.status = Some(status);
         tile.items.push(item);

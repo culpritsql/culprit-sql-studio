@@ -62,12 +62,20 @@ fn native_visibility_and_missing_archive_bodies_cannot_become_empty_or_healthy()
     let native_partial = explain(&read, culprit_portable_roster::engine_ids::MSSQL).unwrap();
     assert!(native_partial.read_complete);
     assert_eq!(native_partial.sources[0].state, SourceState::Partial);
+    assert_eq!(
+        native_partial.sources[0].reason.as_ref().unwrap().source(),
+        Some(&culprit_model::message!("view.wait_counters.source.partial"))
+    );
     read.observations.pop();
     read.read_complete = false;
     let missing = explain(&read, culprit_portable_roster::engine_ids::MSSQL).unwrap();
     assert_eq!((missing.native_rows, missing.observed_rows), (3, 2));
     assert!(!missing.read_complete);
     assert_eq!(missing.sources[0].state, SourceState::Partial);
+    assert_eq!(
+        missing.sources[0].reason.as_ref().unwrap().source(),
+        Some(&culprit_model::message!("view.wait_counters.limit.read"))
+    );
     read.read_complete = true;
     assert!(explain(&read, culprit_portable_roster::engine_ids::MSSQL).is_err());
     read.observations.clear();
@@ -78,6 +86,10 @@ fn native_visibility_and_missing_archive_bodies_cannot_become_empty_or_healthy()
     );
     let unavailable = explain(&read, culprit_portable_roster::engine_ids::MSSQL).unwrap();
     assert_eq!(unavailable.sources[0].state, SourceState::Unavailable);
+    assert_eq!(
+        unavailable.sources[0].reason.as_ref().unwrap().source(),
+        Some(&culprit_model::message!("view.wait_counters.source.unavailable"))
+    );
     assert_eq!(unavailable.summary, t!("view.wait_counters.summary.partial"));
     read.sources[0] = StateSourceCoverage::collected(crate::source_id::WAITS.into(), 0);
     let empty = explain(&read, culprit_portable_roster::engine_ids::MSSQL).unwrap();

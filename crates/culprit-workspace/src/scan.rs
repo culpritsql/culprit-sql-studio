@@ -137,37 +137,9 @@ impl<'a> Scan<'a> {
             )
         );
         let mut auxiliary_notes = Vec::new();
-        let deadlocks = match deadlocks {
-            Ok(found) => Some(found),
-            Err(e) if e.code == ErrorCode::Unsupported => None,
-            Err(e) if crate::source_operation::native_shutdown_uncertain(&e) => {
-                return Err(e);
-            }
-            Err(e) => {
-                auxiliary_notes.push(CollectorNote {
-                    collector: "deadlocks".into(),
-                    message: culprit_model::LocalizedText::raw(e.message),
-                    table: None,
-                });
-                None
-            }
-        };
+        let deadlocks = auxiliary_read("deadlocks", deadlocks, &mut auxiliary_notes)?;
         crate::ensure_source_quiet(provider)?;
-        let recorded = match recorded {
-            Ok(found) => found,
-            Err(e) if e.code == ErrorCode::Unsupported => Vec::new(),
-            Err(e) if crate::source_operation::native_shutdown_uncertain(&e) => {
-                return Err(e);
-            }
-            Err(e) => {
-                auxiliary_notes.push(CollectorNote {
-                    collector: "changes".into(),
-                    message: culprit_model::LocalizedText::raw(e.message),
-                    table: None,
-                });
-                Vec::new()
-            }
-        };
+        let recorded = auxiliary_read("changes", recorded, &mut auxiliary_notes)?.unwrap_or_default();
         let evidence = SharedEvidence {
             deadlocks,
             notes: auxiliary_notes,
@@ -310,6 +282,19 @@ impl CollectedPopulationScan {
     }
 }
 
+/// Missing optional readers are silent. Uncertain shutdown always stops the scan.
+fn auxiliary_read<T>(source: &str, result: Result<T>, notes: &mut Vec<CollectorNote>) -> Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if crate::source_operation::native_shutdown_uncertain(&error) => Err(error),
+        Err(error) if error.code == ErrorCode::Unsupported => Ok(None),
+        Err(error) => {
+            notes.push(CollectorNote::recorded(source, error.summary_message()));
+            Ok(None)
+        }
+    }
+}
+
 /// A provider may omit an optional reader. An explicit request must still explain the missing qualification,
 /// without guessing support or replacing native evidence and coverage supplied by an embedding provider.
 fn record_unreported_optional_sources_in(
@@ -437,6 +422,37 @@ mod tests {
 
     use culprit_core::ResolvedSnapshot;
     use culprit_model::{EngineId, EngineRefusal};
+
+    #[test]
+    fn auxiliary_reads_keep_safe_notes_and_stop_on_unconfirmed_shutdown() {
+        use culprit_model::{Error, error_detail::CollectionStop};
+
+        let mut notes = Vec::new();
+        let private = "private-auxiliary-diagnostic-327";
+        assert_eq!(auxiliary_read("changes", Ok(2), &mut notes).unwrap(), Some(2));
+        let skipped = Error::new(ErrorCode::Unsupported, private);
+        assert_eq!(auxiliary_read::<u8>("changes", Err(skipped), &mut notes).unwrap(), None);
+        for failed in [
+            Error::new(ErrorCode::Timeout, private),
+            Error::new(ErrorCode::Unsupported, private).with_detail(
+                culprit_model::error::ErrorDetail::CollectionStopped(CollectionStop::CancellationUnconfirmed),
+            ),
+        ] {
+            let code = failed.code;
+            assert_eq!(auxiliary_read::<u8>("changes", Err(failed), &mut notes).unwrap_err().code, code);
+        }
+        assert!(notes.is_empty());
+        let denied = Error::new(ErrorCode::PermissionDenied, private).with_hint(private);
+        let timed_out = CollectionStop::TimedOut.error();
+        assert_eq!(auxiliary_read::<u8>("deadlocks", Err(denied), &mut notes).unwrap(), None);
+        assert_eq!(auxiliary_read::<u8>("changes", Err(timed_out), &mut notes).unwrap(), None);
+        assert_eq!(notes.len(), 2);
+        assert_eq!(notes[0].collector, "deadlocks");
+        assert_eq!(notes[0].message.source(), Some(&culprit_model::message!("common.error.database.permission")));
+        assert_eq!(notes[1].collector, "changes");
+        assert_eq!(notes[1].message.source(), Some(&CollectionStop::TimedOut.message()));
+        assert!(!serde_json::to_string(&notes).unwrap().contains(private));
+    }
 
     fn recorded(engine: EngineId) -> Snapshot {
         let wire = match engine.as_str() {

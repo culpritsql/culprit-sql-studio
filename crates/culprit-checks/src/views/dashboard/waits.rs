@@ -7,10 +7,8 @@ use culprit_model::{
     workload::RATE_MIN_HOURS,
 };
 
-use super::{
-    ItemKindOutput, MetricFormat, TileItemOutput, TileKeyOutput, TileMetricOutput, TileOutput, TileStatusOutput,
-    family_in,
-};
+use super::family_in;
+use culprit_model::reports::dashboard::{ItemKind, MetricFormat, Tile, TileItem, TileKey, TileMetric, TileStatus};
 
 /// Waiting of `ms` is a real amount over the stretch the report covers: about a minute a day, over at least an hour of
 /// it. A sample taken just now needs a second of waiting in it.
@@ -37,7 +35,7 @@ pub struct WaitsTileInput<'a> {
 
 /// Build the waits tile when wait or activity data is present; returns `None` when the caller should render its
 /// engine-specific missing-waits tile.
-pub fn waits(input: WaitsTileInput<'_>) -> Option<TileOutput> {
+pub fn waits(input: WaitsTileInput<'_>) -> Option<Tile> {
     let report = input.report?;
     if let Some(activity) = report.activity.as_ref() {
         let p = &activity.period;
@@ -45,7 +43,7 @@ pub fn waits(input: WaitsTileInput<'_>) -> Option<TileOutput> {
             || t!("view.dashboard.waits.activity_none"),
             |c| t!("view.dashboard.waits.activity_share", category = &c.label, share = format::percent(c.share)),
         );
-        let mut tile = TileOutput::new(TileKeyOutput::Waits, TileStatusOutput::Info, takeaway);
+        let mut tile = Tile::new(TileKey::Waits, TileStatus::Info, takeaway);
         tile.title = t!("view.dashboard.waits.activity_title");
         let sample = |at: Option<&str>| at.map_or_else(|| t!("view.dashboard.unavailable"), str::to_string);
         let mut detail = vec![t!(
@@ -60,13 +58,13 @@ pub fn waits(input: WaitsTileInput<'_>) -> Option<TileOutput> {
         detail.push(t!("view.dashboard.waits.activity_scope"));
         tile.detail = Some(detail.join(" "));
         tile.metrics = vec![
-            TileMetricOutput::measured(
+            TileMetric::measured(
                 "observations",
                 catalog_key!("view.dashboard.waits.metric.observations"),
                 Some(p.observations),
                 MetricFormat::Count,
             ),
-            TileMetricOutput::measured(
+            TileMetric::measured(
                 "sample-weight",
                 catalog_key!("view.dashboard.waits.metric.sample_weight"),
                 Some(p.weighted_observations),
@@ -78,7 +76,7 @@ pub fn waits(input: WaitsTileInput<'_>) -> Option<TileOutput> {
             .iter()
             .take(6)
             .map(|c| {
-                let mut item = TileItemOutput::new(ItemKindOutput::Wait, c.key.key(), c.label.clone());
+                let mut item = TileItem::new(ItemKind::Wait, c.key.key(), c.label.clone());
                 item.share = Some(c.share);
                 item.value = Some(t!("view.dashboard.waits.of_sample_weight", share = format::percent(c.share)));
                 item
@@ -95,9 +93,9 @@ pub fn waits(input: WaitsTileInput<'_>) -> Option<TileOutput> {
     if r.scope == WaitScope::Statements
         && let Some(takeaway) = input.slow_log_lock_takeaway
     {
-        let mut tile = TileOutput::new(TileKeyOutput::Waits, TileStatusOutput::Info, takeaway);
+        let mut tile = Tile::new(TileKey::Waits, TileStatus::Info, takeaway);
         tile.detail = top.detail.clone();
-        tile.metrics = vec![TileMetricOutput::measured(
+        tile.metrics = vec![TileMetric::measured(
             "total",
             catalog_key!("view.dashboard.waits.metric.lock_time"),
             r.total_ms,
@@ -108,7 +106,7 @@ pub fn waits(input: WaitsTileInput<'_>) -> Option<TileOutput> {
             .iter()
             .take(6)
             .map(|c| {
-                let mut item = TileItemOutput::new(ItemKindOutput::Wait, c.key.key(), c.label.clone());
+                let mut item = TileItem::new(ItemKind::Wait, c.key.key(), c.label.clone());
                 item.value = Some(format::duration(c.wait_ms));
                 item.query_id = c.queries.first().map(|q| q.id.clone());
                 item
@@ -150,8 +148,8 @@ pub fn waits(input: WaitsTileInput<'_>) -> Option<TileOutput> {
     let watch = contended >= 0.25
         && !input.shared_since_startup
         && r.total_ms.is_some_and(|ms| material(input.workload_hours, input.uptime_hours, r.scope, contended * ms));
-    let status = if watch { TileStatusOutput::Watch } else { TileStatusOutput::Info };
-    let mut tile = TileOutput::new(TileKeyOutput::Waits, status, takeaway);
+    let status = if watch { TileStatus::Watch } else { TileStatus::Info };
+    let mut tile = Tile::new(TileKey::Waits, status, takeaway);
     let lead = if top.key == WaitClass::Other { named.unwrap_or(top) } else { top };
     let since_start = r.scope == WaitScope::SinceStartup;
     tile.detail = if since_start {
@@ -164,13 +162,13 @@ pub fn waits(input: WaitsTileInput<'_>) -> Option<TileOutput> {
     } else {
         catalog_key!("view.dashboard.waits.metric.waiting")
     };
-    tile.metrics = vec![TileMetricOutput::measured("total", label, r.total_ms, MetricFormat::Duration)];
+    tile.metrics = vec![TileMetric::measured("total", label, r.total_ms, MetricFormat::Duration)];
     tile.items = r
         .categories
         .iter()
         .take(6)
         .map(|c| {
-            let mut item = TileItemOutput::new(ItemKindOutput::Wait, c.key.key(), c.label.clone());
+            let mut item = TileItem::new(ItemKind::Wait, c.key.key(), c.label.clone());
             item.value = Some(format::percent(c.share));
             item.share = Some(c.share);
             item.query_id = c.queries.first().map(|q| q.id.clone());

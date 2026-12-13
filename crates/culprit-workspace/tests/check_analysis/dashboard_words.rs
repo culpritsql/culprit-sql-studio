@@ -3,7 +3,8 @@
 //! tiles said when they wrote it in code.
 
 use culprit_core::analysis::dashboard::{refresh, with_now};
-use culprit_core::{Dashboard, LiveState, Report, SnapshotDraft as Snapshot, Tile, TileKey};
+use culprit_core::{LiveState, Report, SnapshotDraft as Snapshot};
+use culprit_model::reports::dashboard::{Dashboard, Tile, TileKey, TileStatus};
 use culprit_model::{
     deadlock::DeadlockReport,
     resources::{Signal, SignalStatus},
@@ -1066,11 +1067,7 @@ fn sessions_and_the_headline_say_what_they_said() {
     for missing in [0, 1, 2] {
         let mut d = board.clone();
         for (k, t) in d.tiles.iter_mut().enumerate() {
-            t.status = if k > 0 && k <= missing {
-                culprit_core::TileStatus::Unavailable
-            } else {
-                culprit_core::TileStatus::Good
-            };
+            t.status = if k > 0 && k <= missing { TileStatus::Unavailable } else { TileStatus::Good };
         }
         with_now(profile, &mut d, &live(vec![], true));
         out.push(format!("headline: {}", d.headline));

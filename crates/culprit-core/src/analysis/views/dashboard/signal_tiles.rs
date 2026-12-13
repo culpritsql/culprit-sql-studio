@@ -2,24 +2,19 @@
 
 #[cfg(test)]
 use culprit_checks::views::dashboard::signal_tiles::coherent_latency;
-use culprit_checks::views::dashboard::{
-    MetricFormat, TileMetricOutput,
-    signal_tiles::{
-        self as portable, ConnectionsTileInput, FailuresTileInput, LockedCheckSummary, ReplicationTileInput,
-        StatisticsTileInput, StorageTileInput, TileFindingRef,
-    },
+use culprit_checks::views::dashboard::signal_tiles::{
+    self as portable, ConnectionsTileInput, FailuresTileInput, LockedCheckSummary, ReplicationTileInput,
+    StatisticsTileInput, StorageTileInput, TileFindingRef,
 };
 use culprit_model::finding::DashboardSignalSlot;
+use culprit_model::reports::dashboard::{ItemKind, MetricFormat, Tile, TileItem, TileKey, TileMetric, TileStatus};
 use culprit_model::{Capability, Profile, format, t};
 
-#[cfg(test)]
-use super::severity_status;
-use super::{
-    ItemKind, Report, Snapshot, Tile, TileItem, TileKey, TileStatus, app_queries_with_profile, check_query_plan,
-    map_tile, setting, status_to_output,
-};
+use super::{Report, Snapshot, app_queries_with_profile, check_query_plan, setting};
 use crate::Finding;
 use culprit_checks::views::dashboard::family_in;
+#[cfg(test)]
+use culprit_checks::views::dashboard::severity_status;
 #[cfg(test)]
 use culprit_model::{
     FileKind, Severity,
@@ -76,7 +71,7 @@ pub(super) fn storage(report: &Report, profile: &Profile) -> Tile {
             .map(|finding| finding.severity)
             .max()
     };
-    map_tile(portable::storage(StorageTileInput {
+    portable::storage(StorageTileInput {
         files: recorded,
         identities: culprit_model::resources::StorageIdentities::new(&s.server.database, s.redaction_stamps.as_ref()),
         database: &s.server.database,
@@ -85,7 +80,7 @@ pub(super) fn storage(report: &Report, profile: &Profile) -> Tile {
         collector_note: collector_note(s, &[crate::source_id::FILE_LATENCY, "storage", "files", "signals"]),
         worst_finding: worst_finding(report, DashboardSignalSlot::SlowStorage).map(finding_ref),
         file_severity: &file_severity,
-    }))
+    })
 }
 
 pub(super) fn connections(
@@ -96,7 +91,7 @@ pub(super) fn connections(
 ) -> Tile {
     let s = &report.snapshot;
     let detail_signal_keys = policies.connection_detail_signals_for(owner);
-    map_tile(portable::connections(ConnectionsTileInput {
+    portable::connections(ConnectionsTileInput {
         signals: s.pressure.as_ref().map(|p| p.signals.as_slice()),
         server_version: &s.server.version,
         profile,
@@ -106,7 +101,7 @@ pub(super) fn connections(
         ),
         worst_finding: worst_finding(report, DashboardSignalSlot::ConnectionChurn).map(finding_ref),
         detail_signal_keys,
-    }))
+    })
 }
 
 pub(super) fn replication(report: &Report, empty_status: TileStatus, empty_message: &str, profile: &Profile) -> Tile {
@@ -124,16 +119,16 @@ pub(super) fn replication(report: &Report, empty_status: TileStatus, empty_messa
             .map(|f| f.severity)
             .max()
     };
-    map_tile(portable::replication(ReplicationTileInput {
+    portable::replication(ReplicationTileInput {
         replicas,
         server: &s.server,
         profile,
-        empty_status: status_to_output(empty_status),
+        empty_status,
         empty_message,
         collector_note: collector_note(s, &[crate::source_id::REPLICATION]),
         worst_finding: worst_finding(report, DashboardSignalSlot::ReplicaLag).map(finding_ref),
         replica_severity: &replica_severity,
-    }))
+    })
 }
 
 pub(super) fn failures(report: &Report, profile: &Profile) -> Tile {
@@ -152,9 +147,7 @@ pub(super) fn failures(report: &Report, profile: &Profile) -> Tile {
         let mut tile = Tile::new(TileKey::Failures, TileStatus::Info, view.headline);
         tile.title = view.title;
         tile.detail = Some(view.detail);
-        tile.metrics.push(
-            TileMetricOutput::measured("records", RETAINED_RECORDS, Some(count as f64), MetricFormat::Integer).into(),
-        );
+        tile.metrics.push(TileMetric::measured("records", RETAINED_RECORDS, Some(count as f64), MetricFormat::Integer));
         tile.items = visible_terminations(&history.events)
             .enumerate()
             .map(|(i, event)| {
@@ -182,7 +175,7 @@ pub(super) fn failures(report: &Report, profile: &Profile) -> Tile {
             .filter(|f| f.facts.signal_slot == Some(DashboardSignalSlot::LoggedErrors))
             .map(finding_ref)
             .collect();
-        return map_tile(portable::logged_errors_tile(total, &found));
+        return portable::logged_errors_tile(total, &found);
     }
     let counted_queries =
         app_queries_with_profile(s, profile).filter_map(|q| q.costs.as_ref()?.unfinished().map(|u| (q, u))).collect();
@@ -196,14 +189,14 @@ pub(super) fn failures(report: &Report, profile: &Profile) -> Tile {
             })
             .map(finding_ref)
     };
-    map_tile(portable::failures(FailuresTileInput {
+    portable::failures(FailuresTileInput {
         workload: s.workload.as_ref(),
         server: &s.server,
         profile,
         counted_queries,
         worst_finding: worst_finding(report, DashboardSignalSlot::FailingQuery).map(finding_ref),
         finding_for_query: &finding_for_query,
-    }))
+    })
 }
 
 pub(super) fn statistics(
@@ -239,7 +232,7 @@ pub(super) fn statistics(
         }
         _ => None,
     };
-    map_tile(portable::statistics(StatisticsTileInput {
+    portable::statistics(StatisticsTileInput {
         server: &s.server,
         workload: s.workload.as_ref(),
         profile,
@@ -248,5 +241,5 @@ pub(super) fn statistics(
         locked: &locked,
         storage_full_warning,
         slow_log_note: collector_note(s, &[culprit_model::coverage::sources::WORKLOAD]),
-    }))
+    })
 }

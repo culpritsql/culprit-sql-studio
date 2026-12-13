@@ -623,7 +623,7 @@ fn saved_dashboard_fixture(
     ws: &Workspace,
     connection: &str,
     report: &culprit_core::Report,
-) -> (culprit_core::Dashboard, String) {
+) -> (culprit_model::reports::dashboard::Dashboard, String) {
     crate::reports::save(&ws.reports().directory(connection).unwrap(), report).unwrap();
     let (board, binding) =
         ws.execution().select_dashboard(connection, crate::ReportTarget::Exact(&report.snapshot.id)).unwrap();

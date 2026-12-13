@@ -392,6 +392,7 @@ async fn session_and_optional_event_authentication_failures_invalidate_only_the_
                 .await
                 .unwrap();
             assert!(out.notes.iter().any(|n| n.contains("Database change events were unavailable")));
+            assert!(out.notes.iter().all(|note| !note.contains("test authentication failure")));
         } else {
             let request = ws
                 .execution()

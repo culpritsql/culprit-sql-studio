@@ -5,6 +5,7 @@ use crate::facts::clickhouse::{retained::Projection, validation};
 use crate::retained_synthesis::collected_evidence::native_operations::{CaptureRegistration, ReadProjection};
 use culprit_clickhouse_knowledge::{guidance, health, reads};
 use culprit_model::Profile;
+use culprit_model::reports::dashboard::{Tile, TileKey, TileStatus};
 
 pub(super) struct ClickHouse;
 
@@ -66,12 +67,7 @@ impl NativeEngineSpec for ClickHouse {
         Some(culprit_clickhouse_knowledge::reads::EDITOR_CATALOG)
     }
 
-    fn native_operational_tiles(
-        &self,
-        report: &crate::Report,
-        profile: &Profile,
-    ) -> Option<(crate::Tile, crate::Tile)> {
-        use crate::TileKey;
+    fn native_operational_tiles(&self, report: &crate::Report, profile: &Profile) -> Option<(Tile, Tile)> {
         use crate::analysis::views::dashboard::worst_finding;
         use culprit_checks::views::dashboard::family_in;
         use culprit_model::finding::DashboardSignalSlot;
@@ -105,15 +101,14 @@ impl NativeEngineSpec for ClickHouse {
     }
 }
 
-fn tile(key: crate::TileKey, contribution: health::DashboardTile) -> crate::Tile {
-    use crate::TileStatus;
+fn tile(key: TileKey, contribution: health::DashboardTile) -> Tile {
     let status = match contribution.status {
         health::DashboardStatus::Bad => TileStatus::Bad,
         health::DashboardStatus::Watch => TileStatus::Watch,
         health::DashboardStatus::Info => TileStatus::Info,
         health::DashboardStatus::Unavailable => TileStatus::Unavailable,
     };
-    let mut tile = crate::Tile::new(key, status, contribution.headline);
+    let mut tile = Tile::new(key, status, contribution.headline);
     tile.detail = contribution.detail;
     tile
 }

@@ -612,7 +612,7 @@ fn statements_unchanged_since_the_first_scan_may_have_stopped_long_before_it() {
             )
             .unwrap()
         };
-        d.tile(culprit_core::TileKey::Findings).and_then(|t| t.detail.clone()).expect("a detail")
+        d.tile(culprit_model::reports::dashboard::TileKey::Findings).and_then(|t| t.detail.clone()).expect("a detail")
     };
     let stop = |report: &mut Report, last: &str| {
         for (i, f) in report.findings.iter_mut().enumerate() {

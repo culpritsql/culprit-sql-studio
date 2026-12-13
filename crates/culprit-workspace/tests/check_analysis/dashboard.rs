@@ -2,7 +2,8 @@
 //! live read re-ranks what needs a look.
 
 use culprit_core::analysis::dashboard::{with_now, without_now};
-use culprit_core::{Dashboard, LiveState, Report, TileKey, TileStatus};
+use culprit_core::{LiveState, Report};
+use culprit_model::reports::dashboard::{Dashboard, Tile, TileKey, TileStatus};
 use culprit_model::{
     EngineId, Severity,
     deadlock::DeadlockReport,
@@ -16,7 +17,7 @@ fn report(name: &str) -> Report {
     serde_json::from_str(&text).expect("report")
 }
 
-fn tile(d: &Dashboard, key: TileKey) -> &culprit_core::Tile {
+fn tile(d: &Dashboard, key: TileKey) -> &Tile {
     d.tile(key).expect("tile")
 }
 
