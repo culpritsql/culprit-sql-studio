@@ -5708,11 +5708,31 @@ class SemanticBoundaryTests(unittest.TestCase):
 
     def test_postgres_catalog_registration_reaches_the_protocol_dataset_through_the_host_binder(self):
         recipes = "crates/culprit-workspace/src/registry/postgres/recipes.rs"
+        driver = "crates/engines/postgres/provider/src"
+        knowledge = "crates/engines/postgres/knowledge/src"
+        host = "crates/culprit-core/src/read_adapter/postgres.rs"
         self.assert_installed_dataset("postgres", "CheckConstraints", (
             (recipes, "CatalogDefinitionKind::Checks", "CatalogDefinitionKind::Other"),
+            (recipes, "REGISTRATIONS.iter().map(Registration::descriptor)", "OTHER.iter().map(Registration::descriptor)"),
+            (recipes, "route: Route::Snapshot(recipe)", "route: Route::Snapshot(other)"),
+            (recipes, "Snapshot(recipe.dataset())", "Snapshot(other.dataset())"),
+            (recipes, "registration.route.open(driver", "unused.route.open(driver"),
             (recipes, "driver.read_pages(", "driver.unused("),
-            ("crates/culprit-core/src/read_adapter/postgres.rs",
-             "PageRead::Catalog(kind) => kind.into()", "PageRead::Catalog(kind) => unavailable()"),
+            (recipes, "snapshot_source(driver, request, recipe)", "snapshot_source(driver, request, other)"),
+            (recipes, "bound_source(reader, request)", "bound_source(other, request)"),
+            ("crates/culprit-workspace/src/registry/postgres/telemetry.rs",
+             "SnapshotSource::new(reader, PostgresPageBinding", "SnapshotSource::new(reader, OtherBinding"),
+            (driver + "/capture.rs", "PostgresSnapshotReader::new(self.connector.clone(), recipe,",
+             "PostgresSnapshotReader::new(self.connector.clone(), other,"),
+            (driver + "/telemetry/paged.rs", "Self::with_request(io, request, profile)", "Self::with_request(io, other, profile)"),
+            (driver + "/telemetry/paged.rs", "request.describe(&mut self.io", "other.describe(&mut self.io"),
+            (knowledge + "/reads/paged.rs", "read: self.recipe,", "read: other,"),
+            (knowledge + "/reads/paged.rs", "self.header(&meta, target, execution)", "other.header(&meta, target, execution)"),
+            (knowledge + "/paged_capture.rs", "Self::Catalog(kind) => kind.into()", "Self::Catalog(kind) => unavailable()"),
+            (knowledge + "/paged_capture.rs", "fn dataset<D>(", "fn unused<D>("),
+            (knowledge + "/paged_capture.rs", "dataset: self.read.dataset()", "dataset: other.dataset()"),
+            (host, "let snapshot = header.snapshot();", "let snapshot = other.snapshot();"),
+            (host, "header.qualify(row)", "other.qualify(row)"),
             ("crates/culprit-protocol/src/dataset.rs",
              "CatalogDefinitionKind::Checks", "CatalogDefinitionKind::Other"),
         ))

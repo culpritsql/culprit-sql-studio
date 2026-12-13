@@ -1960,6 +1960,70 @@ def installed_page_datasets(root, engine, rust, host, provider, catalog):
     return routes
 
 
+def page_binding(host, binding):
+    start = re.search(rf"\bPageBinding<R>\s+for {re.escape(binding)}\b[^{{}};]*\{{", host)
+    if not start:
+        return ""
+    return host[start.end():after_balanced(host, start.end(), BRACES, "{") - 1]
+
+
+def installed_page_request(root, engine, rust, routes, host, model):
+    """The host registers and opens a recipe. Its held reader must preserve the same PageRequest."""
+    if not all((
+        "REGISTRATIONS.iter().map(Registration::descriptor)" in rust_function_body(routes, "declarations"),
+        "selector: self.route.selector()" in catalog_method(routes, "Registration", "descriptor"),
+        "route: Route::Snapshot(recipe)" in catalog_method(routes, "Registration", "snapshot"),
+        "self.route.selector().matches(request)" in catalog_method(routes, "Registration", "accepts"),
+        "RecipeSelector::Collection(self.collection())" in catalog_method(routes, "Route", "selector"),
+        "Self::Snapshot(recipe) => TelemetryCollection::Snapshot(recipe.dataset())" in catalog_method(routes, "Route", "collection"),
+        "registration.route.open(driver, &bounded)" in routes,
+        "Self::Snapshot(recipe) => snapshot_source(driver, request, recipe)" in catalog_method(routes, "Route", "open"),
+        "snapshot_source_with_profile(driver, request, recipe, None)" in rust_function_body(routes, "snapshot_source"),
+    )):
+        return {}
+    opened = rust_function_body(routes, "snapshot_source_with_profile")
+    if not (re.search(r"\blet reader = driver\.read_pages\(\s*recipe,", opened) and "bound_source(reader, request)" in opened):
+        return {}
+
+    def source(path):
+        return mask_tokens(rust.read(path).code, literals=True) if path.is_file() else ""
+
+    adapter = source(root / "crates/culprit-workspace/src/registry" / engine / "telemetry.rs")
+    binding = re.search(r"\bSnapshotSource::new\(reader,\s*(\w+),\s*request\)", rust_function_body(adapter, "bound_source"))
+    if not binding:
+        return {}
+    bound = page_binding(host, binding[1])
+    description = rust_function_body(bound, "description")
+    base = root / "crates/engines" / engine
+    driver = source(base / "provider/src/capture.rs")
+    reader = source(base / "provider/src/telemetry/paged.rs")
+    capture = source(base / "knowledge/src/reads/paged.rs")
+    page = source(base / "knowledge/src/paged_capture.rs")
+    constructor = catalog_method(reader, "PostgresSnapshotReader", "new")
+    describe = catalog_method(capture, "PageRequest", "describe")
+    if not all((
+        "PostgresSnapshotReader::new(self.connector.clone(), recipe," in rust_function_body(driver, "read_pages"),
+        re.search(r"\blet request = PageRequest\s*\{[^{}]*\brecipe,", constructor),
+        "Self::with_request(io, request, profile)" in constructor,
+        "Stream::Pending(Box::new(request))" in rust_function_body(reader, "with_request"),
+        "request.describe(&mut self.io, metadata, binding)" in rust_function_body(reader, "describe"),
+        "observation.decode(&batch.rows)" in rust_function_body(reader, "next_batch"),
+        "rows::query(self.recipe," in describe,
+        "self.header(&meta, target, execution)" in describe,
+        "read: self.recipe," in catalog_method(capture, "PageRequest", "header"),
+        re.search(r"\brows::decode\(\s*request\.recipe,", catalog_method(capture, "PageObservation", "decode")),
+        "dataset: self.read.dataset()" in catalog_method(page, "PageHeader", "snapshot"),
+        "let snapshot = header.snapshot();" in description,
+        "SourceObservation::paged(snapshot)" in description,
+        "SourceObservation::paged_acquisition(snapshot," in description,
+        "header.qualify(row)?.bind(" in rust_function_body(bound, "record"),
+    )):
+        return {}
+    variants = {}
+    add_dataset_arms(variants, catalog_method(page, "PageRead", "dataset"), model)
+    return variants
+
+
 def installed_page_stream(root, engine, rust, installed, host, model):
     """Trace the installed recipe through its native stream and the header consumed by Core."""
     if len(installed) < 2:
@@ -1988,10 +2052,7 @@ def installed_page_stream(root, engine, rust, installed, host, model):
     page = source("knowledge/src/paged_capture.rs")
     evidence = source("knowledge/src/paged_capture/evidence.rs")
     registrations = source("knowledge/src/reads/recipes.rs")
-    binding = re.search(rf"\bimpl<R> PageBinding<R> for {selection[2]}\b[^{{}};]*\{{", host)
-    if not binding:
-        return {}
-    bound = host[binding.end():after_balanced(host, binding.end(), BRACES, "{") - 1]
+    bound = page_binding(host, selection[2])
     if not all((
         "route: Route::Snapshot(recipe)" in catalog_method(registrations, "Registration", "snapshot"),
         "PageReader::new(self.connector.clone(), read, budget)" in rust_function_body(driver, selection[1]),
@@ -2044,7 +2105,12 @@ def registered_capture_datasets(root, engine, provider_files, rust):
     model = root / "crates/culprit-protocol/src/dataset.rs"
     model_syntax = mask_tokens(rust.read(model).code, literals=True) if model.is_file() else ""
     variants = native_dataset_bindings(host, "\n".join(binding_calls), model_syntax)
+    registrations = installed[:-1]
     stream = installed_page_stream(root, engine, rust, installed, host, model_syntax)
+    if installed and not registrations:
+        registrations = registration_table(installed[0][0])
+        stream = installed_page_request(root, engine, rust, installed[0][1], host, model_syntax)
+        sources.extend(registrations)
     catalog = installed_selection_catalog(root, engine, rust, host) if typed_route else ""
     instances = installed_instance_datasets(engine, host, provider, catalog) if catalog else {}
     pages = installed_page_datasets(root, engine, rust, host, provider, catalog) if catalog else {}
@@ -2076,7 +2142,7 @@ def registered_capture_datasets(root, engine, provider_files, rust):
             if call[1] != "snapshot" and args in pages:
                 candidates = (pages[args],)
             elif args.startswith("Recipe::"):
-                mapping = stream if stream and (code, syntax) in installed[:-1] else variants
+                mapping = stream if stream and (code, syntax) in registrations else variants
                 candidates = (dataset for selector in re.findall(r"::([A-Z]\w*)", args)
                               for dataset in mapping.get(selector, ()))
             else:

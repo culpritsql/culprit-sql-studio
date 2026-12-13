@@ -6,7 +6,7 @@ use super::telemetry::{
     transaction_metadata,
 };
 use culprit_core::telemetry::NativeDataset;
-use culprit_core::{read_adapter::postgres_page_dataset, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_model::error::{Error, ErrorCode, Result};
 use culprit_model::identity::{SharedResourceIdentity, SharedResourceKind};
 use culprit_portable_roster::engine_ids;
@@ -47,7 +47,7 @@ impl Route {
             Self::ReadableSecondaryRecovery => {
                 TelemetryCollection::Snapshot(SnapshotDataset::ReadableSecondaryRecovery)
             }
-            Self::Snapshot(recipe) => TelemetryCollection::Snapshot(postgres_page_dataset(recipe)),
+            Self::Snapshot(recipe) => TelemetryCollection::Snapshot(recipe.dataset()),
         }
     }
     fn selector(self) -> RecipeSelector {
