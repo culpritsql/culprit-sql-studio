@@ -4,7 +4,7 @@ use culprit_core::{
     AnalysisOrigin, DerivedAttributionStatus, DerivedCause, DerivedChange, DerivedDiagnosis, DerivedDiagnosisCounts,
     DerivedDiagnosisDescription, DerivedDisplayContext, DerivedFinding, DerivedGuidance, DerivedIncident,
     DerivedIncidentQuery, DerivedInputReference, DerivedInputRole, DerivedOutputCoverage, DerivedOutputGap,
-    IncidentDatabaseSelector, IncidentHistoryEntry,
+    IncidentDatabaseSelector,
     events::{ChangeEvent, EventKind, EventSource},
     finding::{
         Actionability, Category, Confidence, Finding, Impact, Severity, Subject, SubjectKind, VerificationBasis,
@@ -165,40 +165,21 @@ fn from_history(
     };
     description.analysis_id = description.expected_analysis_id().unwrap();
     let database = source.target.database().map(IncidentDatabaseSelector::from_route).transpose().unwrap();
-    let entry = IncidentHistoryEntry {
-        controller_version: revision.controller_version,
-        revision_id: revision.id.clone(),
-        episode_id: revision.episode.id.clone(),
-        target_id: source.target.telemetry_id().unwrap(),
-        target_scope: source.target.measurement_scope(),
-        scope_id: revision.episode.scope.key().unwrap(),
-        source: revision.episode.scope.source.clone(),
-        scope: revision.episode.scope.measurement_scope,
-        scope_label: "Original selected population".into(),
-        revision: revision.episode.revision.clone(),
-        previous_revision: revision.previous_revision.clone(),
-        predecessor_selected: false,
-        lifecycle: revision.episode.lifecycle,
-        analysis: revision.episode.analysis,
-        title: "A request waited".into(),
-        phase: "Original analysis pending".into(),
-        first_seen_at: revision.episode.first_seen_at.clone(),
-        last_seen_at: revision.episode.last_seen_at.clone(),
-        recorded_at: revision.analyzed_at.clone(),
-        original: Some(revision_reference.clone()),
-        evidence: vec![culprit_core::IncidentHistoryEvidence {
-            label: "Original native evidence".into(),
-            capture: revision.episode.first.capture_ref(),
-            reference: Some(revision.episode.first.clone()),
-            availability: "Not reopened".into(),
-        }],
-        input_references: revision.inputs.len() as u32,
-        followup_recipe: None,
-        followup_recipe_version: None,
-        issue: revision.episode.issue.clone(),
-        reasons: vec![],
-        next_step: "Inspect the qualified original evidence".into(),
-    };
+    let entry = culprit_core::analysis::incident_history::explain(
+        &[culprit_core::analysis::incident_history::HistoryRevision { revision, original: Some(&revision_reference) }],
+        culprit_core::IncidentHistoryProvenance::AuthenticatedCapture,
+        true,
+    )
+    .unwrap()
+    .entries
+    .remove(0);
+    let messages = culprit_core::DerivedIncidentMessages::for_entry(
+        &entry,
+        None,
+        None,
+        None,
+        culprit_model::message!("view.synthesis.verify"),
+    );
     let incident = DerivedIncident {
         analysis_id: description.analysis_id.clone(),
         database: database.clone(),
@@ -206,7 +187,7 @@ fn from_history(
         entry,
         original_interval: None,
         revision_reference,
-        victim_summary: "The original request was waiting".into(),
+        victim_summary: messages.victim_summary.render(),
         affected_queries: vec![DerivedIncidentQuery {
             causal_role: None,
             identity: None,
@@ -221,10 +202,10 @@ fn from_history(
         candidate_queries: vec![],
         attribution_status: DerivedAttributionStatus::Unestablished,
         mechanism: None,
-        developer_action: "Inspect the recorded evidence before choosing a change".into(),
-        verification: "Compare a new qualified original observation".into(),
+        developer_action: messages.developer_action.render(),
+        verification: messages.verification.render(),
         caller: None,
-        messages: culprit_core::DerivedIncidentMessages::default(),
+        messages,
     };
     let check = culprit_core::CheckId::parse("controlled").unwrap();
     let finding = Finding {
