@@ -39,11 +39,7 @@ pub enum ReplicationIncident {
 
 impl ReplicationIncident {
     fn admission_owner(&self) -> Option<culprit_model::EngineId> {
-        match self {
-            Self::SlotLost { .. } => Some(crate::engines::admission_ids::POSTGRES),
-            Self::ChannelStopped { .. } => Some(crate::engines::admission_ids::MYSQL),
-            Self::MovementSuspended { .. } => Some(crate::engines::admission_ids::MSSQL),
-        }
+        self.source().admission_owner()
     }
 
     pub(super) fn from_record(
@@ -195,7 +191,7 @@ mod tests {
                 sources: vec![StateSourceCoverage::collected(AVAILABILITY_STATE_SOURCE.into(), 1)],
             }),
         };
-        assert_eq!(ProviderIncidentSource::classify(&source), Some(scope));
+        assert_eq!(ProviderIncidentSource::classify(&source), Some((scope, culprit_model::MeasurementScope::Database)));
         for (is_local, is_suspended, problem, recovery) in [
             (Some(true), Some(true), true, false),
             (Some(true), Some(false), false, true),

@@ -88,15 +88,17 @@ pub(super) fn qualify(source: &CollectionDescription) -> QualifiedInput {
             }
             deadlock_scope(target, partition)?
         }
-        _ => qualify_snapshot(source)?,
+        _ => {
+            if let Some((input, measurement)) = ProviderIncidentSource::classify(source) {
+                return Ok((DiagnosticSourceKind::Provider(input), measurement));
+            }
+            qualify_snapshot(source)?
+        }
     };
     source.partition_is_consistent().then_some(input).ok_or(DiagnosticInputIneligibility::InvalidSource)
 }
 
 fn qualify_snapshot(source: &CollectionDescription) -> QualifiedInput {
-    if let Some(input) = ProviderIncidentSource::classify(source) {
-        return Ok((DiagnosticSourceKind::Provider(input), input.measurement()));
-    }
     let snapshot = source.observation.snapshot().ok_or(DiagnosticInputIneligibility::UnsupportedSource)?;
     let target = &source.target;
     let partition = &source.partition;

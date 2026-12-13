@@ -2,7 +2,6 @@
 use crate::telemetry::valid_key;
 use culprit_mssql::agent_jobs::MssqlAgentHistory;
 use culprit_mysql_knowledge::{galera::MARIADB_GALERA_SOURCE, group_replication::MYSQL_GROUP_MEMBERS_SOURCE};
-mod mssql;
 pub(super) mod postgres;
 mod recovery;
 mod replication;
@@ -14,8 +13,8 @@ use super::{
 use crate::telemetry::StorageWaitObservation;
 use crate::telemetry::diagnostics::positive;
 use crate::telemetry::replication_trends::ReplicationMemberReceipt;
+use culprit_model::MeasurementScope;
 use culprit_model::valid_digest;
-use culprit_model::{EngineId, MeasurementScope};
 use culprit_mysql_knowledge::{
     admission_history::MysqlConnectionRefusalInterval,
     digest_history::{MYSQL_DIGEST_SOURCE, MysqlDigestRegression},
@@ -143,31 +142,10 @@ pub enum ProviderIncident {
 
 impl ProviderIncident {
     fn admission_owner(&self) -> Option<culprit_model::EngineId> {
+        // A replication problem carries its own owner in the nested union.
         match self {
-            Self::MysqlDigestRegression { .. }
-            | Self::ConnectionRefusals { .. }
-            | Self::InnodbPurgeBacklog { .. }
-            | Self::InnodbWaits { .. }
-            | Self::ReplicationMemberChange { .. }
-            | Self::AutoIncrementBoundary { .. }
-            | Self::ThreadPoolGroupStalled { .. }
-            | Self::GaleraNonPrimary
-            | Self::GaleraDisconnected
-            | Self::GroupMemberUnreachable { .. }
-            | Self::GroupMemberError { .. } => Some(crate::engines::admission_ids::MYSQL),
-            Self::PostgresCleanupHorizon { .. }
-            | Self::PostgresReplicationErrors { .. }
-            | Self::SequenceBoundary { .. }
-            | Self::ChecksumFailure { .. }
-            | Self::ArchiveFailure { .. }
-            | Self::TimescaleMaterializationLate { .. }
-            | Self::TimescaleJobFailed { .. } => Some(crate::engines::admission_ids::POSTGRES),
-            Self::YsqlStorageWait { .. } | Self::TserverMemoryLimit { .. } | Self::YsqlTermination { .. } => {
-                Some(crate::engines::admission_ids::YUGABYTE)
-            }
-            Self::AgentJobFailed { .. } => Some(crate::engines::admission_ids::MSSQL),
-            Self::ReplicationPressure { trigger } => trigger.gauge.incident_source().admission_owner(),
             Self::Replication { .. } => None,
+            _ => self.source().admission_owner(),
         }
     }
 
@@ -186,7 +164,7 @@ impl ProviderIncident {
     /// Match the original row at readback. Deriving a condition that depends on a complete roster
     /// or a predecessor still requires the authenticated capture or pair of captures.
     pub(super) fn matches_point(&self, source: &CollectionDescription, row: &TelemetryRecord) -> bool {
-        if ProviderIncidentSource::classify(source) != Some(self.source()) {
+        if ProviderIncidentSource::classify(source).is_none_or(|(kind, _)| kind != self.source()) {
             return false;
         }
         if let Some(interval) = self.counter_interval() {
