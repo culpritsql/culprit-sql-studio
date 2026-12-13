@@ -1,10 +1,16 @@
 //! Each gauge has one native subject and one immutable row position per capture.
-use super::{ReplicationGauge, ReplicationGaugeSample};
-use crate::telemetry::{CollectionDescription, TelemetryRecord};
+use super::{ReplicationMeasurement, ReplicationSource};
+use crate::CollectionStop;
 use culprit_model::{NativeIdentity, Result};
-use culprit_protocol::CollectionStop;
-use culprit_protocol::replication_pressure::ReplicationMeasurement;
 use std::collections::BTreeMap;
+
+/// The binding includes every native qualifier needed to compare this subject.
+pub struct ReplicationGaugeSample<Gauge> {
+    pub binding: NativeIdentity,
+    pub gauge: Gauge,
+    pub subject: String,
+    pub value: u64,
+}
 
 #[derive(Clone, Debug)]
 pub struct ReplicationGaugeReading {
@@ -14,24 +20,27 @@ pub struct ReplicationGaugeReading {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct ReplicationGaugeKey {
+pub struct ReplicationGaugeKey<Gauge> {
     // Keep derived change rows in the canonical binding-digest order used by archived comparisons.
     binding_digest: String,
-    pub gauge: ReplicationGauge,
+    pub gauge: Gauge,
     pub binding: NativeIdentity,
 }
 
 #[derive(Clone, Debug)]
-pub struct ReplicationReadings(BTreeMap<ReplicationGaugeKey, ReplicationGaugeReading>);
+pub struct ReplicationReadings<Gauge>(BTreeMap<ReplicationGaugeKey<Gauge>, ReplicationGaugeReading>);
 
-impl ReplicationReadings {
-    pub fn from_records<'a>(
-        source: &CollectionDescription,
-        records: impl IntoIterator<Item = &'a TelemetryRecord>,
-    ) -> Result<Self> {
+impl<Gauge: ReplicationMeasurement + Ord> ReplicationReadings<Gauge> {
+    pub fn from_records<'a, Source: ReplicationSource<Gauge = Gauge>>(
+        source: &Source,
+        records: impl IntoIterator<Item = &'a Source::Record>,
+    ) -> Result<Self>
+    where
+        Source::Record: 'a,
+    {
         let mut readings = BTreeMap::new();
         for (row, record) in records.into_iter().enumerate() {
-            for sample in ReplicationGaugeSample::from_record(source, record) {
+            for sample in source.replication_samples(record) {
                 if !sample.binding.is_valid() {
                     return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
                 }
@@ -49,15 +58,15 @@ impl ReplicationReadings {
         Ok(Self(readings))
     }
 
-    pub fn for_subject(&self, gauge: ReplicationGauge, binding: &NativeIdentity) -> Option<&ReplicationGaugeReading> {
+    pub fn for_subject(&self, gauge: Gauge, binding: &NativeIdentity) -> Option<&ReplicationGaugeReading> {
         self.get(&ReplicationGaugeKey { gauge, binding_digest: binding.key().ok()?, binding: binding.clone() })
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = (&ReplicationGaugeKey, &ReplicationGaugeReading)> {
+    pub fn iter(&self) -> impl Iterator<Item = (&ReplicationGaugeKey<Gauge>, &ReplicationGaugeReading)> {
         self.0.iter()
     }
 
-    pub fn get(&self, key: &ReplicationGaugeKey) -> Option<&ReplicationGaugeReading> {
+    pub fn get(&self, key: &ReplicationGaugeKey<Gauge>) -> Option<&ReplicationGaugeReading> {
         self.0.get(key)
     }
 
@@ -66,7 +75,7 @@ impl ReplicationReadings {
         &'a self,
         baseline: &'a Self,
         increase: &'a Self,
-    ) -> impl Iterator<Item = ReplicationPressureConfirmation<'a>> {
+    ) -> impl Iterator<Item = ReplicationPressureConfirmation<'a, Gauge>> {
         self.iter().filter_map(|(key, current)| {
             let baseline = baseline.get(key)?;
             let increase = increase.get(key)?;
@@ -77,24 +86,9 @@ impl ReplicationReadings {
     }
 }
 
-pub struct ReplicationPressureConfirmation<'a> {
-    pub key: &'a ReplicationGaugeKey,
+pub struct ReplicationPressureConfirmation<'a, Gauge> {
+    pub key: &'a ReplicationGaugeKey<Gauge>,
     pub baseline: &'a ReplicationGaugeReading,
     pub increase: &'a ReplicationGaugeReading,
     pub current: &'a ReplicationGaugeReading,
-}
-
-pub fn replication_scope_complete(source: &CollectionDescription) -> bool {
-    source.observation.snapshot().is_some_and(|snapshot| {
-        !snapshot.sources.is_empty()
-            && snapshot.sources.iter().all(|coverage| {
-                coverage.complete_scope
-                    && coverage.error_code.is_none()
-                    && coverage.stopped.is_none()
-                    && matches!(
-                        coverage.state,
-                        culprit_model::coverage::SourceState::Collected | culprit_model::coverage::SourceState::Empty
-                    )
-            })
-    })
 }

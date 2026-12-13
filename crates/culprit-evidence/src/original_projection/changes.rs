@@ -16,6 +16,8 @@ use culprit_protocol::{
     synthesis_output_budget::OutputBudget,
 };
 use std::collections::BTreeMap;
+mod replication;
+pub use replication::ReplicationComparison;
 
 /// The job interpreter has already selected actual UTC events. Keep its assessment and the
 /// original together so publication cannot use an identical job key on a different capture.
@@ -97,11 +99,6 @@ impl<'a, Identity: NativeJobIdentity> ChangeRows<'a, Identity> {
             self.admit(database.as_ref(), event, vec![jobs.original.reference(*position)?])?;
         }
         Ok(())
-    }
-
-    pub fn replication(&mut self, event: ChangeEvent<Identity>, inputs: [DiagnosticEvidenceRef; 2]) -> Result<()> {
-        // Gauges belong to the instance, member or channel even when routing used a database.
-        self.admit(None, event, inputs.into())
     }
 
     fn admit(

@@ -1,12 +1,15 @@
 //! Compilation context for a retained Query Store query is neither a regression nor a TVP verdict.
 //! The present observation is independent of the failed historical execution population.
+use super::prerequisite::MssqlPrerequisite;
 use crate::{
     query_store::{
+        RuntimeMeasurement,
         compilation::{
             MssqlQueryCompilation,
             baseline::{CompilationCounterPoint, MAX_QUERY_COMPILATION_OBSERVATIONS},
         },
-        failure::QueryHistoryFailure,
+        failure::{self, QueryHistoryFailure},
+        identity::same_query_incarnation,
     },
     read_sources::query_store::QUERY_COMPILATION,
 };
@@ -18,6 +21,7 @@ use culprit_protocol::{
     CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity,
     NativeSourceReadScope,
 };
+use culprit_protocol::{query_definitions::StatementReferencesExt, source_read::SnapshotReceipts};
 mod report;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -80,6 +84,41 @@ pub struct QueryCompilationAnswer {
     pub unresolved: Vec<QueryCompilationGap>,
 }
 impl QueryCompilationAnswer {
+    pub fn matches_prerequisite<Row>(&self, proof: &MssqlPrerequisite<Row>) -> bool {
+        proof.result_query().is_some_and(|query| same_query_incarnation(query, &self.query))
+    }
+
+    /// Preserve the failed execution's references and compilation clock, even when a newer row
+    /// uses another spelling of the same instant or identifies a different query incarnation.
+    pub fn from_runtime(
+        read: SnapshotReceipts,
+        source: &str,
+        interval: &TelemetryInterval,
+        runtime: &RuntimeMeasurement,
+        selection: QueryCompilationSelection,
+    ) -> Result<Self> {
+        let invalid = || locate_error!(CollectionStop::InvalidPage.error());
+        let failure =
+            failure::from_runtime(&read.basis_context.target.engine(), source, runtime).ok_or_else(invalid)?;
+        let plan = runtime.key.references.plan_identity().ok_or_else(invalid)?;
+        let answer = Self {
+            basis: read.basis,
+            basis_context: read.basis_context,
+            original_interval: interval.clone(),
+            original_references: runtime.key.references.clone(),
+            query: plan.query.clone(),
+            plan,
+            cohort: failure.cohort.clone(),
+            execution_type: failure.execution_type,
+            result: read.result,
+            result_context: read.result_context,
+            source_state: read.source_state,
+            selection,
+            unresolved: QueryCompilationGap::ALL.to_vec(),
+        };
+        answer.is_valid().then_some(answer).ok_or_else(invalid)
+    }
+
     pub fn is_valid(&self) -> bool {
         let scope = NativeSourceReadScope::from_context(&self.result_context);
         self.result.follows_native_read(crate::ID, &self.basis, &self.basis_context, &self.result_context)

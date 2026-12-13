@@ -1,6 +1,6 @@
 use culprit_model::{EngineId, NativeIdentity, NativeQueryIdentity, time::canonical_time};
 
-use super::{fragment::EXECUTION_POPULATION, identity::query_store_query_identity_is_complete};
+use super::{RuntimeMeasurement, fragment::EXECUTION_POPULATION, identity::query_store_query_identity_is_complete};
 
 pub struct QueryHistoryFailure<'a> {
     pub execution_type: u8,
@@ -36,17 +36,19 @@ impl QueryHistoryFailure<'_> {
 pub fn from_runtime<'a>(
     engine: &EngineId,
     source: &str,
-    executions: &str,
-    native: &NativeIdentity,
-    query: &'a NativeIdentity,
-    plan: &'a NativeIdentity,
-    cohort: &'a NativeIdentity,
+    row: &'a RuntimeMeasurement,
 ) -> Option<QueryHistoryFailure<'a>> {
-    if engine != &crate::ID || source != crate::read_sources::query_store::QUERY_STORE.id || !positive(executions) {
+    if engine != &crate::ID || source != crate::read_sources::query_store::QUERY_STORE.id || !positive(&row.executions)
+    {
         return None;
     }
-    let execution_type = native.qualifiers.get("execution_type")?.parse().ok()?;
-    let failure = QueryHistoryFailure { execution_type, query, plan, cohort };
+    let native = &row.key.native;
+    let failure = QueryHistoryFailure {
+        execution_type: native.qualifiers.get("execution_type")?.parse().ok()?,
+        query: &row.key.references.query.as_ref()?.native,
+        plan: &row.key.references.plan.as_ref()?.native,
+        cohort: row.key.cohort.as_ref()?,
+    };
     (failure.is_valid() && failure.matches_record(native)).then_some(failure)
 }
 

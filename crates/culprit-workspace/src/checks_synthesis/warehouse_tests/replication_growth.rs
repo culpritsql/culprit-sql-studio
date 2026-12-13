@@ -4,6 +4,10 @@ use culprit_core::evidence::NativeProjection;
 use culprit_core::telemetry::MysqlReplicationGauge;
 use culprit_model::events::EventKind;
 use culprit_mysql_knowledge::incidents::MysqlPurgedGtids;
+use culprit_protocol::{
+    counter_history::HistoryBoundary,
+    replication_pressure::{ReplicationReadings, ReplicationSource, replication_history, replication_scope_complete},
+};
 
 fn galera_sample(
     case: crate::capture_fixtures::galera::GaleraCase,
@@ -123,7 +127,7 @@ fn replication_history_requires_consecutive_unambiguous_captures() {
     let (increase, _) = galera_sample(Queued, 3, 200);
     let (future, _) = galera_sample(Queued, 5, 0);
     let history = |candidates: &[&CollectionDescription]| {
-        ReplicationHistory::select(&anchor, candidates.iter().copied().enumerate()).unwrap()
+        replication_history(&anchor, candidates.iter().copied().enumerate()).unwrap()
     };
     let ordered = history(&[&future, &earliest, &increase, &baseline]);
     assert_eq!(ordered.preceding, [2, 3]);
@@ -132,11 +136,11 @@ fn replication_history_requires_consecutive_unambiguous_captures() {
     let (partial, _) = galera_sample(crate::capture_fixtures::galera::GaleraCase::Partial, 3, 200);
     let interrupted = history(&[&baseline, &partial]);
     assert!(interrupted.preceding.is_empty());
-    assert_eq!(interrupted.boundary, Some(ReplicationHistoryBoundary::UnqualifiedCapture));
+    assert_eq!(interrupted.boundary, Some(HistoryBoundary::UnqualifiedCapture));
 
     let tied = history(&[&earliest, &increase, &increase]);
     assert!(tied.preceding.is_empty());
-    assert_eq!(tied.boundary, Some(ReplicationHistoryBoundary::AmbiguousClock));
+    assert_eq!(tied.boundary, Some(HistoryBoundary::AmbiguousClock));
 
     let mut overlapping = baseline.clone();
     let SourceObservation::Snapshot {
@@ -164,7 +168,47 @@ fn replication_history_requires_consecutive_unambiguous_captures() {
     metadata.observed_at.clone_from(&snapshot.observed_from);
     let interrupted = history(&[&increase, &crossing]);
     assert!(interrupted.preceding.is_empty());
-    assert_eq!(interrupted.boundary, Some(ReplicationHistoryBoundary::AmbiguousClock));
+    assert_eq!(interrupted.boundary, Some(HistoryBoundary::AmbiguousClock));
+}
+
+#[test]
+fn replication_predecessors_keep_the_exact_hour_and_reject_one_more_nanosecond() {
+    use crate::capture_fixtures::galera::GaleraCase::Queued;
+    let (anchor, _) = galera_sample(Queued, 4, 240);
+    let at = |until: &str| {
+        let (mut prior, _) = galera_sample(Queued, 2, 1);
+        let SourceObservation::Snapshot {
+            snapshot,
+            scope:
+                Some(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GaleraScope { metadata })),
+            ..
+        } = &mut prior.observation
+        else {
+            unreachable!()
+        };
+        metadata.observed_at = "2019-12-31T23:03:59Z".into();
+        snapshot.observed_from.clone_from(&metadata.observed_at);
+        snapshot.observed_until = until.into();
+        assert!(prior.replication_trend_context().is_some());
+        replication_history(&anchor, [(17, &prior)]).unwrap()
+    };
+    let exact = at("2019-12-31T23:04:00Z");
+    assert_eq!(exact.preceding, [17]);
+    assert_eq!(exact.boundary, None);
+    let stale = at("2019-12-31T23:03:59.999999999Z");
+    assert!(stale.preceding.is_empty());
+    assert_eq!(stale.boundary, Some(HistoryBoundary::OutsideWindow));
+}
+
+#[test]
+fn replication_readings_retain_original_positions_and_refuse_duplicate_gauges() {
+    use crate::capture_fixtures::galera::GaleraCase::Queued;
+    let (source, rows) = galera_sample(Queued, 2, u64::MAX);
+    let (_, foreign_clock) = galera_sample(Queued, 3, 0);
+    let readings = ReplicationReadings::from_records(&source, [&foreign_clock[0], &rows[0]]).unwrap();
+    let (_, queue) = readings.iter().find(|(_, reading)| reading.value == u64::MAX).unwrap();
+    assert_eq!(queue.row, 1);
+    assert!(ReplicationReadings::from_records(&source, [&rows[0], &rows[0]]).is_err());
 }
 
 #[test]
@@ -187,6 +231,77 @@ fn sustained_pressure_requires_two_material_observations_of_the_same_queue() {
     assert_eq!(cause.current.subject, cause.baseline.subject);
     assert!(smaller.confirmed(&baseline, &spike).next().is_none());
     assert!(spike.confirmed(&baseline, &smaller).next().is_none());
+}
+
+async fn default_channel_lag(minute: u8, lag: u64) -> EvidenceCapture {
+    use crate::capture_fixtures::replication::{ReplicationCase, replication_evidence};
+    use culprit_core::telemetry::{SnapshotCaptureHeader, mysql_channel_observation};
+    use culprit_model::{
+        NativeIdentity,
+        native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+    };
+    use culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE;
+
+    let (mut source, _) = replication_evidence(ReplicationCase::MySqlPurgedGtids);
+    let SourceObservation::Snapshot {
+        snapshot,
+        header: Some(SnapshotCaptureHeader::Acquisition { execution, .. }),
+        ..
+    } = &mut source.observation
+    else {
+        unreachable!()
+    };
+    let from = format!("2020-01-01T12:{minute:02}:00Z");
+    let until = format!("2020-01-01T12:{minute:02}:01Z");
+    snapshot.observed_from.clone_from(&from);
+    snapshot.observed_until.clone_from(&until);
+    execution.observed_from.clone_from(&from);
+    execution.observed_until.clone_from(&until);
+
+    let scope = MeasurementScope::Server;
+    let channel = mysql_channel_observation(NativeCounterSet {
+        identity: NativeIdentity::new(serde_json::to_string("").unwrap()),
+        scope,
+        properties: [
+            ("channel", ""),
+            ("io_running", "Yes"),
+            ("sql_running", "Yes"),
+            ("source_host", "source.fixture.invalid"),
+        ]
+        .map(|(key, value)| (key.into(), value.into()))
+        .into(),
+        counters: [
+            ("configured-delay", 0, CounterUnit::Seconds, "sql_delay"),
+            ("source-port", 3306, CounterUnit::Count, "source_port"),
+            ("source-server-id", 13, CounterUnit::Count, "source_server_id"),
+            ("lag-seconds", lag, CounterUnit::Seconds, "seconds_behind_source"),
+        ]
+        .map(|(key, value, unit, native)| NativeCounterSample::gauge(key, value, unit, scope, CHANNEL_SOURCE, native))
+        .into(),
+        ratios: vec![],
+        ratio_gaps: vec![],
+    })
+    .unwrap();
+    let fixture = ReadOnlyFixture::capture_at(
+        source,
+        vec![TelemetryRecord::Replication(channel)],
+        u64::from(minute),
+        &from,
+        &until,
+    )
+    .await;
+    hydrate(&Warehouse::open(fixture, false).await, EvidenceFamily::ReplicationSamples).await
+}
+
+#[tokio::test]
+async fn the_default_channel_keeps_its_native_label_recipe_in_saved_changes() {
+    let previous = default_channel_lag(1, 0).await;
+    let current = default_channel_lag(2, 30).await;
+    let report = policy(false).synthesize_captures(&current, &[&previous], RECORDED_AT, &display()).unwrap();
+    report.validate().unwrap();
+    let [growth] = report.changes.as_slice() else { panic!("expected exactly one channel increase") };
+    assert_eq!(growth.inputs.len(), 2);
+    assert_eq!(growth.change.title.source(), Some(&MysqlReplicationGauge::ChannelLag.change("", 0, 30)));
 }
 
 #[tokio::test]

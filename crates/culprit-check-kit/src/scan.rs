@@ -4,6 +4,7 @@ use culprit_model::{
     Engine, EngineOwners, EngineRefusal, Environment, GenericSection, JobEntryRow, JobsSection, Metric, OwnerVisitor,
     Result, SectionProvenance, ServerInfo, SnapshotBase, UtcInstant, parse_utc_instant,
 };
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 /// Positive configuration cases selected by the owner from a qualified settings read.
@@ -209,14 +210,32 @@ impl<'s> Scan<'s> {
     /// keeps native observations aligned when earlier catalog queries are excluded.
     pub fn application_queries(&self) -> impl Iterator<Item = (usize, &'s QueryStat)> + '_ {
         let queries = self.base.queries();
-        self.application_positions
-            .get_or_init(|| {
-                crate::statement_handle::indexed_app_queries(queries, self.engine.spec())
-                    .map(|(position, _)| position)
-                    .collect()
-            })
-            .iter()
-            .map(move |&position| (position, &queries[position]))
+        self.application_positions().iter().map(move |&position| (position, &queries[position]))
+    }
+
+    fn application_positions(&self) -> &[usize] {
+        self.application_positions.get_or_init(|| {
+            crate::statement_handle::indexed_app_queries(self.base.queries(), self.engine.spec())
+                .map(|(position, _)| position)
+                .collect()
+        })
+    }
+
+    /// Native measurements may be sparse, but every supplied offset must name an
+    /// application statement from this scan, even if a check ignores that row.
+    pub fn statement_contributions<'a, T>(
+        &self,
+        contribution: &'a Contributed<BTreeMap<usize, T>>,
+    ) -> Result<&'a BTreeMap<usize, T>>
+    where
+        BTreeMap<usize, T>: EngineOwners<culprit_model::EngineId>,
+    {
+        let rows = self.contribution(contribution)?;
+        let positions = self.application_positions();
+        if rows.keys().any(|position| positions.binary_search(position).is_err()) {
+            return Err(EngineRefusal::InvalidSource.into());
+        }
+        Ok(rows)
     }
 
     /// A check selected for a specific acquisition may recompute evidence directly

@@ -1,6 +1,7 @@
 //! Bind the native interval to the authenticated recorded rows.
-use super::{CollectionDescription, TelemetryRecord, replication_scope_complete};
+use super::{CollectionDescription, TelemetryRecord};
 use crate::telemetry::DiagnosticOriginalRow;
+use culprit_protocol::replication_pressure::replication_scope_complete;
 
 use culprit_mysql_knowledge::member_history::{ReplicationMemberInterval, ReplicationMemberReading};
 
