@@ -70,6 +70,25 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStages<Focus, Answer> {
         self.0.iter()
     }
 
+    /// Reorder pending siblings without changing the saved order or granting a route.
+    pub fn admission_order(
+        &self,
+        lifecycle: DiagnosticLifecycle,
+        reusable: impl Fn(&Focus) -> bool,
+    ) -> Vec<&SourceReadStage<Focus, Answer>> {
+        let mut stages = self
+            .iter()
+            .filter(|stage| stage.needs_admission() && stage.owes_work(lifecycle) && !reusable(&stage.focus))
+            .collect::<Vec<_>>();
+        for from in 1..stages.len() {
+            let Some(sibling) = stages[from].focus.question().admit_before() else { continue };
+            if let Some(before) = stages[..from].iter().position(|stage| stage.focus.question() == sibling) {
+                stages[before..=from].rotate_right(1);
+            }
+        }
+        stages
+    }
+
     pub fn needs_admission(&self, focus: &Focus, lifecycle: DiagnosticLifecycle) -> bool {
         focus.question().can_start_during(lifecycle)
             && match self.get_focus(focus) {

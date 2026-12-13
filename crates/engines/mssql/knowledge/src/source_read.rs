@@ -1,6 +1,6 @@
 //! SQL Server source-question declaration and shared worker authority.
 use culprit_model::{i18n::Message, message};
-use culprit_protocol::source_read::{ReadAuthority, SharedReadAuthority};
+use culprit_protocol::source_read::{ReadAuthority, ReadPolicy, SharedReadAuthority, SnapshotQuestion, SnapshotRows};
 pub mod current_work;
 pub mod execution_profile;
 pub mod logical;
@@ -24,75 +24,91 @@ pub const WORKER_QUEUE_SOURCE: &str = crate::read_sources::activity::WORKER_QUEU
 
 pub use culprit_mssql_portable::capture::MssqlQuestion;
 
+#[derive(Clone, Copy)]
 pub enum QuestionDataset {
     Native(MssqlDataset),
     RetainedPlans,
 }
 
-pub struct QuestionDefinition {
-    pub order: usize,
-    pub authority: ReadAuthority,
-    pub dataset: QuestionDataset,
-    pub source: Option<&'static str>,
-    pub needs_live_episode: bool,
-    pub prompt: Option<fn() -> Message>,
-}
-
-pub const fn definition(question: MssqlQuestion) -> QuestionDefinition {
-    use self::QuestionDataset::{Native, RetainedPlans};
-    use ReadAuthority::{Local, LocalOrShared, Logical};
-
-    let (order, authority, dataset, source, needs_live_episode, prompt): (_, _, _, _, _, Option<fn() -> Message>) =
-        match question {
-            MssqlQuestion::CompilationHistory => {
-                (0, Logical, Native(MssqlDataset::QueryCompilation), None, false, None)
-            }
-            MssqlQuestion::HyperscaleLogComponents => {
-                (1, Logical, Native(MssqlDataset::HyperscaleLogComponents), None, false, None)
-            }
-            MssqlQuestion::TemporarySpaceContributors => (
-                2,
-                Local,
-                Native(MssqlDataset::TaskSpace),
-                None,
-                true,
-                Some(|| message!("view.tempdb_question.question")),
-            ),
-            MssqlQuestion::WorkerStarvation => (
-                5,
-                LocalOrShared,
-                Native(MssqlDataset::WorkerStarvation),
-                Some(WORKER_QUEUE_SOURCE),
-                true,
-                Some(|| message!("view.worker_starvation.question")),
-            ),
-            MssqlQuestion::RelationalInputContext => {
-                (6, Local, RetainedPlans, None, false, Some(|| message!("view.relational_input_question.question")))
-            }
-            MssqlQuestion::CurrentExecutionProfile => (
-                7,
-                Local,
-                Native(MssqlDataset::CurrentExecutionProfile),
-                None,
-                true,
-                Some(|| message!("view.execution_profile.question")),
-            ),
-            MssqlQuestion::OutputGrantRetention => {
-                (8, Local, Native(MssqlDataset::CurrentRequestMemory), None, true, None)
-            }
-        };
-    QuestionDefinition { order, authority, dataset, source, needs_live_episode, prompt }
-}
-
-pub fn requires_native_row(question: MssqlQuestion) -> bool {
+pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<QuestionDataset> {
     match question {
-        MssqlQuestion::CurrentExecutionProfile
-        | MssqlQuestion::OutputGrantRetention
-        | MssqlQuestion::WorkerStarvation => true,
-        MssqlQuestion::CompilationHistory
-        | MssqlQuestion::HyperscaleLogComponents
-        | MssqlQuestion::TemporarySpaceContributors
-        | MssqlQuestion::RelationalInputContext => false,
+        MssqlQuestion::CompilationHistory => SnapshotQuestion {
+            dataset: QuestionDataset::Native(MssqlDataset::QueryCompilation),
+            rows: SnapshotRows::Unscoped,
+            policy: ReadPolicy {
+                order: 0,
+                authority: ReadAuthority::Logical,
+                source: None,
+                needs_live_episode: false,
+                prompt: None,
+            },
+        },
+        MssqlQuestion::HyperscaleLogComponents => SnapshotQuestion {
+            dataset: QuestionDataset::Native(MssqlDataset::HyperscaleLogComponents),
+            rows: SnapshotRows::Unscoped,
+            policy: ReadPolicy {
+                order: 1,
+                authority: ReadAuthority::Logical,
+                source: None,
+                needs_live_episode: false,
+                prompt: None,
+            },
+        },
+        MssqlQuestion::TemporarySpaceContributors => SnapshotQuestion {
+            dataset: QuestionDataset::Native(MssqlDataset::TaskSpace),
+            rows: SnapshotRows::Unscoped,
+            policy: ReadPolicy {
+                order: 2,
+                authority: ReadAuthority::Local,
+                source: None,
+                needs_live_episode: true,
+                prompt: Some(|| message!("view.tempdb_question.question")),
+            },
+        },
+        MssqlQuestion::WorkerStarvation => SnapshotQuestion {
+            dataset: QuestionDataset::Native(MssqlDataset::WorkerStarvation),
+            rows: SnapshotRows::Restricted,
+            policy: ReadPolicy {
+                order: 5,
+                authority: ReadAuthority::LocalOrShared,
+                source: Some(WORKER_QUEUE_SOURCE),
+                needs_live_episode: true,
+                prompt: Some(|| message!("view.worker_starvation.question")),
+            },
+        },
+        MssqlQuestion::RelationalInputContext => SnapshotQuestion {
+            dataset: QuestionDataset::RetainedPlans,
+            rows: SnapshotRows::Unscoped,
+            policy: ReadPolicy {
+                order: 6,
+                authority: ReadAuthority::Local,
+                source: None,
+                needs_live_episode: false,
+                prompt: Some(|| message!("view.relational_input_question.question")),
+            },
+        },
+        MssqlQuestion::CurrentExecutionProfile => SnapshotQuestion {
+            dataset: QuestionDataset::Native(MssqlDataset::CurrentExecutionProfile),
+            rows: SnapshotRows::Restricted,
+            policy: ReadPolicy {
+                order: 7,
+                authority: ReadAuthority::Local,
+                source: None,
+                needs_live_episode: true,
+                prompt: Some(|| message!("view.execution_profile.question")),
+            },
+        },
+        MssqlQuestion::OutputGrantRetention => SnapshotQuestion {
+            dataset: QuestionDataset::Native(MssqlDataset::CurrentRequestMemory),
+            rows: SnapshotRows::Restricted,
+            policy: ReadPolicy {
+                order: 8,
+                authority: ReadAuthority::Local,
+                source: None,
+                needs_live_episode: true,
+                prompt: None,
+            },
+        },
     }
 }
 
@@ -197,17 +213,17 @@ mod tests {
     #[test]
     fn worker_question_and_log_component_question_keep_distinct_native_populations() {
         let worker = definition(MssqlQuestion::WorkerStarvation);
-        assert!(matches!(worker.authority, ReadAuthority::LocalOrShared));
+        assert!(matches!(worker.policy.authority, ReadAuthority::LocalOrShared));
         assert!(matches!(worker.dataset, QuestionDataset::Native(MssqlDataset::WorkerStarvation)));
-        assert_eq!(worker.source, Some(WORKER_QUEUE_SOURCE));
-        assert!(worker.needs_live_episode);
-        assert!(requires_native_row(MssqlQuestion::WorkerStarvation));
+        assert_eq!(worker.policy.source, Some(WORKER_QUEUE_SOURCE));
+        assert!(worker.policy.needs_live_episode);
+        assert_eq!(worker.rows, SnapshotRows::Restricted);
 
         let components = definition(MssqlQuestion::HyperscaleLogComponents);
-        assert!(matches!(components.authority, ReadAuthority::Logical));
+        assert!(matches!(components.policy.authority, ReadAuthority::Logical));
         assert!(matches!(components.dataset, QuestionDataset::Native(MssqlDataset::HyperscaleLogComponents)));
-        assert!(!components.needs_live_episode);
-        assert!(!requires_native_row(MssqlQuestion::HyperscaleLogComponents));
+        assert!(!components.policy.needs_live_episode);
+        assert_eq!(components.rows, SnapshotRows::Unscoped);
     }
 
     #[test]
@@ -218,7 +234,7 @@ mod tests {
         ] {
             let question = from_observed_wait(class, mechanism).unwrap();
             assert_eq!(question, expected);
-            assert!(definition(question).needs_live_episode);
+            assert!(definition(question).policy.needs_live_episode);
         }
         assert_eq!(from_observed_wait(WaitClass::Network, None), None);
         assert_eq!(from_observed_wait(WaitClass::Memory, None), None);

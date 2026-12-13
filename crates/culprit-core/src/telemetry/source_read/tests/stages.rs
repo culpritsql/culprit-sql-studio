@@ -23,6 +23,36 @@ fn independent_stages() -> (Original, Original, SourceReadStages) {
     (compiler, log, stages)
 }
 #[test]
+fn native_question_policies_preserve_each_saved_position_and_the_activity_source() {
+    use crate::telemetry::{RecipeSelector, TelemetryCollection};
+    use culprit_mysql_knowledge::source_question::MYSQL_METADATA_LOCK_CONTEXT_SOURCE;
+    let metadata = SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext);
+    let canonical = [
+        SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory),
+        SourceReadQuestion::Mssql(MssqlQuestion::HyperscaleLogComponents),
+        SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors),
+        SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata),
+        SourceReadQuestion::ReadableSecondaryRecovery,
+        SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation),
+        SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext),
+        SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile),
+        SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention),
+        metadata,
+    ];
+    let mut declared: Vec<_> = SourceReadQuestion::all().collect();
+    declared.sort_by_key(|question| question.policy().order);
+    assert_eq!(declared, canonical);
+    for (position, question) in declared.into_iter().enumerate() {
+        assert_eq!(question.policy().order, position);
+        assert_eq!(question.dataset().is_none(), question == metadata);
+    }
+    assert_eq!(
+        metadata.selector(),
+        RecipeSelector::source(TelemetryCollection::Activity, MYSQL_METADATA_LOCK_CONTEXT_SOURCE)
+    );
+}
+
+#[test]
 fn recorded_question_collection_is_bounded_unique_and_canonical_without_becoming_episode_authority() {
     let (compiler, log, stages) = independent_stages();
     assert!(stages.is_valid());
