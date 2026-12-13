@@ -1,6 +1,6 @@
 use super::*;
-use crate::reads::{session::Target, Flavor};
 use crate::reads::session::Value;
+use crate::reads::{Flavor, session::Target};
 use culprit_model::{DatabaseIdentity, SharedResourceIdentity};
 
 #[derive(Clone, Debug)]
@@ -117,11 +117,7 @@ impl IdentityPurpose {
         }
     }
 }
-async fn read_identity<R: QueryRead>(
-    reader: &mut R,
-    target: Target<'_>,
-    purpose: IdentityPurpose,
-) -> Result<Metadata> {
+async fn read_identity<R: QueryRead>(reader: &mut R, target: Target<'_>, purpose: IdentityPurpose) -> Result<Metadata> {
     let connection = connection_context(reader, target).await?;
     // SHOW GLOBAL STATUS is available to a monitoring account without a Performance Schema table grant.
     // Read uptime once on the held transport. Its UTC bounds must give a single possible start second.
@@ -135,10 +131,8 @@ async fn read_identity<R: QueryRead>(
     // Direct global/schema privileges are sufficient proof. Role-only grants remain unverified rather than
     // interpreting server-specific role expansion or silently claiming an inventory is database-wide.
     let member = member_projection(&connection, purpose);
-    let visibility_query = crate::instance::visibility_sql(
-        member,
-        matches!(startup, StartupClock::BetweenBounds { .. }),
-    );
+    let visibility_query =
+        crate::instance::visibility_sql(member, matches!(startup, StartupClock::BetweenBounds { .. }));
     let visibility = one(
         reader,
         &visibility_query,
@@ -214,25 +208,14 @@ fn member_projection(connection: &ConnectionContext, purpose: IdentityPurpose) -
 }
 
 /// Native connection/database identity and its own UTC clock, without inventing unqueried visibility facts.
-pub async fn connection_context<R: QueryRead>(
-    reader: &mut R,
-    target: Target<'_>,
-) -> Result<ConnectionContext> {
+pub async fn connection_context<R: QueryRead>(reader: &mut R, target: Target<'_>) -> Result<ConnectionContext> {
     let database = target.requested_database()?;
-    let row =
-        one(reader, &crate::instance::connection_context_sql(), vec![Value::from(database.clone())])
-            .await?;
+    let row = one(reader, &crate::instance::connection_context_sql(), vec![Value::from(database.clone())]).await?;
     let database_name = crate::probe::resolved_database(&row, &database)?;
     let version = text(&row, "version")?;
     let flavor = Flavor::of_version(&version);
     Ok(ConnectionContext {
-        database: DatabaseIdentity::server(
-            crate::ID,
-            &database_name,
-            target.host,
-            target.port,
-            None,
-        ),
+        database: DatabaseIdentity::server(crate::ID, &database_name, target.host, target.port, None),
         database_name,
         server_id: integer(&row, "server_id")?,
         server_name: text(&row, "server_name")?,
@@ -265,11 +248,11 @@ mod replication_clock_tests {
     #[test]
     fn denied_uptime_leaves_the_raw_channel_read_available_while_budget_stops_propagate() {
         crate::reads::testing::complete(async {
-        let mut denied = Read::with(vec![Err(Error::new(ErrorCode::PermissionDenied, "denied"))]);
-        assert!(matches!(StartupClock::observe_uptime(&mut denied).await, Ok(StartupClock::Unavailable)));
-        let exhausted = CollectionStop::QueryLimit.error();
-        let mut limited = Read::with(vec![Err(exhausted.clone())]);
-        assert_eq!(StartupClock::observe_uptime(&mut limited).await.err().unwrap().detail, exhausted.detail);
-    });
+            let mut denied = Read::with(vec![Err(Error::new(ErrorCode::PermissionDenied, "denied"))]);
+            assert!(matches!(StartupClock::observe_uptime(&mut denied).await, Ok(StartupClock::Unavailable)));
+            let exhausted = CollectionStop::QueryLimit.error();
+            let mut limited = Read::with(vec![Err(exhausted.clone())]);
+            assert_eq!(StartupClock::observe_uptime(&mut limited).await.err().unwrap().detail, exhausted.detail);
+        });
     }
 }

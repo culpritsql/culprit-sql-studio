@@ -1,7 +1,7 @@
 use crate::reads::session::Value;
-use crate::{reads::Flavor, probe::Probe, reads::session::query_with, reads::sources, reads::variables as vars};
-use culprit_model::Coverage;
 use crate::scan::{REDO_WAIT_COUNT, ScanOperations, redo_waits};
+use crate::{probe::Probe, reads::Flavor, reads::session::query_with, reads::sources, reads::variables as vars};
+use culprit_model::Coverage;
 
 pub async fn collect(conn: &mut impl crate::reads::session::QueryRead, probe: &Probe) -> (ScanOperations, Coverage) {
     let mut coverage = Coverage::default();
@@ -47,7 +47,8 @@ pub async fn collect(conn: &mut impl crate::reads::session::QueryRead, probe: &P
             );
         }
         if enabled
-            && let Some(cluster) = coverage.read(&sources::CLUSTER_HEALTH, crate::reads::native::galera::scan(conn).await)
+            && let Some(cluster) =
+                coverage.read(&sources::CLUSTER_HEALTH, crate::reads::native::galera::scan(conn).await)
         {
             result.cluster = Some(cluster);
         }

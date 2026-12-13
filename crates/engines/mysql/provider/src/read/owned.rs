@@ -9,7 +9,7 @@ use std::{
     sync::atomic::AtomicBool,
 };
 
-pub(crate) const VERSION: &str = "SELECT VERSION() AS version";
+pub(crate) use culprit_mysql_knowledge::reads::session::VERSION_SQL as VERSION;
 pub(crate) const AUTOCOMMIT: &str = "SET SESSION autocommit = 1";
 pub(super) const ACKNOWLEDGEMENT_TIMEOUT: Duration = Duration::from_secs(5);
 pub(super) const PREVIEW_EXECUTION_GRACE: Duration = Duration::from_millis(250);

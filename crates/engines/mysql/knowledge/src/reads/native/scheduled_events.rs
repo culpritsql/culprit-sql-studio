@@ -2,18 +2,18 @@
 use super::{instance, integer, invalid, metadata, one, text};
 use crate::reads::session::Value;
 use crate::{
-    reads::{session::Target, Flavor},
-    reads::session::QueryRead,
-    reads::session::Rec,
-};
-use culprit_model::{Error, ErrorCode, ObservationBounds, Result, StateSourceCoverage, time::canonical_time};
-use crate::{
     jobs::{
         self, MysqlEventCatalogLayout, MysqlEventSchedulerSetting, MysqlEventsMetadata,
         SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE,
     },
     reads::{Availability, AvailabilityRule, ServerFeatures},
 };
+use crate::{
+    reads::session::QueryRead,
+    reads::session::Rec,
+    reads::{Flavor, session::Target},
+};
+use culprit_model::{Error, ErrorCode, ObservationBounds, Result, StateSourceCoverage, time::canonical_time};
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext, SourcePartition};
 use std::collections::BTreeSet;
 
@@ -103,11 +103,7 @@ pub struct Capture {
     pub snapshot: jobs::EventAcquisition,
     pub context: Context,
 }
-pub async fn capture<R: QueryRead>(
-    reader: &mut R,
-    target: Target<'_>,
-    budget: &CollectionBudget,
-) -> Result<Capture> {
+pub async fn capture<R: QueryRead>(reader: &mut R, target: Target<'_>, budget: &CollectionBudget) -> Result<Capture> {
     let limit = (budget.max_snapshot_rows as usize).min(jobs::MAX_EVENTS as usize);
     if limit == 0 {
         return Err(CollectionStop::RowLimit.error());

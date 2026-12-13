@@ -1,11 +1,11 @@
 use super::{Flavor, Rec, channel, query, read};
-use crate::reads::testing::Read;
+use crate::incidents::MysqlPurgedGtids;
 use crate::reads::session::Value;
+use crate::reads::testing::Read;
 use culprit_model::{
     measurement::{CounterUnit, MeasurementScope},
     native_counters::{CounterNature, MeasurementValue, NativeCounterSample, NativeCounterSet},
 };
-use crate::incidents::MysqlPurgedGtids;
 use culprit_protocol::CollectionStop;
 
 fn mysql(channel: &str) -> Rec {
@@ -201,44 +201,44 @@ fn bounded_filter_context_is_exact_or_explicitly_withheld_and_secrets_never_ente
 #[test]
 fn both_native_products_use_one_bounded_show_for_every_channel_without_optional_followup() {
     crate::reads::testing::complete(async {
-    for (flavor, version, rows, command) in [
-        (Flavor::Mysql, "8.4.11", vec![mysql(""), mysql("orders")], "SHOW REPLICA STATUS"),
-        (Flavor::Mariadb, "10.11.9-MariaDB", vec![maria(""), maria("orders")], "SHOW ALL REPLICAS STATUS"),
-    ] {
-        let mut reader = Read::with(vec![Ok(rows)]).with_query_budget(1, 0);
-        let points = read(&mut reader, flavor, version).await.unwrap();
-        assert_eq!(points.len(), 2);
-        assert_ne!(points[0].key().unwrap(), points[1].key().unwrap());
-        assert_eq!(reader.queries.len(), 1);
-        assert_eq!(reader.queries[0], (command.into(), vec![], culprit_model::limits::MAX_RESULT_ROWS));
-        assert!(reader.replies.is_empty());
-        assert_eq!(reader.closed, 0, "the borrowed outer reader retains native lifecycle ownership");
-    }
-});
+        for (flavor, version, rows, command) in [
+            (Flavor::Mysql, "8.4.11", vec![mysql(""), mysql("orders")], "SHOW REPLICA STATUS"),
+            (Flavor::Mariadb, "10.11.9-MariaDB", vec![maria(""), maria("orders")], "SHOW ALL REPLICAS STATUS"),
+        ] {
+            let mut reader = Read::with(vec![Ok(rows)]).with_query_budget(1, 0);
+            let points = read(&mut reader, flavor, version).await.unwrap();
+            assert_eq!(points.len(), 2);
+            assert_ne!(points[0].key().unwrap(), points[1].key().unwrap());
+            assert_eq!(reader.queries.len(), 1);
+            assert_eq!(reader.queries[0], (command.into(), vec![], culprit_model::limits::MAX_RESULT_ROWS));
+            assert!(reader.replies.is_empty());
+            assert_eq!(reader.closed, 0, "the borrowed outer reader retains native lifecycle ownership");
+        }
+    });
 }
 
 #[test]
 fn failure_empty_and_duplicate_channels_preserve_the_native_read_result_without_retry() {
     crate::reads::testing::complete(async {
-    for stop in [
-        CollectionStop::TimedOut,
-        CollectionStop::Cancelled,
-        CollectionStop::CancellationUnconfirmed,
-        CollectionStop::RowLimit,
-    ] {
-        let mut reader = Read::with(vec![Err(stop.error())]);
-        assert_eq!(
-            read(&mut reader, Flavor::Mysql, "8.4.11").await.unwrap_err().detail,
-            Some(culprit_model::ErrorDetail::CollectionStopped(stop))
-        );
+        for stop in [
+            CollectionStop::TimedOut,
+            CollectionStop::Cancelled,
+            CollectionStop::CancellationUnconfirmed,
+            CollectionStop::RowLimit,
+        ] {
+            let mut reader = Read::with(vec![Err(stop.error())]);
+            assert_eq!(
+                read(&mut reader, Flavor::Mysql, "8.4.11").await.unwrap_err().detail,
+                Some(culprit_model::ErrorDetail::CollectionStopped(stop))
+            );
+            assert_eq!(reader.queries.len(), 1);
+        }
+        let mut reader = Read::with(vec![Ok(vec![])]);
+        assert!(read(&mut reader, Flavor::Mysql, "8.4.11").await.unwrap().is_empty());
+        let mut reader = Read::with(vec![Ok(vec![mysql("same"), mysql("same")])]);
+        assert!(read(&mut reader, Flavor::Mysql, "8.4.11").await.is_err());
         assert_eq!(reader.queries.len(), 1);
-    }
-    let mut reader = Read::with(vec![Ok(vec![])]);
-    assert!(read(&mut reader, Flavor::Mysql, "8.4.11").await.unwrap().is_empty());
-    let mut reader = Read::with(vec![Ok(vec![mysql("same"), mysql("same")])]);
-    assert!(read(&mut reader, Flavor::Mysql, "8.4.11").await.is_err());
-    assert_eq!(reader.queries.len(), 1);
-});
+    });
 }
 
 #[test]

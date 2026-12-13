@@ -2,7 +2,7 @@ use super::*;
 use crate::reads::testing::Read;
 #[cfg(test)]
 pub fn target() -> Target<'static> {
-    Target {host:"127.0.0.1",port:1,database:Some("shop")}
+    Target { host: "127.0.0.1", port: 1, database: Some("shop") }
 }
 pub fn context(at: &str) -> Vec<Result<Vec<Rec>>> {
     vec![

@@ -1,9 +1,9 @@
 //! Native hosting identity shared by explicit instance readers. A route alias never establishes resource ownership.
 use super::one;
-use crate::{reads::Flavor, reads::session::QueryRead, reads::session::Rec};
-use culprit_model::{Result, SharedResourceIdentity};
 pub use crate::instance::{configuration_query, resource};
 pub use crate::reads::member_expression;
+use crate::{reads::Flavor, reads::session::QueryRead, reads::session::Rec};
+use culprit_model::{Result, SharedResourceIdentity};
 
 pub struct Platform {
     pub version: String,

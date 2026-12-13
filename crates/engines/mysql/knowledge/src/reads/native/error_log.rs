@@ -1,11 +1,11 @@
 //! Retained native diagnostics, never a complete event history or a link to a currently running connection.
 
-use crate::reads::session::QueryRead;
-use crate::reads::session::Value;
-use culprit_model::Result;
 pub use crate::native_failures::error_log::{
     Availability, MAX_ROWS, MysqlErrorLogObservation, availability, decode, query,
 };
+use crate::reads::session::QueryRead;
+use crate::reads::session::Value;
+use culprit_model::Result;
 
 pub mod context;
 

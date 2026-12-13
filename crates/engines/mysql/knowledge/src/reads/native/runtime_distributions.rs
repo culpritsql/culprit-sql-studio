@@ -2,13 +2,13 @@
 //! Histogram resets are independent and digest-summary truncation also removes its histogram. Neither a native
 //! statement clock nor retained positive bins establishes an atomic or continuous execution population.
 //! https://dev.mysql.com/doc/refman/8.4/en/performance-schema-statement-histogram-summary-tables.html
+use crate::workload::{HistogramRow, SummaryRow};
 use crate::{reads::session::QueryRead, reads::session::Rec};
 use culprit_model::workload::{
     DistributionPopulation, MAX_RUNTIME_HISTOGRAM_BUCKETS, RuntimeDistribution, RuntimeDistributionIssue,
     RuntimeDistributionOrigin, RuntimeDuration, RuntimeHistogramBucket, RuntimeQuantile,
 };
 use culprit_model::{Counter, NativeIdentity, Result, UtcInstant, error_detail::CollectionStop, time::canonical_time};
-use crate::workload::{HistogramRow, SummaryRow};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub use crate::workload::{HISTOGRAM, MAX_DIGESTS, MAX_TOTAL_BINS, SUMMARY, native_digest};
@@ -120,10 +120,7 @@ pub fn histograms(rows: &[Rec], requested: &[String]) -> BTreeMap<String, Runtim
         .collect()
 }
 
-pub fn unavailable(
-    requested: &[String],
-    issue: RuntimeDistributionIssue,
-) -> BTreeMap<String, RuntimeDistribution> {
+pub fn unavailable(requested: &[String], issue: RuntimeDistributionIssue) -> BTreeMap<String, RuntimeDistribution> {
     requested
         .iter()
         .map(|id| {
@@ -254,62 +251,63 @@ mod tests {
     #[test]
     fn the_shared_native_reader_preserves_its_own_clock_exact_bounds_and_parameterized_scope() {
         crate::reads::testing::complete(async {
-        let digest = "0123456789abcdef0123456789abcdef";
-        let at = "2020-01-01T12:00:00.123456Z";
-        let mut reader = crate::reads::testing::Read::with(vec![Ok(vec![timed_row(
-            digest,
-            "db",
-            at,
-            0,
-            u64::MAX,
-            9_007_199_254_740_993,
-        )])]);
-        let points = read_histograms(&mut reader, "db", &[digest.into()], 512).await.unwrap();
-        assert_eq!(points.len(), 1);
-        assert_eq!(points[0].observed_at, at);
-        assert_eq!(points[0].distribution.histogram[0].samples.get(), 9_007_199_254_740_993);
-        let (sql, parameters, limit) = &reader.queries[0];
-        assert!(sql.contains("UTC_TIMESTAMP(6)") && sql.contains("LIMIT 513"));
-        assert!(!sql.contains(digest));
-        assert_eq!(parameters, &vec![Value::from("db"), Value::from(digest)]);
-        assert_eq!(*limit, 513);
-    });
+            let digest = "0123456789abcdef0123456789abcdef";
+            let at = "2020-01-01T12:00:00.123456Z";
+            let mut reader = crate::reads::testing::Read::with(vec![Ok(vec![timed_row(
+                digest,
+                "db",
+                at,
+                0,
+                u64::MAX,
+                9_007_199_254_740_993,
+            )])]);
+            let points = read_histograms(&mut reader, "db", &[digest.into()], 512).await.unwrap();
+            assert_eq!(points.len(), 1);
+            assert_eq!(points[0].observed_at, at);
+            assert_eq!(points[0].distribution.histogram[0].samples.get(), 9_007_199_254_740_993);
+            let (sql, parameters, limit) = &reader.queries[0];
+            assert!(sql.contains("UTC_TIMESTAMP(6)") && sql.contains("LIMIT 513"));
+            assert!(!sql.contains(digest));
+            assert_eq!(parameters, &vec![Value::from("db"), Value::from(digest)]);
+            assert_eq!(*limit, 513);
+        });
     }
 
     #[test]
     fn native_row_excess_scope_mismatch_and_inconsistent_clocks_cannot_create_a_population() {
         crate::reads::testing::complete(async {
-        let digest = "0123456789abcdef0123456789abcdef";
-        for shape in ["rows", "schema", "clock", "digest"] {
-            let mut rows = vec![timed_row(digest, "db", "2020-01-01T12:00:00.1Z", 0, 1, 1)];
-            match shape {
-                "rows" => rows.push(timed_row(digest, "db", "2020-01-01T12:00:00.1Z", 1, 2, 1)),
-                "schema" => rows = vec![timed_row(digest, "other-db", "2020-01-01T12:00:00.1Z", 0, 1, 1)],
-                "clock" => rows.push(timed_row(digest, "db", "2020-01-01T12:00:00.2Z", 1, 2, 1)),
-                "digest" => {
-                    rows = vec![timed_row("abcdef0123456789abcdef0123456789", "db", "2020-01-01T12:00:00.1Z", 0, 1, 1)]
+            let digest = "0123456789abcdef0123456789abcdef";
+            for shape in ["rows", "schema", "clock", "digest"] {
+                let mut rows = vec![timed_row(digest, "db", "2020-01-01T12:00:00.1Z", 0, 1, 1)];
+                match shape {
+                    "rows" => rows.push(timed_row(digest, "db", "2020-01-01T12:00:00.1Z", 1, 2, 1)),
+                    "schema" => rows = vec![timed_row(digest, "other-db", "2020-01-01T12:00:00.1Z", 0, 1, 1)],
+                    "clock" => rows.push(timed_row(digest, "db", "2020-01-01T12:00:00.2Z", 1, 2, 1)),
+                    "digest" => {
+                        rows =
+                            vec![timed_row("abcdef0123456789abcdef0123456789", "db", "2020-01-01T12:00:00.1Z", 0, 1, 1)]
+                    }
+                    _ => unreachable!(),
                 }
-                _ => unreachable!(),
+                let mut reader = crate::reads::testing::Read::with(vec![Ok(rows)]);
+                assert!(
+                    read_histograms(&mut reader, "db", &[digest.into()], if shape == "rows" { 1 } else { 512 })
+                        .await
+                        .is_err(),
+                    "{shape}"
+                );
+                assert_eq!(reader.queries.len(), 1);
             }
-            let mut reader = crate::reads::testing::Read::with(vec![Ok(rows)]);
-            assert!(
-                read_histograms(&mut reader, "db", &[digest.into()], if shape == "rows" { 1 } else { 512 })
-                    .await
-                    .is_err(),
-                "{shape}"
-            );
-            assert_eq!(reader.queries.len(), 1);
-        }
-    });
+        });
     }
 
     #[test]
     fn an_empty_native_read_does_not_invent_a_clock_or_a_zero_count_population() {
         crate::reads::testing::complete(async {
-        let digest = "0123456789abcdef0123456789abcdef";
-        let mut reader = crate::reads::testing::Read::with(vec![Ok(vec![])]);
-        assert!(read_histograms(&mut reader, "db", &[digest.into()], 512).await.unwrap().is_empty());
-    });
+            let digest = "0123456789abcdef0123456789abcdef";
+            let mut reader = crate::reads::testing::Read::with(vec![Ok(vec![])]);
+            assert!(read_histograms(&mut reader, "db", &[digest.into()], 512).await.unwrap().is_empty());
+        });
     }
     #[test]
     fn summary_high_estimates_remain_unqualified_and_keep_native_integer_units() {

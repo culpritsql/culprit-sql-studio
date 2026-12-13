@@ -1,7 +1,7 @@
 //! The existing allowlisted native SHOW query and its one checked scan/retained row projection.
 use super::*;
-use crate::{reads::Flavor, reads::variables::VariableSet};
 use crate::{operations::setting_names, settings::GlobalVariableReading};
+use crate::{reads::Flavor, reads::variables::VariableSet};
 
 pub fn names(flavor: Flavor) -> Result<Vec<&'static str>> {
     Ok(setting_names(flavor).collect())
@@ -27,8 +27,10 @@ mod tests {
         assert_eq!(field.unit, Some("B"));
         assert_eq!(effective.as_deref(), Some("262144"));
         assert_eq!(maria.project().unwrap().default_value.as_deref(), Some("2097152"));
-        let missing =
-            Rec::from_values(vec![("variable_name", "sort_buffer_size".into()), ("value", crate::reads::session::Value::Null)]);
+        let missing = Rec::from_values(vec![
+            ("variable_name", "sort_buffer_size".into()),
+            ("value", crate::reads::session::Value::Null),
+        ]);
         let missing = decode(&missing, Flavor::Mysql).unwrap();
         assert!(missing.project().is_none());
         assert!(missing.into_parts().1.is_none());

@@ -1,9 +1,9 @@
 //! Allowlisted catalog projections. Defaults, histogram values and stored program bodies are never metadata.
 use super::*;
-use crate::reads::Flavor;
-use culprit_model::Counter;
 pub use crate::catalog::Kind;
 use crate::catalog::{CatalogRow, RetainedCatalogRow};
+use crate::reads::Flavor;
+use culprit_model::Counter;
 
 pub fn decode_declared(kind: Kind, row: &Rec) -> Result<CatalogRow> {
     use CatalogRow::*;
@@ -110,9 +110,7 @@ pub fn retained(kind: Kind, row: &Rec, database: &str) -> Result<RetainedCatalog
     kind.retained_row(database, &declared, |column| row.native_text(column))
 }
 
-pub use crate::catalog::{
-    AUTO_INCREMENT_QUERY, columns_query, foreign_keys_query, tables_query,
-};
+pub use crate::catalog::{AUTO_INCREMENT_QUERY, columns_query, foreign_keys_query, tables_query};
 pub fn indexes_query(flavor: Flavor, version: &str, expressions: bool) -> String {
     crate::catalog::indexes_query(flavor, version, expressions)
 }
