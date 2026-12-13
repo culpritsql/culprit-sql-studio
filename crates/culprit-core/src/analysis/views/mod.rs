@@ -32,7 +32,6 @@ pub mod source_overhead;
 pub mod sql_lint;
 pub mod statement_grants;
 pub mod statement_work;
-pub mod temporary_work;
 pub mod wait_counters;
 pub mod waits;
 

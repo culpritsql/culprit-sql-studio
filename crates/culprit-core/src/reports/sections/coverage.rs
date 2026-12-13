@@ -110,7 +110,7 @@ impl SharedDetail {
             }
             Self::StatementWork(item) => {
                 let mut coverage =
-                    DetailCoverage::titled(&item.title, crate::analysis::statement_work::REPORT_TITLE, saved)?;
+                    DetailCoverage::titled(&item.title, culprit_checks::views::statement_work::REPORT_TITLE, saved)?;
                 coverage.record(saved, &item.source, item.source_state, item.source_reason.as_ref())?;
                 Ok(coverage)
             }

@@ -637,6 +637,9 @@ fn export_protocol_declarations() {
     reports::session_census_report::SessionCensusField::export(&config).unwrap();
     reports::session_census_report::SessionCensusEntry::export(&config).unwrap();
     reports::session_census_report::SessionCensusReport::export(&config).unwrap();
+    reports::statement_work_report::StatementWorkReport::<()>::export(&config).unwrap();
+    reports::statement_work_report::StatementWorkEntry::<()>::export(&config).unwrap();
+    reports::statement_work_report::TemporaryWorkExplanation::export(&config).unwrap();
     reports::session_census_report::SessionClientGroupKey::export(&config).unwrap();
     reports::session_census_report::SessionCensusClientGroup::export(&config).unwrap();
     reports::session_census_report::SessionCensusClientGroups::export(&config).unwrap();
