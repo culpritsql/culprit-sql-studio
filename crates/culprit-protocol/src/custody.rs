@@ -428,6 +428,25 @@ pub struct DiagnosticEvidenceRef {
     pub row_ordinal: u32,
 }
 impl DiagnosticEvidenceRef {
+    /// Each immutable capture has one manifest and source scope. A stream position
+    /// and a record ID each select one row in that capture. The same record can
+    /// legitimately recur in a later capture or in an independently numbered stream.
+    pub fn are_distinct<'a>(references: impl IntoIterator<Item = &'a Self>) -> bool {
+        use std::collections::{HashMap, HashSet};
+        let mut captures = HashMap::new();
+        let mut positions = HashSet::new();
+        let mut records = HashSet::new();
+        references.into_iter().all(|reference| {
+            let capture = &reference.capture;
+            let batch = &reference.batch_id;
+            let original = (&reference.manifest_sha256, &reference.source_scope_id);
+            reference.is_valid()
+                && captures.insert(capture, original).is_none_or(|first| first == original)
+                && positions.insert((capture, batch, reference.row_ordinal))
+                && records.insert((capture, batch, &reference.record_id))
+        })
+    }
+
     pub fn from_export<Row: CaptureExport>(
         source: &Row::Source,
         manifest_sha256: &str,

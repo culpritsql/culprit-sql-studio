@@ -90,6 +90,10 @@ fn report_and_revision_inputs_cannot_reassign_a_capture_position_or_record() {
     shifted.row_ordinal = observation.row_ordinal;
     admitted(shifted, false);
 
+    let mut different_manifest = participant.clone();
+    different_manifest.manifest_sha256 = digest(b"another manifest");
+    admitted(different_manifest, false);
+
     let mut reassigned = participant;
     reassigned.record_id = observation.record_id.clone();
     admitted(reassigned, false);

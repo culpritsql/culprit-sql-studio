@@ -1,7 +1,6 @@
 use super::{
     DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticEpisode, DiagnosticExecutionBinding, DiagnosticInvestigationEvent,
     DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision, MAX_DIAGNOSTIC_INPUTS, Result, invalid, positive,
-    unique_references,
 };
 use crate::telemetry::{SourceReadAnswer, SourceReadStageState};
 use culprit_protocol::DiagnosticEvidenceRef;
@@ -44,7 +43,7 @@ impl DiagnosticRevision {
     /// membership without sorting or reconstructing the saved digest inputs.
     pub(super) fn inputs_are_valid(&self) -> bool {
         self.inputs.len() <= MAX_DIAGNOSTIC_INPUTS
-            && unique_references(&self.inputs)
+            && DiagnosticEvidenceRef::are_distinct(&self.inputs)
             && required_inputs(&self.episode, self.investigation.as_deref())
                 .all(|reference| self.inputs.contains(reference))
     }

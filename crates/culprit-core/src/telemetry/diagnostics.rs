@@ -646,7 +646,7 @@ impl CompilationAdmissionReport {
     }
     pub fn is_valid(&self) -> bool {
         self.gateways.len() <= MAX_FOCUSED_COMPILER_GATEWAYS
-            && unique_references(&self.gateways)
+            && DiagnosticEvidenceRef::are_distinct(&self.gateways)
             && !self.gateways.contains(&self.observation)
             && self.references().all(|reference| {
                 reference.is_valid()
@@ -884,10 +884,9 @@ impl DiagnosticReport {
         })
     }
     pub fn is_valid(&self) -> bool {
-        let mut unique = BTreeSet::new();
         self.reference_roles_are_valid()
             && self.references().count() <= MAX_DIAGNOSTIC_INPUTS
-            && self.references().all(|reference| reference.key().is_ok_and(|key| unique.insert(key)))
+            && DiagnosticEvidenceRef::are_distinct(self.references())
             && match self {
                 Self::Blocking { .. } => matches!(self.evidence().native_key, NativeRecordIdentity::Activity(_)),
                 Self::OriginalObservation { .. } => matches!(
@@ -906,7 +905,7 @@ impl DiagnosticReport {
             Self::Blocking { participants, .. } => {
                 self.evidence().stream == TelemetryStream::ActivityObservations
                     && participants.len() < MAX_BLOCKING_PARTICIPANTS as usize
-                    && unique_references(participants)
+                    && DiagnosticEvidenceRef::are_distinct(participants)
                     && participants.iter().all(|reference| {
                         reference.stream == TelemetryStream::ActivityObservations
                             && matches!(reference.native_key, NativeRecordIdentity::Activity(_))
@@ -916,7 +915,7 @@ impl DiagnosticReport {
             }
             Self::OriginalObservation { peers, .. } => {
                 peers.len() < MAX_DIAGNOSTIC_INPUTS
-                    && unique_references(peers)
+                    && DiagnosticEvidenceRef::are_distinct(peers)
                     && !peers.contains(self.evidence())
                     && peers.iter().all(|peer| {
                         peer.capture_ref() == self.evidence().capture_ref() && peer.stream == self.evidence().stream
@@ -925,7 +924,7 @@ impl DiagnosticReport {
             Self::CurrentRequestWork { .. } => true,
             Self::PageWait { blocking_contexts, .. } => {
                 blocking_contexts.len() <= culprit_mssql::page_wait_blocking::MAX_PAGE_WAIT_BLOCKING_CONTEXTS
-                    && unique_references(blocking_contexts)
+                    && DiagnosticEvidenceRef::are_distinct(blocking_contexts)
                     && blocking_contexts
                         .iter()
                         .all(|reference| reference.stream == TelemetryStream::ActivityObservations)
@@ -935,9 +934,9 @@ impl DiagnosticReport {
                     && matches!(page.native_key, NativeRecordIdentity::Operational { .. })
                     && page.as_ref() != self.evidence()
                     && (1..=MAX_PAGE_WAIT_WRITER_CANDIDATES).contains(&candidates.len())
-                    && unique_references(candidates)
+                    && DiagnosticEvidenceRef::are_distinct(candidates)
                     && blocking_contexts.len() <= culprit_mssql::page_wait_blocking::MAX_PAGE_WAIT_BLOCKING_CONTEXTS
-                    && unique_references(blocking_contexts)
+                    && DiagnosticEvidenceRef::are_distinct(blocking_contexts)
                     && candidates.iter().chain(blocking_contexts).all(|reference| {
                         reference.stream == TelemetryStream::ActivityObservations
                             && reference.capture_ref() == candidates[0].capture_ref()
@@ -954,7 +953,7 @@ impl DiagnosticReport {
             Self::CompilationAdmission { report } => report.is_valid(),
             Self::RequestMemory { peers, .. } => {
                 peers.len() < MAX_DIAGNOSTIC_INPUTS
-                    && unique_references(peers)
+                    && DiagnosticEvidenceRef::are_distinct(peers)
                     && !peers.contains(self.evidence())
                     && peers.iter().all(|reference| {
                         reference.capture_ref() == self.evidence().capture_ref()
@@ -1032,11 +1031,6 @@ impl DiagnosticReport {
             && row.is_valid()
             && matches!(&row.body, crate::ObservationBody::Engine(fact) if fact.fits_current_request_work_source(source))
     }
-}
-
-fn unique_references(references: &[DiagnosticEvidenceRef]) -> bool {
-    let mut unique = BTreeSet::new();
-    references.iter().all(|reference| reference.key().is_ok_and(|key| unique.insert(key)))
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
