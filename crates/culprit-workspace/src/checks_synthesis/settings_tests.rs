@@ -337,123 +337,175 @@ async fn scan_shaped_and_retained_settings_use_one_role_policy_and_preserve_the_
     }
 }
 
+fn mssql_settings(format: NativeSettingsFormat, version: &str) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let target: CollectionTarget =
+        DatabaseIdentity::server(culprit_portable_roster::engine_ids::MSSQL, "shop", "fixture.invalid", 1433, None)
+            .into();
+    let partition = SourcePartition::InstanceLocal {
+        member: Some(SharedResourceIdentity {
+            engine: culprit_portable_roster::engine_ids::MSSQL,
+            kind: SharedResourceKind::Instance,
+            namespace: NativeIdentity::new("native-mssql-host"),
+            native: NativeIdentity::new("native-mssql-instance"),
+        }),
+        epoch: Some(digest(b"local-mssql-recovery-epoch")),
+    };
+    let execution = NativeReadContext {
+        target: target.clone(),
+        partition: partition.clone(),
+        observed_from: "2020-01-01T12:00:00Z".into(),
+        observed_until: "2020-01-01T12:00:01Z".into(),
+        database_writable: Some(true),
+    };
+    let records = vec![
+        TelemetryRecord::Setting(SettingObservation {
+            source: "database settings".into(),
+            namespace: "sys.databases".into(),
+            name: "compatibility_level".into(),
+            scope: MeasurementScope::Database,
+            nature: SettingNature::Configuration,
+            value: Some("130".into()),
+            value_in_use: None,
+            value_for_secondary: None,
+            unit: None,
+            native_context: None,
+            native_source: None,
+            pending_restart: None,
+            native_is_default: None,
+            default_value: None,
+            default_source: SettingDefaultSource::Unknown,
+        }),
+        TelemetryRecord::Setting(SettingObservation {
+            source: "database settings".into(),
+            namespace: "sys.databases".into(),
+            name: "is_read_committed_snapshot_on".into(),
+            scope: MeasurementScope::Database,
+            nature: SettingNature::Configuration,
+            value: Some("0".into()),
+            value_in_use: None,
+            value_for_secondary: None,
+            unit: None,
+            native_context: None,
+            native_source: None,
+            pending_restart: None,
+            native_is_default: None,
+            default_value: None,
+            default_source: SettingDefaultSource::Unknown,
+        }),
+        TelemetryRecord::Setting(SettingObservation {
+            source: "server settings".into(),
+            namespace: "sys.configurations".into(),
+            name: "cost threshold for parallelism".into(),
+            scope: MeasurementScope::Server,
+            nature: SettingNature::Configuration,
+            value: Some("5".into()),
+            value_in_use: Some("5".into()),
+            value_for_secondary: None,
+            unit: None,
+            native_context: None,
+            native_source: None,
+            pending_restart: None,
+            native_is_default: None,
+            default_value: Some("5".into()),
+            default_source: SettingDefaultSource::EngineSpec,
+        }),
+        TelemetryRecord::Setting(SettingObservation {
+            source: "database settings".into(),
+            namespace: "sys.database_query_store_options".into(),
+            name: "actual_state_desc".into(),
+            scope: MeasurementScope::Database,
+            nature: SettingNature::Configuration,
+            value: Some("OFF".into()),
+            value_in_use: None,
+            value_for_secondary: None,
+            unit: None,
+            native_context: None,
+            native_source: None,
+            pending_restart: None,
+            native_is_default: None,
+            default_value: None,
+            default_source: SettingDefaultSource::Unknown,
+        }),
+    ];
+    let source = CollectionDescription {
+        target,
+        partition,
+        source: "settings-state".into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::Snapshot {
+            snapshot: StateSnapshotDescription {
+                dataset: SnapshotDataset::Settings,
+                observed_from: "2020-01-01T12:00:00Z".into(),
+                observed_until: "2020-01-01T12:00:01Z".into(),
+                records: 4,
+                sources: vec![
+                    StateSourceCoverage::collected("database settings".into(), 3),
+                    StateSourceCoverage::collected("server settings".into(), 1),
+                ],
+            },
+            header: Some(SnapshotCaptureHeader::Acquisition {
+                execution: Box::new(execution),
+                settings_context: Some(NativeSettingsContext { format, version: version.into() }),
+            }),
+            scope: None,
+        },
+    };
+    (source, records)
+}
+
+#[tokio::test]
+async fn retained_mssql_receipts_cannot_be_claimed_by_an_unrelated_field_named_after_a_finding() {
+    let (source, mut records) = mssql_settings(NativeSettingsFormat::MssqlSettings, "16");
+    let TelemetryRecord::Setting(unrelated) = &mut records[1] else { panic!() };
+    unrelated.name = "query-store".into();
+    let capture = read(source, records, EvidenceFamily::SettingObservations).await;
+    let original = capture.verified_original().unwrap();
+    let output = policy().synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
+    output.validate().unwrap();
+    let finding = output.findings.iter().find(|row| row.finding.id == "config:query-store").unwrap();
+    assert_eq!(finding.inputs, vec![original.reference(3).unwrap()]);
+}
+
+#[tokio::test]
+async fn retained_mssql_settings_do_not_relabel_a_server_option_as_a_database_option() {
+    let (source, mut records) = mssql_settings(NativeSettingsFormat::MssqlSettings, "16");
+    let TelemetryRecord::Setting(server) = &mut records[2] else { panic!() };
+    server.scope = MeasurementScope::Database;
+    let capture = read(source, records, EvidenceFamily::SettingObservations).await;
+    let original = capture.verified_original().unwrap();
+    let result = crate::collected_evidence::settings::analyze_settings_original_in(
+        &original,
+        &culprit_core::analysis::Pipeline::builtin(),
+        crate::fixture_admission::fixture_roster(),
+    )
+    .unwrap();
+    assert!(result.report.snapshot.settings.iter().all(|setting| setting.name != "cost threshold for parallelism"));
+    assert!(result.report.findings.iter().all(|finding| finding.subject.name != "cost-threshold-for-parallelism"));
+}
+
+#[tokio::test]
+async fn retained_mssql_compatibility_levels_never_wrap_into_an_upgrade_recommendation() {
+    for (level, expected) in [(140, true), (141, false), (u32::MAX, false)] {
+        let (source, mut records) = mssql_settings(NativeSettingsFormat::MssqlSettings, "16");
+        let TelemetryRecord::Setting(setting) = &mut records[0] else { panic!() };
+        setting.value = Some(level.to_string());
+        let capture = read(source, records, EvidenceFamily::SettingObservations).await;
+        let output = policy().synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
+        output.validate().unwrap();
+        let compatibility = output.findings.iter().find(|row| row.finding.subject.name == "compatibility-level");
+        assert_eq!(compatibility.is_some(), expected, "level {level}");
+        if let Some(finding) = compatibility {
+            assert_eq!(finding.inputs, vec![capture.verified_original().unwrap().reference(0).unwrap()]);
+        }
+    }
+}
+
 #[tokio::test]
 async fn mssql_and_managed_instance_settings_reach_config_check_with_row_lineage_and_no_executable_sql() {
     for (format, version) in
         [(NativeSettingsFormat::MssqlSettings, "16"), (NativeSettingsFormat::AzureSqlManagedInstanceSettings, "12")]
     {
-        let target: CollectionTarget =
-            DatabaseIdentity::server(culprit_portable_roster::engine_ids::MSSQL, "shop", "fixture.invalid", 1433, None)
-                .into();
-        let partition = SourcePartition::InstanceLocal {
-            member: Some(SharedResourceIdentity {
-                engine: culprit_portable_roster::engine_ids::MSSQL,
-                kind: SharedResourceKind::Instance,
-                namespace: NativeIdentity::new("native-mssql-host"),
-                native: NativeIdentity::new("native-mssql-instance"),
-            }),
-            epoch: Some(digest(b"local-mssql-recovery-epoch")),
-        };
-        let execution = NativeReadContext {
-            target: target.clone(),
-            partition: partition.clone(),
-            observed_from: "2020-01-01T12:00:00Z".into(),
-            observed_until: "2020-01-01T12:00:01Z".into(),
-            database_writable: Some(true),
-        };
-        let records = vec![
-            TelemetryRecord::Setting(SettingObservation {
-                source: "database settings".into(),
-                namespace: "sys.databases".into(),
-                name: "compatibility_level".into(),
-                scope: MeasurementScope::Database,
-                nature: SettingNature::Configuration,
-                value: Some("130".into()),
-                value_in_use: None,
-                value_for_secondary: None,
-                unit: None,
-                native_context: None,
-                native_source: None,
-                pending_restart: None,
-                native_is_default: None,
-                default_value: None,
-                default_source: SettingDefaultSource::Unknown,
-            }),
-            TelemetryRecord::Setting(SettingObservation {
-                source: "database settings".into(),
-                namespace: "sys.databases".into(),
-                name: "is_read_committed_snapshot_on".into(),
-                scope: MeasurementScope::Database,
-                nature: SettingNature::Configuration,
-                value: Some("0".into()),
-                value_in_use: None,
-                value_for_secondary: None,
-                unit: None,
-                native_context: None,
-                native_source: None,
-                pending_restart: None,
-                native_is_default: None,
-                default_value: None,
-                default_source: SettingDefaultSource::Unknown,
-            }),
-            TelemetryRecord::Setting(SettingObservation {
-                source: "server settings".into(),
-                namespace: "sys.configurations".into(),
-                name: "cost threshold for parallelism".into(),
-                scope: MeasurementScope::Server,
-                nature: SettingNature::Configuration,
-                value: Some("5".into()),
-                value_in_use: Some("5".into()),
-                value_for_secondary: None,
-                unit: None,
-                native_context: None,
-                native_source: None,
-                pending_restart: None,
-                native_is_default: None,
-                default_value: Some("5".into()),
-                default_source: SettingDefaultSource::EngineSpec,
-            }),
-            TelemetryRecord::Setting(SettingObservation {
-                source: "database settings".into(),
-                namespace: "sys.database_query_store_options".into(),
-                name: "actual_state_desc".into(),
-                scope: MeasurementScope::Database,
-                nature: SettingNature::Configuration,
-                value: Some("OFF".into()),
-                value_in_use: None,
-                value_for_secondary: None,
-                unit: None,
-                native_context: None,
-                native_source: None,
-                pending_restart: None,
-                native_is_default: None,
-                default_value: None,
-                default_source: SettingDefaultSource::Unknown,
-            }),
-        ];
-        let source = CollectionDescription {
-            target,
-            partition,
-            source: "settings-state".into(),
-            continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::Snapshot {
-                snapshot: StateSnapshotDescription {
-                    dataset: SnapshotDataset::Settings,
-                    observed_from: "2020-01-01T12:00:00Z".into(),
-                    observed_until: "2020-01-01T12:00:01Z".into(),
-                    records: 4,
-                    sources: vec![
-                        StateSourceCoverage::collected("database settings".into(), 3),
-                        StateSourceCoverage::collected("server settings".into(), 1),
-                    ],
-                },
-                header: Some(SnapshotCaptureHeader::Acquisition {
-                    execution: Box::new(execution),
-                    settings_context: Some(NativeSettingsContext { format, version: version.into() }),
-                }),
-                scope: None,
-            },
-        };
+        let (source, records) = mssql_settings(format, version);
         assert!(source.partition_is_consistent());
         let capture = read(source, records, EvidenceFamily::SettingObservations).await;
         let original = capture.verified_original().unwrap();

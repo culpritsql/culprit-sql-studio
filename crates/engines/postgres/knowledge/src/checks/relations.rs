@@ -337,6 +337,7 @@ impl VacuumScale {
     }
 }
 
+#[derive(Clone)]
 pub struct DisabledAutovacuum<'a> {
     pub option: &'a str,
     pub toast: bool,
@@ -344,14 +345,10 @@ pub struct DisabledAutovacuum<'a> {
 }
 
 pub fn disabled_autovacuum(table: &TableStat, backlog_already_reported: bool) -> Option<DisabledAutovacuum<'_>> {
-    let (option, toast) = table.storage.as_ref()?.options.iter().find_map(|option| {
-        let (key, value) = option.split_once('=')?;
-        let key = key.trim();
-        let toast = key.eq_ignore_ascii_case("toast.autovacuum_enabled");
-        let main = key.eq_ignore_ascii_case("autovacuum_enabled") && !backlog_already_reported;
-        ((toast || main) && matches!(value.trim().to_ascii_lowercase().as_str(), "false" | "off" | "no" | "0"))
-            .then_some((option.as_str(), toast))
-    })?;
+    use crate::autovacuum::{VacuumTarget, disabled_options, options};
+    let (target, option) = disabled_options(options(table))
+        .find(|(target, _)| *target == VacuumTarget::Toast || !backlog_already_reported)?;
+    let toast = target == VacuumTarget::Toast;
     let severe = table.dead_rows.is_some_and(|dead| dead >= 10_000.0)
         || table.rows.is_some_and(|rows| rows >= 100_000.0)
         || table.xid_age.is_some_and(|age| age >= 50.0 * MILLION);
@@ -367,8 +364,12 @@ pub fn disabled_autovacuum(table: &TableStat, backlog_already_reported: bool) ->
 }
 
 impl DisabledAutovacuum<'_> {
+    pub(crate) fn parameter(&self) -> &'static str {
+        if self.toast { crate::autovacuum::TOAST_ENABLED } else { crate::autovacuum::MAIN_ENABLED }
+    }
+
     pub fn words(&self, table: &TableStat) -> Words {
-        let param = if self.toast { "toast.autovacuum_enabled" } else { "autovacuum_enabled" };
+        let param = self.parameter();
         let title = t!("check.dead_rows.disabled.title", table = &table.name, param = param);
         let name = table.qualified();
         let summary = if self.toast {

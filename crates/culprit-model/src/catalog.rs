@@ -4,6 +4,8 @@ use ts_rs::TS;
 
 mod native;
 pub use native::{NativeCatalogCounters, NativeCatalogDefinition};
+mod options;
+pub use options::{StorageParameter, TableOptions};
 mod expression;
 pub use expression::{CatalogExpression, MAX_CATALOG_EXPRESSION_BYTES};
 
@@ -379,46 +381,11 @@ pub struct TableStorage {
 }
 
 impl TableStorage {
-    /// The value of storage parameter `name` set on the table, when it is set and a number.
-    pub fn option(&self, name: &str) -> Option<f64> {
-        self.options.iter().find_map(|o| {
-            let (key, value) = o.split_once('=')?;
-            key.trim().eq_ignore_ascii_case(name).then(|| value.trim().parse().ok()).flatten()
-        })
-    }
-
-    /// Whether the table turns autovacuum off for itself (`autovacuum_enabled=false`).
-    pub fn autovacuum_off(&self) -> bool {
-        self.options.iter().any(|o| {
-            o.split_once('=').is_some_and(|(k, v)| {
-                k.trim().eq_ignore_ascii_case("autovacuum_enabled")
-                    && matches!(v.trim().to_ascii_lowercase().as_str(), "false" | "off" | "no" | "0")
-            })
-        })
-    }
-
-    /// User-defined triggers recorded on the table (`trigger=<name>:<events>`), as `(name, events)` pairs where
-    /// `events` holds `'I'`, `'U'`, and/or `'D'`.
-    pub fn triggers(&self) -> Vec<(&str, &str)> {
-        self.options
-            .iter()
-            .filter_map(|o| {
-                let rest = o.strip_prefix("trigger=")?;
-                rest.rsplit_once(':')
-            })
-            .collect()
-    }
-
-    /// Partition bound expressions recorded on the table or partition (`partition_bound=<expr>`).
-    pub fn partition_bounds(&self) -> Vec<&str> {
-        self.options.iter().filter_map(|o| o.strip_prefix("partition_bound=")).collect()
-    }
-
-    /// Whether this partition is a declarative `DEFAULT` partition (`partition_bound=DEFAULT`).
-    pub fn is_default_partition(&self) -> bool {
-        self.partition_bounds().iter().any(|b| b.eq_ignore_ascii_case("default"))
+    pub fn parsed_options(&self) -> TableOptions<'_> {
+        TableOptions::new(&self.options)
     }
 }
+
 /// The setting a source records when the connection reached a replica. Its counters describe that replica only.
 pub const REPLICA_SETTING: &str = "replica";
 

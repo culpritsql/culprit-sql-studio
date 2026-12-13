@@ -1,5 +1,6 @@
 //! PostgreSQL autovacuum findings grounded in table measurements and qualified cleanup horizons.
 
+use crate::autovacuum::{self, Autovacuum};
 use crate::maintenance_advice::{alter_table, vacuum};
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan,
@@ -61,48 +62,6 @@ fn numeric(key: &str, value: f64, unit: Unit) -> MetricEvidence {
         key: Some(MetricKey::parse(key).expect("declared check metric")),
         value: MetricValue::Number { value, unit },
     }
-}
-
-fn autovacuum_setting(snapshot: &SnapshotBase, table: &TableStat, name: &str) -> Option<f64> {
-    table
-        .storage
-        .as_ref()
-        .and_then(|storage| storage.option(name))
-        .or_else(|| snapshot.setting(name).and_then(|setting| setting.value.trim().parse().ok()))
-}
-
-fn vacuum_trigger(snapshot: &SnapshotBase, table: &TableStat, live: f64) -> Option<f64> {
-    let disabled = table.storage.as_ref().is_some_and(|storage| storage.autovacuum_off())
-        || snapshot.setting("autovacuum").is_some_and(|setting| !matches!(setting.value.trim(), "on" | "true" | "1"));
-    autovacuum_trigger(AutovacuumTask::Vacuum, live, disabled, |name| autovacuum_setting(snapshot, table, name))
-}
-
-/// The owner uses the same automatic-maintenance thresholds for vacuum and statistics.
-#[derive(Clone, Copy)]
-pub enum AutovacuumTask {
-    Vacuum,
-    Analyze,
-}
-
-pub fn autovacuum_trigger(
-    task: AutovacuumTask,
-    live: f64,
-    disabled: bool,
-    option: impl Fn(&str) -> Option<f64>,
-) -> Option<f64> {
-    if disabled {
-        return None;
-    }
-    let (threshold, factor, default_factor) = match task {
-        AutovacuumTask::Vacuum => ("autovacuum_vacuum_threshold", "autovacuum_vacuum_scale_factor", 0.2),
-        AutovacuumTask::Analyze => ("autovacuum_analyze_threshold", "autovacuum_analyze_scale_factor", 0.1),
-    };
-    let trigger = option(threshold).unwrap_or(50.0) + option(factor).unwrap_or(default_factor) * live;
-    let cap = match task {
-        AutovacuumTask::Vacuum => option("autovacuum_vacuum_max_threshold").filter(|maximum| *maximum >= 0.0),
-        AutovacuumTask::Analyze => None,
-    };
-    Some(cap.map_or(trigger, |maximum| trigger.min(maximum)))
 }
 
 /// What the dead rows of a table establish.
@@ -170,13 +129,9 @@ pub struct ScaleFactor<'s> {
 #[derive(Clone)]
 pub struct Disabled<'s> {
     table: &'s TableStat,
-    /// The option as the table's reloptions say it.
-    option: &'s str,
-    /// It is the table's TOAST table that autovacuum skips.
-    toast: bool,
+    setting: crate::checks::DisabledAutovacuum<'s>,
     live: f64,
     dead: f64,
-    severity: Severity,
 }
 
 fn decide<'s>(snapshot: &'s SnapshotBase, holders: &[OpenTransaction]) -> Vec<DeadRows<'s>> {
@@ -195,7 +150,8 @@ fn backlog<'s>(snapshot: &'s SnapshotBase, t: &'s TableStat, holders: &[OpenTran
     // A busy table reaches its trigger (by default 20% of it dead) between every two autovacuum runs: that is
     // autovacuum's rhythm. Past twice the trigger it is behind; with autovacuum off for the table, any real pile of
     // dead rows stays.
-    let trigger = vacuum_trigger(snapshot, t, live);
+    let maintenance = Autovacuum::new(autovacuum::options(t), &snapshot.fields().settings);
+    let trigger = maintenance.vacuum_trigger(live);
     let limit = trigger.map_or(live * 0.2, |tr| tr * DEAD_MARGIN);
     if dead < 10_000.0 || dead < limit {
         return None;
@@ -220,7 +176,7 @@ fn backlog<'s>(snapshot: &'s SnapshotBase, t: &'s TableStat, holders: &[OpenTran
         (None, _) => Cause::Off,
     };
     // Sooner, never later: a table already set below 0.02 keeps its own factor.
-    let factor = autovacuum_setting(snapshot, t, "autovacuum_vacuum_scale_factor").unwrap_or(0.2);
+    let factor = maintenance.vacuum_scale();
     let options = match (factor > 0.02, trigger.is_none()) {
         (true, true) => Some(sql::ENABLE_VACUUM_SOONER),
         (true, false) => Some(sql::VACUUM_SOONER),
@@ -240,7 +196,7 @@ fn backlog<'s>(snapshot: &'s SnapshotBase, t: &'s TableStat, holders: &[OpenTran
             (None, _) => LastVacuum::Never,
         },
         options,
-        severity: if t.storage.as_ref().is_some_and(|s| s.autovacuum_off()) {
+        severity: if autovacuum::table_disabled(autovacuum::options(t)) {
             Severity::High
         } else if ratio >= 0.5 && dead >= 1_000_000.0 {
             Severity::Medium
@@ -254,8 +210,7 @@ fn backlog<'s>(snapshot: &'s SnapshotBase, t: &'s TableStat, holders: &[OpenTran
 /// that still use a large `autovacuum_vacuum_scale_factor` (`>= 0.1`), so autovacuum waits for a million or more dead
 /// rows before starting. Tables already `behind` have a finding of their own.
 fn large_table_autovacuum_scale<'s>(snapshot: &'s SnapshotBase, behind: &[String]) -> Vec<ScaleFactor<'s>> {
-    let server_scale =
-        snapshot.setting("autovacuum_vacuum_scale_factor").and_then(|s| s.value.trim().parse::<f64>().ok());
+    let server_scale = snapshot.setting(autovacuum::SCALE_FACTOR).and_then(|s| s.value.trim().parse::<f64>().ok());
     snapshot
         .fields()
         .tables
@@ -274,21 +229,12 @@ fn large_table_autovacuum_scale<'s>(snapshot: &'s SnapshotBase, behind: &[String
             if behind.contains(&table_name) {
                 return None;
             }
-            // Tables >= 10M rows without a per-table scale factor on a server with autovacuum_vacuum_scale_factor >= 0.2
-            // and >= 1% churn are already covered by `config:autovacuum-scale`.
-            let inherits_server_scale = t
-                .storage
-                .as_ref()
-                .is_none_or(|s| s.option("autovacuum_vacuum_scale_factor").is_none() && !s.autovacuum_off());
-            if live >= 10_000_000.0
-                && inherits_server_scale
-                && server_scale.is_some_and(|v| v >= 0.2)
-                && ((t.updates.is_none() && t.deletes.is_none()) || churn >= live * 0.01)
-            {
+            if autovacuum::server_scale_applies(t, server_scale) {
                 return None;
             }
-            let trigger = vacuum_trigger(snapshot, t, live)?;
-            let factor = autovacuum_setting(snapshot, t, "autovacuum_vacuum_scale_factor").unwrap_or(0.2);
+            let maintenance = Autovacuum::new(autovacuum::options(t), &snapshot.fields().settings);
+            let trigger = maintenance.vacuum_trigger(live)?;
+            let factor = maintenance.vacuum_scale();
             if factor < 0.1 || trigger < 500_000.0 {
                 return None;
             }
@@ -309,30 +255,8 @@ fn disabled_autovacuum<'s>(snapshot: &'s SnapshotBase, behind: &[String]) -> Vec
             // A table whose main heap already has a backlog finding includes `autovacuum_enabled = true` in that
             // finding's fix; a separate finding only when it hasn't one or `toast.autovacuum_enabled` is off.
             let has_main_dead_rows = behind.iter().any(|b| b.eq_ignore_ascii_case(&table_name));
-            let options = &t.storage.as_ref()?.options;
-            let option = options.iter().find(|o| {
-                let Some((k, v)) = o.split_once('=') else { return false };
-                let k = k.trim();
-                let v = v.trim();
-                let is_main = k.eq_ignore_ascii_case("autovacuum_enabled");
-                let is_toast = k.eq_ignore_ascii_case("toast.autovacuum_enabled");
-                ((is_main && !has_main_dead_rows) || is_toast)
-                    && matches!(v.to_ascii_lowercase().as_str(), "false" | "off" | "no" | "0")
-            })?;
-            let live = t.rows.unwrap_or(0.0);
-            let dead = t.dead_rows.unwrap_or(0.0);
-            Some(Disabled {
-                table: t,
-                option,
-                toast: option.trim().to_ascii_lowercase().starts_with("toast."),
-                live,
-                dead,
-                severity: if dead >= 10_000.0 || live >= 100_000.0 || t.xid_age.unwrap_or(0.0) >= 50_000_000.0 {
-                    Severity::High
-                } else {
-                    Severity::Medium
-                },
-            })
+            let setting = crate::checks::disabled_autovacuum(t, has_main_dead_rows)?;
+            Some(Disabled { table: t, setting, live: t.rows.unwrap_or(0.0), dead: t.dead_rows.unwrap_or(0.0) })
         })
         .collect()
 }
@@ -341,7 +265,7 @@ fn verdict(case: &DeadRows<'_>) -> Verdict {
     let (severity, actionability) = match case {
         DeadRows::Backlog(row) => (row.severity, Actionability::default()),
         DeadRows::ScaleFactor(_) => (Severity::Low, Actionability::OptionalImprovement),
-        DeadRows::Disabled(row) => (row.severity, Actionability::NeedsAttention),
+        DeadRows::Disabled(row) => (row.setting.verdict.severity, row.setting.verdict.actionability),
     };
     Verdict { category: Category::Maintenance, severity, confidence: Confidence::High, actionability }
 }
@@ -509,13 +433,13 @@ fn scale_words(s: &ScaleFactor<'_>) -> Words {
 fn disabled_words(d: &Disabled<'_>) -> Words {
     let t = d.table;
     let table_name = t.qualified();
-    let param = if d.toast { "toast.autovacuum_enabled" } else { "autovacuum_enabled" };
-    let mut words = Words { impact_label: t!("check.dead_rows.disabled.impact", param = param), ..Words::default() };
-    words.title = t!("check.dead_rows.disabled.title", table = &t.name, param = param);
-    words.summary = if d.toast {
-        t!("check.dead_rows.disabled.summary_toast", table = &table_name, option = d.option, param = param)
-    } else {
-        t!("check.dead_rows.disabled.summary", table = &table_name, option = d.option, param = param, name = &t.name)
+    let param = d.setting.parameter();
+    let labels = d.setting.words(t);
+    let mut words = Words {
+        title: labels.title,
+        summary: labels.summary,
+        impact_label: t!("check.dead_rows.disabled.impact", param = param),
+        ..Words::default()
     };
     if d.live > 0.0 {
         words.metric_labels.push(t!("check.dead_rows.metric.live"));
@@ -525,9 +449,10 @@ fn disabled_words(d: &Disabled<'_>) -> Words {
     }
     words.fix = Some(Fix {
         summary: t!("check.dead_rows.disabled.fix", table = &table_name, param = param),
-        sql: Some(alter_table(t, if d.toast { sql::RESET_TOAST_VACUUM } else { sql::RESET_VACUUM })),
+        sql: Some(alter_table(t, if d.setting.toast { sql::RESET_TOAST_VACUUM } else { sql::RESET_VACUUM })),
         cost: Some(t!("check.dead_rows.disabled.fix_cost")),
     });
-    words.verify = vec![t!("check.dead_rows.disabled.verify", param = param, option = d.option, table = &table_name)];
+    words.verify =
+        vec![t!("check.dead_rows.disabled.verify", param = param, option = d.setting.option, table = &table_name)];
     words
 }

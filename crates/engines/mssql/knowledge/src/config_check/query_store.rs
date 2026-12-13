@@ -98,10 +98,10 @@ pub fn verdict(case: &CaptureCase<'_>) -> Verdict {
 
 pub fn evidence(case: CaptureCase<'_>) -> Decision<CaptureCase<'_>> {
     let key = match case.kind {
-        ConfigCase::WorkloadCaptureOff | ConfigCase::WorkloadCaptureReadOnly { .. } => "query-store",
-        ConfigCase::WorkloadCaptureNearlyFull { .. } => "query-store-size",
-        ConfigCase::WorkloadCaptureAll { .. } => "query-store-capture",
-        ConfigCase::WorkloadWaitCaptureOff => "query-store-waits",
+        ConfigCase::WorkloadCaptureOff | ConfigCase::WorkloadCaptureReadOnly { .. } => super::subjects::QUERY_STORE,
+        ConfigCase::WorkloadCaptureNearlyFull { .. } => super::subjects::QUERY_STORE_SIZE,
+        ConfigCase::WorkloadCaptureAll { .. } => super::subjects::QUERY_STORE_CAPTURE,
+        ConfigCase::WorkloadWaitCaptureOff => super::subjects::QUERY_STORE_WAITS,
     };
     let severity = verdict(&case).severity;
     let metric = match case.kind {
