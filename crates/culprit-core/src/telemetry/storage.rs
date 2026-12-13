@@ -1,82 +1,34 @@
-//! Exact storage points keep allocation populations separate from a visible database-file census.
+//! Supply the admitted source context and concrete storage payloads to SQL Server.
+use super::{CollectionDescription, PagedCaptureHeader, Result, SnapshotDataset, SourceObservation};
 #[cfg(test)]
-export_bindings!(StorageRead,);
-
-use super::{
-    CollectionDescription, Deserialize, Error, PagedCaptureHeader, Result, Serialize, SnapshotDataset,
-    SourceObservation, TS,
+use culprit_model::{FileKind, StateSourceCoverage};
+use culprit_model::{error_detail::CollectionStop, time::ObservationBounds};
+use culprit_mssql::resources::space::{
+    OperationalSpace,
+    read::{StorageCapture, StorageEvidence, StorageObservationRow, StorageRow, StorageSource},
 };
 #[cfg(test)]
-use culprit_model::FileKind;
-use culprit_model::resources::StoragePointRef;
-use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop, time::ObservationBounds};
-use culprit_mssql::resources::space::OperationalSpace;
 use culprit_protocol::{CollectionTarget, ObservationReadContext};
 
-use culprit_mssql::resources::space::read::{self as storage, StorageObservationRow, StorageRow};
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-pub struct StorageRead {
-    pub target: CollectionTarget,
-    pub context: ObservationReadContext,
-    pub sources: Vec<StateSourceCoverage>,
-    pub observations: Vec<crate::Observation>,
-    pub read_complete: bool,
-}
-impl StorageRead {
-    pub fn from_source(
-        source: &CollectionDescription,
-        observations: Vec<crate::Observation>,
-        read_complete: bool,
-    ) -> Result<Self> {
-        let header = source.observation.snapshot().ok_or_else(|| culprit_model::locate_error!(storage_invalid()))?;
-        if header.dataset != SnapshotDataset::Operational {
-            return Err(culprit_model::locate_error!(storage_invalid()));
-        }
-        let sources = header.sources.iter().filter(|source| Self::recognizes(&source.source)).cloned().collect();
-        let observations = observations.into_iter().filter(|row| Self::recognizes(&row.source)).collect();
-        let read = Self {
-            target: source.target.clone(),
-            context: ObservationReadContext::Native { context: Box::new(source.snapshot_read_context()?) },
-            sources,
-            observations,
-            read_complete,
-        };
-        read.is_valid().then_some(read).ok_or_else(|| culprit_model::locate_error!(storage_invalid()))
-    }
-    pub fn recognizes(source: &str) -> bool {
-        storage::recognizes(source)
-    }
-
-    pub fn is_valid(&self) -> bool {
-        let observations =
-            self.observations.iter().map(|point| if point.is_valid() { point.storage_row() } else { None });
-        storage::is_valid(&self.target, &self.context, &self.sources, observations, self.read_complete)
-    }
-
-    pub fn space(&self, reference: &StoragePointRef) -> Option<&OperationalSpace> {
-        if !self.is_valid() {
-            return None;
-        }
-        let row = self.observations.iter().find(|row| reference.identifies(&row.source, &row.key))?;
-        let crate::ObservationBody::OperationalSpace(space) = &row.body else { return None };
-        Some(space)
+pub type StorageRead = culprit_mssql::resources::space::read::StorageRead<crate::Observation>;
+impl StorageSource for CollectionDescription {
+    fn storage_capture(&self) -> Result<StorageCapture<'_>> {
+        let snapshot = self
+            .observation
+            .snapshot()
+            .filter(|header| header.dataset == SnapshotDataset::Operational)
+            .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?;
+        Ok(StorageCapture { target: &self.target, context: self.snapshot_read_context()?, sources: &snapshot.sources })
     }
 }
-impl crate::Observation {
-    pub(crate) fn storage_row(&self) -> Option<StorageObservationRow<'_>> {
+impl StorageEvidence for crate::Observation {
+    fn storage_row(&self) -> Option<StorageObservationRow<'_>> {
         let row = match &self.body {
             crate::ObservationBody::OperationalSpace(space) => StorageRow::OperationalSpace(space),
             body => StorageRow::DatabaseFile(body.database_file()?),
         };
         Some(StorageObservationRow { source: &self.source, key: &self.key, row })
     }
-}
-
-pub(in crate::telemetry) fn storage_invalid() -> Error {
-    CollectionStop::InvalidPage.error()
 }
 
 /// Check the retained SQL Server space against its enclosing capture description.

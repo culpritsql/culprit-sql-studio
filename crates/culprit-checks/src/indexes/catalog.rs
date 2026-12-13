@@ -1,4 +1,5 @@
 //! Catalog key comparisons over the recorded access shape and observation window.
+use culprit_check_kit::index_definition::{IndexDefinitionMatch, RedactedFilterComparison, compare_index_definition};
 use culprit_model::catalog::{ForeignKey, IndexStat};
 use culprit_model::{EngineOwners, Profile, format::epoch_seconds};
 use std::sync::OnceLock;
@@ -59,6 +60,22 @@ impl<'a> SearchIndex<'a> {
             && self.index.table.eq_ignore_ascii_case(&fk.table)
             && !fk.columns.is_empty()
             && self.leads_with(&fk.columns, &fk.columns)
+    }
+
+    /// A known catalog difference is conclusive even if one layout is unavailable.
+    /// Without both distribution declarations a layout mismatch alone is inconclusive.
+    pub(crate) fn compare_definition(
+        &self,
+        other: &Self,
+        grammar: &culprit_model::dialect::GrammarProfile,
+        mode: RedactedFilterComparison,
+    ) -> IndexDefinitionMatch {
+        let layout = match (self.layout, other.layout) {
+            (a, b) if a.same(b) => IndexDefinitionMatch::Same,
+            (KeyLayout::HashGroup(_), KeyLayout::HashGroup(_)) => IndexDefinitionMatch::Different,
+            _ => IndexDefinitionMatch::Unknown,
+        };
+        compare_index_definition(grammar, &self.index.into(), &other.index.into(), layout, mode)
     }
 
     pub fn same_keys(&self, other: &Self) -> bool {

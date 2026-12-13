@@ -94,7 +94,7 @@ mod mysql;
 pub(in crate::telemetry) use mssql::compiler_admission;
 pub use mssql::{
     CachedRuntimeRead, CachedRuntimeReadOrigin, CleanupSnapshot, CompilationSnapshot, CompilerAdmissionSnapshot,
-    CompilerWaiterObservation, ExecutionGrantObservation, HyperscaleLogComponentRead, MAX_CLEANUP_OBSERVATIONS,
+    CompilerWaiterObservation, ExecutionGrantObservation, HyperscaleLogComponentRead,
     MssqlCurrentExecutionProfilePoint, MssqlPageTaskHolder, MssqlPageTaskHolderPoint, MssqlPoolOperationalRead,
     MssqlWorkerRequest, MssqlWorkerStarvationPoint, PageTaskHolderFocus, PageTaskHolderObservation,
     PageWaitObservation, PageWaitSnapshot, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation,
@@ -104,7 +104,7 @@ pub use mssql::{
     cached_statement_read_id, cached_statement_read_key, cdc_from_capture, cdc_from_original, cdc_header_is_valid,
     change_feed_from_capture, change_feed_from_original, columnstore_point_fits_source, columnstore_rowgroup_context,
     compilation_baseline_from_observations, compilation_baseline_from_snapshot, compilation_counter_point,
-    compiler_gateway_facts, configured_log_rate_read, execution_profile_fits_source, full_text_population_context,
+    configured_log_rate_read, execution_profile_fits_source, full_text_population_context,
     full_text_populations_from_capture, full_text_populations_from_original, mssql_pool_current_authority,
     page_wait_fits_source, parameter_context_matches_source, request_memory_acquisition_context,
     retained_plan_proofs_match, retained_relational_inputs_match, retained_suspect_pages,

@@ -219,6 +219,13 @@ where
     Conflicts: secondary_recovery::RecoveryConflicts,
     Replay: secondary_recovery::RecoveryReplay,
 {
+    pub fn recovery_window(&self) -> Option<culprit_protocol::secondary_recovery::RecoveryWindow<'_, Original>> {
+        match self {
+            Self::ReadableSecondaryRecovery(point) => point.verified_window(),
+            _ => None,
+        }
+    }
+
     pub fn is_valid_jobs_read(&self) -> bool {
         match self {
             Self::TimescaleJobs { snapshot, read_complete } => snapshot.is_valid_read(*read_complete),

@@ -3,9 +3,62 @@ use super::{
     Compilation, MssqlQueryCompilation,
     baseline::{MAX_QUERY_COMPILATION_OBSERVATIONS, compilation_context_is_valid},
 };
+use super::{baseline::native_context_fits_database, compilation_namespace};
+use crate::facts::snapshot::{SnapshotSample, original_rows};
 use culprit_model::{ObservationBounds, Result};
 use culprit_protocol::NativeReadContext;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use ts_rs::TS;
+
+/// A read of retained query compilation entries. Acquisition bounds do not replace the entries' native lifetimes.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[engine_owners(api=culprit_model)]
+pub struct CompilationSnapshot<Row> {
+    pub source: String,
+    /// Query Store's native logical database namespace and acquisition clocks, when the held reader acquired them.
+    /// Client acquisition bounds below never establish this authority or a physical compiler-memory owner.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub context: Option<NativeReadContext>,
+    pub observed_from: String,
+    pub observed_until: String,
+    pub observations: Vec<Row>,
+}
+
+pub trait CompilationSample: SnapshotSample {
+    fn compilation(&self) -> Option<&MssqlQueryCompilation>;
+}
+impl<Row: CompilationSample> CompilationSnapshot<Row> {
+    pub fn matches_database_namespace(&self, database: &culprit_model::identity::DatabaseIdentity) -> bool {
+        database.incarnation.is_some()
+            && self
+                .context
+                .as_ref()
+                .and_then(compilation_namespace)
+                .zip(culprit_protocol::database_resource_id(database).ok())
+                .is_some_and(|(observed, current)| observed == current)
+    }
+
+    pub fn fits_database(&self, database: &culprit_model::identity::DatabaseIdentity) -> bool {
+        self.context.as_ref().is_none_or(|context| native_context_fits_database(context, database))
+    }
+    pub fn is_valid(&self) -> bool {
+        valid_read_bounds(self.context.as_ref(), &self.observed_from, &self.observed_until, self.observations.len())
+            && original_rows(&self.source, &self.observations, |row| row.compilation().is_some())
+    }
+}
+impl<Row: From<CompilationPoint>> From<CompilationRead> for CompilationSnapshot<Row> {
+    fn from(read: CompilationRead) -> Self {
+        Self {
+            source: crate::read_sources::query_store::QUERY_COMPILATION.id.into(),
+            context: read.context,
+            observed_from: read.observed_from,
+            observed_until: read.observed_until,
+            observations: read.observations.into_iter().map(Row::from).collect(),
+        }
+    }
+}
 
 pub struct CompilationRead {
     pub context: Option<NativeReadContext>,

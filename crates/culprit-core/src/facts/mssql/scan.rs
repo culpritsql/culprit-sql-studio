@@ -2,10 +2,8 @@
 use super::{MssqlFact, bind_operational_scan};
 use crate::telemetry::NativeDataset;
 use crate::{
-    Observation, ObservationBody, ResourceSample, SnapshotNative,
-    operations::IndexUsageScope,
-    source_id,
-    telemetry::{CompilationSnapshot, CompilerAdmissionSnapshot},
+    Observation, ObservationBody, ResourceSample, SnapshotNative, operations::IndexUsageScope, source_id,
+    telemetry::CompilerAdmissionSnapshot,
 };
 use culprit_model::posture::PostureSnapshot;
 use culprit_model::{Coverage, MeasurementScope, SnapshotBaseFields};
@@ -24,15 +22,9 @@ pub fn bind_database_property(
     ))
 }
 
-impl From<culprit_mssql::query_store::compilation::capture::CompilationRead> for CompilationSnapshot {
-    fn from(read: culprit_mssql::query_store::compilation::capture::CompilationRead) -> Self {
-        Self {
-            source: source_id::QUERY_COMPILATION.into(),
-            context: read.context,
-            observed_from: read.observed_from,
-            observed_until: read.observed_until,
-            observations: read.observations.into_iter().map(super::bind_keyed_compilation).collect(),
-        }
+impl From<culprit_mssql::query_store::compilation::capture::CompilationPoint> for Observation {
+    fn from(point: culprit_mssql::query_store::compilation::capture::CompilationPoint) -> Self {
+        super::bind_keyed_compilation(point)
     }
 }
 

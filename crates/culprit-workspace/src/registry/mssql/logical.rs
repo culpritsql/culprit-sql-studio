@@ -1,4 +1,5 @@
 use super::{MssqlBinding, bind_source_metrics, builtin_guard};
+#[cfg(feature = "collector")]
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::{
     facts::mssql::LogicalBinding,

@@ -1,0 +1,88 @@
+//! Identity and observations used when comparing a catalog to another point in time or another environment.
+use std::collections::BTreeMap;
+
+use culprit_model::catalog::{ForeignKey, TableOptions, TableStat};
+
+use crate::indexes::catalog::SearchIndex;
+
+/// Identifier punctuation is part of the name. Keep the two components separate
+/// even when a rendered schema or table contains a dot.
+pub(super) type TableKey = (String, String);
+
+pub(super) fn key(schema: &str, name: &str) -> TableKey {
+    (schema.to_ascii_lowercase(), name.to_ascii_lowercase())
+}
+
+#[derive(Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub(super) struct ForeignKeyDefinition {
+    table: TableKey,
+    columns: Vec<String>,
+    target: TableKey,
+    target_columns: Vec<String>,
+}
+
+impl From<&ForeignKey> for ForeignKeyDefinition {
+    fn from(fk: &ForeignKey) -> Self {
+        let names = |columns: &[String]| columns.iter().map(|name| name.to_ascii_lowercase()).collect();
+        Self {
+            table: key(&fk.schema, &fk.table),
+            columns: names(&fk.columns),
+            target: key(&fk.ref_schema, &fk.ref_table),
+            target_columns: names(&fk.ref_columns),
+        }
+    }
+}
+
+pub(super) struct Table<'a> {
+    pub schema: &'a str,
+    pub name: &'a str,
+    pub rows: Option<f64>,
+    pub seq_scans: Option<f64>,
+    pub index_scans: Option<f64>,
+    pub inserts: Option<f64>,
+    pub updates: Option<f64>,
+    pub deletes: Option<f64>,
+    pub last_analyze: Option<&'a str>,
+    pub options: TableOptions<'a>,
+}
+
+impl Table<'_> {
+    pub fn qualified(&self) -> String {
+        format!("{}.{}", self.schema, self.name)
+    }
+}
+
+/// A table's native storage can supply options. Its indexes retain their
+/// admitted key layout and ordinal for target-specific creation advice.
+pub struct Catalog<'a> {
+    pub(super) tables: Vec<Table<'a>>,
+    pub(super) indexes: Vec<SearchIndex<'a>>,
+}
+
+impl<'a> Catalog<'a> {
+    pub fn new<S: 'a>(
+        tables: impl Iterator<Item = &'a TableStat<S>>,
+        options: impl Fn(&'a S) -> TableOptions<'a>,
+        indexes: impl Iterator<Item = SearchIndex<'a>>,
+    ) -> Self {
+        let tables = tables
+            .map(|table| Table {
+                schema: &table.schema,
+                name: &table.name,
+                rows: table.rows,
+                seq_scans: table.seq_scans,
+                index_scans: table.index_scans,
+                inserts: table.inserts,
+                updates: table.updates,
+                deletes: table.deletes,
+                last_analyze: table.last_analyze.as_deref(),
+                options: table.storage.as_ref().map(&options).unwrap_or_default(),
+            })
+            .collect();
+        Self { tables, indexes: indexes.collect() }
+    }
+
+    pub(super) fn table_names(&self) -> BTreeMap<TableKey, String> {
+        self.tables.iter().map(|row| (key(row.schema, row.name), row.qualified())).collect()
+    }
+}

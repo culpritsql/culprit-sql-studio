@@ -71,10 +71,15 @@ use culprit_protocol::redact::{FactShareDisposition, WithholdRecordedRead};
 use culprit_protocol::{DefinitionFields, DiagnosticCaptureRef, NativeReadContext, StatementPayload};
 
 mod definitions;
+pub mod snapshot;
 use crate::replication::recovery::MssqlReadableSecondaryRecoveryPoint;
 use crate::request_work::{
     compiler::focus::ActivityCompilationAdmissionFocusResult, memory::focused::ActivityRequestMemoryFocusResult,
     page_waits::focus::ActivityWaitFocusResult,
+};
+use crate::{
+    operations::transactions::CleanupSnapshot, query_store::compilation::capture::CompilationSnapshot,
+    request_work::compiler::snapshot::CompilerAdmissionSnapshot, resources::space::read::StorageRead,
 };
 use culprit_mssql_portable::reports::page_holders::ActivityRequestSelector;
 use culprit_protocol::activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession};
@@ -94,11 +99,7 @@ pub enum MssqlFact<
     CachedRuntimeRead,
     CapturedOperationalRead,
     RecordedChangeCaptureHistories,
-    CompilationSnapshot,
     Row,
-    CleanupSnapshot,
-    StorageRead,
-    CompilerAdmissionSnapshot,
     RecordedPerformanceCounters,
     RecordedQueryHistoryRead,
     SessionQualification,
@@ -123,19 +124,19 @@ pub enum MssqlFact<
     ProcessCpuOriginal(RecordedOperationalRead),
     TempdbMetadataMemory(Box<CapturedOperationalRead>),
     HyperscaleLogComponents(Box<CapturedOperationalRead>),
-    QueryCompilation(Box<CompilationSnapshot>),
+    QueryCompilation(Box<CompilationSnapshot<Row>>),
     AgentJobs {
         snapshot: Box<MssqlAgentJobsSnapshot<Row>>,
         read_complete: bool,
     },
     ExtendedEvents(Box<MssqlExtendedEventsSnapshot>),
     MemoryFailures(Box<MemoryFailureSnapshot>),
-    Cleanup(Box<CleanupSnapshot>),
-    Storage(Box<StorageRead>),
+    Cleanup(Box<CleanupSnapshot<Row>>),
+    Storage(Box<StorageRead<Row>>),
     DatabasePropertiesRead(Box<DatabasePropertiesRead>),
     PageWaits(Box<PageWaitSnapshot<Request>>),
     TaskSpaceRead(Box<TaskSpaceSnapshot<Request>>),
-    CompilerAdmission(Box<CompilerAdmissionSnapshot>),
+    CompilerAdmission(Box<CompilerAdmissionSnapshot<Row>>),
     DatabasePerformanceCounters(Box<RecordedPerformanceCounters>),
     RuntimeFragments(Box<RecordedQueryHistoryRead>),
     QueryWaitFragments(Box<RecordedQueryHistoryRead>),
@@ -290,11 +291,7 @@ impl<
     CachedRuntimeRead,
     CapturedOperationalRead,
     RecordedChangeCaptureHistories,
-    CompilationSnapshot,
     Row,
-    CleanupSnapshot,
-    StorageRead,
-    CompilerAdmissionSnapshot,
     RecordedPerformanceCounters,
     RecordedQueryHistoryRead,
     SessionQualification,
@@ -307,11 +304,7 @@ impl<
         CachedRuntimeRead,
         CapturedOperationalRead,
         RecordedChangeCaptureHistories,
-        CompilationSnapshot,
         Row,
-        CleanupSnapshot,
-        StorageRead,
-        CompilerAdmissionSnapshot,
         RecordedPerformanceCounters,
         RecordedQueryHistoryRead,
         SessionQualification,
@@ -1167,6 +1160,20 @@ impl<
     pub fn jobs_context(&self) -> Option<&NativeReadContext> {
         match self {
             Self::AgentJobs { snapshot, .. } => Some(&snapshot.context),
+            _ => None,
+        }
+    }
+
+    pub fn recovery_window(
+        &self,
+    ) -> Option<
+        culprit_protocol::secondary_recovery::RecoveryWindow<
+            '_,
+            ActivityRequestFocus<RequestPoint<NativeSession, Lock>>,
+        >,
+    > {
+        match self {
+            Self::ReadableSecondaryRecovery(point) => point.verified_window(),
             _ => None,
         }
     }

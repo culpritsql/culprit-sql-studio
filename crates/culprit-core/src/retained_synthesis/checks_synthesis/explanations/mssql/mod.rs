@@ -24,11 +24,10 @@ use culprit_mssql::dataset::{DatasetRules, IncidentFamily};
 use culprit_mssql::request_work::page_waits::MappedPageTarget;
 use culprit_mssql::request_work::{
     memory::ExecutionGrantState,
-    page_waits::{
-        PageWaitRelation, PageWaitRequestState, holders::PageTaskHolderRelation, writers::PageWriterRelation,
-    },
+    page_waits::{PageWaitRelation, PageWaitRequestState, holders::PageTaskHolderRelation},
 };
 use culprit_mssql_portable::reports::page_waits::PageWaitTargetKind;
+use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 use culprit_mssql_portable::reports::task_space::{TaskSpaceExplanation, TaskSpaceReport};
 use culprit_protocol::DiagnosticEvidenceRef;
 use culprit_protocol::synthesis_output_budget::incident_queries::deduplicate;

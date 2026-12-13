@@ -4,6 +4,7 @@ use culprit_model::{
     plan::{DefinitionPayload, digest},
 };
 use culprit_mssql::request_work::compiler::MAX_FOCUSED_COMPILER_GATEWAYS;
+use culprit_mssql::request_work::compiler::focus::CompilerEvidence;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
     CollectionStatus, DiagnosticLifecycle, MAX_READ_TEMPLATE_TEXT_BYTES, SourceWorkState, batch_id,
@@ -175,7 +176,7 @@ async fn flat_history_intent_obeys_existing_request_and_manifest_bytes_before_co
                 let culprit_core::ObservationBody::CounterSet(set) = &mut row.body else { panic!() };
                 set.identity.qualifiers.insert("resource_pool_id".into(), pool.to_string());
                 row.key = set.key().unwrap();
-                assert!(culprit_core::telemetry::compiler_gateway_facts(&row).is_ok());
+                assert!(row.compiler_gateway_facts().is_ok());
                 row
             })
             .collect(),

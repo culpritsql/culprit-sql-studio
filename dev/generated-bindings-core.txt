@@ -15,7 +15,6 @@ CapturedPosition.ts CapturedQueryHistoryRead.ts CapturedQueryHistoryRow.ts Captu
 CapturedRecordReference.ts CapturedSnapshotOrigin.ts CapturedSnapshotPosition.ts CapturedSourceAcquisition.ts
 CapturedStreamRows.ts CatalogObjectRef.ts Category.ts CategoryCount.ts
 CleanupHolder.ts
-CleanupSnapshot.ts
 CollectedBackupHistoryAnalysis.ts
 CollectedBlockingAnalysis.ts CollectedCacheEntryMemoryAnalysis.ts CollectedCachedPlanAnalysis.ts
 CollectedCdcAnalysis.ts CollectedChangeFeedAnalysis.ts CollectedCleanupAnalysis.ts
@@ -41,8 +40,6 @@ CollectedWindowSection.ts
 CollectionDescription.ts CollectionRequest.ts
 CollectionResource.ts CollectionSelection.ts CollectionStatus.ts
 CommitPipelineFact.ts
-CompilationSnapshot.ts
-CompilerAdmissionSnapshot.ts
 Confidence.ts
 ConnectionOutcomeSnapshot.ts
 ConnectionSecurity.ts ConnectionSecurityInfo.ts ContentionBaseline.ts
@@ -106,7 +103,6 @@ NativeDetail.ts ReportSection.ts SectionSet.ts SharedDetail.ts OriginalObservati
 OutboxEntry.ts OutboxStatus.ts OutputBlockingCase.ts
 OutputBlockingDependency.ts OutputBlockingEvidence.ts
 OutputBlockingReport.ts
-PageWaitWriterExplanation.ts PageWaitWriterReport.ts
 ParallelWorkerCounts.ts
 PlanHistory.ts PlanIndexUse.ts
 PopulationSnapshots.ts PostgresAnswer.ts
@@ -123,7 +119,7 @@ QueryProgress.ts QueryRef.ts
 QueryStat.ts
 QueryVariantFamily.ts QueryWaitCoverage.ts
 ReadPhaseAccounting.ts
-ReadWorkMetrics.ts ReadWorkSummary.ts ReadableSecondaryRecoveryAnswer.ts ReadableSecondaryRecoveryReport.ts
+ReadWorkMetrics.ts ReadWorkSummary.ts ReadableSecondaryRecoveryAnswer.ts
 RecipeCostScope.ts
 RecipeQualificationState.ts
 RecipeQualificationSummary.ts RecipeSelector.ts RecommendedIndex.ts
@@ -163,7 +159,6 @@ StatementGrantReference.ts StatementGrantSnapshot.ts
 StatementQuote.ts
 StatementRuntimeDistribution.ts
 StatementWorkBaseline.ts StatementWorkEntry.ts StatementWorkReport.ts
-StorageRead.ts
 Subject.ts SubjectKind.ts SuspectPageRow.ts SuspectPagesScope.ts
 TableDdl.ts TableDdlItem.ts
 TableStat.ts TableStorage.ts

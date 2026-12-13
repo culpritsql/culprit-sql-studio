@@ -3,7 +3,8 @@ use culprit_core::facts::{EngineFact, MssqlFact};
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::{CaptureIdentity, CaptureRevision, coverage::SourceState, plan::digest};
 use culprit_mssql::request_work::page_waits::writers::PageWaitWriterRequest;
-use culprit_mssql::request_work::page_waits::writers::PageWriterRelation;
+use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
+
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, NativeRecordIdentity, SourceShutdown, TelemetryStream,

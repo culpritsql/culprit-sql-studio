@@ -3,6 +3,7 @@
 use crate::{CollectionStop, DiagnosticEvidenceRef, NativeReadContext};
 use culprit_model::{
     ActivityKey, NativeActivityIdentity, NativeIdentity, ObservationBounds, Result,
+    i18n::ReportText,
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
     plan::digest,
 };
@@ -22,6 +23,18 @@ pub struct RecoveryReaderEvidence {
     pub observed_from: String,
     pub observed_until: String,
     pub role: RecoveryReaderRole,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ReadableSecondaryRecoveryReport<ConflictChange> {
+    pub source_state: culprit_model::coverage::SourceState,
+    pub summary: ReportText,
+    pub investigation: ReportText,
+    pub verify: ReportText,
+    pub readers: Vec<RecoveryReaderEvidence>,
+    pub conflict_changes: Vec<ConflictChange>,
+    pub limitations: Vec<ReportText>,
 }
 
 /// Borrow the original request only after its receipt and execution scope agree.

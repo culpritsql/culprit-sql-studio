@@ -732,3 +732,9 @@ impl super::MaintenanceLimitations for PostgresFact {
         Self::collect_maintenance_limitations(facts, limitations);
     }
 }
+
+impl From<crate::telemetry::PostgresReadableSecondaryRecoveryPoint> for EngineFact {
+    fn from(point: crate::telemetry::PostgresReadableSecondaryRecoveryPoint) -> Self {
+        PostgresFact::ReadableSecondaryRecovery(Box::new(point)).into()
+    }
+}
