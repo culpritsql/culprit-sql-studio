@@ -401,7 +401,7 @@ pub fn admit(context: &Context, origin: RequestOrigin<'_>) -> Result<()> {
     }
     Ok(())
 }
-fn point_sql() -> String {
+pub(crate) fn point_sql() -> String {
     participants::participant_query_with_declarations(
         ",@culprit_request_updateability AS updateability,r.database_id AS work_database_id,r.total_elapsed_time AS work_elapsed_ms,r.cpu_time AS work_cpu_ms,r.reads AS work_reads,r.writes AS work_writes,r.logical_reads AS work_logical_reads,r.row_count AS work_rows_returned",
         "",

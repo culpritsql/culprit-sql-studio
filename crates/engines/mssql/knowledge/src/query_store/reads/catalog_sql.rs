@@ -216,3 +216,14 @@ pub const QUERY_AND_PLAN_IDENTITY_COLUMNS: &str =
     concat!(query_identity_columns!("q.query_id"), ",", plan_identity_columns!("p", ""));
 pub const RETAINED_QUERY_IDENTITY_COLUMNS: &str = query_identity_columns!("q.query_id", "q", "query_store_");
 pub const RETAINED_PLAN_IDENTITY_COLUMNS: &str = plan_identity_columns!("p", "query_store_");
+
+pub fn edition(detail: crate::database_identity::GovernanceProjection) -> String {
+    match detail {
+        crate::database_identity::GovernanceProjection::Identity => EDITION.to_owned(),
+        crate::database_identity::GovernanceProjection::ConfiguredLogRates => format!(
+            "SELECT /* culprit */ native.edition,{} AS configured_log_rate_capability FROM ({}) native",
+            crate::resources::log_rates::CAPABILITY,
+            EDITION
+        ),
+    }
+}

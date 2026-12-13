@@ -167,7 +167,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
     }
 }
 
-fn participants_sql() -> String {
+pub(crate) fn participants_sql() -> String {
     crate::activity::checked_page_wait_participants(super::super::participants::CHECK_COLUMNS)
 }
 

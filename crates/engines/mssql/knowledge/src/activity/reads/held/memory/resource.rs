@@ -32,11 +32,11 @@ const FIELDS: &[Field] = &[
 
 pub const COLUMN_COUNT: usize = KEYS.len() + FIELDS.len();
 
-fn names() -> impl Iterator<Item = &'static str> {
+pub(super) fn names() -> impl Iterator<Item = &'static str> {
     KEYS.iter().copied().chain(FIELDS.iter().map(|field| field.name))
 }
 
-fn inventory_name(name: &str) -> String {
+pub(super) fn inventory_name(name: &str) -> String {
     format!("resource.{name}")
 }
 

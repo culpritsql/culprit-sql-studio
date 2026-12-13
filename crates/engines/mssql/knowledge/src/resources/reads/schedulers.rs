@@ -26,10 +26,7 @@ pub async fn read<R: SqlServerSession>(reader: &mut R, limit: usize) -> Result<V
         return Err(CollectionStop::RowLimit.error());
     }
     let columns = fields::read(reader).await?;
-    let query = format!(
-        "SELECT /* culprit */ TOP (@P1) {} FROM {NATIVE_OBJECT} ORDER BY [{IDENTITY_COLUMN}] OPTION(MAXDOP 1)",
-        columns.projection()
-    );
+    let query = select_sql(&columns);
     let rows = reader
         .query(&query, vec![SqlParameter::Integer((limit + 1) as i64)], limit + 1)
         .await
@@ -46,4 +43,18 @@ pub async fn read<R: SqlServerSession>(reader: &mut R, limit: usize) -> Result<V
         return Err(invalid_data());
     }
     Ok(samples)
+}
+
+fn select_sql(columns: &crate::resources::native_fields::NativeFieldLayout) -> String {
+    format!(
+        "SELECT /* culprit */ TOP (@P1) {} FROM {NATIVE_OBJECT} ORDER BY [{IDENTITY_COLUMN}] OPTION(MAXDOP 1)",
+        columns.projection()
+    )
+}
+
+#[cfg(feature = "plan-codecs")]
+pub(crate) fn templates() -> [String; 3] {
+    use crate::{catalog::reads::native_counter_fields::inventory_sql, resources::native_fields::NativeFieldLayout};
+    let [base, complete] = NativeFieldLayout::declared_layouts(NATIVE_OBJECT, MSSQL_SCHEDULER_FIELDS);
+    [inventory_sql(NATIVE_OBJECT, MSSQL_SCHEDULER_FIELDS), select_sql(&base), select_sql(&complete)]
 }
