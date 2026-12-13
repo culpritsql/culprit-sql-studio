@@ -10,7 +10,7 @@ use culprit_mysql_provider::native_test_support::acquire_blocking_fixture;
 use culprit_protocol::NativeReadContext;
 use culprit_protocol::{CollectionBudget, CollectionSubject};
 
-async fn retained_blocking(version: &str, defect: Option<&str>) -> FrozenObservation {
+async fn held_blocking(version: &str, defect: Option<&str>) -> (FrozenCapture, CollectionRequest) {
     let (frame, held) = acquire_blocking_fixture(version, defect).await.unwrap();
     let (description, focus) = focus_from_frame(frame);
     let context = NativeReadContext {
@@ -32,7 +32,24 @@ async fn retained_blocking(version: &str, defect: Option<&str>) -> FrozenObserva
         budget: declared.kind.clamp(&CollectionBudget::default()),
     };
     request.validate().unwrap();
-    bind_mysql_frozen(FrozenCapture::Blocking(held), &request).unwrap()
+    (FrozenCapture::Blocking(held), request)
+}
+
+async fn retained_blocking(version: &str, defect: Option<&str>) -> FrozenObservation {
+    let (capture, request) = held_blocking(version, defect).await;
+    bind_mysql_frozen(capture, &request).unwrap()
+}
+
+#[tokio::test]
+async fn metadata_binding_cannot_replace_the_native_participant_limit_with_a_different_request() {
+    let (capture, mut request) = held_blocking("8.4.6", None).await;
+    // The three observed participants fit both budgets. The native ticket
+    // lookahead and closure are still evidence of only the original read.
+    assert!(request.budget.max_snapshot_rows > 4);
+    request.budget.max_snapshot_rows = 4;
+    request.budget.page_rows = request.budget.page_rows.min(4);
+    request.validate().unwrap();
+    assert!(bind_mysql_frozen(capture, &request).is_err());
 }
 
 #[tokio::test]
