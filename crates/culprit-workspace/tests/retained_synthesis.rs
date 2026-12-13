@@ -10,7 +10,7 @@ use culprit_core::retained_synthesis::collected_evidence::{
     analyze_in, analyze_window_with_in, window::analyze_originals,
 };
 use culprit_core::{telemetry::*, *};
-use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_evidence::analytical::evidence::{EvidenceFamily, EvidenceReadBudget, RecoveryPayloadBudget};
 use culprit_model::{
     MeasurementScope,
     coverage::StateSourceCoverage,
@@ -20,7 +20,7 @@ use culprit_model::{
     },
     error::Result,
     error_detail::{CollectionStop, DeliveryProblem},
-    plan::DefinitionPayload,
+    plan::{DefinitionPayload, PayloadUnavailable},
     runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit},
     time::canonical_time,
     waits::WaitClass,
@@ -44,7 +44,16 @@ fn analyze_window(
 }
 
 async fn capture(source: CollectionDescription, rows: Vec<TelemetryRecord>, sequence: u64) -> EvidenceCapture {
-    ReadOnlyFixture::capture_selected(
+    read_interval(source, rows, sequence, EvidenceReadBudget::default()).await
+}
+
+async fn read_interval(
+    source: CollectionDescription,
+    rows: Vec<TelemetryRecord>,
+    sequence: u64,
+    budget: EvidenceReadBudget,
+) -> EvidenceCapture {
+    ReadOnlyFixture::capture_selected_with_budget(
         source,
         rows,
         sequence,
@@ -55,9 +64,16 @@ async fn capture(source: CollectionDescription, rows: Vec<TelemetryRecord>, sequ
             EvidenceFamily::QueryDefinitions,
             EvidenceFamily::PlanDefinitions,
         ],
+        budget,
     )
     .await
 }
+
+async fn recover_plans(source: CollectionDescription, rows: Vec<TelemetryRecord>, sequence: u64) -> EvidenceCapture {
+    let budget = EvidenceReadBudget { recovery_payloads: Some(RecoveryPayloadBudget::default()), ..Default::default() };
+    read_interval(source, rows, sequence, budget).await
+}
+
 async fn standard(hour: u32, sequence: u64) -> EvidenceCapture {
     let (source, rows) = case(hour, Some("controlled-native-database-epoch"));
     capture(source, rows, sequence).await
@@ -139,7 +155,6 @@ async fn retained_plan_coverage_belongs_to_the_declaring_engine_without_losing_p
     use culprit_core::retained_synthesis::collected_evidence::{
         analyze_original_for_findings, catalogs::CatalogContext,
     };
-    use culprit_evidence::analytical::evidence::{EvidenceReadBudget, RecoveryPayloadBudget};
     use culprit_model::{Capability, coverage::SourceState};
     use culprit_mssql::plan_capture::cache::RETAINED_PLANS_SOURCE;
     use culprit_portable_roster::engine_ids;
@@ -163,20 +178,7 @@ async fn retained_plan_coverage_belongs_to_the_declaring_engine_without_losing_p
         }
         rebind(&source, &mut rows);
         // Full plan text is stored in recovery. A projection-only read cannot exercise plan coverage.
-        let capture = ReadOnlyFixture::capture_selected_with_budget(
-            source,
-            rows,
-            1,
-            "2020-01-02T12:00:00Z",
-            &[
-                EvidenceFamily::QueryRuntime,
-                EvidenceFamily::QueryWaits,
-                EvidenceFamily::QueryDefinitions,
-                EvidenceFamily::PlanDefinitions,
-            ],
-            EvidenceReadBudget { recovery_payloads: Some(RecoveryPayloadBudget::default()), ..Default::default() },
-        )
-        .await;
+        let capture = recover_plans(source, rows, 1).await;
         assert!(capture.is_read_complete(), "{engine:?}: {:?}", capture.gaps());
         let mut inspected = false;
         analyze_original_for_findings(
@@ -344,9 +346,8 @@ async fn a_long_native_interval_keeps_every_overlapping_receipt_out_of_the_conti
     assert_eq!(tail.analysis.workload.as_ref().unwrap().window_hours, Some(2.0));
 }
 
-async fn space_usage_capture(hour: u32, restricted: bool) -> EvidenceCapture {
+fn context_pair(hour: u32, restricted: bool) -> (CollectionDescription, Vec<TelemetryRecord>) {
     use crate::capture_fixtures::query_cohorts::{QueryCohortCase, query_cohort_evidence};
-    use culprit_model::{plan::PayloadUnavailable, runtime_measurement::RuntimeMetric};
 
     let (mut source, mut rows) = query_cohort_evidence(QueryCohortCase::OtherContext);
     let CollectionTarget::Database(database) = &mut source.target else { panic!() };
@@ -354,18 +355,81 @@ async fn space_usage_capture(hour: u32, restricted: bool) -> EvidenceCapture {
     move_interval(&mut source, &mut rows, hour, hour + 1);
     rebind(&source, &mut rows);
     for row in &mut rows {
-        match row {
-            TelemetryRecord::QueryDefinition(query)
-                if restricted && query.identity.qualifiers["context_settings_id"] == "5" =>
-            {
-                query.sql = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted };
-            }
-            TelemetryRecord::QueryRuntime(runtime) => runtime.metrics.push(RuntimeMetric::average(
+        if let TelemetryRecord::QueryDefinition(query) = row
+            && restricted
+            && query.identity.qualifiers["context_settings_id"] == "5"
+        {
+            query.sql = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted };
+        }
+    }
+    (source, rows)
+}
+
+#[derive(Clone, Copy)]
+enum PlanEvidence {
+    Measured,
+    QueryOnly,
+    PlanOnly,
+}
+
+async fn plan_interval(hour: u32, evidence: PlanEvidence) -> EvidenceCapture {
+    let (source, mut rows) = context_pair(hour, matches!(evidence, PlanEvidence::PlanOnly));
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&source.target.engine()).unwrap();
+    for row in &mut rows {
+        if let TelemetryRecord::PlanDefinition(plan) = row
+            && plan.identity.query.qualifiers["context_settings_id"] == "5"
+        {
+            plan.plan = match evidence {
+                PlanEvidence::QueryOnly => DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted },
+                _ => {
+                    culprit_core::telemetry::plan_in(include_str!("insights/pg-heap-fetches.json"), owner.plan_policy())
+                }
+            };
+        }
+    }
+    let capture = recover_plans(source, rows, u64::from(hour)).await;
+    assert!(capture.is_read_complete(), "{:?}", capture.gaps());
+    capture
+}
+
+#[tokio::test]
+async fn retained_plan_body_requires_a_matching_admitted_measurement_in_its_original_interval() {
+    for (missing_hour, donor_hour) in [(6, 7), (7, 6)] {
+        let missing = plan_interval(missing_hour, PlanEvidence::QueryOnly).await;
+        for (evidence, executions, available) in
+            [(PlanEvidence::Measured, 20.0, true), (PlanEvidence::PlanOnly, 10.0, false)]
+        {
+            let donor = plan_interval(donor_hour, evidence).await;
+            let result = analyze_window(&[&donor, &missing], &window(6, 8)).unwrap();
+            let [section] = result.sections.as_slice() else { panic!() };
+            let workload = section.analysis.workload.as_ref().unwrap();
+            assert_eq!(workload.total_executions, 100.0);
+            let query = workload
+                .queries
+                .iter()
+                .find(|query| query.native_identity.as_ref().unwrap().qualifiers["context_settings_id"] == "5")
+                .unwrap();
+            assert_eq!(query.executions, executions);
+            let [variant] = query.plans.as_slice() else { panic!() };
+            assert_eq!(query.plan_id.as_ref(), Some(&variant.id));
+            assert_eq!(variant.executions, executions);
+            assert_eq!(query.plan.is_some(), available, "only an admitted measurement may supply the plan body");
+        }
+    }
+}
+
+async fn space_usage_capture(hour: u32, restricted: bool) -> EvidenceCapture {
+    use culprit_model::runtime_measurement::RuntimeMetric;
+
+    let (source, mut rows) = context_pair(hour, restricted);
+    for row in &mut rows {
+        if let TelemetryRecord::QueryRuntime(runtime) = row {
+            runtime.metrics.push(RuntimeMetric::average(
                 RuntimeMetricKey::TemporaryStorage,
                 RuntimeMetricUnit::Pages { bytes_per_page: 8192 },
                 if restricted { 60.0 } else { 2.0 },
-            )),
-            _ => (),
+            ));
         }
     }
     capture(source, rows, u64::from(hour)).await
