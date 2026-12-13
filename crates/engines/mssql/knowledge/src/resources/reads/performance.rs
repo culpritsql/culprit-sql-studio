@@ -59,7 +59,7 @@ impl Population<'_> {
     }
 }
 
-fn specs() -> &'static [PerformanceCounterSpec] {
+pub fn specs() -> &'static [PerformanceCounterSpec] {
     PROFILE.fields
 }
 pub async fn read<R: SqlServerSession>(reader: &mut R, limit: usize) -> Result<PerformanceRead> {
@@ -108,7 +108,7 @@ pub fn application(rows: &[NativeCounterSample]) -> HashMap<String, f64> {
     }
     values
 }
-fn global<'a>(rows: &'a [NativeCounterSample], spec: &PerformanceCounterSpec) -> Option<&'a NativeCounterSample> {
+pub fn global<'a>(rows: &'a [NativeCounterSample], spec: &PerformanceCounterSpec) -> Option<&'a NativeCounterSample> {
     let mut matching = rows.iter().filter(|row| {
         spec.object_family.is_some_and(|family| row.native_object.contains(family))
             && row.native_name == spec.native_name
