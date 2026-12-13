@@ -25,6 +25,7 @@ use culprit_model::{
     valid_digest,
     workload::StatementOrigin,
 };
+use culprit_protocol::activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession};
 use culprit_protocol::{
     CollectionStop, DiagnosticEvidenceRef, NativeReadContext, request_work::MAX_CURRENT_REQUEST_WORK_SQL_BYTES,
 };
@@ -65,6 +66,33 @@ pub trait ExecutionFocus {
 
 pub trait ExecutionFocusRedaction {
     fn redact_original(&mut self, grammar: &GrammarProfile);
+}
+
+impl<N: RequestSession, L: ActivityLock> ExecutionFocus for ActivityRequestFocus<RequestPoint<N, L>> {
+    fn actor(&self) -> &ActivityKey {
+        &self.original.key
+    }
+
+    fn parent(&self) -> &DiagnosticEvidenceRef {
+        &self.parent
+    }
+
+    fn statement_identity(&self) -> &NativeIdentity {
+        &self.statement_identity
+    }
+
+    fn fits_original_source(&self, context: &NativeReadContext) -> bool {
+        self.is_valid()
+            && self.target.engine() == crate::ID
+            && super::matches_identity(&self.original.key, self.original.scope, &self.statement_identity)
+            && self.request_origin().matches_scope(context)
+    }
+}
+
+impl<N, L> ExecutionFocusRedaction for ActivityRequestFocus<RequestPoint<N, L>> {
+    fn redact_original(&mut self, grammar: &GrammarProfile) {
+        self.original.redact_for_grammar(grammar);
+    }
 }
 
 #[derive(Clone)]

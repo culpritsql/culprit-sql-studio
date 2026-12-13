@@ -6,30 +6,6 @@ use super::{
 use culprit_model::{error_detail::CollectionStop, identity::SharedResourceKind};
 use culprit_protocol::{NativeReadContext, SourcePartition};
 
-impl SourceObservation {
-    /// Completed original acquisition facts only. The caller still authenticates this source and its rows;
-    /// public projections, pending headers and matching keys do not restore this private native context.
-    pub fn snapshot_acquisition_context(&self) -> Option<&NativeReadContext> {
-        match self {
-            Self::Snapshot {
-                header: Some(SnapshotCaptureHeader::Acquisition { execution, .. }), scope: None, ..
-            } => Some(execution),
-            _ => None,
-        }
-    }
-    /// Original completed native decoder metadata only, independent of read ownership and public labels.
-    pub fn snapshot_settings_context(&self) -> Option<&NativeSettingsContext> {
-        match self {
-            Self::Snapshot {
-                header: Some(SnapshotCaptureHeader::Acquisition { settings_context, .. }),
-                scope: None,
-                ..
-            } => settings_context.as_ref(),
-            _ => None,
-        }
-    }
-}
-
 fn execution_is_valid(dataset: SnapshotDataset, from: &str, execution: &NativeReadContext) -> bool {
     matches!(
         dataset,

@@ -5,9 +5,10 @@ use crate::telemetry::{
     ActivityFrameEvidence, ActivityRequestFocus, DiagnosticEpisode, DiagnosticFocus, DiagnosticFocusPlan,
     DiagnosticSignal,
 };
+use culprit_model::ActivityScopeBasis;
 use culprit_model::error::Result;
-use culprit_model::{ActivityScopeBasis, ObservationBounds};
 use culprit_mssql::request_work::page_waits::capture::ActivityRequestSelector;
+use culprit_mssql::request_work::participant::MssqlRequestFocus;
 use culprit_protocol::{ActivityCondition, collector_fleet::DiagnosticAnalysisIssue};
 use culprit_protocol::{CollectionStop, NativeReadContext};
 
@@ -37,21 +38,6 @@ impl ActivityFrameEvidence<'_> {
             });
         }
         Ok(requests)
-    }
-}
-
-impl ActivityRequestFocus {
-    pub fn is_page_wait_tasks_focus(&self, context: &NativeReadContext) -> bool {
-        self.is_valid()
-            && self.original.scope == ActivityScopeBasis::RequestDatabase
-            && context.has_qualified_local_owner()
-            && context.target.database().is_some()
-            && context.database_writable.is_some()
-            && context.target == self.target
-            && context.partition == self.partition
-            && context.database_writable == self.database_writable
-            && ObservationBounds::new(&context.observed_from, &context.observed_until)
-                .is_some_and(|bounds| bounds.contains(&self.original_observed_at))
     }
 }
 

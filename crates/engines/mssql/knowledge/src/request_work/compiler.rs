@@ -37,7 +37,7 @@ impl CompilerRead {
 }
 
 impl<N: culprit_protocol::activity::NativeSessionDetails, L: culprit_protocol::activity::ActivityLock>
-    CompilationWaitRequest for crate::request_work::participant::RequestPoint<N, L>
+    CompilationWaitRequest for culprit_protocol::activity::RequestPoint<N, L>
 {
     fn waiting_for_compilation(&self) -> bool {
         use culprit_protocol::activity::ActivityWaitClass;

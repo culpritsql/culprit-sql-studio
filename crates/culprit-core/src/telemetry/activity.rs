@@ -1,5 +1,5 @@
 //! Provider-neutral activity facts and bounded selection of persistent issues and their blocker context.
-use culprit_protocol::activity::BlockingContextSelection;
+use culprit_protocol::activity::{BlockingContextSelection, RequestPoint, RequestSession};
 use culprit_protocol::{ActivityCondition, BlockingObservation};
 
 use super::{ActivityFrameEvidence, CollectionDescription, Deserialize, Result, Serialize, TS};
@@ -26,8 +26,13 @@ pub type ActivityWait = culprit_protocol::activity::ActivityWait<crate::blocking
 /// fn accepts_only_native<T: ActivityFrameParticipant>() {}
 /// accepts_only_native::<ActivityObservation>();
 /// ```
-pub type ActivityObservation =
-    culprit_protocol::activity::ActivityPoint<Option<Box<ActivitySessionContext>>, crate::blocking::NativeLockEvidence>;
+pub type ActivityObservation = RequestPoint<SessionNativeContext, crate::blocking::NativeLockEvidence>;
+
+impl RequestSession for SessionNativeContext {
+    fn profile_for_engine(engine: &culprit_model::EngineId) -> Option<&'static culprit_model::Profile> {
+        culprit_portable_roster::profile_for_id(engine)
+    }
+}
 
 /// The host supplies the owner when inspecting a row read back from heterogeneous storage.
 pub trait CapturedActivity {
@@ -56,7 +61,7 @@ impl CapturedActivity for ActivityObservation {
 
     /// Resolve a built-in engine ID's declared generation rule; unknown engines and engines with no rule refuse.
     fn has_session_generation_authority_for_engine(&self, engine: &culprit_model::EngineId) -> bool {
-        culprit_portable_roster::profile_for_id(engine)
+        SessionNativeContext::profile_for_engine(engine)
             .is_some_and(|profile| self.has_session_generation_authority_for_profile(profile))
     }
 

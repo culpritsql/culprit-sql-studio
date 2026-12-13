@@ -10,6 +10,7 @@ use super::{
     ReplicationPressurePoint, Result, Serialize, SnapshotCaptureHeader, SourceObservation, SourceReadStages, TS,
     TelemetryRecord, exact_counter, replication_scope_complete,
 };
+use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::valid_key;
 use culprit_model::coverage::SourceState;
 use culprit_model::{
@@ -47,7 +48,7 @@ pub use originals::{
 
 pub const MAX_DIAGNOSTIC_INPUTS: usize = 256;
 pub const DIAGNOSTIC_CONTROLLER_VERSION: u32 = 21;
-pub const DIAGNOSTICS_SOURCE: &str = "culprit-diagnostics";
+pub use culprit_protocol::source_observation::DIAGNOSTICS_SOURCE;
 
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 

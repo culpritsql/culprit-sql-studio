@@ -56,7 +56,12 @@ fn references(
             (TelemetryRecord::Operational(obs), "storage-capacity" | "log-reuse-blocked") => {
                 matches!(obs.body, crate::ObservationBody::OperationalSpace(_))
             }
-            (TelemetryRecord::Operational(obs), "query-family") => obs.source == source_id::PLAN_CACHE_USE,
+            (TelemetryRecord::Operational(obs), _)
+                if finding.facts.cause == Some(culprit_model::finding::FindingCause::PlanCache) =>
+            {
+                obs.source == source_id::PLAN_CACHE_USE
+                    && matches!(&obs.body, crate::ObservationBody::CounterSample(sample) if culprit_mssql::plan_cache::summary::supports_advice(sample))
+            }
             (TelemetryRecord::Operational(obs), check) if obs.body.supports_retained_finding(check) => true,
             (TelemetryRecord::Operational(obs), "sequence-capacity") => {
                 obs.source == source_id::SEQUENCE_CAPACITY

@@ -155,6 +155,36 @@ where
     })
 }
 
+/// Project native coverage in declaration order. A gap may lower a collected
+/// source to partial. It cannot turn a refusal into a measurement.
+pub fn record_sources<'a>(
+    sources: &mut Vec<SourceOutcome>,
+    coverage: &[StateSourceCoverage],
+    observations: impl IntoIterator<Item = &'a str>,
+    read_complete: bool,
+) -> Result<()> {
+    let mut population = SourcePopulation::new(coverage);
+    let mut counts = vec![0; coverage.len()];
+    for source in observations {
+        let index = population.claim(source).ok_or_else(|| locate_error!(invalid()))?;
+        counts[index] += 1;
+    }
+    for (entry, count) in coverage.iter().zip(counts) {
+        let outcome = read_outcome(entry, count, read_complete)?;
+        if let Some(existing) =
+            sources.iter_mut().find(|row| culprit_model::coverage::same_source(&row.source, &entry.source))
+        {
+            existing.state = outcome.state;
+            if outcome.reason.is_some() || matches!(outcome.state, SourceState::Collected | SourceState::Empty) {
+                existing.reason = outcome.reason;
+            }
+        } else {
+            sources.push(outcome);
+        }
+    }
+    Ok(())
+}
+
 /// Native header validation already proves unique source names and the aggregate row count.
 struct SourcePopulation<'a> {
     remaining: BTreeMap<&'a str, (usize, u32)>,
@@ -205,6 +235,27 @@ mod tests {
         let rows = [("a", &4), ("b", &3), ("a", &2), ("b", &1)];
         let grouped = by_source(&sources, rows.into_iter().map(Some)).unwrap();
         assert_eq!(grouped, [vec![&3, &1], vec![], vec![&4, &2]]);
+    }
+
+    #[test]
+    fn operational_coverage_preserves_unavailable_sources_and_rejects_foreign_rows() {
+        let coverage = [
+            StateSourceCoverage::collected("measured".into(), 1),
+            StateSourceCoverage::unavailable("denied".into(), culprit_model::ErrorCode::PermissionDenied, None),
+        ];
+        let mut sources = Vec::new();
+        record_sources(&mut sources, &coverage, std::iter::empty(), false).unwrap();
+        assert_eq!(sources[0].state, SourceState::Partial);
+        assert!(sources[0].reason.is_some());
+        assert_eq!(sources[1].state, SourceState::Unavailable);
+        record_sources(&mut sources, &coverage, ["measured"], true).unwrap();
+        assert_eq!(sources.len(), 2);
+        assert_eq!(sources[0].state, SourceState::Collected);
+        assert!(sources[0].reason.is_none());
+        assert_eq!(sources[1].state, SourceState::Unavailable);
+        for extra in ["denied", "measured", "foreign"] {
+            assert!(record_sources(&mut sources, &coverage, ["measured", extra], true).is_err());
+        }
     }
 
     #[test]

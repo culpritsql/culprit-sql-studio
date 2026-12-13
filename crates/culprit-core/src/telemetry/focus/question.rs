@@ -1,5 +1,6 @@
 //! Implemented questions retain an exact original receipt; only request questions carry an Activity participant.
 use crate::telemetry::NativeDataset;
+use crate::telemetry::RequestFocusPolicy;
 #[cfg(test)]
 export_bindings!(DiagnosticFocus,);
 

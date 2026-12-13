@@ -9,6 +9,7 @@ use crate::telemetry::{
     cpu_profile_observation_fits, numa_node_header_is_valid, unscoped_operational_row_fits,
 };
 use culprit_mssql::dataset::DatasetRules;
+use culprit_mssql::request_work::participant::MssqlRequestFocus;
 use culprit_mssql::resources::numa_nodes::numa_node_candidate;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlFocusedRecipeKind;

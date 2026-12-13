@@ -35,7 +35,7 @@ pub trait PageWaitRequest: RequestObservation {
 }
 
 impl<N: culprit_protocol::activity::NativeSessionDetails, L: culprit_protocol::activity::ActivityLock> PageWaitRequest
-    for crate::request_work::participant::RequestPoint<N, L>
+    for culprit_protocol::activity::RequestPoint<N, L>
 {
     fn is_idle(&self) -> bool {
         self.idle

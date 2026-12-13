@@ -26,13 +26,13 @@ pub fn page_wait_fits_source(page: &PageWaitObservation, source: &CollectionDesc
         && page.fits_capture(&source.target, &source.partition, &bounds)
 }
 
-impl ActivityRequestFocus {
-    fn matches_page_activity(&self, frame: &ActivityFrameEvidence<'_>) -> bool {
-        frame.read_complete()
-            && frame.context().has_qualified_local_owner()
-            && frame.has_session_generation_authority(&self.original.key.session)
-            && frame.row(&self.original.key).is_some_and(|row| {
-                row.reference.is_some_and(|reference| self.matches_parent(frame.source(), row.observation, reference))
+impl ActivityFrameEvidence<'_> {
+    fn matches_page_activity(&self, focus: &ActivityRequestFocus) -> bool {
+        self.read_complete()
+            && self.context().has_qualified_local_owner()
+            && self.has_session_generation_authority(&focus.original.key.session)
+            && self.row(&focus.original.key).is_some_and(|row| {
+                row.reference.is_some_and(|reference| focus.matches_parent(self.source(), row.observation, reference))
             })
     }
 }

@@ -1,7 +1,7 @@
 //! Database-scoped Operational, Cleanup, PlanCacheSummary, WaitCounters, and DeadlockHistory captures feed pure checks without a connection.
 
 use crate::SnapshotDraft as Snapshot;
-use crate::evidence::NativeProjection;
+use crate::evidence::{NativeProjection, NativeRange};
 use crate::telemetry::NativeDataset;
 use culprit_protocol::EventHistoryDescription;
 mod mssql;
@@ -17,8 +17,6 @@ use culprit_model::{
     locate_error,
     resources::{CleanupHolder, OpenTransaction, TransactionActivity},
 };
-use culprit_mssql::plan_cache::PlanCacheUse;
-use std::collections::BTreeMap;
 
 pub struct RetainedOperationalAnalysis {
     pub report: Report,
@@ -80,14 +78,11 @@ pub(crate) fn analyze_operational_original_registered(
         return Err(locate_error!(invalid()));
     };
     catalogs.require_primary(original)?;
+    culprit_evidence::original_projection::references::verified_range::<NativeRange>(original)?;
     let records = || original.records().iter().map(|record| record.row());
-    if meaning.is_some() {
-        culprit_evidence::original_projection::validate_native_records(source, records())?;
-    }
+    culprit_evidence::original_projection::validate_native_records(source, records())?;
     let engine = RetainedAccess::bind(roster, owner, source.target.engine())?;
-    if meaning.is_some() {
-        culprit_evidence::original_projection::admit_records_in(source, records(), roster)?;
-    }
+    culprit_evidence::original_projection::admit_records_in(source, records(), roster)?;
     let mut limitations = vec![
         limit(None, CollectedAnalysisLimit::MissingCurrentServerMetadata),
         limit(None, CollectedAnalysisLimit::MissingSchema),
@@ -114,7 +109,14 @@ pub(crate) fn analyze_operational_original_registered(
         let identity = snapshot.database_identity();
         let id = snapshot.id.clone();
         let taken_at = snapshot.taken_at.clone();
-        populate_projection(projection, &read, &mut snapshot, roster)?;
+        let header = read.description.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
+        culprit_evidence::original_projection::state::record_sources(
+            &mut snapshot.sources,
+            &header.sources,
+            read.observations.iter().map(|row| row.source.as_str()),
+            read.read_complete,
+        )?;
+        projection.populate(&read, &mut snapshot, roster)?;
         if snapshot.database_identity() != identity || snapshot.id != id || snapshot.taken_at != taken_at {
             return Err(locate_error!(invalid()));
         }
@@ -141,39 +143,6 @@ pub(crate) fn analyze_operational_original_registered(
         &mut limitations,
     );
     Ok(RetainedOperationalAnalysis { report, limitations })
-}
-
-fn populate_projection(
-    projection: &dyn super::native_operations::OperationalProjection,
-    read: &CapturedOperationalRead,
-    snapshot: &mut Snapshot,
-    roster: &Roster,
-) -> Result<()> {
-    let header = read.description.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
-    let mut observed = BTreeMap::new();
-    for row in &read.observations {
-        *observed.entry(row.source.as_str()).or_insert(0) += 1;
-    }
-    for coverage in &header.sources {
-        let count = observed.remove(coverage.source.as_str()).unwrap_or_default();
-        let outcome = culprit_model::coverage::read_outcome(coverage, count, read.read_complete)?;
-        if let Some(existing) = snapshot
-            .sources
-            .iter_mut()
-            .find(|source| culprit_model::coverage::same_source(&source.source, &coverage.source))
-        {
-            existing.state = outcome.state;
-            if outcome.reason.is_some() || matches!(outcome.state, SourceState::Collected | SourceState::Empty) {
-                existing.reason = outcome.reason;
-            }
-        } else {
-            snapshot.sources.push(outcome);
-        }
-    }
-    if !observed.is_empty() {
-        return Err(locate_error!(invalid()));
-    }
-    projection.populate(read, snapshot, roster)
 }
 
 fn populate_operational(original: &dyn OriginalProjection<NativeProjection>, snapshot: &mut Snapshot) -> Result<()> {

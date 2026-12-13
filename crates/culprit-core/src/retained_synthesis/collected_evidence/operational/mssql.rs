@@ -1,7 +1,7 @@
 use super::{
-    BTreeMap, CapturedOperationalRead, CleanupHolder, MeasurementScope, OpenTransaction, OriginalProjection,
-    PlanCacheUse, Pressure, Result, RetainedAccess, StorageRead, TelemetryRecord, TransactionActivity,
-    WaitCounterSnapshot, WaitStat, invalid, record_posture_collected, set_source_state, source_id,
+    CapturedOperationalRead, CleanupHolder, MeasurementScope, OpenTransaction, OriginalProjection, Pressure, Result,
+    RetainedAccess, StorageRead, TelemetryRecord, TransactionActivity, WaitCounterSnapshot, WaitStat, invalid,
+    record_posture_collected, set_source_state, source_id,
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::evidence::NativeProjection;
@@ -42,35 +42,19 @@ fn populate_plan_cache(
     _engine: RetainedAccess<'_>,
 ) -> Result<()> {
     let read = crate::retained_synthesis::original_projection::operational_read(original)?;
-    let mut gauges = BTreeMap::<&str, u64>::new();
-    for row in &read.observations {
-        if row.source != source_id::PLAN_CACHE_USE {
-            continue;
-        }
-        let crate::ObservationBody::CounterSample(sample) = &row.body else {
-            return Err(locate_error!(invalid()));
-        };
-        let value = sample.value.integer().ok_or_else(|| locate_error!(invalid()))?;
-        if gauges.insert(row.key.as_str(), value).is_some() {
-            return Err(locate_error!(invalid()));
-        }
-    }
-    if let (Some(&total_plans), Some(&total_bytes), Some(&adhoc_plans), Some(&adhoc_bytes)) = (
-        gauges.get("plan-cache-total-entries"),
-        gauges.get("plan-cache-total-bytes"),
-        gauges.get("plan-cache-adhoc-lookup-one-entries"),
-        gauges.get("plan-cache-adhoc-lookup-one-bytes"),
-    ) {
-        if adhoc_plans > total_plans || adhoc_bytes > total_bytes {
-            return Err(locate_error!(invalid()));
-        }
-        snapshot.plan_cache = Some(PlanCacheUse {
-            total_plans: total_plans as f64,
-            total_bytes: total_bytes as f64,
-            single_use_plans: adhoc_plans as f64,
-            single_use_bytes: adhoc_bytes as f64,
-        });
-    }
+    let header = read.description.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
+    let samples = read.observations.iter().map(|row| {
+        let crate::ObservationBody::CounterSample(sample) = &row.body else { return None };
+        (row.key == sample.key
+            && row.scope == sample.scope
+            && row.identity.is_none()
+            && row.window.is_none()
+            && row.coverage.is_none())
+        .then_some(sample)
+    });
+    let summary =
+        culprit_mssql::plan_cache::summary::PlanCacheSummary::retained(&header.sources, samples, read.read_complete)?;
+    snapshot.plan_cache = summary.map(|point| point.application());
     if let Some(coverage) = read.source_coverage(source_id::PLAN_CACHE_USE) {
         set_source_state(snapshot, source_id::PLAN_CACHE_USE, coverage.state, original.is_read_complete());
     }

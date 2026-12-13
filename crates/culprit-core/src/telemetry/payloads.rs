@@ -1,15 +1,9 @@
 //! One inventory of definition payloads and their locations in the native export contract.
-use culprit_protocol::{DefinitionContentKind, DefinitionReference, StatementPayload};
+use culprit_protocol::{DefinitionContentKind, DefinitionReference};
 
 use super::{ObjectDefinitionFact, TelemetryRecord, TuningFact};
 use culprit_model::plan::DefinitionPayload;
 use std::borrow::Cow;
-
-impl StatementPayload for super::ActivityRequestFocus {
-    fn recorded_statement(&self) -> &DefinitionPayload {
-        self.original.recorded_statement()
-    }
-}
 
 fn reference<'a>(
     kind: DefinitionContentKind,

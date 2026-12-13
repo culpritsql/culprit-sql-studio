@@ -1,5 +1,6 @@
-use super::{MssqlCurrentExecutionProfilePoint, NativeIdentity};
+use super::MssqlCurrentExecutionProfilePoint;
 use crate::telemetry::current_request_work::tests as work;
+use culprit_model::NativeIdentity;
 use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
 use culprit_mssql::request_work::execution_profile::{
     CurrentExecutionProfileEvidence, ExecutionTaskContext, MAX_EXECUTION_PROFILE_ROWS, MssqlExecutionOperators,

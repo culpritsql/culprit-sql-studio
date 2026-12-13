@@ -4,6 +4,7 @@ use super::{
     MAX_SOURCE_READ_STAGES, ObservationOrdinal, Result, SourceReadAnswer, SourceReadFocus, SourceReadPrerequisite,
     SourceReadQuestion, SourceReadStageState, SourceReadStages, invalid,
 };
+use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::{DiagnosticEpisode, DiagnosticSignal};
 use culprit_protocol::{
     ActivityCondition, DiagnosticCaptureRef, DiagnosticLifecycle,

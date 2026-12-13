@@ -1,7 +1,7 @@
 //! Finite source questions keep logical data identity separate from the qualified execution/cost owner.
 use super::{
-    ActivityCaptureHeader, ActivityRequestFocus, CollectionDescription, Deserialize, Error, ExportedRecord, Result,
-    Serialize, SnapshotCaptureHeader, SourceObservation, TS, TelemetryRecord,
+    ActivityRequestFocus, CollectionDescription, Deserialize, Error, ExportedRecord, RequestFocusPolicy, Result,
+    Serialize, TS, TelemetryRecord,
 };
 use culprit_model::{error_detail::CollectionStop, identity::SharedResourceKind, plan::digest, time::canonical_time};
 use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
@@ -294,18 +294,7 @@ impl SourceReadFocus {
 
 /// The completed waiter/gateway answer stays immutable. This separately owed question transitions only through
 /// revision/event history, and retains one successful capture rather than a per-row compiler roster.
-impl SourceObservation {
-    pub fn is_source_read_result(&self) -> bool {
-        matches!(
-            self,
-            Self::Snapshot { header: Some(SnapshotCaptureHeader::SourceRead(_)), scope: Some(_), .. }
-                | Self::Activity { header: Some(ActivityCaptureHeader::SourceRead(_)), .. }
-        )
-    }
-    pub fn execution_context(&self) -> Option<&NativeReadContext> {
-        self.source_read_header().map(|header| header.execution.as_ref())
-    }
-}
+
 pub(in crate::telemetry) fn same_time(left: &str, right: &str) -> bool {
     canonical_time(left).ok().zip(canonical_time(right).ok()).is_some_and(|(left, right)| left == right)
 }
