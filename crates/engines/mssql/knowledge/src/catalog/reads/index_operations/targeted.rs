@@ -1,22 +1,19 @@
 //! Exact checked index/partition points; NULL/zero wildcard arguments and correlated APPLY are never used.
 //! This reuses the streamed source's native projection and decoder, without visiting every database index.
 use super::{Layout, decode, layout};
-use crate::{
-    read::{
-        NativeRead, Parameter, ReadError, integer, invalid_data, optional_counter, optional_integer, optional_text,
-        text,
-    },
-    value::Rec,
-};
-use culprit_model::{NativeIdentity, Result, time::canonical_time};
-use culprit_mssql_knowledge::catalog::index_operations::{MssqlIndexIdentity, MssqlIndexOperations};
+use crate::catalog::index_operations::{MssqlIndexIdentity, MssqlIndexOperations};
+use crate::row::{NativeRow, integer, invalid_data, optional_counter, optional_integer, optional_text, text};
+use crate::session::{ReadError, SqlServerSession};
+use crate::sql_parameter::SqlParameter;
+use culprit_model::time::canonical_time;
+use culprit_model::{NativeIdentity, Result};
 use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_TARGETS: usize = 8;
 const PARAMETERS_PER_TARGET: usize = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Target {
+pub struct Target {
     pub database_id: u32,
     pub object_id: u32,
     pub index_id: u32,
@@ -24,7 +21,7 @@ pub(crate) struct Target {
     pub partition_id: i64,
 }
 impl Target {
-    pub(crate) fn is_valid(&self) -> bool {
+    pub fn is_valid(&self) -> bool {
         self.database_id > 0
             && self.database_id <= i16::MAX as u32
             && self.object_id > 0
@@ -40,7 +37,7 @@ impl Target {
             && self.index_id == identity.index_id
             && self.partition_number == identity.partition_number
     }
-    pub(crate) fn parameters(&self) -> [Parameter; PARAMETERS_PER_TARGET] {
+    pub fn parameters(&self) -> [SqlParameter; PARAMETERS_PER_TARGET] {
         [
             i64::from(self.database_id),
             i64::from(self.object_id),
@@ -48,18 +45,18 @@ impl Target {
             i64::from(self.partition_number),
             self.partition_id,
         ]
-        .map(Parameter::Integer)
+        .map(SqlParameter::Integer)
     }
 }
 
-pub(crate) struct Point {
+pub struct Point {
     pub observed_at: String,
     pub counters: MssqlIndexOperations,
     pub partition_id: Option<String>,
     pub object: Option<NativeIdentity>,
 }
 
-pub(crate) async fn read<R: NativeRead>(
+pub async fn read<R: SqlServerSession>(
     reader: &mut R,
     layout: &Layout,
     targets: &BTreeSet<Target>,
@@ -91,7 +88,7 @@ pub(crate) async fn read<R: NativeRead>(
     Ok(points)
 }
 
-fn decode_point(row: &Rec, layout: &Layout) -> Result<Point> {
+pub fn decode_point(row: &NativeRow, layout: &Layout) -> Result<Point> {
     let counters = decode(row, layout)?;
     let created = optional_text(row, "object_created_without_offset")?
         .map(|time| crate::sql_time::native_time(&time))
@@ -115,7 +112,7 @@ fn decode_point(row: &Rec, layout: &Layout) -> Result<Point> {
 }
 
 /// Catalog identity used by the page and the counter point; native names are display context only.
-pub(crate) fn object_identity(
+pub fn object_identity(
     id: u32,
     index: Option<u32>,
     index_type: Option<i64>,
@@ -139,7 +136,7 @@ pub(crate) fn object_identity(
     native.is_valid().then_some(native)
 }
 
-pub(crate) fn query(layout: &Layout, count: usize) -> String {
+pub fn query(layout: &Layout, count: usize) -> String {
     let branches = (0..count)
         .map(|ordinal| {
             let first = ordinal * PARAMETERS_PER_TARGET + 1;
@@ -163,6 +160,3 @@ pub(crate) fn query(layout: &Layout, count: usize) -> String {
         .join("\nUNION ALL\n");
     format!("DECLARE /* culprit */ @at datetime2=SYSUTCDATETIME();\n{branches}\nOPTION(MAXDOP 1,LOOP JOIN)")
 }
-
-#[cfg(test)]
-pub(crate) mod tests;

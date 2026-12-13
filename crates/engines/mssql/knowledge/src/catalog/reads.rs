@@ -9,7 +9,9 @@ use culprit_protocol::CollectionStop;
 
 pub mod columns;
 pub mod columnstore_rowgroups;
+pub mod database_properties;
 pub mod full_text_populations;
+pub mod index_operations;
 pub mod indexes;
 pub mod missing_indexes;
 pub mod native_counter_fields;

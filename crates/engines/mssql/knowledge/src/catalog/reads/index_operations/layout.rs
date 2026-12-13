@@ -1,13 +1,11 @@
-use crate::{
-    read::{NativeRead, ReadError, integer, invalid_data, optional_boolean},
-    value::Rec,
-};
+use crate::catalog::index_operations::MssqlIndexCounter;
+use crate::row::{NativeRow, integer, invalid_data, optional_boolean};
+use crate::session::{ReadError, SqlServerSession};
 use MssqlIndexCounter::*;
 use culprit_model::Result;
-use culprit_mssql_knowledge::catalog::index_operations::MssqlIndexCounter;
 use std::collections::BTreeSet;
 const RELATION: &str = "sys.dm_db_index_operational_stats";
-pub(super) const COUNTERS: &[(MssqlIndexCounter, &str)] = &[
+pub const COUNTERS: &[(MssqlIndexCounter, &str)] = &[
     (LeafGhosts, "leaf_ghost_count"),
     (NonleafInserts, "nonleaf_insert_count"),
     (NonleafDeletes, "nonleaf_delete_count"),
@@ -63,12 +61,12 @@ pub(super) const COUNTERS: &[(MssqlIndexCounter, &str)] = &[
     (LockEscalationAttempts, "index_lock_promotion_attempt_count"),
 ];
 #[derive(Clone)]
-pub(crate) struct Layout {
+pub struct Layout {
     columns: BTreeSet<String>,
     sequential_option: bool,
 }
 impl Layout {
-    pub async fn read<R: NativeRead>(reader: &mut R) -> Result<Self> {
+    pub async fn read<R: SqlServerSession>(reader: &mut R) -> Result<Self> {
         let presence = Self::column_names()
             .map(|column| format!("COALESCE(MAX(CASE WHEN c.object_id=@operational_id AND c.name=N'{column}' THEN 1 ELSE 0 END),0) AS {column}"))
             .collect::<Vec<_>>()
@@ -92,7 +90,7 @@ impl Layout {
             "hobt_id",
         ])
     }
-    fn decode(row: &Rec) -> Result<Self> {
+    fn decode(row: &NativeRow) -> Result<Self> {
         let mut columns = BTreeSet::new();
         for column in Self::column_names() {
             match integer(row, column)? {
@@ -145,7 +143,7 @@ impl Layout {
         COUNTERS.iter().copied().filter(|(_, column)| self.columns.contains(*column))
     }
 }
-pub(crate) fn select_sql(layout: &Layout) -> String {
+pub fn select_sql(layout: &Layout) -> String {
     format!(
         "SELECT TOP(@P1) {} FROM sys.dm_db_index_operational_stats(DB_ID(),NULL,NULL,NULL) s {} WHERE s.database_id=DB_ID() OPTION(MAXDOP 1)",
         projection(layout),

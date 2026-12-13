@@ -1,23 +1,23 @@
 //! Optional same-dispatch local-AG metadata. No independent reader, result set or geo-primary inference.
 use super::*;
-use culprit_mssql_knowledge::catalog::database_properties::{
+use crate::catalog::database_properties::{
     MssqlDatabaseReplicaRole, MssqlDatabaseReplicaRoleSource, MssqlDatabaseReplicaRoleUnavailable,
 };
 
 // Provider protocol states are distinct from all native role/counter codes.
-const UNSUPPORTED_PLATFORM: i64 = 0;
-const NO_AVAILABILITY_GROUP: i64 = 1;
-const LOCAL_AVAILABILITY_GROUP: i64 = 2;
-const UNSUPPORTED_LAYOUT: i64 = 3;
-const PERMISSION_DENIED: i64 = 4;
-const VISIBILITY_UNAVAILABLE: i64 = 5;
-const METADATA_UNAVAILABLE: i64 = 6;
-const UNQUALIFIED_OBSERVER: i64 = 7;
-const MISSING_LOCAL_ROW: i64 = 8;
-const AMBIGUOUS_LOCAL_ROWS: i64 = 9;
-const NATIVE_READ_FAILED: i64 = 10;
-const HADR_INTERFACE: i64 = 1;
-const AZURE_INTERFACE: i64 = 2;
+pub const UNSUPPORTED_PLATFORM: i64 = 0;
+pub const NO_AVAILABILITY_GROUP: i64 = 1;
+pub const LOCAL_AVAILABILITY_GROUP: i64 = 2;
+pub const UNSUPPORTED_LAYOUT: i64 = 3;
+pub const PERMISSION_DENIED: i64 = 4;
+pub const VISIBILITY_UNAVAILABLE: i64 = 5;
+pub const METADATA_UNAVAILABLE: i64 = 6;
+pub const UNQUALIFIED_OBSERVER: i64 = 7;
+pub const MISSING_LOCAL_ROW: i64 = 8;
+pub const AMBIGUOUS_LOCAL_ROWS: i64 = 9;
+pub const NATIVE_READ_FAILED: i64 = 10;
+pub const HADR_INTERFACE: i64 = 1;
+pub const AZURE_INTERFACE: i64 = 2;
 const LOCAL_ROW_LOOKAHEAD: usize = 2;
 
 const MEMBERSHIP: &str = "SELECT /* culprit */ @catalog_id=d.database_id,@catalog_state=d.state,\
@@ -136,7 +136,7 @@ pub(super) fn columns() -> &'static str {
  @culprit_role_is_primary AS local_role_is_primary,"
 }
 
-pub(super) fn decode(row: &Rec) -> Result<MssqlDatabaseReplicaRole> {
+pub(super) fn decode(row: &NativeRow) -> Result<MssqlDatabaseReplicaRole> {
     let observed_at = text(row, "local_role_observed_at")?;
     canonical_time(&observed_at)?;
     let state = integer(row, "local_role_state")?;
@@ -151,7 +151,7 @@ pub(super) fn decode(row: &Rec) -> Result<MssqlDatabaseReplicaRole> {
 }
 
 fn no_availability_group(
-    row: &Rec,
+    row: &NativeRow,
     observed_at: String,
     native_error_number: Option<u32>,
 ) -> Result<MssqlDatabaseReplicaRole> {
@@ -168,7 +168,7 @@ fn no_availability_group(
     Ok(MssqlDatabaseReplicaRole::NotInAvailabilityGroup { observed_at })
 }
 
-fn local(row: &Rec, observed_at: String, native_error_number: Option<u32>) -> Result<MssqlDatabaseReplicaRole> {
+fn local(row: &NativeRow, observed_at: String, native_error_number: Option<u32>) -> Result<MssqlDatabaseReplicaRole> {
     use MssqlDatabaseReplicaRoleSource as S;
     let source = match (integer(row, "local_role_interface")?, integer(row, "native_engine_edition")?) {
         (HADR_INTERFACE, 2..=4 | 8) => S::HadrDatabaseReplicaStates,
@@ -217,4 +217,49 @@ fn unavailable_role(
 }
 
 #[cfg(test)]
-mod tests;
+mod tests {
+    use super::*;
+    #[test]
+    fn one_result_role_batch_binds_only_native_local_metadata_and_does_not_change_reader_population() {
+        let sql = crate::catalog::reads::database_properties::query();
+        assert!(sql.contains(
+            "@culprit_properties_database_id int=DB_ID(),@culprit_properties_database_name sysname=DB_NAME()"
+        ));
+        assert!(sql.contains("d.database_id AS catalog_database_id"));
+        assert!(sql.contains("d.name=@culprit_properties_database_name"));
+        assert!(!sql.contains("d.database_id=DB_ID()"));
+        for interface in ["sys.dm_hadr_database_replica_states", "sys.dm_database_replica_states"] {
+            let role = native_role_sql(interface);
+            assert!(role.contains("SELECT TOP(2)"));
+            assert!(role.contains("database_id=@database_id AND is_local=1 AND replica_id=@replica_id AND group_database_id=@group_database_id"));
+            assert!(
+                role.starts_with("SELECT /* culprit */ @rows="),
+                "native inner lookup has only scalar output parameters"
+            );
+        }
+        assert!(sql.contains("@rows=@culprit_role_rows OUTPUT,@is_primary=@culprit_role_is_primary OUTPUT"));
+        assert!(sql.contains("VIEW SERVER PERFORMANCE STATE"));
+        assert!(sql.contains("VIEW DATABASE STATE"));
+        for forbidden in [
+            "#",
+            "DECLARE @rows TABLE",
+            "COALESCE(",
+            "TOP(1)",
+            "sys.fn_hadr_is_primary_replica",
+            "sys.tables",
+            "sys.dm_geo_replication_link_status",
+            "synchronization_health",
+        ] {
+            assert!(!sql.contains(forbidden), "{forbidden}");
+        }
+        assert_eq!(sql.matches("sys.sp_executesql @culprit_database_properties").count(), 1);
+    }
+
+    #[test]
+    fn membership_assignment_ends_before_the_native_from_clause_in_the_actual_batch() {
+        let boundary = "@group_database_id=d.group_database_id FROM sys.databases";
+        assert!(MEMBERSHIP.contains(boundary));
+        assert!(batch().contains(boundary));
+        assert!(!crate::catalog::reads::database_properties::query().contains("d.group_database_idFROM"));
+    }
+}
