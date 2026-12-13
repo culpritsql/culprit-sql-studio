@@ -1,46 +1,26 @@
-//! One original readable-secondary request asks about native recovery; context never implies blame.
+//! A retained recovery row binds a native endpoint pair to one authenticated request.
 use super::{
-    ActivityRequestFocus, CollectionDescription, Deserialize, Result, Serialize, SnapshotCaptureHeader,
-    SnapshotDataset, SourceObservation, SourceReadFocus, SourceReadQuestion, StateSnapshotDescription, TS,
-    TelemetryRecord, focused_request_original_scope_matches,
+    ActivityObservation, ActivityRequestFocus, CollectionDescription, Deserialize, ReadableSecondaryRecoveryAnswer,
+    Result, Serialize, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadFocus, SourceReadQuestion,
+    StateSnapshotDescription, TS, TelemetryRecord, focused_request_original_scope_matches,
 };
-use culprit_model::i18n::ReportText;
+use crate::facts::{EngineFact, MssqlFact, PostgresFact};
 use culprit_model::{
-    NativeActivityIdentity,
-    coverage::StateSourceCoverage,
-    error_detail::CollectionStop,
-    identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
-    plan::digest,
-    time::{ObservationBounds, SourceContinuity},
+    coverage::StateSourceCoverage, error_detail::CollectionStop, i18n::ReportText, identity::FocusedRequestMembership,
+    native_counters::NativeCounterSet, replication::NativeReplicationSample, time::SourceContinuity,
 };
-use culprit_protocol::{NativeReadContext, SourcePartition};
-use std::collections::BTreeSet;
-mod postgres;
-pub use postgres::{
-    PostgresReadableSecondaryRecoveryPoint, PostgresRecoveryEndpoint, postgres_recovery_fits_source,
-    postgres_recovery_key, postgres_recovery_source_read,
+use culprit_postgres_knowledge::secondary_recovery::{self as postgres, RecoveryConflictChange};
+use culprit_protocol::{
+    NativeReadContext, SourcePartition,
+    secondary_recovery::{RecoveryFocus, RecoveryReaderEvidence, RecoveryRequest, RecoveryWindow},
 };
-pub(crate) use postgres::{postgres_recovery_matches_answer, postgres_recovery_readers};
-mod mssql;
-use culprit_postgres_knowledge::secondary_recovery::RecoveryConflictChange;
-pub use mssql::MssqlReadableSecondaryRecoveryPoint;
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-pub enum RecoveryReaderRole {
-    GrantedRelationHolder,
-    NativeRedoBlocker,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-pub struct RecoveryReaderEvidence {
-    pub session: NativeActivityIdentity,
-    pub observed_from: String,
-    pub observed_until: String,
-    pub role: RecoveryReaderRole,
-}
+pub type PostgresRecoveryEndpoint = postgres::PostgresRecoveryEndpoint<NativeCounterSet, NativeReplicationSample>;
+pub type PostgresReadableSecondaryRecoveryPoint =
+    postgres::PostgresReadableSecondaryRecoveryPoint<ActivityRequestFocus, NativeCounterSet, NativeReplicationSample>;
+pub type MssqlReadableSecondaryRecoveryPoint =
+    culprit_mssql::replication::recovery::MssqlReadableSecondaryRecoveryPoint<ActivityRequestFocus>;
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
@@ -54,104 +34,93 @@ pub struct ReadableSecondaryRecoveryReport {
     pub limitations: Vec<ReportText>,
 }
 
-pub(super) fn recovery_envelope_bounds(
-    context: &NativeReadContext,
-    focus: &ActivityRequestFocus,
-    observed_at: &str,
-    checked_until: &str,
-    binding: FocusedRequestBinding,
-    membership: FocusedRequestMembership,
-    request_end: BlockingRequestState,
-) -> Option<(ObservationBounds, bool)> {
-    let bounds = ObservationBounds::new(&context.observed_from, &context.observed_until)?;
-    let valid = context.has_qualified_local_owner()
-        && context.database_writable == Some(false)
-        && focus.is_valid()
-        && focus.database_writable == Some(false)
-        && focus.original.key.request.is_some()
-        && matches!(
-            (binding, membership),
-            (FocusedRequestBinding::Matched, FocusedRequestMembership::Observed)
-                | (
-                    FocusedRequestBinding::ParticipantMissing | FocusedRequestBinding::ParticipantChanged,
-                    FocusedRequestMembership::NotObserved
-                )
-        )
-        && focused_request_original_scope_matches(focus, context)
-        && ObservationBounds::new(&focus.original_observed_at, &context.observed_from).is_some()
-        && ObservationBounds::new(observed_at, checked_until).is_some()
-        && bounds.contains(observed_at)
-        && bounds.contains(checked_until)
-        && if membership == FocusedRequestMembership::Observed {
-            matches!(
-                request_end,
-                BlockingRequestState::SameStatement | BlockingRequestState::Missing | BlockingRequestState::Changed
-            )
-        } else {
-            request_end == BlockingRequestState::NotRead
+impl RecoveryFocus for ActivityRequestFocus {
+    fn original_recovery_request(&self, context: &NativeReadContext) -> Option<RecoveryRequest<'_>> {
+        focused_request_original_scope_matches(self, context).then_some(RecoveryRequest {
+            parent: &self.parent,
+            key: &self.original.key,
+            statement: &self.statement_identity,
+            observed_at: &self.original_observed_at,
+            database_writable: self.database_writable,
+        })
+    }
+}
+
+impl From<PostgresReadableSecondaryRecoveryPoint> for EngineFact {
+    fn from(point: PostgresReadableSecondaryRecoveryPoint) -> Self {
+        PostgresFact::ReadableSecondaryRecovery(Box::new(point)).into()
+    }
+}
+
+impl From<MssqlReadableSecondaryRecoveryPoint> for EngineFact {
+    fn from(point: MssqlReadableSecondaryRecoveryPoint) -> Self {
+        MssqlFact::ReadableSecondaryRecovery(Box::new(point)).into()
+    }
+}
+
+impl EngineFact {
+    fn recovery_window(&self) -> Option<RecoveryWindow<'_, ActivityRequestFocus>> {
+        match self {
+            Self::Postgres(PostgresFact::ReadableSecondaryRecovery(point)) => point.verified_window(),
+            Self::Mssql(MssqlFact::ReadableSecondaryRecovery(point)) => point.verified_window(),
+            _ => None,
+        }
+    }
+
+    pub fn recovery_reader(
+        &self,
+        source: &CollectionDescription,
+    ) -> Option<(FocusedRequestMembership, &ActivityObservation)> {
+        let window = self.recovery_window()?;
+        source.matches_recovery(&window).then_some((window.membership(), &window.focus().original))
+    }
+
+    pub(crate) fn fits_readable_secondary_recovery_request(
+        &self,
+        request: &ActivityRequestFocus,
+        source: &CollectionDescription,
+    ) -> bool {
+        self.recovery_window().is_some_and(|window| window.focus() == request && source.matches_recovery(&window))
+    }
+
+    pub(crate) fn matches_readable_secondary_recovery_answer(&self, answer: &ReadableSecondaryRecoveryAnswer) -> bool {
+        self.recovery_window().is_some_and(|window| answer.matches_window(&window))
+    }
+}
+
+impl CollectionDescription {
+    pub fn matches_recovery(&self, window: &RecoveryWindow<'_, ActivityRequestFocus>) -> bool {
+        let context = window.context();
+        let SourceObservation::Snapshot {
+            snapshot,
+            header: Some(SnapshotCaptureHeader::SourceRead(header)),
+            scope: Some(_),
+        } = &self.observation
+        else {
+            return false;
         };
-    valid.then_some((
-        bounds,
-        membership == FocusedRequestMembership::Observed && binding == FocusedRequestBinding::Matched,
-    ))
-}
-
-pub(super) fn dedup_readers(mut readers: Vec<RecoveryReaderEvidence>) -> Vec<RecoveryReaderEvidence> {
-    let mut seen = BTreeSet::new();
-    readers.retain(|reader| seen.insert((reader.session.id.clone(), reader.session.generation.clone(), reader.role)));
-    readers
-}
-
-pub(super) fn recovery_point_key(
-    valid: bool,
-    context: &NativeReadContext,
-    focus: &ActivityRequestFocus,
-    observed_at: &str,
-) -> Result<String> {
-    if !valid {
-        return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+        self.observation.source_read_question() == Some(SourceReadQuestion::ReadableSecondaryRecovery)
+            && header.execution.as_ref() == context
+            && snapshot.dataset == SnapshotDataset::ReadableSecondaryRecovery
+            && snapshot.records == 1
+            && super::same_time(&snapshot.observed_from, &context.observed_from)
+            && super::same_time(&snapshot.observed_until, &context.observed_until)
+            && self.partition == SourcePartition::Target
+            && self.target == context.target
+            && self.source == culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE
     }
-    serde_json::to_vec(&(
-        "readable-secondary-recovery-v1",
-        context,
-        &focus.parent,
-        &focus.original.key,
-        &focus.statement_identity,
-        observed_at,
-    ))
-    .map(|bytes| digest(&bytes))
-    .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
 }
 
-pub(super) fn recovery_fits_source(valid: bool, context: &NativeReadContext, source: &CollectionDescription) -> bool {
-    let SourceObservation::Snapshot {
-        snapshot,
-        header: Some(SnapshotCaptureHeader::SourceRead(header)),
-        scope: Some(_),
-    } = &source.observation
-    else {
-        return false;
-    };
-    valid
-        && source.observation.source_read_question() == Some(SourceReadQuestion::ReadableSecondaryRecovery)
-        && header.execution.as_ref() == context
-        && snapshot.dataset == SnapshotDataset::ReadableSecondaryRecovery
-        && snapshot.records == 1
-        && source.target == context.target
-        && source.source == culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE
-}
-
-pub(super) fn into_recovery_source_read(
-    valid: bool,
-    context: &NativeReadContext,
-    point_focus: &ActivityRequestFocus,
+pub fn recovery_source_read(
+    point: impl Into<EngineFact>,
     focus: &SourceReadFocus,
-    key: Result<String>,
-    fact: crate::facts::EngineFact,
 ) -> Result<(CollectionDescription, TelemetryRecord)> {
-    if !valid || focus.readable_secondary_request() != Some(point_focus) {
+    let fact = point.into();
+    let window = fact.recovery_window().ok_or_else(|| CollectionStop::InvalidPage.error())?;
+    if focus.readable_secondary_request() != Some(window.focus()) {
         return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
     }
+    let context = window.context();
     let source = culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE.to_owned();
     // Selected endpoints are not an exhaustive process population or an absence/recovery verdict.
     let coverage = StateSourceCoverage::observed(source.clone(), 1, false);
@@ -173,13 +142,13 @@ pub(super) fn into_recovery_source_read(
             Box::new(context.clone()),
         ),
     };
-    if !recovery_fits_source(valid, context, &description) {
+    if !description.matches_recovery(&window) {
         return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
     }
-    let record = TelemetryRecord::Operational(crate::Observation::engine_sample(source, key?, fact));
+    let record = TelemetryRecord::Operational(crate::Observation::engine_sample(source, window.key()?, fact));
     Ok((description, record))
 }
 
 pub(in crate::telemetry) fn supports_readable_secondary_recovery(engine: culprit_model::EngineId) -> bool {
-    SourceReadQuestion::ReadableSecondaryRecovery.snapshot_scope(engine.clone()).is_some()
+    SourceReadQuestion::ReadableSecondaryRecovery.snapshot_scope(engine).is_some()
 }

@@ -241,7 +241,7 @@ impl EngineFact {
     pub(crate) fn redact_sample(&mut self, profile: &culprit_model::Profile) {
         let grammar = profile.grammar();
         match self {
-            Self::Mssql(fact) => fact.redact_sample(grammar, |point| point.redact_for_grammar(grammar)),
+            Self::Mssql(fact) => fact.redact_sample(grammar),
             Self::Postgres(fact) => fact.redact_sample(
                 |actor| actor.redact_for_grammar(grammar),
                 |request| request.original.redact_for_grammar(grammar),
@@ -273,17 +273,6 @@ impl EngineFact {
             Self::Yugabyte(fact) => fact.default_sample_scope(),
             Self::Clickhouse(fact) => fact.default_sample_scope(),
             Self::Sqlite(_) => culprit_model::MeasurementScope::Database,
-        }
-    }
-
-    pub fn recovery_reader(
-        &self,
-        source: &crate::telemetry::CollectionDescription,
-    ) -> Option<(culprit_model::identity::FocusedRequestMembership, &crate::telemetry::ActivityObservation)> {
-        match self {
-            Self::Postgres(fact) => fact.recovery_reader(source),
-            Self::Mssql(fact) => fact.recovery_reader(source),
-            Self::Mysql(_) | Self::Clickhouse(_) | Self::Sqlite(_) | Self::Yugabyte(_) => None,
         }
     }
 
@@ -805,29 +794,6 @@ impl EngineFact {
             Self::Yugabyte(fact) => fact.fits_unscoped_operational_source(source),
             Self::Clickhouse(fact) => fact.fits_unscoped_operational_source(source),
             Self::Sqlite(_) => false,
-        }
-    }
-
-    pub(crate) fn fits_readable_secondary_recovery_request(
-        &self,
-        request: &crate::telemetry::ActivityRequestFocus,
-        source: &crate::telemetry::CollectionDescription,
-    ) -> bool {
-        match self {
-            Self::Mssql(fact) => fact.fits_readable_secondary_recovery_request(request, source),
-            Self::Postgres(fact) => fact.fits_readable_secondary_recovery_request(request, source),
-            Self::Mysql(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
-        }
-    }
-
-    pub(crate) fn matches_readable_secondary_recovery_answer(
-        &self,
-        answer: &crate::telemetry::ReadableSecondaryRecoveryAnswer,
-    ) -> bool {
-        match self {
-            Self::Mssql(fact) => fact.matches_readable_secondary_recovery_answer(answer),
-            Self::Postgres(fact) => fact.matches_readable_secondary_recovery_answer(answer),
-            Self::Mysql(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
         }
     }
 

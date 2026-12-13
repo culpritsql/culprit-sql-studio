@@ -17,12 +17,6 @@ impl StatementPayload for super::ActivityRequestFocus {
     }
 }
 
-impl StatementPayload for super::MssqlReadableSecondaryRecoveryPoint {
-    fn recorded_statement(&self) -> &DefinitionPayload {
-        self.focus.recorded_statement()
-    }
-}
-
 fn reference<'a>(
     kind: DefinitionContentKind,
     pointer: impl Into<Cow<'static, str>>,

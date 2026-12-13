@@ -31,7 +31,7 @@ pub fn bind_postgres_recovery(read: RecoveryRead, request: &CollectionRequest) -
         before: read.before,
         after: read.after,
     };
-    let (description, record) = postgres_recovery_source_read(point, focus)?;
+    let (description, record) = recovery_source_read(point, focus)?;
     if let Err(mismatch) = description.matches_request(request) {
         return Err(CollectionStop::InvalidPage.error().with_diagnostic_from(&mismatch));
     }

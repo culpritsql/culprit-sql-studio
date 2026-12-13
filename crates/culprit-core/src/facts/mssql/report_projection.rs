@@ -163,7 +163,7 @@ impl MssqlReportFact for MssqlFact {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         };
 
-        if !point.matches_answer(answer) {
+        if !point.verified_window().is_some_and(|window| answer.matches_window(&window)) {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
         report.readers = point.native_blocking_readers();

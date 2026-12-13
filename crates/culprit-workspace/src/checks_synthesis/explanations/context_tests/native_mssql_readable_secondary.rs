@@ -29,6 +29,7 @@ use culprit_model::{
     t,
 };
 use culprit_mssql_provider::native_test_support::{self, AG_REDO_STREAM_ROWS, AgRedoBlockingFixture, SourceEndpoint};
+use culprit_protocol::secondary_recovery::RecoveryReaderRole;
 use culprit_protocol::{
     ActivityCondition, ActivityWaitOwner, CollectionStatus, CollectionSubject, DiagnosticLifecycle,
     collector_fleet::ActivityPolicy,

@@ -1,7 +1,7 @@
 //! Compare reader-bound native counters with distinct clocks and a known reset.
 use super::{PostgresRecoveryConflictKind, RecoveryConflictChange, RecoveryConflictDeltaGap, point::*};
 use culprit_model::{ObservationBounds, ResetMarker, Result};
-use culprit_protocol::CollectionStop;
+use culprit_protocol::{CollectionStop, secondary_recovery::RecoveryFocus};
 
 impl<Focus: RecoveryFocus, Conflicts: RecoveryConflicts, Replay: RecoveryReplay>
     PostgresReadableSecondaryRecoveryPoint<Focus, Conflicts, Replay>

@@ -163,6 +163,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
 """.split())
 
 PROTOCOL = frozenset(name + ".ts" for name in """
+    RecoveryReaderEvidence RecoveryReaderRole
     MaintenanceClassification MaintenanceClassificationIssue MaintenanceDirection MaintenanceParticipation
     MaintenanceReference MaintenanceRelationIssue MaintenanceReport
     ActivityCaptureHeader DiagnosticAnalysisStatus DiagnosticCaptureDescription DiagnosticCheckpoint DiagnosticCheckpointPart
@@ -334,7 +335,7 @@ def binding_owners():
             ClickHouseOriginalCondition WindowClickHouseCapture
         """.split()),
         "mssql-knowledge": frozenset(name + ".ts" for name in """
-            MssqlRecoveryEndpoint MssqlRedoRequest
+            MssqlReadableSecondaryRecoveryPoint MssqlRecoveryEndpoint MssqlRedoRequest
 
             RetainedPlanProvenance MssqlCachedDefinition MssqlCachedPayload MssqlModuleParameters MssqlParameterContextProof MssqlRelationalInputBinding MssqlRelationalInputProof MssqlRetainedPlanDefinition
             ExecutionGrantObservation ExecutionGrantQueue ExecutionGrantResourceObservation ExecutionGrantState MssqlStoredTempdbDataLimits MssqlWorkloadGroupTempdbObservation RequestGrantAssociation RequestMemorySnapshot

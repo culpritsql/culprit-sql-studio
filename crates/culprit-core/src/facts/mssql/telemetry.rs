@@ -86,12 +86,6 @@ pub(crate) trait MssqlCaptureFact {
     ) -> bool;
     fn is_change_capture_sample(&self) -> bool;
     fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool;
-    fn fits_readable_secondary_recovery_request(
-        &self,
-        request: &ActivityRequestFocus,
-        source: &CollectionDescription,
-    ) -> bool;
-    fn matches_readable_secondary_recovery_answer(&self, answer: &ReadableSecondaryRecoveryAnswer) -> bool;
 }
 
 impl MssqlCaptureFact for MssqlFact {
@@ -818,7 +812,7 @@ impl MssqlCaptureFact for MssqlFact {
                     && source.target.database().is_some_and(|database| grant.fits_database_capture(&database.database))
             }
             (SnapshotDataset::ReadableSecondaryRecovery, Self::ReadableSecondaryRecovery(point)) => {
-                point.fits_source(source)
+                point.verified_window().is_some_and(|window| source.matches_recovery(&window))
             }
             (SnapshotDataset::Mssql(MssqlDataset::WorkerStarvation), Self::MssqlWorkerStarvation(point)) => {
                 crate::telemetry::worker_point_fits_source(point, source)
@@ -846,7 +840,9 @@ impl MssqlCaptureFact for MssqlFact {
             | Self::CompilerWaiter(_)
             | Self::MssqlCacheEntryMemory(_)
             | Self::CurrentRequestWork(_) => false,
-            Self::ReadableSecondaryRecovery(point) => point.fits_source(source),
+            Self::ReadableSecondaryRecovery(point) => {
+                point.verified_window().is_some_and(|window| source.matches_recovery(&window))
+            }
             Self::MssqlWorkerStarvation(point) => worker_point_fits_source(point, source),
             Self::MssqlCurrentExecutionProfile(point) => execution_profile_fits_source(point, source),
             Self::MssqlTableMemory(point) => table_memory_point_fits_source(point, source),
@@ -866,24 +862,6 @@ impl MssqlCaptureFact for MssqlFact {
             Self::PageWait(page) => crate::telemetry::page_wait_fits_source(page, source),
             Self::ExecutionGrant(point) => crate::telemetry::request_grant_fits_source(point, source),
             _ => true,
-        }
-    }
-
-    fn fits_readable_secondary_recovery_request(
-        &self,
-        request: &ActivityRequestFocus,
-        source: &CollectionDescription,
-    ) -> bool {
-        match self {
-            Self::ReadableSecondaryRecovery(point) => point.focus.as_ref() == request && point.fits_source(source),
-            _ => false,
-        }
-    }
-
-    fn matches_readable_secondary_recovery_answer(&self, answer: &ReadableSecondaryRecoveryAnswer) -> bool {
-        match self {
-            Self::ReadableSecondaryRecovery(point) => point.matches_answer(answer),
-            _ => false,
         }
     }
 }

@@ -107,7 +107,6 @@ MssqlCaptureAnalysis.ts
 MssqlDiagnosticFocus.ts
 MssqlPoolOperationalRead.ts
 MssqlPrerequisite.ts MssqlQualificationReadWork.ts
-MssqlReadableSecondaryRecoveryPoint.ts
 MysqlCaptureAnalysis.ts
 NativeLockEvidence.ts NativeLogAnalysis.ts
 NativeLogArtifact.ts NativeLogFormat.ts
@@ -155,8 +154,8 @@ RecipeQualificationSummary.ts RecipeSelector.ts RecipeSubject.ts RecommendedInde
 RecordedChangeCaptureHistories.ts RecordedExecutionFocus.ts RecordedExecutionLookup.ts
 RecordedManagedInstanceResourceRead.ts RecordedOperationalRead.ts RecordedPerformanceCounters.ts
 RecordedPoolSettingsRead.ts RecordedProviderAcquisition.ts RecordedQueryHistoryRead.ts
-RecordedSourceAcquisition.ts RecoveryReaderEvidence.ts
-RecoveryReaderRole.ts ReferenceCoverage.ts
+RecordedSourceAcquisition.ts
+ReferenceCoverage.ts
 Replica.ts ReplicaCondition.ts ReplicaRole.ts
 ReplicationCondition.ts ReplicationEntry.ts ReplicationFact.ts ReplicationField.ts ReplicationFieldGroup.ts
 ReplicationGauge.ts ReplicationIncident.ts

@@ -166,10 +166,8 @@ mod readable_secondary_recovery;
 use readable_secondary_recovery::supports_readable_secondary_recovery;
 pub use readable_secondary_recovery::{
     MssqlReadableSecondaryRecoveryPoint, PostgresReadableSecondaryRecoveryPoint, PostgresRecoveryEndpoint,
-    ReadableSecondaryRecoveryReport, RecoveryReaderEvidence, RecoveryReaderRole, postgres_recovery_fits_source,
-    postgres_recovery_key, postgres_recovery_source_read,
+    ReadableSecondaryRecoveryReport, recovery_source_read,
 };
-pub(crate) use readable_secondary_recovery::{postgres_recovery_matches_answer, postgres_recovery_readers};
 mod recipe_safety;
 pub use recipe_safety::{BuiltinRecipeSafety, RecipeExecutionAdmission};
 mod recipes;

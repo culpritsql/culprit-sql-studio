@@ -63,7 +63,7 @@ fn bind_recovery_read(read: RecoveryRead, request: &CollectionRequest) -> Result
         return Err(CollectionStop::SourceChanged.error());
     }
     let point = bind_recovery_point(read, focus.readable_secondary_request().ok_or_else(invalid)?)?;
-    let (description, record) = point.into_source_read(focus)?;
+    let (description, record) = crate::telemetry::recovery_source_read(point, focus)?;
     if let Err(mismatch) = description.matches_request(request) {
         return Err(invalid().with_diagnostic_from(&mismatch));
     }

@@ -9,11 +9,7 @@ use culprit_mssql::{
 use culprit_mssql::native_failures::extended_events::MssqlExtendedEventsSnapshot;
 use culprit_mssql_portable::plan::MssqlExtendedEventObservation;
 
-use culprit_model::{
-    ActivityKey,
-    error_detail::CollectionStop,
-    identity::{FocusedRequestMembership, NativeIdentity},
-};
+use culprit_model::{ActivityKey, error_detail::CollectionStop, identity::NativeIdentity};
 use culprit_protocol::NativeReadContext;
 
 mod logical_capture;
@@ -191,7 +187,6 @@ pub type MssqlFact = culprit_mssql::facts::MssqlFact<
     CompilerAdmissionSnapshot,
     RecordedPerformanceCounters,
     RecordedQueryHistoryRead,
-    MssqlReadableSecondaryRecoveryPoint,
     MssqlQualificationReadWork,
     ActivityWaitFocusResult,
     PageTaskHolderFocus,
@@ -202,13 +197,6 @@ pub type MssqlFact = culprit_mssql::facts::MssqlFact<
 
 pub(crate) trait MssqlHostFact {
     fn captured_question(&self) -> Option<crate::telemetry::SourceReadQuestion>;
-    fn recovery_reader(
-        &self,
-        source: &CollectionDescription,
-    ) -> Option<(FocusedRequestMembership, &ActivityObservation)>;
-    fn is_valid_sample(&self) -> bool;
-    fn matches_sample_key(&self, key: &str) -> bool;
-    fn matches_sample_source(&self, source: &str) -> bool;
     fn jobs_from_source(
         &self,
         source: &CollectionDescription,
@@ -234,39 +222,6 @@ impl MssqlHostFact for MssqlFact {
             Self::SourceQuestion(question) => Some(SourceReadQuestion::Mssql(*question)),
             Self::ReadableSecondaryRecoveryScope => Some(SourceReadQuestion::ReadableSecondaryRecovery),
             _ => None,
-        }
-    }
-
-    fn recovery_reader(
-        &self,
-        source: &CollectionDescription,
-    ) -> Option<(FocusedRequestMembership, &ActivityObservation)> {
-        match self {
-            Self::ReadableSecondaryRecovery(point) if point.fits_source(source) => {
-                Some((point.membership, &point.focus.original))
-            }
-            _ => None,
-        }
-    }
-
-    fn is_valid_sample(&self) -> bool {
-        match self {
-            Self::ReadableSecondaryRecovery(point) => point.is_valid(),
-            _ => self.is_valid_native_sample(),
-        }
-    }
-
-    fn matches_sample_key(&self, key: &str) -> bool {
-        match self {
-            Self::ReadableSecondaryRecovery(point) => point.key().is_ok_and(|value| value == key),
-            _ => self.matches_native_sample_key(key),
-        }
-    }
-
-    fn matches_sample_source(&self, source: &str) -> bool {
-        match self {
-            Self::ReadableSecondaryRecovery(_) => source == culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE,
-            _ => self.matches_native_sample_source(source),
         }
     }
 
