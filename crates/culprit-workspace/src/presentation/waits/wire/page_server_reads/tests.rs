@@ -1,5 +1,6 @@
 use super::*;
 use crate::reports::fixtures::{ReportFixture, set_section};
+use crate::reports::mssql::QueryStoreStatementExplanation;
 use culprit_core::telemetry::*;
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::{
@@ -7,6 +8,9 @@ use culprit_model::{
     identity::{NativeIdentity, NativePlanIdentity, NativeQueryIdentity},
     plan::{PayloadUnavailable, digest},
     workload::StatementOrigin,
+};
+use culprit_mssql_portable::reports::compilation::{
+    QueryStoreDefinitionNamespace, QueryStoreDefinitionRead, QueryStoreStatementBinding,
 };
 use culprit_protocol::TelemetryStream;
 
