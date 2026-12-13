@@ -15,6 +15,23 @@ fn read_sample<'a>(lines: impl IntoIterator<Item = &'a str> + Clone) -> Option<(
     Some((reader.format(), reader.finish()))
 }
 
+#[test]
+fn log_failure_codes_belong_to_the_engine_that_recorded_them() {
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE, engine_ids::POSTGRES]).unwrap();
+    let failure = |id, code: &str| {
+        let line = format!(r#"{{"sql":"SELECT 1","ms":1.5,"error_code":{code}}}"#);
+        let mut reader = Reader::detect_with_grammar([line.as_str()], roster.require(&id).unwrap().grammar()).unwrap();
+        reader.line(&line);
+        let failures = reader.finish().failures();
+        assert_eq!(failures.len(), 1);
+        failures[0].code.clone()
+    };
+    for code in ["7", r#""SQLITE_NOMEM""#] {
+        assert_eq!(failure(engine_ids::SQLITE, code), "SQLITE_NOMEM");
+        assert_eq!(failure(engine_ids::POSTGRES, code), "Logged SQL error");
+    }
+}
+
 fn read(name: &str) -> (&'static str, Workload) {
     let text = std::fs::read_to_string(format!("{}/tests/data/{name}", env!("CARGO_MANIFEST_DIR"))).expect("sample");
     let (format, aggregator) = read_sample(text.lines()).expect("a format Culprit reads");
