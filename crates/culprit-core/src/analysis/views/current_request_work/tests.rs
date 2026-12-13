@@ -1,7 +1,5 @@
-use super::{
-    CurrentRequestWorkEntry, CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, FocusedRequestResult,
-    bind_mysql_request_work, explain, t,
-};
+use super::{CurrentRequestWorkSnapshot, explain, t};
+use crate::telemetry::{CurrentRequestWorkProfile, FocusedRequestResult, bind_mysql_request_work};
 use culprit_model::format;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, NativeActivityIdentity,
@@ -15,6 +13,7 @@ use culprit_mysql_knowledge::request_work::{
     MysqlCurrentRequestWork, MysqlCurrentRequestWorkObservation, MysqlStageEvent, MysqlStageObservation,
     MysqlStageUnavailable,
 };
+use culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry;
 use culprit_protocol::{NativeReadContext, SourcePartition};
 mod mssql;
 use crate::facts::{EngineFact, MysqlFact};

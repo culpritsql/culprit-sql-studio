@@ -7,7 +7,7 @@ use culprit_model::{
 pub mod original;
 pub mod progress;
 
-use culprit_check_kit::request_work::{RequestWorkDetails, counter_metrics};
+use culprit_check_kit::request_work::{RequestWorkDetails, RequestWorkGuidance, counter_metrics};
 use culprit_model::{Metric, format, key, t};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -28,17 +28,15 @@ pub enum MssqlCurrentPlanUnavailable {
     NotCollected,
 }
 
-pub fn not_observed() -> String {
-    t!("view.current_request_work.mssql.not_observed")
-}
-
-pub fn limitations() -> Vec<ReportText> {
-    vec![
+pub fn guidance() -> RequestWorkGuidance {
+    let mut guidance = RequestWorkGuidance::new(message!("view.current_request_work.mssql.not_observed"));
+    guidance.scope = vec![
         ReportText::from(message!("view.current_request_work.mssql.limit.visibility")),
         ReportText::from(message!("view.current_request_work.mssql.limit.parallel")),
         ReportText::from(message!("view.current_request_work.mssql.limit.clock")),
         ReportText::from(message!("view.current_request_work.mssql.limit.plan")),
-    ]
+    ];
+    guidance
 }
 
 pub fn details(work: &original::MssqlCurrentRequestWork) -> RequestWorkDetails {
