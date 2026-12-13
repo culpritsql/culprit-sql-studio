@@ -25,6 +25,31 @@ pub(crate) mod collector;
 pub(crate) mod page_server_definitions;
 pub(crate) mod runtime_distributions;
 
+/// A stored explanation must be reproducible without the writer's cached wording.
+pub(crate) fn assert_recorded_workload_note(
+    notes: &[culprit_model::CollectorNote],
+    expected: culprit_model::i18n::Message,
+) {
+    use culprit_model::i18n::scope;
+
+    let mut workload = notes.iter().filter(|note| note.collector == "workload");
+    let mut note = workload.next().expect("workload explanation").clone();
+    assert!(workload.next().is_none(), "{notes:?}");
+    assert!(note.table.is_none());
+    assert_eq!(note.message.source(), Some(&expected));
+    let original = scope("en", || expected.render());
+    assert_eq!(note.message.text(), original);
+    note.message.clear_rendered();
+    let mut restored: culprit_model::CollectorNote =
+        serde_json::from_slice(&serde_json::to_vec(&note).unwrap()).unwrap();
+    scope("de", || {
+        restored.refresh_language();
+        assert_eq!(restored.message.source(), Some(&expected));
+        assert_eq!(restored.message.text(), expected.render());
+        assert_ne!(restored.message.text(), original);
+    });
+}
+
 pub(crate) fn native_counter_sets() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut manifest, _) = fixture();
     manifest.source.target = CollectionTarget::Shared(SharedResourceIdentity {
