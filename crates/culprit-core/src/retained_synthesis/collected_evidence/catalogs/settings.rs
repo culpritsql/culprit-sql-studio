@@ -6,6 +6,14 @@ use culprit_postgres_knowledge::settings::cohort::{PostgresSettingRow, PostgresS
 use culprit_protocol::settings::SettingObservation;
 
 impl SettingSource for CollectionDescription {
+    fn has_settings_acquisition(&self) -> bool {
+        self.observation.snapshot_acquisition_context().is_some()
+            && self
+                .observation
+                .snapshot_settings_context()
+                .is_some_and(|metadata| metadata.is_valid_for(self.target.engine()))
+    }
+
     fn project_setting(&self, value: &SettingObservation, purpose: SettingUse) -> Result<Option<Setting>, Issue> {
         let owner = self.target.engine();
         if let Some(context) = self.observation.snapshot_settings_context() {

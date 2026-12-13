@@ -18,6 +18,7 @@ use projection::SettingSource;
 use std::collections::BTreeMap;
 
 pub mod projection;
+pub mod recorded;
 
 struct Candidate<'a, D: OriginalProjectionTypes> {
     original: &'a dyn OriginalProjection<D>,
