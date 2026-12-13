@@ -1,27 +1,18 @@
 //! Native YSQL catalogs and DocDB measurements, sharing only PostgreSQL wire transport and SQL execution.
-mod ash;
-mod catalog;
 mod collect;
-mod global;
-mod history;
-mod index_usage;
-mod native;
 use culprit_yugabyte_knowledge::plan_capture as native_plan;
+use culprit_yugabyte_knowledge::reads::{global, history, native, probe, trust};
 pub use native_plan::YugabytePlan;
 mod paged;
-mod probe;
 mod progress;
 mod read;
-mod resources;
 #[cfg(test)]
 mod row;
 mod sessions;
 pub use culprit_yugabyte_knowledge::scan_sources as sources;
 mod telemetry;
-mod terminations;
 #[cfg(test)]
 mod tests;
-mod trust;
 mod waits;
 mod wire;
 
@@ -32,7 +23,6 @@ pub fn native_test_connector(spec: &ConnectionSpec, owner: ResolvedEngine) -> Re
 }
 #[cfg(test)]
 mod wire_tests;
-mod workload;
 
 #[cfg(test)]
 use culprit_model::AuthKind;

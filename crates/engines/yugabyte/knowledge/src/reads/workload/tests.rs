@@ -1,6 +1,6 @@
 use super::*;
 use culprit_model::workload::StatementTemporaryWork;
-use culprit_pgwire_host::QueryRead;
+use culprit_protocol::text_query::QueryRead;
 use std::collections::VecDeque;
 
 const NODE: &str = "0123456789abcdef0123456789abcdef";
@@ -103,7 +103,7 @@ impl QueryRead for Reader {
     async fn query_array_rows(
         &mut self,
         sql: &str,
-        _: culprit_pgwire_host::ArrayParameter,
+        _: culprit_protocol::text_query::ArrayParameter,
         _: usize,
     ) -> culprit_model::Result<Vec<Row>> {
         self.calls.push(sql.into());
@@ -127,7 +127,7 @@ fn reader(statement: Row) -> Reader {
 async fn local_single_native_row_reuses_the_existing_four_reads_and_preserves_exact_temporary_work() {
     let mut reader = reader(statement(&[]));
     let mut coverage = Coverage::default();
-    let result = read(&mut reader, &probe(), 5, &mut coverage, crate::fixture_owner().spec()).await.unwrap();
+    let result = read(&mut reader, &probe(), 5, &mut coverage, crate::reads::fixture_owner().spec()).await.unwrap();
     assert_eq!(reader.calls.len(), 4);
     assert!(reader.replies.is_empty());
     assert!(
@@ -141,10 +141,7 @@ async fn local_single_native_row_reuses_the_existing_four_reads_and_preserves_ex
     assert_eq!(identity.qualifiers["database_oid"], "16384");
     assert_eq!(identity.qualifiers["userid"], "10");
     assert_eq!(identity.qualifiers["toplevel"], "true");
-    assert_eq!(
-        culprit_yugabyte_knowledge::statements::counter_member(identity),
-        culprit_yugabyte_knowledge::statements::node_member(NODE)
-    );
+    assert_eq!(crate::statements::counter_member(identity), crate::statements::node_member(NODE));
     let StatementTemporaryWork::BlockIo { read_blocks, written_blocks, read_time_ms, write_time_ms, .. } =
         query.temporary_work.as_ref().unwrap()
     else {
@@ -177,7 +174,7 @@ async fn multiple_contexts_unknown_or_changed_members_processes_and_partial_read
             _ => reader.notice_on = Some(3),
         }
         let result =
-            read(&mut reader, &probe, 5, &mut Coverage::default(), crate::fixture_owner().spec()).await.unwrap();
+            read(&mut reader, &probe, 5, &mut Coverage::default(), crate::reads::fixture_owner().spec()).await.unwrap();
         assert_eq!(reader.calls.len(), 4, "{changed}");
         assert_eq!(result.queries[0].executions, 2.0, "existing positive runtime remains retained");
         assert!(result.queries[0].temporary_work.is_none(), "{changed}");
@@ -189,7 +186,7 @@ async fn multiple_contexts_unknown_or_changed_members_processes_and_partial_read
 async fn malformed_temporary_work_withdraws_only_that_projection_and_records_partial_coverage() {
     let mut reader = reader(statement(&[("temp_blks_written", Some("1.5"))]));
     let mut coverage = Coverage::default();
-    let result = read(&mut reader, &probe(), 5, &mut coverage, crate::fixture_owner().spec()).await.unwrap();
+    let result = read(&mut reader, &probe(), 5, &mut coverage, crate::reads::fixture_owner().spec()).await.unwrap();
     assert_eq!(result.queries[0].executions, 2.0);
     assert!(result.queries[0].temporary_work.is_none());
     assert!(coverage.outcomes().iter().any(
@@ -204,28 +201,19 @@ async fn detected_projection_never_returns_a_multi_population_temp_sum_or_an_uns
     let mut global = probe();
     global.cluster = true;
     let global_relation =
-        culprit_yugabyte_knowledge::statements::statement_relation(true, None, crate::fixture_owner().spec()).unwrap();
+        crate::statements::statement_relation(true, None, crate::reads::fixture_owner().spec()).unwrap();
     statement_rows(&mut reader, &global, &global_relation, 5).await.unwrap();
     let sql = &reader.calls[1];
     assert!(sql.contains("NULL::text AS temp_blks_read"));
     assert!(!sql.contains("sum(temp_blks") && !sql.contains("min(temp_blks"));
     assert!(
-        culprit_yugabyte_knowledge::statements::grouped_identity(
-            &statement(&[]),
-            global.oid,
-            global.node.as_deref(),
-            global.cluster,
-        )
-        .is_none()
+        crate::statements::grouped_identity(&statement(&[]), global.oid, global.node.as_deref(), global.cluster,)
+            .is_none()
     );
     let mut reader =
         Reader { replies: [Ok(columns()), Ok(vec![statement(&[])])].into(), calls: vec![], notice_on: None };
-    let local_relation = culprit_yugabyte_knowledge::statements::statement_relation(
-        false,
-        Some("public"),
-        crate::fixture_owner().spec(),
-    )
-    .unwrap();
+    let local_relation =
+        crate::statements::statement_relation(false, Some("public"), crate::reads::fixture_owner().spec()).unwrap();
     statement_rows(&mut reader, &probe(), &local_relation, 5).await.unwrap();
     assert!(reader.calls[1].contains("CASE WHEN count(*)=1 THEN min(temp_blks_written)::text"));
     assert!(reader.calls[1].contains("CASE WHEN count(*)=1 THEN min(toplevel::text) END"));
@@ -256,7 +244,7 @@ async fn legacy_layout_and_restricted_optional_reset_metadata_keep_qualified_nat
             reader.replies[2] = Ok(vec![statement(&[("native_toplevel", None), ("temp_blk_write_time", None)])]);
         }
         let mut coverage = Coverage::default();
-        let workload = read(&mut reader, &probe, 5, &mut coverage, crate::fixture_owner().spec()).await.unwrap();
+        let workload = read(&mut reader, &probe, 5, &mut coverage, crate::reads::fixture_owner().spec()).await.unwrap();
         assert_eq!(reader.calls.len(), 4, "optional reset metadata adds no replacement query");
         for bound in [0, 3] {
             assert!(reader.calls[bound].contains("NULL::text AS reset"));
@@ -300,8 +288,9 @@ async fn absent_reset_metadata_never_bypasses_either_native_member_or_process_gu
             } else {
                 epoch(NODE, "2026-11-16T09:00:00Z")
             });
-            let workload =
-                read(&mut reader, &probe, 5, &mut Coverage::default(), crate::fixture_owner().spec()).await.unwrap();
+            let workload = read(&mut reader, &probe, 5, &mut Coverage::default(), crate::reads::fixture_owner().spec())
+                .await
+                .unwrap();
             assert_eq!(reader.calls.len(), 4);
             assert!(workload.queries[0].temporary_work.is_none(), "{bound}:{changed}");
             assert!(workload.queries[0].native_identity.is_none(), "{bound}:{changed}");
@@ -327,7 +316,7 @@ async fn typed_terminal_stops_cannot_trigger_optional_reset_fallback_or_followup
                 let mut reader = reader(statement(&[]));
                 reader.replies[at] = Err(stop.error());
                 let result =
-                    read(&mut reader, &probe, 5, &mut Coverage::default(), crate::fixture_owner().spec()).await;
+                    read(&mut reader, &probe, 5, &mut Coverage::default(), crate::reads::fixture_owner().spec()).await;
                 assert!(result.is_none(), "{info_available}:{at}:{stop:?}");
                 assert_eq!(reader.calls.len(), at + 1, "{info_available}:{at}:{stop:?}");
                 assert_eq!(reader.replies.len(), 3 - at, "no retry or unplanned owner query");
@@ -338,8 +327,8 @@ async fn typed_terminal_stops_cannot_trigger_optional_reset_fallback_or_followup
 
 #[tokio::test]
 async fn scan_and_native_points_follow_the_same_instruments_without_extra_reads() {
-    use crate::native::statements;
-    use culprit_yugabyte_knowledge::statement_metrics::METRICS;
+    use crate::reads::native::statements;
+    use crate::statement_metrics::METRICS;
 
     for storage in [false, true] {
         for rpc in [false, true] {
@@ -351,8 +340,9 @@ async fn scan_and_native_points_follow_the_same_instruments_without_extra_reads(
             let mut layout = columns();
             layout.extend(values.iter().map(|(name, _)| row(&[("attname", Some(name))])));
             reader.replies[1] = Ok(layout);
-            let snapshot =
-                read(&mut reader, &probe, 5, &mut Coverage::default(), crate::fixture_owner().spec()).await.unwrap();
+            let snapshot = read(&mut reader, &probe, 5, &mut Coverage::default(), crate::reads::fixture_owner().spec())
+                .await
+                .unwrap();
             let costs = snapshot.queries[0].costs.as_ref().unwrap();
             assert_eq!(reader.calls.len(), 4);
             assert!(reader.calls[2].contains("sum(docdb_wait_time::float8) END AS docdb_wait_time"));
@@ -368,17 +358,17 @@ async fn scan_and_native_points_follow_the_same_instruments_without_extra_reads(
             assert_eq!(costs.read_restarts, Some(culprit_model::Counter::new(3)));
 
             let instruments = Instruments { rpc, storage };
-            let layout = statements::Layout(culprit_yugabyte_knowledge::statements::StatementLayout {
+            let layout = statements::Layout(crate::statements::StatementLayout {
                 columns: values.iter().map(|(name, _)| (*name).to_owned()).collect(),
-                function: culprit_yugabyte_knowledge::family::QuotedRelation::qualified(
-                    crate::fixture_owner().spec(),
+                function: crate::family::QuotedRelation::qualified(
+                    crate::reads::fixture_owner().spec(),
                     "public",
                     "pg_stat_statements",
                 )
                 .unwrap(),
                 total: "total_exec_time",
             });
-            let meta = crate::native::metadata::Metadata {
+            let meta = crate::reads::native::metadata::Metadata {
                 node: NODE.into(),
                 backend: 42,
                 database: culprit_model::DatabaseIdentity::server(
@@ -390,7 +380,7 @@ async fn scan_and_native_points_follow_the_same_instruments_without_extra_reads(
                 ),
                 probe,
             };
-            let sql = layout.query(&meta, false, 6, 1024, crate::fixture_owner().grammar()).unwrap();
+            let sql = layout.query(&meta, false, 6, 1024, crate::reads::fixture_owner().grammar()).unwrap();
             for metric in METRICS {
                 assert_eq!(sql.contains(&format!("s.{}::text", metric.column)), metric.enabled(instruments));
             }

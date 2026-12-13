@@ -1,20 +1,20 @@
-use crate::read::{NoticeRead, Row, query, query_bounded};
+use crate::row::Columns;
+use crate::scan::{YugabyteStatement as QueryStat, YugabyteWorkload as Workload};
+use crate::statement_metrics::Instruments;
 use crate::{
-    probe::{Probe, node_id},
-    sources,
+    DocdbRead, YugabyteRow,
+    docdb::{StatementEpochSource, statement_epochs_sql},
+    retries::RetryCounts,
+};
+use crate::{
+    reads::probe::{Probe, node_id},
+    scan_sources as sources,
 };
 use culprit_model::{
     Coverage, ErrorDetail, Result, WorkloadKind, t,
     workload::{CounterScope, CounterSet, Spread},
 };
-use culprit_yugabyte_knowledge::row::Columns;
-use culprit_yugabyte_knowledge::scan::{YugabyteStatement as QueryStat, YugabyteWorkload as Workload};
-use culprit_yugabyte_knowledge::statement_metrics::Instruments;
-use culprit_yugabyte_knowledge::{
-    DocdbRead, YugabyteRow,
-    docdb::{StatementEpochSource, statement_epochs_sql},
-    retries::RetryCounts,
-};
+use culprit_protocol::text_query::{NoticeRead, Row, query, query_bounded};
 use std::collections::BTreeMap;
 #[cfg(test)]
 mod tests;
@@ -26,7 +26,7 @@ async fn epochs(session: &mut impl NoticeRead, probe: &Probe, coverage: &mut Cov
         complete: false,
     };
     let relation = if probe.cluster {
-        let found = match crate::global::configured_name(session, "pg_stat_statements_info").await {
+        let found = match crate::reads::global::configured_name(session, "pg_stat_statements_info").await {
             Err(error) if terminal(&error) => return Err(error),
             result => result.ok().flatten(),
         };
@@ -61,7 +61,7 @@ async fn epochs(session: &mut impl NoticeRead, probe: &Probe, coverage: &mut Cov
         result.complete = session.notices() == before;
         local_owner = !probe.cluster
             && rows.len() == 1
-            && probe.node.as_deref().and_then(culprit_yugabyte_knowledge::statements::node_member).is_some()
+            && probe.node.as_deref().and_then(crate::statements::node_member).is_some()
             && rows[0].text("node") == probe.node
             && rows[0]
                 .text("started")
@@ -82,7 +82,7 @@ async fn epochs(session: &mut impl NoticeRead, probe: &Probe, coverage: &mut Cov
             }
         }
         if probe.cluster {
-            match query(session, culprit_yugabyte_knowledge::probe::SERVER_NODES_SQL).await {
+            match query(session, crate::probe::SERVER_NODES_SQL).await {
                 Ok(rows) => {
                     let expected: Option<std::collections::BTreeSet<_>> =
                         rows.iter().map(|r| node_id(&r.string("node"))).collect();
@@ -127,11 +127,11 @@ async fn observed_epochs(
 async fn statement_rows(
     session: &mut impl NoticeRead,
     probe: &Probe,
-    relation: &culprit_yugabyte_knowledge::family::QuotedRelation,
+    relation: &crate::family::QuotedRelation,
     top: u32,
 ) -> culprit_model::Result<(Vec<Row>, bool)> {
-    let columns = crate::native::statements::columns(session, relation).await?;
-    culprit_yugabyte_knowledge::statements::acquire_ranked(
+    let columns = crate::reads::native::statements::columns(session, relation).await?;
+    crate::statements::acquire_ranked(
         relation,
         &columns,
         probe.oid,
@@ -164,16 +164,12 @@ pub async fn read(
         return None;
     }
     if probe.cluster {
-        coverage.read(&sources::WORKLOAD, crate::global::nodes_from(session).await)?;
+        coverage.read(&sources::WORKLOAD, crate::reads::global::nodes_from(session).await)?;
     }
     let (mut counter_set, before_owner) = observed_epochs(session, probe, coverage).await?;
     let relation = coverage.read(
         &sources::WORKLOAD,
-        culprit_yugabyte_knowledge::statements::statement_relation(
-            probe.cluster,
-            probe.statement_schema.as_deref(),
-            profile,
-        ),
+        crate::statements::statement_relation(probe.cluster, probe.statement_schema.as_deref(), profile),
     )?;
     let before = session.notices();
     let result = statement_rows(session, probe, &relation, top).await;
@@ -235,14 +231,10 @@ pub async fn read(
         match decode_statement(r, instruments) {
             Ok(Some(mut query)) => {
                 if point_owner
-                    && let Some(identity) = culprit_yugabyte_knowledge::statements::grouped_identity(
-                        r,
-                        probe.oid,
-                        probe.node.as_deref(),
-                        probe.cluster,
-                    )
+                    && let Some(identity) =
+                        crate::statements::grouped_identity(r, probe.oid, probe.node.as_deref(), probe.cluster)
                 {
-                    match crate::native::statements::temporary_work(r) {
+                    match crate::reads::native::statements::temporary_work(r) {
                         Ok(work) => {
                             query.native_identity = Some(identity);
                             query.temporary_work = work;
@@ -395,17 +387,17 @@ async fn metric_settings(
         );
         return Instruments { storage: probe.metrics, rpc: probe.rpc_metrics };
     }
-    let Some(relation) = crate::global::configured(session, "pg_settings", profile).await.ok().flatten() else {
+    let Some(relation) = crate::reads::global::configured(session, "pg_settings", profile).await.ok().flatten() else {
         coverage
             .partial(&sources::COSTS, culprit_model::message!("provider.yugabyte.coverage.costs_need_global_settings"));
         return Instruments::default();
     };
     let before = session.notices();
-    let expected = crate::global::nodes_from(session).await;
-    let result = query(session, &culprit_yugabyte_knowledge::statements::global_metric_settings_sql(&relation)).await;
+    let expected = crate::reads::global::nodes_from(session).await;
+    let result = query(session, &crate::statements::global_metric_settings_sql(&relation)).await;
     let rows = coverage.read_rows(&sources::COSTS, result).unwrap_or_default();
     let actual: Option<std::collections::BTreeSet<_>> = rows.iter().map(|r| node_id(&r.string("node"))).collect();
-    let after = crate::global::nodes_from(session).await;
+    let after = crate::reads::global::nodes_from(session).await;
     let complete = expected
         .ok()
         .zip(after.ok())

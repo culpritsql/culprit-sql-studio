@@ -1,31 +1,25 @@
 //! Unexpected backend terminations are an evictable record set, not an error rate or a complete SQL error log.
-use crate::{global, probe::Probe};
-use culprit_model::{Coverage, Error, Result, snapshot_options::SnapshotOptions, workload::CounterScope};
-#[cfg(any(test, feature = "native-test-support"))]
-use culprit_pgwire::ObservedSession;
-#[cfg(any(test, feature = "native-test-support"))]
-use culprit_pgwire_host::BorrowedRead;
-use culprit_pgwire_host::{ArrayParameter, NoticeRead};
-use culprit_yugabyte_knowledge::{
+use crate::reads::{global, probe::Probe};
+use crate::{
     DocdbRead, YugabyteRow,
     docdb::{NodeId, Population, Visibility, Window, termination_bounds_sql, terminations_sql},
 };
+use culprit_model::{Coverage, Error, Result, snapshot_options::SnapshotOptions, workload::CounterScope};
+use culprit_protocol::text_query::{ArrayParameter, NoticeRead};
 use culprit_yugabyte_portable::reports::{QueryTermination, TerminationHistory};
 use std::collections::BTreeSet;
 
 const MAX_RECORDS: usize = 1000;
 
-pub(crate) async fn collect(
+pub(super) async fn collect(
+    driver: &impl super::ScanDriver,
     session: &mut impl NoticeRead,
     probe: &Probe,
     options: &SnapshotOptions,
     coverage: &mut Coverage,
 ) -> Option<TerminationHistory> {
-    let result = crate::read::substep_deadline(
-        culprit_model::limits::OBSERVE_TIMEOUT,
-        read_from(session, probe, options, MAX_RECORDS),
-    )
-    .await;
+    let result =
+        driver.within(culprit_model::limits::OBSERVE_TIMEOUT, read_from(session, probe, options, MAX_RECORDS)).await;
     let history = coverage.read(&DocdbRead::Terminations.source(), result)?;
     coverage.completed(&DocdbRead::Terminations.source(), history.events.len());
     if history.partial {
@@ -37,16 +31,7 @@ pub(crate) async fn collect(
     Some(history)
 }
 
-#[cfg(any(test, feature = "native-test-support"))]
-pub async fn read(
-    session: &ObservedSession,
-    probe: &Probe,
-    options: &SnapshotOptions,
-    limit: usize,
-) -> Result<TerminationHistory> {
-    read_from(&mut BorrowedRead::new(session), probe, options, limit).await
-}
-pub(crate) async fn read_from(
+pub async fn read_from(
     session: &mut impl NoticeRead,
     probe: &Probe,
     options: &SnapshotOptions,
@@ -170,8 +155,8 @@ mod tests {
     struct UnusedRead;
 
     #[async_trait::async_trait]
-    impl culprit_pgwire_host::QueryRead for UnusedRead {
-        async fn query(&mut self, _: &str, _: usize) -> Result<Vec<culprit_pgwire::rows::Row>> {
+    impl culprit_protocol::text_query::QueryRead for UnusedRead {
+        async fn query(&mut self, _: &str, _: usize) -> Result<Vec<culprit_protocol::text_query::Row>> {
             panic!("invalid window must fail before issuing a query")
         }
         async fn query_array_rows(
@@ -179,7 +164,7 @@ mod tests {
             _: &str,
             _: ArrayParameter,
             _: usize,
-        ) -> Result<Vec<culprit_pgwire::rows::Row>> {
+        ) -> Result<Vec<culprit_protocol::text_query::Row>> {
             panic!("invalid window must fail before issuing a query")
         }
     }

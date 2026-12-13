@@ -1,36 +1,30 @@
 //! Native task samples have weights, not elapsed durations. Never mix these with PGSS or exclusive wait timings.
-use crate::{global, probe::Probe};
+use crate::reads::{global, probe::Probe};
+use crate::{
+    DocdbRead, YugabyteRow,
+    docdb::{NodeId, Population, Visibility, Window, activity_bounds_sql, activity_sql},
+    storage_wait::RequestWaits,
+};
 use culprit_model::{
     Coverage, Error, Result,
     snapshot_options::SnapshotOptions,
     waits::{ActivityEvent, ActivityHistory, ActivityPeriod},
     workload::CounterScope,
 };
-#[cfg(any(test, feature = "native-test-support"))]
-use culprit_pgwire::ObservedSession;
-#[cfg(any(test, feature = "native-test-support"))]
-use culprit_pgwire_host::BorrowedRead;
-use culprit_pgwire_host::{ArrayParameter, NoticeRead};
-use culprit_yugabyte_knowledge::{
-    DocdbRead, YugabyteRow,
-    docdb::{NodeId, Population, Visibility, Window, activity_bounds_sql, activity_sql},
-    storage_wait::RequestWaits,
-};
+use culprit_protocol::text_query::{ArrayParameter, NoticeRead};
 use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_SAMPLES: usize = 10_000;
 
-pub(crate) async fn collect(
+pub(super) async fn collect(
+    driver: &impl super::ScanDriver,
     session: &mut impl NoticeRead,
     probe: &Probe,
     options: &SnapshotOptions,
     coverage: &mut Coverage,
 ) -> Option<ActivityHistory> {
-    let result = crate::read::substep_deadline(
-        culprit_model::limits::OBSERVE_TIMEOUT,
-        read_from(session, probe, options, MAX_SAMPLES),
-    )
-    .await;
+    let result =
+        driver.within(culprit_model::limits::OBSERVE_TIMEOUT, read_from(session, probe, options, MAX_SAMPLES)).await;
     let history = coverage.read(&DocdbRead::ActivityHistory.source(), result)?;
     coverage.completed(&DocdbRead::ActivityHistory.source(), history.period.observations as usize);
     if history.period.partial {
@@ -42,16 +36,7 @@ pub(crate) async fn collect(
     Some(history)
 }
 
-#[cfg(any(test, feature = "native-test-support"))]
-pub async fn read(
-    session: &ObservedSession,
-    probe: &Probe,
-    options: &SnapshotOptions,
-    limit: usize,
-) -> Result<ActivityHistory> {
-    read_from(&mut BorrowedRead::new(session), probe, options, limit).await
-}
-pub(crate) async fn read_from(
+pub async fn read_from(
     session: &mut impl NoticeRead,
     probe: &Probe,
     options: &SnapshotOptions,
@@ -136,8 +121,7 @@ async fn read_history(
         last = Some(last.map_or_else(|| at.to_owned(), |previous| previous.max(at.to_owned())));
         let component = sample.component;
         let event = sample.event;
-        let category =
-            culprit_yugabyte_knowledge::activity::wait_class(sample.kind.as_deref().unwrap_or_default(), &event).key();
+        let category = crate::activity::wait_class(sample.kind.as_deref().unwrap_or_default(), &event).key();
         let key = (category.to_string(), component.clone(), event.clone(), query.clone(), node.clone());
         let entry = events.entry(key).or_insert(ActivityEvent {
             category: category.into(),
@@ -246,8 +230,8 @@ mod tests {
     struct UnusedRead;
 
     #[async_trait::async_trait]
-    impl culprit_pgwire_host::QueryRead for UnusedRead {
-        async fn query(&mut self, _: &str, _: usize) -> Result<Vec<culprit_pgwire::rows::Row>> {
+    impl culprit_protocol::text_query::QueryRead for UnusedRead {
+        async fn query(&mut self, _: &str, _: usize) -> Result<Vec<culprit_protocol::text_query::Row>> {
             panic!("invalid window must fail before issuing a query")
         }
         async fn query_array_rows(
@@ -255,7 +239,7 @@ mod tests {
             _: &str,
             _: ArrayParameter,
             _: usize,
-        ) -> Result<Vec<culprit_pgwire::rows::Row>> {
+        ) -> Result<Vec<culprit_protocol::text_query::Row>> {
             panic!("invalid window must fail before issuing a query")
         }
     }

@@ -1,16 +1,14 @@
-use crate::read::{QueryRead, query};
-use crate::{probe::Probe, sources};
+use crate::catalog_scan;
+use crate::{reads::probe::Probe, scan_sources as sources};
 use culprit_model::catalog::{IndexStat, TableStat};
 use culprit_model::{
     Coverage, Result,
     catalog::{ColumnInfo, ConstraintIssue, ForeignKey, Setting},
 };
-use culprit_yugabyte_knowledge::catalog_scan;
+use culprit_protocol::text_query::{QueryRead, query};
 
-use culprit_yugabyte_knowledge::family::catalog::{
-    self as family_catalog, DefinitionKind, DefinitionRead, DefinitionText,
-};
-use culprit_yugabyte_knowledge::family::row_helpers::invalid;
+use crate::family::catalog::{self as family_catalog, DefinitionKind, DefinitionRead, DefinitionText};
+use crate::family::row_helpers::invalid;
 
 fn incomplete_catalog() -> culprit_model::Error {
     culprit_model::Error::invalid(culprit_model::t!("provider.yugabyte.error.incomplete_catalog"))
@@ -72,13 +70,14 @@ pub(crate) async fn foreign_keys(reader: &mut impl QueryRead, probe: &Probe) -> 
 
 pub(crate) async fn settings(client: &mut impl QueryRead, node: Option<&str>) -> Result<Vec<Setting>> {
     let node = node.ok_or_else(|| culprit_protocol::CollectionStop::SourceUnavailable.error())?;
-    let rows = culprit_yugabyte_knowledge::settings::READ
+    let rows = crate::settings::READ
         .acquire(CATALOG_ROW_LIMIT, |sql, names, limit| async move {
-            let values = culprit_pgwire_host::ArrayParameter::Text(names.into_iter().map(str::to_owned).collect());
+            let values =
+                culprit_protocol::text_query::ArrayParameter::Text(names.into_iter().map(str::to_owned).collect());
             client.query_array_rows(&sql, values, limit).await
         })
         .await?;
-    culprit_yugabyte_knowledge::settings::project_node(rows, node)
+    crate::settings::project_node(rows, node)
 }
 
 pub(crate) async fn constraints(
@@ -98,7 +97,7 @@ pub(crate) async fn constraints(
         .into_iter()
         .filter_map(|row| {
             // YSQL validation cannot establish PostgreSQL heap inheritance behavior.
-            culprit_yugabyte_knowledge::catalog_scan::project_check_constraint(&row.properties)
+            crate::catalog_scan::project_check_constraint(&row.properties)
         })
         .collect();
     Ok((constraints, !batch.complete))
@@ -107,7 +106,7 @@ pub(crate) async fn constraints(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::read::Row;
+    use culprit_protocol::text_query::Row;
     use serde_json::json;
 
     struct SettingsReader(Option<Result<Vec<Row>>>);
@@ -121,11 +120,13 @@ mod tests {
         async fn query_array_rows(
             &mut self,
             sql: &str,
-            values: culprit_pgwire_host::ArrayParameter,
+            values: culprit_protocol::text_query::ArrayParameter,
             limit: usize,
         ) -> Result<Vec<Row>> {
-            let read = culprit_yugabyte_knowledge::settings::READ;
-            let culprit_pgwire_host::ArrayParameter::Text(names) = values else { panic!("expected text names") };
+            let read = crate::settings::READ;
+            let culprit_protocol::text_query::ArrayParameter::Text(names) = values else {
+                panic!("expected text names")
+            };
             assert!(names.iter().map(String::as_str).eq(read.names()));
             assert_eq!(sql, read.sql(CATALOG_ROW_LIMIT));
             assert_eq!(limit, CATALOG_ROW_LIMIT);

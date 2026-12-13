@@ -1,20 +1,20 @@
 //! QPM's independent, evictable plan cache. These are not pg_stat_statements lifetime totals or measured operators.
-use crate::probe::Probe;
-use crate::read::NoticeRead;
-use culprit_model::{
-    Coverage, Error, Result,
-    workload::{PlanHistory, PlanHistoryKind, PlanVariant},
-};
-use culprit_pgwire_host::ArrayParameter;
-use culprit_protocol::CollectionStop;
-use culprit_yugabyte_knowledge::{
+use crate::reads::probe::Probe;
+use crate::{
     DocdbRead,
     plan_capture::{authorize_plan_history, decode_stored, plan_bodies_sql, stored_plan_sql},
     scan::YugabyteWorkload as Workload,
 };
+use culprit_model::{
+    Coverage, Error, Result,
+    workload::{PlanHistory, PlanHistoryKind, PlanVariant},
+};
+use culprit_protocol::CollectionStop;
+use culprit_protocol::text_query::ArrayParameter;
+use culprit_protocol::text_query::NoticeRead;
 use std::collections::BTreeMap;
 
-pub(crate) fn authorize(probe: &Probe) -> Result<()> {
+pub fn authorize(probe: &Probe) -> Result<()> {
     authorize_plan_history(probe.statement_role.is_some())
 }
 
@@ -50,17 +50,17 @@ pub async fn collect(session: &mut impl NoticeRead, probe: &Probe, workload: &mu
     }
     const LIMIT: usize = 1_000;
     let before = session.notices();
-    let result: Result<(Vec<crate::read::Row>, bool)> = match authorize(probe) {
+    let result: Result<(Vec<culprit_protocol::text_query::Row>, bool)> = match authorize(probe) {
         Ok(()) => {
             async {
-                let sql = culprit_yugabyte_knowledge::docdb::plan_history_sql(
+                let sql = crate::docdb::plan_history_sql(
                     probe.global,
-                    culprit_yugabyte_knowledge::docdb::Visibility::AllStatistics,
+                    crate::docdb::Visibility::AllStatistics,
                     probe.oid,
                     LIMIT as u32,
                 )?;
                 let rows = session.query_array_rows(&sql, ArrayParameter::Signed(ids), LIMIT + 1).await?;
-                crate::probe::require_all_stats_from(session).await?;
+                crate::reads::probe::require_all_stats_from(session).await?;
                 let truncated = rows.len() > LIMIT;
                 Ok((rows.into_iter().take(LIMIT).collect(), truncated))
             }
@@ -123,11 +123,9 @@ pub async fn collect(session: &mut impl NoticeRead, probe: &Probe, workload: &mu
     }
 }
 
-fn history_row(row: &crate::read::Row) -> Result<culprit_yugabyte_knowledge::docdb::PlanHistoryRow> {
-    let culprit_yugabyte_knowledge::YugabyteRow::PlanHistory(row) =
-        DocdbRead::PlanHistory.decode(|name| row.value(name))?
-    else {
-        return Err(culprit_yugabyte_knowledge::row::invalid());
+fn history_row(row: &culprit_protocol::text_query::Row) -> Result<crate::docdb::PlanHistoryRow> {
+    let crate::YugabyteRow::PlanHistory(row) = DocdbRead::PlanHistory.decode(|name| row.value(name))? else {
+        return Err(crate::row::invalid());
     };
     Ok(row)
 }
@@ -170,7 +168,7 @@ pub(crate) async fn capture(
             session.query_array_rows(&sql, ArrayParameter::Signed(pairs), requested.saturating_add(1)).await?;
         let truncated = rows.len() > requested;
         rows.truncate(requested);
-        crate::probe::require_all_stats_from(session).await?;
+        crate::reads::probe::require_all_stats_from(session).await?;
         Ok((rows, truncated))
     }
     .await;
@@ -234,7 +232,7 @@ pub async fn stored(
     probe: &Probe,
     query: &str,
     id: &str,
-) -> Result<Option<crate::YugabytePlan>> {
+) -> Result<Option<crate::plan_capture::YugabytePlan>> {
     authorize(probe)?;
     let query = query
         .parse::<i64>()
@@ -249,7 +247,7 @@ pub async fn stored(
         }
         Err(error) => return Err(error),
     };
-    crate::probe::require_all_stats_from(session).await?;
+    crate::reads::probe::require_all_stats_from(session).await?;
     if rows.len() > 1 {
         return Err(Error::invalid(culprit_model::message!("provider.yugabyte.error.stored_plan_too_big")));
     }
@@ -276,7 +274,7 @@ mod tests {
             ("last", None),
         ];
         let decode = |values: &[(&str, Option<&str>)]| {
-            let row = crate::read::Row::from_fields(
+            let row = culprit_protocol::text_query::Row::from_fields(
                 values.iter().map(|(key, value)| ((*key).into(), value.map(str::to_owned))),
             );
             history_row(&row)

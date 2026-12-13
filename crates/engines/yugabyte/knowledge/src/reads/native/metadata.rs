@@ -1,20 +1,20 @@
 use super::*;
-use crate::probe::{self, Probe};
+use crate::reads::probe::{self, Probe};
 use culprit_model::{DatabaseIdentity, plan::digest, time::canonical_time};
 use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition};
-pub(crate) struct Metadata {
+pub struct Metadata {
     pub probe: Probe,
     pub node: String,
     pub backend: u64,
     pub database: DatabaseIdentity,
 }
 impl Metadata {
-    pub(crate) fn activity_epoch(&self) -> Option<String> {
+    pub fn activity_epoch(&self) -> Option<String> {
         let started = self.probe.started.as_deref()?;
         canonical_time(started).ok()?;
         Some(digest(format!("{}|{}|{}|ysql-activity-v1", self.node, self.probe.oid, started).as_bytes()))
     }
-    pub(crate) fn same_activity_source(&self, other: &Self) -> bool {
+    pub fn same_activity_source(&self, other: &Self) -> bool {
         self.database == other.database
             && self.node == other.node
             && self.backend == other.backend
@@ -23,7 +23,7 @@ impl Metadata {
             && self.probe.version == other.probe.version
             && self.probe.compatibility == other.probe.compatibility
     }
-    pub(crate) fn same_source(&self, other: &Self) -> bool {
+    pub fn same_source(&self, other: &Self) -> bool {
         self.database == other.database
             && self.node == other.node
             && self.backend == other.backend
@@ -40,15 +40,15 @@ impl Metadata {
             && self.probe.global == other.probe.global
     }
 }
-pub(crate) async fn read(reader: &mut impl QueryRead, host: &str, port: u16) -> Result<Metadata> {
+pub async fn read(reader: &mut impl QueryRead, host: &str, port: u16) -> Result<Metadata> {
     let probe = probe::read_from(reader).await?;
     from_probe(reader, host, port, probe).await
 }
-pub(crate) async fn from_probe(reader: &mut impl QueryRead, host: &str, port: u16, probe: Probe) -> Result<Metadata> {
+pub async fn from_probe(reader: &mut impl QueryRead, host: &str, port: u16, probe: Probe) -> Result<Metadata> {
     let node = probe.node.clone().ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
     canonical_time(probe.started.as_deref().ok_or_else(invalid)?)?;
-    let row = one(reader, culprit_yugabyte_knowledge::probe::BACKEND_PID_SQL).await?;
-    let backend = culprit_yugabyte_knowledge::probe::decode_backend_pid(&row)?;
+    let row = one(reader, crate::probe::BACKEND_PID_SQL).await?;
+    let backend = crate::probe::decode_backend_pid(&row)?;
     Ok(Metadata {
         database: DatabaseIdentity::server(culprit_yugabyte_portable::ID, &probe.database, host, port, None),
         probe,
@@ -58,14 +58,14 @@ pub(crate) async fn from_probe(reader: &mut impl QueryRead, host: &str, port: u1
 }
 
 impl Metadata {
-    pub(crate) fn completed_action_context(&self, after: &Self) -> Option<NativeReadContext> {
+    pub fn completed_action_context(&self, after: &Self) -> Option<NativeReadContext> {
         if !self.same_activity_source(after) || self.node.bytes().all(|byte| byte == b'0') {
             return None;
         }
         let context = NativeReadContext {
             target: self.database.clone().into(),
             partition: SourcePartition::InstanceLocal {
-                member: Some(culprit_yugabyte_knowledge::statements::node_member(&self.node)?),
+                member: Some(crate::statements::node_member(&self.node)?),
                 epoch: Some(self.activity_epoch()?),
             },
             observed_from: canonical_time(&self.probe.now).ok()?,

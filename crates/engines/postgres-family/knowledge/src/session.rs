@@ -7,6 +7,13 @@ pub struct ReadRows<Row> {
     pub complete: bool,
 }
 
+/// Without proof of an ordinary role, observation must use the stricter privilege path.
+pub async fn elevated(reader: &mut impl culprit_protocol::text_query::QueryRead) -> culprit_model::Result<bool> {
+    let sql = format!("SELECT {} AS elevated", crate::elevated_sql());
+    let rows = reader.query(&sql, 2).await?;
+    Ok(!matches!(rows.as_slice(), [row] if row.value("elevated") == Some(Some("f"))))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
