@@ -281,6 +281,55 @@ mod tests {
     use culprit_mssql_portable::plan::MssqlObjectIdentity;
 
     #[test]
+    fn trigger_metadata_cannot_contradict_its_recorded_parent_even_without_a_trigger_read() {
+        let object = |object_id, name: &str, native_type: &str| MssqlCatalogObject {
+            identity: MssqlObjectIdentity {
+                database_id: 5,
+                object_id,
+                created_without_offset: "2026-10-01T10:00:00.000".into(),
+            },
+            schema: "dbo".into(),
+            name: name.into(),
+            native_type: native_type.into(),
+            modified_without_offset: "2026-10-01T11:00:00.000".into(),
+            parent_object_id: None,
+            parent_schema: None,
+            parent_name: None,
+        };
+        let trigger = MssqlCatalogObject {
+            parent_object_id: Some(100),
+            parent_schema: Some("dbo".into()),
+            parent_name: Some("orders".into()),
+            ..object(101, "audit_order", "TR")
+        };
+        let agrees = |trigger: &MssqlCatalogObject, parent: &MssqlCatalogObject| {
+            assert!(trigger.is_valid() && parent.is_valid());
+            for [first, second] in [[trigger, parent], [parent, trigger]] {
+                let mut subjects = MssqlCatalogSubjects::default();
+                if !(subjects.observe_object(first)
+                    && subjects.observe_object(second)
+                    && subjects.tables_and_database_coherent(false))
+                {
+                    return false;
+                }
+            }
+            true
+        };
+        let table = object(100, "orders", "U");
+        assert!(agrees(&trigger, &table));
+        assert!(agrees(&trigger, &object(100, "orders", "V")));
+        assert!(agrees(&MssqlCatalogObject { parent_schema: None, parent_name: None, ..trigger.clone() }, &table));
+        assert!(
+            agrees(&trigger, &object(201, "a_different_table", "U")),
+            "the parent may be outside the selected input"
+        );
+        assert!(!agrees(&trigger, &object(100, "archived_orders", "U")));
+        assert!(!agrees(&trigger, &MssqlCatalogObject { schema: "audit".into(), ..table.clone() }));
+        assert!(!agrees(&trigger, &object(100, "orders", "P")));
+        assert!(!agrees(&trigger, &object(222, "orders", "U")));
+    }
+
+    #[test]
     fn parses_local_timestamps_and_rejects_conflicting_object_generations() {
         assert!(local_timestamp("2026-10-01T12:34:56.123").is_some());
         assert!(local_timestamp("2026-10-01T12:34:56Z").is_none());
