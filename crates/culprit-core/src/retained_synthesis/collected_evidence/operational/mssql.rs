@@ -120,11 +120,9 @@ impl NativeDataset {
     }
 }
 
-impl StorageRead {
-    pub(super) fn install_retained_storage(self, snapshot: &mut Snapshot) {
-        snapshot.set_spaces(self.projected_spaces());
-        crate::facts::mssql::set_storage_read(snapshot, Some(Box::new(self)));
-    }
+pub(super) fn install_retained_storage(read: StorageRead, snapshot: &mut Snapshot) {
+    snapshot.set_spaces(crate::facts::mssql::projected_spaces(&read));
+    crate::facts::mssql::set_storage_read(snapshot, Some(Box::new(read)));
 }
 
 impl CapturedOperationalRead {

@@ -1,17 +1,10 @@
 //! Retained Query Store compilation totals have their own lifetime, independent of runtime intervals.
-#[cfg(test)]
-export_bindings!(CompilationSnapshot,);
 
 use super::NativeReadContext;
-use crate::telemetry::DatabaseIdentityExt;
-use crate::telemetry::valid_key;
 #[cfg(test)]
 use culprit_model::native_counters::NativeCounterSet;
 #[cfg(test)]
 use culprit_model::{NativeIdentity, NativeQueryIdentity};
-use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
-use ts_rs::TS;
 #[cfg(test)]
 use {
     crate::telemetry::TelemetryRecord,
@@ -25,57 +18,18 @@ mod comparison;
 pub use comparison::{
     compilation_baseline_from_observations, compilation_baseline_from_snapshot, compilation_counter_point,
 };
-use culprit_mssql::query_store::compilation::compilation_namespace;
+pub type CompilationSnapshot =
+    culprit_mssql::query_store::compilation::capture::CompilationSnapshot<crate::Observation>;
 
-use culprit_mssql::query_store::compilation::{baseline::native_context_fits_database, capture::valid_read_bounds};
-
-/// A read of retained query compilation entries. Acquisition bounds do not replace the entries' native lifetimes.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
-pub struct CompilationSnapshot {
-    pub source: String,
-    /// Query Store's native logical database namespace and acquisition clocks, when the held reader acquired them.
-    /// Client acquisition bounds below never establish this authority or a physical compiler-memory owner.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub context: Option<NativeReadContext>,
-    pub observed_from: String,
-    pub observed_until: String,
-    pub observations: Vec<crate::Observation>,
-}
-
-impl CompilationSnapshot {
-    pub fn matches_database_namespace(&self, database: &culprit_model::identity::DatabaseIdentity) -> bool {
-        database.incarnation.is_some()
-            && self
-                .context
-                .as_ref()
-                .and_then(compilation_namespace)
-                .zip(database.telemetry_id().ok())
-                .is_some_and(|(observed, current)| observed == current)
-    }
-
-    pub fn fits_database(&self, database: &culprit_model::identity::DatabaseIdentity) -> bool {
-        self.context.as_ref().is_none_or(|context| native_context_fits_database(context, database))
-    }
-    pub fn is_valid(&self) -> bool {
-        let mut keys = BTreeSet::new();
-        valid_key(&self.source)
-            && valid_read_bounds(
-                self.context.as_ref(),
-                &self.observed_from,
-                &self.observed_until,
-                self.observations.len(),
-            )
-            && self.observations.iter().all(|row| {
-                matches!(
-                    &row.body,
-                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                        crate::facts::MssqlFact::MssqlQueryCompilation(_)
-                    ))
-                ) && row.is_valid()
-                    && row.source == self.source
-                    && keys.insert(&row.key)
-            })
+impl culprit_mssql::query_store::compilation::capture::CompilationSample for crate::Observation {
+    fn compilation(&self) -> Option<&culprit_mssql::query_store::compilation::MssqlQueryCompilation> {
+        let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+            crate::facts::MssqlFact::MssqlQueryCompilation(native),
+        )) = &self.body
+        else {
+            return None;
+        };
+        Some(native)
     }
 }
 

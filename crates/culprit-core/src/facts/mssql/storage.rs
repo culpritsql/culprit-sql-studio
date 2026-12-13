@@ -59,19 +59,8 @@ fn space(projected: ProjectedSpace, source: &str) -> SpaceUsage {
     }
 }
 
-impl StorageRead {
-    /// Project a validated database read. Keep native file census rows out of allocations.
-    pub(crate) fn projected_spaces(&self) -> Vec<SpaceUsage> {
-        let Some(database) = self.target.database() else { return Vec::new() };
-        self.observations
-            .iter()
-            .filter_map(|row| {
-                let ObservationBody::OperationalSpace(native) = &row.body else { return None };
-                let projected = native.project(row.key.clone(), &database.database)?;
-                Some(space(projected, &row.source))
-            })
-            .collect()
-    }
+pub(crate) fn projected_spaces(read: &StorageRead) -> Vec<SpaceUsage> {
+    read.projected_spaces().map(|(projected, source)| space(projected, source)).collect()
 }
 
 fn append_observations(observations: &mut Vec<Observation>, database: &str, facts: OperationalRows, source: &str) {

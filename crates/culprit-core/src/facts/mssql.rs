@@ -131,6 +131,7 @@ pub use scan::{
 };
 mod snapshot;
 mod storage;
+pub(crate) use storage::projected_spaces;
 pub use storage::{BoundOperationalScan, bind_operational_rows, bind_operational_scan};
 mod telemetry;
 pub(crate) use snapshot::memory_clerk_samples;
@@ -177,15 +178,20 @@ pub type MssqlFact = culprit_mssql::facts::MssqlFact<
     CachedRuntimeRead,
     CapturedOperationalRead,
     RecordedChangeCaptureHistories,
-    CompilationSnapshot,
     crate::Observation,
-    CleanupSnapshot,
-    StorageRead,
-    CompilerAdmissionSnapshot,
     RecordedPerformanceCounters,
     RecordedQueryHistoryRead,
     MssqlQualificationReadWork,
 >;
+
+impl culprit_mssql::facts::snapshot::SnapshotSample for crate::Observation {
+    fn sample_identity(&self) -> culprit_protocol::ObservedSample<'_> {
+        self.observed_sample()
+    }
+    fn is_valid(&self) -> bool {
+        self.is_valid()
+    }
+}
 
 pub(crate) trait MssqlHostFact {
     fn captured_question(&self) -> Option<crate::telemetry::SourceReadQuestion>;

@@ -1,7 +1,11 @@
 //! Compiler admission follow-ups name one affected native request, never a pool member or memory owner.
-use super::CompilerParticipants;
+use super::{CompilerGatewayFacts, CompilerParticipants};
 use crate::operations::compiler_receipts::{CompilationAdmissionReport, CompilerInput, CompilerPoint};
 use crate::request_work::participant::MssqlRequestFocus;
+use crate::{
+    facts::snapshot::SnapshotSample, read_sources::query_store::COMPILATION_GATEWAYS,
+    request_work::participant::RequestObservation,
+};
 use culprit_model::{NativeIdentity, Result};
 use culprit_mssql_portable::reports::focus::{CompilationAdmissionMembership, FocusSourceState};
 use culprit_protocol::StateSnapshotDescription;
@@ -10,9 +14,28 @@ use culprit_protocol::{CollectionStop, DiagnosticEvidenceRef};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-/// The host admits only valid original observations from this compiler gateway source.
-pub trait CompilerEvidence<Request> {
-    fn compiler_input(&self) -> Option<CompilerInput<'_, Request>>;
+/// The host lends the original payload. SQL Server owns the gateway source, counters and exact row key.
+pub trait CompilerEvidence: SnapshotSample {
+    type Request: RequestObservation;
+    fn compiler_sample(&self) -> Option<CompilerInput<'_, Self::Request>>;
+
+    fn compiler_input(&self) -> Option<CompilerInput<'_, Self::Request>> {
+        if self.sample_identity().source.as_str() != COMPILATION_GATEWAYS.id || !self.is_valid() {
+            return None;
+        }
+        self.compiler_sample()
+    }
+
+    fn compiler_gateway_facts(&self) -> Result<CompilerGatewayFacts<'_>> {
+        let Some(CompilerInput::Gateway(counters)) = self.compiler_sample() else {
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+        };
+        let observed = self.sample_identity();
+        if observed.source.as_str() != COMPILATION_GATEWAYS.id || counters.key()? != observed.key {
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        CompilerGatewayFacts::from_counters(counters)
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -50,7 +73,7 @@ impl<N: RequestSession, L: ActivityLock> ActivityCompilationAdmissionFocusResult
         self.point().is_some()
     }
 
-    pub fn accepts_observation(&self, row: &impl CompilerEvidence<RequestPoint<N, L>>) -> bool {
+    pub fn accepts_observation(&self, row: &impl CompilerEvidence<Request = RequestPoint<N, L>>) -> bool {
         self.point().zip(row.compiler_input()).is_some_and(|(point, input)| point.accepts(&input))
     }
 
@@ -58,7 +81,7 @@ impl<N: RequestSession, L: ActivityLock> ActivityCompilationAdmissionFocusResult
         self.point().is_some_and(|point| point.complete(participants))
     }
 
-    pub fn matches_observations<'a, Row: CompilerEvidence<RequestPoint<N, L>> + 'a>(
+    pub fn matches_observations<'a, Row: CompilerEvidence<Request = RequestPoint<N, L>> + 'a>(
         &self,
         rows: impl IntoIterator<Item = &'a Row>,
     ) -> bool
@@ -77,7 +100,7 @@ impl<N: RequestSession, L: ActivityLock> ActivityCompilationAdmissionFocusResult
         point.complete(&participants)
     }
 
-    pub fn report<'a, Row: CompilerEvidence<RequestPoint<N, L>> + 'a>(
+    pub fn report<'a, Row: CompilerEvidence<Request = RequestPoint<N, L>> + 'a>(
         &self,
         rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a Row)>,
     ) -> Result<Option<CompilationAdmissionReport>>
@@ -91,7 +114,7 @@ impl<N: RequestSession, L: ActivityLock> ActivityCompilationAdmissionFocusResult
         }))
     }
 
-    pub fn matches_report<'a, Row: CompilerEvidence<RequestPoint<N, L>> + 'a>(
+    pub fn matches_report<'a, Row: CompilerEvidence<Request = RequestPoint<N, L>> + 'a>(
         &self,
         expected: &CompilationAdmissionReport,
         rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a Row)>,

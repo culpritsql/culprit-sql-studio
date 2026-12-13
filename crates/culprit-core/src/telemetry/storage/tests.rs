@@ -127,7 +127,7 @@ fn filegroups_cannot_be_rebranded_as_log_or_temp_capacity_even_with_matching_cov
 #[test]
 fn retained_charts_use_native_filegroup_names_and_do_not_invent_missing_evidence() {
     let mut read = StorageRead::from_source(&snapshot_source(), rows(), true).unwrap();
-    let projected = read.projected_spaces();
+    let projected = crate::facts::mssql::projected_spaces(&read);
     let [usage] = projected.as_slice() else { panic!("native files do not add a second allocation") };
     assert_eq!(usage.name, culprit_mssql::resources::space::filegroup_name("sample", "PRIMARY"));
     assert_eq!(usage.used_bytes, 0.0);
@@ -137,7 +137,7 @@ fn retained_charts_use_native_filegroup_names_and_do_not_invent_missing_evidence
     let crate::ObservationBody::OperationalSpace(space) = &mut read.observations[0].body else { panic!() };
     space.native_name = None;
     assert!(read.is_valid());
-    assert!(read.projected_spaces().is_empty());
+    assert!(crate::facts::mssql::projected_spaces(&read).is_empty());
     assert!(read.space(origin).is_some());
 }
 
@@ -162,7 +162,7 @@ fn retained_tempdb_charts_keep_allocation_labels_and_zero_but_skip_unmeasured_pa
         SpaceAllocation { kind: SpaceAllocationKind::VersionStore, bytes: None },
     ];
     let read = StorageRead::from_source(&source, vec![row], true).unwrap();
-    let projected = read.projected_spaces();
+    let projected = crate::facts::mssql::projected_spaces(&read);
     let [usage] = projected.as_slice() else { panic!() };
     assert_eq!(usage.name, culprit_mssql::resources::space::tempdb_name());
     let [measured] = usage.parts.as_slice() else { panic!() };
