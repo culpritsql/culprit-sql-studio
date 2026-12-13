@@ -361,6 +361,8 @@ fn export_protocol_declarations() {
     activity::ActivitySessionContext::<()>::export(&config).unwrap();
     RetainedActualPlanRequest::export(&config).unwrap();
     activity::ActivityPoint::<(), ()>::export(&config).unwrap();
+    activity::ActivityRequestFocus::<()>::export(&config).unwrap();
+    activity::ActivityWaitFocus::<()>::export(&config).unwrap();
     activity::ActivityWait::<()>::export(&config).unwrap();
     activity::ActivityCounters::export(&config).unwrap();
     activity::RequestResourceCounters::export(&config).unwrap();

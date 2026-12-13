@@ -1,10 +1,11 @@
 //! Compiler admission follow-ups name one affected native request, never a pool member or memory owner.
 use crate::telemetry::{ActivityRequestFocus, FocusSourceState};
+use culprit_model::NativeIdentity;
 use culprit_model::Result;
-use culprit_model::{ActivityScopeBasis, NativeIdentity};
 use culprit_mssql::operations::compiler_receipts::{CompilationAdmissionReport, CompilerPoint};
 use culprit_mssql::request_work::compiler::CompilerParticipants;
-use culprit_protocol::{ActivityWaitClass, CollectionStop, DiagnosticEvidenceRef};
+use culprit_mssql::request_work::participant::MssqlRequestFocus;
+use culprit_protocol::{CollectionStop, DiagnosticEvidenceRef};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -31,19 +32,6 @@ pub struct ActivityCompilationAdmissionFocusResult {
     pub membership: CompilationAdmissionMembership,
     /// Exact independently read gateway roster. Membership of the affected request in these pools is unknown.
     pub gateways: Vec<NativeIdentity>,
-}
-
-impl ActivityRequestFocus {
-    pub fn is_compilation_admission_focus(&self) -> bool {
-        self.is_valid()
-            && self.original.scope == ActivityScopeBasis::RequestDatabase
-            && self.partition.native_epoch().is_some()
-            && self
-                .original
-                .wait
-                .as_ref()
-                .is_some_and(|wait| wait.class == Some(ActivityWaitClass::CompilationAdmission))
-    }
 }
 
 impl ActivityCompilationAdmissionFocusResult {

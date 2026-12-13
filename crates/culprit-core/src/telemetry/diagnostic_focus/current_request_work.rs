@@ -1,5 +1,6 @@
 //! Current native work explains the original request without resolving its symptom or assigning its cause.
 use super::{DiagnosticCheckpoint, DiagnosticFocusUpdate, DiagnosticRevision, ReferencedObservation, invalid};
+use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::{
     CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticEpisode, DiagnosticInvestigationIntent,
     DiagnosticReport, FocusedRequestResult, StateSnapshotDescription, TelemetryRecord,

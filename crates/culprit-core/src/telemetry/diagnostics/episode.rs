@@ -4,7 +4,9 @@ use super::{
     DiagnosticRecoveryProof, DiagnosticReport, DiagnosticScope, DiagnosticSignal, ObservationBounds,
     PageWaitWriterFocus, Result, SourceReadStages, SourceState, digest_value, invalid, valid_digest,
 };
+use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::{identity::activity_receipt_scope_id, source_read::MAX_SOURCE_READ_STAGES};
+use culprit_mssql::request_work::participant::MssqlRequestFocus;
 use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle};
 
 fn episode_id(scope: &DiagnosticScope, signal: &DiagnosticSignal, evidence: &DiagnosticEvidenceRef) -> Result<String> {

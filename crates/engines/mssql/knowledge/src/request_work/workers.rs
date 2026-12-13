@@ -51,7 +51,7 @@ pub type NativeWorkerRequest = MssqlWorkerRequest<crate::activity::MssqlActivity
 pub type NativeWorkerStarvationPoint = MssqlWorkerStarvationPoint<crate::activity::MssqlActivityPoint>;
 
 impl<N: culprit_protocol::activity::NativeSessionDetails, L: culprit_protocol::activity::ActivityLock>
-    WorkerRequestObservation for crate::request_work::participant::RequestPoint<N, L>
+    WorkerRequestObservation for culprit_protocol::activity::RequestPoint<N, L>
 {
     type BlockingOwner = culprit_protocol::ActivityWaitOwner;
 

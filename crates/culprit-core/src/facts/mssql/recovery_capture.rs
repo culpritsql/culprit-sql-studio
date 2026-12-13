@@ -1,5 +1,6 @@
 //! Keep the admitted readable-secondary question and original activity receipt at the host.
 
+use crate::telemetry::RequestFocusPolicy;
 use crate::{
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,

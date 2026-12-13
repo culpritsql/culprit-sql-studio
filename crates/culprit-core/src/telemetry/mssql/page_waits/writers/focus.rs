@@ -60,7 +60,7 @@ impl PageWaitWriterFocus {
     pub fn matches_activity_frame(&self, frame: &ActivityFrameEvidence<'_>) -> bool {
         let original = self.waiter.participant();
         self.is_valid()
-            && original.matches_page_activity(frame)
+            && frame.matches_page_activity(original)
             && self.candidates.iter().all(|candidate| {
                 frame.row(&candidate.key).is_some_and(|row| {
                     frame.has_session_generation_authority(&candidate.key.session)

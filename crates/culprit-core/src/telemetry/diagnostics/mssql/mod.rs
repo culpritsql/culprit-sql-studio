@@ -84,20 +84,20 @@ impl ActivityFrameEvidence<'_> {
     }
 }
 
-impl ActivityRequestFocus {
+impl ActivityFrameEvidence<'_> {
     /// The recovered population must match the complete original activity frame and the admitted trigger.
     pub fn verify_page_population_frame(
         &self,
-        source: &CollectionDescription,
-        frame: &ActivityFrameEvidence<'_>,
+        focus: &ActivityRequestFocus,
         context: &NativeReadContext,
         requests: &[ActivityRequestSelector],
         intent: &DiagnosticInvestigationIntent,
     ) -> Result<()> {
+        let source = self.source();
         if !matches!(source.observation, SourceObservation::Activity { header: None, scope: None, .. })
-            || frame.context() != *context
-            || frame.page_wait_task_requests()?.as_slice() != requests
-            || !frame.row(&self.original.key).is_some_and(|row| {
+            || self.context() != *context
+            || self.page_wait_task_requests()?.as_slice() != requests
+            || !self.row(&focus.original.key).is_some_and(|row| {
                 row.reference.is_some_and(|reference| intent.focus.matches_parent(source, row.observation, reference))
             })
         {

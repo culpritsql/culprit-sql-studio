@@ -14,6 +14,7 @@ use culprit_model::error::Result;
 use culprit_model::i18n::Message;
 use culprit_model::{ActivityScopeBasis, NativeActivityIdentity};
 use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
+use culprit_mssql::request_work::participant::MssqlRequestFocus;
 use culprit_mssql::{
     plan_cache::runtime::CachedStatementContext,
     query_store::identity::{query_store_query_identity_is_complete, same_query_incarnation},

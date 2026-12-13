@@ -3,6 +3,7 @@ use super::{
     DiagnosticCheckpoint, DiagnosticFocusUpdate, analyze_diagnostic_blocking, analyze_diagnostic_current_request_work,
     invalid,
 };
+use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::{
     ActivityRequestFocus, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticInvestigationIntent,
     DiagnosticOriginalRow, SourceObservation, TelemetryRecord,

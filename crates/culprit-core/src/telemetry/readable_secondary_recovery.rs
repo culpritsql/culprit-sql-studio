@@ -2,7 +2,7 @@
 use super::{
     ActivityObservation, ActivityRequestFocus, CollectionDescription, Deserialize, ReadableSecondaryRecoveryAnswer,
     Result, Serialize, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadFocus, SourceReadQuestion,
-    StateSnapshotDescription, TS, TelemetryRecord, focused_request_original_scope_matches,
+    StateSnapshotDescription, TS, TelemetryRecord,
 };
 use crate::facts::{EngineFact, MssqlFact, PostgresFact};
 use culprit_model::{
@@ -11,8 +11,8 @@ use culprit_model::{
 };
 use culprit_postgres_knowledge::secondary_recovery::{self as postgres, RecoveryConflictChange};
 use culprit_protocol::{
-    NativeReadContext, SourcePartition,
-    secondary_recovery::{RecoveryFocus, RecoveryReaderEvidence, RecoveryRequest, RecoveryWindow},
+    SourcePartition,
+    secondary_recovery::{RecoveryReaderEvidence, RecoveryWindow},
 };
 
 pub type PostgresRecoveryEndpoint = postgres::PostgresRecoveryEndpoint<NativeCounterSet, NativeReplicationSample>;
@@ -32,18 +32,6 @@ pub struct ReadableSecondaryRecoveryReport {
     pub readers: Vec<RecoveryReaderEvidence>,
     pub conflict_changes: Vec<RecoveryConflictChange>,
     pub limitations: Vec<ReportText>,
-}
-
-impl RecoveryFocus for ActivityRequestFocus {
-    fn original_recovery_request(&self, context: &NativeReadContext) -> Option<RecoveryRequest<'_>> {
-        focused_request_original_scope_matches(self, context).then_some(RecoveryRequest {
-            parent: &self.parent,
-            key: &self.original.key,
-            statement: &self.statement_identity,
-            observed_at: &self.original_observed_at,
-            database_writable: self.database_writable,
-        })
-    }
 }
 
 impl From<PostgresReadableSecondaryRecoveryPoint> for EngineFact {

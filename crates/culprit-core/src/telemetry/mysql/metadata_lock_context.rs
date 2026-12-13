@@ -5,6 +5,7 @@ use crate::telemetry::{
 };
 use culprit_model::identity::FocusedRequestMembership;
 use culprit_mysql_knowledge::metadata_locks::MysqlMetadataLockPoint;
+use culprit_mysql_knowledge::source_question::MysqlMetadataLockFocus;
 use culprit_protocol::ActivitySnapshotDescription;
 use std::collections::BTreeSet;
 
