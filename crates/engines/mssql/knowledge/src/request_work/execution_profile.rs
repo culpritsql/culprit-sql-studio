@@ -26,6 +26,7 @@ use culprit_model::{
     workload::StatementOrigin,
 };
 use culprit_protocol::activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession};
+use culprit_protocol::request_work::RequestOrigin;
 use culprit_protocol::{
     CollectionStop, DiagnosticEvidenceRef, NativeReadContext, request_work::MAX_CURRENT_REQUEST_WORK_SQL_BYTES,
 };
@@ -58,10 +59,17 @@ pub use relational_inputs::MssqlExecutionRelationalInputs;
 
 /// The host authenticates the original activity receipt and retains its activity graph.
 pub trait ExecutionFocus {
-    fn actor(&self) -> &ActivityKey;
+    fn origin(&self) -> RequestOrigin<'_>;
     fn parent(&self) -> &DiagnosticEvidenceRef;
-    fn statement_identity(&self) -> &NativeIdentity;
     fn fits_original_source(&self, context: &NativeReadContext) -> bool;
+
+    fn actor(&self) -> &ActivityKey {
+        self.origin().actor
+    }
+
+    fn statement_identity(&self) -> &NativeIdentity {
+        self.origin().statement_identity
+    }
 }
 
 pub trait ExecutionFocusRedaction {
@@ -69,16 +77,12 @@ pub trait ExecutionFocusRedaction {
 }
 
 impl<N: RequestSession, L: ActivityLock> ExecutionFocus for ActivityRequestFocus<RequestPoint<N, L>> {
-    fn actor(&self) -> &ActivityKey {
-        &self.original.key
+    fn origin(&self) -> RequestOrigin<'_> {
+        self.request_origin()
     }
 
     fn parent(&self) -> &DiagnosticEvidenceRef {
         &self.parent
-    }
-
-    fn statement_identity(&self) -> &NativeIdentity {
-        &self.statement_identity
     }
 
     fn fits_original_source(&self, context: &NativeReadContext) -> bool {
@@ -101,17 +105,21 @@ pub struct NativeExecutionFocus {
     pub parent: DiagnosticEvidenceRef,
 }
 
+impl NativeExecutionFocus {
+    pub fn from_original<N: RequestSession, L: ActivityLock>(
+        focus: &ActivityRequestFocus<RequestPoint<N, L>>,
+    ) -> Result<Self> {
+        Ok(Self { origin: super::original::current_work_origin(focus)?, parent: focus.parent.clone() })
+    }
+}
+
 impl ExecutionFocus for NativeExecutionFocus {
-    fn actor(&self) -> &ActivityKey {
-        self.origin.as_origin().actor
+    fn origin(&self) -> RequestOrigin<'_> {
+        self.origin.as_origin()
     }
 
     fn parent(&self) -> &DiagnosticEvidenceRef {
         &self.parent
-    }
-
-    fn statement_identity(&self) -> &NativeIdentity {
-        self.origin.as_origin().statement_identity
     }
 
     fn fits_original_source(&self, context: &NativeReadContext) -> bool {
@@ -393,11 +401,22 @@ pub struct MssqlCurrentExecutionProfilePoint<Focus> {
     #[serde(deserialize_with = "Option::deserialize")]
     pub relational_inputs: Option<Box<MssqlExecutionRelationalInputs>>,
 }
-impl<Focus> MssqlCurrentExecutionProfilePoint<Focus> {
-    pub fn map_focus<Bound>(self, bind: impl FnOnce(Focus) -> Bound) -> MssqlCurrentExecutionProfilePoint<Bound> {
-        MssqlCurrentExecutionProfilePoint {
+impl NativeExecutionPoint {
+    /// A native answer must return exactly the owner admitted for this request. Replacing
+    /// the provisional focus before checking it would erase a conflicting member or role.
+    pub fn bind_original<Row: Clone>(
+        self,
+        focus: &ActivityRequestFocus<Row>,
+    ) -> Result<Box<MssqlCurrentExecutionProfilePoint<ActivityRequestFocus<Row>>>>
+    where
+        ActivityRequestFocus<Row>: ExecutionFocus,
+    {
+        if self.focus.parent() != focus.parent() || self.focus.origin() != focus.origin() {
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        let point = Box::new(MssqlCurrentExecutionProfilePoint {
             context: self.context,
-            focus: Box::new(bind(*self.focus)),
+            focus: Box::new(focus.clone()),
             observed_at: self.observed_at,
             checked_until: self.checked_until,
             binding: self.binding,
@@ -408,7 +427,11 @@ impl<Focus> MssqlCurrentExecutionProfilePoint<Focus> {
             workers_after: self.workers_after,
             profiles: self.profiles,
             relational_inputs: self.relational_inputs,
-        }
+        });
+        point
+            .is_valid()
+            .then_some(point)
+            .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
     }
 }
 

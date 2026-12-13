@@ -13,7 +13,7 @@ use culprit_protocol::{CollectionTarget, SourcePartition};
 
 pub(in crate::telemetry) fn point() -> MssqlCurrentExecutionProfilePoint {
     let (native, focus) = native_point();
-    let point = crate::facts::mssql::bind_execution_point(Box::new(native), &focus).unwrap();
+    let point = native.bind_original(&focus).unwrap();
     assert!(point.is_valid());
     *point
 }
@@ -70,10 +70,7 @@ fn native_point() -> (NativeExecutionPoint, ActivityRequestFocus) {
     let tasks = vec![task(1), task(2)];
     let point = NativeExecutionPoint {
         context: input.context,
-        focus: Box::new(NativeExecutionFocus {
-            origin: focus.request_origin().into_owned(),
-            parent: focus.parent.clone(),
-        }),
+        focus: Box::new(NativeExecutionFocus::from_original(&focus).unwrap()),
         observed_at: "2020-01-01T12:00:00.5Z".into(),
         checked_until: "2020-01-01T12:00:00.9Z".into(),
         binding: FocusedRequestBinding::Matched,
@@ -117,7 +114,7 @@ fn an_execution_profile_cannot_replace_the_original_target_member_or_role_during
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut partition else { panic!() };
     member.native.id.push_str("_other");
 
-    assert!(crate::facts::mssql::bind_execution_point(Box::new(native.clone()), &focus).is_ok());
+    assert!(native.clone().bind_original(&focus).is_ok());
     for changed in [
         RequestOrigin { target: &target, ..origin },
         RequestOrigin { partition: &partition, ..origin },
@@ -125,7 +122,7 @@ fn an_execution_profile_cannot_replace_the_original_target_member_or_role_during
     ] {
         let mut conflicting = native.clone();
         conflicting.focus.origin = changed.into_owned();
-        assert!(crate::facts::mssql::bind_execution_point(Box::new(conflicting), &focus).is_err());
+        assert!(conflicting.bind_original(&focus).is_err());
     }
 }
 #[test]
