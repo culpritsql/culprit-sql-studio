@@ -1,9 +1,10 @@
 //! Authenticated catalogs are acquisition-time context. They never reconstruct a historical execution schema.
 
-use super::{DeliveryProblem, OriginalProjection, Result, RetainedAccess, Roster, SourceState};
+use super::{DeliveryProblem, OriginalProjection, Result, RetainedAccess, Roster};
 use crate::SnapshotDraft as Snapshot;
 use crate::evidence::NativeProjection;
 use crate::{IndexStat, TableStat, telemetry::*};
+use culprit_evidence::original_projection::state::complete_catalog;
 use culprit_model::catalog::{ColumnInfo, ConstraintIssue, ForeignKey, Setting, StatisticsInfo};
 use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, synthesis_catalog::coverage::CatalogCoverage};
 mod bindings;
@@ -109,7 +110,7 @@ impl CatalogContext {
             )?;
         }
         heads.retain(|(_, original)| {
-            let complete = complete(*original)
+            let complete = complete_catalog(*original)
                 && (selection::dataset(*original) != Some(SnapshotDataset::Partitions)
                     || Self::partition_scope_is_complete(*original));
             if !complete && !issues.contains(&culprit_model::derived_diagnosis::DerivedContextIssue::PartialCatalog) {
@@ -189,25 +190,4 @@ fn validate_rows(original: &dyn OriginalProjection<NativeProjection>) -> Result<
         original.source(),
         original.records().iter().map(|row| row.row()),
     )
-}
-
-/// Successful delivery alone does not establish a complete native catalog population.
-pub fn complete(original: &dyn OriginalProjection<NativeProjection>) -> bool {
-    let mut native_keys = std::collections::BTreeSet::new();
-    original.is_read_complete()
-        && original
-            .records()
-            .iter()
-            .all(|row| serde_json::to_vec(&row.row().record.native_identity()).is_ok_and(|key| native_keys.insert(key)))
-        && original.source().observation.snapshot().is_some_and(|native| {
-            native.is_valid()
-                && native.sources.iter().any(|source| {
-                    source.complete_scope && matches!(source.state, SourceState::Collected | SourceState::Empty)
-                })
-                && original.records().len() == native.records as usize
-                && native.sources.iter().all(|source| {
-                    source.complete_scope && matches!(source.state, SourceState::Collected | SourceState::Empty)
-                        || source.state == SourceState::NotApplicable
-                })
-        })
 }

@@ -1,14 +1,16 @@
 //! Qualify a retained snapshot once, preserving native source order and each source's original row order.
-use super::invalid;
+use super::{ExportProjection, OriginalProjection, invalid};
 use crate::analytical::evidence::{EvidenceCapture, EvidenceDomain, EvidenceFamily};
 use culprit_model::{
     DatabaseIdentity, ObservationBounds, Result, SharedResourceIdentity, SharedResourceKind,
-    coverage::{SourceOutcome, StateSourceCoverage, read_outcome},
+    coverage::{SourceOutcome, SourceState, StateSourceCoverage, read_outcome},
     error_detail::DeliveryProblem,
     locate_error,
 };
-use culprit_protocol::{CollectionTarget, RetainedRecord, SnapshotStreams, StateSnapshotDescription};
-use std::collections::BTreeMap;
+use culprit_protocol::{
+    CollectionTarget, NativeRecordIdentity, RetainedRecord, SnapshotStreams, StateSnapshotDescription,
+};
+use std::collections::{BTreeMap, HashSet};
 
 /// The native envelope selects the dataset and capture target.
 pub trait SnapshotEnvelope {
@@ -124,19 +126,66 @@ impl<'a, T> CapturedRows<'a, T> {
     }
 }
 
+/// Complete population is stronger than successful delivery. Each native identity
+/// must occupy one position in its own declared source, including for multi-source catalogs.
+pub fn complete_catalog<Row: RetainedRecord>(original: &dyn OriginalProjection<ExportProjection<Row>>) -> bool
+where
+    Row::Source: SnapshotEnvelope,
+{
+    let Some(native) = original.source().snapshot() else { return false };
+    let Some(&stream) = native.dataset.snapshot_streams().first() else { return false };
+    if !original.is_read_complete()
+        || original.captured_rows(stream) != Some(native.records)
+        || original.records().len() != native.records as usize
+        || !matches!(native.coverage_state(), Ok(SourceState::Collected | SourceState::Empty))
+    {
+        return false;
+    }
+    let mut population = SourcePopulation::new(&native.sources);
+    let mut seen = HashSet::with_capacity(original.records().len());
+    original.records().iter().all(|row| {
+        let identity = row.row().record.native_identity();
+        let source = match &identity {
+            NativeRecordIdentity::Operational { source, .. }
+            | NativeRecordIdentity::ObjectDefinition { source, .. }
+            | NativeRecordIdentity::Setting { source, .. } => source,
+            _ => return false,
+        };
+        identity.stream() == stream && population.claim(source).is_some() && seen.insert(identity)
+    })
+}
+
+/// Native header validation already proves unique source names and the aggregate row count.
+struct SourcePopulation<'a> {
+    remaining: BTreeMap<&'a str, (usize, u32)>,
+}
+
+impl<'a> SourcePopulation<'a> {
+    fn new(sources: &'a [StateSourceCoverage]) -> Self {
+        let remaining = sources
+            .iter()
+            .enumerate()
+            .map(|(index, source)| (source.source.as_str(), (index, source.records)))
+            .collect();
+        Self { remaining }
+    }
+
+    fn claim(&mut self, source: &str) -> Option<usize> {
+        let (position, remaining) = self.remaining.get_mut(source)?;
+        *remaining = remaining.checked_sub(1)?;
+        Some(*position)
+    }
+}
+
 fn by_source<'a, T>(
     sources: &[StateSourceCoverage],
     rows: impl Iterator<Item = Option<(&'a str, &'a T)>>,
 ) -> Result<Vec<Vec<&'a T>>> {
-    let positions =
-        sources.iter().enumerate().map(|(index, source)| (source.source.as_str(), index)).collect::<BTreeMap<_, _>>();
+    let mut population = SourcePopulation::new(sources);
     let mut groups = vec![Vec::new(); sources.len()];
     for row in rows {
         let (source, sample) = row.ok_or_else(|| locate_error!(invalid()))?;
-        let &position = positions.get(source).ok_or_else(|| locate_error!(invalid()))?;
-        if groups[position].len() >= sources[position].records as usize {
-            return Err(locate_error!(invalid()));
-        }
+        let position = population.claim(source).ok_or_else(|| locate_error!(invalid()))?;
         groups[position].push(sample);
     }
     Ok(groups)

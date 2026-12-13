@@ -8,6 +8,7 @@ use crate::evidence::EvidenceCapture;
 use crate::evidence::NativeProjection;
 use crate::telemetry::*;
 use culprit_evidence::analytical::evidence::*;
+use culprit_evidence::original_projection::state::complete_catalog;
 use culprit_model::EngineId;
 use culprit_model::{
     catalog::NativeCatalogDefinition,
@@ -1051,13 +1052,13 @@ async fn a_matching_catalog_total_does_not_establish_the_declared_source_populat
         source,
         rows,
         481,
-        "2020-01-01T10:00:00Z",
+        "2020-01-01T12:00:00Z",
         &[EvidenceFamily::SettingObservations],
     )
     .await;
     let original = capture.verified_original().unwrap();
     let mut input = BorrowedProjection::from_proof(&original);
-    assert!(catalogs::complete(&input));
+    assert!(complete_catalog(&input));
     let mut source = input.source.clone();
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!("snapshot") };
     let [owner] = snapshot.sources.as_mut_slice() else { panic!("one declared settings source") };
@@ -1067,7 +1068,7 @@ async fn a_matching_catalog_total_does_not_establish_the_declared_source_populat
     snapshot.sources.push(StateSourceCoverage::collected("other_settings".into(), 1));
     assert!(snapshot.is_valid());
     input.source = &source;
-    assert!(!catalogs::complete(&input));
+    assert!(!complete_catalog(&input));
 }
 
 #[tokio::test]

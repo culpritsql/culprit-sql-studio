@@ -5,6 +5,7 @@ use super::{
 };
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::collected_evidence::catalogs;
+use culprit_evidence::original_projection::state::complete_catalog;
 use culprit_evidence::original_projection::{
     OriginalProjection, SelectedOriginals,
     settings::{Comparison, ComparisonPlan, Configurations, Selection, SettingsSource},
@@ -85,7 +86,7 @@ fn configurations(
     original: &dyn OriginalProjection<NativeProjection>,
     engine: EngineId,
 ) -> std::result::Result<Configurations, DerivedContextIssue> {
-    if !catalogs::complete(original) {
+    if !complete_catalog(original) {
         return Err(DerivedContextIssue::PartialCatalog);
     }
     let mut settings = Configurations::default();
