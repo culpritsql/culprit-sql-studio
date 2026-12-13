@@ -8,7 +8,7 @@ use culprit_protocol::DecodedProjection as Decoded;
 pub(super) fn record(
     stream: TelemetryStream,
     values: &Map<String, Value>,
-    payloads: &super::payloads::References<'_>,
+    payloads: &super::PayloadInventory<'_>,
 ) -> Result<Decoded<TelemetryRecord>> {
     let data = match stream {
         TelemetryStream::QueryRuntime => json!({
@@ -59,14 +59,14 @@ fn measurement_key(values: &Map<String, Value>) -> Result<Value> {
 fn definition(
     stream: TelemetryStream,
     values: &Map<String, Value>,
-    payloads: &super::payloads::References<'_>,
+    payloads: &super::PayloadInventory<'_>,
 ) -> Result<Decoded<Value>> {
     let (field_name, pointer) = match stream {
         TelemetryStream::QueryDefinitions => ("sql", "/record/data/sql"),
         TelemetryStream::PlanDefinitions => ("plan", "/record/data/plan"),
         _ => return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error())),
     };
-    let payload = match super::payloads::definition(payloads, pointer)? {
+    let payload = match payloads.definition(pointer)? {
         Decoded::Record(payload) => *payload,
         Decoded::Unavailable(reason) => return Ok(Decoded::Unavailable(reason)),
     };

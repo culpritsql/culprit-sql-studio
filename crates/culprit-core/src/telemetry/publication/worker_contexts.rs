@@ -15,7 +15,7 @@ pub(super) fn project_request(
     focus: &ActivityRequestFocus,
 ) -> Result<()> {
     let execution = SourceReadExecutionScope::from_context(question, context)?;
-    input.withhold_subtree(&format!("{details_pointer}/focus"));
+    input.payloads.withhold_subtree(&format!("{details_pointer}/focus"));
     let details = input
         .document
         .pointer_mut(details_pointer)
