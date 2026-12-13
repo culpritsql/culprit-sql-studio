@@ -1,60 +1,25 @@
 //! Destination context is derived from the committed native manifest; source artifacts and logical IDs stay intact.
 use super::evidence::EvidenceDomain;
-use super::projection::ScalarType::*;
-use super::publication::{PublicationDomain, PublicationRow};
-use super::schema::Field;
+use super::publication::{CaptureContext, PublicationDomain, PublicationRow};
+use super::schema::{
+    Field, ProjectedRow,
+    capture::{BatchRow, DefinitionInventory},
+};
 use crate::delivery::recovery::CommittedRange;
 use crate::delivery::{evidence::BatchManifest, range::RangeManifest};
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_protocol::ExportedRecord;
-use serde_json::{Value, json};
+use serde_json::json;
+use std::sync::LazyLock;
 
-pub const COMMON: &[Field] = &[
-    Field::required("ContractId", "/_culprit/contract_id", String),
-    Field::required("ManifestSha256", "/_culprit/manifest_sha256", String),
-    Field::required("SchemaDigest", "/_culprit/schema_digest", String),
-    Field::required("ResourceId", "/_culprit/resource_id", String),
-    Field::required("ResourceKind", "/_culprit/resource_kind", String),
-    Field::required("SourceId", "/_culprit/source_id", String),
-    Field::required("LogicalSourceId", "/_culprit/logical_source_id", String),
-    Field::required("SourceName", "/_culprit/source_name", String),
-    Field::required("Engine", "/_culprit/engine", String),
-    Field::required("RangeId", "/_culprit/range_id", String),
-    Field::required("RangeKind", "/_culprit/range_kind", String),
-    Field::optional("FocusKey", "/_culprit/focus_key", String),
-    Field::optional("DiagnosticContext", "/_culprit/diagnostic", JsonContainer),
-    super::investigations::CONTEXT_FIELD,
-    Field::optional("Dataset", "/_culprit/dataset", String),
-    Field::required("SourceContinuity", "/_culprit/continuity", String),
-    Field::required("PayloadObject", "/_culprit/payload_object", String),
-    Field::required("NativePayloadDigest", "/_culprit/native_digest", String),
-    Field::required("RowOrdinal", "/_culprit/row_ordinal", Long),
-    Field::required("BatchId", "/batch_id", String),
-    Field::optional("RecordId", "/record_id", String),
-    Field::required("ReferencesComplete", "/_culprit/references_complete", Bool),
-    Field::required("ObservationId", "/capture/observation_id", String),
-    Field::required("OutboxId", "/capture/revision/outbox_id", String),
-    Field::required("OwnerEpoch", "/capture/revision/owner_epoch", Long),
-    Field::required("CaptureSequence", "/capture/revision/sequence", Long),
-    Field::required("RepresentationVersion", "/representation_version", Long),
-    Field::required("FormatVersion", "/format_version", Long),
-    Field::required("CollectedFrom", "/_culprit/collected_from", Timestamp),
-    Field::required("CollectedUntil", "/_culprit/collected_until", Timestamp),
-    Field::optional("IntervalId", "/_culprit/interval_id", String),
-    Field::optional("IntervalFrom", "/_culprit/interval_from", Timestamp),
-    Field::optional("IntervalUntil", "/_culprit/interval_until", Timestamp),
-    Field::optional("ObservedAt", "/_culprit/observed_at", Timestamp),
-    Field::optional("ObservedFrom", "/_culprit/observed_from", Timestamp),
-    Field::optional("ObservedUntil", "/_culprit/observed_until", Timestamp),
-    Field::required("DefinitionPayloads", "/_projection/payloads", JsonContainer),
-];
+pub static COMMON: LazyLock<Vec<Field>> = LazyLock::new(|| [BatchRow::FIELDS, DefinitionInventory::FIELDS].concat());
 
 pub struct Envelope<'a, D: EvidenceDomain> {
     manifest: &'a RangeManifest<D>,
     batch: &'a BatchManifest,
-    context: Value,
+    context: CaptureContext,
 }
 impl<'a, D: EvidenceDomain> Envelope<'a, D> {
     pub fn new(manifest: &'a RangeManifest<D>, batch_id: &str) -> Result<Self> {
@@ -76,11 +41,10 @@ impl<'a, D: EvidenceDomain> Envelope<'a, D> {
                 "evidence.projection_envelope.stream"
             ));
         }
-        let mut context = D::capture_context(manifest, manifest_digest)?;
-        context["payload_object"] = json!(batch.object);
+        let context = D::capture_context(manifest, manifest_digest)?;
         Ok(Self { manifest, batch, context })
     }
-    pub fn input(&self, ordinal: usize, row: &ExportedRecord<D::Row>) -> Result<Value> {
+    pub fn input(&self, ordinal: usize, row: &ExportedRecord<D::Row>) -> Result<ProjectedRow> {
         self.prepare(ordinal, row, D::prepare_row)
     }
 
@@ -89,7 +53,7 @@ impl<'a, D: EvidenceDomain> Envelope<'a, D> {
         ordinal: usize,
         row: &ExportedRecord<D::Row>,
         publication: &dyn PublicationDomain<D::Source, ExportedRecord<D::Row>>,
-    ) -> Result<Value> {
+    ) -> Result<ProjectedRow> {
         self.prepare(ordinal, row, |input, row| publication.prepare_row(input, row))
     }
 
@@ -97,20 +61,59 @@ impl<'a, D: EvidenceDomain> Envelope<'a, D> {
         &self,
         ordinal: usize,
         row: &ExportedRecord<D::Row>,
-        prepare: impl FnOnce(&mut Value, PublicationRow<'_, D::Source, ExportedRecord<D::Row>>) -> Result<()>,
-    ) -> Result<Value> {
+        prepare: impl FnOnce(&mut ProjectedRow, PublicationRow<'_, D::Source, ExportedRecord<D::Row>>) -> Result<()>,
+    ) -> Result<ProjectedRow> {
         let receipt = self.batch.validate_row(&self.manifest.source, &self.manifest.capture, ordinal, row)?;
-        let mut context = self.context.clone();
-        context["row_ordinal"] = json!(ordinal);
-        context["native_digest"] = json!(receipt.payload_digest);
-        let mut value = serde_json::to_value(row)
-            .map_err(|_| locate_error!(invalid(), "evidence.projection_envelope.export_serialize"))?;
-        value["_culprit"] = context;
-        prepare(&mut value, PublicationRow { source: &self.manifest.source, row })?;
-        Ok(value)
+        let context = self.context.clone();
+        let revision =
+            row.capture.revision.as_ref().ok_or_else(|| {
+                locate_error!(DeliveryProblem::Integrity.error(), "evidence.projection.capture_revision")
+            })?;
+        let mut output = ProjectedRow::default();
+        BatchRow {
+            contract_id: context.contract_id,
+            manifest_sha256: context.manifest_sha256,
+            schema_digest: context.schema_digest,
+            resource_id: context.resource_id,
+            resource_kind: context.resource_kind,
+            source_id: context.source_id,
+            logical_source_id: context.logical_source_id,
+            source_name: context.source_name,
+            engine: context.engine,
+            range_id: context.range_id,
+            range_kind: context.range_kind,
+            focus_key: context.optional.focus_key,
+            diagnostic_context: context.optional.diagnostic,
+            investigation_context: context.optional.investigation,
+            dataset: context.optional.dataset,
+            source_continuity: context.continuity,
+            payload_object: json!(self.batch.object),
+            native_payload_digest: json!(receipt.payload_digest),
+            row_ordinal: json!(ordinal),
+            batch_id: json!(row.batch_id),
+            record_id: json!(row.record_id),
+            references_complete: context.references_complete,
+            observation_id: json!(row.capture.observation_id),
+            outbox_id: json!(revision.outbox_id),
+            owner_epoch: json!(revision.owner_epoch),
+            capture_sequence: json!(revision.sequence),
+            representation_version: json!(row.representation_version),
+            format_version: json!(row.format_version),
+            collected_from: context.collected_from,
+            collected_until: context.collected_until,
+            interval_id: context.optional.interval_id,
+            interval_from: context.optional.interval_from,
+            interval_until: context.optional.interval_until,
+            observed_at: context.optional.observed_at,
+            observed_from: context.optional.observed_from,
+            observed_until: context.optional.observed_until,
+        }
+        .append_to(&mut output)?;
+        prepare(&mut output, PublicationRow { source: &self.manifest.source, row })?;
+        Ok(output)
     }
 }
-/// Dataset is a scalar warehouse dimension. The capture retains its typed, engine-tagged representation.
+
 fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }

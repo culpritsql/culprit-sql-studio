@@ -39,6 +39,11 @@ columns! {
         observed_at => "ObservedAt": optional Timestamp,
         observed_from => "ObservedFrom": optional Timestamp,
         observed_until => "ObservedUntil": optional Timestamp,
+    }
+}
+
+columns! {
+    DefinitionInventory {
         definition_payloads => "DefinitionPayloads": required JsonContainer,
     }
 }

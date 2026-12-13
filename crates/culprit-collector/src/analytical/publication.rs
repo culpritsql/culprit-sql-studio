@@ -4,14 +4,15 @@ use crate::delivery::sink::DeliveryAttempt;
 use crate::delivery::sink::Publication;
 use crate::delivery::sink::VerifiedRange;
 use culprit_evidence::analytical::evidence::EvidenceDomain;
+use culprit_evidence::analytical::schema::ProjectedRow;
 use culprit_evidence::analytical::{ProjectionCatalog, projection, read_store::MAX_READ_RESPONSE_BYTES};
 use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
-use serde_json::Value;
 use std::sync::Arc;
-pub type PublicationInput<D> = fn(&dyn ProjectionCatalog, &CommittedRange<D>, &BatchPublication<D>) -> Result<Value>;
+pub type PublicationInput<D> =
+    fn(&dyn ProjectionCatalog, &CommittedRange<D>, &BatchPublication<D>) -> Result<ProjectedRow>;
 
 pub struct ControlPublisher<D: EvidenceDomain> {
     catalog: Arc<dyn ProjectionCatalog>,
@@ -79,7 +80,7 @@ impl<D: EvidenceDomain> ControlPublisher<D> {
         }
         Ok(())
     }
-    pub fn input(&self, range: &CommittedRange<D>) -> Result<Value> {
+    pub fn input(&self, range: &CommittedRange<D>) -> Result<ProjectedRow> {
         (self.input)(self.catalog.as_ref(), range, self.publication.as_ref())
     }
 }

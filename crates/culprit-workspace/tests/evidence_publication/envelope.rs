@@ -88,7 +88,7 @@ fn supplied_publication_uses_exact_original_bytes_and_never_sees_a_mismatched_ro
         }
         fn prepare_row(
             &self,
-            input: &mut Value,
+            input: &mut culprit_evidence::analytical::schema::ProjectedRow,
             row: PublicationRow<'_, CollectionDescription, ExportedRecord>,
         ) -> Result<()> {
             self.0.fetch_add(1, Ordering::Relaxed);

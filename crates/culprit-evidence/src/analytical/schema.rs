@@ -10,12 +10,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// A complete projection supplies a cell for every declared column. A nullable value
 /// is explicit, so a missing producer cannot silently publish a null measurement.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(transparent)]
 pub struct ProjectedRow {
     cells: BTreeMap<&'static str, Value>,
 }
 
 impl ProjectedRow {
+    pub fn get(&self, column: &str) -> Option<&Value> {
+        self.cells.get(column)
+    }
+
     pub fn from_cells<const N: usize>(cells: [(&'static str, Value); N]) -> Result<Self> {
         let mut row = Self::default();
         row.extend(cells)?;
@@ -70,8 +75,7 @@ pub struct Field {
 }
 impl Field {
     pub fn value<'a>(&self, row: &'a ProjectedRow) -> Result<&'a Value> {
-        row.cells
-            .get(self.name)
+        row.get(self.name)
             .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error(), "evidence.projection.missing_column"))
     }
 

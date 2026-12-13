@@ -1,7 +1,8 @@
 use crate::telemetry::{NativeRange, ReadWorkSummary, StatementReferencesExt, TelemetryRecord};
 use culprit_evidence::analytical::{
     evidence::{DefinitionRequest, EvidenceDomain},
-    publication::{PublicationContent, PublicationRow},
+    publication::{CaptureContext, PublicationContent, PublicationRow},
+    schema::ProjectedRow,
 };
 use culprit_model::runtime_measurement::StatementReferences;
 use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
@@ -54,12 +55,15 @@ impl EvidenceDomain for NativeRange {
     fn capture_context(
         manifest: &culprit_evidence::delivery::range::RangeManifest<Self>,
         manifest_digest: &str,
-    ) -> Result<Value> {
+    ) -> Result<CaptureContext> {
         super::capture_context(manifest, manifest_digest)
     }
 
-    fn prepare_row(input: &mut Value, row: PublicationRow<'_, Self::Source, ExportedRecord<Self::Row>>) -> Result<()> {
-        crate::telemetry::publication::prepare(input, &row.row().record, &row.source().target)
+    fn prepare_row(
+        input: &mut ProjectedRow,
+        row: PublicationRow<'_, Self::Source, ExportedRecord<Self::Row>>,
+    ) -> Result<()> {
+        crate::telemetry::publication::project_into(&row.row().record, row.source(), input)
     }
 
     fn publication_content<'a>(
