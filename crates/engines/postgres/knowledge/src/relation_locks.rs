@@ -1,6 +1,7 @@
 //! PostgreSQL relation lock tags, modes, and point-in-time blocker snapshots.
 use crate::secondary_recovery::{PostgresRelationLockMode, PostgresRelationLockTag};
-use culprit_model::{ActivityKey, time::canonical_time};
+use culprit_model::{ActivityKey, blocking::OutputBlockingIssue, time::canonical_time};
+use culprit_protocol::blocking::output::{OutputBlockingDependency, OutputLock, OutputPoint};
 use culprit_protocol::{
     MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS, MAX_FOCUSED_LOCK_SNAPSHOT_ROWS, MAX_NATIVE_RELATION_LOCK_MODES,
     activity::{ActivityWaitOwner, NativeBlockingOwnerContext, NativeRelationLockEdge, TransactionWaitOwner},
@@ -73,6 +74,37 @@ pub struct PostgresLockPoint {
     pub blockers_complete: bool,
     pub blockers: Vec<PostgresLockBlocker>,
 }
+impl OutputLock for PostgresLockPoint {
+    type Relation = PostgresRelationLockTag;
+    fn output_for(
+        &self,
+        owner: &ActivityWaitOwner,
+    ) -> Result<Option<OutputPoint<'_, Self::Relation>>, OutputBlockingIssue> {
+        if !self.waiter_matches || !self.single_backend || !self.snapshot_complete || !self.blockers_complete {
+            return Err(OutputBlockingIssue::LockEvidenceLimited);
+        }
+        let Some(blocker) = self.blockers.iter().find(|blocker| &blocker.owner() == owner) else {
+            return Ok(None);
+        };
+        if !blocker.single_backend {
+            return Err(OutputBlockingIssue::PointChanged);
+        }
+        let context = blocker.output_context.as_ref().ok_or(OutputBlockingIssue::OwnerContextMissing)?;
+        let kind = match self.edge(blocker) {
+            NativeRelationLockEdge::GrantedConflict => OutputBlockingDependency::GrantedRelation {
+                resource: self.resource.clone().ok_or(OutputBlockingIssue::PointChanged)?,
+                requested_mode: self.requested_mode.as_ref().ok_or(OutputBlockingIssue::PointChanged)?.native().into(),
+                granted_modes: blocker.granted_modes.iter().map(|mode| mode.native().into()).collect(),
+            },
+            NativeRelationLockEdge::Unknown if blocker.waiting_mode.is_none() => {
+                OutputBlockingDependency::NativeSession
+            }
+            _ => return Err(OutputBlockingIssue::PointChanged),
+        };
+        Ok(Some(OutputPoint { observed_at: &self.observed_at, owner: context, kind }))
+    }
+}
+
 impl PostgresLockPoint {
     pub fn is_valid_for(&self, key: &ActivityKey) -> bool {
         &self.waiter == key

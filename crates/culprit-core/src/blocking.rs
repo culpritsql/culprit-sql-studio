@@ -1,8 +1,6 @@
 //! Blocking chains: who holds the locks everyone else waits for, why, and what to do about it. A pure function of the
 //! sessions Live already reads plus the lock each waiter wants, so Live, the CLI and MCP tell the same story.
 
-use std::collections::BTreeSet;
-
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 

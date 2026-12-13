@@ -13,8 +13,8 @@ use culprit_protocol::{
     activity::BlockingClosureStatus,
 };
 mod metadata_queue;
-mod output_retention;
 use crate::{BlockingReport, telemetry::*};
+use culprit_checks::views::focused_blocking::output_retention;
 use culprit_model::{EngineId, ResolvedEngine, Result, Roster, locate_error, t};
 use culprit_model::{coverage::SourceState, engine_access::EngineAccess};
 
@@ -119,7 +119,7 @@ fn explain_with(
     let blocking = crate::blocking::analyze_activity_in(&frame, owner)?.map(Box::new);
     let maintenance = super::maintenance::explain_in(source, rows, read_complete, owner)?;
     let metadata_queue = metadata_queue::explain(&frame)?;
-    let output_retention = output_retention::explain(&frame)?;
+    let output_retention = output_retention::report(crate::blocking::output_blocking_in(&frame, owner)?);
     let mut limitations = vec![
         ReportText::from(message!("view.blocking.limit.point")),
         ReportText::from(message!("view.blocking.limit.session")),

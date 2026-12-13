@@ -1,5 +1,6 @@
 //! Engine-independent operational report DTOs over `culprit-protocol` and `culprit-model` contracts.
 
+pub mod blocking;
 pub mod cached_plans;
 pub mod commit_pipeline;
 pub mod connection_outcome_report;

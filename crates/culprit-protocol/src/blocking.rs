@@ -12,8 +12,18 @@ use crate::activity::{ActivityWaitOwner, LockWait, TransactionWaitOwner};
 
 mod activity;
 mod focus;
+pub mod output;
 pub use activity::from_activity;
 pub use focus::FocusedRoot;
+
+/// The authenticated owner and stream membership are established when the native frame is opened.
+/// Only a settled original and complete read can support additional same-point lock conclusions.
+pub struct BlockingFrame<'a, Row> {
+    pub index: &'a crate::activity::ActivityIndex<'a, Row>,
+    pub scope_id: &'a str,
+    pub qualified: bool,
+    pub read_complete: bool,
+}
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]

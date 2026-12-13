@@ -4,7 +4,7 @@ use crate::Blocking;
 use culprit_model::coverage::SourceState;
 use culprit_model::i18n::ReportText;
 use culprit_model::identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership};
-use culprit_model::reports::blocking_explanations::{MetadataQueueExplanation, OutputBlockingExplanation};
+use culprit_model::reports::blocking_explanations::MetadataQueueExplanation;
 use culprit_protocol::maintenance::MaintenanceReport;
 use culprit_protocol::{
     BlockingObservation, DiagnosticEvidenceRef, NativeReadContext, activity::BlockingClosureDescription,
@@ -55,13 +55,6 @@ pub struct MetadataQueueReport {
     pub limitations: Vec<ReportText>,
 }
 
-/// Same-point native blocking/output explanation, separate from resource modes, acquiring SQL and current actions.
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct OutputBlockingReport {
-    pub evidence: crate::blocking::OutputBlockingEvidence,
-    pub summary: String,
-    pub explanations: Vec<OutputBlockingExplanation>,
-    pub limitations: Vec<ReportText>,
-}
+pub type OutputBlockingReport = culprit_protocol::reports::blocking::OutputBlockingReport<
+    culprit_postgres_knowledge::secondary_recovery::PostgresRelationLockTag,
+>;

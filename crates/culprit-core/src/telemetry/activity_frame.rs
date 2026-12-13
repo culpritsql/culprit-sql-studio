@@ -18,6 +18,7 @@ pub struct ActivityFrameEvidence<'a> {
     source: &'a CollectionDescription,
     native: &'a ActivitySnapshotDescription,
     context: NativeReadContext,
+    scope_id: String,
     index: ActivityIndex<'a>,
     references: BTreeMap<ActivityKey, &'a DiagnosticEvidenceRef>,
     read_complete: bool,
@@ -54,7 +55,16 @@ impl<'a> ActivityFrameEvidence<'a> {
                 reference.validate_canonical_record(source, &TelemetryRecord::from(row.observation.clone()))?;
             }
         }
-        Ok(Self { source, native, context, index, references, read_complete })
+        Ok(Self { source, native, context, scope_id: scope, index, references, read_complete })
+    }
+
+    pub(crate) fn blocking_frame(&self) -> culprit_protocol::blocking::BlockingFrame<'_, ActivityObservation> {
+        culprit_protocol::blocking::BlockingFrame {
+            index: self.index(),
+            scope_id: &self.scope_id,
+            qualified: self.qualified_blocking_point(),
+            read_complete: self.read_complete(),
+        }
     }
 
     pub fn source(&self) -> &'a CollectionDescription {
