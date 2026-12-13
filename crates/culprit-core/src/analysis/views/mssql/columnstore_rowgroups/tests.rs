@@ -1,8 +1,5 @@
-use super::{
-    CollectionDescription, ColumnstoreRowgroupEvidence, ColumnstoreRowgroupReport, Result, SnapshotDataset,
-    SourceObservation, StateSnapshotDescription, explain,
-};
-use crate::telemetry::NativeDataset;
+use super::{CollectionDescription, ColumnstoreRowgroupEvidence, ColumnstoreRowgroupReport, Result, explain};
+use crate::telemetry::{NativeDataset, SnapshotDataset, SourceObservation, StateSnapshotDescription};
 use culprit_model::{SourceState, t};
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -215,4 +212,20 @@ fn saved_rowgroup_admission_refuses_inconsistent_native_quantities_and_keeps_zer
     point.deleted_rows = Some("3".into());
     assert!(roster.admit_value(&admitted).is_err());
     assert!(report(&source, &[&admitted], true).is_err());
+}
+
+#[test]
+fn an_empty_retained_body_keeps_the_original_native_selection() {
+    use crate::telemetry::{
+        backup_history_context, columnstore_rowgroup_context, full_text_population_context, table_memory_context,
+    };
+
+    let (source, _) = original();
+    let partial = report(&source, &[], false).unwrap();
+    assert_eq!(partial.context, columnstore_rowgroup_context(&source).unwrap());
+    assert_eq!(partial.observed_rows, 0);
+    assert!(!partial.read_complete);
+    assert!(backup_history_context(&source).is_err());
+    assert!(full_text_population_context(&source).is_err());
+    assert!(table_memory_context(&source).is_err());
 }

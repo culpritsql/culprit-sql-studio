@@ -1,56 +1,18 @@
 //! Selected current catalog rows. Rowgroup numbers and HoBTs establish neither continuity nor reclaimable bytes.
-
 use super::{CollectionDescription, NativeReadContext, Result};
-use crate::telemetry::SourceObservation;
-use culprit_model::error::Error;
-use culprit_model::{SourceContinuity, StateSourceCoverage};
-use culprit_mssql::columnstore_rowgroups::ColumnstoreSelection;
+use culprit_mssql::columnstore_rowgroups::MssqlColumnstoreRowgroup;
+use culprit_mssql::facts::selected::SelectedRead;
 use culprit_protocol::CollectionStop;
 
-use culprit_mssql::columnstore_rowgroups::{MssqlColumnstoreRowgroup, SOURCE as MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE};
-use culprit_mssql_portable::reports::columnstore::MssqlColumnstoreTarget;
-
 pub fn columnstore_point_fits_source(point: &MssqlColumnstoreRowgroup, source: &CollectionDescription) -> bool {
-    let Ok((context, target, index_type, coverage)) = qualified_columnstore_original(source) else { return false };
-    coverage.admits_row() && point.fits_original(&context, target, index_type)
+    matches!(source.selected_mssql_read(), Ok(SelectedRead::ColumnstoreRowgroups(read)) if read.contains(point))
 }
 
-/// No recursive call into CollectionDescription validation; the common partition owner uses this same guard.
 pub fn columnstore_rowgroup_context(source: &CollectionDescription) -> Result<NativeReadContext> {
-    qualified_columnstore_original(source).map(|(context, _, _, _)| context)
-}
-
-pub(crate) fn qualified_columnstore_original(
-    source: &CollectionDescription,
-) -> Result<(NativeReadContext, &MssqlColumnstoreTarget, u8, &StateSourceCoverage)> {
-    let SourceObservation::Snapshot {
-        snapshot,
-        header: None,
-        scope:
-            Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::ColumnstoreRowgroupsScope {
-                target,
-                index_type,
-                database_writable,
-            })),
-    } = &source.observation
-    else {
-        return Err(culprit_model::locate_error!(invalid()));
+    let SelectedRead::ColumnstoreRowgroups(read) = source.selected_mssql_read()? else {
+        return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
     };
-    let context = snapshot.read_context(&source.target, &source.partition, Some(*database_writable));
-    if source.source != MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE
-        || source.continuity != SourceContinuity::Unverified
-        || !target.is_valid()
-        || !matches!(*index_type, 5 | 6)
-        || !source.observation.covers_request()
-        || !culprit_mssql::columnstore_rowgroups::rowgroup_owner_is_qualified(&context)
-    {
-        return Err(culprit_model::locate_error!(invalid()));
-    }
-    let [coverage] = snapshot.sources.as_slice() else { return Err(culprit_model::locate_error!(invalid())) };
-    Ok((context, target, *index_type, coverage))
-}
-fn invalid() -> Error {
-    CollectionStop::InvalidPage.error()
+    Ok(read.into_context())
 }
 
 #[cfg(test)]

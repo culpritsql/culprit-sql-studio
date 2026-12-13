@@ -26,20 +26,19 @@ mod memory_failures;
 mod page_waits;
 mod pool_current;
 pub(in crate::telemetry) mod request_resources;
+mod selected;
 mod storage;
 mod suspect_pages;
 mod table_memory;
 pub(in crate::telemetry) mod worker_starvation;
 
 pub use backup_history::backup_history_context;
-pub(crate) use backup_history::{backup_history_point_fits_source, qualified_backup_original};
 pub use cached_runtime_read::CachedRuntimeRead;
 pub use change_capture::{
     RecordedChangeCaptureHistories, cdc_from_capture, cdc_from_original, change_feed_from_capture,
     change_feed_from_original, validate_change_capture,
 };
 pub use cleanup::CleanupSnapshot;
-pub(crate) use columnstore_rowgroups::qualified_columnstore_original;
 pub use columnstore_rowgroups::{columnstore_point_fits_source, columnstore_rowgroup_context};
 pub use compilation::{
     CompilationSnapshot, compilation_baseline_from_observations, compilation_baseline_from_snapshot,

@@ -20,7 +20,7 @@ use crate::{
 
 mod decode;
 mod render;
-pub use render::explain;
+pub use render::BackupHistoryRead;
 
 mod sql;
 pub use sql::{history_sql, metadata_sql};
