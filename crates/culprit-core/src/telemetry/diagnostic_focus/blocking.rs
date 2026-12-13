@@ -38,7 +38,7 @@ pub fn analyze_diagnostic_blocking(
         })
         .collect::<Result<Vec<_>>>()?;
     let frame = ActivityFrameEvidence::new(source, &borrowed, true)?;
-    if !result.accepts_frame(&frame) {
+    if !frame.accepts_focused_blocking(result) {
         return Err(culprit_model::locate_error!(invalid()));
     }
     let mut revisions = Vec::new();
@@ -61,7 +61,7 @@ pub fn analyze_diagnostic_blocking(
                         .map(|row| row.reference.clone())
                         .collect(),
                 });
-                let explained = result.has_complete_owner_context(&frame);
+                let explained = frame.has_complete_owner_context(result);
                 next.analysis =
                     if explained { DiagnosticAnalysisStatus::Analyzed } else { DiagnosticAnalysisStatus::Partial };
                 next.issue = (!explained).then_some(if result.closure.is_limited() {
@@ -124,9 +124,9 @@ impl DiagnosticReport {
             .collect::<Vec<_>>();
         let Ok(frame) = ActivityFrameEvidence::new(source, &rows, true) else { return false };
         result.binding == FocusedRequestBinding::Matched
-            && result.accepts_frame(&frame)
+            && frame.accepts_focused_blocking(result)
             && episode.matches_blocking_focus(&result.focus)
-            && (episode.analysis != DiagnosticAnalysisStatus::Analyzed || result.has_complete_owner_context(&frame))
+            && (episode.analysis != DiagnosticAnalysisStatus::Analyzed || frame.has_complete_owner_context(result))
             && frame.row(&result.focus.original.key).and_then(|row| row.reference) == Some(observation)
             && self.references().map(DiagnosticEvidenceRef::key).collect::<Result<BTreeSet<_>>>().ok()
                 == rows

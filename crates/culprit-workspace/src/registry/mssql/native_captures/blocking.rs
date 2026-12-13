@@ -65,7 +65,7 @@ async fn prove(fixture: &mut PageFixture<'_>, cancellation: &CollectionCancellat
         return Err(invalid());
     }
     let report = current.with_activity_frame(|frame| {
-        if !result.has_complete_owner_context(frame) {
+        if !frame.has_complete_owner_context(result) {
             return Err(invalid());
         }
         let rows = frame.rows().collect::<Vec<_>>();

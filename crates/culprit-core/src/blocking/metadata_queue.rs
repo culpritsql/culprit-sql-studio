@@ -3,17 +3,11 @@
 use super::{Deserialize, Serialize, TS};
 use crate::telemetry::*;
 use culprit_model::error::Result;
-use culprit_model::{
-    ActivityKey,
-    error_detail::CollectionStop,
-    identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
-    plan::digest,
-    time::canonical_time,
-};
+use culprit_model::{ActivityKey, error_detail::CollectionStop, plan::digest, time::canonical_time};
 use culprit_mssql::activity::locks::MssqlObjectLockResource;
 use culprit_mysql_knowledge::metadata_locks::queue::MetadataQueueCandidate;
 use culprit_postgres_knowledge::secondary_recovery::PostgresRelationLockTag;
-use culprit_protocol::activity::{BlockingClosureStatus, NativeRelationLockEdge};
+use culprit_protocol::activity::NativeRelationLockEdge;
 use std::collections::{BTreeMap, BTreeSet};
 mod candidates;
 mod native;
@@ -61,7 +55,7 @@ pub fn metadata_queue(frame: &ActivityFrameEvidence<'_>) -> Result<MetadataQueue
         return candidates::explain(frame, result);
     }
     let mut issues = BTreeSet::new();
-    if !qualified_original(frame) {
+    if !frame.qualified_blocking_point() {
         issues.insert(MetadataQueueIssue::UnqualifiedOriginal);
     }
     if !frame.read_complete() {
@@ -91,16 +85,6 @@ pub fn metadata_queue(frame: &ActivityFrameEvidence<'_>) -> Result<MetadataQueue
         cascades: cases.into_values().collect(),
         issues: issues.into_iter().collect(),
     })
-}
-fn qualified_original(frame: &ActivityFrameEvidence<'_>) -> bool {
-    frame.source().observation.focused_blocking_result().is_some_and(|(_, result)| {
-        result.binding == FocusedRequestBinding::Matched
-            && result.membership == FocusedRequestMembership::Observed
-            && result.request_end == BlockingRequestState::SameStatement
-            && result.closure.status == BlockingClosureStatus::Observed
-    }) && frame.context().has_qualified_local_owner()
-        && frame.is_qualified()
-        && frame.native().coverage.error_code != Some(culprit_model::error::ErrorCode::PermissionDenied)
 }
 fn points(
     frame: &ActivityFrameEvidence<'_>,

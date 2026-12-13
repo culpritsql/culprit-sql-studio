@@ -1,10 +1,9 @@
 use super::super::activity_frame::tests as frames;
-use super::{
-    ActivityBlockingFocusResult, ActivityEvidence, ActivityFrameEvidence, ActivityObservation, ActivityRequestFocus,
-    ActivityScopeBasis, ActivitySnapshotDescription, CollectionDescription, FocusedRequestBinding,
-    FocusedRequestMembership, SourcePartition,
-};
 use crate::telemetry::DiagnosticFocusPlan;
+use crate::telemetry::{
+    ActivityBlockingFocusResult, ActivityEvidence, ActivityFrameEvidence, ActivityObservation, ActivityRequestFocus,
+    CollectionDescription,
+};
 use crate::telemetry::{
     ActivityCaptureHeader, ActivityFrameRow, ActivityWait, CollectionRequest, CollectionSelection,
     DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticActivityRow, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocus,
@@ -15,6 +14,10 @@ use culprit_model::MeasurementScope;
 use culprit_model::identity::BlockingRequestState;
 use culprit_model::plan::digest;
 use culprit_model::{
+    ActivityScopeBasis,
+    identity::{FocusedRequestBinding, FocusedRequestMembership},
+};
+use culprit_model::{
     CaptureIdentity, CaptureRevision, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity,
     StateSourceCoverage,
 };
@@ -23,6 +26,7 @@ use culprit_protocol::{
     ActivityBlockingStatus, ActivityCondition, ActivityPopulation, DiagnosticAnalysisStatus, DiagnosticLifecycle,
     TransactionWaitOwner, activity::ActivityCounters, collector_fleet::ActivityPolicy,
 };
+use culprit_protocol::{ActivitySnapshotDescription, SourcePartition};
 use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticEvidenceRef};
 use culprit_protocol::{
     MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS,
@@ -137,7 +141,7 @@ fn qualified_native_frame_preserves_every_owner_and_unresolved_prepared_transact
     let roster = culprit_portable_roster::builtin_roster();
     let (source, result, rows) = fixture(true);
     let frame = ActivityFrameEvidence::new(&source, &borrowed(&rows), true).unwrap();
-    assert!(result.accepts_frame(&frame));
+    assert!(frame.accepts_focused_blocking(&result));
     let edges = ActivityEvidence::blocking_observations_for_engine(&rows, &source.target.engine()).unwrap();
     assert_eq!(edges.len(), 2);
     assert!(edges.iter().any(|edge| edge.owner_observed));
@@ -182,10 +186,29 @@ fn qualified_native_frame_preserves_every_owner_and_unresolved_prepared_transact
 }
 
 #[test]
+fn the_same_activity_rows_cannot_authenticate_another_final_request_guard() {
+    let (source, _, rows) = fixture(true);
+    let frame = ActivityFrameEvidence::new(&source, &borrowed(&rows), true).unwrap();
+    assert!(source.accepts_blocking_frame(&frame));
+
+    let mut changed = source.clone();
+    let SourceObservation::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } =
+        &mut changed.observation
+    else {
+        unreachable!()
+    };
+    result.request_end = BlockingRequestState::Changed;
+    let other = ActivityFrameEvidence::new(&changed, &borrowed(&rows), true).unwrap();
+    assert!(changed.accepts_blocking_frame(&other));
+    assert!(!changed.accepts_blocking_frame(&frame));
+    assert!(!source.accepts_blocking_frame(&other));
+}
+
+#[test]
 fn current_native_authority_does_not_upgrade_the_original_target_namespace() {
     let (source, result, rows) = fixture(false);
     let frame = ActivityFrameEvidence::new(&source, &borrowed(&rows), true).unwrap();
-    assert!(result.accepts_frame(&frame));
+    assert!(frame.accepts_focused_blocking(&result));
     assert_eq!(result.focus.partition, SourcePartition::Target);
     assert_eq!(result.binding, FocusedRequestBinding::UnverifiedOriginalScope);
     let mut changed = source.clone();
@@ -203,7 +226,7 @@ fn unrelated_actors_missing_waiters_and_statement_changes_cannot_become_a_comple
     let (source, result, mut rows) = fixture(true);
     let frame = ActivityFrameEvidence::new(&source, &borrowed(&rows[1..]), false).unwrap();
     assert!(
-        result.accepts_frame(&frame),
+        frame.accepts_focused_blocking(&result),
         "warehouse omissions preserve the original header, not a healthy empty graph"
     );
     let mut unrelated = source.clone();
@@ -213,7 +236,7 @@ fn unrelated_actors_missing_waiters_and_statement_changes_cannot_become_a_comple
     snapshot.observations += 1;
     snapshot.coverage.records += 1;
     let frame = ActivityFrameEvidence::new(&unrelated, &borrowed(&rows), true).unwrap();
-    assert!(!result.accepts_frame(&frame));
+    assert!(!frame.accepts_focused_blocking(&result));
     rows[0].statement_identity = Some(NativeIdentity::new("another-statement"));
     assert!(!result.accepts_row(&rows[0]));
 }
@@ -259,7 +282,7 @@ fn final_request_disappearance_preserves_the_observed_frame_without_claiming_inc
         result.request_end = state;
         let result = result.as_ref().clone();
         let frame = ActivityFrameEvidence::new(&source, &borrowed(&rows), true).unwrap();
-        assert!(result.accepts_frame(&frame));
+        assert!(frame.accepts_focused_blocking(&result));
         assert_eq!(result.membership, FocusedRequestMembership::Observed);
         assert_eq!(
             ActivityEvidence::blocking_observations_for_engine(&rows, &source.target.engine()).unwrap().len(),
@@ -528,7 +551,7 @@ fn typed_graph_keys_survive_decoration_when_known_and_unknown_owners_share_a_dis
         owners: vec![ActivityWaitOwner::Session { id: "43".into(), generation: None }],
     });
     let frame = ActivityFrameEvidence::new(&source, &borrowed(&rows), true).unwrap();
-    assert!(result.accepts_frame(&frame));
+    assert!(frame.accepts_focused_blocking(&result));
     let graph = {
         let frame = &frame;
         crate::blocking::analyze_activity_in(
@@ -547,7 +570,7 @@ fn typed_graph_keys_survive_decoration_when_known_and_unknown_owners_share_a_dis
     assert!(chain.tree.children[0].context.is_some());
     assert_eq!(chain.waiters, 2);
     assert_eq!(graph.waiting, 2);
-    assert!(!result.has_complete_owner_context(&frame));
+    assert!(!frame.has_complete_owner_context(&result));
 }
 
 #[test]
@@ -571,12 +594,12 @@ fn a_same_session_relationship_keeps_both_requests_but_never_selects_an_owner_re
     let (_, checkpoint) = original_checkpoint(&result.focus);
     let result = result.as_ref().clone();
     let frame = ActivityFrameEvidence::new(&source, &borrowed(&rows), true).unwrap();
-    assert!(result.accepts_frame(&frame));
+    assert!(frame.accepts_focused_blocking(&result));
     let relationships = ActivityEvidence::blocking_observations_for_engine(&rows, &source.target.engine()).unwrap();
     assert_eq!(relationships.len(), 1);
     assert!(relationships[0].reports_waiter_session_id());
     assert!(relationships[0].owner_observed);
-    assert!(!result.has_complete_owner_context(&frame));
+    assert!(!frame.has_complete_owner_context(&result));
     assert!(
         {
             let frame = &frame;

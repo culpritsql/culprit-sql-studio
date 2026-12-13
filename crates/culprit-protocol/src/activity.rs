@@ -17,7 +17,9 @@ pub const ACTIVITY_SESSIONS_SOURCE: &str = "sessions";
 pub const MAX_ACTIVITY_FRAME_OBSERVATIONS: usize = 10_000;
 
 mod blocking;
+mod blocking_focus;
 pub use blocking::{LockWait, MAX_ACTIVITY_LOCK_RESOURCES, NativeBlockingOwnerContext, NativeRelationLockEdge};
+pub use blocking_focus::ActivityBlockingFocusResult;
 mod counters;
 pub use counters::{ActivityCounters, RequestResourceCounters};
 mod context;
