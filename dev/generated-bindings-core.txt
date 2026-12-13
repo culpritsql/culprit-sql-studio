@@ -43,11 +43,9 @@ CurrentRequestWorkProfile.ts
 CurrentRequestWorkSnapshot.ts DashboardLive.ts DataIoAccounting.ts
 DeclaredSample.ts
 DefinitionCoverage.ts
-DerivedCaller.ts
 DerivedDiagnosis.ts
 DerivedFinding.ts
-DerivedIncident.ts DerivedIncidentQuery.ts
-DerivedQueryIdentity.ts
+DerivedIncident.ts
 DiagnosticAnalysisIssue.ts DiagnosticAttemptReceipt.ts
 DiagnosticCaptureRef.ts
 DiagnosticEpisode.ts DiagnosticEvidenceRef.ts DiagnosticExecutionBinding.ts DiagnosticFocus.ts
