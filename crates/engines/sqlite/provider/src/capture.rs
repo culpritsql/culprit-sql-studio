@@ -8,9 +8,8 @@ use culprit_model::{DatabaseIdentity, Result};
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use culprit_read::ClientReadMetrics;
 use culprit_sqlite_knowledge::{
-    file::METADATA_TIMEOUT_MS,
-    reads::{self, FileDataset},
-    selected::Selection,
+    reads::FileDataset,
+    selected::{SelectedRead, Selection},
 };
 use std::time::Duration;
 
@@ -22,45 +21,49 @@ pub struct CapturedSelection {
 
 pub struct CaptureReader {
     reader: FileReader,
-    read: &'static reads::Read,
-    budget: CollectionBudget,
+    phase: CapturePhase,
     accounting: FileAccounting,
-    identity: Option<FileIdentity>,
+}
+
+enum CapturePhase {
+    Ready(SelectedRead),
+    Observed(FileIdentity),
+    Finished,
 }
 
 impl CaptureReader {
     pub(crate) fn new(reader: FileReader, dataset: FileDataset, budget: &CollectionBudget) -> Result<Self> {
-        budget.validate()?;
-        let read = reads::selected_read(dataset).ok_or_else(|| CollectionStop::InvalidPage.error())?;
+        let read = SelectedRead::new(dataset, budget)?;
         Ok(Self {
             reader,
-            read,
-            budget: budget.clone(),
-            accounting: FileAccounting::new(budget.max_queries),
-            identity: None,
+            accounting: FileAccounting::new(read.budget().max_queries),
+            phase: CapturePhase::Ready(read),
         })
     }
 
     pub async fn observe(&mut self) -> Result<CapturedSelection> {
+        let CapturePhase::Ready(read) = std::mem::replace(&mut self.phase, CapturePhase::Finished) else {
+            return Err(CollectionStop::InvalidPage.error());
+        };
         let path = self.reader.path().to_path_buf();
         let identity = tokio::task::spawn_blocking(move || FileIdentity::read(&path))
             .await
             .map_err(|_| crate::task_stopped())??;
-        let dataset = self.read.dataset;
-        let budget = self.budget.clone();
+        let source = read.source();
+        let timeout = Duration::from_millis(read.budget().statement_timeout_ms.into());
         let captured = self
             .reader
-            .with_accounting(metadata_timeout(&budget), self.accounting.clone(), move |conn, path, accounting| {
-                capture(conn, path, identity, dataset, &budget, accounting)
+            .with_accounting(timeout, self.accounting.clone(), move |conn, path, accounting| {
+                capture(conn, path, identity, read, accounting)
             })
             .await?;
         let database = captured.identity.database.clone();
-        self.identity = Some(captured.identity);
-        Ok(CapturedSelection { database, source: self.read.source, selection: captured.selection })
+        self.phase = CapturePhase::Observed(captured.identity);
+        Ok(CapturedSelection { database, source, selection: captured.selection })
     }
 
     pub fn file_unchanged(&self) -> bool {
-        self.identity.as_ref().is_some_and(|identity| identity.unchanged(self.reader.path()))
+        matches!(&self.phase, CapturePhase::Observed(identity) if identity.unchanged(self.reader.path()))
     }
 
     pub fn query_count(&self) -> u32 {
@@ -73,23 +76,5 @@ impl CaptureReader {
 
     pub fn shutdown(&self) -> SourceShutdown {
         self.reader.shutdown()
-    }
-}
-
-fn metadata_timeout(budget: &CollectionBudget) -> Duration {
-    Duration::from_millis(METADATA_TIMEOUT_MS.min(budget.statement_timeout_ms).min(budget.total_timeout_ms).into())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn native_metadata_reads_are_capped_by_the_file_policy_and_both_caller_deadlines() {
-        let mut budget = CollectionBudget::upper_limits();
-        assert_eq!(metadata_timeout(&budget), Duration::from_millis(250));
-        budget.statement_timeout_ms = 25;
-        assert_eq!(metadata_timeout(&budget), Duration::from_millis(25));
-        budget.total_timeout_ms = 10;
-        assert_eq!(metadata_timeout(&budget), Duration::from_millis(10));
     }
 }

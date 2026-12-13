@@ -5,22 +5,20 @@ use crate::{
     native::{self, CatalogReader},
 };
 use culprit_model::{Counter, Result};
-use culprit_protocol::CollectionBudget;
-use culprit_sqlite_knowledge::{reads::FileDataset, selected};
+use culprit_sqlite_knowledge::selected::{SelectedRead, Selection};
 use rusqlite::Connection;
 use std::path::Path;
 
 pub(crate) struct Captured {
     pub(crate) identity: FileIdentity,
-    pub(crate) selection: selected::Selection,
+    pub(crate) selection: Selection,
 }
 
 pub(crate) fn capture(
     conn: &mut Connection,
     path: &Path,
     identity: FileIdentity,
-    dataset: FileDataset,
-    budget: &CollectionBudget,
+    read: SelectedRead,
     accounting: crate::read::FileAccounting,
 ) -> Result<Captured> {
     identity.bound_to(conn, path)?;
@@ -28,10 +26,8 @@ pub(crate) fn capture(
         conn.transaction().map_err(|error| crate::map_error(&error))
     })?;
     let result = (|| {
-        let mut reader = CatalogReader::new(&tx, budget, accounting.clone());
-        let captured = selected::read(&mut reader, &identity.database, dataset, budget, || {
-            native::wal_bytes(path).map(Counter::new)
-        })?;
+        let mut reader = CatalogReader::new(&tx, read.budget(), accounting.clone());
+        let captured = read.capture(&mut reader, &identity.database, || native::wal_bytes(path).map(Counter::new))?;
         identity.bound_to(&tx, path)?;
         Ok::<_, culprit_model::Error>(captured)
     })();
