@@ -1095,6 +1095,15 @@ impl<
         }))
     }
 
+    pub fn change_capture_family(&self) -> Option<culprit_mssql_portable::capture::MssqlChangeCaptureFamily> {
+        use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
+        match self {
+            Self::MssqlCdc(_) => Some(MssqlChangeCaptureFamily::Cdc),
+            Self::MssqlChangeFeed(_) => Some(MssqlChangeCaptureFamily::ChangeFeed),
+            _ => None,
+        }
+    }
+
     pub fn is_jobs_scope(&self) -> bool {
         matches!(self, Self::MssqlAgentJobsScope { .. })
     }

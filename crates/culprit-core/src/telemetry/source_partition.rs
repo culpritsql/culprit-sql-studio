@@ -5,7 +5,6 @@ use super::{
     PagedCaptureHeader, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadExecutionScope,
     TelemetryCollection, same_time,
 };
-use crate::telemetry::NativeDataset;
 use culprit_model::{coverage::StateSourceCoverage, identity::SharedResourceKind, valid_digest};
 use culprit_mssql::resources::readable_history::MSSQL_READABLE_RESOURCE_HISTORY_SOURCE;
 use culprit_protocol::connection_control::COLLECTOR_CONNECTION_SOURCE;
@@ -107,16 +106,9 @@ impl CollectionDescription {
         if self.requires_operational_scope() {
             return false;
         }
-        let dataset_verdict = match self.observation.collection() {
-            TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(dataset))) => {
-                super::state::mssql::partition_verdict(dataset, self)
-            }
-            TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mysql(dataset))) => {
-                dataset.partition_verdict()
-            }
-            _ => None,
-        };
-        if let Some(valid) = dataset_verdict {
+        if let TelemetryCollection::Snapshot(SnapshotDataset::Native(dataset)) = self.observation.collection()
+            && let Some(valid) = dataset.partition_verdict(self)
+        {
             return valid;
         }
         if let SourceObservation::Snapshot {

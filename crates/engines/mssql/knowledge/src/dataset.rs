@@ -5,9 +5,20 @@ use culprit_protocol::{
     TelemetryStream,
 };
 
+use crate::resources::processor_capture::ProcessorRead;
+use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
+
 mod focus;
 pub use culprit_mssql_portable::capture::MssqlDataset;
 pub use focus::FocusedSelection;
+/// Additional evidence a read needs when it has no native scope attached.
+pub enum UnscopedRead {
+    Refused,
+    Processor(ProcessorRead),
+    ChangeCapture(MssqlChangeCaptureFamily),
+    Standard,
+}
+
 pub trait DatasetRules: Sized {
     fn incident_family(self) -> Option<IncidentFamily>;
     fn admits_incident_original(self) -> bool {
@@ -17,7 +28,7 @@ pub trait DatasetRules: Sized {
     fn streams(self) -> &'static [TelemetryStream];
     fn validate_plain_subject(self, subject: &CollectionSubject) -> Result<()>;
     fn permits_plain_capture(self) -> bool;
-    fn permits_target(self, target: &CollectionTarget) -> bool;
+    fn unscoped_read(self, target: &CollectionTarget, plain_snapshot: bool) -> UnscopedRead;
     fn is_commit_point(&self) -> bool;
 }
 
@@ -95,10 +106,22 @@ impl DatasetRules for MssqlDataset {
     fn permits_plain_capture(self) -> bool {
         !matches!(self, Self::CacheEntryMemory | Self::PageWaitTargets | Self::PageWaitWriters | Self::PageTaskHolders)
     }
-    fn permits_target(self, target: &CollectionTarget) -> bool {
-        !matches!(self, Self::WaitCounters)
-            || !matches!(target, CollectionTarget::Shared(pool)
-                if pool.engine == crate::ID && pool.kind == SharedResourceKind::Pool)
+    fn unscoped_read(self, target: &CollectionTarget, plain_snapshot: bool) -> UnscopedRead {
+        match self {
+            Self::WaitCounters
+                if matches!(target, CollectionTarget::Shared(pool)
+                if pool.engine == crate::ID && pool.kind == SharedResourceKind::Pool) =>
+            {
+                UnscopedRead::Refused
+            }
+            Self::ProcessCpu => UnscopedRead::Processor(ProcessorRead::ProcessCpu),
+            Self::NumaNodes => UnscopedRead::Processor(ProcessorRead::NumaNodes),
+            Self::Cdc => UnscopedRead::ChangeCapture(MssqlChangeCaptureFamily::Cdc),
+            Self::ChangeFeed => UnscopedRead::ChangeCapture(MssqlChangeCaptureFamily::ChangeFeed),
+            Self::SuspectPages | Self::DatabasePerformanceCounters | Self::BackupHistory => UnscopedRead::Refused,
+            Self::PageWaitTargets if plain_snapshot => UnscopedRead::Refused,
+            _ => UnscopedRead::Standard,
+        }
     }
 
     fn is_commit_point(&self) -> bool {

@@ -3,7 +3,16 @@
 use culprit_postgres_knowledge::source_question::DatasetRules as PostgresDatasetRules;
 
 use super::{CollectionDescription, Deserialize, Result, Serialize, SourceObservation, TS};
-use culprit_mssql::dataset::DatasetRules;
+#[cfg(test)]
+use culprit_model::{coverage::SourceState, error::ErrorCode};
+pub(super) use culprit_mssql::dataset::LocalResourceRead;
+use culprit_mssql::{
+    dataset::{DatasetRules, UnscopedRead},
+    resources::processor_capture::ProcessorRead,
+};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
+use culprit_postgres_portable::capture::PostgresDataset;
 use culprit_protocol::TelemetryStream;
 #[cfg(test)]
 use {
@@ -15,14 +24,6 @@ use {
     },
     culprit_protocol::{CollectionBudget, NativeReadContext, SourcePartition},
 };
-pub(in crate::telemetry) mod mssql;
-#[cfg(test)]
-use culprit_model::{coverage::SourceState, error::ErrorCode};
-pub(super) use culprit_mssql::dataset::LocalResourceRead;
-use culprit_mssql_portable::capture::MssqlDataset;
-use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
-use culprit_postgres_portable::capture::PostgresDataset;
-pub use mssql::is_cached_runtime;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -63,6 +64,47 @@ impl NativeDataset {
             Self::Mssql(dataset) => Some(dataset),
             _ => None,
         }
+    }
+
+    pub(super) fn partition_verdict(self, source: &CollectionDescription) -> Option<bool> {
+        match self {
+            Self::Mssql(dataset) => {
+                let plain = matches!(source.observation, SourceObservation::Snapshot { header: None, scope: None, .. });
+                match dataset.unscoped_read(&source.target, plain) {
+                    UnscopedRead::Refused => Some(false),
+                    UnscopedRead::Processor(read) => Some(source.matches_processor_read(read)),
+                    UnscopedRead::ChangeCapture(_) | UnscopedRead::Standard => None,
+                }
+            }
+            Self::Mysql(dataset) => dataset.partition_verdict(),
+            Self::Postgres(_) => None,
+        }
+    }
+
+    pub(super) fn unscoped_row_verdict(
+        self,
+        row: &crate::Observation,
+        source: &CollectionDescription,
+    ) -> Result<Option<bool>> {
+        use crate::ObservationBody;
+        use culprit_mssql::resources::numa_nodes::numa_node_candidate;
+
+        let Self::Mssql(dataset) = self else { return Ok(None) };
+        let accepted = match dataset.unscoped_read(&source.target, true) {
+            UnscopedRead::Refused => false,
+            UnscopedRead::Processor(ProcessorRead::ProcessCpu) => super::cpu_profile_observation_fits(row, source),
+            UnscopedRead::Processor(ProcessorRead::NumaNodes) => {
+                matches!(&row.body, ObservationBody::CounterSet(sample) if numa_node_candidate(sample))
+                    && super::unscoped_operational_row_fits(row, source)?
+            }
+            UnscopedRead::ChangeCapture(family) => {
+                matches!(&row.body, ObservationBody::Engine(crate::facts::EngineFact::Mssql(fact))
+                    if fact.change_capture_family() == Some(family))
+                    && super::unscoped_operational_row_fits(row, source)?
+            }
+            UnscopedRead::Standard => super::unscoped_operational_row_fits(row, source)?,
+        };
+        Ok(Some(accepted))
     }
 
     fn admission_owner(&self) -> Option<culprit_model::EngineId> {
