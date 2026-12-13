@@ -21,6 +21,7 @@ pub mod tables;
 pub mod constraints;
 pub mod foreign_keys;
 pub mod partitions;
+pub mod settings;
 pub mod statistics;
 pub mod triggers;
 pub mod visibility;

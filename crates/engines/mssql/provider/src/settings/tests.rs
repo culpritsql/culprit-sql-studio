@@ -2,7 +2,12 @@ pub(crate) mod probe_coverage;
 pub(crate) mod query_store;
 use super::*;
 use crate::resources::test_support::{FakeRead, replace};
+use crate::{
+    read::ReadError,
+    value::{Rec, Val},
+};
 use culprit_model::{Coverage, DatabaseIdentity, SourceState};
+use culprit_mssql_knowledge::query_store::options::OptionNature;
 use culprit_protocol::{CollectionTarget, SourceShutdown};
 
 pub(crate) fn database() -> Rec {
