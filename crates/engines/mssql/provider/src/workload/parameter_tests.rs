@@ -71,14 +71,8 @@ async fn supplementary_compiled_values_require_the_original_query_and_plan_lifet
     let query = &result.workload.queries[0];
     assert_eq!(query.executions, 4.0);
     assert_eq!(query.total_time_ms, 6.0);
-    assert_eq!(
-        query.plans.iter().find(|plan| plan.runtime.id == "4").unwrap().runtime.compiled.as_deref(),
-        Some("@p = (2)")
-    );
-    assert_eq!(
-        query.plans.iter().find(|plan| plan.runtime.id == "5").unwrap().runtime.compiled.as_deref(),
-        Some("@p = (999)")
-    );
+    assert_eq!(query.plans.iter().find(|plan| plan.id == "4").unwrap().compiled.as_deref(), Some("@p = (2)"));
+    assert_eq!(query.plans.iter().find(|plan| plan.id == "5").unwrap().compiled.as_deref(), Some("@p = (999)"));
     assert_eq!(reader.queries(), 13);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
@@ -101,9 +95,9 @@ async fn captured_plan_parameters_do_not_get_assigned_to_the_heaviest_replaced_p
     let result = from_query_store(&mut reader, &options()).await.unwrap();
     let query = &result.workload.queries[0];
     assert_eq!(query.plan_id.as_deref(), Some("5"));
-    assert_eq!(query.plans[0].runtime.id, "4", "runtime ordering remains unchanged");
-    assert_eq!(query.plans[0].runtime.compiled.as_deref(), Some("@p = (2)"));
-    assert_eq!(query.plans[1].runtime.compiled.as_deref(), Some("@p = (999)"));
+    assert_eq!(query.plans[0].id, "4", "runtime ordering remains unchanged");
+    assert_eq!(query.plans[0].compiled.as_deref(), Some("@p = (2)"));
+    assert_eq!(query.plans[1].compiled.as_deref(), Some("@p = (999)"));
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 
@@ -132,7 +126,7 @@ async fn unavailable_supplementary_text_does_not_invent_parameters_or_discard_ru
         let mut reader = Reader::new(FakeRead::new(two_plans(definition)));
         let result = from_query_store(&mut reader, &options()).await.unwrap();
         assert_eq!(result.workload.queries[0].plans.len(), 2);
-        assert_eq!(result.workload.queries[0].plans[1].runtime.compiled, None);
+        assert_eq!(result.workload.queries[0].plans[1].compiled, None);
         assert_eq!(result.workload.total_time_ms, 6.0);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
@@ -154,7 +148,7 @@ async fn selected_child_resolves_dispatcher_without_parent_runtime_and_never_rec
     assert_eq!(result.workload.total_executions, 2.0);
     assert_eq!(result.workload.total_time_ms, 4.0);
     assert_eq!(query.plans.len(), 1);
-    assert_eq!(query.plans[0].runtime.executions, 2.0);
+    assert_eq!(query.plans[0].executions, 2.0);
     assert_eq!(query.costs.as_ref().unwrap().measurements.failed, Some(1.0));
     assert_eq!(reader.queries(), 11, "family metadata shares the original definition read");
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);

@@ -158,6 +158,8 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::actual::NodeState::export(&config)?;
     crate::workload::Timeline::export(&config)?;
     crate::workload::TimelineSource::export(&config)?;
+    crate::workload::NoRemoteReads::export(&config)?;
+    crate::workload::PlanVariant::<crate::workload::NoRemoteReads>::export(&config)?;
     crate::workload::QueryTrend::export(&config)?;
     crate::workload::Spread::export(&config)?;
     crate::workload::StatementCost::export(&config)?;

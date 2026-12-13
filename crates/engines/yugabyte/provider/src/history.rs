@@ -104,6 +104,7 @@ pub async fn collect(session: &mut impl NoticeRead, probe: &Probe, workload: &mu
             compiled: None,
             cpu_time_ms: None,
             logical_reads: None,
+            page_server_reads: None,
         });
     }
     for q in &mut workload.queries {

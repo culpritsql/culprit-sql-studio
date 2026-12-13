@@ -1,30 +1,16 @@
 //! Bind the portable timeline-regression diagnosis to Core's registered check slot.
 
+use crate::Finding;
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::analysis::support::query_handle_of;
-use crate::{Finding, PlanVariant};
 use culprit_check_kit::Scan;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
-use culprit_checks::regression::{PlanVariantTiming, RegressionDiagnosis};
+use culprit_checks::regression::RegressionDiagnosis;
 use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::{Result, t};
 
 #[cfg(test)]
 pub(crate) use culprit_checks::regression::{short_when, when_phrase};
-
-impl PlanVariantTiming for PlanVariant {
-    fn executions(&self) -> f64 {
-        self.executions
-    }
-
-    fn mean_time_ms(&self) -> f64 {
-        self.mean_time_ms
-    }
-
-    fn first_seen(&self) -> Option<&str> {
-        self.first_seen.as_deref()
-    }
-}
 
 pub fn regression_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {

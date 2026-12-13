@@ -255,6 +255,7 @@ fn snapshot_base_assesses_all_portable_query_measures_from_actual_fields() {
             compiled: None,
             cpu_time_ms: None,
             logical_reads: None,
+            page_server_reads: None,
         },
         PlanVariant {
             native_identity: None,
@@ -271,6 +272,7 @@ fn snapshot_base_assesses_all_portable_query_measures_from_actual_fields() {
             compiled: None,
             cpu_time_ms: None,
             logical_reads: None,
+            page_server_reads: None,
         },
     ];
     q.costs = Some(QueryCosts {

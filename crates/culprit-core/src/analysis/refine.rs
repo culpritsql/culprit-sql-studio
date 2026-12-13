@@ -7,8 +7,8 @@ use crate::{Finding, FindingFacts, QueryStat, SnapshotDraft as Snapshot};
 #[cfg(test)]
 use culprit_checks::refine::longest_return;
 use culprit_checks::refine::{
-    BUILTIN_POLICIES, PortableFacts, RefinableFinding, RefineContext, RefineHost, RefinePlanVariant, RefinePolicy,
-    RefineQueryCosts, RefineSnapshot, RefineTable, RefinementInputs, RetentionSlotProof,
+    BUILTIN_POLICIES, PortableFacts, RefinableFinding, RefineContext, RefineHost, RefinePolicy, RefineQueryCosts,
+    RefineSnapshot, RefineTable, RefinementInputs, RetentionSlotProof,
 };
 #[cfg(test)]
 use culprit_model::finding::{FindingCause, SubjectKind};
@@ -73,12 +73,6 @@ impl RefinableFinding for Finding {
 impl RefineQueryCosts for crate::signals::QueryCosts {
     fn log_bytes(&self) -> Option<f64> {
         self.log_bytes
-    }
-}
-
-impl RefinePlanVariant for crate::PlanVariant {
-    fn logical_reads(&self) -> Option<f64> {
-        self.logical_reads
     }
 }
 
