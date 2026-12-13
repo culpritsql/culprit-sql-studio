@@ -5067,6 +5067,9 @@ class SemanticBoundaryTests(unittest.TestCase):
         host = "crates/culprit-workspace/src/registry/mssql.rs"
         projection = "crates/culprit-core/src/facts/mssql/current_work_capture.rs"
         self.assert_frozen_dataset_route("CurrentRequestWork", (
+            (host, "TelemetryRequest::Ordinary(request)", "TelemetryRequest::Other(request)"),
+            (host, "self.ordinary_source(request)", "self.unregistered_source(request)"),
+            (host, "self.ordinary_source(request)", "self.ordinary_source(other)"),
             ("crates/culprit-workspace/src/registry/mssql/recipes.rs", "Constructor::Frozen(MssqlFrozenKind::CurrentRequestWork)",
              "Constructor::Frozen(MssqlFrozenKind::Other)"),
             (host, "self.current_work_source(&request", "self.other_source(&request"),

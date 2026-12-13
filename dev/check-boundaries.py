@@ -1485,7 +1485,12 @@ def installed_frozen_datasets(root, engine, rust):
     if not re.search(r"Constructor::Frozen\(kind\)\s*=>\s*\w+::Frozen\(kind,\s*bounded\)", recipes):
         return set()
     adapter = syntax(workspace / f"{engine}.rs")
-    dispatch = rust_function_body(adapter, "telemetry_source")
+    source = rust_function_body(adapter, "telemetry_source")
+    # Only a delegate reached by the ordinary request arm can own a frozen dataset.
+    route = re.search(r"\bTelemetryRequest::Ordinary\((\w+)\)\s*=>\s*self\.(\w+)\(\1\)\s*,", source)
+    if not route:
+        return set()
+    dispatch = rust_function_body(adapter, route[2])
     if not re.search(r"\bmatch (?:\w+::)*plan_collection\(request\)\?\s*\{", dispatch):
         return set()
     projections = [syntax(path) for path in owners.glob("*_capture.rs")]
