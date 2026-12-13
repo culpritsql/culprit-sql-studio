@@ -56,6 +56,7 @@ pub mod sql_parameter;
 pub mod sql_time;
 pub mod stale_statistics;
 pub mod statement_family;
+pub mod statement_origin;
 pub mod storage_file_census;
 pub mod suspect_pages;
 pub mod synthesis;

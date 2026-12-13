@@ -51,3 +51,21 @@ pub(crate) fn catalog_clock_is_checkdb_sentinel(value: &str) -> Option<bool> {
     let sentinel = culprit_model::parse_utc_instant("1900-01-01T00:00:00Z").ok()?;
     Some(time == sentinel)
 }
+
+/// SQL Server's datetime identities are local native values, not UTC instants. Preserve ticks without inventing a zone.
+pub fn native_time(value: &str) -> culprit_model::Result<String> {
+    use chrono::Timelike;
+    let value =
+        chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f").map_err(|_| crate::row::invalid_data())?;
+    const NANOS_PER_NATIVE_TICK: u32 = 100;
+    if !value.nanosecond().is_multiple_of(NANOS_PER_NATIVE_TICK) {
+        return Err(crate::row::invalid_data());
+    }
+    Ok(format!("{}.{:07}", value.format("%Y-%m-%dT%H:%M:%S"), value.nanosecond() / NANOS_PER_NATIVE_TICK))
+}
+
+/// Compare the same native precision captured by `CAST(... AS datetime2)`. Parsing the canonical
+/// seven-digit identity as datetime can fail, and rounding it can accept a different native identity.
+pub fn native_time_matches(column: &str, parameter: &str) -> String {
+    format!("CAST({column} AS datetime2(7))=CONVERT(datetime2(7),{parameter},126)")
+}
