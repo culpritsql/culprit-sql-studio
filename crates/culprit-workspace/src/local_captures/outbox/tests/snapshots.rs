@@ -126,7 +126,15 @@ async fn every_new_snapshot_report_retains_one_exact_original_without_source_wor
             }
             LocalCapturedAnalysis::Mssql(crate::MssqlCapturedAnalysis::WaitCounters(value)) => {
                 let read = value.read();
-                assert!(read.read_complete && read.is_valid_for(source.target.engine()));
+                assert!(read.read_complete);
+                assert!(culprit_core::telemetry::checked_wait_counters(read, &source.target.engine()).is_some());
+                assert!(
+                    culprit_core::telemetry::checked_wait_counters(
+                        read,
+                        &culprit_portable_roster::engine_ids::POSTGRES
+                    )
+                    .is_none()
+                );
                 assert_eq!(value.bytes_read(), fixture.original_bytes());
                 assert_eq!(value.collected_from(), fixture.manifest.started_at);
                 assert_eq!(Some(value.collected_until()), fixture.manifest.finished_at.as_deref());
