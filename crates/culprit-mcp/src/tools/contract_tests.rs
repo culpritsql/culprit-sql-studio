@@ -1106,6 +1106,35 @@ async fn dialect_checks_only_admit_sql_for_the_actual_visible_engine() {
 }
 
 #[tokio::test]
+async fn admitted_sql_requires_the_key_before_approval_or_provider_work() {
+    // This host has an existing, unprovisioned workspace and rejects every source read.
+    let host = Host::new();
+    let server = host.standard_server_with_warehouse();
+    add_shop(&server);
+    server.ws.set_agent_access("shop", AgentAccess::Query).unwrap();
+
+    for tool in ["explain", "plan_insights", "run_query"] {
+        let args = json!({"connection":"shop", "sql":format!("SELECT '{PRIVATE}'")});
+        let reply = server.handle("contract", tool, args.as_object().unwrap().clone()).await;
+        assert_eq!(reply.is_error, Some(true), "{tool}");
+        let error = &body(&reply)["error"];
+        assert_eq!(error["code"], "permission_denied", "{tool}");
+        assert_eq!(error["message"], culprit_model::t!("engine.secrets.redaction_key_unavailable"), "{tool}");
+        let row = server.ws.audit_log(1).unwrap().pop().unwrap();
+        assert_eq!(row.outcome, AuditOutcome::Denied);
+        assert_eq!(row.tool, tool);
+        assert_eq!(row.connection.as_deref(), Some("shop"));
+        assert_eq!(row.message.as_deref(), Some("permission_denied: engine.secrets.redaction_key_unavailable"));
+        assert!(row.sql.is_none() && row.sql_len.is_none() && row.sql_fingerprint.is_none());
+        assert!(row.with_indexes.is_none());
+        assert!(!serde_json::to_string(&row).unwrap().contains(PRIVATE));
+        assert!(!serde_json::to_string(&reply).unwrap().contains(PRIVATE));
+    }
+    assert!(server.ws.pending_approvals().unwrap().is_empty());
+    host.assert_source_free();
+}
+
+#[tokio::test]
 async fn excluded_visible_sql_never_reaches_dialect_validation_or_audit_statement() {
     use culprit_workspace::Workspace;
     use std::sync::Arc;
