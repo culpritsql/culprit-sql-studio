@@ -2,7 +2,7 @@ use super::*;
 use crate::capture_fixtures::{
     baseline_profile::baseline_profile_expectation, source_partitions::replica_activity_evidence_cases,
 };
-use culprit_core::telemetry::CollectionSelection;
+use culprit_core::telemetry::{CollectionSelection, RecipeCostScope};
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_portable_roster::engine_ids;
