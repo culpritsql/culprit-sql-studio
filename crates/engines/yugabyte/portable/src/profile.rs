@@ -304,6 +304,7 @@ pub(crate) static CATALOG: CatalogProfile = CatalogProfile {
 };
 
 pub(crate) static CAPABILITIES: CapabilityProfile = CapabilityProfile {
+    query_log_status: None,
     index_write_accounting: IndexWriteAccounting::Changes,
     uuid_storage: Some(UuidStorage { data_type: "uuid", cost_context: "yugabyte" }),
     evidence_presentation: EvidenceValues {

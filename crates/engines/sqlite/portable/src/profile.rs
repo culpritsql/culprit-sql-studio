@@ -221,6 +221,7 @@ static CATALOG: CatalogProfile = CatalogProfile {
 
 static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     capability_labels: &[],
+    query_log_status: Some(crate::query_log::status),
     index_write_accounting: IndexWriteAccounting::Changes,
     uuid_storage: None,
     evidence_presentation: EvidenceValues {

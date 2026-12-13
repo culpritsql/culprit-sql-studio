@@ -24,8 +24,7 @@ fn analyze_log(code: Value) -> Report {
         })
         .to_string(),
     ];
-    let mut reader = culprit_querylog::Reader::detect_with_grammar(lines.iter().map(String::as_str), owner.grammar())
-        .expect("JSON log");
+    let mut reader = culprit_querylog::Reader::detect_for(lines.iter().map(String::as_str), owner).expect("JSON log");
     let format = reader.format();
     for line in &lines {
         reader.line(line);

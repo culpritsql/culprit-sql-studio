@@ -5,7 +5,11 @@ use super::{duration_ms, starts_like_sql};
 use crate::{Entry, Format, Moment};
 use serde_json::Value;
 
-pub struct JsonLines;
+use culprit_model::profile::{QueryLogDecoder, QueryLogStatus};
+
+pub(super) struct JsonLines {
+    pub(super) decode_status: Option<QueryLogDecoder>,
+}
 
 impl Format for JsonLines {
     fn name(&self) -> &'static str {
@@ -13,11 +17,11 @@ impl Format for JsonLines {
     }
 
     fn recognizes(&self, line: &str) -> bool {
-        entry(line).is_some_and(|e| e.ms.is_finite() && e.ms >= 0.0)
+        self.entry(line).is_some_and(|e| e.ms.is_finite() && e.ms >= 0.0)
     }
 
     fn line(&mut self, line: &str, out: &mut Vec<Entry>) {
-        if let Some(e) = entry(line) {
+        if let Some(e) = self.entry(line) {
             out.push(e);
         }
     }
@@ -70,105 +74,84 @@ fn moment_from_epoch_number(n: f64) -> Option<Moment> {
     }
 }
 
-fn is_non_ok_error(v: &&Value) -> bool {
-    !v.is_null()
-        && **v != Value::Bool(false)
-        && v.as_u64() != Some(0)
-        && v.as_str().is_none_or(|s| {
-            let u = s.trim().to_ascii_uppercase();
-            !u.is_empty()
-                && !matches!(
-                    u.as_str(),
-                    "0" | "00000" | "SQLITE_OK" | "OK" | "STATUS_CODE_OK" | "UNSET" | "STATUS_CODE_UNSET" | "NO_ERROR"
-                )
-        })
-        && v.as_object().is_none_or(|o| !o.is_empty())
-}
-
-fn entry(line: &str) -> Option<Entry> {
-    let t = line.trim();
-    if !t.starts_with('{') {
-        return None;
-    }
-    let v: Value = serde_json::from_str(t).ok()?;
-    let sql = ["sql", "query", "statement"].iter().find_map(|k| lookup(&v, k)?.as_str())?.to_string();
-    if !starts_like_sql(&sql) {
-        return None;
-    }
-    let raw_error = lookup(&v, "error_code")
-        .filter(is_non_ok_error)
-        .or_else(|| v.pointer("/error/code").filter(is_non_ok_error))
-        .or_else(|| lookup(&v, "error").filter(is_non_ok_error));
-    let error_code = raw_error.map(|value| {
-        let code = value
-            .as_str()
-            .map(|code| code.trim().to_ascii_uppercase())
-            .or_else(|| value.as_u64().map(|n| n.to_string()))
-            .unwrap_or_default();
-        match code.as_str() {
-            "SQLITE_BUSY" | "5" => "SQLITE_BUSY",
-            "SQLITE_LOCKED" | "6" => "SQLITE_LOCKED",
-            "SQLITE_BUSY_SNAPSHOT" | "517" => "SQLITE_BUSY_SNAPSHOT",
-            "SQLITE_CONSTRAINT" | "19" => "SQLITE_CONSTRAINT",
-            "SQLITE_FULL" | "13" => "SQLITE_FULL",
-            "SQLITE_READONLY" | "8" => "SQLITE_READONLY",
-            // Keep the native allocation failures distinct before reducing extended I/O error families.
-            // https://www.sqlite.org/rescode.html#nomem
-            "SQLITE_NOMEM" | "7" => "SQLITE_NOMEM",
-            "SQLITE_IOERR_NOMEM" | "3082" => "SQLITE_IOERR_NOMEM",
-            "SQLITE_IOERR" | "10" => "SQLITE_IOERR",
-            "SQLITE_CORRUPT" | "11" => "SQLITE_CORRUPT",
-            c if c.contains("SQLITE_CONSTRAINT") => "SQLITE_CONSTRAINT",
-            c if c.contains("SQLITE_READONLY") => "SQLITE_READONLY",
-            c if c.contains("SQLITE_IOERR") => "SQLITE_IOERR",
-            c if c.contains("SQLITE_BUSY_SNAPSHOT") => "SQLITE_BUSY_SNAPSHOT",
-            c if c.contains("SQLITE_BUSY") || c.contains("DATABASE IS LOCKED") => "SQLITE_BUSY",
-            c if c.contains("SQLITE_LOCKED") => "SQLITE_LOCKED",
-            c if c.contains("SQLITE_FULL") => "SQLITE_FULL",
-            c if c.contains("SQLITE_CORRUPT") => "SQLITE_CORRUPT",
-            c if c.parse::<i32>().is_ok_and(|n| n > 255) => match c.parse::<i32>().unwrap_or(0) & 255 {
-                5 => "SQLITE_BUSY",
-                6 => "SQLITE_LOCKED",
-                7 => "SQLITE_NOMEM",
-                19 => "SQLITE_CONSTRAINT",
-                8 => "SQLITE_READONLY",
-                10 => "SQLITE_IOERR",
-                11 => "SQLITE_CORRUPT",
-                _ => "Logged SQL error",
-            },
-            _ => "Logged SQL error",
+impl JsonLines {
+    fn failure(&self, value: &Value) -> Option<&'static str> {
+        let code = match value {
+            Value::Null | Value::Bool(false) => return None,
+            Value::Object(object) if object.is_empty() => return None,
+            Value::String(value) => value.trim().to_ascii_uppercase(),
+            Value::Number(number) => number.to_string(),
+            _ => String::new(),
+        };
+        if matches!(value, Value::String(_) | Value::Number(_))
+            && matches!(
+                code.as_str(),
+                "" | "0" | "00000" | "OK" | "STATUS_CODE_OK" | "UNSET" | "STATUS_CODE_UNSET" | "NO_ERROR"
+            )
+        {
+            return None;
         }
-    });
-    let timed_ms = ["ms", "duration_ms", "elapsed_ms", "time_ms", "query_time_ms", "durationMs", "elapsedMs"]
-        .iter()
-        .find_map(|k| number_value(lookup(&v, k)?))
-        .or_else(|| {
-            ["duration_us", "elapsed_us", "time_us"]
-                .iter()
-                .find_map(|k| number_value(lookup(&v, k)?).map(|us| us / 1_000.0))
-        })
-        .or_else(|| {
-            ["duration_ns", "elapsed_ns", "durationNano"]
-                .iter()
-                .find_map(|k| number_value(lookup(&v, k)?).map(|ns| ns / 1_000_000.0))
-        })
-        .or_else(|| ["duration", "elapsed"].iter().find_map(|k| duration_ms(lookup(&v, k)?.as_str()?)))
-        .filter(|ms| ms.is_finite() && *ms >= 0.0);
-    let ms = timed_ms.or_else(|| error_code.map(|_| f64::NAN))?;
-    let at = ["at", "ts", "timestamp", "time"].iter().find_map(|k| moment_from_value(lookup(&v, k)?));
-    // A distributed trace can contain several requests; only an explicit request identifier groups calls by request.
-    let request_id = ["request_id", "requestId", "http.request_id"]
-        .iter()
-        .find_map(|k| lookup(&v, k)?.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && !s.chars().all(|c| c == '0' || c == '-'))
-        .map(str::to_string);
-    Some(Entry { sql, ms, at, error_code, request_id })
+        match self.decode_status.map(|decode| decode(&code)) {
+            Some(QueryLogStatus::Success) => None,
+            Some(QueryLogStatus::Failure(name)) => Some(name),
+            Some(QueryLogStatus::Unknown) | None => Some("Logged SQL error"),
+        }
+    }
+
+    fn entry(&self, line: &str) -> Option<Entry> {
+        let t = line.trim();
+        if !t.starts_with('{') {
+            return None;
+        }
+        let v: Value = serde_json::from_str(t).ok()?;
+        let sql = ["sql", "query", "statement"].iter().find_map(|k| lookup(&v, k)?.as_str())?.to_string();
+        if !starts_like_sql(&sql) {
+            return None;
+        }
+        let error_code = lookup(&v, "error_code")
+            .and_then(|value| self.failure(value))
+            .or_else(|| lookup(&v, "error").and_then(|value| self.failure(value.get("code").unwrap_or(value))));
+        let timed_ms = ["ms", "duration_ms", "elapsed_ms", "time_ms", "query_time_ms", "durationMs", "elapsedMs"]
+            .iter()
+            .find_map(|k| number_value(lookup(&v, k)?))
+            .or_else(|| {
+                ["duration_us", "elapsed_us", "time_us"]
+                    .iter()
+                    .find_map(|k| number_value(lookup(&v, k)?).map(|us| us / 1_000.0))
+            })
+            .or_else(|| {
+                ["duration_ns", "elapsed_ns", "durationNano"]
+                    .iter()
+                    .find_map(|k| number_value(lookup(&v, k)?).map(|ns| ns / 1_000_000.0))
+            })
+            .or_else(|| ["duration", "elapsed"].iter().find_map(|k| duration_ms(lookup(&v, k)?.as_str()?)))
+            .filter(|ms| ms.is_finite() && *ms >= 0.0);
+        let ms = timed_ms.or_else(|| error_code.map(|_| f64::NAN))?;
+        let at = ["at", "ts", "timestamp", "time"].iter().find_map(|k| moment_from_value(lookup(&v, k)?));
+        // A distributed trace can contain several requests; only an explicit request identifier groups calls by request.
+        let request_id = ["request_id", "requestId", "http.request_id"]
+            .iter()
+            .find_map(|k| lookup(&v, k)?.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.chars().all(|c| c == '0' || c == '-'))
+            .map(str::to_string);
+        Some(Entry { sql, ms, at, error_code, request_id })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sqlite() -> JsonLines {
+        let roster = culprit_portable_roster::builtin_roster();
+        let owner = roster.require(&culprit_portable_roster::engine_ids::SQLITE).unwrap();
+        JsonLines { decode_status: owner.spec().capabilities.query_log_status }
+    }
+
+    fn entry(line: &str) -> Option<Entry> {
+        sqlite().entry(line)
+    }
 
     #[test]
     fn native_allocation_codes_preserve_symbolic_numeric_and_extended_meaning_without_a_fake_duration() {
@@ -193,6 +176,14 @@ mod tests {
             assert_eq!(entry.error_code, Some(expected));
             assert!(entry.ms.is_nan(), "an untimed allocation failure is not an instant execution");
             assert!(entry.at.is_some_and(|time| time.zoned));
+        }
+    }
+
+    #[test]
+    fn nested_success_does_not_turn_into_a_failure_of_the_enclosing_object() {
+        for code in [serde_json::json!(0), serde_json::json!("SQLITE_OK"), serde_json::json!("STATUS_CODE_OK")] {
+            let line = serde_json::json!({"sql": "SELECT 1", "ms": 1.0, "error": {"code": code}}).to_string();
+            assert_eq!(entry(&line).unwrap().error_code, None);
         }
     }
 
@@ -229,9 +220,9 @@ mod tests {
         assert!(entry(r#"{"query": "select red shoes", "duration_ms": 12.0}"#).is_none());
         assert!(entry(r#"{"statement": "update profile settings", "ms": 5.0}"#).is_none());
         // Recognition requires both a SQL statement and a non-negative duration.
-        assert!(JsonLines.recognizes(r#"{"sql": "SELECT * FROM orders", "ms": 1.2}"#));
-        assert!(!JsonLines.recognizes(r#"{"sql": "SELECT * FROM orders"}"#));
-        assert!(!JsonLines.recognizes(r#"{"sql": "INSERT INTO orders(id) VALUES (1)", "error_code": 5}"#));
+        assert!(sqlite().recognizes(r#"{"sql": "SELECT * FROM orders", "ms": 1.2}"#));
+        assert!(!sqlite().recognizes(r#"{"sql": "SELECT * FROM orders"}"#));
+        assert!(!sqlite().recognizes(r#"{"sql": "INSERT INTO orders(id) VALUES (1)", "error_code": 5}"#));
     }
 
     #[test]
@@ -291,9 +282,9 @@ mod tests {
             r#"{"sql":"SELECT * FROM orders","start_time":"2026-10-15T12:00:00Z","end_time":"2026-10-15T12:00:01Z"}"#,
             r#"{"sql":"SELECT * FROM orders","status":{"code":"STATUS_CODE_ERROR","message":"database is locked"}}"#,
         ] {
-            assert!(!JsonLines.recognizes(line), "{line}");
+            assert!(!sqlite().recognizes(line), "{line}");
             let mut observed = Vec::new();
-            JsonLines.line(line, &mut observed);
+            sqlite().line(line, &mut observed);
             assert!(observed.is_empty(), "a recognized ordinary log must not admit a later span: {line}");
         }
     }

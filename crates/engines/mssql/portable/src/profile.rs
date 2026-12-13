@@ -384,6 +384,7 @@ static CATALOG: CatalogProfile = CatalogProfile {
 
 static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     capability_labels: &[(Capability::IntervalHistory, catalog_key!("core.model.capability.query_store"))],
+    query_log_status: None,
     index_write_accounting: IndexWriteAccounting::Statements,
     uuid_storage: Some(UuidStorage { data_type: "uniqueidentifier", cost_context: "mssql" }),
     evidence_presentation: EvidenceValues {

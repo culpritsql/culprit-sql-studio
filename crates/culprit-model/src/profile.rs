@@ -431,7 +431,18 @@ pub struct CatalogProfile {
     pub fk_type_affinity: fn(&str) -> Option<&'static str>,
 }
 
+/// Only an engine can assign native meaning to a status from an application log.
+pub enum QueryLogStatus {
+    Success,
+    Failure(&'static str),
+    Unknown,
+}
+
+/// The reader passes a trimmed, uppercase status string or decimal error number.
+pub type QueryLogDecoder = fn(&str) -> QueryLogStatus;
+
 pub struct CapabilityProfile {
+    pub query_log_status: Option<QueryLogDecoder>,
     pub index_write_accounting: IndexWriteAccounting,
     pub uuid_storage: Option<UuidStorage>,
     pub evidence_presentation: EvidenceValues,

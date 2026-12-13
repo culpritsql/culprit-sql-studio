@@ -67,6 +67,13 @@ const MAX_REQUEST_IDS: usize = 64_000;
 
 /// The format whose lines `sample` holds most of, if `sample` yields at least one SQL statement with a duration.
 pub fn detect<'a>(sample: impl IntoIterator<Item = &'a str>) -> Option<Box<dyn Format>> {
+    detect_format(sample, None)
+}
+
+fn detect_format<'a>(
+    sample: impl IntoIterator<Item = &'a str>,
+    decoder: Option<culprit_model::profile::QueryLogDecoder>,
+) -> Option<Box<dyn Format>> {
     let mut bytes = 0usize;
     let lines: Vec<&str> = sample
         .into_iter()
@@ -76,7 +83,7 @@ pub fn detect<'a>(sample: impl IntoIterator<Item = &'a str>) -> Option<Box<dyn F
             bytes <= 4 * 1024 * 1024
         })
         .collect();
-    let winner = formats()
+    let winner = formats::for_log(decoder)
         .into_iter()
         .enumerate()
         .filter_map(|(index, mut f)| {
@@ -94,7 +101,7 @@ pub fn detect<'a>(sample: impl IntoIterator<Item = &'a str>) -> Option<Box<dyn F
         })
         .max_by_key(|(hits, _)| *hits)
         .map(|(_, index)| index)?;
-    formats().into_iter().nth(winner)
+    formats::for_log(decoder).into_iter().nth(winner)
 }
 
 /// Statements grouped by shape as they arrive.
@@ -402,11 +409,12 @@ pub struct Reader {
 }
 
 impl Reader {
-    pub fn detect_with_grammar<'a>(
+    pub fn detect_for<'a>(
         sample: impl IntoIterator<Item = &'a str>,
-        grammar: &'static GrammarProfile,
+        engine: culprit_model::ResolvedEngine,
     ) -> Option<Self> {
-        Some(Self { format: detect(sample)?, aggregator: Aggregator::with_grammar(grammar), out: Vec::new() })
+        let format = detect_format(sample, engine.spec().capabilities.query_log_status)?;
+        Some(Self { format, aggregator: Aggregator::with_grammar(engine.grammar()), out: Vec::new() })
     }
 
     /// The format's name: "Rails".
@@ -452,23 +460,18 @@ impl Reader {
 
 #[cfg(test)]
 mod budget_tests {
-    use culprit_model::dialect::grammar::GrammarProfile;
 
     use super::*;
     use culprit_portable_roster::engine_ids;
 
-    fn sqlite_grammar() -> &'static GrammarProfile {
-        culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE])
-            .unwrap()
-            .require(&engine_ids::SQLITE)
-            .unwrap()
-            .grammar()
+    fn sqlite() -> culprit_model::ResolvedEngine {
+        culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap().require(&engine_ids::SQLITE).unwrap()
     }
 
     #[test]
     fn finite_durations_cannot_overflow_report_totals() {
         for distinct_shapes in [false, true] {
-            let mut a = Aggregator::with_grammar(sqlite_grammar());
+            let mut a = Aggregator::with_grammar(sqlite().grammar());
             for i in 0..3 {
                 a.add(&Entry {
                     sql: format!("SELECT * FROM t_{}", if distinct_shapes { i } else { 0 }),
@@ -490,7 +493,7 @@ mod budget_tests {
 
     #[test]
     fn standard_deviation_does_not_square_large_durations() {
-        let mut a = Aggregator::with_grammar(sqlite_grammar());
+        let mut a = Aggregator::with_grammar(sqlite().grammar());
         for ms in [1e200, 3e200] {
             a.add(&Entry { sql: "SELECT * FROM items".into(), ms, ..Default::default() });
         }
@@ -504,7 +507,7 @@ mod budget_tests {
 
     #[test]
     fn distinct_shapes_and_long_statements_are_bounded() {
-        let mut a = Aggregator::with_grammar(sqlite_grammar());
+        let mut a = Aggregator::with_grammar(sqlite().grammar());
         for i in 0..=MAX_SHAPES {
             a.add(&Entry { sql: format!("SELECT * FROM t_{i}"), ms: 1.0, ..Default::default() });
         }
@@ -512,7 +515,7 @@ mod budget_tests {
         let w: Workload = a.workload("test", usize::MAX);
         assert_eq!(w.query_count, MAX_SHAPES as f64);
         assert_eq!(w.total_executions, MAX_SHAPES as f64);
-        let mut a = Aggregator::with_grammar(sqlite_grammar());
+        let mut a = Aggregator::with_grammar(sqlite().grammar());
         a.add(&Entry { sql: "x".repeat(MAX_STATEMENT_BYTES + 1), ms: 1.0, ..Default::default() });
         assert!(a.limited() && a.entries() == 0);
     }
@@ -523,7 +526,7 @@ mod budget_tests {
             "Executed DbCommand (1ms) [Parameters=[], CommandType='Text', CommandTimeout='30']",
             "  SELECT value FROM items",
         ];
-        let mut reader = Reader::detect_with_grammar(sample, sqlite_grammar()).unwrap();
+        let mut reader = Reader::detect_for(sample, sqlite()).unwrap();
         for line in sample {
             reader.line(line);
         }
@@ -536,7 +539,7 @@ mod budget_tests {
 
     #[test]
     fn request_samples_have_a_global_bound_and_report_truncation() {
-        let mut a = Aggregator::with_grammar(sqlite_grammar());
+        let mut a = Aggregator::with_grammar(sqlite().grammar());
         for shape in 0..7 {
             for request in 0..10_000 {
                 a.add(&Entry {

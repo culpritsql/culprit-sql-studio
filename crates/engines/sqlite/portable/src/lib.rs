@@ -7,6 +7,7 @@ pub mod advice_fragments;
 mod brief_rules;
 mod dialect;
 mod profile;
+mod query_log;
 
 #[cfg(feature = "native-profile")]
 pub use brief_rules::BRIEF_RULES;

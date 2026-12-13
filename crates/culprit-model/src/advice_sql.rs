@@ -2095,6 +2095,7 @@ mod tests {
             advisor_strips_database_prefix: false,
             foreign_key_requires_backing_index: false,
             requires_native_index_definition: false,
+            query_log_status: None,
             index_write_accounting: IndexWriteAccounting::Changes,
             uuid_storage: None,
             evidence_presentation: EvidenceValues {

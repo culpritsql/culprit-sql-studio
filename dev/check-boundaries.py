@@ -137,7 +137,9 @@ ALL_FEATURES = object()
 
 FINAL_SERVICES = COLLECTION_HOSTS | {"culprit-evidence", "culprit-checks", "culprit-synthesis", "culprit-warehouse"}
 FINAL_LOWER = {"culprit-http", "culprit-process", "culprit-read", "culprit-admission", "culprit-auth", "culprit-check-kit", "culprit-protocol"} | AUTHENTICATION
-FINAL_ROOTS = FINAL_SERVICES | FINAL_LOWER | CLOUD | {"culprit-querylog"}
+ENGINE_NEUTRAL_ROOTS = FINAL_SERVICES | FINAL_LOWER | {"culprit-querylog"}
+# Cloud adapters map actual vendor product identifiers to portable engine IDs.
+FINAL_ROOTS = ENGINE_NEUTRAL_ROOTS | CLOUD
 ISOLATED_PROVIDERS = {
     "culprit-clickhouse-provider": {
         "culprit-clickhouse-knowledge", "culprit-clickhouse-portable",
@@ -539,7 +541,7 @@ def verify_warehouse_target(guard, target):
 def verify_final_engine_sources(root, rust):
     for path in sorted((root / "crates").rglob("Cargo.toml")):
         manifest = tomllib.loads(path.read_text())
-        if manifest.get("package", {}).get("name") in FINAL_ROOTS | {"culprit-plans"}:
+        if manifest.get("package", {}).get("name") in ENGINE_NEUTRAL_ROOTS | {"culprit-plans"}:
             if sites := list(foundation_engine_sites(root, path.parent, rust)):
                 raise RuntimeError("\n".join(sites))
 

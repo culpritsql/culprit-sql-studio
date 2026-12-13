@@ -1041,6 +1041,16 @@ class FinalArchitectureTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, rf"{package} .*forbidden manifest dependencies culprit-core"):
                     BOUNDARIES.verify_final_manifest_graphs(workspace, {package}, [])
 
+    def test_query_log_reads_dialects_without_selecting_an_engine(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            crate = root / "crates/culprit-querylog"
+            (crate / "src").mkdir(parents=True)
+            (crate / "Cargo.toml").write_text('[package]\nname = "culprit-querylog"\n')
+            (crate / "src/lib.rs").write_text('const OWNER: &str = "sqlite";\n')
+            with self.assertRaisesRegex(RuntimeError, r"culprit-querylog/src/lib\.rs:1"):
+                BOUNDARIES.verify_final_engine_sources(root, BOUNDARIES.RustSources(root, strict=True))
+
     def test_collector_journals_stay_independent_of_native_owners_under_all_features(self):
         for package in ("culprit-collector", "culprit-collector-host"):
             self.assertIn(package, BOUNDARIES.FINAL_SERVICES)

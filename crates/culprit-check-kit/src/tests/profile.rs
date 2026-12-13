@@ -227,6 +227,7 @@ static CAPABILITIES: CapabilityProfile = capabilities(false);
 const fn capabilities(requires_sharding_for_index_catalog: bool) -> CapabilityProfile {
     CapabilityProfile {
         capability_labels: &[],
+        query_log_status: None,
         index_write_accounting: IndexWriteAccounting::Changes,
         uuid_storage: None,
         evidence_presentation: EvidenceValues {

@@ -7,8 +7,7 @@ use culprit_querylog::{Aggregator, Reader};
 
 fn read_sample<'a>(lines: impl IntoIterator<Item = &'a str> + Clone) -> Option<(&'static str, Aggregator)> {
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap();
-    let mut reader =
-        Reader::detect_with_grammar(lines.clone(), roster.require(&engine_ids::SQLITE).unwrap().grammar())?;
+    let mut reader = Reader::detect_for(lines.clone(), roster.require(&engine_ids::SQLITE).unwrap())?;
     for line in lines {
         reader.line(line);
     }
@@ -20,7 +19,7 @@ fn log_failure_codes_belong_to_the_engine_that_recorded_them() {
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE, engine_ids::POSTGRES]).unwrap();
     let failure = |id, code: &str| {
         let line = format!(r#"{{"sql":"SELECT 1","ms":1.5,"error_code":{code}}}"#);
-        let mut reader = Reader::detect_with_grammar([line.as_str()], roster.require(&id).unwrap().grammar()).unwrap();
+        let mut reader = Reader::detect_for([line.as_str()], roster.require(&id).unwrap()).unwrap();
         reader.line(&line);
         let failures = reader.finish().failures();
         assert_eq!(failures.len(), 1);

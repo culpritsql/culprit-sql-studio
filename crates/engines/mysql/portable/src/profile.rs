@@ -341,6 +341,7 @@ static CATALOG: CatalogProfile = CatalogProfile {
 
 static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     capability_labels: &[(Capability::PerformanceSchema, catalog_key!("core.model.capability.performance_schema"))],
+    query_log_status: None,
     index_write_accounting: IndexWriteAccounting::Changes,
     uuid_storage: Some(UuidStorage { data_type: "binary(16)", cost_context: "mysql" }),
     evidence_presentation: EvidenceValues {
