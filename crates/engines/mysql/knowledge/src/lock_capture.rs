@@ -350,35 +350,43 @@ pub fn log_next_waits(
 }
 
 /// Explain how many statement measurements were withdrawn because the logged duration included the whole run.
-pub fn inflated_lock_time_note(statements: usize) -> Message {
+fn inflated_lock_time_note(statements: usize) -> Message {
     message!("pipeline.note.mariadb_lock_time", n = statements, count = MessageValue::Digits(statements.to_string()))
 }
 
-pub fn lock_time_counts_the_run<P, C, V, W: culprit_model::waits::RecordedWait>(
-    settings: &[culprit_model::catalog::Setting],
-    q: &culprit_model::workload::QueryStat<P, C, V, W>,
-    product: Option<&culprit_model::ProductDescriptor>,
-) -> bool {
-    let setting = |name: &str| {
-        settings
-            .iter()
-            .find(|setting| setting.name.eq_ignore_ascii_case(name))
-            .map(|s| s.value.trim().to_ascii_uppercase())
-    };
-    let slow_log_to_table = setting("log_output").is_some_and(|v| v.contains("TABLE"))
-        && ["slow_query_log", "log_slow_query"]
-            .iter()
-            .any(|n| setting(n).is_some_and(|v| matches!(v.as_str(), "1" | "TRUE" | "ON" | "YES")));
-    if !product.is_some_and(|product| product.slow_log_table_lock_time_counts_run) || !slow_log_to_table {
-        return false;
+/// A table-backed slow log can report the statement's whole duration as a lock wait.
+/// Read the capture configuration once, before examining individual rows.
+pub(crate) fn inflated_lock_time(
+    server: culprit_model::ResolvedServer<'_>,
+    settings: &[Setting],
+) -> Option<culprit_check_kit::query_health::InflatedLockTime> {
+    use culprit_check_kit::query_health::InflatedLockTime;
+    if !server.product_descriptor()?.slow_log_table_lock_time_counts_run {
+        return None;
     }
-    let logged = setting("long_query_time")
+    let setting = |name| Setting::named(settings, name).map(|row| row.value.trim());
+    let output = setting("log_output")?;
+    let table = output.split(',').any(|entry| entry.trim().eq_ignore_ascii_case("TABLE"));
+    let logging = ["slow_query_log", "log_slow_query"].iter().any(|name| {
+        setting(name).is_some_and(|value| matches!(value.to_ascii_uppercase().as_str(), "1" | "TRUE" | "ON" | "YES"))
+    });
+    if !table || !logging {
+        return None;
+    }
+    let logging_ms = setting("long_query_time")
         .and_then(|v| v.parse::<f64>().ok())
-        .is_some_and(|seconds| q.max_time_ms.unwrap_or(q.mean_time_ms) >= seconds * 1_000.0);
-    let examined = q.logical_reads.map(|r| if q.executions > 0.0 { r / q.executions } else { 0.0 }).unwrap_or(0.0);
-    logged
-        || (q.observed_wait_ms(culprit_model::waits::WaitClass::Lock).unwrap_or(0.0) >= 0.99 * q.total_time_ms
-            && examined >= 10_000.0)
+        .filter(|seconds| seconds.is_finite() && *seconds >= 0.0)
+        .map(|seconds| seconds * 1_000.0);
+    const WHOLE_RUN_SHARE: f64 = 0.99;
+    const HEAVY_READS: f64 = 10_000.0;
+    Some(InflatedLockTime::new(
+        move |timing| {
+            logging_ms.is_some_and(|threshold| timing.longest_or_mean_ms >= threshold)
+                || (timing.recorded_lock_ms >= WHOLE_RUN_SHARE * timing.total_time_ms
+                    && timing.reads_per_execution.is_some_and(|reads| reads >= HEAVY_READS))
+        },
+        inflated_lock_time_note,
+    ))
 }
 
 #[cfg(test)]

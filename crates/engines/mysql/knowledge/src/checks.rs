@@ -285,13 +285,12 @@ impl Diagnosis for RowLockWaitsDiagnosis {
         let serializable = ["transaction_isolation", "tx_isolation"].into_iter().any(|name| {
             scan.base().setting(name).is_some_and(|setting| setting.value.to_ascii_uppercase().contains("SERIALIZABLE"))
         });
-        let product = scan.engine().spec().product(&scan.server().product);
+        let owner = culprit_model::ResolvedServer::open(scan.server(), scan.engine())?;
+        let timing = crate::lock_capture::inflated_lock_time(owner, &fields.settings);
         let mut queries = Vec::new();
         for (_, query) in scan.application_queries() {
             let read_only = culprit_model::sql::reads_only_for_grammar(&query.text, scan.engine());
-            if (read_only && !serializable)
-                || crate::lock_capture::lock_time_counts_the_run(&fields.settings, query, product)
-            {
+            if (read_only && !serializable) || timing.as_ref().is_some_and(|rule| rule.counts_run(query)) {
                 continue;
             }
             let lock_time_ms = query

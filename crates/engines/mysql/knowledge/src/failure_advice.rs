@@ -1,14 +1,20 @@
 //! Interpret native statement errors and present the digest's retained error read.
 
 use culprit_check_kit::lock_advice::LockHolder;
-use culprit_check_kit::query_health::{NativeFailure, StatementError};
+use culprit_check_kit::query_health::{FailureSource, NativeFailure, StatementError, StatementPolicy};
 use culprit_model::{AdviceIdentifierQuote, AdviceSql, Fix, Profile, SensitiveKind, SuggestedSql, t};
 use culprit_mysql_portable::advice_fragments as sql;
+
+pub const STATEMENT_POLICY: StatementPolicy = StatementPolicy {
+    failures: Some(FailureSource::NativeCodes { classify, advise: word }),
+    inflated_lock_time: crate::lock_capture::inflated_lock_time,
+    ..StatementPolicy::EMPTY
+};
 
 /// The collector records a numeric native code, one space and a localized name. Only
 /// the complete code has diagnostic meaning. A name from another locale is never evidence.
 fn recorded_failure(profile: &Profile, error: &str) -> Option<(u32, NativeFailure)> {
-    if *profile.id != crate::ID || profile.failing_query_windowed_aborts_without_codes() {
+    if *profile.id != crate::ID {
         return None;
     }
     let (code, name) = error.split_once(' ')?;
@@ -26,7 +32,7 @@ fn recorded_failure(profile: &Profile, error: &str) -> Option<(u32, NativeFailur
     Some((code.parse().ok()?, failure))
 }
 
-pub fn classify(profile: &Profile, error: Option<&str>) -> NativeFailure {
+fn classify(profile: &Profile, error: Option<&str>) -> NativeFailure {
     error
         .and_then(|value| recorded_failure(profile, value))
         .map_or(NativeFailure::Error(StatementError::Other), |(_, failure)| failure)
@@ -37,14 +43,7 @@ pub fn shared_error_label(profile: &Profile, error: &str) -> Option<String> {
     recorded_failure(profile, error).map(|(code, _)| crate::scan::error_label(code))
 }
 
-pub fn has_lock_timeout(failure: NativeFailure, unfinished: Option<f64>, executions: f64) -> bool {
-    failure == NativeFailure::Error(StatementError::LockWaitTimeout)
-        && unfinished.is_some_and(|count| {
-            count >= 5.0 && culprit_check_kit::query_health::per_execution(count, executions) >= 0.01
-        })
-}
-
-pub fn word(digest: Option<&str>, code: StatementError, holder: Option<LockHolder>) -> Fix {
+fn word(digest: Option<&str>, code: StatementError, holder: Option<LockHolder>) -> Fix {
     let advice = match (code, &holder) {
         (StatementError::LockWaitTimeout, Some(h)) => {
             t!("check.failing_query.fix.lock_wait_timeout", lead = &h.lead)

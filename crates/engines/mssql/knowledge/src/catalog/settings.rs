@@ -187,7 +187,7 @@ pub(crate) fn database_option(settings: &[Setting], name: &str) -> Option<bool> 
     matches!(option.value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes").then_some(true)
 }
 
-pub fn read_committed_snapshot(settings: &[Setting]) -> Option<bool> {
+pub(crate) fn read_committed_snapshot(settings: &[Setting]) -> Option<bool> {
     database_option(settings, "is_read_committed_snapshot_on")
 }
 

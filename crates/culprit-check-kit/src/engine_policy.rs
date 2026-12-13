@@ -1,6 +1,7 @@
 //! Engine-supplied portable plan-analysis and agent-brief policies, resolved through an open registry
 //! keyed by admitted engine handles rather than a closed engine-id table.
 
+use crate::query_health::StatementPolicy;
 use std::collections::BTreeMap;
 
 use culprit_model::finding::BriefRules;
@@ -61,6 +62,9 @@ impl PlanAnalysisPolicy {
 /// through an admitted engine handle or roster without consulting a closed engine-id table.
 pub trait EngineAnalysisPolicyProvider: Send + Sync {
     fn engine_id(&self) -> &'static EngineId;
+    fn statement_policy(&self) -> StatementPolicy {
+        StatementPolicy::EMPTY
+    }
     /// Assess only statistics that the source can attribute to a native refresh threshold.
     fn assess_statistics(&self, _catalog: StatisticsCatalog<'_>) -> StatisticsAssessment {
         StatisticsAssessment::default()
@@ -92,6 +96,7 @@ pub trait EngineAnalysisPolicyProvider: Send + Sync {
 /// Static value supplied by an engine for portable plan-analysis and agent-brief rules.
 pub struct EngineAnalysisPolicy {
     pub id: &'static EngineId,
+    pub statements: StatementPolicy,
     pub assess_statistics: fn(StatisticsCatalog<'_>) -> StatisticsAssessment,
     pub modify_existing_index: fn(&ExistingIndexChange<'_>) -> ExistingIndexAdvice,
     pub plan: &'static PlanAnalysisPolicy,
@@ -105,6 +110,7 @@ impl EngineAnalysisPolicy {
     pub const fn default_for(id: &'static EngineId) -> Self {
         Self {
             id,
+            statements: StatementPolicy::EMPTY,
             assess_statistics: |_| StatisticsAssessment::default(),
             modify_existing_index: |change| change.unsupported(),
             plan: &PlanAnalysisPolicy::DEFAULT,
@@ -123,6 +129,10 @@ impl EngineAnalysisPolicyProvider for EngineAnalysisPolicy {
 
     fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
         (self.modify_existing_index)(change)
+    }
+
+    fn statement_policy(&self) -> StatementPolicy {
+        self.statements
     }
 
     fn assess_statistics(&self, catalog: StatisticsCatalog<'_>) -> StatisticsAssessment {
@@ -196,6 +206,10 @@ impl AnalysisPolicies {
         self.entries
             .get(engine.id().as_str())
             .map_or_else(|| change.unsupported(), |entry| entry.modify_existing_index(&change))
+    }
+
+    pub fn statements_for(&self, engine: Engine) -> StatementPolicy {
+        self.entries.get(engine.id().as_str()).map_or(StatementPolicy::EMPTY, |entry| entry.statement_policy())
     }
 
     pub fn assess_statistics(&self, engine: Engine, base: &culprit_model::SnapshotBase) -> StatisticsAssessment {
@@ -352,6 +366,9 @@ mod tests {
         let admitted = roster.require(&SEVENTH_ID).unwrap();
 
         let policies = AnalysisPolicies::new([&SEVENTH_POLICY as &dyn EngineAnalysisPolicyProvider]).unwrap();
+        assert!(policies.statements_for(admitted).failures.is_none());
+        assert!(!(policies.statements_for(admitted).read_versioning_disabled)(&[]));
+        assert!(policies.statements_for(base_engine).failures.is_none());
         let plan = policies.plan_for_engine(admitted);
         assert_eq!(plan.advice_downgrade_rules, &SEVENTH_DOWNGRADE);
         let hint = PlanRuleId::from_static("seventh-missing-index");
