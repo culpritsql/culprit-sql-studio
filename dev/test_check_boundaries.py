@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import call, patch
 
 
+from test_boundary_driver_reads import DriverReadTests
 from test_boundary_pgwire import PgwireBoundaryTests
 from test_signature_probes import SignatureProbeTests  # Run external signature probes in the standing gate.
 

@@ -13,12 +13,13 @@ import tomllib
 from collections import Counter
 from pathlib import Path
 
+from boundary_driver_reads import verify_driver_reads
 from boundary_pgwire import verify_pgwire_drivers
 from boundary_rust import (
     ATTR, BRACES, BRACKETS, DECL, FOLLOWING_ATTRIBUTE, MOD, PARENTHESES, PATH, PATH_ATTR, RUST_TOKENS, TEST_ATTR, USE,
     RustNames, RustSources, after_balanced, blank_ranges, comma_separated, containing_block, import_paths, item_end,
     manifest_site, mask_tokens, module_item_surface, module_surface, modules_in_file, path_parts, production_source,
-    without_doc_attributes,
+    rust_ascii_string, rust_string_literals, without_doc_attributes,
 )
 from boundary_secrets import ACCESS_METHODS, GRAPH_LIMIT, secret_access_ceilings, verify_secret_holders
 from boundary_test_home import verify_test_workspaces
@@ -4324,32 +4325,13 @@ def strongly_connected_cycles(edges):
     return sorted(cycles)
 
 
-def _rust_string_literals(code):
-    """Keep strings and Rust literal concatenations with their source locations."""
-    if "concat" in code:
-        syntax = mask_tokens(code, literals=True)
-        ranges = []
-        for call in re.finditer(r"\bconcat\s*!\s*\(", syntax):
-            if ranges and call.start() < ranges[-1][1]:
-                continue
-            end = after_balanced(syntax, call.end(), PARENTHESES, "(")
-            pieces = RUST_TOKENS.finditer(code, call.end(), end)
-            yield call.start(), "".join(rust_ascii_string(piece[0].removeprefix("b")) for piece in pieces)
-            ranges.append((call.start(), end))
-        code = blank_ranges(code, ranges)
-    for token in RUST_TOKENS.finditer(code):
-        spelling = token[0].removeprefix("b")
-        if spelling.startswith(('"', 'r')):
-            yield token.start(), rust_ascii_string(spelling)
-
-
 def collector_host_capture_table_sites(root, loaded, *, workspace_bindings=False):
     """Only outbox::repository and its children issue SQL against the shared capture tables."""
     for path, code, module in loaded:
         # The file body already contains inline modules. Unit-test-only fault injection was stripped by the loader.
         if module.offset or (not workspace_bindings and module.name[:2] == ("outbox", "repository")):
             continue
-        for offset, sql in _rust_string_literals(without_doc_attributes(code)):
+        for offset, sql in rust_string_literals(without_doc_attributes(code)):
             sql = sql.replace(r'\n', '\n').replace(r'\r', '\r').replace(r'\t', '\t').replace(r'\"', '"')
             sql = re.sub(r"/\*.*?\*/|--[^\n]*|'(?:''|[^'])*'", lambda match: (
                 match[0] if match[0][1:-1].lower() in COLLECTOR_CAPTURE_TABLES else " "
@@ -4466,7 +4448,7 @@ def redaction_producer_sites(root, rust):
             continue
         code = without_doc_attributes(code)
         syntax = mask_tokens(code, literals=True)
-        for offset, literal in _rust_string_literals(code):
+        for offset, literal in rust_string_literals(code):
             if literal == "redacted-" and rel == Path("crates/culprit-model/src/redaction_token.rs"):
                 continue  # The model validates the public wire prefix.
             if literal.startswith(("culprit:redaction:", "workspace-redaction:", "redacted-")):
@@ -5042,20 +5024,6 @@ def explicit_error_locators(rel, body, syntax):
             yield literal, left
 
 
-def rust_ascii_string(literal):
-    if literal.startswith("r"):
-        return literal.split('"', 1)[1].rsplit('"', 1)[0]
-
-    # Decode Rust escapes that can spell ASCII key names and skip escaped line endings.
-    def decode(match):
-        if digits := match[1] or match[2]:
-            return chr(int(digits.replace("_", ""), 16))
-        return "" if match[0][1:].startswith(("\n", "\r\n")) else match[0]
-
-    return re.sub(r"\\(?:x([0-9a-fA-F]{2})|u\{([0-9a-fA-F_]+)\}|\r?\n[ \t\r\n]*|.)",
-                  decode, literal[1:-1])
-
-
 def verify_unique_production_error_locators(root, rust):
     # Load production targets and their external modules. The source walk keeps possible
     # feature branches and masks test-only items without shifting source line numbers.
@@ -5410,7 +5378,9 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_dataset_owners(root, rust)
     verify_capture_type_ownership(root, rust)
     verify_declared_source_descriptors(root, rust)
-    driver_safety_inputs.synchronize(root)
+    # Source fragments in the unit fixtures have no resolved Cargo graph.
+    if rust.strict:
+        driver_safety_inputs.synchronize(root)
     verify_clickhouse_read_ownership(root, rust)
     verify_sqlite_read_ownership(root, rust)
     verify_family_catalog_wire_binding(root, rust)
@@ -5420,6 +5390,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_mysql_native_ownership(root, rust)
     verify_family_read_ownership(root, rust)
     verify_pgwire_drivers(root, rust)
+    verify_driver_reads(root, rust)
     verify_error_locators(root, rust=rust)
     verify_native_failure_text(root, rust)
     verify_retired_engine_entries(root)
