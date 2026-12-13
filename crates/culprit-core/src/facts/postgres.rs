@@ -532,14 +532,8 @@ pub fn focused_blocking_with_maintenance_progress(
     )
 }
 
-pub fn blocking_maintenance_progress(
-    observation: &SourceObservation,
-) -> Option<&PostgresMaintenanceProgressObservation> {
-    observation.maintenance_progress_in_blocking()
-}
-
 impl CollectionDescription {
-    pub(crate) fn maintenance_progress_in_blocking(&self) -> Option<&PostgresMaintenanceProgressObservation> {
+    pub fn maintenance_progress_in_blocking(&self) -> Option<&PostgresMaintenanceProgressObservation> {
         match &self.observation {
             SourceObservation::Activity {
                 header: Some(ActivityCaptureHeader::FocusedBlocking { .. }),
