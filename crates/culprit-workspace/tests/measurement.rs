@@ -1,4 +1,5 @@
 //! Context is enforced at the history/analysis seams, including readers of saved data.
+use crate::common::assert_recorded_workload_note;
 use culprit_checks::history::trends::{self, Counters};
 use culprit_core::analysis::history::{self, Preparation, counters as snapshot_counters};
 use culprit_core::{CountBaseline, EscalationBaseline, SnapshotDraft as Snapshot, VerifyStatus};
@@ -119,6 +120,25 @@ fn invalid_scope_cannot_enter_database_findings_or_cumulative_trends() {
     assert!(report.snapshot.workload.is_none());
     assert!(report.findings.iter().all(|f| f.queries.is_empty()));
     assert!(report.snapshot.notes.iter().any(|n| n.message.text().contains("does not isolate this database")));
+    assert_recorded_workload_note(
+        &report.snapshot.notes,
+        culprit_model::message!("pipeline.note.workload_not_isolated"),
+    );
+}
+
+#[test]
+fn a_mismatched_database_leaves_a_translatable_workload_explanation() {
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
+    let engine = roster.require(&engine_ids::POSTGRES).unwrap();
+    let mut current = snapshot("first.example", "2026-10-11T00:00:00Z", 200.0, 20.0);
+    current.bind_identity(DatabaseIdentity::server(engine_ids::POSTGRES, "other", "first.example", 5432, None));
+    assert_eq!(current.workload_measurement().unwrap().scope, MeasurementScope::Database);
+    let report = culprit_core::analysis::analyze_admitted(current, &[], &roster, engine).unwrap();
+    assert!(report.snapshot.workload.is_none());
+    assert_recorded_workload_note(
+        &report.snapshot.notes,
+        culprit_model::message!("pipeline.note.workload_of_another_database"),
+    );
 }
 
 #[test]
