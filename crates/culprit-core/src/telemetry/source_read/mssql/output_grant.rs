@@ -2,9 +2,8 @@
 use super::{MssqlPrerequisite, TelemetryRecord};
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
-    ActivityRequestFocus, CollectionDescription, DiagnosticEpisode, DiagnosticSignal, ExportedRecord,
-    SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadExecutionScope, SourceReadFocus,
-    SourceReadPrerequisite, SourceReadQuestion,
+    ActivityRequestFocus, CollectionDescription, DiagnosticEpisode, DiagnosticSignal, ExportedRecord, SnapshotDataset,
+    SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
 };
 use culprit_model::ObservationBounds;
 use culprit_model::error::Result;
@@ -77,42 +76,32 @@ impl SourceReadFocus {
         rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
     ) -> Result<OutputGrantRetentionAnswer> {
         let request = self.output_request().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-        let SourceObservation::Snapshot {
-            snapshot,
-            header: Some(SnapshotCaptureHeader::SourceRead(header)),
-            scope: Some(_),
-        } = &source.observation
-        else {
-            return Err(culprit_model::locate_error!(invalid()));
-        };
-        let scope = SourceReadExecutionScope::from_context(self.question, &header.execution)?;
-        if !self.matches_basis(original_source, original, &scope)
-            || !source.partition_is_consistent()
-            || !source.observation.covers_request()
-            || source.observation.source_read_question() != Some(self.question)
-            || header.focus_key != self.key()?
-            || snapshot.dataset != SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory)
-            || !capture.is_valid()
-            || capture.capture == self.basis.capture
-            || source.captured_range()?.scope_id != capture.source_scope_id
-            || rows.len() != snapshot.records as usize
+        let result = self.snapshot_result(
+            SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention),
+            original_source,
+            original,
+            source,
+            capture,
+        )?;
+        if result.snapshot.dataset != SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory)
+            || rows.len() != result.snapshot.records as usize
             || rows.len() > MAX_REQUEST_MEMORY_OBSERVATIONS
         {
             return Err(culprit_model::locate_error!(invalid()));
         }
         let point = GrantPoint::new(
             request.request_origin(),
-            &header.execution.observed_from,
-            &header.execution.observed_until,
+            &result.context.observed_from,
+            &result.context.observed_until,
             None,
         )
         .ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         let mut grants = Vec::with_capacity(rows.len());
         for (ordinal, (receipt, row)) in rows.iter().enumerate() {
-            if receipt.capture_ref() != *capture || receipt.row_ordinal as usize != ordinal {
+            if receipt.row_ordinal as usize != ordinal {
                 return Err(culprit_model::locate_error!(invalid()));
             }
-            let original = super::original_point(source, receipt, row)?;
+            let original = result.point(receipt, row)?;
             let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                 crate::facts::MssqlFact::ExecutionGrant(grant),
             )) = &original.body
@@ -135,8 +124,8 @@ impl SourceReadFocus {
             basis: self.basis.as_ref().clone(),
             basis_context: self.original_context(original_source)?,
             result: capture.clone(),
-            result_context: header.execution.as_ref().clone(),
-            source_state: snapshot.coverage_state()?,
+            result_context: result.context.clone(),
+            source_state: result.snapshot.coverage_state()?,
             subject: subject.map(|index| rows[index].0.clone()),
             peers,
             original_wait_ms: request.original.wait.as_ref().and_then(|wait| wait.elapsed_ms.clone()),

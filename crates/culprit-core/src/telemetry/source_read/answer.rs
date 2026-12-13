@@ -8,6 +8,8 @@ use crate::telemetry::{DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigati
 use culprit_model::i18n::Message;
 use culprit_protocol::DiagnosticCaptureRef;
 
+mod snapshot;
+
 macro_rules! native_answers {
     ($name:ident, $question:ident, capture_only = [$($capture_only:ident),*],
         $( $variant:ident($body:ty) => $identity:ident($reader:ident) ),+ $(,)?) => {

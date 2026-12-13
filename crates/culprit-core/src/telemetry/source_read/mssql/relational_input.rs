@@ -5,8 +5,8 @@ use super::{MssqlPrerequisite, TelemetryRecord};
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
     ActivityRequestFocus, CollectionDescription, CurrentRequestWorkProfile, DiagnosticEpisode, DiagnosticReport,
-    DiagnosticSignal, ExportedRecord, ObjectDefinitionFact, SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
-    SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, retained_plan_proofs_match,
+    DiagnosticSignal, ExportedRecord, ObjectDefinitionFact, SnapshotDataset, SourceReadFocus, SourceReadPrerequisite,
+    SourceReadQuestion, retained_plan_proofs_match,
 };
 use culprit_model::ObservationBounds;
 use culprit_model::error::Result;
@@ -19,7 +19,7 @@ use culprit_mssql::source_read::relational_input::{
 };
 use culprit_mssql::{plan_cache::runtime::CachedStatementContext, request_work::original::MssqlCurrentRequestPlan};
 use culprit_mssql_portable::capture::MssqlQuestion;
-use culprit_protocol::{ActivityCondition, SourceReadHeader};
+use culprit_protocol::ActivityCondition;
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 
 impl SourceReadFocus {
@@ -41,43 +41,27 @@ impl SourceReadFocus {
         else {
             return Err(culprit_model::locate_error!(invalid()));
         };
-        let SourceObservation::Snapshot {
-            snapshot,
-            header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { focus_key, execution })),
-            scope: Some(_),
-        } = &source.observation
-        else {
-            return Err(culprit_model::locate_error!(invalid()));
-        };
-        if source.observation.source_read_question()
-            != Some(SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext))
-        {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        let authority = SourceReadExecutionScope::from_context(self.question, execution)?;
+        let result = self.snapshot_result(
+            SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext),
+            original_source,
+            original,
+            source,
+            capture,
+        )?;
         let basis_context = self.original_context(original_source)?;
-        if self.question != SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext)
-            || !self.matches_basis(original_source, original, &authority)
-            || !source.partition_is_consistent()
-            || !source.observation.covers_request()
-            || source.target.engine() != culprit_portable_roster::engine_ids::MSSQL
-            || self.key()? != *focus_key
-            || !capture.is_valid()
-            || capture.capture == self.basis.capture
+        if source.target.engine() != culprit_portable_roster::engine_ids::MSSQL
             || capture.capture == work.capture
-            || source.captured_range()?.scope_id != capture.source_scope_id
-            || snapshot.dataset != SnapshotDataset::RetainedPlans
-            || snapshot.records as usize != rows.len()
+            || result.snapshot.dataset != SnapshotDataset::RetainedPlans
+            || result.snapshot.records as usize != rows.len()
             || rows.len() > 1
-            || ObservationBounds::new(observed_until, &execution.observed_from).is_none()
+            || ObservationBounds::new(observed_until, &result.context.observed_from).is_none()
         {
             return Err(culprit_model::locate_error!(invalid()));
         }
         let selection = match rows {
             [] => RelationalInputSelection::NotObserved,
             [(reference, row)] => {
-                reference.validate_canonical_record(source, &row.record)?;
-                let TelemetryRecord::ObjectDefinition(definition) = &row.record else {
+                let TelemetryRecord::ObjectDefinition(definition) = result.record(reference, row)? else {
                     return Err(culprit_model::locate_error!(invalid()));
                 };
                 let ObjectDefinitionFact::Engine(crate::facts::EngineFact::Mssql(
@@ -86,9 +70,7 @@ impl SourceReadFocus {
                 else {
                     return Err(culprit_model::locate_error!(invalid()));
                 };
-                if row.capture != capture.capture
-                    || reference.capture_ref() != *capture
-                    || definition.source != culprit_mssql::plan_capture::cache::RETAINED_PLANS_SOURCE
+                if definition.source != culprit_mssql::plan_capture::cache::RETAINED_PLANS_SOURCE
                     || !retained_plan_proofs_match(retained, source)
                     || !retained.context.matches_locator(context)
                 {
@@ -116,8 +98,8 @@ impl SourceReadFocus {
             cache_observed_from: observed_from.clone(),
             cache_observed_until: observed_until.clone(),
             result: capture.clone(),
-            result_context: execution.as_ref().clone(),
-            source_state: snapshot.coverage_state()?,
+            result_context: result.context.clone(),
+            source_state: result.snapshot.coverage_state()?,
             selection,
             unresolved: RelationalInputGap::ALL.to_vec(),
         };
