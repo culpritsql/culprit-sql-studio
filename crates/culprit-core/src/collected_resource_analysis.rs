@@ -223,7 +223,7 @@ pub struct CollectedCurrentRequestWorkAnalysis {
 #[derive(Clone, Debug, Serialize, TS)]
 pub struct CollectedReplicationAnalysis {
     pub context: CollectedEvidenceContext,
-    pub report: crate::ReplicationReport,
+    pub report: culprit_protocol::reports::replication_report::ReplicationReport,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]

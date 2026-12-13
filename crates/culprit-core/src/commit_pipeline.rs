@@ -1,6 +1,6 @@
 //! The native fact union supplies the concrete observations in the commit pipeline report.
 
-use culprit_check_kit::replication::ReplicationEntry;
+use culprit_model::replication::ReplicationEntry;
 use culprit_model::resources::FileIoCounters;
 use culprit_mssql::resources::{log_rates::ConfiguredLogRateLimits, space::OperationalSpace};
 use culprit_protocol::reports::commit_pipeline::{CommitPipelineCounter, CommitPipelineOriginal};

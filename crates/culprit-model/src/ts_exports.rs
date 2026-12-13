@@ -146,6 +146,11 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::resources::PopulationIntent::export(&config)?;
     crate::resources::ConnectionOutcomeObservation::export(&config)?;
     crate::replication::NativeReplicationSample::export(&config)?;
+    crate::replication::ReplicationCondition::export(&config)?;
+    crate::replication::ReplicationEntry::export(&config)?;
+    crate::replication::ReplicationField::export(&config)?;
+    crate::replication::ReplicationFieldGroup::export(&config)?;
+    crate::replication::ReplicationReference::export(&config)?;
     crate::catalog::NativeCatalogDefinition::export(&config)?;
     crate::catalog::NativeCatalogCounters::export(&config)?;
     crate::catalog::CatalogExpression::export(&config)?;

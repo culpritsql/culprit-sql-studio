@@ -1,15 +1,14 @@
 //! Replication explanations reference original native points; neither queue sizes nor timings establish a SQL owner.
 
+use crate::ObservationReadContext;
 use culprit_model::coverage::SourceOutcome;
-use culprit_protocol::ObservationReadContext;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use culprit_check_kit::replication::ReplicationEntry;
+use culprit_model::replication::ReplicationEntry;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct ReplicationReport {
     pub context: ObservationReadContext,
     pub sources: Vec<SourceOutcome>,

@@ -1,15 +1,16 @@
 //! Native replication states are interpreted once, without inventing application ownership or catch-up time.
 
-use crate::{ReplicationReport, telemetry::*};
+use crate::telemetry::*;
 use culprit_check_kit::replication::{Details, NativeSample, NativeScalar};
-use culprit_check_kit::replication::{ReplicationCondition, ReplicationEntry};
 use culprit_model::coverage::{SourceOutcome, SourceState};
+use culprit_model::replication::{ReplicationCondition, ReplicationEntry};
 use culprit_model::{Error, Result, format, locate_error, t};
 use culprit_model::{
     coverage::StateSourceCoverage, replication::NativeReplicationSample, runtime_measurement::MeasurementValue,
 };
 use culprit_mysql_knowledge::replica_view as channel;
 use culprit_postgres_knowledge::family::replica_view as streaming;
+use culprit_protocol::reports::replication_report::ReplicationReport;
 
 pub(crate) const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
     culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.replication.title"));

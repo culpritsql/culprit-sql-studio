@@ -1,8 +1,8 @@
 use super::{
     ReplicationCondition, ReplicationEntry, ReplicationFact, ReplicationObservation, native_entry, t, with_sample,
 };
-use culprit_check_kit::replication::ReplicationField;
 use culprit_model::MeasurementScope;
+use culprit_model::replication::ReplicationField;
 use culprit_model::{
     NativeActivityIdentity,
     identity::NativeIdentity,

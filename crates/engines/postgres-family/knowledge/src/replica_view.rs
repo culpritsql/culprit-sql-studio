@@ -1,10 +1,8 @@
 //! Preserve native replication measurements and slot state without inferring a catch-up time.
 
-use culprit_check_kit::replication::{
-    Details, NativeSample, ReplicationCondition, ReplicationField, ReplicationFieldGroup, counter, measurement, native,
-    property,
-};
+use culprit_check_kit::replication::{Details, NativeSample, counter, measurement, native, property};
 use culprit_model::message;
+use culprit_model::replication::{ReplicationCondition, ReplicationField, ReplicationFieldGroup};
 use culprit_model::{MeasurementScope, t};
 
 #[derive(Clone, Copy)]

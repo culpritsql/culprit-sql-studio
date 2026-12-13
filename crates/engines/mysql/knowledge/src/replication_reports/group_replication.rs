@@ -4,7 +4,8 @@ use crate::group_replication::{
     MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_STATISTICS_SOURCE, MysqlGroupMember, MysqlGroupReplicationMetadata,
     MysqlGroupReplicationPoint, MysqlGroupStatistics, describes_population,
 };
-use culprit_check_kit::replication::{MemberReportView, ReplicationEntry, ReplicationField, ReplicationFieldGroup};
+use culprit_check_kit::replication::MemberReportView;
+use culprit_model::replication::{ReplicationEntry, ReplicationField, ReplicationFieldGroup};
 use culprit_model::{
     LocalizedText, MeasurementScope, Result, SourceOutcome, SourceState, StateSourceCoverage, format, key,
     locate_error, t,
