@@ -92,7 +92,7 @@ pub struct WindowReplicationPoint {
     pub original: DiagnosticCaptureRef,
     pub native_clock: WindowNativeClock,
     pub read_complete: bool,
-    pub report: crate::ReplicationReport,
+    pub report: culprit_protocol::reports::replication_report::ReplicationReport,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]

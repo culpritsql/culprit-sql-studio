@@ -5,110 +5,12 @@ use super::{
 };
 use crate::retained_synthesis::collected_evidence::catalogs;
 use culprit_model::SettingChange;
-use culprit_mssql::sources::RETAINED_PLANS;
 use culprit_mssql_portable as portable;
 pub(super) use portable::PRIMARY_PRODUCT;
 
 pub(crate) mod suspect_pages;
 
 pub(super) struct Mssql;
-
-const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
-    culprit_model::coverage::sources::TABLES,
-    culprit_model::coverage::sources::INDEXES,
-    culprit_model::coverage::sources::COLUMNS,
-    culprit_model::coverage::sources::FOREIGN_KEYS,
-    culprit_model::coverage::sources::STATISTICS,
-    crate::source_id::CONSTRAINTS,
-    crate::source_id::CHECK_CONSTRAINTS,
-    crate::source_id::OBJECTS,
-    crate::source_id::TRIGGERS,
-    crate::source_id::PARTITIONS,
-    RETAINED_PLANS.name,
-    culprit_mssql::agent_jobs::JOBS,
-    culprit_mssql::agent_jobs::STEPS,
-    culprit_mssql::agent_jobs::HISTORY,
-    culprit_mssql::agent_jobs::CONTEXT,
-    culprit_mssql::backup_history::SOURCE,
-    culprit_mssql::operations::table_memory::MSSQL_TABLE_MEMORY_SOURCE,
-    culprit_mssql::columnstore_rowgroups::SOURCE,
-    culprit_mssql::operations::full_text_populations::MSSQL_FULL_TEXT_POPULATIONS_SOURCE,
-    culprit_mssql::operations::change_feed::MSSQL_CHANGE_FEED_STATUS_SOURCE,
-    culprit_mssql::operations::change_feed::MSSQL_CHANGE_FEED_SCANS_SOURCE,
-    culprit_mssql::operations::change_feed::MSSQL_CHANGE_FEED_ERRORS_SOURCE,
-    culprit_mssql::operations::cdc::MSSQL_CDC_STATUS_SOURCE,
-    culprit_mssql::operations::cdc::MSSQL_CDC_SCANS_SOURCE,
-    culprit_mssql::operations::cdc::MSSQL_CDC_ERRORS_SOURCE,
-    crate::telemetry::MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE,
-    culprit_mssql::resources::numa_nodes::MSSQL_CPU_NODES_SOURCE,
-    culprit_mssql::resources::numa_nodes::MSSQL_MEMORY_NODES_SOURCE,
-    culprit_mssql::resources::pool::settings::MSSQL_POOL_SETTINGS_SOURCE,
-    culprit_mssql::resources::instance::INSTANCE_RESOURCES_SOURCE,
-    culprit_mssql::resources::processor::MSSQL_CPU_POOLS_SOURCE,
-    culprit_mssql::resources::processor::MSSQL_CPU_HISTORY_SOURCE,
-    culprit_model::coverage::sources::WORKLOAD,
-    crate::source_id::QUERY_STORE,
-    culprit_model::coverage::sources::QUERY_WAITS,
-    crate::source_id::PLAN_CACHE,
-    culprit_model::coverage::sources::QUERY_COSTS,
-    crate::source_id::QUERY_COMPILATION,
-    culprit_mssql::resources::log_rates::CONFIGURED_LOG_RATES_SOURCE,
-    culprit_mssql::resources::hyperscale_log_components::HYPERSCALE_LOG_COMPONENTS_SOURCE,
-    culprit_mssql::catalog::database_properties::DATABASE_PROPERTIES_SOURCE,
-    crate::source_id::QUERY_FAMILIES,
-    crate::source_id::PLAN_CACHE_USE,
-    crate::source_id::MISSING_INDEXES,
-    crate::source_id::FORWARDED_FETCHES,
-    crate::source_id::TUNING,
-    crate::source_id::INDEX_CONTENTION,
-    culprit_mssql::catalog::capture::INDEX_OPERATIONS_SOURCE,
-    culprit_model::coverage::sources::SETTINGS,
-    crate::source_id::DATABASE_SETTINGS,
-    crate::source_id::SCOPED_SETTINGS,
-    crate::source_id::SERVER_SETTINGS,
-    crate::source_id::QUERY_STORE_SETTINGS,
-    crate::source_id::WAITS,
-    crate::source_id::WAIT_TOTALS,
-    crate::source_id::PROCESSOR_TOPOLOGY,
-    crate::source_id::MEMORY_CLERKS,
-    crate::source_id::TEMPDB_METADATA_MEMORY,
-    crate::source_id::MEMORY_FAILURES,
-    crate::source_id::NATIVE_FAILURES,
-    crate::source_id::SCHEDULERS,
-    crate::source_id::CURRENT_REQUEST_MEMORY,
-    crate::source_id::MSSQL_CURRENT_REQUEST_WORK,
-    crate::source_id::CURRENT_EXECUTION_PROFILE,
-    culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE,
-    crate::source_id::CACHE_ENTRY_MEMORY,
-    crate::source_id::PAGE_WAIT_TARGETS,
-    crate::source_id::TASK_SPACE,
-    crate::source_id::PERFORMANCE_COUNTERS,
-    crate::source_id::RESOURCES,
-    crate::source_id::POOL_RESOURCES,
-    crate::source_id::RESOURCE_USE,
-    crate::source_id::OPEN_TRANSACTIONS,
-    crate::source_id::PENDING_GRANTS,
-    crate::source_id::WORKER_QUEUE,
-    crate::source_id::COMPILATION_QUEUE,
-    crate::source_id::COMPILATION_GATEWAYS,
-    crate::source_id::VERSION_STORE,
-    crate::source_id::PERSISTENT_VERSION_STORE,
-    crate::source_id::TUNING_OPTIONS,
-    crate::source_id::TUNING_RECOMMENDATIONS,
-    crate::source_id::FORCED_PLANS,
-    crate::source_id::QUERY_HINTS,
-    crate::source_id::GRANTS,
-    crate::source_id::FILE_LATENCY,
-    crate::source_id::SESSIONS,
-    crate::source_id::LOGINS,
-    crate::source_id::REPLICATION,
-    crate::source_id::LOG_CAPACITY,
-    crate::source_id::FILE_CAPACITY,
-    crate::source_id::TEMP_CAPACITY,
-    crate::source_id::SEQUENCE_CAPACITY,
-    crate::source_id::SUSPECT_PAGES,
-    culprit_model::coverage::sources::DEADLOCKS,
-];
 
 static PLAN_ANALYSIS_POLICY: culprit_check_kit::engine_policy::PlanAnalysisPolicy =
     culprit_check_kit::engine_policy::PlanAnalysisPolicy {
@@ -373,37 +275,8 @@ impl NativeEngineSpec for Mssql {
         Some(&culprit_mssql_portable::PROFILE)
     }
 
-    fn archive_placeholder_sources(&self) -> &'static [&'static str] {
-        ARCHIVE_PLACEHOLDERS
-    }
-    fn archive_retained_plan_source(&self) -> Option<culprit_model::Source> {
-        Some(RETAINED_PLANS)
-    }
-    fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str] {
-        use crate::{SnapshotOptIn::*, source_id};
-        use culprit_mssql::{
-            agent_jobs::{
-                CONTEXT as MSSQL_AGENT_CONTEXT_SOURCE, HISTORY as MSSQL_AGENT_HISTORY_SOURCE,
-                JOBS as MSSQL_AGENT_JOBS_SOURCE, STEPS as MSSQL_AGENT_STEPS_SOURCE,
-            },
-            resources::instance::INSTANCE_RESOURCES_SOURCE,
-        };
-
-        match opt_in {
-            SharedResources => &[source_id::MEMORY_CLERKS, source_id::SCHEDULERS, INSTANCE_RESOURCES_SOURCE],
-            RequestMemory => &[source_id::CURRENT_REQUEST_MEMORY],
-            SessionMemory => &[],
-            PageWaitTargets => &[source_id::PAGE_WAIT_TARGETS],
-            TaskSpace => &[source_id::TASK_SPACE],
-            MemoryFailures => &[source_id::MEMORY_FAILURES],
-            NativeFailures => &[
-                source_id::NATIVE_FAILURES,
-                MSSQL_AGENT_JOBS_SOURCE,
-                MSSQL_AGENT_STEPS_SOURCE,
-                MSSQL_AGENT_HISTORY_SOURCE,
-                MSSQL_AGENT_CONTEXT_SOURCE,
-            ],
-        }
+    fn scan_sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources<&'static [&'static str]> {
+        crate::source_id::bind_scan_sources!(culprit_mssql::sources::SCAN_SOURCES)
     }
 
     fn snapshot_opt_in_has_evidence(&self, opt_in: crate::SnapshotOptIn, snapshot: &crate::SnapshotDraft) -> bool {

@@ -6,6 +6,7 @@ use super::{
 };
 use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::NativeDataset;
+use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{
     ActivityCompilationAdmissionFocusResult, ActivitySessionContext, ActivityWait, CollectionRequest,
     CollectionSelection, CompilerWaiterObservation, DiagnosticEpisode, DiagnosticExecutionBinding, DiagnosticFocus,
@@ -189,7 +190,8 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
         observation: references[0].clone(),
         gateways: vec![references[1].clone()],
     });
-    let report = DiagnosticReport::CompilationAdmission { report: prerequisite.clone() };
+    let report =
+        DiagnosticReport::Native(NativeDiagnosticReport::CompilationAdmission { report: prerequisite.clone() });
     assert!(report.matches_compiler_admission_input(
         &result_source,
         references.iter().zip(&result_rows).map(|(reference, row)| {
@@ -367,7 +369,10 @@ fn revision_keeps_basis_after_latest_changes_and_refuses_erasing_stage_or_replac
     removed.source_reads = SourceReadStages::new();
     assert!(DiagnosticRevision::between(Some(&enrolled), removed, "2020-01-01T12:00:03Z").is_err());
     let mut replaced = enrolled.clone();
-    let Some(DiagnosticReport::CompilationAdmission { report }) = &mut replaced.report else { panic!() };
+    let Some(DiagnosticReport::Native(NativeDiagnosticReport::CompilationAdmission { report })) = &mut replaced.report
+    else {
+        panic!()
+    };
     report.observation.payload_sha256 = digest(b"foreign-gateway-original");
     assert!(report.is_valid(), "a structurally valid foreign receipt still cannot replace the enrolled prerequisite");
     assert!(DiagnosticRevision::between(Some(&enrolled), replaced, "2020-01-01T12:00:03Z").is_err());

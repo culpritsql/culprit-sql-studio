@@ -5,6 +5,7 @@ use super::{
     DiagnosticFocusPlan, PageWaitObservation, Result, invalid, verify_page_reference,
 };
 use crate::telemetry::MssqlDiagnosticFocus;
+use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{
     ActivityFrameEvidence, ActivityWaitFocus, DiagnosticReport, PageWaitWriterFocus, SourceObservation,
 };
@@ -85,7 +86,7 @@ impl DiagnosticEpisode {
         if !self.owes_primary_analysis() {
             return Ok(DiagnosticFocusPlan::NotRequired);
         }
-        let Some(DiagnosticReport::PageWait { observation, .. }) = &self.report else {
+        let Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait { observation, .. })) = &self.report else {
             return Ok(DiagnosticFocusPlan::NotRequired);
         };
         if observation != reference || !self.matches_page_wait_focus(original) {

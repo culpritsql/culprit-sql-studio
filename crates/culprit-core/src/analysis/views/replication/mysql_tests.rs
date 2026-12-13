@@ -1,6 +1,5 @@
-use super::{
-    ReplicationCondition, ReplicationEntry, ReplicationFact, ReplicationObservation, native_entry, with_sample,
-};
+use super::{ReplicationCondition, ReplicationFact, ReplicationObservation, tests::native_entry, with_sample};
+use culprit_model::replication::ReplicationEntry;
 use culprit_model::{
     NativeActivityIdentity,
     identity::NativeIdentity,
@@ -25,7 +24,7 @@ fn explain(row: &ReplicationObservation, sample: &NativeReplicationSample) -> Op
     .map(|details| native_entry(row, details, None))
 }
 
-use culprit_check_kit::replication::ReplicationField;
+use culprit_model::replication::ReplicationField;
 use culprit_model::time::ResetMarker;
 use std::collections::BTreeMap;
 

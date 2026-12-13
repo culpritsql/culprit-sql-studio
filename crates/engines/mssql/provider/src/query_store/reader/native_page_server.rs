@@ -129,7 +129,6 @@ async fn prepare(fixture: &OwnedSourceFixture, directory: &Path) -> Result<()> {
         1,
         ProbePolicy::OwnedApplication,
         "page-server-runtime-native-setup",
-        std::convert::identity,
     )
     .await?;
     if originals.len() != 1 {

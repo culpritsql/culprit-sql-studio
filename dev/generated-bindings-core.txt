@@ -43,7 +43,6 @@ CommitPipelineFact.ts
 Confidence.ts
 ConnectionOutcomeSnapshot.ts
 ConnectionSecurity.ts ConnectionSecurityInfo.ts ContentionBaseline.ts
-CurrentExecutionPrerequisite.ts
 CurrentRequestWorkProfile.ts
 CurrentRequestWorkSnapshot.ts DashboardLive.ts DataIoAccounting.ts
 DeclaredSample.ts
@@ -87,7 +86,6 @@ MssqlAnswer.ts
 MssqlCaptureAnalysis.ts
 MssqlDiagnosticFocus.ts
 MssqlPoolOperationalRead.ts
-MssqlPrerequisite.ts
 MysqlCaptureAnalysis.ts
 NativeLockEvidence.ts NativeLogAnalysis.ts
 NativeLogArtifact.ts NativeLogFormat.ts
@@ -125,10 +123,10 @@ RecordedProviderAcquisition.ts
 RecordedSourceAcquisition.ts
 ReferenceCoverage.ts
 Replica.ts ReplicaCondition.ts ReplicaRole.ts
-ReplicationCondition.ts ReplicationEntry.ts ReplicationFact.ts ReplicationField.ts ReplicationFieldGroup.ts
+ReplicationFact.ts
 ReplicationGauge.ts ReplicationIncident.ts
 ReplicationObservation.ts
-ReplicationPressurePoint.ts ReplicationPressureTrigger.ts ReplicationReference.ts ReplicationReport.ts
+ReplicationPressurePoint.ts ReplicationPressureTrigger.ts
 ReplicationReadContext.ts ReplicationSnapshot.ts Report.ts
 ResourceDiscoveryRequest.ts
 ResourceSampleRecord.ts

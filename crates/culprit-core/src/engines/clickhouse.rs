@@ -9,10 +9,6 @@ use culprit_model::reports::dashboard::{Tile, TileKey, TileStatus};
 
 pub(super) struct ClickHouse;
 
-const ARCHIVE_PLACEHOLDERS: &[&str] = &crate::source_id::ordered_archive_sources::<
-    { reads::ARCHIVE_PLACEHOLDER_SOURCES.len() + crate::source_id::ARCHIVE_FRAMEWORK_SOURCES.len() },
->(reads::ARCHIVE_PLACEHOLDER_SOURCES);
-
 pub(crate) static COLUMNAR_HEALTH_CHECK: DeclaredScanCheck = DeclaredScanCheck {
     declaration: health::check::declaration,
     title: health::title,
@@ -56,11 +52,8 @@ impl NativeEngineSpec for ClickHouse {
         Some(&culprit_clickhouse_portable::PROFILE)
     }
 
-    fn archive_placeholder_sources(&self) -> &'static [&'static str] {
-        ARCHIVE_PLACEHOLDERS
-    }
-    fn snapshot_opt_in_sources(&self, _: crate::SnapshotOptIn) -> &'static [&'static str] {
-        reads::SNAPSHOT_OPT_IN_SATISFYING_SOURCES
+    fn scan_sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources<&'static [&'static str]> {
+        crate::source_id::bind_scan_sources!(reads::SCAN_SOURCES)
     }
 
     fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {

@@ -3,6 +3,7 @@
 use super::{
     ActivityFrameEvidence, ActivityRequestFocus, CollectionDescription, DeliveryProblem, DiagnosticReport, Result,
 };
+use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{PageTaskHolderFocus, PageWaitObservation, PageWaitWriterFocus, TelemetryRecord};
 use culprit_protocol::DiagnosticEvidenceRef;
 
@@ -34,7 +35,7 @@ impl DiagnosticReport {
     ) -> Result<Option<ReportActivityEvidence<'a>>> {
         let integrity = || DeliveryProblem::Integrity.error();
         let evidence = match self {
-            Self::PageWait { blocking_contexts, .. } => {
+            Self::Native(NativeDiagnosticReport::PageWait { blocking_contexts, .. }) => {
                 let focus = &source.focused_page_wait().ok_or_else(integrity)?.focus.participant;
                 let page = record.operational().and_then(|row| row.body.page_wait()).ok_or_else(integrity)?;
                 ReportActivityEvidence {
@@ -43,7 +44,7 @@ impl DiagnosticReport {
                     proof: PageProof::Wait { source, page, participant: focus, contexts: blocking_contexts },
                 }
             }
-            Self::PageWaitWriters { blocking_contexts, .. } => {
+            Self::Native(NativeDiagnosticReport::PageWaitWriters { blocking_contexts, .. }) => {
                 let focus = source.page_wait_writer_focus().ok_or_else(integrity)?;
                 ReportActivityEvidence {
                     activity: &focus.waiter.participant().parent,
@@ -51,7 +52,7 @@ impl DiagnosticReport {
                     proof: PageProof::Writers { focus, contexts: blocking_contexts },
                 }
             }
-            Self::PageTaskHolders { .. } => {
+            Self::Native(NativeDiagnosticReport::PageTaskHolders { .. }) => {
                 let focus = source.page_task_holder_focus().ok_or_else(integrity)?;
                 ReportActivityEvidence {
                     activity: &focus.participant.parent,
@@ -61,8 +62,8 @@ impl DiagnosticReport {
             }
             Self::Blocking { .. }
             | Self::OriginalObservation { .. }
-            | Self::RequestMemory { .. }
-            | Self::CompilationAdmission { .. }
+            | Self::Native(NativeDiagnosticReport::RequestMemory { .. })
+            | Self::Native(NativeDiagnosticReport::CompilationAdmission { .. })
             | Self::CurrentRequestWork { .. } => return Ok(None),
         };
         Ok(Some(evidence))

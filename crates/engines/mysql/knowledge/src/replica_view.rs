@@ -1,8 +1,7 @@
 //! Independent receiver and applier states from the recorded channel.
 
-use culprit_check_kit::replication::{
-    Details, NativeSample, ReplicationCondition, ReplicationFieldGroup, counter, measurement, native, property,
-};
+use culprit_check_kit::replication::{Details, NativeSample, counter, measurement, native, property};
+use culprit_model::replication::{ReplicationCondition, ReplicationFieldGroup};
 use culprit_model::{MeasurementScope, t};
 use culprit_model::{i18n::Message, message};
 
@@ -52,7 +51,7 @@ pub fn explain(sample: &NativeSample, purged_history: impl FnOnce() -> Option<(M
 }
 
 pub fn conditions(sample: &NativeSample) -> Option<Vec<ReplicationCondition>> {
-    if sample.source != CHANNEL_ROW || sample.scope != MeasurementScope::Server {
+    if sample.source != CHANNEL_ROW || sample.measurements.scope != MeasurementScope::Server {
         return None;
     }
     use ReplicationCondition::{ApplyingStopped, Connecting, ReceiverStopped, ThreadsStopped};

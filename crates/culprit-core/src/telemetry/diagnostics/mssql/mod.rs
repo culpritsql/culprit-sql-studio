@@ -3,6 +3,7 @@ use super::{
     ActivityRequestFocus, ActivityRequestSelector, CollectionDescription, DiagnosticEpisode, DiagnosticFocus,
     DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticSignal, NativeReadContext, Result, SourceObservation,
 };
+use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{ActivityFrameEvidence, FocusedRecipeKind, MssqlDiagnosticFocus, RecipeSelector};
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_mssql_portable::capture::MssqlFocusedRecipeKind;
@@ -33,7 +34,9 @@ impl DiagnosticEpisode {
                 Some(RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::CompilationAdmission))),
                 None,
             ],
-            DiagnosticSignal::PageWait { .. } if matches!(self.report, Some(DiagnosticReport::PageWait { .. })) => {
+            DiagnosticSignal::PageWait { .. }
+                if matches!(self.report, Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait { .. }))) =>
+            {
                 [Some(PageInvestigation::Writers.into()), Some(PageInvestigation::Wait.into())]
             }
             DiagnosticSignal::PageWait { .. } => [Some(PageInvestigation::Wait.into()), None],

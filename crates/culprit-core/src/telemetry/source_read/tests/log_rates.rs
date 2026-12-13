@@ -68,6 +68,24 @@ fn log_wait_justifies_its_own_finite_question_without_a_compiler_answer() {
 }
 
 #[test]
+fn log_wait_prerequisite_preserves_its_wire_shape_and_requires_an_activity_receipt() {
+    use culprit_protocol::{NativeRecordIdentity, TelemetryStream};
+
+    let focus = original_log_wait().focus;
+    let wire = serde_json::json!({"kind":"mssql","proof":{"kind":"observed-log-rate-wait"}});
+    assert_eq!(serde_json::to_value(&focus.prerequisite).unwrap(), wire);
+    assert_eq!(serde_json::from_value::<SourceReadPrerequisite>(wire).unwrap(), focus.prerequisite);
+    let SourceReadPrerequisite::Mssql(proof) = focus.prerequisite else { panic!() };
+    assert!(proof.accepts_basis(&focus.basis, &focus.target));
+    let mut wrong_stream = focus.basis.clone();
+    wrong_stream.stream = TelemetryStream::OperationalSamples;
+    assert!(!proof.accepts_basis(&wrong_stream, &focus.target));
+    let mut wrong_key = focus.basis;
+    wrong_key.native_key = NativeRecordIdentity::DiagnosticCheckpoint("checkpoint".into());
+    assert!(!proof.accepts_basis(&wrong_key, &focus.target));
+}
+
+#[test]
 fn question_and_prerequisite_are_closed_pairs_and_reject_cross_family_admission() {
     let compiler = original();
     let log = original_log_wait();

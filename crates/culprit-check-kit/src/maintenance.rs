@@ -50,3 +50,13 @@ pub struct CleanupWords {
     pub title: fn(&str, &str) -> String,
     pub summary: fn() -> String,
 }
+
+/// Horizon evidence qualified by its native owner, before combining it with independent cleanup reads.
+#[derive(Default)]
+pub struct RetentionDetails {
+    pub entries: Vec<culprit_model::cleanup_report::CleanupExplanation>,
+    pub boundaries: Vec<culprit_model::cleanup_report::CleanupBoundary>,
+    pub coverage_unknown: bool,
+    pub order_unknown: bool,
+    pub source_unknown: bool,
+}

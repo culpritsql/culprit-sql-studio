@@ -56,10 +56,6 @@ pub(crate) const SQLITE_WAL_READ: CaptureRegistration = CaptureRegistration {
     ..SQLITE_FILE_READ
 };
 
-const ARCHIVE_PLACEHOLDERS: &[&str] = &crate::source_id::ordered_archive_sources::<
-    { culprit_sqlite_knowledge::reads::ARCHIVE_SOURCES.len() + crate::source_id::ARCHIVE_FRAMEWORK_SOURCES.len() },
->(&culprit_sqlite_knowledge::reads::ARCHIVE_SOURCES);
-
 static PLAN_ANALYSIS_POLICY: culprit_check_kit::engine_policy::PlanAnalysisPolicy =
     culprit_check_kit::engine_policy::PlanAnalysisPolicy {
         insight_rules: culprit_sqlite_knowledge::plan_labels::PLAN_RULES,
@@ -114,21 +110,8 @@ impl NativeEngineSpec for Sqlite {
         Some(&culprit_sqlite_portable::PROFILE)
     }
 
-    fn archive_placeholder_sources(&self) -> &'static [&'static str] {
-        ARCHIVE_PLACEHOLDERS
-    }
-    fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str] {
-        use crate::{SnapshotOptIn::*, source_id};
-
-        match opt_in {
-            SharedResources => &[source_id::SHARED_RESOURCE_DETAILS],
-            RequestMemory => &[source_id::CURRENT_REQUEST_MEMORY],
-            SessionMemory => &[],
-            PageWaitTargets => &[],
-            TaskSpace => &[],
-            MemoryFailures => &[],
-            NativeFailures => &[],
-        }
+    fn scan_sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources<&'static [&'static str]> {
+        crate::source_id::bind_scan_sources!(culprit_sqlite_knowledge::reads::SCAN_SOURCES)
     }
 
     fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {

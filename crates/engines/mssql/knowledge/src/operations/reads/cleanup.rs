@@ -14,7 +14,7 @@ use culprit_model::{Result, Source};
 use culprit_model::{error_detail::DeliveryProblem, resources::OpenTransaction};
 use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum CleanupFamily {
     Horizon,
     Tempdb,
@@ -24,6 +24,11 @@ impl CleanupFamily {
     /// The same declaration names a live read, an empty source and a retained row.
     pub fn declared(source: &str) -> Option<Self> {
         FAMILIES.into_iter().find(|family| family.source().name == source)
+    }
+
+    /// Embedders may supply their own source. A built-in read can only describe its declared family.
+    pub fn accepts_source(self, source: &str) -> bool {
+        Self::declared(source).is_none_or(|declared| declared == self)
     }
 
     pub fn explains_cleanup(self) -> bool {

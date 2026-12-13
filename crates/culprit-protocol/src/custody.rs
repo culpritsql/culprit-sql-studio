@@ -451,6 +451,11 @@ impl DiagnosticEvidenceRef {
             && self.source_scope_id == capture.source_scope_id
     }
 
+    /// Check the declared stream and native identity agree on the kind of original observation.
+    pub fn is_for_stream(&self, stream: TelemetryStream) -> bool {
+        self.stream == stream && self.native_key.stream() == stream
+    }
+
     pub fn capture_ref(&self) -> DiagnosticCaptureRef {
         DiagnosticCaptureRef {
             capture: self.capture.clone(),

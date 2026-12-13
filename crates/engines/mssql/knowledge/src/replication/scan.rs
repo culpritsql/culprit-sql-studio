@@ -109,7 +109,7 @@ pub struct ReplicationRead {
 impl ReplicationRead {
     pub fn is_valid(&self) -> bool {
         self.context.is_valid()
-            && culprit_protocol::replication_membership::valid_read(
+            && culprit_protocol::replication_membership::admit(
                 &self.sources,
                 &self.observations,
                 true,
@@ -127,5 +127,6 @@ impl ReplicationRead {
                     .then(|| (row.source.as_str(), sample.key()))
                 },
             )
+            .is_some()
     }
 }

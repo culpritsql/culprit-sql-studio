@@ -1,5 +1,6 @@
 //! SQL Server focused diagnostic follow-up transitions (page waits, compiler admission, page writers, task holders).
 use super::{DiagnosticCheckpoint, DiagnosticFocusUpdate, DiagnosticRevision, ReferencedObservation, invalid};
+use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{
     ActivityWaitFocusResult, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticEpisode,
     DiagnosticExecutionBinding, DiagnosticInvestigationIntent, DiagnosticRecoveryProof, DiagnosticReport,
@@ -147,8 +148,10 @@ fn apply_result(
     row: Option<&DiagnosticFocusRow<'_>>,
 ) -> Result<()> {
     if let Some(row) = row {
-        episode.report =
-            Some(DiagnosticReport::PageWait { observation: row.reference.clone(), blocking_contexts: vec![] });
+        episode.report = Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait {
+            observation: row.reference.clone(),
+            blocking_contexts: vec![],
+        }));
         let writer_question = supports_page_wait_writers(source, row.observation, &result.focus);
         episode.analysis = if row.observation.target.is_some() && !writer_question {
             DiagnosticAnalysisStatus::Analyzed

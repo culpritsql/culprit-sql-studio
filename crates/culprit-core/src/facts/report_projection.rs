@@ -36,6 +36,18 @@ impl ObservationBody {
 }
 
 impl Observation {
+    /// Bind each source-qualified cleanup point before using it in a scan or replayed report.
+    pub(crate) fn cleanup_point(&self) -> Option<CleanupObservation<'_>> {
+        use culprit_mssql::operations::reads::cleanup::CleanupFamily;
+        let point = self.body.cleanup_observation()?;
+        let family = match point {
+            CleanupObservation::Horizon(_) => CleanupFamily::Horizon,
+            CleanupObservation::VersionStore(_) => CleanupFamily::Persistent,
+            CleanupObservation::Holder(_) | CleanupObservation::Coverage(_) => return Some(point),
+        };
+        family.accepts_source(&self.source).then_some(point)
+    }
+
     pub(crate) fn request_work_entry(
         &self,
     ) -> Result<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry> {

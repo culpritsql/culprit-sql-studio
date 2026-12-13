@@ -1,8 +1,9 @@
-use super::{CleanupEvidence, RetentionCoverage, RetentionSnapshot, SourceOutcome, SourceState, cleanup};
+use super::{CleanupEvidence, RetentionSnapshot, SourceOutcome, cleanup};
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::waits::snapshot_with;
 use crate::{source_id, telemetry::*};
 use culprit_model::MeasurementScope;
+use culprit_model::SourceState;
 use culprit_model::{
     NativeActivityIdentity,
     identity::NativeIdentity,
@@ -16,6 +17,7 @@ use culprit_mssql::operations::{
     persistent_versions::MssqlPersistentVersionStore,
     transactions::{MssqlCleanupHorizon, MssqlCleanupTransaction},
 };
+use culprit_postgres_knowledge::retention::RetentionCoverage;
 use culprit_postgres_knowledge::retention::{
     CleanupHorizon, RetentionHorizon, RetentionObservation, RetentionQueryContext, RetentionQueryRelationship,
     RetentionSourceCoverage,
@@ -218,6 +220,31 @@ fn semantic_empty_native_horizon_and_failed_canonical_sources_keep_their_origina
         assert!(
             !report.snapshot.notes.iter().any(|note| note.message.text() == culprit_model::t!("view.cleanup.invalid"))
         );
+    }
+}
+
+#[test]
+fn native_cleanup_replay_binds_each_declared_source_to_its_own_type() {
+    for mut read in [persistent(), horizon(false)] {
+        let declared = read.source.clone();
+        let other = if declared == source_id::PERSISTENT_VERSION_STORE {
+            source_id::OPEN_TRANSACTIONS
+        } else {
+            source_id::PERSISTENT_VERSION_STORE
+        };
+        for name in [declared.as_str(), other, source_id::VERSION_STORE, "embedded.cleanup-source"] {
+            read.source = name.into();
+            read.observations[0].source = name.into();
+            let point = &read.observations[0];
+            assert!(point.is_valid(), "the original is a structurally valid operational sample");
+            let accepted = name == declared || name == "embedded.cleanup-source";
+            assert_eq!(read.is_valid(), accepted, "{name} carrying {declared}");
+            let report = cleanup::explain(
+                CleanupEvidence { retention: None, native: &[point] },
+                &[outcome(name, SourceState::Collected)],
+            );
+            assert_eq!(report.is_ok(), accepted, "{name} carrying {declared}");
+        }
     }
 }
 

@@ -1,4 +1,5 @@
 use culprit_model::{Error, ErrorCode, StateSourceCoverage};
+use culprit_protocol::scan_sources::{ArchiveSources, OptionalSources, ScanSources};
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 
 use super::{Activity, DeclaredRead, READS, Read, Use};
@@ -73,9 +74,6 @@ pub fn scan_health_reads() -> impl ExactSizeIterator<Item = &'static Read> {
     reads.into_iter().map(|(_, read)| read)
 }
 
-pub const ARCHIVE_PLACEHOLDER_SOURCES: &[&str] =
-    &[super::source_id::TABLES, super::source_id::COLUMNS, super::source_id::WORKLOAD];
-
 pub fn recipes() -> impl ExactSizeIterator<Item = Recipe> {
     RECIPES.iter().map(|&kind| {
         let mut budget = CollectionBudget::default();
@@ -143,6 +141,13 @@ impl Availability {
     }
 }
 
-/// ClickHouse's ordinary reads provide no assessment of any of the seven separately requested scan opt-ins.
-/// In particular, a node-health collector recipe is not a scan's shared-resource assessment.
-pub const SNAPSHOT_OPT_IN_SATISFYING_SOURCES: &[&str] = &[];
+/// Ordinary reads supply only the catalog and workload archive placeholders. Node health is not a shared-resource opt-in.
+pub const SCAN_SOURCES: ScanSources<ArchiveSources> = ScanSources {
+    archive: ArchiveSources {
+        scan: &[],
+        independent: &[],
+        additional: &[super::source_id::TABLES, super::source_id::COLUMNS, super::source_id::WORKLOAD],
+    },
+    retained_plans: None,
+    optional: OptionalSources::NONE,
+};

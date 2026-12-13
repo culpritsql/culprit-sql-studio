@@ -1,10 +1,8 @@
 //! Preserve native replication measurements and slot state without inferring a catch-up time.
 
-use culprit_check_kit::replication::{
-    Details, NativeSample, ReplicationCondition, ReplicationField, ReplicationFieldGroup, counter, measurement, native,
-    property,
-};
+use culprit_check_kit::replication::{Details, NativeSample, counter, measurement, native, property};
 use culprit_model::message;
+use culprit_model::replication::{ReplicationCondition, ReplicationField, ReplicationFieldGroup};
 use culprit_model::{MeasurementScope, t};
 
 #[derive(Clone, Copy)]
@@ -16,7 +14,7 @@ enum Family {
 
 impl Family {
     fn of(sample: &NativeSample) -> Option<Self> {
-        if sample.scope != MeasurementScope::Server {
+        if sample.measurements.scope != MeasurementScope::Server {
             return None;
         }
         match (sample.source, property(sample, "kind")?) {
@@ -70,7 +68,7 @@ pub fn explain(sample: &NativeSample) -> Option<Details> {
 
 fn sender(sample: &NativeSample) -> Details {
     let mut result = Details::new(
-        sample.scope,
+        sample.measurements.scope,
         t!("view.replication.postgres.sender.title"),
         message!("view.replication.postgres.sender.explanation"),
     );
@@ -112,7 +110,7 @@ fn sender(sample: &NativeSample) -> Details {
 
 fn standby(sample: &NativeSample) -> Details {
     let mut result = Details::new(
-        sample.scope,
+        sample.measurements.scope,
         t!("view.replication.postgres.standby.title"),
         message!("view.replication.postgres.standby.explanation"),
     );
@@ -164,7 +162,7 @@ fn standby(sample: &NativeSample) -> Details {
 fn slot(sample: &NativeSample) -> Details {
     let synced = property(sample, "synced") == Some("true");
     let mut result = Details::new(
-        sample.scope,
+        sample.measurements.scope,
         t!("view.replication.postgres.slot.title"),
         if synced {
             message!("view.replication.postgres.slot.synced_explanation")

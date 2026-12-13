@@ -8,6 +8,7 @@ use super::{
     digest, focus_frame, frame, observe,
 };
 use crate::telemetry::NativeDataset;
+use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{
     ActivityFrameEvidence, ActivityFrameRow, DiagnosticFocus, DiagnosticInvestigationEvent,
     DiagnosticInvestigationOutcome, DiagnosticPageWriterRow, DiagnosticReport, DiagnosticRevision, FocusedRecipeKind,
@@ -487,10 +488,26 @@ fn a_missing_original_on_an_incomplete_archive_is_unavailable_without_substituti
 }
 
 #[test]
+fn a_native_diagnostic_report_keeps_its_original_wire_shape_and_requires_its_engine() {
+    use culprit_model::{OwnerVisitor, OwnerWalkError};
+    let scenario = scenario(2);
+    let report = scenario.mapped.checkpoint.episodes[0].report.as_ref().unwrap();
+    let DiagnosticReport::Native(native) = report else { panic!("expected a mapped page") };
+    let saved = serde_json::to_value(report).unwrap();
+    assert_eq!(saved["kind"], "page-wait");
+    assert_eq!(saved, serde_json::to_value(native).unwrap());
+    let restored = serde_json::from_value::<DiagnosticReport>(saved).unwrap();
+    assert_eq!(&restored, report);
+    assert!(OwnerVisitor::walk(&restored, &mut |id| id == &culprit_mssql::ID).is_ok());
+    assert_eq!(OwnerVisitor::walk(&restored, &mut |id| id != &culprit_mssql::ID), Err(OwnerWalkError::Refused));
+}
+
+#[test]
 fn writer_results_retain_page_candidates_and_overlapping_blocker_receipts_once_without_resolving_the_wait() {
     let mut scenario = scenario(2);
     let blocker = scenario.baseline.2[1].0.clone();
-    let Some(DiagnosticReport::PageWait { blocking_contexts, .. }) = &mut scenario.mapped.checkpoint.episodes[0].report
+    let Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait { blocking_contexts, .. })) =
+        &mut scenario.mapped.checkpoint.episodes[0].report
     else {
         panic!()
     };
@@ -525,7 +542,9 @@ fn writer_results_retain_page_candidates_and_overlapping_blocker_receipts_once_w
     assert!(restored_report.matches_writer_input(&source, [(&reference, &row)]));
     assert!(!restored_report.matches_writer_input(&source, [(&reference, &row), (&reference, &row)]));
     let mut incomplete = restored_report.clone();
-    let DiagnosticReport::PageWaitWriters { candidates, .. } = &mut incomplete else { panic!() };
+    let DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters { candidates, .. }) = &mut incomplete else {
+        panic!()
+    };
     assert!(candidates.pop().is_some());
     assert!(incomplete.is_valid());
     assert!(!incomplete.matches_writer_input(&source, [(&reference, &row)]));
@@ -671,15 +690,18 @@ fn oversized_context_roles_are_rejected_even_when_the_distinct_total_fits_the_in
     else {
         panic!()
     };
-    let mut report = DiagnosticReport::PageWaitWriters {
+    let mut report = DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters {
         observation: reference.clone(),
         page: Box::new(scenario.page_ref.clone()),
         candidates: focus.candidates.iter().map(|candidate| candidate.parent.clone()).collect(),
         blocking_contexts: scenario.baseline.2[1..].iter().map(|(reference, _)| reference.clone()).collect(),
-    };
+    });
     assert!(report.references().count() < MAX_DIAGNOSTIC_INPUTS);
     assert!(!report.is_valid(), "the separate historical-context role remains bounded");
-    let DiagnosticReport::PageWaitWriters { blocking_contexts, .. } = &mut report else { panic!() };
+    let DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters { blocking_contexts, .. }) = &mut report
+    else {
+        panic!()
+    };
     blocking_contexts.pop();
     assert!(report.is_valid());
     assert!(report.matches_writer_input(&source, [(&reference, &row)]));

@@ -4,6 +4,7 @@ use crate::capture_fixtures::investigations::investigation_fixture;
 use crate::capture_fixtures::page_writers::PageWriterCase;
 use crate::capture_fixtures::page_writers::page_writer_fixture;
 use culprit_core::telemetry::NativeDataset;
+use culprit_core::telemetry::NativeDiagnosticReport;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_model::{CaptureIdentity, plan::digest};
 use culprit_mssql::request_work::page_waits::{
@@ -161,7 +162,9 @@ impl WriterInvestigation {
         )
         .unwrap();
         for revision in &mut explained.revisions {
-            let Some(DiagnosticReport::PageWait { blocking_contexts, .. }) = &mut revision.episode.report else {
+            let Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait { blocking_contexts, .. })) =
+                &mut revision.episode.report
+            else {
                 continue;
             };
             *blocking_contexts = contexts.clone();
@@ -388,7 +391,12 @@ fn durable_writer_reports_keep_page_candidates_and_all_historical_contexts_witho
     let update = fixture.proposal(&input);
     let revision = &update.revisions[0];
     let report = revision.episode.report.as_ref().unwrap();
-    let DiagnosticReport::PageWaitWriters { page, candidates, blocking_contexts, .. } = report else { unreachable!() };
+    let DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters {
+        page, candidates, blocking_contexts, ..
+    }) = report
+    else {
+        unreachable!()
+    };
     assert_eq!(page.as_ref(), &fixture.focus.page);
     assert_eq!(
         candidates,
@@ -429,8 +437,12 @@ fn omitted_or_substituted_writer_roles_cannot_commit_or_lose_original_contexts()
         let input = fixture.files.diagnostic_input(&native.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
         let mut update = fixture.proposal(&input);
         let revision = &mut update.revisions[0];
-        let Some(DiagnosticReport::PageWaitWriters { page, candidates, blocking_contexts, .. }) =
-            &mut revision.episode.report
+        let Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters {
+            page,
+            candidates,
+            blocking_contexts,
+            ..
+        })) = &mut revision.episode.report
         else {
             unreachable!()
         };
@@ -624,7 +636,9 @@ async fn cold_recovery_caches_the_focused_page_and_original_roster_without_resur
     let analyzed = cold.diagnostic_input(&writer.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
     let report =
         analyzed.checkpoint.as_ref().unwrap().episodes.iter().find_map(|episode| episode.report.as_ref()).unwrap();
-    let DiagnosticReport::PageWaitWriters { candidates, blocking_contexts, .. } = report else {
+    let DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters { candidates, blocking_contexts, .. }) =
+        report
+    else {
         panic!("writer stage must remain attached to its original database episode")
     };
     assert_eq!((candidates.len(), blocking_contexts.len()), (2, 2));

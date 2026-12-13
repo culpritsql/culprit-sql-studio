@@ -11,40 +11,6 @@ pub(super) use portable::PRIMARY_PRODUCT;
 
 pub(super) struct Postgres;
 
-const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
-    culprit_model::coverage::sources::TABLES,
-    culprit_model::coverage::sources::INDEXES,
-    culprit_model::coverage::sources::COLUMNS,
-    culprit_model::coverage::sources::FOREIGN_KEYS,
-    culprit_model::coverage::sources::TABLE_STORAGE,
-    crate::source_id::CONSTRAINTS,
-    crate::source_id::TIMESCALE_HYPERTABLES,
-    crate::source_id::TIMESCALE_CHUNKS,
-    crate::source_id::TIMESCALE_INDEXES,
-    culprit_postgres_knowledge::timescale::jobs::evidence::TIMESCALE_JOBS_SOURCE,
-    culprit_postgres_knowledge::timescale::jobs::evidence::TIMESCALE_JOB_RUNS_SOURCE,
-    culprit_postgres_knowledge::timescale::jobs::evidence::TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
-    culprit_model::coverage::sources::WORKLOAD,
-    culprit_model::coverage::sources::QUERY_COSTS,
-    culprit_model::coverage::sources::SETTINGS,
-    crate::source_id::ADVICE_SETTINGS,
-    crate::source_id::SHARED_MEMORY_ALLOCATIONS,
-    culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE,
-    crate::source_id::DATABASE_STATS,
-    crate::source_id::CHECKPOINTS,
-    crate::source_id::OPEN_TRANSACTIONS,
-    crate::source_id::CLEANUP_SLOTS,
-    crate::source_id::CLEANUP_PREPARED,
-    crate::source_id::FILE_LATENCY,
-    crate::source_id::SESSIONS,
-    crate::source_id::REPLICATION,
-    crate::source_id::SEQUENCE_CAPACITY,
-    crate::source_id::MULTIXACTS,
-    crate::source_id::ARCHIVER,
-    crate::source_id::SUBSCRIPTION_ERRORS,
-    crate::source_id::STANDBY_CONFLICTS,
-];
-
 static PLAN_ANALYSIS_POLICY: culprit_check_kit::engine_policy::PlanAnalysisPolicy =
     culprit_check_kit::engine_policy::PlanAnalysisPolicy {
         insight_rules: culprit_postgres_knowledge::plan_labels::PLAN_RULES,
@@ -249,26 +215,8 @@ impl NativeEngineSpec for Postgres {
         Some(&culprit_postgres_portable::PROFILE)
     }
 
-    fn archive_placeholder_sources(&self) -> &'static [&'static str] {
-        ARCHIVE_PLACEHOLDERS
-    }
-    fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str] {
-        use crate::{SnapshotOptIn::*, source_id};
-        use culprit_postgres_knowledge::timescale::jobs::evidence::{
-            TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE,
-        };
-
-        match opt_in {
-            SharedResources => &[source_id::SHARED_MEMORY_ALLOCATIONS],
-            RequestMemory => &[source_id::CURRENT_REQUEST_MEMORY],
-            SessionMemory => &[],
-            PageWaitTargets => &[],
-            TaskSpace => &[],
-            MemoryFailures => &[],
-            NativeFailures => {
-                &[TIMESCALE_JOBS_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE]
-            }
-        }
+    fn scan_sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources<&'static [&'static str]> {
+        crate::source_id::bind_scan_sources!(culprit_postgres_knowledge::scan_sources::SCAN_SOURCES)
     }
 
     fn snapshot_opt_in_has_evidence(&self, opt_in: crate::SnapshotOptIn, snapshot: &crate::SnapshotDraft) -> bool {

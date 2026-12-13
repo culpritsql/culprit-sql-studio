@@ -63,6 +63,22 @@ fn authenticated_native_rows_preserve_ties_and_unknown_distances_veto_the_horizo
 }
 
 #[test]
+fn native_xid_age_and_embedded_counter_precision_use_their_declared_ranges() {
+    use crate::retention::every_distance_known;
+
+    let measured = |holder: &RetentionObservation| every_distance_known([holder], CleanupHorizon::Data);
+    assert!(measured(&slot("maximum", Some(i32::MAX as u64))));
+    let mut row = slot("outside", Some(i32::MAX as u64 + 1));
+    assert!(!measured(&row));
+    row.source = "embedded.retainer-source".to_owned();
+    row.horizons[0].transactions_behind = Some(u64::MAX.to_string());
+    assert!(measured(&row));
+    assert_eq!(row.transactions_behind(CleanupHorizon::Data), Some(u64::MAX));
+    row.horizons[0].transactions_behind = None;
+    assert!(!measured(&row));
+}
+
+#[test]
 fn unrecognized_duplicate_and_incomplete_capture_rows_cannot_nominate_a_holder() {
     let mut header = snapshot();
     let coverage = read::coverage(false);

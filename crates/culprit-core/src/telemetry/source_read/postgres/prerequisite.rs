@@ -3,7 +3,7 @@ use super::{
     SourceReadQuestion, TransactionMetadataContinuation,
 };
 use crate::telemetry::CapturedActivity;
-use crate::telemetry::source_read::{basis_is_activity, invalid};
+use crate::telemetry::source_read::invalid;
 use crate::telemetry::{ActivityRequestFocus, TelemetryRecord};
 use culprit_model::i18n::Message;
 use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity};
@@ -56,7 +56,7 @@ impl PostgresPrerequisite {
         basis: &DiagnosticEvidenceRef,
         target: &CollectionTarget,
     ) -> bool {
-        basis_is_activity(basis)
+        basis.is_for_stream(culprit_protocol::TelemetryStream::ActivityObservations)
             && self.continuation().is_none_or(|c| c.request.parent == *basis && c.request.target == *target)
     }
     pub(in crate::telemetry::source_read) fn activity_participant<'a>(

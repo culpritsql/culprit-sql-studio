@@ -2,10 +2,7 @@
 #[cfg(feature = "native-test-support")]
 use super::bounded_budget;
 #[cfg(feature = "native-test-support")]
-use crate::{
-    read::measurement::MeasurementReceipt,
-    test_support::{OwnedSourceFixture, receipt_directory, save_cost_receipt},
-};
+use crate::test_support::{OwnedSourceFixture, receipt_directory, save_cost_receipt};
 use culprit_model::plan::digest;
 #[cfg(feature = "native-test-support")]
 use culprit_model::{Result, SourceState};
@@ -30,7 +27,6 @@ const MAX_SOURCE_QUERIES: u32 = 16;
 pub trait ReplicationQualificationHost {
     type Bound;
     fn recipe(&self) -> Value;
-    fn read_work(work: crate::SourceReadMetrics) -> MeasurementReceipt;
     fn bind_frame(&self, frame: ReplicationFrame) -> Result<Self::Bound>;
     fn receipt_fields(&self, bound: &Self::Bound) -> (Value, Value, usize);
     fn assert_complete(
@@ -164,7 +160,7 @@ pub async fn run_replication_qualification<H: ReplicationQualificationHost>(host
         return;
     }
 
-    let cancellation = cancellation::observe::<H>(&fixture, expanded_template(&baseline.accounting), &tested_budget)
+    let cancellation = cancellation::observe(&fixture, expanded_template(&baseline.accounting), &tested_budget)
         .await
         .expect("actual source cancellation observation");
     save_cost_receipt(&directory, &format!("{prefix}-cancellation"), &cancellation).unwrap();

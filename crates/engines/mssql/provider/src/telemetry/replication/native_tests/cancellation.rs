@@ -1,5 +1,5 @@
 #[cfg(feature = "native-test-support")]
-use super::{ReplicationQualificationHost, capture};
+use super::capture;
 #[cfg(feature = "native-test-support")]
 use crate::{
     read::measurement::{assert_no_followup, shutdown_state},
@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 const OBSERVATION_POLL: Duration = Duration::from_millis(1);
 
 #[cfg(feature = "native-test-support")]
-pub(super) async fn observe<H: ReplicationQualificationHost>(
+pub(super) async fn observe(
     fixture: &OwnedSourceFixture,
     template: Option<&str>,
     budget: &CollectionBudget,
@@ -35,7 +35,7 @@ pub(super) async fn observe<H: ReplicationQualificationHost>(
         }));
     };
     let profile_started = Instant::now();
-    let mut reader = capture::open::<H>(fixture, budget.clone()).await?;
+    let mut reader = capture::open(fixture, budget.clone()).await?;
     let scope = reader.session().scope().clone();
     let observed = match reader.fixture_session_mut().watch_template(template) {
         Ok(observed) => observed,

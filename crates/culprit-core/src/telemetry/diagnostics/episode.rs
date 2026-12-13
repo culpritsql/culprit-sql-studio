@@ -4,6 +4,7 @@ use super::{
     DiagnosticRecoveryProof, DiagnosticReport, DiagnosticScope, DiagnosticSignal, ObservationBounds,
     PageWaitWriterFocus, Result, SourceReadStages, SourceState, digest_value, invalid, valid_digest,
 };
+use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{identity::activity_receipt_scope_id, source_read::MAX_SOURCE_READ_STAGES};
 use culprit_mssql::request_work::participant::MssqlRequestFocus;
 use culprit_protocol::diagnostic_revision::{RevisionEpisode, RevisionEvidence};
@@ -55,13 +56,25 @@ impl DiagnosticEpisode {
                         (&self.signal, report),
                         (DiagnosticSignal::OriginalObservation { .. }, DiagnosticReport::OriginalObservation { .. })
                             | (DiagnosticSignal::LockWait { .. }, DiagnosticReport::Blocking { .. })
-                            | (DiagnosticSignal::PageWait { .. }, DiagnosticReport::PageWait { .. })
-                            | (DiagnosticSignal::PageWait { .. }, DiagnosticReport::PageWaitWriters { .. })
-                            | (DiagnosticSignal::PageTaskWait { .. }, DiagnosticReport::PageTaskHolders { .. })
-                            | (DiagnosticSignal::RequestMemory { .. }, DiagnosticReport::RequestMemory { .. })
+                            | (
+                                DiagnosticSignal::PageWait { .. },
+                                DiagnosticReport::Native(NativeDiagnosticReport::PageWait { .. })
+                            )
+                            | (
+                                DiagnosticSignal::PageWait { .. },
+                                DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters { .. })
+                            )
+                            | (
+                                DiagnosticSignal::PageTaskWait { .. },
+                                DiagnosticReport::Native(NativeDiagnosticReport::PageTaskHolders { .. })
+                            )
+                            | (
+                                DiagnosticSignal::RequestMemory { .. },
+                                DiagnosticReport::Native(NativeDiagnosticReport::RequestMemory { .. })
+                            )
                             | (
                                 DiagnosticSignal::CompilationAdmission { .. },
-                                DiagnosticReport::CompilationAdmission { .. }
+                                DiagnosticReport::Native(NativeDiagnosticReport::CompilationAdmission { .. })
                             )
                             | (
                                 DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. },
@@ -197,8 +210,12 @@ impl DiagnosticEpisode {
         self.matches_page_wait_focus(&focus.waiter)
             && focus.is_valid()
             && match &self.report {
-                Some(DiagnosticReport::PageWait { observation, .. }) => *observation == focus.page,
-                Some(DiagnosticReport::PageWaitWriters { page, candidates, .. }) => {
+                Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait { observation, .. })) => {
+                    *observation == focus.page
+                }
+                Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters {
+                    page, candidates, ..
+                })) => {
                     page.as_ref() == &focus.page
                         && candidates.iter().eq(focus.candidates.iter().map(|candidate| &candidate.parent))
                 }

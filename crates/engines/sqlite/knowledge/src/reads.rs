@@ -1,6 +1,7 @@
 //! A declaration describes pure evidence. It does not open a file, run a pragma or settle the session.
 
 use culprit_model::{DatabaseIdentity, DatabaseLocation, EngineOwners, Error, ErrorCode, Result, Source, SourceId, t};
+use culprit_protocol::scan_sources::{ArchiveSources, OptionalSources, ScanSources};
 use culprit_protocol::{
     CapturedRead, CollectionBudget, CollectionSubject, CollectionTarget, DatasetFields, EngineTypes, MeaningKey,
     SelectionFields, SourcePartition,
@@ -311,35 +312,17 @@ pub const WAL_SOURCE: Source =
 pub const SOURCES: &[Source] =
     &[CATALOG_SOURCE, STATISTICS_SOURCE, SIZES_SOURCE, SETTINGS_SOURCE, Source::QUERY_LOG, WAL_SOURCE];
 
-const OWNED_COUNT: usize = SOURCES.len() - 1;
-
-pub const ARCHIVE_SOURCES: [&str; OWNED_COUNT] = {
-    let mut owned = [""; OWNED_COUNT];
-    let mut next = 0;
-    let mut index = 0;
-    while index < SOURCES.len() {
-        let name = SOURCES[index].name;
-        // The framework supplies query logs.
-        if !same_source_name(name.as_bytes(), QUERY_LOG.as_bytes()) {
-            owned[next] = name;
-            next += 1;
-        }
-        index += 1;
-    }
-    assert!(next == OWNED_COUNT);
-    owned
+/// The host accounts for the application query log.
+pub const SCAN_SOURCES: ScanSources<ArchiveSources> = ScanSources {
+    archive: ArchiveSources { scan: SOURCES, independent: &[Source::QUERY_LOG.name], additional: &[] },
+    retained_plans: None,
+    optional: OptionalSources {
+        request_memory: &[Source::CURRENT_REQUEST_MEMORY.name],
+        session_memory: &[],
+        page_wait_targets: &[],
+        task_space: &[],
+        memory_failures: &[],
+        native_failures: &[],
+        shared_resources: &[Source::SHARED_RESOURCE_DETAILS.name],
+    },
 };
-
-const fn same_source_name(left: &[u8], right: &[u8]) -> bool {
-    if left.len() != right.len() {
-        return false;
-    }
-    let mut index = 0;
-    while index < left.len() {
-        if left[index] != right[index] {
-            return false;
-        }
-        index += 1;
-    }
-    true
-}
