@@ -79,7 +79,7 @@ fn ignored(attrs: &[Attribute]) -> Result<bool> {
 fn expand(input: DeriveInput) -> Result<Tokens> {
     let name = &input.ident;
     let options = Options::parse(&input.attrs)?;
-    let api = options.api.unwrap_or_else(|| parse_quote!(::culprit_core));
+    let api = options.api.unwrap_or_else(|| parse_quote!(::culprit_model));
     if (options.generic_id && options.id.is_some())
         || [options.owner.is_some(), options.fixed.is_some(), options.context.is_some()]
             .into_iter()
