@@ -1,5 +1,5 @@
 //! PostgreSQL session ownership, plan capabilities and native plan decoding.
-use culprit_pgwire_host::{GenericPlan, PlanPolicy, WirePolicy};
+use culprit_pgwire_host::{PlanPolicy, WirePolicy};
 
 #[cfg(test)]
 mod tests {
@@ -93,24 +93,34 @@ use culprit_pgwire_host::executor::VirtualIndexes;
 use culprit_postgres_portable::ID;
 use culprit_protocol::connection::ConnectionSpec;
 
+use culprit_postgres_knowledge::{
+    family::session::{self, planner},
+    probe,
+};
 pub(crate) static POLICY: WirePolicy = WirePolicy {
     owner: ID,
     statement_suffix: None,
     entra_host_refusal,
-    plan: PlanPolicy { analyze_option: "BUFFERS", generic: generic_plan, withheld: crate::trust::withheld },
+    plan: PlanPolicy {
+        elevated: |reader| Box::pin(session::elevated(reader)),
+        foreign_code: |reader| Box::pin(crate::trust::foreign_code(reader)),
+        server_version: |reader| Box::pin(planner::server_version(reader)),
+        estimated: planner::estimated,
+        actual: probe::actual_plan,
+        native_generic: planner::generic,
+        prepared: culprit_pgwire_host::PreparedPlan {
+            name: planner::PREPARED_NAME,
+            pending: |reader| Box::pin(planner::pending(reader)),
+            parameters: |reader| Box::pin(planner::parameters(reader)),
+            explain: planner::prepared,
+        },
+        generic: probe::generic_plan,
+        withheld: crate::trust::withheld,
+    },
 };
 
 pub fn connector(spec: &ConnectionSpec, owner: ResolvedEngine) -> Result<culprit_pgwire_host::Connector> {
     culprit_pgwire_host::Connector::new_in(spec, owner, &POLICY)
-}
-
-fn generic_plan(version: u32) -> Result<GenericPlan> {
-    match culprit_postgres_knowledge::family::generic_explain_mode(version) {
-        Some(culprit_protocol::GenericExplain::Native) => Ok(GenericPlan::Native),
-        Some(culprit_protocol::GenericExplain::PreparedFallback) => Ok(GenericPlan::PreparedFallback),
-        None => Err(Error::new(ErrorCode::Unsupported, t!("provider.postgres.error.generic_old_version"))
-            .with_hint(t!("provider.pgwire.error.generic_old_version_hint"))),
-    }
 }
 
 fn entra_host_refusal() -> Error {
@@ -194,4 +204,17 @@ async fn wire_applies_owner_decoration_once_to_setup_reads_preparation_and_clean
         assert_eq!(captured.matches("__YB_STAT_PLANS_SKIP").count(), 0);
         assert!(captured.starts_with(sql.strip_suffix(culprit_pgwire::rows::TAG).unwrap_or(sql).trim_end()));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn identifiers_use_the_admitted_dialect() {
+    use culprit_postgres_knowledge::family::quote_ident_for;
+    let postgres = &culprit_postgres_portable::PROFILE;
+    assert_eq!(quote_ident_for(postgres, ""), Err(culprit_model::dialect::EmptyIdentifier));
+    assert_eq!(quote_ident_for(postgres, "order").unwrap(), r#""order""#);
+    assert_eq!(quote_ident_for(postgres, "nonconcurrently").unwrap(), "nonconcurrently");
+    assert_eq!(quote_ident_for(postgres, "app_user").unwrap(), "app_user");
+    assert_eq!(quote_ident_for(postgres, "AppUser").unwrap(), "\"AppUser\"");
+    assert_eq!(quote_ident_for(postgres, "we\"ird").unwrap(), "\"we\"\"ird\"");
 }
