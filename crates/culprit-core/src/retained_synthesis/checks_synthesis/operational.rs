@@ -62,7 +62,13 @@ fn references(
             {
                 true
             }
-            (TelemetryRecord::Operational(obs), "storage-capacity" | "log-reuse-blocked") => {
+            (TelemetryRecord::Operational(obs), _)
+                if finding
+                    .facts
+                    .storage_point
+                    .as_ref()
+                    .is_some_and(|origin| origin.identifies(&obs.source, &obs.key)) =>
+            {
                 matches!(obs.body, crate::ObservationBody::OperationalSpace(_))
             }
             (TelemetryRecord::Operational(obs), _) if finding.facts.cause == Some(FindingCause::PlanCache) => {
