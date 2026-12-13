@@ -81,6 +81,10 @@ pub fn same_source(a: &str, b: &str) -> bool {
 }
 
 impl SourceOutcome {
+    pub fn report_reason(&self) -> Option<crate::i18n::ReportText> {
+        self.reason.as_ref().map(crate::i18n::ReportText::from)
+    }
+
     pub fn reason_text(&self) -> Option<&str> {
         self.reason.as_ref().map(crate::LocalizedText::text)
     }
