@@ -8,6 +8,7 @@ use culprit_mssql_knowledge::resources::session_read::{
     MssqlSessionReadPoint, MssqlSessionReadWork, NativeReadSettlement, NativeReadWorkIssue,
     qualification::{Phase, Qualification},
 };
+use culprit_mssql_knowledge::row::require_primary;
 use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::{NativeSourceReadScope, SourceShutdown};
 use culprit_read::ClientReadMetrics;

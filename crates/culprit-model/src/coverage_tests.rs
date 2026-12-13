@@ -201,14 +201,16 @@ mod tests {
         workload.delivered(Capability::IntervalHistory);
         let mut schema = Coverage::default();
         let denied = Error::new(ErrorCode::PermissionDenied, "VIEW DATABASE STATE permission denied");
-        schema.failed("index usage", Capability::IndexUsage, &denied, Some("GRANT VIEW DATABASE STATE TO app;".into()));
-        schema.failed("query store", Capability::IntervalHistory, &Error::internal("timeout"), None);
+        let indexes = Source { name: "index-usage", reads: "index usage", delivers: &[Capability::IndexUsage] };
+        let history = Source { name: "query-store", reads: "query store", delivers: &[Capability::IntervalHistory] };
+        schema.source_failed(&indexes, &denied.with_hint("GRANT VIEW DATABASE STATE TO app;"));
+        schema.source_failed(&history, &Error::internal("timeout"));
         workload.merge(schema);
         let (have, missing, notes) = workload.finish();
         assert_eq!(have, vec![Capability::IntervalHistory]);
         assert_eq!(missing.len(), 1);
         assert_eq!(missing[0].capability, Capability::IndexUsage);
-        assert_eq!(missing[0].reason.text(), "This login lacks the permission to read it.");
+        assert_eq!(missing[0].reason.text(), "This login lacks the permission to read index usage.");
         assert_eq!(missing[0].fix.as_ref().map(LocalizedText::text), Some("GRANT VIEW DATABASE STATE TO app;"));
         assert_eq!(notes.len(), 2);
     }
@@ -219,7 +221,7 @@ mod tests {
         let message = crate::message!("view.indexed_views.sharing_withheld");
         let mut coverage = Coverage::default();
         coverage.recorded(&source, SourceState::Collected, Some("native <raw> context".into()));
-        coverage.recorded_message(&source, SourceState::Unavailable, message.clone());
+        coverage.recorded(&source, SourceState::Unavailable, message.clone());
         let original = coverage.outcomes().remove(0);
         assert_eq!(original.state, SourceState::Partial);
         let encoded = serde_json::to_vec(&original).unwrap();

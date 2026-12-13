@@ -6,7 +6,7 @@ pub(crate) mod fixture;
 use std::sync::Arc;
 
 use culprit_core::{
-    ChangeEvent, LiveState, LockWait, Provider, ProviderReadContext, ProviderReadGap, QueryProgress,
+    ChangeEvent, LiveState, LockWait, Provider, ProviderReadContext, ProviderReadGap, ProviderReads, QueryProgress,
     SnapshotAcquisition, TelemetryProvider, WaitSample, WaitStat,
 };
 use culprit_model::{ComponentVersion, NativeIdentity};
@@ -73,7 +73,7 @@ impl ReaderObserver for ReadObservation {
 }
 
 #[async_trait::async_trait]
-impl culprit_core::ProviderReads for MysqlBinding {
+impl ProviderReads for MysqlBinding {
     fn collector_version(&self) -> ComponentVersion {
         component_version()
     }

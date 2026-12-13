@@ -5,7 +5,7 @@ impl PostgresBinding {
         PostgresProvider::new(spec).map(Self)
     }
 }
-use culprit_core::{LiveState, Provider, SnapshotAcquisition, facts::postgres::bind_plan};
+use culprit_core::{LiveState, Provider, ProviderReads, SnapshotAcquisition, facts::postgres::bind_plan};
 use culprit_model::{
     ServerInfo, SessionAction,
     error::Result,
@@ -24,7 +24,7 @@ pub(crate) use recipes::declarations;
 mod telemetry;
 pub(crate) use builtin_safety::verify as verify_builtin_safety;
 #[async_trait::async_trait]
-impl culprit_core::ProviderReads for PostgresBinding {
+impl ProviderReads for PostgresBinding {
     fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
         self.0.source_shutdown()
     }

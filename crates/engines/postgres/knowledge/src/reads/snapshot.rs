@@ -67,7 +67,7 @@ impl Statements {
         let statements = match read {
             Ok(Some(collected)) => Self::collected(collected, coverage),
             Ok(None) => {
-                coverage.recorded_message(
+                coverage.recorded(
                     &sources::STATEMENTS,
                     culprit_model::SourceState::Unavailable,
                     culprit_model::message!("provider.postgres.coverage.statements_unavailable"),

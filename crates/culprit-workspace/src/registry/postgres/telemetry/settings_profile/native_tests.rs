@@ -204,4 +204,4 @@ async fn owned_settings_caller_five_and_retirement_preserve_the_original_source_
     assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
 }
 
-use culprit_core::Provider as _;
+use culprit_core::ProviderReads as _;

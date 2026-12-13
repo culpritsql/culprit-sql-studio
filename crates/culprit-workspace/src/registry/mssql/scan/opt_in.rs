@@ -1,5 +1,5 @@
 use super::harness::{binding, compose, denied, extend, route_probe, scan_options};
-use culprit_core::{Provider, SnapshotDraft as Snapshot, SnapshotOptIn};
+use culprit_core::{ProviderReads, SnapshotDraft as Snapshot, SnapshotOptIn};
 use culprit_model::{coverage::SourceState, error_detail::CollectionStop, snapshot_options::SnapshotOptions};
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql_provider::native_test_support::scripted::{

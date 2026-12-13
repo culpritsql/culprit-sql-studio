@@ -2,7 +2,10 @@
 pub mod cdc;
 pub mod change_capture;
 pub mod change_feed;
+pub mod cleanup;
+pub mod current;
 pub mod open_transactions;
+pub mod point;
 pub mod queues;
 pub mod version_store;
 pub use crate::operations::storage::OperationalRows as Facts;

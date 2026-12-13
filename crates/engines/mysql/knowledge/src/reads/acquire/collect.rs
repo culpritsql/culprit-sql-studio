@@ -130,7 +130,7 @@ async fn acquire_with_event_validation(
             Some(collected.workload)
         }
         Ok(None) => {
-            coverage.recorded_message(
+            coverage.recorded(
                 &sources::STATEMENTS,
                 SourceState::Unavailable,
                 culprit_model::message!("provider.mysql.statements.unavailable"),

@@ -4,7 +4,7 @@ mod observation;
 pub(super) mod recipes;
 #[cfg(test)]
 mod tests;
-use culprit_core::{LiveState, Provider, ProviderReadContext, SnapshotAcquisition, TelemetryProvider};
+use culprit_core::{LiveState, Provider, ProviderReadContext, ProviderReads, SnapshotAcquisition, TelemetryProvider};
 use culprit_model::ComponentVersion;
 use culprit_model::{
     Ability, ResolvedEngine, ServerInfo,
@@ -30,7 +30,7 @@ impl SqliteBinding {
 }
 
 #[async_trait::async_trait]
-impl culprit_core::ProviderReads for SqliteBinding {
+impl ProviderReads for SqliteBinding {
     fn collector_version(&self) -> ComponentVersion {
         component_version()
     }
