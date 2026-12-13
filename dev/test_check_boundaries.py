@@ -1468,13 +1468,21 @@ class WasmDistributionBoundaryTests(unittest.TestCase):
                        "artifacts": {name: {"bytes": len(body), "sha256": hashlib.sha256(body).hexdigest()}
                                      for name, body in files.items() if name.endswith((".js", ".wasm"))}, "models": []}
         for name in sorted(BOUNDARIES.WASM_MODEL_ROOTS):
-            source = self.root / "app/src/gen" / f"{name}.ts"
-            source.write_text(f"export type {name} = unknown;\n")
-            target = self.output / "models" / f"{name}.d.ts"
-            target.write_bytes(source.read_bytes())
-            self.report["models"].append({"name": name, "source_sha256": self.digest(source),
-                                           "package_sha256": self.digest(target)})
+            self.declare_model(name)
         self.save_report()
+
+    def declare_model(self, name, dependency=None):
+        def declaration(extension):
+            imports = f'import type {{ {dependency} }} from "./{dependency}{extension}";\n' if dependency else ""
+            return imports + f"export type {name} = {{ field: {dependency or 'unknown'} }};\n"
+
+        source = self.root / "app/src/gen" / f"{name}.ts"
+        source.write_text(declaration(""))
+        target = self.output / "models" / f"{name}.d.ts"
+        target.write_text(declaration(".js"))
+        models = [model for model in self.report["models"] if model["name"] != name]
+        models.append({"name": name, "source_sha256": self.digest(source), "package_sha256": self.digest(target)})
+        self.report["models"] = models
 
     @staticmethod
     def digest(path):
@@ -1489,6 +1497,32 @@ class WasmDistributionBoundaryTests(unittest.TestCase):
         with patch.object(BOUNDARIES, "verify_wasm_catalog") as catalog, redirect_stdout(StringIO()):
             BOUNDARIES.verify_wasm_artifacts(self.root)
         catalog.assert_called_once_with(self.root, b"\x00asm\x01\x00\x00\x00")
+
+    def test_manifest_and_digests_cannot_authorize_unreachable_models(self):
+        self.declare_model("Orphan", "Extra")
+        self.declare_model("Extra", "Orphan")
+        self.save_report()
+        with self.assertRaisesRegex(RuntimeError, "unreachable Wasm models"):
+            BOUNDARIES.verify_wasm_report(self.root, BOUNDARIES.wasm_package_files(self.package))
+
+        self.declare_model("Plan", "Extra")
+        self.save_report()
+        BOUNDARIES.verify_wasm_report(self.root, BOUNDARIES.wasm_package_files(self.package))
+
+    def test_reachable_import_requires_its_declaration_in_the_package(self):
+        self.declare_model("Plan", "Missing")
+        self.save_report()
+        with self.assertRaisesRegex(RuntimeError, "missing Wasm model: Missing"):
+            BOUNDARIES.verify_wasm_report(self.root, BOUNDARIES.wasm_package_files(self.package))
+
+    def test_model_imports_stay_within_the_generated_package(self):
+        plan = self.output / "models/Plan.d.ts"
+        plan.write_text('import type { Shared } from "../Shared.js";\nexport type Plan = { field: Shared };\n')
+        model = next(row for row in self.report["models"] if row["name"] == "Plan")
+        model["package_sha256"] = self.digest(plan)
+        self.save_report()
+        with self.assertRaisesRegex(RuntimeError, "unexpected Wasm model import"):
+            BOUNDARIES.verify_wasm_report(self.root, BOUNDARIES.wasm_package_files(self.package))
 
     def test_verified_wasm_cannot_link_native_connection_profile_data(self):
         name = "native/culprit_wasm_bg.wasm"

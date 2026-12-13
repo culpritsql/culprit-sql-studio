@@ -805,6 +805,27 @@ def wasm_package_files(package):
     return files
 
 
+def verify_wasm_model_closure(files, names):
+    """Follow the shipped declarations even when every individual digest matches."""
+    pending = list(WASM_MODEL_ROOTS)
+    reached = set()
+    while pending:
+        name = pending.pop()
+        if name in reached:
+            continue
+        if name not in names:
+            raise RuntimeError(f"missing Wasm model: {name}")
+        reached.add(name)
+        declaration = files[f"models/{name}.d.ts"].read_text()
+        for match in TS_FROM_IMPORT.finditer(declaration):
+            dependency = re.fullmatch(r"\./([A-Za-z_][A-Za-z_0-9]*)\.js", match[2])
+            if not dependency:
+                raise RuntimeError(f"unexpected Wasm model import in {name}: {match[2]}")
+            pending.append(dependency[1])
+    if extra := names - reached:
+        raise RuntimeError(f"unreachable Wasm models: {', '.join(sorted(extra))}")
+
+
 def verify_wasm_report(root, files):
     report = json.loads(files["build-report.json"].read_text())
     if (report.get("target") != WASM_TARGET or report.get("profile") != "release"
@@ -840,6 +861,7 @@ def verify_wasm_report(root, files):
         if (not source.is_file() or row.get("source_sha256") != hashlib.sha256(source.read_bytes()).hexdigest()
                 or row.get("package_sha256") != hashlib.sha256(files[f"models/{row['name']}.d.ts"].read_bytes()).hexdigest()):
             raise RuntimeError("Wasm declaration/source digest mismatch")
+    verify_wasm_model_closure(files, set(names))
 
 
 WASM_CATALOG_MARKER = b"\x1eculprit-browser-catalog.v2\0"
