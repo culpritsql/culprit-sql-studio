@@ -7,11 +7,38 @@ fn trend_spans_add_up_to_the_window() {
 }
 
 use super::{
-    Capability, DashboardSignalSlot, Report, Severity, Trend, dashboard_in, in_sentence, signal_tiles, t, trend,
-    trend_spans, worst_finding,
+    Capability, DashboardSignalSlot, Report, Severity, Trend, dashboard_in, finding_evidence, in_sentence,
+    signal_tiles, t, trend, trend_spans,
 };
 use culprit_checks::views::dashboard::family_in;
 use culprit_model::reports::dashboard::{Tile, TileKey, TileStatus};
+
+#[test]
+fn live_tile_orders_equal_timers_stably_and_keeps_counts_for_hidden_sessions() {
+    let owner = culprit_portable_roster::engine_ids::POSTGRES;
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&owner)).unwrap();
+    let profile = roster.require(&owner).unwrap().spec();
+    let live: crate::LiveState = serde_json::from_value(serde_json::json!({
+        "taken_at": "2026-10-11T12:00:00Z", "notes": [], "waits": [], "session_actions": [],
+        "session_actions_note": null, "blocking": null,
+        "sessions": [
+            {"id": "1", "state": "active", "elapsed_ms": 2000},
+            {"id": "2", "state": "active", "elapsed_ms": 2000},
+            {"id": "3", "state": "active", "elapsed_ms": 2000},
+            {"id": "4", "state": "active", "elapsed_ms": 3000},
+            {"id": "5", "state": "idle in transaction", "transaction_ms": 600000},
+            {"id": "6", "state": "active", "blocked_by": "1", "wait_ms": 31000},
+            {"id": "7", "state": "active", "waiting_on_lock": true}
+        ]
+    }))
+    .unwrap();
+    let tile = super::now(profile, &live);
+    assert_eq!(tile.status, TileStatus::Bad);
+    assert_eq!(tile.items.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(), ["4", "1", "2"]);
+    assert_eq!(tile.metric("active").unwrap().value, Some(6.0));
+    assert_eq!(tile.metric("long-idle-in-transaction").unwrap().value, Some(1.0));
+    assert_eq!(tile.metric("blocked").unwrap().value, None, "the native wait has no named blocker");
+}
 
 #[test]
 fn deadlock_groups_keep_their_identity_and_order_when_labels_change_language() {
@@ -47,43 +74,18 @@ fn deadlock_groups_keep_their_identity_and_order_when_labels_change_language() {
         .collect(),
         ..Default::default()
     });
-    let english = i18n::scope("en", || {
-        super::deadlocks::deadlocks(
-            &report,
-            {
-                let engine_id = report.snapshot.server.engine.clone();
-                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-                let owner = roster.require(&engine_id).unwrap();
-                owner.spec()
-            },
-            &|ability| {
-                let engine_id = report.snapshot.server.engine.clone();
-                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-                let owner = roster.require(&engine_id).unwrap();
-                culprit_model::engine_access::EngineAccess::admitted(owner).refused(ability)
-            },
-        )
-    });
+    let id = &report.snapshot.server.engine;
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(id)).unwrap();
+    let engine = culprit_model::engine_access::EngineAccess::admitted(roster.require(id).unwrap());
+    let findings = finding_evidence(&report);
+    let render = || {
+        super::deadlocks::deadlocks(&report.snapshot, &findings, engine.profile(), &|ability| engine.refused(ability))
+    };
+    let english = i18n::scope("en", render);
     let ids = |tile: &Tile| tile.items.iter().map(|item| item.id.clone()).collect::<Vec<_>>();
     assert_eq!(english.items.len(), 3);
     for language in ["de", "fr", "es"] {
-        let translated = i18n::scope(language, || {
-            super::deadlocks::deadlocks(
-                &report,
-                {
-                    let engine_id = report.snapshot.server.engine.clone();
-                    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-                    let owner = roster.require(&engine_id).unwrap();
-                    owner.spec()
-                },
-                &|ability| {
-                    let engine_id = report.snapshot.server.engine.clone();
-                    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-                    let owner = roster.require(&engine_id).unwrap();
-                    culprit_model::engine_access::EngineAccess::admitted(owner).refused(ability)
-                },
-            )
-        });
+        let translated = i18n::scope(language, render);
         assert_eq!(ids(&translated), ids(&english), "{language}");
         assert_ne!(translated.items[0].label, english.items[0].label);
     }
@@ -179,6 +181,79 @@ fn a_bucket_holding_a_lower_bound_is_left_out_of_the_comparison() {
 }
 
 #[test]
+fn the_summary_and_dashboard_count_each_statement_once_in_the_first_three_actions() {
+    use crate::analysis::support::{finding, subject};
+    use culprit_model::finding::{Category, QueryRef, SubjectKind};
+
+    let snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+    let engine = culprit_model::engine_access::EngineAccess::admitted(roster.require(&snapshot.server.engine).unwrap());
+    let workload = snapshot.workload.as_ref().unwrap();
+    let on = |name: &str, position: usize| {
+        let mut item = finding("heavy-query", name, Category::Queries, subject(SubjectKind::Query, name));
+        item.queries.push(QueryRef { id: workload.queries[position].id.clone(), plan_node: None, note: None });
+        item
+    };
+    let mut context = on("context", 2);
+    context.informational();
+    let mut inactive = on("inactive", 2);
+    inactive.inactive = true;
+    let findings = [context, on("first", 0), inactive, on("same", 0), on("second", 1), on("outside", 2)];
+    let summary = crate::analysis::summarize_in(&snapshot, &findings, engine);
+    let expected = workload.statement_share(&workload.queries[0]) + workload.statement_share(&workload.queries[1]);
+    assert!(expected > 0.05 && expected < 1.0);
+    assert_eq!(summary.opportunities, 4);
+    assert_eq!(summary.top_share, Some(expected));
+
+    let tile = super::portable_findings::findings(Some(workload), findings.iter().map(|finding| &finding.base));
+    assert!(tile.takeaway.contains(&culprit_model::format::percent(expected)));
+    assert_eq!(tile.metric("context").unwrap().value, Some(1.0));
+    assert_eq!(tile.metric("stopped").unwrap().value, Some(1.0));
+    assert_eq!(
+        tile.items.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(),
+        [findings[1].id.as_str(), findings[3].id.as_str(), findings[4].id.as_str()]
+    );
+}
+
+#[test]
+fn summary_and_dashboard_limit_old_cached_entries_to_their_share_per_hour() {
+    use crate::analysis::support::{finding, subject};
+    use culprit_model::finding::{Category, QueryRef, SubjectKind};
+
+    let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+    let engine = culprit_model::engine_access::EngineAccess::admitted(roster.require(&snapshot.server.engine).unwrap());
+    let workload = snapshot.workload.as_mut().unwrap();
+    workload.kind = Some(culprit_model::WorkloadKind::PlanCache);
+    workload.windowed = false;
+    workload.window_start = Some("2026-10-10T00:00:00Z".into());
+    workload.window_end = Some("2026-10-13T08:00:00Z".into());
+    workload.window_hours = Some(80.0);
+    workload.timeline = None;
+    workload.queries.truncate(2);
+    workload.query_count = 2.0;
+    workload.queries[0].first_seen = workload.window_start.clone();
+    workload.queries[1].first_seen = Some("2026-10-12T22:00:00Z".into());
+    // Equal totals from an 80-hour entry and a 10-hour entry, yielding 250 and 2,000 ms an hour.
+    for query in &mut workload.queries {
+        query.total_time_ms = 20_000.0;
+    }
+    workload.total_time_ms = 40_000.0;
+    workload.hourly_time_ms = Some(2_250.0);
+
+    let mut action = finding("heavy-query", "old", Category::Queries, subject(SubjectKind::Query, "old"));
+    action.queries.push(QueryRef { id: workload.queries[0].id.clone(), plan_node: None, note: None });
+    let expected = 250.0 / 2_250.0;
+    assert_eq!(workload.statement_share(&workload.queries[0]), expected);
+    let tile = super::portable_findings::findings(Some(workload), [&action.base]);
+    let summary = crate::analysis::summarize_in(&snapshot, &[action], engine);
+    assert_eq!(summary.top_share, Some(expected));
+    let share = culprit_model::format::percent(expected);
+    assert!(tile.takeaway.contains(&share));
+    assert!(summary.headline.contains(&share));
+}
+
+#[test]
 fn the_first_of_equally_severe_findings_leads() {
     use culprit_model::finding::{Category, SubjectKind};
     let mut report = {
@@ -201,8 +276,8 @@ fn the_first_of_equally_severe_findings_leads() {
     report.findings.retain(|f| f.check != "failing-query");
     report.findings.extend([make("first"), make("second")]);
     assert_eq!(
-        worst_finding(&report, DashboardSignalSlot::FailingQuery).map(|f| f.title.as_str()),
-        Some("first fails")
+        finding_evidence(&report).headline(DashboardSignalSlot::FailingQuery),
+        Some((Severity::High, "first fails"))
     );
 }
 
@@ -344,14 +419,14 @@ fn missing_terminal_history_uses_the_admitted_owners_label_and_stays_visible() {
     snapshot.server.missing =
         vec![culprit_model::MissingCapability::new(Capability::TerminalQueryLog, "History is unavailable.")];
     let mut report = crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
-    let tile = signal_tiles::statistics(&report, owner, None);
+    let tile = signal_tiles::statistics(&report, &finding_evidence(&report), owner, 0);
     assert_eq!(tile.status, TileStatus::Bad);
     assert_eq!(tile.items.len(), 1);
     assert_eq!(tile.items[0].label, "ClickHouse query log");
     assert_eq!(report.summary.no_workload_capability, Some(Capability::TerminalQueryLog));
 
     report.snapshot.server.missing[0].capability = Capability::QueryLog;
-    let tile = signal_tiles::statistics(&report, owner, None);
+    let tile = signal_tiles::statistics(&report, &finding_evidence(&report), owner, 0);
     assert_eq!(tile.status, TileStatus::Unavailable);
     assert!(tile.items.is_empty());
 }
@@ -392,6 +467,8 @@ fn refused_plan_dashboard_tile_matches_missing_plan() {
     let tile = |r: &Report| {
         let d = dashboard_in(r, access, plans).unwrap();
         let plans = d.tiles.iter().find(|tile| tile.key == TileKey::Plans).unwrap();
+        let stats = d.tile(TileKey::Statistics).unwrap();
+        assert_eq!(stats.metric("plans").unwrap().value, Some(1.0));
         serde_json::to_value(plans).unwrap()
     };
     let refused = tile(&r);
@@ -399,4 +476,10 @@ fn refused_plan_dashboard_tile_matches_missing_plan() {
     let absent = tile(&r);
     assert_eq!(absent["metrics"][0]["value"], 1.0);
     assert_eq!(refused, absent);
+
+    // One run is historical. The plan is still captured even though no current advice may cite it.
+    r.snapshot.workload.as_mut().unwrap().queries[0].executions = 1.0;
+    let historical = tile(&r);
+    assert_eq!(historical["metrics"][0]["value"], 0.0);
+    assert_eq!(historical["metrics"][1]["value"], 1.0);
 }

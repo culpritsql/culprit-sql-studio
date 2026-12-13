@@ -3,8 +3,8 @@
 use super::numa_nodes::{MssqlNumaNodePoint, numa_node_candidate};
 use super::performance::{database_performance_candidate, resource_governor_candidate};
 use super::processor::{
-    MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOLS_SOURCE, MSSQL_PROCESS_CPU_KIND, MssqlCpuHistoryPoint, MssqlCpuPoolPoint,
-    MssqlProcessCpuPoint, PROCESSOR_TOPOLOGY_SOURCE, cpu_history_candidate, cpu_pool_candidate,
+    MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOLS_SOURCE, MssqlCpuHistoryPoint, MssqlCpuPoolPoint, MssqlProcessCpuPoint,
+    PROCESSOR_TOPOLOGY_SOURCE, cpu_history_candidate, cpu_pool_candidate, process_cpu_candidate,
 };
 use crate::resources::numa_nodes::NumaNodeRead;
 use culprit_model::native_counters::NativeCounterSet;
@@ -14,8 +14,7 @@ pub fn counter_set_has_valid_payload(sample: &NativeCounterSet) -> bool {
         && (!cpu_pool_candidate(sample) || MssqlCpuPoolPoint::from_sample(sample).is_ok())
         && (!cpu_history_candidate(sample) || MssqlCpuHistoryPoint::from_sample(sample).is_ok())
         && (!resource_governor_candidate(sample) || super::performance::PROFILE.validate(sample).is_ok())
-        && (sample.identity.qualifiers.get("kind").map(String::as_str) != Some(MSSQL_PROCESS_CPU_KIND)
-            || MssqlProcessCpuPoint::from_sample(sample).is_ok())
+        && (!process_cpu_candidate(sample) || MssqlProcessCpuPoint::from_sample(sample).is_ok())
 }
 
 pub fn counter_set_matches_source(sample: &NativeCounterSet, source: &str) -> bool {
@@ -27,7 +26,7 @@ pub fn counter_set_matches_source(sample: &NativeCounterSet, source: &str) -> bo
         MssqlNumaNodePoint::from_sample(sample).is_ok_and(|point| source == point.kind().source())
     } else if resource_governor_candidate(sample) {
         source == crate::read_sources::resources::PERFORMANCE_COUNTERS.id
-    } else if sample.identity.qualifiers.get("kind").map(String::as_str) == Some(MSSQL_PROCESS_CPU_KIND) {
+    } else if process_cpu_candidate(sample) {
         source == PROCESSOR_TOPOLOGY_SOURCE
     } else {
         counter_set_has_valid_payload(sample)
@@ -53,7 +52,7 @@ pub fn counter_read_binding(sample: &NativeCounterSet) -> CounterReadBinding {
         CounterReadBinding::DatabasePerformance
     } else if resource_governor_candidate(sample) {
         CounterReadBinding::ResourceGovernor
-    } else if sample.identity.qualifiers.get("kind").map(String::as_str) == Some(MSSQL_PROCESS_CPU_KIND) {
+    } else if process_cpu_candidate(sample) {
         CounterReadBinding::ProcessCpu
     } else {
         CounterReadBinding::Portable

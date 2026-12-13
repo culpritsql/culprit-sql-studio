@@ -2,19 +2,21 @@
 
 use crate::SnapshotDraft as Snapshot;
 use crate::evidence::{NativeProjection, NativeRange};
-use crate::telemetry::NativeDataset;
 mod mssql;
 use super::{
     AnalysisOrigin, AnalysisPolicy, OriginalProjection, Result, RetainedAccess, Roster, SourceOutcome, SourceState,
     catalogs, finish_retained_report, invalid, limit, source_id,
 };
-use crate::{Pressure, Report, WaitStat, telemetry::*};
+use crate::{Pressure, Report, telemetry::*};
+use culprit_evidence::original_projection::finding::OperationalEvidence;
 use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation};
 use culprit_model::locate_error;
 
 pub struct RetainedOperationalAnalysis {
     pub report: Report,
     pub limitations: Vec<CollectedAnalysisLimitation>,
+    /// Original positions retain the evidence selected while deriving the measured inputs.
+    pub(crate) measured: OperationalEvidence,
 }
 
 pub fn supports_operational(original: &dyn OriginalProjection<NativeProjection>) -> bool {
@@ -22,7 +24,7 @@ pub fn supports_operational(original: &dyn OriginalProjection<NativeProjection>)
         && (original.source().observation.events().is_some()
             || original.source().observation.snapshot().is_some_and(|snapshot| match snapshot.dataset {
                 SnapshotDataset::Operational | SnapshotDataset::Cleanup => true,
-                SnapshotDataset::Native(NativeDataset::Mssql(dataset)) => mssql::retained_projector(dataset).is_some(),
+                SnapshotDataset::Native(dataset) => dataset.operational_projection().is_some(),
                 _ => false,
             }))
 }
@@ -98,6 +100,7 @@ pub(crate) fn analyze_operational_original_registered(
     }
 
     let mut contributions = culprit_check_kit::Contributions::default();
+    let mut measured = OperationalEvidence::bind(original);
     if let Some(projection) = meaning {
         let read = crate::retained_synthesis::original_projection::operational_read(original)?;
         let identity = snapshot.database_identity();
@@ -117,11 +120,12 @@ pub(crate) fn analyze_operational_original_registered(
         contributions = projection.contributions(&read)?;
     } else if let Some(header) = source.observation.snapshot() {
         match header.dataset {
-            SnapshotDataset::Operational => populate_operational(original, &mut snapshot)?,
+            SnapshotDataset::Operational => populate_operational(original, &mut snapshot, &mut measured)?,
             SnapshotDataset::Cleanup => populate_cleanup(original, &mut snapshot)?,
-            SnapshotDataset::Native(NativeDataset::Mssql(dataset)) => mssql::retained_projector(dataset)
+            SnapshotDataset::Native(dataset) => dataset
+                .operational_projection()
                 .ok_or_else(|| locate_error!(invalid()))?(
-                original, &mut snapshot, engine
+                original, &mut snapshot, &mut measured
             )?,
             _ => return Err(locate_error!(invalid())),
         }
@@ -136,10 +140,14 @@ pub(crate) fn analyze_operational_original_registered(
         AnalysisOrigin::RetainedInput,
         &mut limitations,
     );
-    Ok(RetainedOperationalAnalysis { report, limitations })
+    Ok(RetainedOperationalAnalysis { report, limitations, measured })
 }
 
-fn populate_operational(original: &dyn OriginalProjection<NativeProjection>, snapshot: &mut Snapshot) -> Result<()> {
+fn populate_operational(
+    original: &dyn OriginalProjection<NativeProjection>,
+    snapshot: &mut Snapshot,
+    measured: &mut OperationalEvidence,
+) -> Result<()> {
     let read = crate::retained_synthesis::original_projection::operational_read(original)?;
     if read
         .description
@@ -153,7 +161,7 @@ fn populate_operational(original: &dyn OriginalProjection<NativeProjection>, sna
         }
         storage.install_retained_storage(snapshot);
     }
-    read.apply_retained_posture(original, snapshot)
+    read.apply_retained_posture(original, snapshot, measured)
 }
 
 fn record_posture_collected(snapshot: &mut Snapshot) {

@@ -1,6 +1,10 @@
-use super::{FileIo, FileKind, IoAccounting, Report, Severity, coherent_latency, severity_status, storage, t};
+use super::{FileIo, FileKind, IoAccounting, Report, Severity, coherent_latency, severity_status, t};
 use culprit_model::reports::dashboard::TileStatus;
 use culprit_model::resources::{FileIoContext, FileScope, FileWriteOperation};
+
+fn storage(report: &Report, profile: &culprit_model::Profile) -> culprit_model::reports::dashboard::Tile {
+    super::storage(&report.snapshot, &super::super::finding_evidence(report), profile)
+}
 
 fn file(name: &str, kind: FileKind) -> FileIo {
     FileIo {
@@ -45,15 +49,11 @@ fn report(files: Vec<FileIo>) -> Report {
     report
 }
 
-#[test]
-fn detached_storage_rows_show_timings_without_matching_findings_by_label() {
+fn storage_report(files: Vec<FileIo>, flagged: &[&FileIo]) -> Report {
     use crate::analysis::support::{finding, subject};
     use culprit_model::finding::{Category, SubjectKind};
 
-    let detached = file("data", FileKind::Data);
-    let mut bound = detached.clone();
-    bound.name_token = Some(culprit_model::RedactionToken::parse(&format!("redacted-{}", "a".repeat(64))).unwrap());
-    let mut report = report(vec![detached.clone(), detached.clone(), bound.clone()]);
+    let mut report = report(files);
     report.snapshot.redaction_stamps = Some(culprit_model::resources::StorageIdentities::fixture_stamps(
         &report.snapshot.server.database,
         &report.snapshot.pressure.as_ref().unwrap().files,
@@ -62,8 +62,45 @@ fn detached_storage_rows_show_timings_without_matching_findings_by_label() {
         finding("slow-storage", "fixture", Category::Configuration, subject(SubjectKind::Database, "shop"));
     finding.facts.signal_slot = Some(culprit_model::finding::DashboardSignalSlot::SlowStorage);
     finding.severity = Severity::High;
-    finding.facts.storage_files = vec![detached.reference(), bound.reference()];
+    finding.facts.storage_files = flagged.iter().map(|file| file.reference()).collect();
     report.findings.push(finding);
+    report
+}
+
+fn bound_file() -> FileIo {
+    let mut file = file("data", FileKind::Data);
+    file.name_token = Some(culprit_model::RedactionToken::parse(&format!("redacted-{}", "a".repeat(64))).unwrap());
+    file
+}
+
+#[test]
+fn matching_file_names_and_tokens_cannot_carry_severity_across_reset_epochs() {
+    use culprit_model::resources::StorageIdentities;
+
+    let first = bound_file();
+    let mut later = first.clone();
+    later.stats_reset = Some("2026-11-12T11:00:00Z".into());
+    let report = storage_report(vec![first.clone(), later.clone()], &[&first]);
+    let identities =
+        StorageIdentities::new(&report.snapshot.server.database, report.snapshot.redaction_stamps.as_ref());
+    let first_id = identities.key(&first.reference()).unwrap();
+    let later_id = identities.key(&later.reference()).unwrap();
+    assert_ne!(first_id, later_id);
+
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let profile = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().spec();
+    let tile = storage(&report, profile);
+    assert_eq!(tile.items.len(), 2);
+    let status = |key: String| tile.items.iter().find(|item| item.id == key).unwrap().status;
+    assert_eq!(status(first_id), Some(severity_status(Severity::High)));
+    assert_eq!(status(later_id), Some(TileStatus::Info));
+}
+
+#[test]
+fn detached_storage_rows_show_timings_without_matching_findings_by_label() {
+    let detached = file("data", FileKind::Data);
+    let bound = bound_file();
+    let report = storage_report(vec![detached.clone(), detached.clone(), bound.clone()], &[&detached, &bound]);
 
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let profile = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().spec();

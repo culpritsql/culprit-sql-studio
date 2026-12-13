@@ -40,7 +40,7 @@ pub fn explain_source_rows<'a>(
     Ok(report)
 }
 
-pub fn explain_snapshot_samples(
+pub(super) fn explain_snapshot_samples(
     samples: &[&NativeCounterSet],
     source: Option<&SourceOutcome>,
 ) -> Result<ProcessCpuReport> {
@@ -129,6 +129,33 @@ mod tests {
             "/../../../../fixtures/process-cpu.sample.json"
         )))
         .unwrap()
+    }
+
+    #[test]
+    fn ordinary_cpu_totals_require_both_a_matching_engine_and_the_recorded_population() {
+        use crate::resources::instance::report::snapshot::InstanceSnapshot;
+        use culprit_model::{EngineId, SourceId};
+        let counters = [sample()];
+        let sources = [SourceOutcome {
+            source: SourceId::parse(PROCESSOR_TOPOLOGY_SOURCE).unwrap(),
+            state: SourceState::Collected,
+            reason: None,
+        }];
+        let snapshot = InstanceSnapshot { engine: &crate::ID, aggregate: None, counters: &counters, sources: &sources };
+        let report = snapshot.explain().unwrap().unwrap().process_cpu.unwrap();
+        assert_eq!(report.fields[1].value.as_deref(), Some("9007199254740993"));
+
+        let foreign = EngineId::from_static("other-owner");
+        for (engine, sources) in [(&foreign, &sources[..]), (&crate::ID, &[][..])] {
+            let input = InstanceSnapshot { engine, aggregate: None, counters: &counters, sources };
+            let report = input.explain().unwrap().unwrap().process_cpu.unwrap();
+            assert!(report.fields.is_empty());
+            assert_eq!(report.source_state, SourceState::Unavailable);
+            assert!(report.limitations.contains(&t!("view.process_cpu.invalid")));
+        }
+
+        let foreign_source = InstanceSnapshot { engine: &foreign, aggregate: None, counters: &[], sources: &sources };
+        assert!(foreign_source.explain().unwrap().is_none());
     }
 
     #[test]

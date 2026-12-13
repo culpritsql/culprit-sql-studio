@@ -460,7 +460,10 @@ def model_macros(modules):
                 name, variant = enums[0]
                 row = re.search(rf"\$\(\s*\${variant}:ident\s*(?:\([^()]*\))?\s*=>", definition)
                 if row:
-                    catalogs[decl[1]] = params, name
+                    # A leading named list of identifiers is metadata for the dispatcher.
+                    # Only the rows following it introduce enum variants.
+                    prefix = re.search(r"\b(\w+)\s*=\s*\[\s*$", signature)
+                    catalogs[decl[1]] = params, name, prefix[1] if prefix else None
     return records, catalogs
 
 
@@ -471,8 +474,12 @@ def catalog_enums(module, catalogs):
         delim = PARENTHESES if call[2] == "(" else BRACES
         end = after_balanced(module.syntax, call.end(), delim, call[2]) - 1
         rows = iter(comma_separated(module.syntax[call.end():end]))
-        params, name = catalogs[call[1]]
+        params, name, prefix = catalogs[call[1]]
         values = {param: next(rows)[1].strip() for param in params}
+        if prefix:
+            _, metadata = next(rows, (None, ""))
+            if not re.fullmatch(rf"\s*{prefix}\s*=\s*\[\s*(?:\w+(?:\s*,\s*\w+)*)?\s*\]\s*", metadata):
+                raise RuntimeError(f"{module.path}: unsupported {call[1]} metadata {metadata.strip()}")
         if name.startswith("$"):
             name = values[name[1:]]
         members = []

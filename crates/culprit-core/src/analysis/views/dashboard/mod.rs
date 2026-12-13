@@ -8,11 +8,10 @@ use culprit_checks::views::dashboard::{
 };
 #[cfg(test)]
 use culprit_model::Severity;
-use culprit_model::reports::advice::IndexAdvice;
 use culprit_model::reports::dashboard::{Dashboard, Tile, TileKey};
 use culprit_model::{Capability, Profile, t};
 
-use crate::analysis::support::{app_queries_with_profile, check_query_plan, top_findings_share};
+use crate::analysis::support::is_monitoring_text;
 use culprit_check_kit::workload_finding::window_phrase;
 
 mod deadlocks;
@@ -24,21 +23,33 @@ mod waits;
 
 #[cfg(test)]
 use culprit_checks::views::dashboard::database_time::{Trend, trend, trend_spans};
+use culprit_checks::views::dashboard::evidence::{DashboardFindings, DashboardQueries};
 #[cfg(test)]
 use culprit_checks::views::dashboard::waits::in_sentence;
 #[cfg(test)]
 use culprit_model::finding::DashboardSignalSlot;
-pub(crate) use signal_tiles::worst_finding;
+
+fn finding_evidence(report: &Report) -> DashboardFindings<'_> {
+    DashboardFindings::from_findings(report.findings.iter().map(|finding| &finding.base))
+}
 
 /// Choose the native evidence projection once, including the meaning of an empty replica list.
-fn operational_tiles(report: &Report, owner: culprit_model::ResolvedEngine, profile: &Profile) -> (Tile, Tile) {
+fn operational_tiles(
+    snapshot: &Snapshot,
+    findings: &DashboardFindings<'_>,
+    owner: culprit_model::ResolvedEngine,
+    profile: &Profile,
+) -> (Tile, Tile) {
     use crate::engines::OperationalDashboard;
     let spec = crate::native_spec(owner);
-    if let Some(tiles) = spec.native_operational_tiles(report, profile) {
+    if let Some(tiles) = spec.native_operational_tiles(snapshot, findings, profile) {
         return tiles;
     }
     let OperationalDashboard::ReplicaLag { empty_status, empty_message } = spec.operational_dashboard();
-    (health::health(report, profile), signal_tiles::replication(report, empty_status, empty_message, profile))
+    (
+        health::health(snapshot, findings, profile),
+        signal_tiles::replication(snapshot, findings, empty_status, empty_message, profile),
+    )
 }
 
 pub fn dashboard_in(
@@ -56,43 +67,41 @@ pub fn dashboard_with_policies(
     policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
 ) -> culprit_model::error::Result<Dashboard> {
     let advice = crate::analysis::advisor::index_advice_in(report, engine, plans)?;
-    Ok(dashboard_with(
-        report,
-        engine.resolved(),
-        engine.profile(),
-        &advice,
-        Some((engine, plans)),
-        policies,
-        |ability| engine.refused(ability),
-    ))
-}
-
-fn dashboard_with(
-    report: &Report,
-    owner: culprit_model::ResolvedEngine,
-    profile: &Profile,
-    advice: &IndexAdvice,
-    admitted: Option<(culprit_model::engine_access::EngineAccess, culprit_model::engine_access::CheckPlans<'_>)>,
-    policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
-    refusal: impl Fn(culprit_model::Ability) -> culprit_model::error::Error,
-) -> Dashboard {
+    let owner = engine.resolved();
+    let profile = engine.profile();
     let s = &report.snapshot;
-    let (health_tile, replication_tile) = operational_tiles(report, owner, profile);
+    let findings = finding_evidence(report);
+    let queries = DashboardQueries::from_workload(
+        s.workload.as_ref(),
+        profile,
+        s.workload_absence_problem().is_none(),
+        is_monitoring_text,
+    );
+    let plan_summary = portable_plans::plans(
+        &queries,
+        plans,
+        &s.server,
+        policies.short_plan_rule_labels_for(owner),
+        |query, input| {
+            crate::analysis::plan_advice::query_plan_insights_with_policies(s, query, input, Some(engine), policies)
+        },
+    );
+    let (health_tile, replication_tile) = operational_tiles(s, &findings, owner, profile);
     let tiles = vec![
-        db_time_tile(s, profile),
-        findings_tile(report),
-        top_queries_tile(s, profile),
+        portable_db_time::db_time(&queries),
+        portable_findings::findings(s.workload.as_ref(), report.findings.iter().map(|finding| &finding.base)),
+        portable_top_queries::top_queries(&queries),
         waits::waits(s, owner, profile),
         portable_now::not_read(profile),
         health_tile,
-        deadlocks::deadlocks(report, profile, &refusal),
-        portable_indexes::indexes(advice, s.workload.is_some()),
-        plans_tile(s, owner, profile, admitted, policies),
-        signal_tiles::storage(report, profile),
-        signal_tiles::connections(report, owner, profile, policies),
+        deadlocks::deadlocks(s, &findings, profile, &|ability| engine.refused(ability)),
+        portable_indexes::indexes(&advice, s.workload.is_some()),
+        plan_summary.tile,
+        signal_tiles::storage(s, &findings, profile),
+        signal_tiles::connections(s, &findings, owner, profile, policies),
         replication_tile,
-        signal_tiles::failures(report, profile),
-        signal_tiles::statistics(report, owner, admitted.map(|(_, plans)| plans)),
+        signal_tiles::failures(s, &findings, &queries, profile),
+        signal_tiles::statistics(report, &findings, owner, plan_summary.total_captured),
     ];
     let mut d = Dashboard {
         connection: s.connection.clone(),
@@ -111,49 +120,21 @@ fn dashboard_with(
         tiles,
     };
     portable::summarize(&mut d);
-    d
+    Ok(d)
 }
 
 /// Sessions right now: blocking first, then an idle open transaction, then what runs.
 pub fn now(profile: &Profile, live: &LiveState) -> Tile {
-    let sessions: Vec<portable_now::LiveSessionInput<'_>> = live
-        .sessions
-        .iter()
-        .map(|s| portable_now::LiveSessionInput {
-            id: &s.id,
-            state: &s.state,
-            activity: s.activity_in(profile),
-            command: s.command.as_deref(),
-            sql: s.sql.as_deref(),
-            elapsed_ms: s.elapsed_ms,
-            transaction_ms: s.transaction_ms,
-            blocked_by: s.blocked_by.as_deref(),
-            wait_ms: s.wait_ms,
-        })
-        .collect();
-    let chains: Vec<portable_now::BlockingChainInput<'_>> = live
-        .blocking
-        .as_ref()
-        .map(|b| {
-            b.chains
-                .iter()
-                .map(|c| portable_now::BlockingChainInput {
-                    head: &c.head,
-                    waiters: c.waiters as usize,
-                    longest_wait_ms: c.longest_wait_ms,
-                    headline: &c.headline,
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    let input = portable_now::LiveStateInput {
-        taken_at: &live.taken_at,
-        notes: &live.notes,
-        sessions: &sessions,
-        chains: &chains,
-        blocking_incomplete: live.blocking_incomplete(),
-    };
-    portable_now::now(&input)
+    portable_now::now(
+        profile,
+        portable_now::LiveStateInput {
+            taken_at: &live.taken_at,
+            notes: &live.notes,
+            sessions: &live.sessions,
+            chains: live.blocking.as_ref().map_or(&[], |blocking| blocking.chains.as_slice()),
+            blocking_incomplete: live.blocking_incomplete(),
+        },
+    )
 }
 
 /// Put a live read into the dashboard and re-rank what needs a look.
@@ -191,90 +172,6 @@ pub fn refresh(
         }
     };
     crate::DashboardLive { dashboard, live, error }
-}
-
-fn db_time_tile(s: &Snapshot, profile: &Profile) -> Tile {
-    let active = app_queries_with_profile(s, profile).filter(|q| !crate::analysis::query_is_history(s, q));
-    portable_db_time::db_time(s.workload.as_ref(), active, |p| (p.id.as_str(), p.first_seen.as_deref()))
-}
-
-fn findings_tile(report: &Report) -> Tile {
-    let bases: Vec<_> = report.findings.iter().map(|f| &f.base).collect();
-    let active = report.findings.iter().filter(|f| f.is_actionable());
-    let touched_share = top_findings_share(&report.snapshot, active.clone()).unwrap_or(0.0);
-    let top_cost = crate::analysis::support::top_findings_cost(&report.snapshot, active);
-    let stopped_by_first_scan =
-        report.snapshot.workload.as_ref().is_some_and(|w| {
-            report.findings.iter().filter(|f| f.inactive).all(|f| {
-                f.last_seen.as_deref().is_some_and(|last| culprit_checks::refine::last_ran_by_first_scan(w, last))
-            })
-        });
-    portable_findings::findings(portable_findings::FindingsTileInput {
-        findings: &bases,
-        window_phrase: report.snapshot.workload.as_ref().map(window_phrase),
-        touched_share,
-        top_cost,
-        stopped_by_first_scan,
-    })
-}
-
-fn top_queries_tile(s: &Snapshot, profile: &Profile) -> Tile {
-    let candidates = app_queries_with_profile(s, profile)
-        .map(|q| portable_top_queries::TopQueryCandidate {
-            query: q,
-            is_history: crate::analysis::query_is_history(s, q),
-            stopped: crate::analysis::query_stopped(s, q).is_some(),
-            ran_once: culprit_check_kit::evidence::ran_once(q),
-        })
-        .collect();
-    portable_top_queries::top_queries(s.workload.as_ref(), candidates)
-}
-
-fn plans_tile(
-    s: &Snapshot,
-    owner: culprit_model::ResolvedEngine,
-    profile: &Profile,
-    admitted: Option<(culprit_model::engine_access::EngineAccess, culprit_model::engine_access::CheckPlans<'_>)>,
-    policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
-) -> Tile {
-    let Some(w) = &s.workload else {
-        return portable::no_workload(TileKey::Plans, t!("view.dashboard.no_workload.plans"));
-    };
-    let (access, plans) = admitted.unzip();
-    let captured: Vec<_> =
-        app_queries_with_profile(s, profile).filter_map(|q| Some((q, check_query_plan(q, plans)?))).collect();
-    let total_captured = captured.len();
-    let active_plans: Vec<portable_plans::QueryPlanInsightsInput<'_>> = captured
-        .into_iter()
-        .filter(|(q, _)| !crate::analysis::query_is_history(s, q))
-        .map(|(q, input)| {
-            let reading =
-                crate::analysis::plan_advice::query_plan_insights_with_policies(s, q, input, access, policies);
-            portable_plans::QueryPlanInsightsInput {
-                query_id: &q.id,
-                total_time_ms: q.total_time_ms,
-                share: w.statement_share(q),
-                items: reading
-                    .items
-                    .into_iter()
-                    .map(|i| portable_plans::PlanInsightEntry { rule: i.rule, severity: i.severity })
-                    .collect(),
-            }
-        })
-        .collect();
-    let missing_reason = [Capability::QueryPlans, Capability::EstimatedPlans, Capability::GenericPlans]
-        .into_iter()
-        .find_map(|c| missing_reason(s, c))
-        .map(|m| m.reason.to_string());
-    let owner_short_rule_labels = policies.short_plan_rule_labels_for(owner);
-    portable_plans::plans(portable_plans::PlansTileInput {
-        has_workload: true,
-        total_captured,
-        active_plans,
-        missing_reason,
-        min_share: crate::analysis::queries::MIN_SHARE,
-        owner_short_rule_labels,
-    })
 }
 
 pub(super) fn missing_reason(s: &Snapshot, capability: Capability) -> Option<&culprit_model::MissingCapability> {

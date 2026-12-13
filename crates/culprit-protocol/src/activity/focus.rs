@@ -21,6 +21,13 @@ use ts_rs::TS;
 /// The session and lock payloads retain the original reader's types.
 pub type RequestPoint<N, L> = ActivityPoint<Option<Box<ActivitySessionContext<N>>>, L>;
 
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
+pub enum SnapshotSelectionFocus<Row> {
+    Request(Box<ActivityRequestFocus<Row>>),
+    Wait(Box<ActivityWaitFocus<Row>>),
+}
+
 /// A heterogeneous activity row needs the profile selected by its capture.
 pub trait RequestSession: NativeSessionDetails {
     fn profile_for_engine(engine: &EngineId) -> Option<&'static Profile>;
@@ -96,6 +103,21 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
                     SourcePartition::InstanceLocal { member: Some(member), .. } if member == resource
                 ),
             }
+    }
+
+    /// A shared follow-up needs a qualified partition on the requested member.
+    pub fn validate_shared_participant(&self, subject: &CollectionSubject, partition: &SourcePartition) -> Result<()> {
+        let CollectionSubject::Shared { resource } = subject else {
+            return Err(culprit_model::locate_error!(invalid_page()));
+        };
+        if !self.is_valid_for(subject)
+            || !partition.is_valid_for(&CollectionTarget::Shared(resource.clone()))
+            || !matches!(partition, SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) }
+                if member == resource)
+        {
+            return Err(culprit_model::locate_error!(invalid_page()));
+        }
+        Ok(())
     }
 
     /// Scope consistency only. The native reader still rechecks the original participant and both resource owners;

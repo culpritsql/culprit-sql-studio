@@ -689,13 +689,6 @@ impl EngineFact {
         }
     }
 
-    pub(crate) fn is_change_capture_sample(&self) -> bool {
-        match self {
-            Self::Mssql(fact) => fact.is_change_capture_sample(),
-            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
-        }
-    }
-
     pub(crate) fn fits_unscoped_operational_source(&self, source: &crate::telemetry::CollectionDescription) -> bool {
         match self {
             Self::Mssql(fact) => fact.fits_unscoped_operational_source(source),

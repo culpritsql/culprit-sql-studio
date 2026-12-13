@@ -1,7 +1,6 @@
 //! Existing native interpreters own qualification and wording; this adapter only selects their exact original.
 use crate::evidence::NativeProjection;
 use crate::facts::EngineFact;
-use crate::telemetry::NativeDataset;
 use culprit_model::{i18n::Message, message};
 use culprit_protocol::synthesis_output_budget::incident_queries::deduplicate;
 
@@ -309,7 +308,6 @@ fn qualify_original_observation(original: &dyn OriginalProjection<NativeProjecti
     if source.observation.events().is_some() && !matches!(record, TelemetryRecord::Deadlock(_)) {
         return Err(locate_error!(invalid()));
     }
-    let fact = record.operational().and_then(|row| row.body.engine_fact());
     if let Some(header) = source.observation.snapshot() {
         let valid = match header.dataset {
             SnapshotDataset::Cleanup => record.retained_cleanup_point().is_some(),
@@ -324,8 +322,9 @@ fn qualify_original_observation(original: &dyn OriginalProjection<NativeProjecti
             SnapshotDataset::Operational => {
                 declared_meaning(source)?.is_none_or(|meaning| meaning.accepts_original(source, record))
             }
-            SnapshotDataset::Native(NativeDataset::Mssql(dataset)) => {
-                mssql::accepts_retained_observation(dataset, fact)
+            SnapshotDataset::Native(dataset) => {
+                dataset.incident_sample(record.operational())?;
+                true
             }
             _ => true,
         };
@@ -346,8 +345,9 @@ fn original_observation_impl(
     }
     let Some(header) = original.source().observation.snapshot() else { return Ok(Explanation::default()) };
     match header.dataset {
-        SnapshotDataset::Native(NativeDataset::Mssql(dataset)) => {
-            mssql::explain_retained_observation(dataset, original, position, engine)
+        SnapshotDataset::Native(dataset) => {
+            let selected = original.records().get(position).ok_or_else(|| locate_error!(invalid()))?;
+            dataset.incident_sample(selected.row().record.operational())?.explain(original, position, engine)
         }
         SnapshotDataset::Cleanup => match original
             .records()

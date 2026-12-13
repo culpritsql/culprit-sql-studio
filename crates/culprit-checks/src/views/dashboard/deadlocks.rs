@@ -3,12 +3,13 @@
 use std::collections::BTreeMap;
 
 use culprit_model::{
-    Ability, Error, Profile, ServerInfo, Severity, catalog_key,
+    Ability, Error, Profile, ServerInfo, catalog_key,
     deadlock::{Deadlock, DeadlockPattern, DeadlockReport},
+    finding::DashboardSignalSlot,
     format, t,
 };
 
-use super::{family_in, severity_status};
+use super::{evidence::DashboardFindings, family_in, severity_status};
 use culprit_model::reports::dashboard::{
     ItemKind, MetricFormat, Tile, TileItem, TileKey, TileMetric, TileStatus, last,
 };
@@ -19,12 +20,13 @@ pub struct DeadlocksTileInput<'a> {
     pub taken_at: &'a str,
     pub profile: &'a Profile,
     pub collector_note: Option<String>,
-    pub finding_id: Option<&'a str>,
-    pub max_actionable_severity: Option<Severity>,
+    pub findings: &'a DashboardFindings<'a>,
     pub refused: &'a dyn Fn(Ability) -> Error,
 }
 
 pub fn deadlocks(input: DeadlocksTileInput<'_>) -> Tile {
+    let finding_id = input.findings.slot(DashboardSignalSlot::Deadlocks).first().map(|finding| finding.id);
+    let max_actionable_severity = input.findings.worst(DashboardSignalSlot::Deadlocks).map(|finding| finding.severity);
     let profile = input.profile;
     let family = family_in(input.server, profile);
     let Some(d) = input.deadlocks else {
@@ -110,7 +112,7 @@ pub fn deadlocks(input: DeadlocksTileInput<'_>) -> Tile {
                 objects = objects
             ),
         };
-        let status = input.max_actionable_severity.map(severity_status).unwrap_or(TileStatus::Info);
+        let status = max_actionable_severity.map(severity_status).unwrap_or(TileStatus::Info);
         let mut tile = Tile::new(TileKey::Deadlocks, status, takeaway);
         tile.detail = d.note.clone().or_else(|| Some(t!("view.dashboard.deadlocks.read_from", source = &d.source)));
         tile.metrics = vec![TileMetric::measured(
@@ -132,7 +134,7 @@ pub fn deadlocks(input: DeadlocksTileInput<'_>) -> Tile {
                 item.value = Some(t!("view.dashboard.deadlocks.occurrences", count = list.len().to_string()));
                 item.at = list.iter().filter_map(|dl| dl.at.clone()).max();
                 item.status = Some(TileStatus::Watch);
-                item.finding_id = input.finding_id.map(ToString::to_string);
+                item.finding_id = finding_id.map(ToString::to_string);
                 item
             })
             .collect();
@@ -144,7 +146,7 @@ pub fn deadlocks(input: DeadlocksTileInput<'_>) -> Tile {
         let mut tile = if counted > 0.0 {
             Tile::new(
                 TileKey::Deadlocks,
-                input.max_actionable_severity.map(severity_status).unwrap_or(TileStatus::Info),
+                max_actionable_severity.map(severity_status).unwrap_or(TileStatus::Info),
                 match &since {
                     Some(age) => t!(
                         "view.dashboard.deadlocks.counted_since",

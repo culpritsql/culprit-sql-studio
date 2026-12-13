@@ -1,33 +1,18 @@
 //! Portable top-queries dashboard tile.
 
-use culprit_check_kit::statement_handle::query_handle;
-use culprit_model::{
-    catalog_key, format, t,
-    workload::{QueryStat, ScanSpan, Workload},
-};
+use culprit_check_kit::{evidence::ran_once, statement_handle::query_handle};
+use culprit_model::{catalog_key, format, t};
 
-use super::no_workload;
+use super::{evidence::DashboardQueries, no_workload};
 use culprit_model::reports::dashboard::{ItemKind, MetricFormat, Tile, TileItem, TileKey, TileMetric, TileStatus};
 
-pub struct TopQueryCandidate<'a, P, C, V, W> {
-    pub query: &'a QueryStat<P, C, V, W>,
-    pub is_history: bool,
-    pub stopped: bool,
-    pub ran_once: bool,
-}
-
-pub fn top_queries<P, C, V, W>(
-    workload: Option<&Workload<P, C, V, W>>,
-    mut candidates: Vec<TopQueryCandidate<'_, P, C, V, W>>,
-) -> Tile {
-    let Some(w) = workload else {
+pub fn top_queries<P, C, V, W>(queries: &DashboardQueries<'_, P, C, V, W>) -> Tile {
+    let Some(w) = queries.workload else {
         return no_workload(TileKey::TopQueries, t!("view.dashboard.no_workload.top_queries"));
     };
-    let total = w.total_time_ms;
-    let share = |q: &QueryStat<P, C, V, W>| w.statement_share(q).min(1.0);
-    candidates.retain(|c| c.query.total_time_ms > 0.0);
-    candidates.sort_by(|a, b| a.is_history.cmp(&b.is_history).then(share(b.query).total_cmp(&share(a.query))));
-    if candidates.is_empty() || total <= 0.0 {
+    let mut candidates: Vec<_> = queries.rows.iter().filter(|row| row.query.total_time_ms > 0.0).collect();
+    candidates.sort_by(|a, b| a.is_history.cmp(&b.is_history).then(b.share.total_cmp(&a.share)));
+    if candidates.is_empty() || w.total_time_ms <= 0.0 {
         let mut tile = Tile::new(
             TileKey::TopQueries,
             TileStatus::Info,
@@ -41,9 +26,9 @@ pub fn top_queries<P, C, V, W>(
         return tile;
     }
     let top = &candidates[..candidates.len().min(5)];
-    let first = share(top[0].query);
-    let three: f64 = top.iter().take(3).map(|c| share(c.query)).sum();
-    let five: f64 = top.iter().map(|c| share(c.query)).sum();
+    let first = top[0].share;
+    let three: f64 = top.iter().take(3).map(|c| c.share).sum();
+    let five: f64 = top.iter().map(|c| c.share).sum();
     let takeaway = if first >= 0.3 {
         t!("view.dashboard.top_queries.one", share = format::percent(first), query = query_handle(top[0].query))
     } else if three >= 0.6 && top.len() >= 3 {
@@ -59,9 +44,8 @@ pub fn top_queries<P, C, V, W>(
         )
     };
     let mut tile = Tile::new(TileKey::TopQueries, TileStatus::Info, takeaway);
-    let stopped = top.iter().filter(|c| c.stopped).count();
-    let scans: Option<Vec<ScanSpan>> = top.iter().map(|c| w.scans_of(c.query)).collect();
-    let over = scans.and_then(|spans| spans.into_iter().max_by(|a, b| a.hours.total_cmp(&b.hours)));
+    let stopped = top.iter().filter(|c| c.is_history && !ran_once(c.query)).count();
+    let over = crate::summary::findings::longest_scan_span(w, top.iter().map(|c| c.query));
     let (n, count) = (w.query_count as usize, (w.query_count as usize).to_string());
     let mut detail = vec![match over {
         Some(scans) => t!(
@@ -103,16 +87,16 @@ pub fn top_queries<P, C, V, W>(
         .iter()
         .map(|c| {
             let q = c.query;
-            let label = if c.ran_once {
+            let label = if ran_once(q) {
                 t!("view.dashboard.top_queries.ran_once", query = query_handle(q))
-            } else if c.stopped {
+            } else if c.is_history {
                 t!("view.dashboard.top_queries.stopped", query = query_handle(q))
             } else {
                 query_handle(q)
             };
             let mut item = TileItem::new(ItemKind::Query, q.id.clone(), label);
-            item.value = Some(format::percent(share(q)));
-            item.share = Some(share(q));
+            item.value = Some(format::percent(c.share));
+            item.share = Some(c.share);
             item.query_id = Some(q.id.clone());
             item
         })

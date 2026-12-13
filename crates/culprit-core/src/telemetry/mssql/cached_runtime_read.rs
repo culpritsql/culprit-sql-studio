@@ -31,6 +31,10 @@ pub struct CachedRuntimeRead {
 }
 
 impl CachedRuntimeRead {
+    pub fn matches_source(description: &CollectionDescription) -> bool {
+        runtime_snapshot(description).is_some()
+    }
+
     pub fn is_valid(&self) -> bool {
         Self::accepts_rows(&self.description, &self.observations, self.read_complete)
             && self.origin.matches(&self.description, &self.observations, self.read_complete)

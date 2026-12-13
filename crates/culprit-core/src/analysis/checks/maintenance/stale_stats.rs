@@ -130,7 +130,7 @@ fn only_unique_lookups(
 }
 
 /// Whether statements that read `schema.table`, not the monitoring tools' and each a material share of database time
-/// ([`crate::queries::MIN_SHARE`]), are in the workload.
+/// ([`culprit_checks::plan_insights::MIN_SHARE`]), are in the workload.
 fn heavy_reads(
     snapshot: &Snapshot,
     access: culprit_model::engine_access::EngineAccess,
@@ -144,7 +144,7 @@ fn heavy_reads(
             !crate::analysis::support::check_monitoring_query(q, row.plan)
                 && first_verb(main_statement(&q.text)).is_some_and(|(_, verb)| verb == "select")
                 && query_impact(snapshot, &[q]).is_some_and(|i| {
-                    i.share >= crate::analysis::queries::MIN_SHARE
+                    i.share >= culprit_checks::plan_insights::MIN_SHARE
                         && amount_severity_of(snapshot, &[q], i.share) >= Severity::Medium
                 })
         },

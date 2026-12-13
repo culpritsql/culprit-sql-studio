@@ -91,7 +91,7 @@ impl<'a> MssqlProcessCpuPoint<'a> {
         if !sample.is_valid()
             || sample.scope != MeasurementScope::Server
             || sample.identity.qualifiers.len() != 4
-            || sample.identity.qualifiers.get("kind").map(String::as_str) != Some(MSSQL_PROCESS_CPU_KIND)
+            || !process_cpu_candidate(sample)
             || sample.identity.qualifiers.get("native_object").map(String::as_str) != Some(MSSQL_PROCESS_CPU_OBJECT)
             || sample.identity.qualifiers.get("instance_id").is_none_or(|value| !valid_digest(value))
             || sample.identity.qualifiers.get("instance_epoch").is_none_or(|value| !valid_digest(value))
@@ -194,6 +194,10 @@ pub const MSSQL_CPU_HISTORY_KIND: &str = "sql-server-process-cpu-history";
 pub const MSSQL_CPU_HISTORY_OBJECT: &str = "sys.dm_os_ring_buffers";
 const FULL_CPU_PERCENT: u32 = 100;
 const COMMON: [&str; 5] = ["observed_at", "started_at_ticks", "sample_ms_ticks", "engine_edition", "major"];
+
+pub(crate) fn process_cpu_candidate(sample: &NativeCounterSet) -> bool {
+    sample.identity.qualifiers.get("kind").map(String::as_str) == Some(MSSQL_PROCESS_CPU_KIND)
+}
 
 pub fn cpu_pool_candidate(sample: &NativeCounterSet) -> bool {
     candidate(sample, MSSQL_CPU_POOL_KIND, MSSQL_CPU_POOL_OBJECT)

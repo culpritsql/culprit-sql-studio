@@ -3,10 +3,12 @@ use super::WaitSample;
 pub use crate::request_work::workers::mssql_lock_wait_type as is_lock_wait_type;
 use culprit_model::waits::{LogRateGovernanceReason as Reason, WaitClass, WaitMechanism, WaitStat};
 use culprit_protocol::activity::ActivityWaitClass;
+use culprit_protocol::wait_semantics::{WaitCounterObservation, counters::WaitCounterRead};
 use std::collections::{BTreeMap, HashMap};
 
 /// https://learn.microsoft.com/troubleshoot/sql/database-engine/performance/troubleshoot-query-async-network-io
 pub const CLIENT_RESULT_OUTPUT_WAIT: &str = "ASYNC_NETWORK_IO";
+pub(crate) const SYNC_STATS_WAIT: &str = "WAIT_ON_SYNC_STATISTICS_REFRESH";
 
 pub fn mechanism(native_type: &str) -> Option<WaitMechanism> {
     if native_type == CLIENT_RESULT_OUTPUT_WAIT {
@@ -37,7 +39,7 @@ pub fn native_class(native_type: &str) -> Option<WaitClass> {
         "WRITELOG" => WaitClass::Log,
         "THREADPOOL" => WaitClass::Workers,
         "SOS_SCHEDULER_YIELD" => WaitClass::Cpu,
-        "RESOURCE_SEMAPHORE_QUERY_COMPILE" | "WAIT_ON_SYNC_STATISTICS_REFRESH" => WaitClass::Compilation,
+        "RESOURCE_SEMAPHORE_QUERY_COMPILE" | SYNC_STATS_WAIT => WaitClass::Compilation,
         "CMEMTHREAD" => WaitClass::Memory,
         CLIENT_RESULT_OUTPUT_WAIT => WaitClass::Network,
         wait if is_lock_wait_type(wait) => WaitClass::Lock,
@@ -232,6 +234,44 @@ pub fn deltas(before: &[WaitSample], after: &[WaitSample]) -> culprit_model::Res
 
 pub fn relevant(wait: &str) -> bool {
     !BENIGN_WAITS.contains(&wait) && !wait.starts_with("SLEEP_")
+}
+
+/// Retained native counters remain individually addressable. Live summaries use the
+/// same wait relevance and category rules, but combine rows by category.
+pub fn database_waits(read: &WaitCounterRead<'_>) -> culprit_model::Result<Vec<culprit_model::waits::NamedWait>> {
+    let mut ranked = Vec::new();
+    for row in read.observations() {
+        if row.source != crate::read_sources::activity::WAITS.id {
+            return Err(culprit_protocol::CollectionStop::InvalidPage.error());
+        }
+        if row.scope != culprit_model::MeasurementScope::Database || !relevant(&row.wait_type) {
+            continue;
+        }
+        let counts = row.checked_counts().ok_or_else(|| culprit_protocol::CollectionStop::InvalidPage.error())?;
+        if counts.wait_ms > 0 {
+            ranked.push((row, counts));
+        }
+    }
+    // Preserve native millisecond order above the exact range of a display number.
+    ranked.sort_unstable_by_key(|(row, counts)| (std::cmp::Reverse(counts.wait_ms), row.wait_type.as_str()));
+    Ok(ranked
+        .into_iter()
+        .map(|(row, counts)| WaitStat {
+            mechanism: row.mechanism,
+            category: wait_type_category(&row.wait_type).into(),
+            wait_type: Some(row.wait_type.clone()),
+            wait_ms: Some(counts.wait_ms as f64),
+            tasks: Some(counts.waiting_tasks as f64),
+        })
+        .collect())
+}
+
+/// Only a measured database wait can establish this database's synchronous refresh delay.
+pub fn supports_synchronous_refresh(row: &WaitCounterObservation) -> bool {
+    row.source == crate::read_sources::activity::WAITS.id
+        && row.scope == culprit_model::MeasurementScope::Database
+        && row.wait_type == SYNC_STATS_WAIT
+        && row.checked_counts().is_some_and(|counts| counts.wait_ms > 0)
 }
 
 #[derive(Default)]

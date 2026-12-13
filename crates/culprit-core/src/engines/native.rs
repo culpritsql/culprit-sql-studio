@@ -261,7 +261,8 @@ pub trait NativeEngineSpec: Send + Sync {
 
     fn native_operational_tiles(
         &self,
-        _report: &crate::Report,
+        _snapshot: &crate::SnapshotDraft,
+        _findings: &culprit_checks::views::dashboard::evidence::DashboardFindings<'_>,
         _profile: &culprit_model::Profile,
     ) -> Option<(Tile, Tile)> {
         None

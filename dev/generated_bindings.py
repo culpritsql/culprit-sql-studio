@@ -148,6 +148,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     ConnectionOutcomeRate CompilationMemory
     ResourceLimitBasis ResourceMetricSample ResourceStatistic ResourceUnit
     ResourceMeasurement ResourceSample
+    StoragePointRef
     ActivityCategory ActivityQuery ActivityReport WaitCategory WaitMechanismSummary WaitQuery WaitsReport
     WaitStat WaitSample
     DatabaseFailure ErrorDiagnostic FailureClass HttpFailure IoFailure StorageCode
@@ -245,6 +246,8 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     SettingObservation SettingNature SettingDefaultSource
     BlockNode BlockingChain Blocking
     ActivityBlockingFocusResult
+    FocusedRequestResult
+    SnapshotSelectionFocus
     HeadKind
 """.split())
 

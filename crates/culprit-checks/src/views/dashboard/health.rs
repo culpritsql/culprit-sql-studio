@@ -1,25 +1,16 @@
 //! Portable health dashboard tile.
 
 use culprit_model::{
-    Profile, Severity, catalog_key, format,
+    Profile, catalog_key,
+    finding::DashboardSignalSlot,
+    format,
     resources::{Signal, SignalStatus, signal_id},
     t,
 };
 
+use super::evidence::DashboardFindings;
 use super::{severity_status, signal_status, signal_value};
 use culprit_model::reports::dashboard::{ItemKind, MetricFormat, Tile, TileItem, TileKey, TileMetric, TileStatus};
-
-pub struct OperationalHealthFinding<'a> {
-    pub id: &'a str,
-    pub title: &'a str,
-    pub severity: Severity,
-    pub actionable: bool,
-}
-
-pub struct HeldCleanupFinding<'a> {
-    pub title: &'a str,
-    pub severity: Severity,
-}
 
 pub struct OldestTransactionInput {
     pub seconds: f64,
@@ -32,8 +23,7 @@ pub struct HealthTileInput<'a> {
     pub has_operational_health: bool,
     pub profile: &'a Profile,
     pub missing_note: Option<String>,
-    pub held_cleanup_finding: Option<HeldCleanupFinding<'a>>,
-    pub operational_findings: &'a [OperationalHealthFinding<'a>],
+    pub findings: &'a DashboardFindings<'a>,
 }
 
 pub fn health(input: HealthTileInput<'_>) -> Tile {
@@ -41,7 +31,7 @@ pub fn health(input: HealthTileInput<'_>) -> Tile {
     let Some(raw_signals) = input.signals else {
         if input.has_operational_health {
             return attach_operational(
-                input.operational_findings,
+                input.findings,
                 Tile::new(TileKey::Health, TileStatus::Info, t!("view.dashboard.health.operational")),
             );
         }
@@ -96,8 +86,8 @@ pub fn health(input: HealthTileInput<'_>) -> Tile {
     let mut items: Vec<TileItem> = Vec::new();
     // An old open transaction holds back cleanup on every engine; it earns a row of its own.
     if let Some(tx) = input.oldest_transaction.as_ref() {
-        let tx_status =
-            input.held_cleanup_finding.as_ref().map(|f| severity_status(f.severity)).unwrap_or(TileStatus::Info);
+        let held_cleanup_finding = input.findings.slot(DashboardSignalSlot::HeldCleanup).iter().find(|f| f.actionable);
+        let tx_status = held_cleanup_finding.map(|f| severity_status(f.severity)).unwrap_or(TileStatus::Info);
         let mut item = TileItem::new(
             ItemKind::Signal,
             signal_id::OLDEST_TRANSACTION,
@@ -109,7 +99,7 @@ pub fn health(input: HealthTileInput<'_>) -> Tile {
             None => open,
         });
         item.status = Some(tx_status);
-        if let Some(assessed) = &input.held_cleanup_finding
+        if let Some(assessed) = held_cleanup_finding
             && tx_status >= TileStatus::Watch
             && status < tx_status
         {
@@ -153,10 +143,11 @@ pub fn health(input: HealthTileInput<'_>) -> Tile {
         ),
     ];
     tile.items = items;
-    attach_operational(input.operational_findings, tile)
+    attach_operational(input.findings, tile)
 }
 
-pub fn attach_operational(findings: &[OperationalHealthFinding<'_>], mut tile: Tile) -> Tile {
+pub fn attach_operational(findings: &DashboardFindings<'_>, mut tile: Tile) -> Tile {
+    let findings = findings.slot(DashboardSignalSlot::OperationalHealth);
     for f in findings.iter().take(3) {
         let status = if f.actionable { severity_status(f.severity) } else { TileStatus::Info };
         if status >= TileStatus::Watch && status > tile.status {

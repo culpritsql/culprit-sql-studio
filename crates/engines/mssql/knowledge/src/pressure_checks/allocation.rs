@@ -12,6 +12,7 @@ pub const CAPACITY_SOURCES: [&str; 3] = [LOG_CAPACITY_SOURCE, FILE_CAPACITY_SOUR
 #[derive(Clone, EngineOwners)]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct AllocationReading {
+    pub origin: Option<culprit_model::resources::StoragePointRef>,
     pub name: String,
     pub subject_key: String,
     pub kind: FileKind,
@@ -19,6 +20,12 @@ pub struct AllocationReading {
     pub parts: Vec<(String, f64)>,
     pub reading: AllocationMeasurement,
     pub reuse_wait: Option<String>,
+}
+
+impl AllocationReading {
+    pub(super) fn facts(&self) -> culprit_model::finding::FindingFacts {
+        culprit_model::finding::FindingFacts { storage_point: self.origin.clone(), ..Default::default() }
+    }
 }
 
 #[derive(Clone, EngineOwners)]

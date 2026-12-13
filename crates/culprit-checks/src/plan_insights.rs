@@ -21,6 +21,7 @@ use culprit_model::workload::{QueryStat, Workload};
 use culprit_model::{Capability, CheckId, EngineOwners, EngineRefusal, Fix, Result, Severity, Unit, format, key, t};
 use culprit_model::{Engine, EngineId, i18n};
 
+/// Queries below this share of database time aren't worth a finding, however odd their plan.
 pub const MIN_SHARE: f64 = 0.01;
 
 pub fn material_plan_share<P, C, V, W>(

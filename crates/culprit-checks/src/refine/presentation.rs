@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use culprit_check_kit::workload_finding::{query_cost_message, query_impact};
+use culprit_check_kit::workload_finding::query_cost;
 use culprit_model::finding::{FindingMessages, FindingRole, SubjectKind};
 use culprit_model::i18n::Message;
 use culprit_model::refinement::{PresentationAspect, RefinementDecision, RefinementOutcome};
@@ -155,10 +155,10 @@ fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
                 };
                 queries.sort_by(|a, b| a.id.cmp(&b.id));
                 queries.dedup_by(|a, b| a.id == b.id);
-                let same_share = query_impact(w, &queries)
-                    .zip(f.impact.db_time_share)
-                    .is_some_and(|(impact, share)| (impact.share - share).abs() < 1e-9);
-                if same_share && let Some(cost) = query_cost_message(Some(w), &queries) {
+                if let Some(measured) = query_cost(w, &queries)
+                    && f.impact.db_time_share.is_some_and(|share| (measured.share - share).abs() < 1e-9)
+                    && let Some(cost) = measured.amount
+                {
                     let title = f
                         .impact
                         .db_time_share

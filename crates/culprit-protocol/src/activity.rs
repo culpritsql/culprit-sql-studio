@@ -30,6 +30,7 @@ pub use context::{
 mod focus;
 pub use focus::{
     ActivityFocusSource, ActivityRequestFocus, ActivityWaitFocus, OriginalActivity, RequestPoint, RequestSession,
+    SnapshotSelectionFocus,
 };
 mod index;
 pub use index::{ActivityFrameEntry, ActivityFrameParticipant, ActivityIndex};

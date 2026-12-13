@@ -1,14 +1,12 @@
 //! Measured statement impact and wording shared by workload diagnoses.
 
-use std::collections::BTreeSet;
-
 use crate::{Evidence, ImpactEvidence, ScoreBasis};
-use culprit_model::finding::{Finding, QueryRef};
+use culprit_model::finding::QueryRef;
 use culprit_model::i18n::{Message, MessageValue};
 use culprit_model::plan::MATERIAL_MS;
 use culprit_model::snapshot_options::SnapshotOptions;
 use culprit_model::span::{SpanLength, last_span, last_span_message, span_length, span_words_message};
-use culprit_model::workload::{QueryStat, ScanSpan, Workload};
+use culprit_model::workload::{QueryStat, Workload};
 use culprit_model::{Profile, Severity, WorkloadKind, format, message, t};
 
 fn workload_window_phrase<P, C, V, W>(workload: Option<&culprit_model::workload::Workload<P, C, V, W>>) -> String {
@@ -126,17 +124,23 @@ pub struct QueryImpact {
     pub per_day_ms: Option<f64>,
 }
 
+/// Use the same share for grading, per-statement costs and the report headline.
+/// Cumulative statements use complete scan periods when present. Cached plans
+/// with different start times have their shares weighted by the source.
+fn measured_share<P, C, V, W>(workload: &Workload<P, C, V, W>, queries: &[&QueryStat<P, C, V, W>]) -> Option<f64> {
+    if queries.is_empty() {
+        return None;
+    }
+    let share: f64 = queries.iter().map(|q| workload.statement_share(q)).sum();
+    Some(share.min(1.0))
+}
+
 pub fn query_impact<P, C, V, W>(
     workload: &Workload<P, C, V, W>,
     queries: &[&QueryStat<P, C, V, W>],
 ) -> Option<QueryImpact> {
-    if queries.is_empty() {
-        return None;
-    }
+    let share = measured_share(workload, queries)?;
     let total_ms: f64 = queries.iter().map(|q| q.total_time_ms).sum();
-    // Each statement's share as every surface states it (`Workload::statement_share`): over Culprit's scans where they
-    // measured it, otherwise weighed as the source allows (a plan cached for a month against one compiled an hour ago).
-    let share: f64 = queries.iter().map(|q| workload.statement_share(q)).sum();
     let per_day_ms = if queries.iter().any(|q| workload.scans_of(q).is_some()) {
         // What the scans measured a day, beside the others' a day over the window.
         let days: Vec<f64> = queries.iter().filter_map(|q| workload.statement_time_per_day(q)).collect();
@@ -146,7 +150,7 @@ pub fn query_impact<P, C, V, W>(
         // rate it never ran at.
         workload.per_day_measured(total_ms).filter(|_| queries.iter().any(|q| workload.runs_per_day_of(q).is_some()))
     };
-    Some(QueryImpact { share: share.min(1.0), per_day_ms })
+    Some(QueryImpact { share, per_day_ms })
 }
 
 /// Rate of a portion of measured statement totals without extrapolating short bursts.
@@ -477,21 +481,27 @@ pub fn index_work_is_material<P, C, V, W>(
         || current.iter().any(|q| q.executions > 0.0 && w.statement_mean_ms(q) >= MATERIAL_MS)
 }
 
-/// Absolute query cost and its period on the same basis as the share. Mixed scan intervals cannot honestly be
-/// added into a single measured total; in that case retain the individual evidence rather than inventing a period.
-pub fn query_cost_context<P, C, V, W>(
-    workload: Option<&Workload<P, C, V, W>>,
-    queries: &[&QueryStat<P, C, V, W>],
-) -> Option<String> {
-    query_cost_message(workload, queries).map(|message| message.render())
+/// A share can be established even when mixed scan periods or cached plans of
+/// different ages prevent quoting a single total and period beside it.
+pub struct QueryCost {
+    pub share: f64,
+    pub amount: Option<Message>,
 }
 
-pub fn query_cost_message<P, C, V, W>(
-    workload: Option<&Workload<P, C, V, W>>,
+pub fn query_cost<P, C, V, W>(
+    workload: &Workload<P, C, V, W>,
     queries: &[&QueryStat<P, C, V, W>],
+) -> Option<QueryCost> {
+    let share = measured_share(workload, queries)?;
+    let amount = cost_amount(workload, queries, share);
+    Some(QueryCost { share, amount })
+}
+
+fn cost_amount<P, C, V, W>(
+    w: &Workload<P, C, V, W>,
+    queries: &[&QueryStat<P, C, V, W>],
+    share: f64,
 ) -> Option<Message> {
-    let w = workload?;
-    let impact = query_impact(w, queries)?;
     // What the time is of: all database time, or only the runs the slow query log kept.
     let of = if slow_log_only(Some(w)) { "slow_log" } else { "database" };
     let said = |time: f64, span: Message| {
@@ -500,15 +510,11 @@ pub fn query_cost_message<P, C, V, W>(
             time = MessageValue::Duration(time),
             of = MessageValue::keyword(of),
             span = span,
-            share = MessageValue::Percent(impact.share)
+            share = MessageValue::Percent(share)
         )
     };
-    if queries.iter().any(|q| w.scans_of(q).is_some()) {
-        if queries.len() != 1 {
-            return None;
-        }
-        let scans = w.scans_of(queries[0])?;
-        Some(said(scans.time_ms, scans.phrase_message()))
+    if let Some(scans) = queries.iter().find_map(|q| w.scans_of(q)) {
+        (queries.len() == 1).then(|| said(scans.time_ms, scans.phrase_message()))
     } else {
         // Plan-cache shares can weight entries with different ages. Their raw totals are not an amount over one
         // common interval, so keep their existing per-entry evidence rather than manufacture a matching total.
@@ -521,65 +527,6 @@ pub fn query_cost_message<P, C, V, W>(
 
 pub fn query_refs<P, C, V, W>(queries: &[&QueryStat<P, C, V, W>]) -> Vec<QueryRef> {
     queries.iter().map(|q| QueryRef { id: q.id.clone(), plan_node: None, note: None }).collect()
-}
-
-/// The distinct statements behind the top three active findings.
-pub fn top_queries<'a, P, C, V, W, F: 'a>(
-    workload: Option<&'a Workload<P, C, V, W>>,
-    findings: impl IntoIterator<Item = &'a Finding<F>>,
-) -> Vec<&'a QueryStat<P, C, V, W>> {
-    let Some(w) = workload else { return Vec::new() };
-    let ids: BTreeSet<&str> = findings
-        .into_iter()
-        .filter(|f| f.is_actionable())
-        .take(3)
-        .flat_map(|f| f.queries.iter().map(|q| q.id.as_str()))
-        .collect();
-    w.queries.iter().filter(|q| ids.contains(q.id.as_str())).collect()
-}
-
-/// Absolute cost of the same distinct statements the top-findings share counts.
-pub fn top_findings_cost<'a, P, C, V, W, F: 'a>(
-    workload: Option<&'a Workload<P, C, V, W>>,
-    findings: impl IntoIterator<Item = &'a Finding<F>>,
-) -> Option<String> {
-    top_findings_cost_message(workload, findings).map(|message| message.render())
-}
-
-pub fn top_findings_cost_message<'a, P, C, V, W, F: 'a>(
-    workload: Option<&'a Workload<P, C, V, W>>,
-    findings: impl IntoIterator<Item = &'a Finding<F>>,
-) -> Option<Message> {
-    query_cost_message(workload, &top_queries(workload, findings))
-}
-
-/// Share of database time behind the top three active findings: their distinct queries, each counted once, so
-/// two findings about the same query don't double it.
-pub fn top_findings_share<'a, P, C, V, W, F: 'a>(
-    workload: Option<&'a Workload<P, C, V, W>>,
-    findings: impl IntoIterator<Item = &'a Finding<F>>,
-) -> Option<f64> {
-    let w = workload?;
-    let queries = top_queries(Some(w), findings);
-    if queries.is_empty() {
-        return None;
-    }
-    let share: f64 = queries
-        .iter()
-        .map(|q| if w.scans_of(q).is_some() { w.statement_share(q) } else { w.share(q.total_time_ms) })
-        .sum();
-    Some(share.min(1.0))
-}
-
-/// What the share behind the top three active findings ([`top_findings_share`]) is over, when Culprit's scans measured
-/// every statement behind them: "89 hours of Culprit's scans". `None` otherwise: it is over the workload's window.
-pub fn top_findings_scans_message<'a, P, C, V, W, F: 'a>(
-    workload: Option<&'a Workload<P, C, V, W>>,
-    findings: impl IntoIterator<Item = &'a Finding<F>>,
-) -> Option<Message> {
-    let w = workload?;
-    let spans: Option<Vec<ScanSpan>> = top_queries(Some(w), findings).iter().map(|q| w.scans_of(q)).collect();
-    spans?.into_iter().max_by(|a, b| a.hours.total_cmp(&b.hours)).map(|s| s.phrase_message())
 }
 
 /// "the last 7 days" for windowed history, "the 35 minutes since statistics were reset" for cumulative counters.

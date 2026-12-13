@@ -70,7 +70,6 @@ FileFeedPosition.ts FileFeedRange.ts
 Finding.ts FindingBloat.ts FindingCause.ts FindingFacts.ts FindingLargeRows.ts
 FindingLockWait.ts FindingLogWrite.ts FindingPlanChange.ts FindingPlanRecommendation.ts FindingRole.ts
 FindingRuntimeVariation.ts FixActionKind.ts FocusedRecipeKind.ts
-FocusedRequestResult.ts
 ForcedPlan.ts ForeignKeyIndex.ts
 HistoricalSourceOverhead.ts
 HyperscaleLogComponentRead.ts Impact.ts
@@ -154,7 +153,7 @@ SessionActionRoute.ts
 SessionNativeContext.ts
 SeverityCount.ts Signal.ts SignalStatus.ts SignalUnit.ts
 Snapshot.ts NativeDataset.ts
-SnapshotSelectionFocus.ts SourceAcquisitionSeal.ts
+SourceAcquisitionSeal.ts
 SourceOverheadCaptureSummary.ts SourceOverheadReport.ts
 SourceReadAnswer.ts SourceReadExecutionScope.ts SourceReadFocus.ts
 SourceReadPrerequisite.ts SourceReadQuestion.ts
@@ -164,7 +163,7 @@ StatementGrantReference.ts StatementGrantSnapshot.ts
 StatementQuote.ts
 StatementRuntimeDistribution.ts
 StatementWorkBaseline.ts StatementWorkEntry.ts StatementWorkReport.ts
-StoragePointRef.ts StorageRead.ts
+StorageRead.ts
 Subject.ts SubjectKind.ts SuspectPageRow.ts SuspectPagesScope.ts
 TableDdl.ts TableDdlItem.ts
 TableStat.ts TableStorage.ts

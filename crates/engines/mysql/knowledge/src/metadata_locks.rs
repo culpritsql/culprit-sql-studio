@@ -459,7 +459,7 @@ impl<N: RequestSession, L: ActivityLock>
         if !self.is_valid_header(snapshot) {
             return Err(culprit_model::locate_error!(
                 culprit_model::error_detail::DeliveryProblem::Integrity.error(),
-                "evidence.publication_context.mysql_fact"
+                "evidence.metadata_locks.activity_header"
             ));
         }
         Ok(PublishedActivity::MetadataLockContext {

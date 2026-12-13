@@ -578,7 +578,7 @@ impl Pressure {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
 #[engine_owners(api = crate)]
@@ -616,7 +616,7 @@ impl IoAccounting {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, Hash, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct FileIoContext {
     pub read: IoAccounting,
@@ -689,7 +689,7 @@ impl FileSizeLimit {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
 #[engine_owners(api = crate)]
@@ -698,7 +698,7 @@ pub enum FileScope {
     Server,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
 #[engine_owners(api = crate)]
@@ -754,8 +754,24 @@ pub struct FileIo {
     pub write_operation: Option<FileWriteOperation>,
 }
 
+/// Origin of one measured allocation within its admitted storage read.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct StoragePointRef {
+    pub source: String,
+    pub key: String,
+}
+
+impl StoragePointRef {
+    pub fn identifies(&self, source: &str, key: &str) -> bool {
+        self.source == source && self.key == key
+    }
+}
+
 /// Identity of a measured storage source, without its display wording or counters.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, Hash, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct FileReference {
     pub name: String,

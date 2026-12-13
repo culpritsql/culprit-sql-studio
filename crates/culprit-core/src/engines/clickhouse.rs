@@ -67,14 +67,16 @@ impl NativeEngineSpec for ClickHouse {
         Some(culprit_clickhouse_knowledge::reads::EDITOR_CATALOG)
     }
 
-    fn native_operational_tiles(&self, report: &crate::Report, profile: &Profile) -> Option<(Tile, Tile)> {
-        use crate::analysis::views::dashboard::worst_finding;
+    fn native_operational_tiles(
+        &self,
+        snapshot: &crate::SnapshotDraft,
+        findings: &culprit_checks::views::dashboard::evidence::DashboardFindings<'_>,
+        profile: &Profile,
+    ) -> Option<(Tile, Tile)> {
         use culprit_checks::views::dashboard::family_in;
         use culprit_model::finding::DashboardSignalSlot;
 
-        let snapshot = &report.snapshot;
-        let finding = worst_finding(report, DashboardSignalSlot::ColumnarHealth)
-            .map(|finding| (finding.severity, finding.title.as_str()));
+        let finding = findings.headline(DashboardSignalSlot::ColumnarHealth);
         let (health, replication) = health::operational_dashboard(
             snapshot.clickhouse_observations(),
             &snapshot.sources,

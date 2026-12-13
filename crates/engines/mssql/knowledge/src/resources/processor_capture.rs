@@ -24,6 +24,10 @@ impl ProcessorRead {
             Self::NumaNodes => MssqlDataset::NumaNodes,
         }
     }
+    pub fn accepts_header(self, has_additional_context: bool) -> bool {
+        self == Self::ProcessCpu || !has_additional_context
+    }
+
     pub fn source(self) -> &'static str {
         match self {
             Self::ProcessCpu => MSSQL_CPU_PROFILE_SOURCE,

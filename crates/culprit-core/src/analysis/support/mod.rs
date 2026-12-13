@@ -16,8 +16,8 @@ pub(crate) use handles::{
 };
 
 #[cfg(test)]
-use crate::FindingFacts;
-use crate::{Finding, IndexStat, QueryStat, SnapshotDraft as Snapshot};
+use crate::{Finding, FindingFacts};
+use crate::{IndexStat, QueryStat, SnapshotDraft as Snapshot};
 #[cfg(test)]
 pub(crate) use culprit_check_kit::index_findings::subject;
 #[cfg(test)]
@@ -334,26 +334,6 @@ pub fn runs_of_all(snapshot: &Snapshot, queries: &[&QueryStat]) -> String {
 #[cfg(test)]
 pub fn scans_sentence(snapshot: &Snapshot, q: &QueryStat, of: &str) -> Option<String> {
     culprit_check_kit::workload_finding::scans_sentence(snapshot.workload.as_ref(), q, of)
-}
-
-pub(crate) fn top_findings_cost<'a>(
-    snapshot: &'a Snapshot,
-    findings: impl IntoIterator<Item = &'a Finding>,
-) -> Option<String> {
-    culprit_check_kit::workload_finding::top_findings_cost(
-        snapshot.workload.as_ref(),
-        findings.into_iter().map(|f| &f.base),
-    )
-}
-
-pub fn top_findings_share<'a>(
-    snapshot: &'a Snapshot,
-    findings: impl IntoIterator<Item = &'a crate::Finding>,
-) -> Option<f64> {
-    culprit_check_kit::workload_finding::top_findings_share(
-        snapshot.workload.as_ref(),
-        findings.into_iter().map(|f| &f.base),
-    )
 }
 
 pub fn counter_days_for_rate(snapshot: &Snapshot) -> Option<f64> {

@@ -2,7 +2,7 @@
 
 use super::*;
 
-posture_rule!(network_posture, decide);
+posture_rule!(network_posture, decide, |case: &Case| case.stale_full.map(|_| FindingCause::FullBackupAge));
 
 const MIN_PROD_RETENTION_DAYS: u32 = 7;
 const MAX_FULL_BACKUP_AGE_DAYS: f64 = 7.0;

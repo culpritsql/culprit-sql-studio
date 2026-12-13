@@ -6,7 +6,8 @@ use culprit_model::{
 };
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::derived_diagnosis::{DerivedFindingScope, MAX_DERIVED_EVALUATION_BYTES};
-use culprit_synthesis::evaluation::{AssessedChecks, EvaluationSink, Evaluations};
+use culprit_protocol::{AssessedChecks, EvaluationSink};
+use culprit_synthesis::evaluation::Evaluations;
 
 fn query_population<'a>(
     population: CollectedQueryPopulation,
