@@ -12,11 +12,13 @@ use culprit_model::dialect::{
 use culprit_model::dialect::{CreateIndexGrammar, MaintenanceGrammar, MaintenanceKind, SqlToken as Token};
 use culprit_model::profile::{
     CapabilityProfile, CatalogProfile, ConnectValues, ConnectionProfile, EvidenceValues, PlanProfile, RefusalKeys,
-    ReportingProfile, StatementMetricValues, TlsModeValues, TlsValues, TypeParameters,
-    default_missing_connection_signal_reason, default_missing_unfinished_runs_reason, validate_numeric_session_id,
+    ReportingProfile, StatementMetricValues, TlsModeValues, TlsValues, TypeParameters, validate_numeric_session_id,
 };
 #[cfg(feature = "native-profile")]
-use culprit_model::profile::{WaitPolicyPeriod, storage_file_name, wait_per_unit};
+use culprit_model::profile::{
+    WaitPolicyPeriod, default_missing_connection_signal_reason, default_missing_unfinished_runs_reason,
+    storage_file_name, wait_per_unit,
+};
 use culprit_model::{
     Ability, Capability, CheckSupport, CleanupEvidence, ConnectionChurnDetail, ConnectionChurnFix, ConnectionChurnSpec,
     ConstraintValidation, CounterResetBasis, CoverageInput, DateCastIndexUse, EngineAbilities, Fix, HistogramStrategy,
@@ -452,6 +454,9 @@ static REPORTING: ReportingProfile = ReportingProfile {
         scoped_signal_label,
         storage_file_label: storage_file_name,
         wait_report_scope_and_source,
+        missing_storage_latency_reason,
+        missing_connection_signal_reason: default_missing_connection_signal_reason,
+        missing_unfinished_runs_reason: default_missing_unfinished_runs_reason,
         retained_interval_coverage: culprit_model::profile::no_retained_interval_coverage,
         retained_interval_incomplete: culprit_model::profile::no_retained_interval_incomplete,
         retained_interval_plan_switch: culprit_model::profile::no_retained_interval_plan_switch,
@@ -465,9 +470,6 @@ static REPORTING: ReportingProfile = ReportingProfile {
         catalog_key!("core.engines.mysql.limitation.products"),
     ],
     wait_not_per_statement,
-    missing_storage_latency_reason,
-    missing_connection_signal_reason: default_missing_connection_signal_reason,
-    missing_unfinished_runs_reason: default_missing_unfinished_runs_reason,
     workload_window_start_is_exact_reset: false,
     strips_bracketed_database_prefix: false,
     rounds_windowed_workload_to_intervals: false,
@@ -751,6 +753,7 @@ fn wait_not_per_statement(server: ServerPolicyInput<'_>, category: &str) -> Stri
     }
 }
 
+#[cfg(feature = "native-profile")]
 fn missing_storage_latency_reason(_: bool, has_performance_schema: bool, family: &str) -> String {
     if !has_performance_schema {
         t!("view.dashboard.storage.no_performance_schema", family = family)

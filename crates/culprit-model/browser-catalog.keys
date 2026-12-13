@@ -1114,16 +1114,6 @@ ui.waits_panel.no_history.mysql
 ui.waits_panel.no_history.postgres
 ui.waits_panel.no_history.sqlite
 ui.waits_panel.no_history.yugabyte
-view.dashboard.connections.none
-view.dashboard.connections.postgres_old
-view.dashboard.connections.serverless
-view.dashboard.failures.app_log
-view.dashboard.failures.none_reported
-view.dashboard.failures.postgres
-view.dashboard.failures.slow_log
-view.dashboard.storage.no_performance_schema
-view.dashboard.storage.none
-view.dashboard.storage.postgres_untimed
 view.plan_page_server_io.invalid
 view.plan_page_server_io.limit.partial
 view.plan_page_server_io.limit.recorded

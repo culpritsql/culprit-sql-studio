@@ -5310,9 +5310,6 @@ def without_native_browser_items(code):
     return blank_ranges(code, ranges)
 
 
-BROWSER_KEY_CALL = re.compile(r"\b(?:t\s*!?|(?:catalog_)?key\s*!|message\s*!)\s*[({\[]")
-
-
 def named_browser_catalog_keys(root, paths=None):
     inputs = BrowserInputs(root)
     english = set(json.loads(inputs.path("viewer", "english").read_text())) - {"_meta"}
@@ -5323,26 +5320,18 @@ def named_browser_catalog_keys(root, paths=None):
         active = without_native_browser_items(production_source(code))
         literals = {rust_ascii_string(match[0]) for match in RUST_TOKENS.finditer(active)
                     if match[0].startswith(('"', "r"))}
-        # Preserve marked literals across compiler-read files, including
-        # feature-gated and inline test code. Bare keys are checked in the
-        # production code, even when passed through a table or helper.
-        marked = set()
-        for call in BROWSER_KEY_CALL.finditer(mask_tokens(code, literals=True)):
-            start = call.end()
-            start += len(code[start:]) - len(code[start:].lstrip())
-            literal = RUST_TOKENS.match(code, start)
-            if literal and literal[0].startswith(('"', "r")):
-                marked.add(rust_ascii_string(literal[0]))
-        yield relative, literals & english, (literals | marked) & english
+        # Catalog macros and bare lookups follow the same production boundary.
+        # An inline test or a native-only item cannot retain a browser message.
+        yield relative, literals & english
 
 
 def verify_named_browser_catalog_keys(root=ROOT, paths=None):
     manifest = set(BrowserInputs(root).path("wasm", "catalog_keys").read_text().splitlines())
     referenced = set()
-    for relative, literals, candidates in named_browser_catalog_keys(root, paths):
+    for relative, literals in named_browser_catalog_keys(root, paths):
         if missing := literals - manifest:
             raise RuntimeError(f"{relative}: named English keys missing from browser catalog: {', '.join(sorted(missing))}")
-        referenced.update(candidates)
+        referenced.update(literals)
     if stale := manifest - referenced:
         raise RuntimeError(f"browser catalog keys with no reference in compiler inputs: {', '.join(sorted(stale))}")
 
@@ -6207,7 +6196,7 @@ if __name__ == "__main__":
         verify_named_browser_catalog_keys()
         verify_browser_filters(compiled=True)
     elif options.browser_catalog_keys:
-        keys = set().union(*(candidates for _, _, candidates in named_browser_catalog_keys(ROOT)))
+        keys = set().union(*(literals for _, literals in named_browser_catalog_keys(ROOT)))
         print("\n".join(sorted(keys)))
     elif options.plan_viewer_artifacts:
         verify_plan_viewer_artifacts()

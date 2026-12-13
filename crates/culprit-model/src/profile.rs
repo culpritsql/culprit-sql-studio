@@ -491,6 +491,9 @@ pub struct NativeReadingPresentation {
     pub scoped_signal_label: fn(&str, crate::SignalScope) -> Option<crate::i18n::Message>,
     pub storage_file_label: fn(crate::FileKind, Option<&str>, &str) -> String,
     pub wait_report_scope_and_source: fn(WaitPolicyPeriod<'_>, bool) -> (crate::WaitScope, String),
+    pub missing_storage_latency_reason: fn(bool, bool, &str) -> String,
+    pub missing_connection_signal_reason: fn(ConnectionSignalInput<'_>) -> String,
+    pub missing_unfinished_runs_reason: fn(bool, Option<&str>, &str) -> String,
     pub retained_interval_coverage: fn(&str) -> Option<String>,
     pub retained_interval_incomplete: fn() -> Option<String>,
     pub retained_interval_plan_switch: fn(&str, &str, Option<&str>) -> Option<String>,
@@ -512,9 +515,6 @@ pub struct ReportingProfile {
     pub page_size_kb: Option<u32>,
     pub limitation_keys: &'static [CatalogKey<'static>],
     pub wait_not_per_statement: fn(ServerPolicyInput<'_>, &str) -> String,
-    pub missing_storage_latency_reason: fn(bool, bool, &str) -> String,
-    pub missing_connection_signal_reason: fn(ConnectionSignalInput<'_>) -> String,
-    pub missing_unfinished_runs_reason: fn(bool, Option<&str>, &str) -> String,
     pub workload_window_start_is_exact_reset: bool,
     pub strips_bracketed_database_prefix: bool,
     pub rounds_windowed_workload_to_intervals: bool,
@@ -1376,17 +1376,29 @@ impl Profile {
             .map_or_else(|| name.to_owned(), |native| (native.storage_file_label)(kind, database, name))
     }
 
+    #[cfg(feature = "native-profile")]
     pub fn missing_storage_latency_reason(
         &self,
         track_io_timing_off: bool,
         has_performance_schema: bool,
         family: &str,
     ) -> String {
-        (self.reporting.missing_storage_latency_reason)(track_io_timing_off, has_performance_schema, family)
+        let reason = self
+            .reporting
+            .native_readings
+            .map(|native| native.missing_storage_latency_reason)
+            .unwrap_or(no_storage_latency_samples);
+        reason(track_io_timing_off, has_performance_schema, family)
     }
 
+    #[cfg(feature = "native-profile")]
     pub fn missing_connection_signal_reason(&self, version: &str) -> String {
-        (self.reporting.missing_connection_signal_reason)(ConnectionSignalInput {
+        let reason = self
+            .reporting
+            .native_readings
+            .map(|native| native.missing_connection_signal_reason)
+            .unwrap_or(default_missing_connection_signal_reason);
+        reason(ConnectionSignalInput {
             version,
             has_sessions: self.abilities().sessions,
             default_port: self.default_port(),
@@ -1394,8 +1406,14 @@ impl Profile {
         })
     }
 
+    #[cfg(feature = "native-profile")]
     pub fn missing_unfinished_runs_reason(&self, is_slow_log: bool, app_log: Option<&str>, family: &str) -> String {
-        (self.reporting.missing_unfinished_runs_reason)(is_slow_log, app_log, family)
+        let reason = self
+            .reporting
+            .native_readings
+            .map(|native| native.missing_unfinished_runs_reason)
+            .unwrap_or(default_missing_unfinished_runs_reason);
+        reason(is_slow_log, app_log, family)
     }
 
     pub fn workload_window_start_is_exact_reset(&self) -> bool {
@@ -1658,10 +1676,12 @@ pub fn no_retained_interval_plan_switch(_: &str, _: &str, _: Option<&str>) -> Op
     None
 }
 
+#[cfg(feature = "native-profile")]
 pub fn no_storage_latency_samples(_: bool, _: bool, _: &str) -> String {
     crate::t!("view.dashboard.storage.none")
 }
 
+#[cfg(feature = "native-profile")]
 pub fn default_missing_connection_signal_reason(input: ConnectionSignalInput<'_>) -> String {
     if !input.has_sessions && input.default_port.is_none() {
         crate::t!("view.dashboard.connections.serverless", engine = input.label)
@@ -1670,6 +1690,7 @@ pub fn default_missing_connection_signal_reason(input: ConnectionSignalInput<'_>
     }
 }
 
+#[cfg(feature = "native-profile")]
 pub fn default_missing_unfinished_runs_reason(is_slow_log: bool, app_log: Option<&str>, family: &str) -> String {
     if is_slow_log {
         crate::t!("view.dashboard.failures.slow_log", family = family)
