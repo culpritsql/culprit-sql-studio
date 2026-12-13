@@ -7,11 +7,11 @@ use culprit_model::{
 };
 use culprit_protocol::{CollectionTarget, SourcePartition, TelemetryStream};
 
+use crate::capture_fixtures::statement_grants::StatementGrantCase;
 use culprit_core::collected_resource_analysis::CollectedStatementGrantAnalysis;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
 use culprit_model::coverage::SourceState;
-use culprit_workspace::capture_fixtures::statement_grants::StatementGrantCase;
 use culprit_workspace::collected_resources;
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
@@ -49,14 +49,11 @@ fn native_rows_are_referenced_once(analysis: &CollectedStatementGrantAnalysis, o
 
 #[tokio::test]
 async fn archived_native_entries_reuse_the_scan_view_with_exact_capture_context_and_no_workload_join() {
-    for (_, source, records) in culprit_workspace::capture_fixtures::statement_grants::statement_grant_evidence_cases()
-    {
+    for (_, source, records) in crate::capture_fixtures::statement_grants::statement_grant_evidence_cases() {
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let before = fixture.recovery_object_reads();
         let capture = fixture.read_families(FAMILY).await;
-        culprit_workspace::capture_fixtures::statement_grants::assert_statement_grant_capture(
-            &capture, &source, &records,
-        );
+        crate::capture_fixtures::statement_grants::assert_statement_grant_capture(&capture, &source, &records);
         let analysis = collected_resources::statement_grants(&capture).unwrap();
         let original = original_wrapper(&capture);
         let pure = culprit_core::analysis::statement_grants::explain(
@@ -79,7 +76,7 @@ async fn archived_native_entries_reuse_the_scan_view_with_exact_capture_context_
 #[tokio::test]
 async fn a_missing_warehouse_row_retains_other_entries_and_the_unchanged_native_header() {
     let (source, records) =
-        culprit_workspace::capture_fixtures::statement_grants::statement_grant_evidence(StatementGrantCase::Complete);
+        crate::capture_fixtures::statement_grants::statement_grant_evidence(StatementGrantCase::Complete);
     let fixture = Fixture::new(source.clone(), records).await;
     fixture.remove_first_row(TelemetryStream::OperationalSamples);
     let capture = fixture.read_families(FAMILY).await;
@@ -107,9 +104,8 @@ async fn a_missing_warehouse_row_retains_other_entries_and_the_unchanged_native_
 
 #[tokio::test]
 async fn a_preview_gap_requires_opt_in_whole_batch_recovery_without_inventing_native_or_current_authority() {
-    let (source, records) = culprit_workspace::capture_fixtures::statement_grants::statement_grant_evidence(
-        StatementGrantCase::LargeStatement,
-    );
+    let (source, records) =
+        crate::capture_fixtures::statement_grants::statement_grant_evidence(StatementGrantCase::LargeStatement);
     let fixture = Fixture::new(source.clone(), records.clone()).await;
     let before = fixture.recovery_object_reads();
     let capture = fixture.read_families(FAMILY).await;
@@ -117,7 +113,7 @@ async fn a_preview_gap_requires_opt_in_whole_batch_recovery_without_inventing_na
     assert_eq!(preview.report.entries.len(), 1);
     assert_eq!(fixture.recovery_object_reads(), before);
     let full = fixture.read_families_with_recovery(FAMILY, RecoveryPayloadBudget::default()).await;
-    culprit_workspace::capture_fixtures::statement_grants::assert_statement_grant_capture(&full, &source, &records);
+    crate::capture_fixtures::statement_grants::assert_statement_grant_capture(&full, &source, &records);
     let complete = collected_resources::statement_grants(&full).unwrap();
     assert_eq!(complete.report.entries.len(), 2);
     assert!(complete.report.reads[0].read_complete);
@@ -130,7 +126,7 @@ async fn a_preview_gap_requires_opt_in_whole_batch_recovery_without_inventing_na
 #[tokio::test]
 async fn an_unpublished_capture_produces_an_explicit_incomplete_section_without_claiming_empty_memory_demand() {
     let (source, records) =
-        culprit_workspace::capture_fixtures::statement_grants::statement_grant_evidence(StatementGrantCase::Complete);
+        crate::capture_fixtures::statement_grants::statement_grant_evidence(StatementGrantCase::Complete);
     let fixture = Fixture::new(source.clone(), records).await;
     fixture.unpublish();
     let capture = fixture.read_families(FAMILY).await;
@@ -145,7 +141,7 @@ async fn an_unpublished_capture_produces_an_explicit_incomplete_section_without_
 #[tokio::test]
 async fn wrong_dataset_family_subject_partition_or_native_fact_is_not_cached_grant_evidence() {
     let (source, records) =
-        culprit_workspace::capture_fixtures::statement_grants::statement_grant_evidence(StatementGrantCase::Complete);
+        crate::capture_fixtures::statement_grants::statement_grant_evidence(StatementGrantCase::Complete);
     let fixture = Fixture::new(source, records).await;
     let wrong = fixture.read_families(&[EvidenceFamily::TuningObservations]).await;
     assert_eq!(
@@ -153,9 +149,8 @@ async fn wrong_dataset_family_subject_partition_or_native_fact_is_not_cached_gra
         Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)),
     );
     for change in 0..4 {
-        let (mut source, mut records) = culprit_workspace::capture_fixtures::statement_grants::statement_grant_evidence(
-            StatementGrantCase::Complete,
-        );
+        let (mut source, mut records) =
+            crate::capture_fixtures::statement_grants::statement_grant_evidence(StatementGrantCase::Complete);
         match change {
             0 => {
                 let SourceObservation::Snapshot { snapshot: description, header: None, scope: None } =
@@ -203,7 +198,7 @@ async fn wrong_dataset_family_subject_partition_or_native_fact_is_not_cached_gra
 #[test]
 fn a_foreign_engine_target_cannot_be_exported_under_the_original_native_cache_member() {
     let (mut source, records) =
-        culprit_workspace::capture_fixtures::statement_grants::statement_grant_evidence(StatementGrantCase::Complete);
+        crate::capture_fixtures::statement_grants::statement_grant_evidence(StatementGrantCase::Complete);
     let capture = CaptureIdentity { observation_id: "original-grant-read".into(), revision: None };
     assert!(ExportedRecord::new(&source, &capture, records[0].clone()).is_ok());
     let (shared, _) = crate::common::collector::shared_resource(SharedResourceKind::Instance, "native-instance");

@@ -1,12 +1,12 @@
 use super::*;
+use crate::capture_fixtures::object_definitions::tvp_loops::TvpLoopCase;
+use crate::capture_fixtures::object_definitions::tvp_loops::tvp_loop_evidence;
 use culprit_model::{
     coverage::SourceState,
     error_detail::DeliveryProblem,
     plan::{PlanKind, facts::RelationalInputKind},
 };
 use culprit_protocol::{CollectionTarget, SourcePartition};
-use culprit_workspace::capture_fixtures::object_definitions::tvp_loops::TvpLoopCase;
-use culprit_workspace::capture_fixtures::object_definitions::tvp_loops::tvp_loop_evidence;
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::ObjectDefinitions];
 

@@ -1,10 +1,10 @@
+use crate::capture_fixtures::current_execution_profile::ExecutionProfileCase;
+use crate::capture_fixtures::current_execution_profile::current_execution_profile_fixture;
 use culprit_core::analysis::current_execution_profile::*;
 use culprit_core::telemetry::*;
 use culprit_model::t;
-use culprit_workspace::capture_fixtures::current_execution_profile::ExecutionProfileCase;
-use culprit_workspace::capture_fixtures::current_execution_profile::current_execution_profile_fixture;
 fn point(
-    fixture: &culprit_workspace::capture_fixtures::current_execution_profile::ExecutionProfileFixture,
+    fixture: &crate::capture_fixtures::current_execution_profile::ExecutionProfileFixture,
 ) -> &MssqlCurrentExecutionProfilePoint {
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:

@@ -1,4 +1,6 @@
 use super::fixture::Fixture;
+use crate::capture_fixtures::page_writers::PageWriterCase;
+use crate::capture_fixtures::page_writers::page_writer_evidence;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
@@ -10,8 +12,6 @@ use culprit_model::{
     plan::{DefinitionPayload, REDACTION_VERSION, digest},
 };
 use culprit_protocol::{SourcePartition, TelemetryStream};
-use culprit_workspace::capture_fixtures::page_writers::PageWriterCase;
-use culprit_workspace::capture_fixtures::page_writers::page_writer_evidence;
 use culprit_workspace::collected_resources;
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
@@ -359,6 +359,6 @@ fn native<'a>(
 }
 
 fn page_writer_evidence_capture() -> CaptureIdentity {
-    let (manifest, _) = culprit_workspace::capture_fixtures::fixture();
+    let (manifest, _) = crate::capture_fixtures::fixture();
     manifest.capture
 }

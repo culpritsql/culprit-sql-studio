@@ -12,17 +12,7 @@ use culprit_model::{
 };
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ProcessCpuCase {
-    Exact,
-    Zero,
-    Null,
-    Partial,
-    Denied,
-}
-impl ProcessCpuCase {
-    pub const ALL: [Self; 5] = [Self::Exact, Self::Zero, Self::Null, Self::Partial, Self::Denied];
-}
+pub use crate::fixture_admission::cases::ProcessCpuCase;
 
 /// Manufactured canonical evidence. It proves original replay semantics, never native CPU or cost qualification.
 pub fn instance_resource_cpu_evidence(case: ProcessCpuCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
@@ -88,20 +78,7 @@ pub fn instance_resource_cpu_evidence(case: ProcessCpuCase) -> (CollectionDescri
     (source, rows)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum InstanceResourceCase {
-    Exact,
-    Zero,
-    Unreported,
-    Pressure,
-    Truncated,
-    UnknownFlags,
-    Denied,
-}
-impl InstanceResourceCase {
-    pub const ALL: [Self; 7] =
-        [Self::Exact, Self::Zero, Self::Unreported, Self::Pressure, Self::Truncated, Self::UnknownFlags, Self::Denied];
-}
+pub use crate::fixture_admission::cases::InstanceResourceCase;
 
 pub fn instance_resource_evidence(case: InstanceResourceCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, _) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);

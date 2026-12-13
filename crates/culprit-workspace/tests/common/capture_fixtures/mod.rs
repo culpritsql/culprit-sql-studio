@@ -13,12 +13,12 @@ use culprit_model::{
     time::SourceContinuity,
     workload::StatementOrigin,
 };
-use culprit_protocol::{CollectionTarget, ReferenceCoverage, SampleHistoryDescription, activity::ActivityCounters};
+use culprit_protocol::{CollectionTarget, SampleHistoryDescription, activity::ActivityCounters};
 
 pub mod activity;
 pub mod backup_history;
 #[cfg(test)]
-pub(crate) mod baseline_profile;
+pub mod baseline_profile;
 pub mod blocking;
 pub mod cache_entry_memory;
 pub mod cached_runtime;
@@ -31,9 +31,9 @@ pub mod collector_connections;
 pub mod columnstore;
 pub mod columnstore_rowgroups;
 #[cfg(any(test, feature = "collector"))]
-pub(crate) mod commit_pipeline;
+pub mod commit_pipeline;
 #[cfg(test)]
-pub(crate) mod compatible_read;
+pub mod compatible_read;
 pub mod compilation_definitions;
 pub mod compilation_intervals;
 pub mod completed_spills;
@@ -50,7 +50,7 @@ pub mod file_io;
 pub mod full_text_populations;
 pub mod galera;
 #[cfg(any(test, feature = "collector"))]
-pub(crate) mod global_settings_findings;
+pub mod global_settings_findings;
 pub mod grant_output;
 pub mod group_replication;
 pub mod hyperscale_log_components;
@@ -61,7 +61,7 @@ pub mod informational;
 pub mod instance_resources;
 pub mod investigations;
 #[cfg(any(test, feature = "collector"))]
-pub(crate) mod job_executions;
+pub mod job_executions;
 pub mod jobs;
 pub mod maintenance_blocking;
 pub mod maintenance_progress;
@@ -81,12 +81,12 @@ pub mod observations;
 pub mod output_blocking;
 pub mod output_grant;
 #[cfg(test)]
-pub(crate) mod page_holder;
+pub mod page_holder;
 pub mod page_server_reads;
 pub mod page_task_holders;
 pub mod page_waits;
 #[cfg(test)]
-pub(crate) mod page_writer;
+pub mod page_writer;
 pub mod page_writers;
 pub mod performance_counters;
 pub mod pool_settings;
@@ -95,19 +95,19 @@ pub mod query_cohorts;
 pub mod query_compilation_followup;
 pub mod query_populations;
 #[cfg(feature = "collector")]
-pub(crate) mod readable_resource_history;
+pub mod readable_resource_history;
 pub mod readable_secondary_recovery;
 #[cfg(any(test, feature = "collector"))]
-pub(crate) mod relational_input_question;
+pub mod relational_input_question;
 pub mod replication;
 pub mod request_memory;
 pub mod resource_io;
 #[cfg(test)]
-pub(crate) mod scalar_plan_diagnostics;
+pub mod scalar_plan_diagnostics;
 pub mod session_census;
 pub mod session_memory;
 #[cfg(any(test, feature = "collector"))]
-pub(crate) mod settings_findings;
+pub mod settings_findings;
 pub mod source_overhead;
 pub mod source_partitions;
 pub mod statement_grants;
@@ -124,28 +124,13 @@ pub mod tempdb_metadata_memory;
 pub mod temporary_resources;
 pub mod transaction_metadata;
 #[cfg(test)]
-pub(crate) mod transaction_metadata_xmin;
+pub mod transaction_metadata_xmin;
 pub mod tuning;
 pub mod wait_counters;
 pub mod window;
 pub mod worker_starvation;
 
-pub struct NativeCases;
-
-impl culprit_evidence::analytical::test_support::retained::FixtureBinding for NativeCases {
-    type Domain = NativeRange;
-
-    fn owner(id: &culprit_model::EngineId) -> culprit_model::ResolvedEngine {
-        culprit_portable_roster::builtin_subset(std::slice::from_ref(id)).unwrap().require(id).unwrap()
-    }
-
-    fn references(source: &CollectionDescription, records: &[TelemetryRecord]) -> ReferenceCoverage {
-        records.iter().collect::<ObservationReferences>().coverage(true, Some(source))
-    }
-}
-
-pub type ReadOnlyFixture = culprit_evidence::analytical::test_support::read_only::ReadOnlyFixture<NativeCases>;
-pub type Recovery = culprit_evidence::analytical::test_support::retained::Recovery<NativeCases>;
+pub use crate::fixture_admission::{ReadOnlyFixture, Recovery};
 
 pub fn assert_memory_participants_capture(
     capture: &culprit_core::evidence::EvidenceCapture,

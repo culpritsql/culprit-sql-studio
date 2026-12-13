@@ -5,6 +5,7 @@ use super::{
     SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord, mssql_pool_setting_unit,
     mssql_pool_settings_membership,
 };
+pub use crate::fixture_admission::cases::PoolSettingsCase;
 use culprit_model::{ErrorCode, MeasurementScope};
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -12,33 +13,7 @@ use culprit_model::{
     time::SourceContinuity,
 };
 use culprit_protocol::{CollectionTarget, SourcePartition};
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PoolSettingsCase {
-    Exact,
-    SingleDatabase,
-    PooledDatabase,
-    MembershipDenied,
-    MembershipUnavailable,
-    NullValues,
-    ZeroValues,
-    NativePartial,
-    Denied,
-    MissingLayout,
-}
-impl PoolSettingsCase {
-    pub const ALL: [Self; 10] = [
-        Self::Exact,
-        Self::SingleDatabase,
-        Self::PooledDatabase,
-        Self::MembershipDenied,
-        Self::MembershipUnavailable,
-        Self::NullValues,
-        Self::ZeroValues,
-        Self::NativePartial,
-        Self::Denied,
-        Self::MissingLayout,
-    ];
-}
+
 pub fn pool_settings_evidence(case: PoolSettingsCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let available = !matches!(case, PoolSettingsCase::Denied | PoolSettingsCase::MissingLayout);
     let rows = if available {

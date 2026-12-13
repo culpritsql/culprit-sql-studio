@@ -16,7 +16,7 @@ async fn read_capture(
     sequence: u64,
     families: &[EvidenceFamily],
 ) -> EvidenceCapture {
-    let fixture = culprit_workspace::capture_fixtures::ReadOnlyFixture::capture_at(
+    let fixture = crate::capture_fixtures::ReadOnlyFixture::capture_at(
         source,
         rows,
         sequence,
@@ -41,9 +41,8 @@ async fn read_capture(
 
 #[tokio::test]
 async fn window_blocking_refuses_an_excluded_capture_before_projecting_activity() {
-    let (source, rows) = culprit_workspace::capture_fixtures::blocking::blocking_evidence(
-        culprit_workspace::capture_fixtures::blocking::BlockingCase::Matched,
-    );
+    let (source, rows) =
+        crate::capture_fixtures::blocking::blocking_evidence(crate::capture_fixtures::blocking::BlockingCase::Matched);
     let id = source.target.engine();
     let capture = read_capture(source, rows, 970_009, &[EvidenceFamily::ActivityObservations]).await;
     let full = culprit_portable_roster::builtin_roster();
@@ -87,7 +86,7 @@ async fn sql_server_wait_deltas_keep_the_scan_categories() {
     for (sequence, observed_at, total_ms) in
         [(970_007, "2020-01-01T12:00:00.1Z", "10"), (970_008, "2020-01-01T12:00:00.2Z", "15")]
     {
-        let (mut source, _) = culprit_workspace::capture_fixtures::resource_io::rbio_wait_evidence();
+        let (mut source, _) = crate::capture_fixtures::resource_io::rbio_wait_evidence();
         let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
         snapshot.observed_from = observed_at.into();
         snapshot.observed_until = observed_at.into();
@@ -138,21 +137,19 @@ async fn sql_server_wait_deltas_keep_the_scan_categories() {
 
 #[tokio::test]
 async fn operational_window_telemetry_projects_storage_clerks_grants_spills_and_jobs() {
-    let (storage_src, storage_rows) = culprit_workspace::capture_fixtures::storage::storage_evidence(
-        culprit_workspace::capture_fixtures::storage::StorageCase::FileCensus,
-    );
+    let (storage_src, storage_rows) =
+        crate::capture_fixtures::storage::storage_evidence(crate::capture_fixtures::storage::StorageCase::FileCensus);
     let storage_cap = read_capture(storage_src, storage_rows, 970_001, &[EvidenceFamily::OperationalSamples]).await;
 
-    let (clerk_src, clerk_rows) = culprit_workspace::capture_fixtures::memory_clerks::instance_memory_clerk_evidence(
-        culprit_workspace::capture_fixtures::memory_clerks::MemoryClerkCase::Exact,
+    let (clerk_src, clerk_rows) = crate::capture_fixtures::memory_clerks::instance_memory_clerk_evidence(
+        crate::capture_fixtures::memory_clerks::MemoryClerkCase::Exact,
     );
     let clerk_cap = read_capture(clerk_src, clerk_rows, 970_002, &[EvidenceFamily::OperationalSamples]).await;
 
-    let (grant_src, grant_rows) =
-        culprit_workspace::capture_fixtures::request_memory::request_memory_evidence_cases().remove(0);
+    let (grant_src, grant_rows) = crate::capture_fixtures::request_memory::request_memory_evidence_cases().remove(0);
     let grant_cap = read_capture(grant_src, grant_rows, 970_003, &[EvidenceFamily::OperationalSamples]).await;
 
-    let spill_case = culprit_workspace::capture_fixtures::completed_spills::completed_spill_evidence_cases()
+    let spill_case = crate::capture_fixtures::completed_spills::completed_spill_evidence_cases()
         .into_iter()
         .find(|c| c.name == "recorded_spills")
         .expect("recorded_spills fixture");
@@ -161,7 +158,7 @@ async fn operational_window_telemetry_projects_storage_clerks_grants_spills_and_
     let defs = spill_case.definitions.expect("definitions fixture");
     let defs_cap = read_capture(defs.0, defs.1, 970_005, &[EvidenceFamily::ObjectDefinitions]).await;
 
-    let (jobs_src, jobs_rows) = culprit_workspace::capture_fixtures::jobs::jobs_evidence_cases().remove(0);
+    let (jobs_src, jobs_rows) = crate::capture_fixtures::jobs::jobs_evidence_cases().remove(0);
     let jobs_cap = read_capture(jobs_src, jobs_rows, 970_006, &[EvidenceFamily::OperationalSamples]).await;
 
     let refs = [&storage_cap, &clerk_cap, &grant_cap, &spill_cap, &defs_cap, &jobs_cap];

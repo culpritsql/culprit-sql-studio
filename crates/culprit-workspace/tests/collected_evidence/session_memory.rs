@@ -1,11 +1,11 @@
 use super::fixture::Fixture;
+use crate::capture_fixtures::session_memory::session_memory_evidence_cases;
 use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::{error_detail::DeliveryProblem, identity::SharedResourceKind};
 use culprit_protocol::{CollectionTarget, TelemetryStream};
-use culprit_workspace::capture_fixtures::session_memory::session_memory_evidence_cases;
 use culprit_workspace::collected_resources;
 
 fn observations(rows: &[TelemetryRecord]) -> Vec<&SessionMemoryObservation> {

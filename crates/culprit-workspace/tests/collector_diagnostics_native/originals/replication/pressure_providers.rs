@@ -1,4 +1,8 @@
 use super::*;
+use crate::capture_fixtures::galera::GaleraCase;
+use crate::capture_fixtures::galera::galera_evidence;
+use crate::capture_fixtures::group_replication::GroupReplicationCase;
+use crate::capture_fixtures::group_replication::group_replication_evidence;
 use culprit_model::{
     MeasurementScope, NativeActivityIdentity,
     identity::NativeIdentity,
@@ -6,10 +10,6 @@ use culprit_model::{
     replication::NativeReplicationSample,
 };
 use culprit_protocol::DiagnosticLifecycle;
-use culprit_workspace::capture_fixtures::galera::GaleraCase;
-use culprit_workspace::capture_fixtures::galera::galera_evidence;
-use culprit_workspace::capture_fixtures::group_replication::GroupReplicationCase;
-use culprit_workspace::capture_fixtures::group_replication::group_replication_evidence;
 
 fn timestamps(index: u32) -> (String, String) {
     (format!("2020-01-01T12:00:{:02}Z", index * 2), format!("2020-01-01T12:00:{:02}Z", index * 2 + 1))

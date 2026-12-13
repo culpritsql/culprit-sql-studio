@@ -3,17 +3,16 @@ use culprit_model::waits::{LogRateGovernanceReason, WaitMechanism};
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{ObservationReadContext, TelemetryStream};
 
+use crate::capture_fixtures::wait_counters::WaitCounterCase;
 use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_model::coverage::SourceState;
-use culprit_workspace::capture_fixtures::wait_counters::WaitCounterCase;
 use culprit_workspace::collected_resources;
 
 #[tokio::test]
 async fn replayed_database_waits_keep_their_native_categories_and_mechanisms() {
-    let (source, records) =
-        culprit_workspace::capture_fixtures::wait_counters::wait_counter_evidence(WaitCounterCase::Exact);
+    let (source, records) = crate::capture_fixtures::wait_counters::wait_counter_evidence(WaitCounterCase::Exact);
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read_families(&[EvidenceFamily::WaitCounterSamples]).await;
     let analysis = culprit_workspace::collected_evidence::analyze_operational_original_in(
@@ -45,7 +44,7 @@ async fn authentic_wait_captures_and_saved_scans_share_exact_rows_counts_clocks_
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
     for case in WaitCounterCase::ALL {
-        let (source, records) = culprit_workspace::capture_fixtures::wait_counters::wait_counter_evidence(case);
+        let (source, records) = crate::capture_fixtures::wait_counters::wait_counter_evidence(case);
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::WaitCounterSamples]).await;
@@ -108,8 +107,7 @@ async fn authentic_wait_captures_and_saved_scans_share_exact_rows_counts_clocks_
 
 #[tokio::test]
 async fn missing_warehouse_wait_rows_keep_original_native_counts_and_read_gap_without_hydration() {
-    let (source, rows) =
-        culprit_workspace::capture_fixtures::wait_counters::wait_counter_evidence(WaitCounterCase::Exact);
+    let (source, rows) = crate::capture_fixtures::wait_counters::wait_counter_evidence(WaitCounterCase::Exact);
     let expected = rows.len();
     let fixture = Fixture::new(source.clone(), rows).await;
     fixture.remove_first_row(TelemetryStream::WaitCounterSamples);
@@ -130,8 +128,8 @@ async fn missing_warehouse_wait_rows_keep_original_native_counts_and_read_gap_wi
 async fn pool_current_originals_and_saved_reports_keep_scope_tier_visibility_and_unknown_reset_after_recovery() {
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
-    for case in culprit_workspace::capture_fixtures::wait_counters::PoolWaitCounterCase::ALL {
-        let (source, records) = culprit_workspace::capture_fixtures::wait_counters::pool_wait_counter_evidence(case);
+    for case in crate::capture_fixtures::wait_counters::PoolWaitCounterCase::ALL {
+        let (source, records) = crate::capture_fixtures::wait_counters::pool_wait_counter_evidence(case);
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let capture = fixture.read_families(&[EvidenceFamily::WaitCounterSamples]).await;
         let analysis = collected_resources::wait_counters(&capture).unwrap();
@@ -176,10 +174,10 @@ async fn pool_current_originals_and_saved_reports_keep_scope_tier_visibility_and
         }
         if matches!(
             case,
-            culprit_workspace::capture_fixtures::wait_counters::PoolWaitCounterCase::Hyperscale
-                | culprit_workspace::capture_fixtures::wait_counters::PoolWaitCounterCase::UnknownTier
-                | culprit_workspace::capture_fixtures::wait_counters::PoolWaitCounterCase::VisibilityUnknown
-                | culprit_workspace::capture_fixtures::wait_counters::PoolWaitCounterCase::Denied
+            crate::capture_fixtures::wait_counters::PoolWaitCounterCase::Hyperscale
+                | crate::capture_fixtures::wait_counters::PoolWaitCounterCase::UnknownTier
+                | crate::capture_fixtures::wait_counters::PoolWaitCounterCase::VisibilityUnknown
+                | crate::capture_fixtures::wait_counters::PoolWaitCounterCase::Denied
         ) {
             assert_eq!(expected.sources[0].state, SourceState::Unavailable);
             assert!(expected.entries.is_empty());

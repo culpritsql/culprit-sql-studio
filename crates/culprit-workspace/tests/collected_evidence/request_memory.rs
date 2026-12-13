@@ -1,4 +1,9 @@
 use super::fixture::Fixture;
+use crate::capture_fixtures::investigations::memory::focused_request_memory_evidence_with_peers;
+use crate::capture_fixtures::observations::request_memory_evidence;
+use crate::capture_fixtures::request_memory::maintenance_memory_evidence_cases;
+use crate::capture_fixtures::request_memory::request_memory_evidence_cases;
+use crate::capture_fixtures::request_memory::reservation_demand_evidence_cases;
 use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
@@ -10,11 +15,6 @@ use culprit_model::{
 };
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{CollectionTarget, SourcePartition, TelemetryStream};
-use culprit_workspace::capture_fixtures::investigations::memory::focused_request_memory_evidence_with_peers;
-use culprit_workspace::capture_fixtures::observations::request_memory_evidence;
-use culprit_workspace::capture_fixtures::request_memory::maintenance_memory_evidence_cases;
-use culprit_workspace::capture_fixtures::request_memory::request_memory_evidence_cases;
-use culprit_workspace::capture_fixtures::request_memory::reservation_demand_evidence_cases;
 use culprit_workspace::collected_resources;
 
 fn observations(rows: &[TelemetryRecord]) -> Vec<&ExecutionGrantObservation> {

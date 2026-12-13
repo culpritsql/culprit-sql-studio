@@ -1,9 +1,9 @@
 use super::*;
+use crate::capture_fixtures::clickhouse::clickhouse_archive_capture;
+use crate::capture_fixtures::clickhouse::clickhouse_failure_with_family;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::{coverage::StateSourceCoverage, plan::DefinitionPayload};
-use culprit_workspace::capture_fixtures::clickhouse::clickhouse_archive_capture;
-use culprit_workspace::capture_fixtures::clickhouse::clickhouse_failure_with_family;
 
 #[tokio::test]
 async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row() {
@@ -159,7 +159,7 @@ async fn each_execution_pressure_finding_links_to_its_exact_archived_counter() {
 async fn retained_clickhouse_object_findings_keep_their_evidence_without_private_labels() {
     use culprit_evidence::original_projection::OriginalProjection;
 
-    let (mut source, mut records) = culprit_workspace::capture_fixtures::clickhouse::clickhouse_incident_capture();
+    let (mut source, mut records) = crate::capture_fixtures::clickhouse::clickhouse_incident_capture();
     let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { panic!() };
     for point in [
         ClickHouseObservation::Replica(ClickHouseReplica {
@@ -264,7 +264,7 @@ async fn retained_clickhouse_explanation_caps_context_in_original_receipt_order(
     use culprit_core::retained_synthesis::checks_synthesis::explanations::original_observation_in;
     use culprit_evidence::original_projection::OriginalProjection;
 
-    let (mut source, failure) = culprit_workspace::capture_fixtures::clickhouse::clickhouse_failure();
+    let (mut source, failure) = crate::capture_fixtures::clickhouse::clickhouse_failure();
     let mut records = vec![failure];
     let mut context_source = None;
     // Collect one unrelated table first, then seven distinct observations of the affected table.

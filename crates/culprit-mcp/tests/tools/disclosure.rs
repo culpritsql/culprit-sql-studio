@@ -1607,12 +1607,12 @@ async fn sweep_mssql_local_capture(
     use culprit_model::plan::{ActivityClient, DefinitionPayload};
     use culprit_protocol::SourceShutdown;
     use culprit_workspace::OutboxCaptureReader;
-    use culprit_workspace::capture_fixtures::mssql_metadata_queue::{
-        MssqlMetadataQueueCase, mssql_metadata_queue_evidence,
-    };
     use culprit_workspace::collector::{
         analytical::test_support::LocalCaptureFixture,
         outbox::{CaptureRoute, CompletedCaptureBudget},
+    };
+    use culprit_workspace::fixture_admission::{
+        cases::MssqlMetadataQueueCase, recorded::mssql_metadata_queue_evidence,
     };
 
     let (mut source, mut rows) = mssql_metadata_queue_evidence(MssqlMetadataQueueCase::RunningHolder);

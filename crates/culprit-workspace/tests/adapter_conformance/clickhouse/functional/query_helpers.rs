@@ -16,8 +16,7 @@ async fn assert_first_unavailable(server: &Server, label: &str, asof: i64) {
     assert_eq!(state, vec![vec![json!("first-observation-unavailable"), json!(1)]]);
 }
 pub(super) async fn run(server: &Server, catalog: &SchemaCatalog) {
-    let (source, output) =
-        culprit_workspace::capture_fixtures::derived_diagnoses::derived_diagnosis_output(false, false);
+    let (source, output) = crate::capture_fixtures::derived_diagnoses::derived_diagnosis_output(false, false);
     assert_eq!(output.incidents[0].entry.revision, "1");
     assert_eq!(output.incidents[0].entry.lifecycle, DiagnosticLifecycle::Active);
     let label = output.description.display.connection_alias.replace('\\', "\\\\").replace('\'', "\\'");
@@ -131,11 +130,10 @@ pub(super) async fn run(server: &Server, catalog: &SchemaCatalog) {
     replay.complete().await;
     assert_eq!(count(server,&format!("FriendlySmokeNewIncidents(resource='{label}',from=fromUnixTimestamp64Nano({later}),until=fromUnixTimestamp64Nano({after}),asof=fromUnixTimestamp64Nano({after}))")).await,0);
     for (sequence, case) in [
-        (6_102, culprit_workspace::capture_fixtures::derived_diagnoses::FirstObservationCase::LaterActive),
-        (6_103, culprit_workspace::capture_fixtures::derived_diagnoses::FirstObservationCase::ConflictingClock),
+        (6_102, crate::capture_fixtures::derived_diagnoses::FirstObservationCase::LaterActive),
+        (6_103, crate::capture_fixtures::derived_diagnoses::FirstObservationCase::ConflictingClock),
     ] {
-        let (source, output) =
-            culprit_workspace::capture_fixtures::derived_diagnoses::first_observation_evidence(false, case);
+        let (source, output) = crate::capture_fixtures::derived_diagnoses::first_observation_evidence(false, case);
         let scenario = Scenario::new(
             server,
             Recovery::capture(
@@ -157,8 +155,7 @@ pub(super) async fn run(server: &Server, catalog: &SchemaCatalog) {
     );
     assert_eq!(count(server,&format!("FriendlySmokeNewIncidents(resource='{label}',from=fromUnixTimestamp64Nano({later}),until=fromUnixTimestamp64Nano({after}),asof=fromUnixTimestamp64Nano({after}))")).await,0,"the conflicting later clock cannot create a fresh alert");
     assert_first_unavailable(server, &label, after).await;
-    let (resolved_source, resolved) =
-        culprit_workspace::capture_fixtures::derived_diagnoses::unresolved_derived_diagnosis_output();
+    let (resolved_source, resolved) = crate::capture_fixtures::derived_diagnoses::unresolved_derived_diagnosis_output();
     assert_eq!(resolved.incidents[0].entry.lifecycle, DiagnosticLifecycle::Resolved);
     assert_eq!(resolved.incidents[0].entry.episode_id, output.incidents[0].entry.episode_id);
     let resolved = Scenario::new(
@@ -205,12 +202,11 @@ pub(super) async fn run(server: &Server, catalog: &SchemaCatalog) {
     assert!(states.iter().any(|row| row[0] == "incomplete-output"));
     let mut reference_label = None;
     for (sequence, case) in [
-        (6_105, culprit_workspace::capture_fixtures::derived_diagnoses::FirstObservationCase::LaterActive),
-        (6_106, culprit_workspace::capture_fixtures::derived_diagnoses::FirstObservationCase::Original),
-        (6_107, culprit_workspace::capture_fixtures::derived_diagnoses::FirstObservationCase::ConflictingReference),
+        (6_105, crate::capture_fixtures::derived_diagnoses::FirstObservationCase::LaterActive),
+        (6_106, crate::capture_fixtures::derived_diagnoses::FirstObservationCase::Original),
+        (6_107, crate::capture_fixtures::derived_diagnoses::FirstObservationCase::ConflictingReference),
     ] {
-        let (source, output) =
-            culprit_workspace::capture_fixtures::derived_diagnoses::first_observation_evidence(true, case);
+        let (source, output) = crate::capture_fixtures::derived_diagnoses::first_observation_evidence(true, case);
         reference_label = Some(output.description.display.connection_alias.replace('\\', "\\\\").replace('\'', "\\'"));
         let scenario = Scenario::new(
             server,
@@ -229,11 +225,11 @@ pub(super) async fn run(server: &Server, catalog: &SchemaCatalog) {
             "FriendlySmokeNewIncidents(resource='{selected}',from=fromUnixTimestamp64Nano({from}),until=fromUnixTimestamp64Nano({until}),asof=fromUnixTimestamp64Nano({after}))"
         );
         match case {
-            culprit_workspace::capture_fixtures::derived_diagnoses::FirstObservationCase::LaterActive => {
+            crate::capture_fixtures::derived_diagnoses::FirstObservationCase::LaterActive => {
                 assert_eq!(count(server, &call).await, 0, "a retained later head cannot invent revision1");
                 assert_first_unavailable(server, selected, after).await;
             }
-            culprit_workspace::capture_fixtures::derived_diagnoses::FirstObservationCase::Original => {
+            crate::capture_fixtures::derived_diagnoses::FirstObservationCase::Original => {
                 assert_eq!(count(server, &call).await, 1, "one consistent first original establishes recorded novelty");
             }
             _ => {}

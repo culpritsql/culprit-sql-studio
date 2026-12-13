@@ -1,4 +1,6 @@
 use super::*;
+use crate::capture_fixtures::diagnostic_originals::DiagnosticOriginalCase as Case;
+use crate::capture_fixtures::diagnostic_originals::diagnostic_original_evidence;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::{
@@ -14,8 +16,6 @@ use culprit_protocol::{
     SourcePartition,
 };
 use culprit_read::cancellation::CollectionCancellation;
-use culprit_workspace::capture_fixtures::diagnostic_originals::DiagnosticOriginalCase as Case;
-use culprit_workspace::capture_fixtures::diagnostic_originals::diagnostic_original_evidence;
 
 fn original_capture(id: &str) -> CaptureIdentity {
     CaptureIdentity {
@@ -743,7 +743,7 @@ mod thread_pool;
 
 #[test]
 fn repeated_ysql_storage_waits_keep_one_request_episode_and_source_verified_conflict_evidence() {
-    let (source, rows) = culprit_workspace::capture_fixtures::diagnostic_originals::ysql_storage_wait_evidence();
+    let (source, rows) = crate::capture_fixtures::diagnostic_originals::ysql_storage_wait_evidence();
     let [TelemetryRecord::Operational(row)] = rows.as_slice() else { panic!() };
     let evidence = YsqlStorageWaitEvidence::from_original(&source, row).unwrap();
     let first = observe(&source, &rows, None, "ysql-storage");
@@ -788,8 +788,8 @@ fn repeated_ysql_storage_waits_keep_one_request_episode_and_source_verified_conf
 
 #[test]
 fn materialization_recovers_only_when_the_same_monitored_view_meets_its_deadline() {
-    use culprit_workspace::capture_fixtures::jobs::JobsCase;
-    use culprit_workspace::capture_fixtures::jobs::jobs_evidence;
+    use crate::capture_fixtures::jobs::JobsCase;
+    use crate::capture_fixtures::jobs::jobs_evidence;
     let sample = |second: u32, boundary: &str, mat_id: u32, minutes: u32| {
         let (mut source, mut rows) = jobs_evidence(JobsCase::AggregateConfiguration);
         let SourceObservation::Snapshot {

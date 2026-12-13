@@ -20,7 +20,7 @@ pub(crate) struct QueryStoreStatementCase {
 }
 
 pub(crate) fn query_store_statement_evidence_cases() -> Vec<QueryStoreStatementCase> {
-    culprit_workspace::capture_fixtures::compilation_definitions::compilation_definition_evidence_cases()
+    crate::capture_fixtures::compilation_definitions::compilation_definition_evidence_cases()
         .into_iter()
         .map(|case| {
             let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -29,11 +29,10 @@ pub(crate) fn query_store_statement_evidence_cases() -> Vec<QueryStoreStatementC
             else {
                 panic!()
             };
-            let mut original =
-                culprit_workspace::capture_fixtures::page_server_reads::page_server_read_evidence_cases()
-                    .into_iter()
-                    .find(|case| case.name == "single_fragment_with_definitions")
-                    .unwrap();
+            let mut original = crate::capture_fixtures::page_server_reads::page_server_read_evidence_cases()
+                .into_iter()
+                .find(|case| case.name == "single_fragment_with_definitions")
+                .unwrap();
             original.source.target = case.current.0.target.clone();
             original.source.source = "original-page-server-runtime".into();
             let mut plan_identity = None;

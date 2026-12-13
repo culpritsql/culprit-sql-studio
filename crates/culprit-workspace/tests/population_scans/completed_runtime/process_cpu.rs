@@ -1,9 +1,9 @@
 use super::*;
+use crate::capture_fixtures::instance_resources::process_cpu_profile::ProcessCpuIntervalCase;
+use crate::capture_fixtures::instance_resources::process_cpu_profile::process_cpu_interval_evidence;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
 use culprit_protocol::SourceShutdown;
-use culprit_workspace::capture_fixtures::instance_resources::process_cpu_profile::ProcessCpuIntervalCase;
-use culprit_workspace::capture_fixtures::instance_resources::process_cpu_profile::process_cpu_interval_evidence;
 
 #[tokio::test]
 async fn two_explicit_cpu_originals_share_one_scan_owner_and_survive_offline_report_recovery() {

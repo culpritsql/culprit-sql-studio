@@ -1,11 +1,11 @@
 use super::fixture::Fixture;
+use crate::capture_fixtures::assert_operational_capture;
+use crate::capture_fixtures::table_memory::TableMemoryCase;
+use crate::capture_fixtures::table_memory::table_memory_evidence;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::CaptureIdentity;
 use culprit_protocol::SourcePartition;
-use culprit_workspace::capture_fixtures::assert_operational_capture;
-use culprit_workspace::capture_fixtures::table_memory::TableMemoryCase;
-use culprit_workspace::capture_fixtures::table_memory::table_memory_evidence;
 #[tokio::test]
 async fn selected_table_memory_replays_exact_native_gauges_and_one_canonical_interpretation() {
     for case in TableMemoryCase::ALL {

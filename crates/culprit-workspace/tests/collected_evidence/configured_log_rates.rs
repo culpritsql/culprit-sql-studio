@@ -1,11 +1,11 @@
 use super::fixture::Fixture;
+use crate::capture_fixtures::assert_operational_capture;
+use crate::capture_fixtures::configured_log_rates::configured_log_rate_evidence_cases;
 use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_model::coverage::SourceState;
 use culprit_protocol::TelemetryStream;
-use culprit_workspace::capture_fixtures::assert_operational_capture;
-use culprit_workspace::capture_fixtures::configured_log_rates::configured_log_rate_evidence_cases;
 
 const FAMILIES: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 

@@ -1,10 +1,10 @@
 use super::*;
 use culprit_model::valid_digest;
-use culprit_workspace::capture_fixtures::queries::query_runtime_fragment_evidence;
+use culprit_workspace::fixture_admission::recorded::runtime_fragment_with_missing_mean;
 #[tokio::test]
 async fn runtime_mcp_reuses_original_local_history_and_keeps_unknown_means_exact_counts_and_endpoint_units_without_sql_or_native_proofs()
  {
-    let (source, records) = query_runtime_fragment_evidence(true);
+    let (source, records) = runtime_fragment_with_missing_mean();
     let mut fixture = LocalCaptureFixture::query_history(source, records).await;
     let calls = Arc::new(AtomicUsize::new(0));
     let server = server(&fixture, calls.clone());

@@ -43,8 +43,7 @@ fn compilation_companions_select_query_definitions_and_share_the_original_action
 
 #[test]
 fn definition_read_profiles_require_their_actual_native_primary_dataset_and_engine() {
-    let case =
-        culprit_workspace::capture_fixtures::compilation_definitions::compilation_definition_evidence_cases().remove(0);
+    let case = culprit_workspace::fixture_admission::recorded::compilation_definition_evidence_cases().remove(0);
     assert!(RetainedDefinition::QueryStoreCompilation.check_primary(&case.current.0).is_ok());
     assert!(RetainedDefinition::CachedStatement.check_primary(&case.current.0).is_err());
     assert!(RetainedDefinition::QueryStoreCompilation.check_primary(&case.definitions.unwrap().0).is_err());

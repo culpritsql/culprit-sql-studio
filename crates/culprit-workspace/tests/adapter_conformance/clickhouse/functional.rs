@@ -4,6 +4,7 @@ use culprit_model::{identity::SharedResourceKind, plan::digest};
 mod query_helpers;
 use culprit_core::evidence::CommittedRange;
 
+use crate::capture_fixtures::Recovery;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::test_support::Blobs;
 use culprit_evidence::analytical::test_support::retained::Fault;
@@ -15,7 +16,6 @@ use culprit_store_clickhouse::{
     ingestion::{ClickHouseIngestor, IngestionTransport, WritePolicy},
     response::Column,
 };
-use culprit_workspace::capture_fixtures::Recovery;
 use culprit_workspace::collector::analytical::sink::AnalyticalSink;
 use culprit_workspace::collector::delivery::sink::DeliveryAttempt;
 use culprit_workspace::collector::delivery::sink::TelemetrySink;
@@ -399,7 +399,7 @@ async fn exact_delivery_and_recovery(server: &Server, catalog: &SchemaCatalog) {
         .unwrap()
         .unwrap();
     // Persisted digest indexes permit restart without downloading any native evidence again.
-    let (manifest, mut row) = culprit_workspace::capture_fixtures::fixture();
+    let (manifest, mut row) = crate::capture_fixtures::fixture();
     let TelemetryRecord::ResourceSample(culprit_core::telemetry::ResourceSampleRecord::Portable(sample)) =
         &mut row.record
     else {
@@ -434,7 +434,7 @@ async fn complete_current_sets(server: &Server, catalog: &SchemaCatalog) {
     let [(source, records), partial, (mut empty_source, empty_records), unavailable]: [(
         CollectionDescription,
         Vec<TelemetryRecord>,
-    ); 4] = culprit_workspace::capture_fixtures::activity::activity_evidence_cases().try_into().unwrap();
+    ); 4] = crate::capture_fixtures::activity::activity_evidence_cases().try_into().unwrap();
     let expected_active = records.len() as u64;
     let active = Scenario::new(server, Recovery::capture(destination, catalog.digest(), source, records, 4)).await;
     active.complete().await;
@@ -519,7 +519,7 @@ async fn native_query_semantics(server: &Server, catalog: &SchemaCatalog) {
 }
 async fn unexpected_members_and_missing_rows(server: &Server, catalog: &SchemaCatalog) {
     for (offset, mutation) in ["RowOrdinal", "BatchId", "table", "missing"].into_iter().enumerate() {
-        let (mut manifest, row) = culprit_workspace::capture_fixtures::fixture();
+        let (mut manifest, row) = crate::capture_fixtures::fixture();
         manifest.source.source = format!("fault-{mutation}");
         let scenario = Scenario::new(
             server,

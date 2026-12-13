@@ -1,4 +1,6 @@
 use super::fixture::Fixture;
+use crate::capture_fixtures::connection_outcomes::assert_connection_outcome_capture;
+use crate::capture_fixtures::connection_outcomes::connection_outcome_evidence_cases;
 use culprit_core::{ConnectionOutcomeSnapshot, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
@@ -8,8 +10,6 @@ use culprit_model::{
 };
 use culprit_model::{error_detail::DeliveryProblem, runtime_measurement::MeasurementValue};
 use culprit_protocol::TelemetryStream;
-use culprit_workspace::capture_fixtures::connection_outcomes::assert_connection_outcome_capture;
-use culprit_workspace::capture_fixtures::connection_outcomes::connection_outcome_evidence_cases;
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 
@@ -108,7 +108,7 @@ async fn missing_or_unpublished_evidence_keeps_original_counts_and_cannot_become
 
 #[tokio::test]
 async fn another_valid_operational_fact_shape_is_not_reinterpreted_as_connection_evidence() {
-    let (source, records) = culprit_workspace::capture_fixtures::file_io::file_io_evidence_cases().remove(0);
+    let (source, records) = crate::capture_fixtures::file_io::file_io_evidence_cases().remove(0);
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read_families(FAMILY).await;
     let error = culprit_workspace::collected_resources::connection_outcomes(&capture).unwrap_err();

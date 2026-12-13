@@ -1,22 +1,22 @@
 use super::fixture::Fixture;
+use crate::capture_fixtures::jobs::JobsCase;
+use crate::capture_fixtures::jobs::assert_jobs_capture;
+use crate::capture_fixtures::jobs::jobs_evidence;
+use crate::capture_fixtures::jobs::jobs_evidence_cases;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_model::SectionStatus;
 use culprit_model::coverage::SourceState;
 use culprit_protocol::TelemetryStream;
-use culprit_workspace::capture_fixtures::jobs::JobsCase;
-use culprit_workspace::capture_fixtures::jobs::assert_jobs_capture;
-use culprit_workspace::capture_fixtures::jobs::jobs_evidence;
-use culprit_workspace::capture_fixtures::jobs::jobs_evidence_cases;
 use culprit_workspace::collected_resources;
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 #[tokio::test]
 async fn original_job_capabilities_outcomes_counts_and_receipts_reuse_the_same_pure_view_without_recovery() {
     for (source, records) in jobs_evidence_cases()
         .into_iter()
-        .chain(culprit_workspace::capture_fixtures::mssql_agent_jobs::mssql_agent_jobs_evidence_cases())
-        .chain(culprit_workspace::capture_fixtures::mysql_events::mysql_events_evidence_cases())
+        .chain(crate::capture_fixtures::mssql_agent_jobs::mssql_agent_jobs_evidence_cases())
+        .chain(crate::capture_fixtures::mysql_events::mysql_events_evidence_cases())
     {
         let engine = source.target.engine();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
@@ -102,7 +102,7 @@ async fn missing_archive_rows_do_not_become_healthy_empty_history_and_original_n
 }
 #[tokio::test]
 async fn retained_jobs_distinguish_denial_bounded_history_measured_empty_and_absent_extension() {
-    use culprit_workspace::capture_fixtures::mysql_events::{MysqlEventsCase, mysql_events_evidence};
+    use crate::capture_fixtures::mysql_events::{MysqlEventsCase, mysql_events_evidence};
 
     for (read, expected, rows) in [
         (jobs_evidence(JobsCase::Unavailable), SectionStatus::Unavailable, None),
@@ -218,8 +218,8 @@ async fn current_validation_function_survives_authenticated_readback_without_att
 
 #[tokio::test]
 async fn scheduled_events_preserve_original_unknown_results_body_gaps_and_withhold_private_catalog_binding_for_share() {
-    use culprit_workspace::capture_fixtures::mysql_events::MysqlEventsCase;
-    use culprit_workspace::capture_fixtures::mysql_events::mysql_events_evidence;
+    use crate::capture_fixtures::mysql_events::MysqlEventsCase;
+    use crate::capture_fixtures::mysql_events::mysql_events_evidence;
     let (source, records) = mysql_events_evidence(MysqlEventsCase::Disabled);
     let fixture = Fixture::new(source.clone(), records.clone()).await;
     let opened = fixture.recovery_object_reads();

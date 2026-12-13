@@ -5,6 +5,7 @@ use super::{
     MssqlAgentMetadataRecheck, MssqlAgentObject, MssqlAgentService, MssqlAgentSession, MssqlAgentStep,
     MssqlAgentVisibility, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
+pub use crate::fixture_admission::cases::MssqlAgentJobsCase;
 use culprit_core::telemetry::{
     MSSQL_AGENT_CONTEXT_SOURCE, MSSQL_AGENT_HISTORY_SOURCE, MSSQL_AGENT_JOBS_SOURCE, MSSQL_AGENT_SOURCES,
     MSSQL_AGENT_STEPS_SOURCE,
@@ -17,39 +18,7 @@ use culprit_model::{
     time::SourceContinuity,
 };
 use culprit_protocol::{CollectionTarget, SourcePartition};
-#[derive(Clone, Copy, Debug)]
-pub enum MssqlAgentJobsCase {
-    Failed,
-    Succeeded,
-    Retry,
-    Cancelled,
-    InProgress,
-    NullServiceStatus,
-    OrphanHistory,
-    Empty,
-    OwnerFilteredEmpty,
-    Denied,
-    ChangedLayout,
-    AgentRestart,
-    AzureNotApplicable,
-}
-impl MssqlAgentJobsCase {
-    pub const ALL: &[Self] = &[
-        Self::Failed,
-        Self::Succeeded,
-        Self::Retry,
-        Self::Cancelled,
-        Self::InProgress,
-        Self::NullServiceStatus,
-        Self::OrphanHistory,
-        Self::Empty,
-        Self::OwnerFilteredEmpty,
-        Self::Denied,
-        Self::ChangedLayout,
-        Self::AgentRestart,
-        Self::AzureNotApplicable,
-    ];
-}
+
 pub fn mssql_agent_jobs_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
     MssqlAgentJobsCase::ALL.iter().copied().map(mssql_agent_jobs_evidence).collect()
 }

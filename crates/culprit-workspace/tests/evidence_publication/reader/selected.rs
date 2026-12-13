@@ -1,6 +1,7 @@
 //! Canonical manifest/publication/index/decoder/EOF controls; no Collector or native source dependency.
 
 use super::*;
+use crate::capture_fixtures::ReadOnlyFixture;
 use culprit_core::evidence::CommittedRange;
 use culprit_core::evidence::ObjectRecoveryReader;
 use culprit_core::evidence::SelectedEvidenceRecords;
@@ -18,7 +19,6 @@ use culprit_model::{
     plan::digest,
 };
 use culprit_protocol::{DiagnosticEvidenceRef, TelemetryStream};
-use culprit_workspace::capture_fixtures::ReadOnlyFixture;
 use serde_json::{Map, Value};
 use std::sync::{
     Arc, Mutex,
@@ -143,8 +143,8 @@ impl Fixture {
     }
 }
 fn many_queries(count: u32) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let (source, rows) = culprit_workspace::capture_fixtures::query_cohorts::query_cohort_evidence(
-        culprit_workspace::capture_fixtures::query_cohorts::QueryCohortCase::PlanVariation,
+    let (source, rows) = crate::capture_fixtures::query_cohorts::query_cohort_evidence(
+        crate::capture_fixtures::query_cohorts::QueryCohortCase::PlanVariation,
     );
     let template = rows
         .into_iter()
@@ -309,8 +309,7 @@ async fn a_selected_row_timeout_drops_the_same_pending_read_owner_without_return
 
 #[tokio::test]
 async fn only_explicit_recovery_restores_a_selected_native_body_and_still_authenticates_the_complete_object_to_eof() {
-    let (source, rows) =
-        culprit_workspace::capture_fixtures::object_definitions::object_definition_recovery_only_evidence();
+    let (source, rows) = crate::capture_fixtures::object_definitions::object_definition_recovery_only_evidence();
     let fixture = Fixture::new(source, rows).await;
     let reference = fixture.reference(TelemetryStream::ObjectDefinitions, 1);
     let public = fixture.read(std::slice::from_ref(&reference), EvidenceReadBudget::default()).await.unwrap();

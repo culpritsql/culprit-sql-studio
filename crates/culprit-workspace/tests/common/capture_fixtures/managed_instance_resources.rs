@@ -94,27 +94,8 @@ pub fn managed_instance_resource_evidence() -> (CollectionDescription, Vec<Telem
     (source, vec![row])
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ManagedInstanceResourceCase {
-    Complete,
-    Partial,
-    Denied,
-    Unsupported,
-    NoRows,
-    NativeNull,
-    CpuUnsupported,
-}
-impl ManagedInstanceResourceCase {
-    pub const ALL: [Self; 7] = [
-        Self::Complete,
-        Self::Partial,
-        Self::Denied,
-        Self::Unsupported,
-        Self::NoRows,
-        Self::NativeNull,
-        Self::CpuUnsupported,
-    ];
-}
+pub use crate::fixture_admission::cases::ManagedInstanceResourceCase;
+
 pub fn managed_instance_resource_case(
     case: ManagedInstanceResourceCase,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {

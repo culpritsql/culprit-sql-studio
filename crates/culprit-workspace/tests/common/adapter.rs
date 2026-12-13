@@ -1,11 +1,11 @@
 //! Warehouse adapter conformance inputs and assertions.
 
+use crate::capture_fixtures::{
+    Recovery, activity::activity_evidence_cases, activity_sample, assert_operational_capture,
+};
 use culprit_core::telemetry::*;
 use culprit_model::{coverage::StateSourceCoverage, identity::NativeIdentity, valid_digest};
 use culprit_protocol::CollectionTarget;
-use culprit_workspace::capture_fixtures::{
-    Recovery, activity::activity_evidence_cases, activity_sample, assert_operational_capture,
-};
 
 pub(crate) fn assert_page_wait_capture(
     capture: &culprit_core::evidence::EvidenceCapture,

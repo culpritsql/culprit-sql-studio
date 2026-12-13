@@ -2,6 +2,7 @@
 use super::{
     CollectionDescription, InstanceResourceCase, SourceObservation, TelemetryRecord, instance_resource_evidence,
 };
+pub use crate::fixture_admission::cases::ProcessCpuIntervalCase;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::{
     CapturedOperationalRead, CapturedSnapshotPosition, ExportedRecord, MSSQL_CPU_HISTORY_KIND,
@@ -19,88 +20,7 @@ use culprit_model::{
 };
 use culprit_protocol::DiagnosticCaptureRef;
 use culprit_protocol::{CollectionTarget, SourcePartition};
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ProcessCpuIntervalCase {
-    Exact,
-    ManyPools,
-    Zero,
-    Reset,
-    Capacity,
-    Roster,
-    Decreased,
-    PartialPools,
-    HistoryDenied,
-    LinuxIdle,
-    UnknownPlatform,
-    NullTotal,
-    Restart,
-    HistoryZero,
-    HistoryIncompatible,
-    HistoryMissingIdle,
-    HistoryOutOfRange,
-    PartialHistory,
-}
-impl ProcessCpuIntervalCase {
-    pub const ALL: [Self; 18] = [
-        Self::Exact,
-        Self::ManyPools,
-        Self::Zero,
-        Self::Reset,
-        Self::Capacity,
-        Self::Roster,
-        Self::Decreased,
-        Self::PartialPools,
-        Self::HistoryDenied,
-        Self::LinuxIdle,
-        Self::UnknownPlatform,
-        Self::NullTotal,
-        Self::Restart,
-        Self::HistoryZero,
-        Self::HistoryIncompatible,
-        Self::HistoryMissingIdle,
-        Self::HistoryOutOfRange,
-        Self::PartialHistory,
-    ];
-    pub fn comparable(self) -> bool {
-        matches!(
-            self,
-            Self::Exact
-                | Self::ManyPools
-                | Self::Zero
-                | Self::HistoryDenied
-                | Self::LinuxIdle
-                | Self::UnknownPlatform
-                | Self::HistoryZero
-                | Self::HistoryIncompatible
-                | Self::HistoryMissingIdle
-                | Self::HistoryOutOfRange
-                | Self::PartialHistory
-        )
-    }
-    /// Fixed expectations for the controlled native records, independent of the production calculation.
-    pub fn expected_history_other_percent(self) -> Option<u32> {
-        match self {
-            Self::HistoryDenied
-            | Self::LinuxIdle
-            | Self::UnknownPlatform
-            | Self::HistoryIncompatible
-            | Self::HistoryMissingIdle
-            | Self::HistoryOutOfRange => None,
-            Self::HistoryZero => Some(0),
-            _ => Some(40),
-        }
-    }
-    fn history_values(self) -> (Option<&'static str>, Option<&'static str>) {
-        match self {
-            Self::LinuxIdle => (Some("10"), Some("0")),
-            Self::HistoryZero => (Some("10"), Some("90")),
-            Self::HistoryIncompatible => (Some("60"), Some("50")),
-            Self::HistoryMissingIdle => (Some("10"), None),
-            Self::HistoryOutOfRange => (Some("180"), Some("-1")),
-            _ => (Some("10"), Some("50")),
-        }
-    }
-}
+
 pub fn process_cpu_interval_evidence(
     case: ProcessCpuIntervalCase,
 ) -> [(CollectionDescription, Vec<TelemetryRecord>); 2] {

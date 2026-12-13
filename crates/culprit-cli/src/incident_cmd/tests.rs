@@ -154,8 +154,7 @@ fn analysis_context(report: &culprit_core::IncidentReadReport) -> culprit_core::
         derived_diagnosis::{DerivedCheckEvaluation, DerivedContextIssue},
     };
     use culprit_protocol::derived_diagnosis::DerivedFindingEvaluations;
-    let (_, mut diagnosis) =
-        culprit_workspace::capture_fixtures::derived_diagnoses::derived_diagnosis_output(false, false);
+    let (_, mut diagnosis) = culprit_workspace::fixture_admission::recorded::derived_diagnosis_output();
     let description = &mut diagnosis.description;
     description.input_read_complete = false;
     description.context_issues =

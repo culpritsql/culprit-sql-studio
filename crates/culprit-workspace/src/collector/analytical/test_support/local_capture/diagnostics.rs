@@ -17,7 +17,7 @@ impl LocalCaptureFixture {
         baseline: crate::collector::outbox::CaptureRoute<'_>,
         followup: crate::collector::outbox::CaptureRoute<'_>,
     ) -> Self {
-        let (source, rows) = activity_evidence_cases().remove(0);
+        let (source, rows) = activity_original();
         let mut fixture = Self::with_shutdown_on(source, rows, SourceShutdown::Quiescent, baseline).await;
         let outbox = fixture.outbox.as_mut().unwrap();
         let input = outbox

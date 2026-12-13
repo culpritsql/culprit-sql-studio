@@ -19,9 +19,9 @@ use super::*;
 use clap::Parser;
 use culprit_core::telemetry::*;
 use culprit_model::{AuthKind, coverage::SourceState};
-use culprit_workspace::capture_fixtures::page_server_reads::page_server_read_evidence_cases;
 use culprit_workspace::collector::analytical::test_support::LocalCaptureFixture;
 use culprit_workspace::collector::outbox::CompletedCaptureBudget;
+use culprit_workspace::fixture_admission::recorded::page_server_read_evidence_cases;
 use culprit_workspace::{LocalCaptureAnalysisKind, NewConnection, OutboxCaptureReader, ProviderRegistration};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -260,8 +260,8 @@ async fn corrupted_originals_never_fall_back_to_cached_reports_or_open_a_native_
 }
 
 fn clerk_originals(groups: usize, state: SourceState) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    use culprit_workspace::capture_fixtures::memory_clerks::MemoryClerkCase;
-    use culprit_workspace::capture_fixtures::memory_clerks::memory_clerk_evidence;
+    use culprit_workspace::fixture_admission::cases::MemoryClerkCase;
+    use culprit_workspace::fixture_admission::recorded::memory_clerk_evidence;
     let (mut source, mut originals) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);
     let unrelated = originals.pop().unwrap();
     let TelemetryRecord::Operational(original) = &originals[0] else { panic!() };
@@ -410,8 +410,8 @@ mod managed_instance_resources;
 
 #[tokio::test]
 async fn temporal_table_configuration_uses_original_local_action_and_canonical_fields_without_a_provider() {
-    use culprit_workspace::capture_fixtures::table_temporal::TableTemporalCase;
-    use culprit_workspace::capture_fixtures::table_temporal::table_temporal_evidence;
+    use culprit_workspace::fixture_admission::cases::TableTemporalCase;
+    use culprit_workspace::fixture_admission::recorded::table_temporal_evidence;
     for case in TableTemporalCase::ALL {
         let (source, records) = table_temporal_evidence(case);
         let mut fixture = LocalCaptureFixture::snapshot(source.clone(), records.clone()).await;

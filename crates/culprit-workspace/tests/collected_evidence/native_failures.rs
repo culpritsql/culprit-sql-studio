@@ -1,10 +1,10 @@
 use super::fixture::Fixture;
+use crate::capture_fixtures::native_failures::native_failure_evidence_cases;
 use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::{error_detail::DeliveryProblem, identity::SharedResourceKind};
 use culprit_protocol::{CollectionTarget, TelemetryStream};
-use culprit_workspace::capture_fixtures::native_failures::native_failure_evidence_cases;
 use culprit_workspace::collected_resources;
 
 fn snapshot(source: &CollectionDescription, records: &[TelemetryRecord]) -> Snapshot {

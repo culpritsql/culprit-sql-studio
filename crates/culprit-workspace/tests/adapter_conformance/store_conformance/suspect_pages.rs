@@ -31,7 +31,7 @@ pub async fn for_each_verified_suspect_page_history<H: StoreEvidenceHarness>(
             .read_capture(&fixture.range, FAMILY, EvidenceReadBudget { page_rows: 1, ..budget() }, None)
             .await
             .unwrap();
-        verify(case, &case.verify_readback(&capture, &fixture.range));
+        verify(case, &crate::capture_fixtures::suspect_pages::verify_readback(case, &capture, &fixture.range));
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), object_reads);
         assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
     }

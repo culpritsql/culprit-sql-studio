@@ -1,4 +1,5 @@
 use super::test_support::{Queries, Reply};
+use crate::capture_fixtures::Recovery;
 use async_trait::async_trait;
 use culprit_core::evidence::CommittedRange;
 use culprit_core::evidence::NativeRange;
@@ -11,7 +12,6 @@ use culprit_model::Result;
 use culprit_store_adx::catalog::SchemaCatalog;
 use culprit_store_adx::projection::ScalarType;
 use culprit_store_adx::sink::AdxStore;
-use culprit_workspace::capture_fixtures::Recovery;
 use culprit_workspace::collector::delivery::sink::*;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};

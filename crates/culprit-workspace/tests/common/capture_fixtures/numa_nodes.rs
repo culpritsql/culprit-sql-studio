@@ -4,6 +4,7 @@ use super::{
     SnapshotDataset, SourceObservation, TelemetryRecord, numa_node_header_is_valid,
 };
 use crate::capture_fixtures::memory_clerks::{MemoryClerkCase, memory_clerk_evidence};
+pub use crate::fixture_admission::cases::NumaNodeCase;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -12,31 +13,7 @@ use culprit_model::{
     runtime_measurement::MeasurementValue,
 };
 use std::collections::BTreeMap;
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NumaNodeCase {
-    Exact,
-    Zero,
-    NativeNull,
-    ColumnUnavailable,
-    CpuDenied,
-    MemoryDenied,
-    BothDenied,
-    PartialMemory,
-    Limited,
-}
-impl NumaNodeCase {
-    pub const ALL: [Self; 9] = [
-        Self::Exact,
-        Self::Zero,
-        Self::NativeNull,
-        Self::ColumnUnavailable,
-        Self::CpuDenied,
-        Self::MemoryDenied,
-        Self::BothDenied,
-        Self::PartialMemory,
-        Self::Limited,
-    ];
-}
+
 pub fn numa_node_evidence(case: NumaNodeCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, _) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);
     source.source = MSSQL_NUMA_NODES_SOURCE.into();

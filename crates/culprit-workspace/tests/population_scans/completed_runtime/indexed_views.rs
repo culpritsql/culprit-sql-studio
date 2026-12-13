@@ -1,8 +1,8 @@
 use super::*;
+use crate::capture_fixtures::indexed_views::IndexedViewsCase;
+use crate::capture_fixtures::indexed_views::indexed_views_evidence;
 use culprit_model::coverage::SourceState;
 use culprit_protocol::SourceShutdown;
-use culprit_workspace::capture_fixtures::indexed_views::IndexedViewsCase;
-use culprit_workspace::capture_fixtures::indexed_views::indexed_views_evidence;
 #[tokio::test]
 async fn original_view_catalog_is_authenticated_once_and_replayed_independently_of_current_scan_objects() {
     for case in IndexedViewsCase::ALL {

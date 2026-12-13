@@ -22,11 +22,11 @@ mod planning;
 mod recovery;
 mod task_holders;
 mod transition;
+use crate::capture_fixtures::activity::activity_evidence_cases;
+use crate::capture_fixtures::activity::activity_observation;
 use culprit_admission::SourceGate;
 use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
-use culprit_workspace::capture_fixtures::activity::activity_evidence_cases;
-use culprit_workspace::capture_fixtures::activity::activity_observation;
 use culprit_workspace::collector::capture::SourceFactory;
 use culprit_workspace::collector::capture::collect;
 use std::{

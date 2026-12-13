@@ -4,9 +4,8 @@ use super::*;
 async fn managed_instance_interval_projection_keeps_exact_totals_and_authenticated_original_clock() {
     let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
-    let (source, records) =
-        culprit_workspace::capture_fixtures::managed_instance_resources::managed_instance_resource_evidence();
-    let recovery = culprit_workspace::capture_fixtures::Recovery::capture(
+    let (source, records) = crate::capture_fixtures::managed_instance_resources::managed_instance_resource_evidence();
+    let recovery = crate::capture_fixtures::Recovery::capture(
         "fixture:mi",
         catalog.digest(),
         source.clone(),

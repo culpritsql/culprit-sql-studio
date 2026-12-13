@@ -14,7 +14,7 @@ async fn boxed_history_retains_completed_owner_original_ids_and_observed_members
     fixture.reply_families(&FAMILIES, 250);
     let capture =
         fixture.reader().read_capture(&fixture.range, &FAMILIES, EvidenceReadBudget::default(), None).await.unwrap();
-    culprit_workspace::capture_fixtures::query_cohorts::assert_query_cohort_capture(&capture, &source, &records);
+    crate::capture_fixtures::query_cohorts::assert_query_cohort_capture(&capture, &source, &records);
     assert_eq!(capture.source(), &source);
     assert_eq!(capture.metrics().selected_rows, 3);
     assert_eq!(capture.metrics().recovery_objects, 0);

@@ -1,12 +1,12 @@
 use culprit_protocol::SourcePartition;
 const MAX_PRESENTED_CLIENT_GROUPS: usize = 64;
+use crate::capture_fixtures::session_census::SessionCensusCase;
+use crate::capture_fixtures::session_census::recent::RecentClientCase;
+use crate::capture_fixtures::session_census::recent::recent_client_evidence;
+use crate::capture_fixtures::session_census::session_census_evidence;
 use culprit_core::telemetry::*;
 use culprit_model::t;
 use culprit_protocol::reports::session_census_report::{RecentClientPopulationCoverage, SessionCensusClientGroup};
-use culprit_workspace::capture_fixtures::session_census::SessionCensusCase;
-use culprit_workspace::capture_fixtures::session_census::recent::RecentClientCase;
-use culprit_workspace::capture_fixtures::session_census::recent::recent_client_evidence;
-use culprit_workspace::capture_fixtures::session_census::session_census_evidence;
 
 fn read(case: RecentClientCase) -> ActivityCensusRead {
     original(recent_client_evidence(case))

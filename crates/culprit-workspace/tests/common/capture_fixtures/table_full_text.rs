@@ -8,31 +8,7 @@ use culprit_model::coverage::StateSourceCoverage;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::SourcePartition;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TableFullTextCase {
-    Enabled,
-    Disabled,
-    NativeNulls,
-    Absent,
-    Unsupported,
-    Denied,
-    Unknown,
-    Partial,
-    SourceDenied,
-}
-impl TableFullTextCase {
-    pub const ALL: [Self; 9] = [
-        Self::Enabled,
-        Self::Disabled,
-        Self::NativeNulls,
-        Self::Absent,
-        Self::Unsupported,
-        Self::Denied,
-        Self::Unknown,
-        Self::Partial,
-        Self::SourceDenied,
-    ];
-}
+pub use crate::fixture_admission::cases::TableFullTextCase;
 
 pub fn table_full_text_evidence(case: TableFullTextCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, _) = database_properties_evidence(DatabasePropertiesCase::Exact);

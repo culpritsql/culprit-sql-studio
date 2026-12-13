@@ -22,11 +22,11 @@ async fn real_capture_seal_restart_commit_and_projection_readback_preserve_accou
     let mut cases: Vec<_> = [DataIoAccounting::DataFiles, DataIoAccounting::ComputeLocalSsd, DataIoAccounting::Unknown]
         .into_iter()
         .map(|basis| {
-            let (source, records) = culprit_workspace::capture_fixtures::resource_io::resource_io_evidence(basis);
+            let (source, records) = crate::capture_fixtures::resource_io::resource_io_evidence(basis);
             (source, records, EvidenceFamily::ResourceSamples)
         })
         .collect();
-    let (source, records) = culprit_workspace::capture_fixtures::resource_io::rbio_wait_evidence();
+    let (source, records) = crate::capture_fixtures::resource_io::rbio_wait_evidence();
     cases.push((source, records, EvidenceFamily::WaitCounterSamples));
     for (source, records, family) in cases {
         let fixture = collected(source.clone(), records.clone(), family).await;
@@ -65,9 +65,9 @@ async fn changed_accounting_mechanism_exact_value_scope_or_null_projection_fails
     for mutation in ["accounting", "mechanism", "null-mechanism", "counter", "scope"] {
         let resource = mutation == "accounting";
         let (source, records) = if resource {
-            culprit_workspace::capture_fixtures::resource_io::resource_io_evidence(DataIoAccounting::ComputeLocalSsd)
+            crate::capture_fixtures::resource_io::resource_io_evidence(DataIoAccounting::ComputeLocalSsd)
         } else {
-            culprit_workspace::capture_fixtures::resource_io::rbio_wait_evidence()
+            crate::capture_fixtures::resource_io::rbio_wait_evidence()
         };
         let family = if resource { EvidenceFamily::ResourceSamples } else { EvidenceFamily::WaitCounterSamples };
         let fixture = collected(source, records, family).await;
@@ -112,7 +112,7 @@ async fn changed_accounting_mechanism_exact_value_scope_or_null_projection_fails
 
 #[tokio::test]
 async fn missing_wait_body_preserves_original_native_counts_and_bounds_as_an_explicit_partial_read() {
-    let (source, records) = culprit_workspace::capture_fixtures::resource_io::rbio_wait_evidence();
+    let (source, records) = crate::capture_fixtures::resource_io::rbio_wait_evidence();
     let family = EvidenceFamily::WaitCounterSamples;
     let fixture = collected(source.clone(), records.clone(), family).await;
     let mut rows = fixture.rows.clone();
@@ -143,7 +143,7 @@ async fn missing_wait_body_preserves_original_native_counts_and_bounds_as_an_exp
 
 #[tokio::test]
 async fn an_unavailable_native_wait_source_remains_unavailable_after_a_complete_archive_read() {
-    let (mut source, _) = culprit_workspace::capture_fixtures::resource_io::rbio_wait_evidence();
+    let (mut source, _) = crate::capture_fixtures::resource_io::rbio_wait_evidence();
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
     snapshot.records = 0;
     snapshot.sources[0] = StateSourceCoverage::unavailable(
@@ -169,7 +169,7 @@ async fn an_unavailable_native_wait_source_remains_unavailable_after_a_complete_
 
 #[tokio::test]
 async fn genuine_resource_role_capture_seal_restart_and_readback_preserve_all_dimensions_without_member_invention() {
-    for (source, records) in culprit_workspace::capture_fixtures::resource_io::resource_role_evidence_cases() {
+    for (source, records) in crate::capture_fixtures::resource_io::resource_role_evidence_cases() {
         let fixture = collected(source.clone(), records.clone(), EvidenceFamily::ResourceSamples).await;
         let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
         fixture.replies(vec![fixture.rows.clone()]);
@@ -203,8 +203,7 @@ async fn genuine_resource_role_capture_seal_restart_and_readback_preserve_all_di
 #[tokio::test]
 async fn changed_role_presence_identity_or_dimensions_fail_original_resource_projection_proof() {
     for mutation in ["role", "role-presence", "member", "metrics"] {
-        let (source, records) =
-            culprit_workspace::capture_fixtures::resource_io::resource_role_evidence_cases().remove(1);
+        let (source, records) = crate::capture_fixtures::resource_io::resource_role_evidence_cases().remove(1);
         let fixture = collected(source.clone(), records.clone(), EvidenceFamily::ResourceSamples).await;
         let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
         let schema = fixture.catalog.get(TelemetryStream::ResourceSamples).unwrap();
@@ -250,7 +249,7 @@ async fn changed_role_presence_identity_or_dimensions_fail_original_resource_pro
 
 #[tokio::test]
 async fn absent_resource_body_retains_original_count_role_gap_and_never_hydrates_a_new_point() {
-    let (source, records) = culprit_workspace::capture_fixtures::resource_io::resource_role_evidence_cases().remove(1);
+    let (source, records) = crate::capture_fixtures::resource_io::resource_role_evidence_cases().remove(1);
     let fixture = collected(source.clone(), records, EvidenceFamily::ResourceSamples).await;
     let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
     fixture.replies(vec![vec![]]);
@@ -276,8 +275,8 @@ async fn absent_resource_body_retains_original_count_role_gap_and_never_hydrates
 
 #[tokio::test]
 async fn exact_wait_carriers_preserve_all_native_rows_and_independent_visibility_through_real_capture_and_store() {
-    for case in culprit_workspace::capture_fixtures::wait_counters::WaitCounterCase::ALL {
-        let (source, records) = culprit_workspace::capture_fixtures::wait_counters::wait_counter_evidence(case);
+    for case in crate::capture_fixtures::wait_counters::WaitCounterCase::ALL {
+        let (source, records) = crate::capture_fixtures::wait_counters::wait_counter_evidence(case);
         let family = EvidenceFamily::WaitCounterSamples;
         let fixture = collected(source.clone(), records.clone(), family).await;
         let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
@@ -304,7 +303,7 @@ async fn exact_wait_carriers_preserve_all_native_rows_and_independent_visibility
         for (actual, original) in capture.records().iter().zip(&records) {
             assert_eq!(actual.row(), &ExportedRecord::new(&source, capture.capture(), original.clone()).unwrap());
         }
-        if case == culprit_workspace::capture_fixtures::wait_counters::WaitCounterCase::InconsistentSignal {
+        if case == crate::capture_fixtures::wait_counters::WaitCounterCase::InconsistentSignal {
             assert_eq!(read.observations[0].resource_wait_time_ms(), None);
             assert_eq!(read.observations[0].wait_time_ms, "1");
             assert_eq!(read.observations[0].signal_wait_time_ms, "2");

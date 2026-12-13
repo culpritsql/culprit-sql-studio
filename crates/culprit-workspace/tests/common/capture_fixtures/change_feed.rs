@@ -5,36 +5,11 @@ use super::{
     MssqlChangeFeedError, MssqlChangeFeedObservation, MssqlChangeFeedScanSession, SnapshotDataset, SourceObservation,
     StateSnapshotDescription, TelemetryRecord, valid_change_capture_header,
 };
+pub use crate::fixture_admission::cases::ChangeFeedCase;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_model::ErrorCode;
 use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop, time::SourceContinuity};
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ChangeFeedCase {
-    ProgressAndError,
-    Empty,
-    PermissionDenied,
-    UnknownPermission,
-    Unsupported,
-    ScanFailure,
-    PartialErrors,
-    NativeNulls,
-    UnknownTask,
-    Secondary,
-}
-impl ChangeFeedCase {
-    pub const ALL: [Self; 10] = [
-        Self::ProgressAndError,
-        Self::Empty,
-        Self::PermissionDenied,
-        Self::UnknownPermission,
-        Self::Unsupported,
-        Self::ScanFailure,
-        Self::PartialErrors,
-        Self::NativeNulls,
-        Self::UnknownTask,
-        Self::Secondary,
-    ];
-}
+
 pub fn change_feed_evidence(case: ChangeFeedCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let context = crate::capture_fixtures::change_capture::context(case != ChangeFeedCase::Secondary);
     let mut availability = MssqlChangeFeedAvailability {

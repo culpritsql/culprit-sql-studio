@@ -1,4 +1,5 @@
 use super::*;
+use crate::capture_fixtures::compilation_intervals::compilation_interval_evidence;
 use culprit_core::CompilationComparisonIssue;
 use culprit_model::{
     coverage::SourceState,
@@ -7,7 +8,6 @@ use culprit_model::{
     workload::StatementOrigin,
 };
 use culprit_protocol::{CollectionTarget, TelemetryStream};
-use culprit_workspace::capture_fixtures::compilation_intervals::compilation_interval_evidence;
 
 #[tokio::test]
 async fn authenticated_reads_keep_both_original_proofs_and_compute_exact_native_count_changes() {

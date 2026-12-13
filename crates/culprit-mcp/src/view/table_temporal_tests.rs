@@ -1,7 +1,7 @@
 use super::*;
 use culprit_core::telemetry::*;
-use culprit_workspace::capture_fixtures::table_temporal::TableTemporalCase;
-use culprit_workspace::capture_fixtures::table_temporal::table_temporal_evidence;
+use culprit_workspace::fixture_admission::cases::TableTemporalCase;
+use culprit_workspace::fixture_admission::recorded::table_temporal_evidence;
 fn scan(case: TableTemporalCase) -> Report {
     let mut report: Report = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),

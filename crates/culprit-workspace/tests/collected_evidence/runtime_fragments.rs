@@ -1,12 +1,12 @@
 use super::fixture::Fixture;
 use super::*;
+use crate::capture_fixtures::queries::query_runtime_fragment_evidence;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::derived_diagnosis::CollectedRuntimeTimeTotal;
 use culprit_model::{
     derived_diagnosis::CollectedAnalysisLimit,
     runtime_measurement::{MeasurementValue, RuntimeMetricKey},
 };
-use culprit_workspace::capture_fixtures::queries::query_runtime_fragment_evidence;
 #[tokio::test]
 async fn unknown_duration_mean_keeps_exact_population_executions_and_original_endpoints_but_no_time_denominator() {
     let (source, records) = query_runtime_fragment_evidence(true);

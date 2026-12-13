@@ -10,6 +10,7 @@ use crate::capture_fixtures::{
     blocking::{BlockingCase, blocking_evidence},
     investigations::memory::request_memory_investigation_fixture,
 };
+pub use crate::fixture_admission::cases::OutputBlockingCaseFixture;
 use culprit_core::{LockWait, blocking::*};
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -26,24 +27,7 @@ use culprit_protocol::{
     activity::{BlockingClosureDescription, BlockingClosureStatus, MAX_BLOCKING_DEPTH},
     collector_fleet::ActivityPolicy,
 };
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OutputBlockingCaseFixture {
-    Mssql,
-    PgRelation,
-    PgSessionOnly,
-    OtherWait,
-    UnrelatedOutput,
-    Mars,
-    UnknownRoster,
-    MissingStatement,
-    ChangedOwner,
-    Ended,
-    Partial,
-    Parallel,
-    LockPrefix,
-    MissingDetails,
-    MissingSql,
-}
+
 pub struct OutputBlockingFixture {
     pub original_source: CollectionDescription,
     pub original: ExportedRecord,

@@ -7,9 +7,9 @@ use culprit_model::{
 };
 use culprit_protocol::{ActivityWaitOwner, DiagnosticCaptureRef};
 use culprit_workspace::LocalCaptureAnalysisKind;
-use culprit_workspace::capture_fixtures::blocking::BlockingCase;
-use culprit_workspace::capture_fixtures::blocking::blocking_evidence;
-use culprit_workspace::capture_fixtures::blocking::blocking_evidence_cases;
+use culprit_workspace::fixture_admission::cases::BlockingCase;
+use culprit_workspace::fixture_admission::recorded::blocking_evidence;
+use culprit_workspace::fixture_admission::recorded::blocking_evidence_cases;
 
 fn parent(fixture: &LocalCaptureFixture) -> DiagnosticCaptureRef {
     let (_, result) = fixture.manifest.description.as_ref().unwrap().observation.focused_blocking_result().unwrap();

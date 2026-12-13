@@ -13,9 +13,9 @@ use culprit_model::{
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::SourceShutdown;
-use culprit_workspace::capture_fixtures::memory_clerks::MemoryClerkCase;
-use culprit_workspace::capture_fixtures::memory_clerks::memory_clerk_evidence;
 use culprit_workspace::collector::analytical::test_support::LocalCaptureFixture;
+use culprit_workspace::fixture_admission::cases::MemoryClerkCase;
+use culprit_workspace::fixture_admission::recorded::memory_clerk_evidence;
 use culprit_workspace::{LocalCaptureIdTask, LocalCapturedAnalysis, NewConnection, ProviderRegistration};
 use std::sync::{
     Arc, Mutex,

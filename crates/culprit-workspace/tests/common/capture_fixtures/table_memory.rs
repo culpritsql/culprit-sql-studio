@@ -3,6 +3,7 @@ use super::{
     CollectionDescription, ExportedRecord, MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory, MssqlTableMemoryMetadata,
     SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
+pub use crate::fixture_admission::cases::TableMemoryCase;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_model::{
     CaptureIdentity,
@@ -14,31 +15,7 @@ use culprit_model::{
 use culprit_model::{DatabaseIdentity, ErrorCode};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::SourcePartition;
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TableMemoryCase {
-    Exact,
-    Zero,
-    NativeNulls,
-    MissingRow,
-    Denied,
-    Unsupported,
-    NotApplicable,
-    Partial,
-    ReadOnly,
-}
-impl TableMemoryCase {
-    pub const ALL: [Self; 9] = [
-        Self::Exact,
-        Self::Zero,
-        Self::NativeNulls,
-        Self::MissingRow,
-        Self::Denied,
-        Self::Unsupported,
-        Self::NotApplicable,
-        Self::Partial,
-        Self::ReadOnly,
-    ];
-}
+
 pub fn table_memory_evidence(case: TableMemoryCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let roster = culprit_portable_roster::builtin_roster();
     let target = MssqlObjectIdentity {

@@ -4,34 +4,11 @@ use super::{
     MssqlCdcError, MssqlCdcObservation, MssqlCdcPermission, MssqlCdcScanSession, MssqlCdcStatus, SnapshotDataset,
     SourceObservation, StateSnapshotDescription, TelemetryRecord, cdc_header_is_valid,
 };
+pub use crate::fixture_admission::cases::CdcCase;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_model::ErrorCode;
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CdcCase {
-    ErrorAndProgress,
-    NoRetainedErrors,
-    Disabled,
-    PermissionDenied,
-    Secondary,
-    Unsupported,
-    PartialErrors,
-    UnknownFlag,
-    FailedScans,
-}
-impl CdcCase {
-    pub const ALL: [Self; 9] = [
-        Self::ErrorAndProgress,
-        Self::NoRetainedErrors,
-        Self::Disabled,
-        Self::PermissionDenied,
-        Self::Secondary,
-        Self::Unsupported,
-        Self::PartialErrors,
-        Self::UnknownFlag,
-        Self::FailedScans,
-    ];
-}
+
 pub fn cdc_evidence(case: CdcCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let context = crate::capture_fixtures::change_capture::context(case != CdcCase::Secondary);
     let mut status = MssqlCdcStatus {

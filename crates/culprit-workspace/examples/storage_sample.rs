@@ -1,9 +1,13 @@
 //! Controlled native-shaped corpus through the actual pure view, not a live measurement or source approval.
 
+use culprit_workspace::fixture_admission;
+#[path = "../tests/common/capture_fixtures/mod.rs"]
+pub mod capture_fixtures;
+
+use crate::capture_fixtures::storage::StorageCase;
+use crate::capture_fixtures::storage::storage_evidence;
 use culprit_core::telemetry::*;
 use culprit_model::error_detail::DeliveryProblem;
-use culprit_workspace::capture_fixtures::storage::StorageCase;
-use culprit_workspace::capture_fixtures::storage::storage_evidence;
 use std::{collections::BTreeMap, path::PathBuf};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     culprit_model::i18n::scope("en", generate)

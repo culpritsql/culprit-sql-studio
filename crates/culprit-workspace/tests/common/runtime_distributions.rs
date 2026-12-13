@@ -136,10 +136,10 @@ fn frame(
 
 #[cfg(test)]
 mod tests {
+    use crate::capture_fixtures::Recovery;
     use crate::common::runtime_distributions::runtime_distribution_evidence_cases;
     use culprit_model::{error_detail::CollectionStop, plan::digest};
     use culprit_protocol::CollectionTarget;
-    use culprit_workspace::capture_fixtures::Recovery;
 
     #[test]
     fn runtime_distribution_headers_require_the_dataset_owner_even_without_rows() {

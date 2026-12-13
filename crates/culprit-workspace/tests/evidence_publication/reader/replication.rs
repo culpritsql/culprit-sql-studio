@@ -1,7 +1,7 @@
 use super::*;
-use culprit_workspace::capture_fixtures::replication::ReplicationCase;
-use culprit_workspace::capture_fixtures::replication::replication_evidence;
-use culprit_workspace::capture_fixtures::replication::replication_evidence_cases;
+use crate::capture_fixtures::replication::ReplicationCase;
+use crate::capture_fixtures::replication::replication_evidence;
+use crate::capture_fixtures::replication::replication_evidence_cases;
 use serde_json::json;
 
 #[tokio::test]
@@ -9,7 +9,7 @@ async fn all_replication_fact_families_reconstruct_exact_original_records_from_s
     let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     for (index, (source, records)) in replication_evidence_cases().into_iter().enumerate() {
-        let recovery = culprit_workspace::capture_fixtures::Recovery::capture(
+        let recovery = crate::capture_fixtures::Recovery::capture(
             "replication:decode",
             catalog.digest(),
             source,
@@ -52,7 +52,7 @@ async fn fact_keys_are_derived_from_native_replication_identity_and_unknown_nati
     for case in [ReplicationCase::PostgresSlots, ReplicationCase::MssqlAvailabilityGroup, ReplicationCase::MssqlGeoLink]
     {
         let (source, records) = replication_evidence(case);
-        let recovery = culprit_workspace::capture_fixtures::Recovery::capture(
+        let recovery = crate::capture_fixtures::Recovery::capture(
             "replication:decode",
             catalog.digest(),
             source,

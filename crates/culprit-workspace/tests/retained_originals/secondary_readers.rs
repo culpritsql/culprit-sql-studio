@@ -1,8 +1,6 @@
+use crate::capture_fixtures::readable_secondary_recovery::{ReadableSecondaryCase, readable_secondary_answer};
 use culprit_core::ObservationBody;
 use culprit_core::facts::{EngineFact, MssqlFact};
-use culprit_workspace::capture_fixtures::readable_secondary_recovery::{
-    ReadableSecondaryCase, readable_secondary_answer,
-};
 
 #[test]
 fn one_original_reader_requires_a_matching_task_generation_inside_both_replica_checks() {

@@ -3,10 +3,10 @@
 use super::*;
 use culprit_core::telemetry::MssqlChangeCaptureFamily;
 use culprit_model::{error::Result, error_detail::CollectionStop};
-use culprit_workspace::capture_fixtures::cdc::CdcCase;
-use culprit_workspace::capture_fixtures::cdc::cdc_evidence;
-use culprit_workspace::capture_fixtures::change_feed::ChangeFeedCase;
-use culprit_workspace::capture_fixtures::change_feed::change_feed_evidence;
+use culprit_workspace::fixture_admission::cases::CdcCase;
+use culprit_workspace::fixture_admission::cases::ChangeFeedCase;
+use culprit_workspace::fixture_admission::recorded::cdc_evidence;
+use culprit_workspace::fixture_admission::recorded::change_feed_evidence;
 #[test]
 fn each_native_history_requires_one_explicit_original_and_an_outbox_without_enabling_acquisition() {
     for flag in ["--cdc-capture", "--change-feed-capture"] {

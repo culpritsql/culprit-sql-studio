@@ -1,8 +1,8 @@
 use super::*;
 use culprit_protocol::TelemetryStream;
 use culprit_workspace::LocalCaptureAnalysisKind;
-use culprit_workspace::capture_fixtures::full_text_populations::FullTextPopulationCase;
-use culprit_workspace::capture_fixtures::full_text_populations::full_text_population_evidence;
+use culprit_workspace::fixture_admission::cases::FullTextPopulationCase;
+use culprit_workspace::fixture_admission::recorded::full_text_population_evidence;
 #[tokio::test]
 async fn actual_local_mcp_full_text_population_route_keeps_the_same_original_canonical_metrics_and_gaps() {
     for case in FullTextPopulationCase::ALL {

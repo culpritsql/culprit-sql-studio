@@ -5,8 +5,8 @@ use culprit_protocol::SourcePartition;
 use serde_json::{Value, json};
 fn evidence() -> (CollectionDescription, Value, NativeCounterSet) {
     let (source, records) =
-        culprit_workspace::capture_fixtures::performance_counters::database::database_performance_counter_evidence(
-            culprit_workspace::capture_fixtures::performance_counters::database::DatabasePerformanceCounterCase::Exact,
+        crate::capture_fixtures::performance_counters::database::database_performance_counter_evidence(
+            crate::capture_fixtures::performance_counters::database::DatabasePerformanceCounterCase::Exact,
         );
     let TelemetryRecord::Operational(culprit_core::Observation {
         body: culprit_core::ObservationBody::CounterSet(set),

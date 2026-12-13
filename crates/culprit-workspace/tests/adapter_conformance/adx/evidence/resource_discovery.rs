@@ -68,7 +68,7 @@ async fn published_resource_search_uses_existing_table_parameterized_namespace_w
 }
 #[tokio::test]
 async fn genuine_publication_projection_roundtrips_through_the_existing_physical_decoder() {
-    let (source, records) = culprit_workspace::capture_fixtures::informational::informational_query_evidence();
+    let (source, records) = crate::capture_fixtures::informational::informational_query_evidence();
     let fixture = Fixture::new(source.clone(), records).await;
     let mut request = request();
     request.selection.window = None;
@@ -137,7 +137,7 @@ async fn published_answer_headers_use_the_existing_kusto_query_with_bound_observ
 }
 #[tokio::test]
 async fn actual_derived_publication_headers_survive_the_same_decoder_while_raw_hints_are_refused() {
-    let (source, output) = culprit_workspace::capture_fixtures::derived_diagnoses::empty_derived_diagnosis_output(true);
+    let (source, output) = crate::capture_fixtures::derived_diagnoses::empty_derived_diagnosis_output(true);
     let fixture = Fixture::new(source, output.into_records().collect()).await;
     let mut request = request();
     request.selection.window = None;
@@ -150,7 +150,7 @@ async fn actual_derived_publication_headers_survive_the_same_decoder_while_raw_h
     assert!(
         culprit_evidence::analytical::evidence::matches_resource_hint(&page.candidates[0], &fixture.range).unwrap()
     );
-    let (source, rows) = culprit_workspace::capture_fixtures::informational::informational_query_evidence();
+    let (source, rows) = crate::capture_fixtures::informational::informational_query_evidence();
     let raw = Fixture::new(source, rows).await;
     request.recovery_store_id = raw.range.store_id().into();
     raw.query.replies.lock().unwrap().push_back(Reply::Rows(vec![raw.publication.clone()]));

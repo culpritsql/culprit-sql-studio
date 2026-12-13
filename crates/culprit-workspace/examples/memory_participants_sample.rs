@@ -1,11 +1,15 @@
 //! Controlled original grant inputs and the actual shared interpretation, kept together for consumer tests.
 //! This is no live source, native-cost qualification, current business owner or exclusive-cause proof.
 
+use culprit_workspace::fixture_admission;
+#[path = "../tests/common/capture_fixtures/mod.rs"]
+pub mod capture_fixtures;
+
+use crate::capture_fixtures::grant_output::GrantOutputCase;
+use crate::capture_fixtures::grant_output::grant_output_evidence;
 use culprit_core::telemetry::*;
 use culprit_model::coverage::SourceOutcome;
 use culprit_model::{CaptureIdentity, error_detail::DeliveryProblem};
-use culprit_workspace::capture_fixtures::grant_output::GrantOutputCase;
-use culprit_workspace::capture_fixtures::grant_output::grant_output_evidence;
 use std::{collections::BTreeMap, path::PathBuf};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

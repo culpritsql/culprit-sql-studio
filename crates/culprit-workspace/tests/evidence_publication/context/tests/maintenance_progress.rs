@@ -2,11 +2,9 @@ use super::*;
 
 #[tokio::test]
 async fn progress_context_exposes_native_coverage_and_binding_without_republishing_original_sql_or_owner() {
-    for (source, records) in
-        culprit_workspace::capture_fixtures::maintenance_progress::maintenance_progress_evidence_cases()
-    {
+    for (source, records) in crate::capture_fixtures::maintenance_progress::maintenance_progress_evidence_cases() {
         let catalog = PhysicalCatalog::<culprit_evidence::analytical::test_support::JsonProjection>::new().unwrap();
-        let recovery = culprit_workspace::capture_fixtures::Recovery::capture(
+        let recovery = crate::capture_fixtures::Recovery::capture(
             "fixture:test",
             catalog.digest(),
             source.clone(),

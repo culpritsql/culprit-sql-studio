@@ -1,8 +1,8 @@
 use super::*;
+use crate::capture_fixtures::suspect_pages::SuspectPageHistoryCase;
+use crate::capture_fixtures::suspect_pages::assert_suspect_page_history_capture;
+use crate::capture_fixtures::suspect_pages::suspect_page_history_evidence;
 use culprit_protocol::TelemetryStream;
-use culprit_workspace::capture_fixtures::suspect_pages::SuspectPageHistoryCase;
-use culprit_workspace::capture_fixtures::suspect_pages::assert_suspect_page_history_capture;
-use culprit_workspace::capture_fixtures::suspect_pages::suspect_page_history_evidence;
 #[tokio::test]
 async fn retained_history_uses_original_proof_and_one_canonical_explanation_without_recovery() {
     for case in SuspectPageHistoryCase::ALL {

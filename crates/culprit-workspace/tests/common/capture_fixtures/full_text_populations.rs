@@ -14,31 +14,8 @@ use culprit_model::{
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::{NativeReadContext, SourcePartition};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FullTextPopulationCase {
-    Processing,
-    Stopped,
-    Aborted,
-    UnknownStatus,
-    NativeNull,
-    Partial,
-    Empty,
-    Denied,
-    Unsupported,
-}
-impl FullTextPopulationCase {
-    pub const ALL: [Self; 9] = [
-        Self::Processing,
-        Self::Stopped,
-        Self::Aborted,
-        Self::UnknownStatus,
-        Self::NativeNull,
-        Self::Partial,
-        Self::Empty,
-        Self::Denied,
-        Self::Unsupported,
-    ];
-}
+pub use crate::fixture_admission::cases::FullTextPopulationCase;
+
 pub fn full_text_population_evidence(case: FullTextPopulationCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let context = NativeReadContext {
         target: DatabaseIdentity::server(

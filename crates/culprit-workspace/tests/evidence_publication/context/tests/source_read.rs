@@ -6,7 +6,9 @@ use culprit_protocol::{CollectionTarget, SourcePartition};
 
 #[test]
 fn source_read_public_context_keeps_only_snapshot_and_opaque_question_execution_keys() {
-    let mut source = culprit_workspace::capture_fixtures::investigations::compiler_admission::compiler_admission_investigation_fixture().baseline_source;
+    let mut source =
+        crate::capture_fixtures::investigations::compiler_admission::compiler_admission_investigation_fixture()
+            .baseline_source;
     let CollectionTarget::Database(database) = &mut source.target else { panic!() };
     database.incarnation = Some("private-source-read-logical-database".into());
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else { panic!() };

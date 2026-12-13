@@ -1,44 +1,9 @@
 //! One real capture owner for local-original consumer conformance. It does not contact a database.
 
-use crate::capture_fixtures::{
-    activity::activity_evidence_cases,
-    backup_history::{BackupHistoryCase, backup_history_evidence},
-    cdc::{CdcCase, cdc_evidence},
-    change_feed::{ChangeFeedCase, change_feed_evidence},
-    columnstore_rowgroups::{ColumnstoreRowgroupCase, columnstore_rowgroup_evidence},
-    completed_spills::completed_spill_evidence_cases,
-    configured_log_rates::configured_log_rate_evidence_cases,
-    connection_outcomes::connection_outcome_evidence_cases,
-    current_request_work::current_request_work_evidence_cases,
-    database_properties::{DatabasePropertiesCase, database_properties_evidence},
-    full_text_populations::{FullTextPopulationCase, full_text_population_evidence},
-    galera::{GaleraCase, galera_evidence},
-    group_replication::{GroupReplicationCase, group_replication_evidence},
-    index_configuration::{IndexConfigurationCase, index_configuration_evidence},
-    indexed_views::{IndexedViewsCase, indexed_views_evidence},
-    instance_resources::schedulers::{SchedulerCase, instance_resource_scheduler_evidence},
-    jobs::{JobsCase, jobs_evidence},
-    maintenance_progress::maintenance_progress_evidence_cases,
-    page_server_reads::page_server_read_evidence_cases,
-    performance_counters::{PerformanceCounterCase, performance_counter_evidence},
-    pool_settings::{PoolSettingsCase, pool_settings_evidence},
-    query_compilation_evidence,
-    replication::{ReplicationCase, replication_evidence},
-    request_memory::request_memory_evidence_cases,
-    source_overhead::native_source_overhead_read_metrics,
-    statement_work::statement_work_evidence_cases,
-    storage::{StorageCase, storage_evidence},
-    suspect_pages::{SuspectPageHistoryCase, suspect_page_history_evidence},
-    table_full_text::{TableFullTextCase, table_full_text_evidence},
-    table_memory::{TableMemoryCase, table_memory_evidence},
-    table_temporal::{TableTemporalCase, table_temporal_evidence},
-    task_space::task_space_evidence_cases,
-    tempdb_metadata_memory::{TempdbMetadataMemoryCase, tempdb_metadata_memory_evidence},
-    wait_counters::{PoolWaitCounterCase, pool_wait_counter_evidence},
-};
 use crate::collector::capture;
 use crate::collector::capture::SourceFactory;
 use crate::collector::outbox::Outbox;
+use crate::fixture_admission::{cases::*, recorded::*};
 use culprit_core::telemetry::*;
 use culprit_model::{coverage::StateSourceCoverage, plan::digest, time::SourceContinuity};
 use culprit_protocol::{
@@ -91,8 +56,8 @@ pub fn local_snapshot_evidence_cases() -> Vec<LocalSnapshotCase> {
         case("index_configuration", index_configuration_evidence(IndexConfigurationCase::Mixed)),
         case("indexed_views", indexed_views_evidence(IndexedViewsCase::Present)),
         case("compilation", query_compilation_evidence()),
-        case("configured_log_rates", configured_log_rate_evidence_cases().remove(0)),
-        case("connection_outcomes", connection_outcome_evidence_cases().remove(0)),
+        case("configured_log_rates", configured_log_rate_original()),
+        case("connection_outcomes", connection_outcome_original()),
         case("jobs", jobs_evidence(JobsCase::Failed)),
         case("cdc", cdc_evidence(CdcCase::ErrorAndProgress)),
         case("change_feed", change_feed_evidence(ChangeFeedCase::ProgressAndError)),
@@ -102,12 +67,9 @@ pub fn local_snapshot_evidence_cases() -> Vec<LocalSnapshotCase> {
         case("request_memory", request_memory_evidence_cases().remove(0)),
         case("task_space", task_space_evidence_cases().remove(0)),
         case("current_request_work", current_request_work_evidence_cases().remove(0)),
-        case("statement_work", statement_work_evidence_cases().remove(0)),
-        case("maintenance_progress", maintenance_progress_evidence_cases().remove(0)),
-        case(
-            "completed_spills",
-            completed_spill_evidence_cases().into_iter().find(|case| case.name == "recorded_spills").unwrap().runtime,
-        ),
+        case("statement_work", statement_work_original()),
+        case("maintenance_progress", maintenance_progress_original()),
+        case("completed_spills", recorded_spills()),
         case("storage", storage_evidence(StorageCase::Exact)),
         case("pool_settings", pool_settings_evidence(PoolSettingsCase::Exact)),
         case("wait_counters", pool_wait_counter_evidence(PoolWaitCounterCase::GeneralPurpose)),

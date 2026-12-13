@@ -1,9 +1,9 @@
 use super::fixture::Fixture;
+use crate::capture_fixtures::page_server_reads::page_server_read_evidence_cases;
+use crate::capture_fixtures::query_cohorts::assert_query_cohort_capture;
 use culprit_core::telemetry::*;
 use culprit_model::{CaptureIdentity, CaptureRevision, error_detail::DeliveryProblem, identity::NativeIdentity};
 use culprit_model::{derived_diagnosis::CollectedAnalysisLimit, error::ErrorDetail};
-use culprit_workspace::capture_fixtures::page_server_reads::page_server_read_evidence_cases;
-use culprit_workspace::capture_fixtures::query_cohorts::assert_query_cohort_capture;
 
 const COLLECTED_FROM: &str = "2020-01-01T06:59:54.123456789Z";
 const COLLECTED_UNTIL: &str = "2020-01-01T06:59:55.123456790Z";
