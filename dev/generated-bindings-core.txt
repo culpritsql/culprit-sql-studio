@@ -86,7 +86,6 @@ ObjectDefinitionRecord.ts Observation.ts ObservationBody.ts ObservedProbeAttempt
 ObservedScanAttempt.ts OpenTransaction.ts
 NativeDetail.ts ReportSection.ts SectionSet.ts SharedDetail.ts OriginalObservationVerdict.ts
 OutboxEntry.ts OutboxStatus.ts
-ParallelWorkerCounts.ts
 PlanHistory.ts PlanIndexUse.ts
 PopulationSnapshots.ts PostgresAnswer.ts
 PostgresCopyWorkObservation.ts
@@ -134,7 +133,6 @@ StatementCounterSnapshot.ts StatementEvidence.ts
 StatementGrantSnapshot.ts
 StatementQuote.ts
 StatementRuntimeDistribution.ts
-StatementWorkBaseline.ts
 Subject.ts SubjectKind.ts SuspectPageRow.ts SuspectPagesScope.ts
 TableDdl.ts TableDdlItem.ts
 TableStat.ts TableStorage.ts
