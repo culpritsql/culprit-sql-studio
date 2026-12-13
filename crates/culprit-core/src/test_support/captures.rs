@@ -1,6 +1,5 @@
 //! Minimal recorded inputs for Core tests that need private interpretation or admission.
-use crate::telemetry::{CollectionDescription, NativeRange, ObservationReferences, TelemetryRecord};
-use culprit_protocol::ReferenceCoverage;
+use crate::telemetry::{CollectionDescription, TelemetryRecord};
 
 type Original = (CollectionDescription, Vec<TelemetryRecord>);
 
@@ -80,19 +79,4 @@ sample!(check_constraints, Original);
 sample!(relational_input, Original);
 sample!(blocking_context, Original);
 
-pub(crate) struct NativeCases;
-
-impl culprit_evidence::analytical::test_support::retained::FixtureBinding for NativeCases {
-    type Domain = NativeRange;
-
-    fn owner(id: &culprit_model::EngineId) -> culprit_model::ResolvedEngine {
-        culprit_portable_roster::builtin_subset(std::slice::from_ref(id)).unwrap().require(id).unwrap()
-    }
-
-    fn references(source: &CollectionDescription, records: &[TelemetryRecord]) -> ReferenceCoverage {
-        records.iter().collect::<ObservationReferences>().coverage(true, Some(source))
-    }
-}
-
-pub(crate) type ReadOnlyFixture = culprit_evidence::analytical::test_support::read_only::ReadOnlyFixture<NativeCases>;
-pub(crate) type Recovery = culprit_evidence::analytical::test_support::retained::Recovery<NativeCases>;
+pub(crate) use crate::telemetry::fixture::{ReadOnlyFixture, Recovery};

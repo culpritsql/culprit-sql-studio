@@ -6,6 +6,9 @@ use serde::Serialize;
 
 use culprit_protocol::{EXPORT_FORMAT_VERSION, REPRESENTATION_VERSION, batch_id};
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod fixture;
+
 impl CollectionDescription {
     /// Stable grouping for the latest complete observation set. Captured scopes retain native generations.
     pub fn logical_source_id(&self) -> Result<String> {
@@ -191,6 +194,15 @@ impl TelemetryRecord {
         profile: &culprit_model::Profile,
     ) -> Result<ExportedRecord> {
         Self::check_record_owner(source, &record, profile.id)?;
+        Self::encode(source, capture, record, profile)
+    }
+
+    fn encode(
+        source: &CollectionDescription,
+        capture: &CaptureIdentity,
+        record: TelemetryRecord,
+        profile: &culprit_model::Profile,
+    ) -> Result<ExportedRecord> {
         if !source.partition_is_consistent() {
             return Err(Self::invalid_source_partition());
         }
