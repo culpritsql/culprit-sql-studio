@@ -71,3 +71,43 @@ test("Each tab keeps its own text and undo history while another is shown", asyn
   await page.getByRole("tab", { name: "Query 2" }).click();
   await expect(page.locator(".cm-content")).toContainText("SELECT 2 AS second");
 });
+
+test("the desktop editor action retires the previous query and retries only the selected draft", async ({ page }) => {
+  await openConnection(page, "pg-demo");
+  await page.evaluate(async () => {
+    const apiPath = "/src/lib/api.ts";
+    const editorPath = "/src/lib/api/editor.ts";
+    const { api } = await import(apiPath) as typeof import("../src/lib/api");
+    const { desktopEditor } = await import(editorPath) as typeof import("../src/lib/api/editor");
+    const client = await api();
+    const seen: unknown[] = [];
+    const desktop = desktopEditor(async <T>(command: string, args?: Record<string, unknown>) => {
+      if (command !== "prepare_captured_query" || args?.engine !== "postgres") throw new Error("Unexpected adapter request");
+      seen.push(args.text);
+      if (seen.length === 1) {
+        document.body.dataset.draft = "started";
+        await new Promise<void>((resolve) => window.addEventListener("release-draft", () => resolve(), { once: true }));
+        document.body.dataset.draft = "retired";
+      } else if (seen.length === 2) {
+        throw { message: "Draft unavailable", code: "internal", hint: null };
+      }
+      const current = args.text === seen[1] && args.text !== seen[0];
+      const body = current ? "SELECT 2 AS current_draft" : "SELECT 1 AS stale_draft";
+      return { body, parameters: null, substituted: false, placeholders: 0, can_open: true } as T;
+    });
+    client.prepareCapturedQuery = desktop.prepareCapturedQuery;
+  });
+
+  await page.keyboard.press("3");
+  await expect(page.locator("body")).toHaveAttribute("data-draft", "started");
+  await page.locator("tr.row:not(.selected) .col-query").first().click();
+  const toolbar = page.locator(".query-detail .crumbs");
+  await toolbar.getByTitle("Draft unavailable").click();
+  const open = toolbar.getByRole("button", { name: "Open in editor" });
+  await expect(open).toBeVisible();
+  await page.evaluate(() => { window.dispatchEvent(new Event("release-draft")); });
+  await expect(page.locator("body")).toHaveAttribute("data-draft", "retired");
+  await open.click();
+  await expect(section(page)).toHaveText("Editor");
+  await expect(page.locator(".cm-content")).toContainText("SELECT 2 AS current_draft");
+});

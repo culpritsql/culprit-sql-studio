@@ -1,0 +1,210 @@
+//! Driver-free contract between declared SQL Server reads and one owned native session.
+//!
+//! The driver controls transport, cancellation and observation. A reader sees the admitted profile,
+//! typed parameters, strict rows and settlement of the original connection.
+use crate::{
+    row::{NativeRow, integer, invalid_data, text},
+    sql_parameter::SqlParameter,
+};
+use culprit_model::{Error, ErrorCode, ErrorDetail, Result, time::canonical_time};
+use culprit_protocol::CollectionStop;
+
+/// Maximum records a single point family may buffer on one session.
+pub const MAX_BUFFERED_FAMILY_ROWS: usize = 10_000;
+
+/// A complete bounded observation whose owner must be confirmed on the original session.
+#[async_trait::async_trait]
+pub trait FrozenDeclaration: Send + Sync {
+    type Frame: Send;
+    fn binding(&self) -> Option<&dyn culprit_protocol::text_query::ReadBinding> {
+        None
+    }
+    /// Recheck authority before publishing a buffered page, even when no further query is required.
+    fn check_lifetime<S: SqlServerSession>(&self, io: &S) -> Result<()> {
+        if let Some(binding) = self.binding() {
+            binding.check_connection(io.connection_generation())?;
+        }
+        Ok(())
+    }
+    async fn observe<S: SqlServerSession>(&mut self, io: &mut S) -> Result<Self::Frame>;
+    async fn verify<S: SqlServerSession>(&self, io: &mut S) -> Result<bool>;
+}
+
+/// Bound arguments and transport cap of a single declared native stream.
+pub struct StreamQuery {
+    pub sql: String,
+    pub parameters: Vec<SqlParameter>,
+    pub row_limit: usize,
+}
+
+/// A single bounded stream together with its layout, row decoder and final scope check.
+#[async_trait::async_trait]
+pub trait StreamDeclaration: Send + Sync {
+    type Header: Send + Sync;
+    type Row: Send;
+    async fn describe<S: SqlServerSession>(&mut self, io: &mut S) -> Result<Self::Header>;
+    /// An absent statement is a native not-applicable result, distinct from an empty stream.
+    async fn begin<S: SqlServerSession>(&self, io: &mut S) -> Result<Option<StreamQuery>>;
+    fn decode(&mut self, rows: &[NativeRow]) -> Result<Vec<Self::Row>>;
+    async fn recheck<S: SqlServerSession>(
+        &self,
+        io: &mut S,
+    ) -> Result<culprit_protocol::SnapshotRecheck<std::convert::Infallible>>;
+}
+
+#[derive(Debug)]
+pub enum ReadError {
+    Source(Error),
+    Stopped(CollectionStop),
+}
+
+impl From<Error> for ReadError {
+    fn from(error: Error) -> Self {
+        Self::Source(error)
+    }
+}
+
+impl ReadError {
+    pub fn into_error(self) -> Error {
+        match self {
+            Self::Source(error) => error,
+            Self::Stopped(reason) => reason.error(),
+        }
+    }
+}
+
+pub type ReadResult<T> = std::result::Result<T, ReadError>;
+
+/// Safety, ownership and whole-read budget failures forbid follow-up SQL. A completed source-specific error
+/// remains an independent coverage gap. RowLimit can be a per-source overflow witness; the enclosing owner must
+/// separately stop when its total snapshot row budget is exhausted.
+pub fn stops_remaining_reads(error: &Error) -> bool {
+    matches!(error.code, ErrorCode::Timeout | ErrorCode::ConnectionFailed | ErrorCode::AuthFailed)
+        || matches!(
+            error.detail,
+            Some(ErrorDetail::CollectionStopped(
+                CollectionStop::Cancelled
+                    | CollectionStop::CancellationUnconfirmed
+                    | CollectionStop::TimedOut
+                    | CollectionStop::QueryLimit
+                    | CollectionStop::ByteLimit
+                    | CollectionStop::PageLimit
+                    | CollectionStop::Pressure
+                    | CollectionStop::PressureUnavailable
+                    | CollectionStop::SourceChanged
+            ))
+        )
+}
+
+pub fn source_failure(source: String, error: Error) -> Result<culprit_model::StateSourceCoverage> {
+    let stopped = CollectionStop::from_error(&error);
+    if stops_remaining_reads(&error) {
+        return Err(error);
+    }
+    Ok(culprit_model::StateSourceCoverage::unavailable(source, error.code, Some(stopped)))
+}
+
+#[async_trait::async_trait]
+pub trait SqlServerSession: Send {
+    /// Report original-socket work to the transport's accounting owner when observation is enabled.
+    fn observe_session_work(&mut self, _observation: crate::session_work::Observation) {}
+    fn engine(&self) -> culprit_model::ResolvedEngine;
+    async fn query(&mut self, sql: &str, parameters: Vec<SqlParameter>, row_limit: usize)
+    -> ReadResult<Vec<NativeRow>>;
+    fn queries(&self) -> u32;
+    /// Currently owned transport generation, not the last acquisition counter. None before first acquisition,
+    /// after retirement/return, or when ownership is uncertain. An unsettled original task retains its owner;
+    /// callers must still await that task and source completion. This is no native server/counter identity.
+    fn connection_generation(&self) -> Option<u64> {
+        None
+    }
+    async fn close(&mut self) -> culprit_protocol::SourceShutdown;
+}
+
+/// Consecutive native reads share a stop condition. Passing an unpolled future
+/// allows the series to skip dispatch entirely after cancellation or owner loss.
+#[cfg(feature = "plan-codecs")]
+#[derive(Default)]
+pub(crate) struct ReadSeries {
+    stopped: Option<Error>,
+}
+
+#[cfg(feature = "plan-codecs")]
+impl ReadSeries {
+    pub fn stopped(&self) -> bool {
+        self.stopped.is_some()
+    }
+
+    pub async fn read<T>(&mut self, pending: impl Future<Output = Result<T>>) -> Result<T> {
+        if let Some(error) = &self.stopped {
+            return Err(error.clone());
+        }
+        let result = pending.await;
+        if let Err(error) = &result
+            && stops_remaining_reads(error)
+        {
+            self.stopped = Some(error.clone());
+        }
+        result
+    }
+}
+
+/// Adapt the engine session's close fence to the lower read contract.
+struct ReadSettlement<'a, R>(&'a mut R);
+
+#[async_trait::async_trait]
+impl<R: SqlServerSession> culprit_protocol::SettledSession for ReadSettlement<'_, R> {
+    fn generation(&self) -> Option<u64> {
+        self.0.connection_generation()
+    }
+
+    async fn settle_session(&mut self) -> culprit_protocol::SourceShutdown {
+        self.0.close().await
+    }
+}
+
+pub(crate) async fn settle(reader: &mut impl SqlServerSession) -> culprit_protocol::SourceShutdown {
+    culprit_protocol::SettledSession::settle_session(&mut ReadSettlement(reader)).await
+}
+
+/// An unsettled session cannot publish evidence, even if its query already returned rows.
+pub async fn finish<T>(reader: &mut impl SqlServerSession, result: Result<T>) -> Result<T> {
+    culprit_protocol::confirm_shutdown(settle(reader).await, result)
+}
+
+const APPLICATION_ROWS: usize = 10_000;
+
+pub async fn rows<R: SqlServerSession>(reader: &mut R, sql: &str) -> Result<Vec<NativeRow>> {
+    bounded_rows(reader, sql, vec![], APPLICATION_ROWS).await
+}
+
+/// Reserve one lookahead row so that a partial result is never published as a complete read.
+pub async fn bounded_rows(
+    reader: &mut impl SqlServerSession,
+    sql: &str,
+    parameters: Vec<SqlParameter>,
+    limit: usize,
+) -> Result<Vec<NativeRow>> {
+    let lookahead = limit.checked_add(1).ok_or_else(|| CollectionStop::RowLimit.error())?;
+    let rows = reader.query(sql, parameters, lookahead).await.map_err(ReadError::into_error)?;
+    if rows.len() > limit {
+        return Err(CollectionStop::RowLimit.error());
+    }
+    Ok(rows)
+}
+pub async fn one<R: SqlServerSession>(reader: &mut R, sql: &str) -> Result<NativeRow> {
+    let mut rows = reader.query(sql, vec![], 2).await.map_err(ReadError::into_error)?;
+    if rows.len() != 1 {
+        return Err(invalid_data());
+    }
+    Ok(rows.remove(0))
+}
+
+pub const CLOCK: &str = r#"SELECT /* culprit */ CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at,
+ HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION') AS metadata_visibility"#;
+
+pub async fn clock<R: SqlServerSession>(reader: &mut R) -> Result<(String, bool)> {
+    let rows = reader.query(CLOCK, vec![], 1).await.map_err(ReadError::into_error)?;
+    let row = rows.first().ok_or_else(invalid_data)?;
+    Ok((canonical_time(&text(row, "observed_at")?)?, integer(row, "metadata_visibility")? == 1))
+}

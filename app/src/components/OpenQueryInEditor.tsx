@@ -1,0 +1,38 @@
+import { SquarePen } from "lucide-react";
+import { useMemo } from "react";
+import type { QueryStat } from "../lib/report-workload";
+import type { Engine } from "../gen/Engine";
+import { api, isArchiveWeb } from "../lib/api";
+import { capturedEditorInput, editorDraft } from "../lib/editor-sql";
+import { t } from "../lib/i18n";
+import { setState } from "../lib/store";
+import { useResource } from "../lib/use-resource";
+
+interface Props {
+  engine: Engine;
+  query: QueryStat | string;
+  small?: boolean;
+}
+
+/** The action belongs only to the currently visible query and its approved draft. */
+export function OpenQueryInEditor({ engine, query, small }: Props) {
+  const input = useMemo(() => isArchiveWeb() ? null : capturedEditorInput(engine, query), [engine, query]);
+  const draft = useResource(input, async ({ engine, text, parameters, compiled }, signal) => {
+    const client = await api();
+    signal.throwIfAborted();
+    return client.prepareCapturedQuery(engine, text, parameters, compiled);
+  });
+  const className = small ? "btn small" : "btn";
+  if (draft.status === "error") {
+    return <button type="button" className={className} title={draft.error.message} onClick={draft.reload}>
+      {t("ui.common.try_again")}
+    </button>;
+  }
+  if (!input || draft.status !== "ready" || !draft.value.can_open) return null;
+  const open = () => setState({ view: "editor", editorSql: editorDraft(draft.value, input.compiled) });
+  return (
+    <button type="button" className={className} onClick={open}>
+      <SquarePen size={small ? 12 : 13} /> {t("ui.common.open_in_editor")}
+    </button>
+  );
+}

@@ -1,0 +1,128 @@
+//! Native discovery, observed population membership and final evidence carry different authority.
+use super::{NativeLayout, NativeRow, Result, RuntimePopulationCatalog, invalid_data};
+use crate::{
+    database_identity::GovernanceProjection,
+    query_store::{replicas::Catalog, window::FrozenWindow},
+};
+
+pub(super) enum Profile {
+    Requested(GovernanceProjection),
+    Read { layout: NativeLayout, projection: Result<GovernanceProjection> },
+}
+
+impl Profile {
+    pub(super) fn observe(&mut self, row: &NativeRow) -> Result<NativeLayout> {
+        let Self::Requested(request) = *self else { return Err(invalid_data()) };
+        let layout = NativeLayout::decode(row)?;
+        let projection = match request {
+            GovernanceProjection::Identity => Ok(GovernanceProjection::Identity),
+            GovernanceProjection::ConfiguredLogRates => crate::resources::log_rates::capability(row)
+                .map(|available| if available { request } else { GovernanceProjection::Identity }),
+        };
+        *self = Self::Read { layout, projection };
+        Ok(layout)
+    }
+
+    pub(super) fn observed(&self) -> Option<NativeLayout> {
+        match self {
+            Self::Requested(_) => None,
+            Self::Read { layout, .. } => Some(*layout),
+        }
+    }
+
+    /// Failure of an optional projection must not discard an otherwise usable identity.
+    pub(super) fn projection(&self) -> GovernanceProjection {
+        match self {
+            Self::Requested(request) => *request,
+            Self::Read { projection, .. } => projection.as_ref().copied().unwrap_or(GovernanceProjection::Identity),
+        }
+    }
+
+    pub(super) fn admits_log_rates(&self) -> Result<bool> {
+        match self {
+            Self::Requested(_) => Ok(false),
+            Self::Read { projection, .. } => projection
+                .as_ref()
+                .map(|detail| *detail == GovernanceProjection::ConfiguredLogRates)
+                .map_err(Clone::clone),
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) enum Membership {
+    #[default]
+    Undiscovered,
+    Unpartitioned(RuntimePopulationCatalog),
+    Declared {
+        original: Catalog,
+        catalog: RuntimePopulationCatalog,
+    },
+    AwaitingSummaries,
+    Observed(RuntimePopulationCatalog),
+}
+
+impl Membership {
+    pub(super) fn from_replicas(original: Catalog) -> Result<Self> {
+        let catalog = original.population_catalog()?;
+        Ok(Self::Declared { original, catalog })
+    }
+
+    pub(super) fn catalog(&self) -> Option<&RuntimePopulationCatalog> {
+        match self {
+            Self::Undiscovered | Self::AwaitingSummaries => None,
+            Self::Unpartitioned(catalog) | Self::Observed(catalog) | Self::Declared { catalog, .. } => Some(catalog),
+        }
+    }
+
+    pub(super) fn original(&self) -> Option<&Catalog> {
+        match self {
+            Self::Declared { original, .. } => Some(original),
+            _ => None,
+        }
+    }
+
+    /// A genuinely empty replica catalog requires a complete runtime summary.
+    pub(super) fn relies_on_summaries(&self) -> bool {
+        matches!(self, Self::AwaitingSummaries | Self::Observed(_))
+    }
+}
+
+/// A verified window alone may supply optional governance evidence. Rechecking it
+/// withdraws that authority before the first await, including on cancellation.
+#[derive(Default)]
+pub(super) enum Window {
+    #[default]
+    Unread,
+    Provisional(FrozenWindow),
+    Verified(FrozenWindow),
+}
+
+impl Window {
+    pub(super) fn current(&self) -> Option<&FrozenWindow> {
+        match self {
+            Self::Unread => None,
+            Self::Provisional(window) | Self::Verified(window) => Some(window),
+        }
+    }
+
+    pub(super) fn verified(&self) -> Option<&FrozenWindow> {
+        if let Self::Verified(window) = self { Some(window) } else { None }
+    }
+
+    pub(super) fn withdraw(&mut self) -> Option<&mut FrozenWindow> {
+        if let Self::Verified(window) = self {
+            *self = Self::Provisional(window.clone());
+        }
+        match self {
+            Self::Provisional(window) => Some(window),
+            _ => None,
+        }
+    }
+
+    pub(super) fn invalidate(&mut self) {
+        if let Some(window) = self.withdraw() {
+            window.invalidate_endpoint();
+        }
+    }
+}

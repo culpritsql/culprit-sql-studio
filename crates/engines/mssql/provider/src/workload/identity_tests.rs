@@ -1,4 +1,5 @@
 use super::*;
+use crate::read::SqlServerSession;
 use crate::{
     query_store::{
         Reader,
@@ -191,32 +192,6 @@ async fn original_runtime_identity_authorizes_definition_plan_and_same_populatio
     assert_eq!(result.workload.window_end.as_deref(), Some("2020-01-01T07:00:00Z"));
     assert_eq!(reader.queries(), 11, "outcomes and log volume require no later runtime read");
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-}
-
-#[test]
-fn cache_aggregates_cannot_acquire_a_query_store_identity_from_a_shape_or_representative_plan() {
-    let query = QueryAgg {
-        query_id: "0x0123456789ABCDEF".into(),
-        identity: None,
-        plans: vec![PlanAgg {
-            plan_id: "0x0123456789ABCDEF".into(),
-            executions: 2.0,
-            total_ms: 4.0,
-            ..Default::default()
-        }],
-    };
-    let stat = to_query_stat(
-        &query,
-        None,
-        Some(culprit_mssql_knowledge::plan_capture::parse(PLAN).unwrap()),
-        Vec::new(),
-        culprit_mssql_portable::PROFILE.grammar(),
-    );
-    assert!(stat.native_identity.is_none());
-    assert!(stat.native_plan_identity.is_none());
-    assert!(stat.plans[0].native_identity.is_none());
-    assert_eq!(stat.executions, 2.0);
-    assert_eq!(stat.total_time_ms, 4.0);
 }
 
 #[tokio::test]

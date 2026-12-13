@@ -2,7 +2,7 @@ import { IoHeader, IoRow } from "../../components/EvidenceLayout";
 import type { Finding } from "../../gen/Finding";
 import { count, duration, when } from "../../lib/format";
 import { key, t } from "../../lib/i18n";
-import type { FindingEvidenceProps } from "../engine-registry";
+import type { FindingEvidenceProps } from "../../components/BeyondTime";
 
 /** The metric the lock-escalations check counts new escalations under, when an earlier scan is there to compare with. */
 const ESCALATIONS_SINCE = key("check.lock_escalations.metric.since_previous");

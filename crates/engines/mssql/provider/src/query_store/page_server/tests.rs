@@ -9,7 +9,7 @@ use crate::{
             tests::{azure_row, layout_row},
         },
     },
-    read::NativeRead,
+    read::SqlServerSession,
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
@@ -151,7 +151,7 @@ fn mixed_fragments_keep_no_representative_last_or_unqualified_outcome_average() 
 
 #[test]
 fn native_templates_bound_capability_and_preserve_existing_membership_without_unqualified_column_references() {
-    let metadata = availability!();
+    let metadata = AVAILABILITY;
     assert!(metadata.contains("object_id=OBJECT_ID(N'sys.query_store_runtime_stats')"));
     assert!(metadata.contains("WHEN DATABASEPROPERTYEX(DB_NAME(),'Edition') IS NULL THEN 2"));
     assert!(metadata.contains("=5 THEN 1 ELSE 3 END ELSE 2 END"));

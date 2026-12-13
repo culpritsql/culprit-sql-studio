@@ -1,4 +1,5 @@
 use super::*;
+use crate::read::SqlServerSession;
 use crate::{
     activity::database_context::tests::row,
     instance::test_support::{epoch, metadata},
@@ -20,14 +21,7 @@ fn reader_budget() -> CollectionBudget {
 }
 
 fn native_reader(io: FakeRead, budget: &CollectionBudget) -> Reader<FakeRead> {
-    Reader {
-        io,
-        host: "fixture.invalid".into(),
-        port: 1433,
-        limit: budget.max_snapshot_rows as usize,
-        owner: None,
-        replica_authority: None,
-    }
+    Reader::bind(io, Capture::new(budget.max_snapshot_rows as usize, "fixture.invalid".into(), 1433))
 }
 
 fn authority(edition: i64, at: &str) -> Vec<ReadResult<Vec<Rec>>> {
@@ -167,10 +161,10 @@ async fn changed_native_generations_or_roles_refuse_the_frame_without_a_fresh_fa
         let mut reader = native_reader(FakeRead::new(replies), &reader_budget());
         let error = reader.observe().await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged, "{field}");
-        assert_eq!(reader.io.calls.len(), 8);
+        assert_eq!(reader.session().calls.len(), 8);
         assert_eq!(
             reader
-                .io
+                .session()
                 .calls
                 .iter()
                 .filter(|call| call.sql.contains("FROM sys.dm_hadr_database_replica_states drs"))
@@ -178,7 +172,7 @@ async fn changed_native_generations_or_roles_refuse_the_frame_without_a_fresh_fa
             1
         );
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-        assert_eq!(reader.io.closed, 1);
+        assert_eq!(reader.session().closed, 1);
     }
 }
 
@@ -206,8 +200,8 @@ async fn caller_query_budget_stops_replication_without_post_read_native_work() {
         let mut reader = native_reader(FakeRead::new(replies).with_query_limit(allowed), &reader_budget());
         let error = reader.observe().await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
-        assert_eq!(reader.io.calls.len() as u32, allowed);
-        assert!(reader.owner.is_none());
+        assert_eq!(reader.session().calls.len() as u32, allowed);
+        assert!(reader.verify().await.is_err());
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -227,11 +221,11 @@ async fn cancelled_native_reads_never_publish_a_partial_frame_or_start_a_second_
         let mut reader = native_reader(io, &reader_budget());
         let error = reader.observe().await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), stop);
-        assert_eq!(reader.io.calls.len(), 5);
-        assert!(reader.owner.is_none());
-        assert!(!reader.io.calls.iter().any(|call| call.sql.contains("sys.dm_geo_replication_link_status")));
+        assert_eq!(reader.session().calls.len(), 5);
+        assert!(reader.verify().await.is_err());
+        assert!(!reader.session().calls.iter().any(|call| call.sql.contains("sys.dm_geo_replication_link_status")));
         assert_eq!(reader.close().await, shutdown);
-        assert_eq!(reader.io.closed, 1);
+        assert_eq!(reader.session().closed, 1);
     }
 }
 
@@ -429,7 +423,24 @@ async fn a_later_local_state_clock_cannot_regress_behind_the_preceding_topology_
     replies.push(Ok(vec![replace(&local(), &[("observed_at", Val::Text("2020-01-01T06:01:59.5Z".into()))])]));
     let mut reader = native_reader(FakeRead::new(replies), &reader_budget());
     assert_eq!(CollectionStop::from_error(&reader.observe().await.err().unwrap()), CollectionStop::SourceChanged);
-    assert_eq!(reader.io.queries(), 7);
-    assert!(reader.owner.is_none());
+    assert_eq!(reader.session().queries(), 7);
+    assert!(reader.verify().await.is_err());
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn failed_replication_retry_cannot_verify_the_previous_frames_owner() {
+    let mut replies = authority(3, BEFORE);
+    replies.extend([Ok(vec![layout(Val::Int(1), 1)]), Ok(vec![primary(), availability()])]);
+    replies.extend(recheck(3, AFTER));
+    replies.extend(recheck(3, FINAL));
+    replies.push(Err(ReadError::Stopped(CollectionStop::TimedOut)));
+    let mut reader = native_reader(FakeRead::new(replies), &reader_budget());
+    reader.observe().await.unwrap();
+    assert!(reader.verify().await.unwrap());
+    assert!(reader.observe().await.is_err());
+    let count = reader.query_count();
+    assert!(reader.verify().await.is_err());
+    assert_eq!(reader.query_count(), count);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }

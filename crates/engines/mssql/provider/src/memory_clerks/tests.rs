@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    read::NativeRead,
+    read::SqlServerSession,
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
@@ -48,11 +48,11 @@ fn every_declared_dimension_has_one_projection_decode_and_native_provenance() {
     let sample = decode(&row()).unwrap();
     assert_eq!(FIELDS.len(), 9);
     for field in FIELDS {
-        assert_eq!(sql.matches(&format!(" AS {}", field.key)).count(), 1, "one field alias for {}", field.key);
-        if !matches!(field.aggregation, Aggregation::Count) {
+        assert_eq!(sql.matches(&format!(" AS {}", field.key())).count(), 1, "one field alias for {}", field.key());
+        if !field.counts_rows() {
             assert!(field.projection().contains(&format!("COUNT_BIG({})=COUNT_BIG(*)", field.column())));
         }
-        if let Some(counter) = sample.counters.iter().find(|counter| counter.key == field.key) {
+        if let Some(counter) = sample.counters.iter().find(|counter| counter.key == field.key()) {
             assert_eq!(counter.native_name, field.column());
             assert_eq!(counter.native_object, NATIVE_OBJECT);
         }

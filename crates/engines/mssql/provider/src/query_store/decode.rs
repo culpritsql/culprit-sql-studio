@@ -1,12 +1,13 @@
-pub(crate) use crate::read::{integer, invalid_data as malformed, text};
-pub(crate) use culprit_mssql_knowledge::query_store::identity::{
-    plan_identity, plan_identity_for_query, prefixed_query_identity, query_identity,
-};
-pub(crate) const SQL_SERVER_PAGE_BYTES: u32 =
-    culprit_mssql_knowledge::query_store::page_server_reads::PageServerReadStatistics::BYTES_PER_PAGE;
+#[cfg(test)]
+use crate::read::integer;
+#[cfg(test)]
+pub(crate) use culprit_mssql_knowledge::query_store::identity::plan_identity;
+#[cfg(test)]
+pub(crate) use culprit_mssql_knowledge::query_store::identity::prefixed_query_identity;
+pub(crate) use culprit_mssql_knowledge::query_store::identity::query_identity;
 
 #[cfg(test)]
-use crate::{read::required_nonnegative_number as number, value::Rec};
+use crate::value::Rec;
 #[cfg(test)]
 use culprit_model::{
     Result,
@@ -14,6 +15,8 @@ use culprit_model::{
 };
 #[cfg(test)]
 use culprit_mssql_knowledge::query_store::fragment::QueryStoreFragment;
+#[cfg(test)]
+use culprit_mssql_knowledge::row::required_nonnegative_number as number;
 #[cfg(test)]
 use culprit_protocol::TelemetryStream;
 

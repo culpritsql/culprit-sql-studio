@@ -1,10 +1,40 @@
 //! SQL Server logical/physical database authority and fixed governance projections.
+pub mod acquisition;
+pub mod catalog;
+pub mod profile;
 use crate::resources::log_rates;
 use crate::row::{NativeRow, database_writable, integer, invalid_data, optional_text, text};
+use crate::session::{ReadError, SqlServerSession};
 use culprit_model::{DatabaseIdentity, Result};
 use culprit_protocol::CollectionStop;
 
-pub(crate) const AZURE_SQL_DATABASE_EDITION: i64 = 5;
+/// Existing collector identity admission stays strict even though ordinary history can retain unknown identity.
+#[derive(Debug)]
+pub struct GovernanceRead {
+    pub context: DatabaseAuthority,
+    pub configured_log_rates: Result<Option<crate::resources::log_rates::ConfiguredLogRateLimits>>,
+}
+
+pub async fn read_azure(reader: &mut impl SqlServerSession) -> Result<DatabaseAuthority> {
+    Ok(read_azure_detail(reader, GovernanceProjection::Identity).await?.context)
+}
+
+pub async fn read_azure_detail(
+    reader: &mut impl SqlServerSession,
+    detail: GovernanceProjection,
+) -> Result<GovernanceRead> {
+    let rows = reader.query(&azure_query_detail(detail), vec![], 2).await.map_err(ReadError::into_error)?;
+    let [row] = rows.as_slice() else { return Err(invalid_data()) };
+    let context = DatabaseAuthority::from_governance(row)?;
+    let configured_log_rates = if detail == GovernanceProjection::ConfiguredLogRates {
+        context.configured_log_rates(row, "configured_log_observed_at")
+    } else {
+        Ok(None)
+    };
+    Ok(GovernanceRead { context, configured_log_rates })
+}
+
+pub(crate) const AZURE_SQL_DATABASE_EDITION: i64 = crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum GovernanceProjection {
@@ -64,6 +94,12 @@ impl DatabaseAuthority {
             return Err(invalid_data());
         }
         Ok(context)
+    }
+
+    /// Identity of a retained observation includes both the logical database and its physical incarnation.
+    pub fn history_identity(&self, host: &str, port: u16) -> Result<(DatabaseIdentity, String)> {
+        let incarnation = self.physical_incarnation().ok_or_else(invalid_data)?;
+        Ok((self.identity(host, port), incarnation.to_owned()))
     }
 
     pub fn identity(&self, host: &str, port: u16) -> DatabaseIdentity {

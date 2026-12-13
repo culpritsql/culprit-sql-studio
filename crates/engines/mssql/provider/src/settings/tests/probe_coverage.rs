@@ -50,6 +50,36 @@ pub(crate) async fn probe_coverage(
 }
 
 #[tokio::test]
+async fn an_invalid_platform_stops_before_reading_any_optional_catalog() {
+    let identity = identity(Some("16"), "16.0", 3);
+    for edition in [Val::Null, Val::Text("3".into()), Val::Int(0), Val::Int(-1), Val::Int(i64::MAX)] {
+        let row = replace(&identity, &[("engine_edition", edition)]);
+        let mut reader = FakeRead::new(vec![Ok(vec![row])]);
+        assert!(probe::run(&mut reader).await.is_err());
+        assert_eq!(reader.calls.len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_zero_edition_cannot_stand_in_for_an_unknown_platform_on_an_older_server() {
+    let identity = identity(Some("12"), "", 0);
+    let mut reader = FakeRead::new(vec![Ok(vec![identity])]);
+    assert!(probe::run(&mut reader).await.is_err());
+    assert_eq!(reader.calls.len(), 1);
+}
+
+#[tokio::test]
+async fn a_malformed_major_does_not_fall_back_to_the_product_banner() {
+    let identity = identity(Some("16"), "16.0", 3);
+    for value in [Val::Text("0".into()), Val::Text("invalid".into()), Val::Bool(true), Val::Bytes(vec![0x16])] {
+        let row = replace(&identity, &[("major", value)]);
+        let mut reader = FakeRead::new(vec![Ok(vec![row])]);
+        assert!(probe::run(&mut reader).await.is_err());
+        assert_eq!(reader.calls.len(), 1);
+    }
+}
+
+#[tokio::test]
 async fn native_permission_nulls_are_unknown_and_measured_zeroes_are_denials() {
     let row = identity(Some("12"), "12.0.2000.8", 2);
     for (wire, expected) in [(Val::Null, None), (Val::Int(0), Some(false))] {
@@ -68,7 +98,7 @@ async fn native_permission_nulls_are_unknown_and_measured_zeroes_are_denials() {
         assert_eq!(probe.can_view_server_state, expected);
         assert_eq!(probe.can_showplan, expected);
         assert_eq!(probe.can_view_definition, expected);
-        assert_eq!(probe.deployment, culprit_mssql_knowledge::platform::Deployment::Boxed);
+        assert_eq!(probe.capabilities.deployment, culprit_mssql_knowledge::platform::Deployment::Boxed);
         let (_, expected_missing) = probe::expected_capabilities(&probe);
         let mut coverage = Coverage::default();
         crate::collect::plan_cache_unreadable(&mut coverage, &probe);
@@ -178,7 +208,7 @@ async fn collection_stops_keep_their_catalog_message_in_each_saved_reason() {
 
 #[tokio::test]
 async fn missing_options_on_a_potentially_supported_server_are_unavailable() {
-    for (major, edition) in [("13", 3), ("12", 5), ("", 3), ("12", 0)] {
+    for (major, edition) in [("13", 3), ("12", 5), ("", 3), ("12", 73)] {
         for reply in [Ok(vec![]), Err(crate::conn::server_error(208, "PRIVATE invalid object".into()).into())] {
             let (_, coverage) = probe_coverage(Some(major), "", edition, Some(reply)).await;
             for source in [&sources::QUERY_STORE, &sources::QUERY_STORE_SETTINGS] {

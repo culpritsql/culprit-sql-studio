@@ -13,6 +13,8 @@ from pathlib import Path
 from unittest.mock import call, patch
 
 
+from test_boundary_driver_reads import DriverReadTests
+from test_boundary_pgwire import PgwireBoundaryTests
 from test_signature_probes import SignatureProbeTests  # Run external signature probes in the standing gate.
 
 SPEC = importlib.util.spec_from_file_location("check_boundaries", Path(__file__).with_name("check-boundaries.py"))
@@ -878,6 +880,82 @@ class DependencyBoundaryTests(unittest.TestCase):
                 (root / "dev/build-wasm.py").write_text(actual.replace(previous, replacement, 1))
                 with self.assertRaisesRegex(RuntimeError, "package/target/features"):
                     BOUNDARIES.verify_wasm_build_selection(root)
+
+
+class CaptureRegistrationTests(unittest.TestCase):
+    """Mutate the actual reachable modules, keeping the runtime replay tests independent."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        src = Path("crates/culprit-workspace/src")
+        self.src = self.root / src
+        self.src.mkdir(parents=True)
+        (self.src.parent / "Cargo.toml").write_text('[package]\nname = "culprit-workspace"\n')
+        (self.src / "lib.rs").write_text("mod local_capture_actions; mod scan;")
+        (self.src / "scan.rs").write_text("mod captured; mod completed_capture;")
+        original = BOUNDARIES.ROOT / src
+        for source in [original / "local_capture_actions.rs", *(original / "scan").rglob("*.rs")]:
+            path = self.src / source.relative_to(original)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(source.read_bytes())
+
+    def check(self):
+        BOUNDARIES.verify_capture_registrations(self.root, BOUNDARIES.RustSources(self.root, strict=True))
+
+    def refused(self, relative, before, mutation, reason):
+        path = self.src / relative
+        original = path.read_text()
+        changed = original.replace(before, mutation, 1) if before else original + mutation
+        self.assertNotEqual(original, changed)
+        try:
+            path.write_text(changed)
+            with self.assertRaisesRegex(RuntimeError, reason):
+                self.check()
+        finally:
+            path.write_text(original)
+
+    def test_owner_dispatch_and_non_production_examples_are_allowed(self):
+        path = self.src / "scan/captured.rs"
+        with path.open("a") as source:
+            source.write("""
+                // unsafe fn scan_with_captured_owner() {}
+                #[doc = "SnapshotDataset::Native"]
+                const NOTE: &str = "facts::owner::append TypeId downcast";
+                #[cfg(test)]
+                mod tests { fn scan_with_captured_test() { let _ = SnapshotDataset::Indexes; } }
+            """)
+        self.check()
+
+    def test_shared_scan_cannot_dispatch_or_store_concrete_originals(self):
+        for relative, mutation, reason in [
+            ("lib.rs", "pub async fn scan_with_captured_events() {}", "per-source scan"),
+            ("local_capture_actions.rs", "fn scan_populations_with_completed_capture_x() {}", "per-source scan"),
+            ("scan/captured.rs", "enum CapturedScanEvidence { First, Second }", "concrete source"),
+            ("scan/captured.rs", "enum Other { One(Box<CapturedOperationalRead>) }", "per-source capture enum"),
+            ("scan/completed_capture.rs", "mod helper { use SnapshotDataset::Indexes; }", "concrete source"),
+            ("scan/captured.rs", "fn save() { facts::native::append(x) }", "concrete source"),
+            ("scan/captured/mssql.rs", "fn apply() { read.downcast_ref::<Opaque>(); }", "remain typed"),
+        ]:
+            with self.subTest(mutation=mutation):
+                self.refused(relative, "", mutation, reason)
+
+    def test_named_owner_must_use_its_registered_read(self):
+        self.refused("scan.rs", "mod captured;", "", "typed capture registry")
+        self.refused("scan/captured/mysql.rs", "engine_ids::MYSQL", "engine_ids::MSSQL", "another capture owner")
+        self.refused("scan/captured/mssql.rs", "", "fn apply() { Evidence::authenticated(x) }", "registered validator")
+
+    def test_admission_cannot_be_ignored_or_fulfilled_by_comments(self):
+        for required, mutation, reason in [
+            ("captured.into_scan_analysis(roster, route, self.analysis)?", "captured.into_analysis()", "saved route"),
+            ("access.require_owner(&self.engine)?;", "let _ = access.require_owner(&self.engine);", "registered capture owner"),
+            ("(self.validate)(&read, access)?;", "// (self.validate)(&read, access)?;", "validation failure"),
+            ("self.append))", "another_slot))", "registered append"),
+            ("require_owner(&snapshot.server.engine)?;", "require_owner(owner.id())?;", "settled snapshot owner"),
+        ]:
+            with self.subTest(mutation=mutation):
+                self.refused("scan/captured.rs", required, mutation, reason)
 
 
 class FinalArchitectureTests(unittest.TestCase):
@@ -2841,19 +2919,27 @@ class ArchitectureCeilingTests(unittest.TestCase):
             BOUNDARIES.verify_semantic_boundaries(self.root)
 
     def test_ui_engine_switch_allows_only_the_pinned_native_payload_projection(self):
-        path = "packages/culprit-plan-viewer/src/PlanSurface.tsx"
-        projection = 'const metrics = plan.native?.engine === "yugabyte" ? plan.native.facts.docdb : undefined;'
-        self.write(path, projection)
-        with redirect_stdout(StringIO()):
-            BOUNDARIES.verify_semantic_boundaries(self.root)
-        for extra in (projection, 'const engine = plan.engine === "yugabyte";'):
-            self.write(path, f"{projection}\n{extra}")
-            with self.assertRaisesRegex(RuntimeError, r"PlanSurface.tsx:2.*engine === switch"):
-                BOUNDARIES.verify_semantic_boundaries(self.root)
-        self.write(path, "")
-        self.write("packages/culprit-plan-viewer/src/Other.tsx", projection)
-        with self.assertRaisesRegex(RuntimeError, "Other.tsx:1.*engine === switch"):
-            BOUNDARIES.verify_semantic_boundaries(self.root)
+        viewer = "packages/culprit-plan-viewer/src"
+        cases = {
+            "engines/yugabyte/DocdbWork.tsx": 'const source = plan?.native?.engine === "yugabyte" ? plan.native.facts : undefined;',
+            "engines/mssql/PlanTypeSchema.tsx": 'const schema = plan.native?.engine === "mssql" ? plan.native.facts.current_type_schema : undefined;',
+        }
+        for owner, projection in cases.items():
+            with self.subTest(owner=owner):
+                path = f"{viewer}/{owner}"
+                self.write(path, projection)
+                with redirect_stdout(StringIO()):
+                    BOUNDARIES.verify_semantic_boundaries(self.root)
+                for extra in (projection, 'const engine = plan.engine === "yugabyte";'):
+                    self.write(path, f"{projection}\n{extra}")
+                    with self.assertRaisesRegex(RuntimeError, r"tsx:2.*engine === switch"):
+                        BOUNDARIES.verify_semantic_boundaries(self.root)
+                self.write(path, "")
+                for other in ("PlanSurface.tsx", Path(owner).name):
+                    self.write(f"{viewer}/{other}", projection)
+                    with self.assertRaisesRegex(RuntimeError, r"tsx:1.*engine === switch"):
+                        BOUNDARIES.verify_semantic_boundaries(self.root)
+                    self.write(f"{viewer}/{other}", "")
 
     def test_ui_engine_switch_still_refuses_other_literals(self):
         for expression in ("engine === 'postgres'", 'engine !== "mssql"', "engine === 'stringent'"):
@@ -3824,7 +3910,7 @@ class SecretBoundaryTests(unittest.TestCase):
             self.verify()
 
     def verify(self):
-        BOUNDARIES.verify_secret_holders(self.root, BOUNDARIES.RustSources(self.root, strict=True))
+        return BOUNDARIES.verify_secret_holders(self.root, BOUNDARIES.RustSources(self.root, strict=True))
 
     def test_derives_and_manual_impls_are_rejected_on_credential_fields(self):
         for body, reason in [
@@ -3840,6 +3926,23 @@ class SecretBoundaryTests(unittest.TestCase):
                 self.wire.write_text(body)
                 with self.assertRaisesRegex(RuntimeError, reason):
                     self.verify()
+
+    def test_trailing_comma_in_grouped_import_cannot_hide_a_secret_behind_a_module_alias(self):
+        self.wire.write_text("""
+            mod resources {
+                pub struct Label;
+                pub mod pool { pub struct Context; }
+                pub mod history { pub mod pool { pub struct Context(pub crate::Secret); } }
+            }
+            mod consumer {
+                use super::resources::history::{self as resources};
+                use super::resources::{Label,};
+                #[derive(Debug)]
+                struct Draft(resources::pool::Context);
+            }
+        """)
+        with self.assertRaisesRegex(RuntimeError, "Draft derives Debug"):
+            self.verify()
 
     def test_nested_holders_cannot_format_or_serialize(self):
         for body, reason in [
@@ -3968,7 +4071,55 @@ class SecretBoundaryTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, r"wire.rs: secret holder Owner implements Debug"):
             self.verify()
 
-    def test_postgres_jobs_reader_and_frozen_source_hold_the_resolved_session(self):
+    def recursive_session(self, declarations):
+        self.wire.write_text("""
+            trait Session {}
+            struct Native(crate::Secret);
+            impl Session for Native {}
+            struct Reader<R>(R);
+            impl<R: Session> Session for Reader<R> {}
+            struct Batch<'a, R: Session> { owner: &'a mut Reader<R> }
+        """ + declarations)
+        return self.verify()
+
+    def test_recursive_session_bounds_keep_the_concrete_reader_and_borrow(self):
+        from boundary_secret_types import Type
+        holders = self.recursive_session("""
+            struct Public;
+            impl Session for Public {}
+            impl std::fmt::Debug for Batch<'_, Reader<Reader<Public>>> {}
+            #[derive(Debug)] struct Marker<S: Session>(std::marker::PhantomData<S>);
+        """)
+        root = (self.src / "lib.rs", "holder")
+        native = Type((*root, "Native"))
+        reader = Type((*root, "Reader"), (native,))
+        self.assertIn(reader, holders)
+        self.assertIn(Type((*root, "Batch"), (native,)), holders)
+        self.assertIn(Type((*root, "Batch"), (reader,)), holders)
+
+    def test_recursive_inference_preserves_nested_specializations_and_witnesses(self):
+        for body, reason in [
+            ("impl<R: Session> std::fmt::Display for Reader<R> {}", "Reader implements Display"),
+            ("type Layer<R> = Reader<Reader<Reader<R>>>;"
+             " impl<R: Session> serde::Serialize for Batch<'_, Layer<R>> {}", "Batch implements Serialize"),
+            ("trait Issued {} impl<R: Session> Issued for Reader<Reader<Reader<R>>> {}"
+             " #[derive(Debug)] struct Published<R: Issued>(R);", "Published derives Debug"),
+            ("struct Bridge<R>(R); impl<R: Session> Session for Bridge<R> {}"
+             " struct Lease<R: Session>(Bridge<Reader<R>>);"
+             " impl<R: Session> std::fmt::Debug for Batch<'_, Reader<Bridge<Reader<R>>>> {}", "Batch implements Debug"),
+            ("struct Pair<A,B>(A,B); struct Receipt<R: Session>(Pair<R, Reader<Reader<Native>>>);"
+             " impl<T> std::fmt::Display for Pair<Reader<Reader<T>>, T> {}", "Pair implements Display"),
+        ]:
+            with self.subTest(body=body):
+                with self.assertRaisesRegex(RuntimeError, reason):
+                    self.recursive_session(body)
+
+    def test_a_real_expanding_storage_field_still_fails_closed(self):
+        self.wire.write_text("struct Expanding<T>(Box<Expanding<Vec<T>>>);")
+        with self.assertRaisesRegex(RuntimeError, r"cannot resolve nested type arguments of Expanding"):
+            self.verify()
+
+    def test_native_readers_and_frozen_source_hold_the_resolved_session(self):
         from boundary_secret_types import Type, variable
         root = BOUNDARIES.ROOT
         holders = BOUNDARIES.verify_secret_holders(root, BOUNDARIES.RustSources(root, strict=True))
@@ -3979,6 +4130,12 @@ class SecretBoundaryTests(unittest.TestCase):
         self.assertIn(reader, holders)
         self.assertIn(bound, holders)
         self.assertIn(Type((*adapter, "FrozenSource"), (bound,)), holders)
+
+        engine = root / "crates/engines/mssql"
+        session = Type((engine / "provider/src/lib.rs", "read", "ReadSession"))
+        query_store = (engine / "knowledge/src/lib.rs", "query_store", "reads", "reader")
+        self.assertIn(Type((*query_store, "Reader"), (session,)), holders)
+        self.assertIn(Type((*query_store, "batch", "PopulationBatch"), (session,)), holders)
 
     def test_erased_native_capture_handles_reject_formatting(self):
         self.wire.write_text("")
@@ -4596,7 +4753,7 @@ class SemanticBoundaryTests(unittest.TestCase):
     def test_clickhouse_provider_cannot_restore_an_inline_or_included_read(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            provider = root / BOUNDARIES.clickhouse_safety_inputs.PROVIDER / "src/lib.rs"
+            provider = root / BOUNDARIES.driver_safety_inputs.provider("clickhouse") / "src/lib.rs"
             provider.parent.mkdir(parents=True)
             for statement in (
                 'r#"/* culprit */\nSELECT 1"#',
@@ -4606,6 +4763,23 @@ class SemanticBoundaryTests(unittest.TestCase):
                 with self.subTest(statement=statement):
                     provider.write_text(f"fn read() {{ let _ = {statement}; }}")
                     with self.assertRaisesRegex(RuntimeError, r"lib\.rs:1.*ClickHouse read SQL"):
+                        BOUNDARIES.verify_clickhouse_read_ownership(root, BOUNDARIES.RustSources(root))
+
+    def test_clickhouse_driver_cannot_rebuild_snapshot_or_decode_declared_rows(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            provider = root / BOUNDARIES.driver_safety_inputs.provider("clickhouse") / "src/lib.rs"
+            provider.parent.mkdir(parents=True)
+            for expression in (
+                "SnapshotBase::assemble(fields, coverage)",
+                "client.rows::<TableRow>(sql, params).await",
+                "read.capture_health(session, owner, window, limit).await",
+                "decode_response(&raw)",
+                "scan_health_reads()",
+            ):
+                with self.subTest(expression=expression):
+                    provider.write_text(f"fn read() {{ let _ = {expression}; }}")
+                    with self.assertRaisesRegex(RuntimeError, r"lib\.rs:1.*ClickHouse read selection"):
                         BOUNDARIES.verify_clickhouse_read_ownership(root, BOUNDARIES.RustSources(root))
 
     def test_selected_capture_host_cannot_reintroduce_clickhouse_source_dispatch(self):
@@ -4622,23 +4796,53 @@ class SemanticBoundaryTests(unittest.TestCase):
                         BOUNDARIES.verify_clickhouse_read_ownership(root, BOUNDARIES.RustSources(root))
 
     def test_clickhouse_safety_versions_follow_resolved_edges_only(self):
-        inputs = BOUNDARIES.clickhouse_safety_inputs
+        inputs = BOUNDARIES.driver_safety_inputs
         lock = [
-            {"name": inputs.PACKAGE, "dependencies": ["ureq 3.0", "ring"]},
+            {"name": "culprit-clickhouse-provider", "dependencies": ["ureq 3.0", "ring"]},
             {"name": "ureq", "version": "2.0"},
             {"name": "ureq", "version": "3.0", "dependencies": ["ureq-proto", "rustls"]},
             {"name": "ureq-proto", "version": "1.0"},
             {"name": "rustls", "version": "0.1"},
             {"name": "ring", "version": "0.2"},
         ]
-        original = inputs.driver_source(lock)
+        original = inputs.driver_source(lock, "clickhouse")
         lock[1]["version"] = "2.1"
-        self.assertEqual(inputs.driver_source(lock), original)
+        self.assertEqual(inputs.driver_source(lock, "clickhouse"), original)
         lock[3]["version"] = "1.1"
-        self.assertNotEqual(inputs.driver_source(lock), original)
+        self.assertNotEqual(inputs.driver_source(lock, "clickhouse"), original)
         lock[0]["dependencies"] = ["ureq", "ring"]
         with self.assertRaisesRegex(RuntimeError, "ambiguous locked dependency on ureq"):
-            inputs.driver_source(lock)
+            inputs.driver_source(lock, "clickhouse")
+
+    def test_declared_drivers_follow_the_native_transport_chain(self):
+        inputs = BOUNDARIES.driver_safety_inputs
+        for engine, (direct, *dependencies) in inputs.TRANSPORTS.items():
+            package = f"culprit-{engine}-provider"
+            edges = dict([(package, direct), *dependencies])
+            names = {package, *(name for children in edges.values() for name in children)}
+            lock = [{"name": name, "version": "1.0", "dependencies": list(edges.get(name, []))}
+                    for name in sorted(names)]
+            with self.subTest(engine=engine):
+                initial = inputs.driver_source(lock, engine)
+                self.assertNotIn(package, initial)
+                self.assertEqual(inputs.driver_source(list(reversed(lock)), engine), initial)
+                for driver in lock:
+                    name = driver["name"]
+                    driver["version"] = "2.0"
+                    changed = inputs.driver_source(lock, engine)
+                    self.assertEqual(initial == changed, name.startswith("culprit-"), name)
+                    driver["version"] = "1.0"
+                lock.append({"name": package})
+                with self.assertRaisesRegex(RuntimeError, "expected exactly one"):
+                    inputs.driver_source(lock, engine)
+
+    def test_read_fingerprint_resolves_the_selected_package_source_and_refuses_missing_edges(self):
+        inputs = BOUNDARIES.driver_safety_inputs
+        locked = [{"name": "driver", "version": "2.0", "source": source} for source in ("one", "two")]
+        host = {"name": "host", "dependencies": ["driver 2.0 (two)"]}
+        self.assertEqual(inputs.dependency(locked, host, "driver"), locked[1])
+        with self.assertRaisesRegex(RuntimeError, "exactly one edge"):
+            inputs.dependency(locked, host, "unrelated")
 
     def test_check_registrations_require_kit_and_evidence(self):
         owner = Path("crates/culprit-core/src/analysis/checks/mod.rs")
@@ -4943,7 +5147,18 @@ class SemanticBoundaryTests(unittest.TestCase):
             paths[1].write_text("match requested { SnapshotDataset::Example => Err(unsupported()) }")
             with self.assertRaisesRegex(RuntimeError, "Example needs two provider owners"):
                 BOUNDARIES.verify_dataset_owners(root)
-            paths[1].write_text("TelemetryCollection::Snapshot(SnapshotDataset::Example)")
+            emission = "TelemetryCollection::Snapshot(SnapshotDataset::Example)"
+            for inactive in (
+                f"/* {emission} */", f'const LABEL: &str = r#"{emission}"#;',
+                f"#[cfg(test)] fn fixture() {{ {emission} }}",
+                f'#[cfg(feature = "native-test-support")] fn fixture() {{ {emission} }}',
+                f'const LINK: &str = "https://example"; {emission}',
+            ):
+                with self.subTest(inactive=inactive):
+                    paths[1].write_text(inactive)
+                    with self.assertRaisesRegex(RuntimeError, "Example needs two provider owners"):
+                        BOUNDARIES.verify_dataset_owners(root)
+            paths[1].write_text(emission)
             BOUNDARIES.verify_dataset_owners(root)
             paths[1].write_text("const DATASET: SnapshotDataset = SnapshotDataset::Example;")
             with self.assertRaisesRegex(RuntimeError, "Example needs two provider owners"):
@@ -4954,6 +5169,20 @@ class SemanticBoundaryTests(unittest.TestCase):
                 'streamed!("mysql.example", SnapshotDataset::Example, read::Example)];'
             )
             BOUNDARIES.verify_dataset_owners(root)
+
+    def test_runtime_dataset_proof_covers_every_shared_variant_exactly_once(self):
+        registry = (BOUNDARIES.ROOT / "crates/culprit-workspace/src/registry.rs").read_text()
+        model = (BOUNDARIES.ROOT / "crates/culprit-core/src/telemetry/state.rs").read_text()
+        variants = BOUNDARIES._extract_pub_enum_variants(model, "SnapshotDataset")
+        shared = {name for name in variants if name.lower() not in BOUNDARIES.ENGINE_DIRS}
+        BOUNDARIES.verify_runtime_dataset_inventory(registry, shared)
+        for mutation in ("", "SnapshotDataset::Other,", "SnapshotDataset::Tables, SnapshotDataset::Tables,"):
+            with self.subTest(replacement=mutation), self.assertRaisesRegex(RuntimeError, "dataset inventory"):
+                BOUNDARIES.verify_runtime_dataset_inventory(
+                    registry.replace("SnapshotDataset::Tables,", mutation), shared
+                )
+        with self.assertRaisesRegex(RuntimeError, "NewDataset"):
+            BOUNDARIES.verify_runtime_dataset_inventory(registry, shared | {"NewDataset"})
 
     def test_native_paged_dataset_needs_the_registered_original_and_its_host_binding(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -4989,7 +5218,7 @@ class SemanticBoundaryTests(unittest.TestCase):
                         BOUNDARIES.verify_dataset_owners(root)
             write_provider(register)
             BOUNDARIES.verify_dataset_owners(root)
-            write_provider('Registration::baseline("yugabyte.retained-plans", Acquisition::Snapshot(Recipe::Recorded))')
+            write_provider('Registration::baseline("yugabyte.retained-plans", ReadKind::Snapshot(Recipe::Recorded))')
             BOUNDARIES.verify_dataset_owners(root)
 
     def test_workspace_recipe_must_be_installed_and_call_a_real_native_reader(self):
@@ -5045,9 +5274,9 @@ class SemanticBoundaryTests(unittest.TestCase):
             bind = "prepare_mysql_capture(request, &declared_reads()); self.0.open_capture(selection, budget);"
             reader = ("pub fn open_capture() { match selection { CaptureSelection::Jobs => jobs(), "
                       "CaptureSelection::Paged(kind) => paged(kind), } }")
-            reads = ('Registration::investigation("mysql.jobs", Acquisition::Jobs), '
+            reads = ('Registration::investigation("mysql.jobs", ReadKind::Jobs), '
                      'Registration::investigation("mysql.check-constraints", '
-                     'Acquisition::Snapshot(Recipe::Catalog(Kind::Checks)))')
+                     'ReadKind::Snapshot(Recipe::Catalog(Kind::Checks)))')
             for entry, adapter, native, registrations in (
                 ("unused()", bind, reader, reads),
                 (install, "unused()", reader, reads),
@@ -5097,6 +5326,84 @@ class SemanticBoundaryTests(unittest.TestCase):
             write(registry + "/postgres/telemetry.rs", "#[cfg(test)] mod progress;")
             self.assertFalse(acquired())
 
+    def assert_installed_dataset(self, engine, dataset, mutations):
+        root = BOUNDARIES.ROOT
+        rust = BOUNDARIES.RustSources(root)
+        files = list(BOUNDARIES.legacy_rust_files(root / "crates/engines" / engine / "provider/src"))
+
+        def datasets():
+            return BOUNDARIES.registered_capture_datasets(root, engine, files, rust)
+
+        self.assertIn(dataset, datasets())
+        for relative, old, new in mutations:
+            with self.subTest(path=relative, old=old):
+                path = root / relative
+                unmodified = rust.read
+                original = unmodified(path)
+                self.assertIn(old, original.code)
+
+                def modified(candidate):
+                    if candidate == path:
+                        return original._replace(code=original.code.replace(old, new))
+                    return unmodified(candidate)
+
+                with patch.object(rust, "read", side_effect=modified):
+                    self.assertNotIn(dataset, datasets())
+
+    def test_postgres_catalog_registration_reaches_the_protocol_dataset_through_the_host_binder(self):
+        recipes = "crates/culprit-workspace/src/registry/postgres/recipes.rs"
+        self.assert_installed_dataset("postgres", "CheckConstraints", (
+            (recipes, "CatalogDefinitionKind::Checks", "CatalogDefinitionKind::Other"),
+            (recipes, "driver.read_pages(", "driver.unused("),
+            ("crates/culprit-core/src/read_adapter/postgres.rs",
+             "PageRead::Catalog(kind) => kind.into()", "PageRead::Catalog(kind) => unavailable()"),
+            ("crates/culprit-core/src/telemetry/state.rs",
+             "CatalogDefinitionKind::Checks", "CatalogDefinitionKind::Other"),
+        ))
+
+    def test_yugabyte_uses_its_installed_knowledge_recipe_and_own_driver(self):
+        driver = "crates/engines/yugabyte/provider/src/lib.rs"
+        recipes = "crates/culprit-workspace/src/registry/yugabyte/recipes.rs"
+        self.assert_installed_dataset("yugabyte", "RetainedPlans", (
+            ("crates/engines/yugabyte/knowledge/src/reads/recipes.rs", "Recipe::Plans", "Recipe::Other"),
+            (driver, "pub use culprit_yugabyte_knowledge::reads::recipes;", "pub use other::recipes;"),
+            (driver, "pub fn read_page_stream(", "pub fn unused("),
+            (recipes, "REGISTRATIONS.iter().map(bind_descriptor)", "UNUSED.iter().map(bind_descriptor)"),
+            (recipes, "open_route(registration.route", "open_route(unused.route"),
+            (recipes, "driver.read_page_stream(recipe", "driver.read_page_stream(other"),
+        ))
+
+    def test_mysql_host_selected_capture_requires_the_actual_knowledge_read_and_dispatch(self):
+        driver = "crates/engines/mysql/provider/src/telemetry/mod.rs"
+        recipes = "crates/engines/mysql/knowledge/src/reads/capture/recipes.rs"
+        self.assert_installed_dataset("mysql", "NativeFailures", (
+            (recipes, "ReadKind::Instance(InstanceRead::NativeFailures)", "ReadKind::Instance(InstanceRead::ThreadPool)"),
+            (recipes, "kind: self.acquisition,", "kind: ReadKind::Jobs,"),
+            ("crates/culprit-core/src/read_adapter/mysql.rs",
+             "InstanceRead::NativeFailures => SnapshotDataset::NativeFailures",
+             "InstanceRead::NativeFailures => SnapshotDataset::Operational"),
+            ("crates/culprit-core/src/read_adapter/mysql.rs",
+             "CaptureSelection::Instance { identity: resource, read }",
+             "CaptureSelection::Instance { identity: resource, read: InstanceRead::ThreadPool }"),
+            ("crates/culprit-core/src/read_adapter/mysql.rs",
+             "Instance(read) => snapshot(mysql_instance_dataset(read))",
+             "Instance(read) => snapshot(SnapshotDataset::Operational)"),
+            ("crates/culprit-core/src/read_adapter/mysql.rs",
+             "TelemetryCollection::Snapshot(mysql_instance_dataset(read))",
+             "TelemetryCollection::Snapshot(SnapshotDataset::Operational)"),
+            ("crates/engines/mysql/provider/src/telemetry/mod.rs",
+             "instance::source(connector, identity, read, budget)",
+             "instance::source(connector, identity, InstanceRead::ThreadPool, budget)"),
+            ("crates/engines/mysql/provider/src/telemetry/instance.rs",
+             "open::<NativeFailures>", "open::<ThreadPool>"),
+            (recipes, "REGISTRATIONS.iter().map(Registration::declaration)", "UNUSED.iter().map(Registration::declaration)"),
+            (driver, "recipes::read_declarations()", "recipes::other()"),
+            ("crates/engines/mysql/provider/src/telemetry/instance.rs",
+             "InstanceRead::NativeFailures", "InstanceRead::Other"),
+            ("crates/culprit-workspace/src/registry/mysql.rs",
+             "prepare_mysql_capture(request, &declared_reads()", "prepare_mysql_capture(request, &unused()"),
+        ))
+
     def test_streamed_catalog_ownership_requires_the_registered_concrete_reader_and_installed_binding(self):
         root = BOUNDARIES.ROOT
         rust = BOUNDARIES.RustSources(root)
@@ -5111,7 +5418,11 @@ class SemanticBoundaryTests(unittest.TestCase):
              "UNINSTALLED.iter().map(Registration::descriptor)"),
             (workspace + "mssql/recipes.rs", "CatalogRead::CheckConstraints", "CatalogRead::Other"),
             (telemetry + "streamed/catalog.rs", "reader!(check_constraints::CheckConstraints)", "reader!(unused::Other)"),
-            (telemetry + "check_constraints.rs", "const READ: CatalogRead = CatalogRead::CheckConstraints",
+            (telemetry + "streamed/catalog.rs", "CatalogDeclaration::new($recipe", "CatalogDeclaration::new(other"),
+            (telemetry + "streamed/catalog.rs", "StreamReader::bind(io,", "StreamReader::bind(other,"),
+            (telemetry + "streamed/catalog.rs", "CatalogCapture as CatalogDeclaration", "Other as CatalogDeclaration"),
+            ("crates/engines/mssql/knowledge/src/catalog/reads/capture/check_constraints.rs",
+             "const READ: CatalogRead = CatalogRead::CheckConstraints",
              "const READ: CatalogRead = CatalogRead::Other"),
             (workspace + "mssql/catalog.rs", "self.0.open_catalog(read", "self.0.unused(read"),
             (workspace + "mssql.rs", "self.catalog_source(read", "self.unused(read"),
@@ -5144,8 +5455,16 @@ class SemanticBoundaryTests(unittest.TestCase):
             (host, "self.0.open_current_work(", "self.0.unused("),
             (native + "telemetry/mod.rs", "current_request_work::open as open_current_work",
              "other::open as open_current_work"),
-            (native + "telemetry/current_request_work.rs", "type Frame = NativeCurrentWorkRead",
-             "type Frame = OtherRead"),
+            (native + "telemetry/current_request_work.rs", "Reader::new(reader, origin)", "Reader::new(other, origin)"),
+            (native + "telemetry/current_request_work.rs", "Reader::new(reader, origin)", "Reader::new(reader, other)"),
+            (native + "telemetry/held.rs", "HeldCapture::new(reader, request)", "HeldCapture::new(other, request)"),
+            (native + "telemetry/held.rs", "self.0.observe().await", "self.0.unused().await"),
+            ("crates/engines/mssql/knowledge/src/activity/reads/held/telemetry.rs",
+             "self.request.observe(&mut self.reader)", "self.request.observe(&mut self.other)"),
+            ("crates/engines/mssql/knowledge/src/activity/reads/held/telemetry/statements.rs",
+             "type Frame = NativeCurrentWorkRead", "type Frame = OtherRead"),
+            ("crates/engines/mssql/knowledge/src/activity/reads/held/telemetry/statements.rs",
+             "reader.read_current_request_work(self.as_origin())", "reader.read_current_request_work(other)"),
             (projection, "BoundFrozenReader::new(reader, bind_current_work_read",
              "BoundFrozenReader::new(reader, bind_other_read"),
             (projection, "dataset: SnapshotDataset::CurrentRequestWork", "dataset: SnapshotDataset::Other"),
@@ -5161,9 +5480,12 @@ class SemanticBoundaryTests(unittest.TestCase):
             (host + ".rs", "self.0.open_extended_events(", "self.0.open_other("),
             (host + ".rs", "::bind_extended_events_capture(", "::bind_other_capture("),
             (native + "lib.rs", "native_failures::open(self.pool.clone()", "other::open(self.pool.clone()"),
-            (native + "native_failures.rs", "Box::new(Reader {", "Box::new(OtherReader {"),
-            (native + "native_failures.rs", "&mut self.io", "&mut unused_io"),
-            (native + "native_failures.rs", "type Frame = ExtendedEventsFrame", "type Frame = OtherFrame"),
+            (native + "native_failures.rs", "Box::new(FrozenReader::bind", "Box::new(OtherReader::bind"),
+            (native + "native_failures.rs", "FrozenReader::bind(io, capture)", "FrozenReader::bind(other, capture)"),
+            (native + "native_failures.rs", "let capture = Capture::new", "let capture = Other::new"),
+            (native + "read/frozen.rs", "observe(&mut self.io)", "observe(&mut unused_io)"),
+            ("crates/engines/mssql/knowledge/src/native_failures/reads.rs",
+             "type Frame = ExtendedEventsFrame", "type Frame = OtherFrame"),
             (projection, "let capture = bind_extended_events(frame)", "let capture = bind_other(frame)"),
             (projection, "Ok(capture)", "Ok(other)"),
             (projection, "dataset: SnapshotDataset::NativeFailures", "dataset: SnapshotDataset::Other"),
@@ -5178,7 +5500,11 @@ class SemanticBoundaryTests(unittest.TestCase):
             (host + ".rs", "bind_cleanup_capture(reader, request", "bind_cleanup_capture(other, request"),
             (native, "Ok(from_reader(io, host", "Ok(other_reader(io, host"),
             (native, "Ok(from_reader(io, host", "Ok(from_reader(unused, host"),
-            (native, "Box::new(CleanupReader {", "Box::new(OtherReader {"),
+            (native, "Box::new(FrozenReader::bind", "Box::new(OtherReader::bind"),
+            (native, "bind(io, capture)", "bind(io, other)"),
+            (native, "cleanup::{Capture,", "cleanup::{Other,"),
+            ("crates/engines/mssql/knowledge/src/operations/reads/cleanup.rs",
+             "type Frame = CleanupRead", "type Frame = OtherFrame"),
             (projection, "|read, _| bind_cleanup(read)", "|read, _| bind_cleanup(other)"),
             (projection, "dataset: SnapshotDataset::Cleanup", "dataset: SnapshotDataset::Other"),
         ))
@@ -5188,9 +5514,16 @@ class SemanticBoundaryTests(unittest.TestCase):
         host = "crates/culprit-workspace/src/registry/mssql.rs"
         projection = "crates/culprit-core/src/facts/mssql/recovery_capture.rs"
         source = "crates/culprit-core/src/telemetry/readable_secondary_recovery"
+        held = "crates/engines/mssql/knowledge/src/activity/reads/held/telemetry"
         self.assert_frozen_dataset_route("ReadableSecondaryRecovery", (
             (host, "bind_recovery_capture(reader, request", "bind_recovery_capture(other, request"),
-            (native, "type Frame = RecoveryRead", "type Frame = OtherFrame"),
+            (native, "let request = RecoveryRequest", "let request = OtherRequest"),
+            (native, "Reader::new(reader, request)", "Reader::new(other, request)"),
+            (native, "Reader::new(reader, request)", "Reader::new(reader, unused)"),
+            (held + ".rs", "Ok(frame)", "Ok(other)"),
+            (held + ".rs", "mod recovery;", "mod unused;"),
+            (held + "/recovery.rs", "type Frame = RecoveryRead", "type Frame = OtherFrame"),
+            (held + "/recovery.rs", "Ok((captured, proof))", "Ok((other, proof))"),
             (projection, "let point = bind_recovery_point(read,", "let point = bind_recovery_point(other,"),
             (projection, "point.into_source_read(focus)", "other.into_source_read(focus)"),
             (projection, "records: vec![record]", "records: vec![other]"),

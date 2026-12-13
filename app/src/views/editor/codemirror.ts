@@ -12,7 +12,7 @@ import type { Finding } from "../../gen/Finding";
 import type { Report } from "../../gen/Report";
 import { completionConfig } from "../../lib/completion";
 import { locateFindingSpan } from "../../lib/editor-sql";
-import { engineUi, engineViews } from "../engine-registry";
+import { productUi } from "../../lib/product-ui";
 
 /** Replace the lint marks with these findings' spans. */
 export const setLintEffect = StateEffect.define<{ source: string; findings: Finding[] }>();
@@ -61,7 +61,8 @@ function inMemberName(context: CompletionContext): boolean {
 
 /** The engine's SQL language and completions, or plain editing with bare catalog names. */
 export function sqlLanguage(engine: Engine, product: string | null | undefined, catalog: Catalog | null, report: Report | null): Extension {
-  const dialect = engineUi(engine)?.editor(languages, product);
+  const presentation = productUi(engine, product);
+  const dialect = presentation?.editor(languages);
   if (!dialect) {
     // Without a language we cannot resolve aliases or quote names. Offer only observed bare table names.
     const names = new Set(catalog?.tables.map((table) => table.name).filter((name) => /^[a-z_]\w*$/i.test(name)));
@@ -72,7 +73,7 @@ export function sqlLanguage(engine: Engine, product: string | null | undefined, 
   const keywords = languages.keywordCompletionSource(dialect, true);
   const keywordsOutsideMembers: CompletionSource = (context) => inMemberName(context) ? null : keywords(context);
   return new LanguageSupport(dialect.language, [
-    dialect.language.data.of({ autocomplete: languages.schemaCompletionSource({ dialect, ...completionConfig(catalog, report, engineViews(engine)?.defaultSchema) }) }),
+    dialect.language.data.of({ autocomplete: languages.schemaCompletionSource({ dialect, ...completionConfig(catalog, report, presentation?.defaultSchema) }) }),
     dialect.language.data.of({ autocomplete: keywordsOutsideMembers }),
   ]);
 }

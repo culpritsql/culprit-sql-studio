@@ -1,53 +1,222 @@
-use crate::scan::CapturedScanEvidence as Evidence;
-use crate::{LocalCaptureAnalysisKind as Kind, LocalCapturedAnalysis, MssqlCapturedAnalysis as Mssql, ScanAttachment};
-use culprit_core::local_capture_analysis::MssqlCaptureAnalysis as Analysis;
-use culprit_model::{ResolvedEngine, error::Result, error_detail::DeliveryProblem};
+//! SQL Server decides which original each analysis accepts and how it can be retained.
+//! Most historical evidence keeps its own native scope even if the current database changed.
+use super::{Operational, RegisteredRead, ScanAttachment, Snapshot};
+use crate::{LocalCaptureAnalysisKind as Kind, LocalCapturedAnalysis, MssqlCapturedAnalysis as Mssql};
+use culprit_core::{
+    analysis,
+    facts::mssql as facts,
+    local_capture_analysis::MssqlCaptureAnalysis as Analysis,
+    telemetry::{
+        self, CachedRuntimeRead, CachedRuntimeReadOrigin, CapturedManagedInstanceResourceRead,
+        CapturedPoolSettingsRead, RecordedManagedInstanceResourceRead, RecordedPerformanceCounters,
+        RecordedPoolSettingsRead,
+    },
+};
+use culprit_model::{error::Result, error_detail::DeliveryProblem};
+use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
+use culprit_portable_roster::engine_ids;
+
+fn require_valid(valid: bool) -> Result<()> {
+    valid.then_some(()).ok_or_else(|| DeliveryProblem::InvalidContract.error())
+}
+
+fn require_empty<T>(slot: Option<T>) -> Result<()> {
+    slot.is_none().then_some(()).ok_or_else(|| DeliveryProblem::Conflict.error())
+}
+
+/// Saved singletons accepting an exact repeat can never replace a different or withheld original.
+pub(super) fn retain_unchanged<T: PartialEq>(
+    snapshot: &mut Snapshot,
+    original: T,
+    current: fn(&Snapshot) -> Option<&T>,
+    store: fn(&mut Snapshot, Option<Box<T>>),
+) -> Result<()> {
+    match current(snapshot) {
+        Some(saved) if saved == &original => return Ok(()),
+        Some(_) => return Err(DeliveryProblem::Conflict.error()),
+        None => store(snapshot, Some(Box::new(original))),
+    }
+    Ok(())
+}
+
+pub(in crate::scan) const PROCESS_CPU: Operational = Operational {
+    engine: engine_ids::MSSQL,
+    validate: |read, _| {
+        require_valid(telemetry::cpu_profile_header_is_valid(&read.description))?;
+        analysis::instance_resources::explain_captured(read).map(drop)
+    },
+    append: facts::append_process_cpu_original,
+};
+
+pub(super) const NUMA_NODES: Operational = Operational {
+    engine: engine_ids::MSSQL,
+    validate: |read, _| {
+        require_valid(telemetry::numa_node_header_is_valid(&read.description))?;
+        analysis::instance_resources::explain_captured(read).map(drop)
+    },
+    append: facts::append_numa_node,
+};
+
+pub(in crate::scan) const INDEXED_VIEWS: Operational = Operational {
+    engine: engine_ids::MSSQL,
+    validate: |read, _| analysis::indexed_views::explain_captured(read).map(drop),
+    append: facts::append_indexed_view_original,
+};
+
+pub(in crate::scan) const INDEX_CONFIGURATION: Operational = Operational {
+    engine: engine_ids::MSSQL,
+    validate: |read, _| analysis::index_configuration::explain_captured(read).map(drop),
+    append: facts::append_index_configuration,
+};
+
+pub(super) const CDC: Operational = Operational {
+    engine: engine_ids::MSSQL,
+    validate: |read, _| telemetry::cdc_from_capture(read).map(drop),
+    append: |snapshot, read| facts::append_change_capture(snapshot, MssqlChangeCaptureFamily::Cdc, read),
+};
+
+pub(super) const CHANGE_FEED: Operational = Operational {
+    engine: engine_ids::MSSQL,
+    validate: |read, _| telemetry::change_feed_from_capture(read).map(drop),
+    append: |snapshot, read| facts::append_change_capture(snapshot, MssqlChangeCaptureFamily::ChangeFeed, read),
+};
+
+pub(in crate::scan) const MEMORY_CLERKS: Operational = Operational {
+    engine: engine_ids::MSSQL,
+    validate: |read, _| analysis::memory_clerks::explain_captured(read).map(drop),
+    append: facts::append_memory_clerks,
+};
+
+pub(in crate::scan) const TABLE_MEMORY: Operational = Operational {
+    engine: engine_ids::MSSQL,
+    validate: |read, _| telemetry::table_memory_from_capture(read).map(drop),
+    append: facts::append_table_memory,
+};
+
+pub(in crate::scan) const FULL_TEXT_POPULATIONS: Operational = Operational {
+    engine: engine_ids::MSSQL,
+    validate: |read, _| telemetry::full_text_populations_from_capture(read).map(drop),
+    append: facts::append_full_text_population,
+};
+
+pub(in crate::scan) const TEMPDB_METADATA_MEMORY: Operational = Operational {
+    engine: engine_ids::MSSQL,
+    validate: |read, _| analysis::tempdb_metadata_memory::explain_captured(read).map(drop),
+    append: |snapshot, read| {
+        require_empty(facts::tempdb_metadata_memory(snapshot))?;
+        facts::set_tempdb_metadata_memory(snapshot, Some(read));
+        Ok(())
+    },
+};
+
+pub(in crate::scan) const DATABASE_PERFORMANCE_COUNTERS: Operational = Operational {
+    engine: engine_ids::MSSQL,
+    validate: |read, owner| analysis::performance_counters::explain_database_captured(read, owner).map(drop),
+    append: |snapshot, read| {
+        require_empty(facts::database_performance_counters(snapshot))?;
+        // Never join the independent original into the current scan's shared counters or grading.
+        facts::set_database_performance_counters(snapshot, Some(RecordedPerformanceCounters::Captured { read }));
+        Ok(())
+    },
+};
+
+pub(in crate::scan) const HYPERSCALE_LOG_COMPONENTS: Operational = Operational {
+    engine: engine_ids::MSSQL,
+    validate: |read, _| {
+        require_valid(read.is_valid())?;
+        analysis::hyperscale_log_components::explain_captured(read).map(drop)
+    },
+    append: |snapshot, read| {
+        require_empty(facts::hyperscale_log_components(snapshot))?;
+        require_valid(snapshot.matches_captured_database(&read.description.target))?;
+        facts::set_hyperscale_log_components(snapshot, Some(read));
+        Ok(())
+    },
+};
+
+pub(in crate::scan) const CACHED_RUNTIME: RegisteredRead<CachedRuntimeRead> = RegisteredRead {
+    engine: engine_ids::MSSQL,
+    validate: |read, _| {
+        require_valid(matches!(read.origin, CachedRuntimeReadOrigin::Captured { .. }) && read.is_valid())
+    },
+    append: |snapshot, read| {
+        require_empty(facts::cached_runtime(snapshot))?;
+        require_valid(read.matches_native_database(snapshot))?;
+        facts::set_cached_runtime(snapshot, Some(read));
+        Ok(())
+    },
+};
+
+pub(crate) const MANAGED_INSTANCE_RESOURCES: RegisteredRead<CapturedManagedInstanceResourceRead> = RegisteredRead {
+    engine: engine_ids::MSSQL,
+    validate: |read, _| analysis::managed_instance_resources::explain_captured(read).map(drop),
+    append: |snapshot, read| {
+        retain_unchanged(
+            snapshot,
+            RecordedManagedInstanceResourceRead::Captured { read },
+            facts::managed_instance_resources,
+            facts::set_managed_instance_resources,
+        )
+    },
+};
+
+pub(crate) const POOL_SETTINGS: RegisteredRead<CapturedPoolSettingsRead> = RegisteredRead {
+    engine: engine_ids::MSSQL,
+    validate: |read, _| analysis::pool_settings::explain_captured(read).map(drop),
+    append: |snapshot, read| {
+        retain_unchanged(
+            snapshot,
+            RecordedPoolSettingsRead::Captured { read },
+            facts::pool_settings,
+            facts::set_pool_settings,
+        )
+    },
+};
 
 impl ScanAttachment {
     pub const DATABASE_PERFORMANCE_COUNTERS: Self =
-        Self::new(Kind::Mssql(Analysis::PerformanceCounters), capture_scan_evidence);
-    pub const TABLE_MEMORY: Self = Self::new(Kind::Mssql(Analysis::TableMemory), capture_scan_evidence);
-    pub const FULL_TEXT_POPULATIONS: Self =
-        Self::new(Kind::Mssql(Analysis::FullTextPopulations), capture_scan_evidence);
-    pub const NUMA_NODES: Self = Self::new(Kind::Mssql(Analysis::InstanceResources), capture_scan_evidence);
-    pub const CHANGE_DATA_CAPTURE: Self = Self::new(Kind::Mssql(Analysis::Cdc), capture_scan_evidence);
-    pub const CHANGE_FEED: Self = Self::new(Kind::Mssql(Analysis::ChangeFeed), capture_scan_evidence);
-    pub const MEMORY_CLERKS: Self = Self::new(Kind::Mssql(Analysis::MemoryClerks), capture_scan_evidence);
-    pub const HYPERSCALE_LOG_COMPONENTS: Self =
-        Self::new(Kind::Mssql(Analysis::HyperscaleLogComponents), capture_scan_evidence);
+        Self::new(Kind::Mssql(Analysis::PerformanceCounters), |capture, owner| {
+            DATABASE_PERFORMANCE_COUNTERS.local(capture, owner)
+        });
+    pub const TABLE_MEMORY: Self =
+        Self::new(Kind::Mssql(Analysis::TableMemory), |capture, owner| TABLE_MEMORY.local(capture, owner));
+    pub const FULL_TEXT_POPULATIONS: Self = Self::new(Kind::Mssql(Analysis::FullTextPopulations), |capture, owner| {
+        FULL_TEXT_POPULATIONS.local(capture, owner)
+    });
+    pub const NUMA_NODES: Self =
+        Self::new(Kind::Mssql(Analysis::InstanceResources), |capture, owner| NUMA_NODES.local(capture, owner));
+    pub const CHANGE_DATA_CAPTURE: Self =
+        Self::new(Kind::Mssql(Analysis::Cdc), |capture, owner| CDC.local(capture, owner));
+    pub const CHANGE_FEED: Self =
+        Self::new(Kind::Mssql(Analysis::ChangeFeed), |capture, owner| CHANGE_FEED.local(capture, owner));
     pub const TEMPDB_METADATA_MEMORY: Self =
-        Self::new(Kind::Mssql(Analysis::TempdbMetadataMemory), capture_scan_evidence);
-    pub const POOL_SETTINGS: Self = Self::new(Kind::Mssql(Analysis::PoolSettings), capture_scan_evidence);
+        Self::new(Kind::Mssql(Analysis::TempdbMetadataMemory), |capture, owner| {
+            TEMPDB_METADATA_MEMORY.local(capture, owner)
+        });
+    pub const MEMORY_CLERKS: Self = Self::new(Kind::Mssql(Analysis::MemoryClerks), |capture, owner| {
+        let LocalCapturedAnalysis::Mssql(Mssql::MemoryClerks(clerks)) = capture else {
+            return Err(DeliveryProblem::InvalidContract.error());
+        };
+        MEMORY_CLERKS.admit(owner, clerks.into_read())
+    });
+    pub const HYPERSCALE_LOG_COMPONENTS: Self =
+        Self::new(Kind::Mssql(Analysis::HyperscaleLogComponents), |capture, owner| {
+            let LocalCapturedAnalysis::Mssql(Mssql::HyperscaleLogComponents(components)) = capture else {
+                return Err(DeliveryProblem::InvalidContract.error());
+            };
+            HYPERSCALE_LOG_COMPONENTS.admit(owner, components.into_read())
+        });
+    pub const POOL_SETTINGS: Self = Self::new(Kind::Mssql(Analysis::PoolSettings), |capture, owner| {
+        let LocalCapturedAnalysis::Mssql(Mssql::PoolSettings(pool)) = capture else {
+            return Err(DeliveryProblem::InvalidContract.error());
+        };
+        POOL_SETTINGS.admit(owner, pool.into_read())
+    });
     pub const MANAGED_INSTANCE_RESOURCES: Self =
-        Self::new(Kind::Mssql(Analysis::ManagedInstanceResources), capture_scan_evidence);
-}
-
-fn capture_scan_evidence(captured: LocalCapturedAnalysis, owner: ResolvedEngine) -> Result<Evidence> {
-    use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
-
-    match captured {
-        LocalCapturedAnalysis::Mssql(Mssql::ManagedInstanceResources(resources)) => {
-            Evidence::managed_instance_resources(resources.into_read())
-        }
-        LocalCapturedAnalysis::Mssql(Mssql::MemoryClerks(clerks)) => Evidence::memory_clerks(clerks.into_read()),
-        LocalCapturedAnalysis::Mssql(Mssql::HyperscaleLogComponents(components)) => {
-            Evidence::hyperscale_log_components(components.into_read())
-        }
-        LocalCapturedAnalysis::Mssql(Mssql::PoolSettings(pool)) => Evidence::pool_settings(pool.into_read()),
-        LocalCapturedAnalysis::Snapshot(snapshot) => match snapshot.report().kind() {
-            Kind::Mssql(Analysis::PerformanceCounters) => {
-                Evidence::database_performance_counters(snapshot.into_read(), owner)
-            }
-            Kind::Mssql(Analysis::TableMemory) => Evidence::table_memory(snapshot.into_read()),
-            Kind::Mssql(Analysis::FullTextPopulations) => Evidence::full_text_populations(snapshot.into_read()),
-            Kind::Mssql(Analysis::InstanceResources) => Evidence::numa_nodes(snapshot.into_read()),
-            Kind::Mssql(Analysis::Cdc) => Evidence::change_capture(MssqlChangeCaptureFamily::Cdc, snapshot.into_read()),
-            Kind::Mssql(Analysis::ChangeFeed) => {
-                Evidence::change_capture(MssqlChangeCaptureFamily::ChangeFeed, snapshot.into_read())
-            }
-            Kind::Mssql(Analysis::TempdbMetadataMemory) => Evidence::tempdb_metadata_memory(snapshot.into_read()),
-            _ => Err(DeliveryProblem::InvalidContract.error()),
-        },
-        _ => Err(DeliveryProblem::InvalidContract.error()),
-    }
+        Self::new(Kind::Mssql(Analysis::ManagedInstanceResources), |capture, owner| {
+            let LocalCapturedAnalysis::Mssql(Mssql::ManagedInstanceResources(resources)) = capture else {
+                return Err(DeliveryProblem::InvalidContract.error());
+            };
+            MANAGED_INSTANCE_RESOURCES.admit(owner, resources.into_read())
+        });
 }

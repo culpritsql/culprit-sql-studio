@@ -1,11 +1,21 @@
-use super::*;
 use crate::{
     instance::test_support::{epoch, metadata as platform_row},
     read::ReadResult,
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use crate::{
+    read::{NativeRead, Parameter},
+    value::Rec,
+};
+use culprit_model::UtcInstant;
+use culprit_mssql_knowledge::backup_history::{
+    self as contract, MssqlBackupHistoryProfile,
+    reads::{Authority, metadata, read},
+};
 use culprit_mssql_knowledge::backup_history::{MssqlBackupHistoryObservation, MssqlBackupRecord, MssqlBackupType};
+use culprit_mssql_knowledge::session::SqlServerSession;
+use culprit_protocol::CollectionStop;
 use culprit_protocol::SourceShutdown;
 use std::sync::{
     Arc, Mutex,
@@ -126,7 +136,10 @@ pub(crate) struct Reader {
     pub change_at: Option<u32>,
 }
 #[async_trait::async_trait]
-impl NativeRead for Reader {
+impl SqlServerSession for Reader {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
         self.trace.sql.lock().unwrap().push(sql.into());
         self.inner.query(sql, parameters, limit).await
@@ -142,6 +155,8 @@ impl NativeRead for Reader {
         self.inner.close().await
     }
 }
+
+impl NativeRead for Reader {}
 pub(crate) fn reader(replies: Vec<ReadResult<Vec<Rec>>>) -> Reader {
     Reader { inner: FakeRead::new(replies), trace: Arc::new(Trace::default()), generation: Some(1), change_at: None }
 }

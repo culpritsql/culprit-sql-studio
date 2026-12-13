@@ -9,9 +9,9 @@ use culprit_core::{
 };
 use culprit_model::error::{Error, ErrorCode, Result};
 use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
+use culprit_protocol::SnapshotScope;
 use culprit_protocol::{SourcePartition, SourceShutdown};
 use culprit_read::ReadBatch;
-use culprit_read::SnapshotScope;
 use culprit_sqlite_provider::CaptureReader;
 
 fn invalid() -> Error {

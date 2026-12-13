@@ -46,19 +46,64 @@ const nativeType = /^(?:Mssql|Mysql|MySql|Postgres|Yugabyte|Sqlite|Clickhouse|Cl
 const planField = /^(?:docdb|current_type_schema|operator_shape|page_server_io|compiled_parameters|Parameters|flavor|EstimateCPU|EstimateIO|Rows Removed by Filter|I\/O (?:Read|Write) Time|WAL Bytes)$/;
 const planType = /^(?:DocdbMetrics|MssqlCurrentTableType|MssqlCurrentTypeSchema|MssqlIndexParentKind|PlanPageServerIo)$/;
 
+// An owner comes from the same generated contract as the value it renders.
+function archiveKinds(model: "WarehouseEndpoint" | "WarehouseRecovery") {
+  const declaration = readFileSync(join(root, `app/src/gen/${model}.ts`), "utf8");
+  const kinds = [...declaration.matchAll(/"kind": "([^"]+)"/g)].map((match) => match[1]!);
+  if (!kinds.length) throw new Error(`No archive kinds in ${model}`);
+  return kinds;
+}
+const adapters = new Set([...archiveKinds("WarehouseEndpoint"), ...archiveKinds("WarehouseRecovery")]);
+const ownerRoots = new Map([
+  ["app/src/views", engineIds],
+  ["app/src/lib/providers", engineIds],
+  ["app/src/lib/archive-adapters", adapters],
+  ["packages/culprit-plan-viewer/src/engines", engineIds],
+  ["packages/culprit-wasm/src/engines", engineIds],
+]);
+
+function belongsToOwner(file: string) {
+  for (const [directory, owners] of ownerRoots) {
+    if (!file.startsWith(directory + "/")) continue;
+    const [name, child] = file.slice(directory.length + 1).split("/");
+    return !!name && !!child && owners.has(name);
+  }
+  return false;
+}
+
+// A barrel may only re-export a declared owner's module. A lookup or local
+// implementation belongs to generic code and goes through the normal check.
+function ownerBarrel(file: string, program: ReturnType<typeof parseSync>["program"]): boolean {
+  const directory = file.slice(0, file.lastIndexOf("/"));
+  const owners = ownerRoots.get(directory);
+  return !!owners && program.body.every((statement) => {
+    if (statement.type !== "ExportNamedDeclaration" && statement.type !== "ExportAllDeclaration") return false;
+    const path = statement.source?.value.match(/^\.\/([a-z0-9-]+)\/[a-zA-Z0-9-]+(?:\.js)?$/);
+    const owner = path?.[1];
+    if (!owner || !owners.has(owner)) return false;
+    if (file !== "app/src/views/engine-registry.ts") return true;
+    // The panel registry exposes just one named component set under its actual engine id.
+    if (statement.type !== "ExportNamedDeclaration" || statement.source?.value !== `./${owner}/index`) return false;
+    const [panels] = statement.specifiers;
+    return statement.specifiers.length === 1 && panels?.type === "ExportSpecifier"
+      && panels.local.type === "Identifier" && panels.local.name === "panels"
+      && panels.exported.type === "Identifier" && panels.exported.name === owner;
+  });
+}
+
 // A syntax ratchet for direct names. It does not resolve aliases, computed keys or types.
 export function isGenericSource(file: string): boolean {
   if (!/\.[cm]?tsx?$/.test(file)
     || /(?:^|\/)(?:gen|generated|dist|node_modules|tests?|__tests__|e2e|fixtures?|__fixtures__|demos?)(?:\/|$)|[._](?:test|spec|fixtures?)\.[cm]?tsx?$/.test(file)) return false;
-  if (file === "app/src/views/engine-registry.tsx" || /^app\/src\/lib\/demo-(?:api|cloud)\.ts$/.test(file)) return false;
-  const owner = /^app\/src\/(?:views|lib\/providers)\/([^/]+)\//.exec(file)?.[1];
-  return !owner || !engineIds.has(owner);
+  if (/^app\/src\/lib\/demo-(?:api|cloud)\.ts$/.test(file)) return false;
+  return !belongsToOwner(file);
 }
 
 function siteClass(file: string, value: string, quoted: boolean, before: string, after: string, importPath: boolean): SiteClass | undefined {
   const lower = value.toLowerCase();
   const line = before + value + after;
   const modulePath = importPath || (quoted && /\bimport\s*\(\s*$/.test(before));
+  if (modulePath && file.startsWith("app/src/components/") && value.split("/").includes("views")) return "d";
   const property = /(?:\.|\[)\s*$/.test(before) || /^\s*:/.test(after);
   const planContext = /\b(?:plan|node|runtime|operator|facts|view)\b/i.test(before);
   if (property && (value === "sql_syntax" || value === "at_prefixed_compiled_parameters")) return "a";
@@ -93,6 +138,7 @@ export function countSites(file: string, source: string): Counts {
   if (!isGenericSource(file)) return counts;
   const parsed = parseSync(file, source);
   if (parsed.errors.length) throw new Error(`${file}: ${parsed.errors.map((error) => error.message).join("\n")}`);
+  if (ownerBarrel(file, parsed.program)) return counts;
   const seen = new Set<number>();
   function record(value: unknown, start: number, end: number, quoted: boolean, importPath = false) {
     if (typeof value !== "string" || seen.has(start)) return;

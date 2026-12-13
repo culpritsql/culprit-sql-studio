@@ -4,13 +4,14 @@ export_bindings!(RecipeCostReceipt, DiagnosticInvestigationIntent, DiagnosticInv
 
 use super::{
     CollectionDescription, CollectionRequest, Deserialize, DiagnosticEpisode, DiagnosticFocus, Error,
-    FocusedRecipeKind, ReadWorkMetrics, RecipeDescriptor, RecipeExecutionAdmission, RecipePurpose, RecipeSelector,
-    Result, Serialize, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, TS, source_read,
+    FocusedRecipeKind, ReadWorkMetrics, RecipeDescriptor, RecipeExecutionAdmission, RecipeSelector, Result, Serialize,
+    SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, TS, source_read,
 };
 use crate::telemetry::valid_key;
 use culprit_model::ComponentVersion;
 use culprit_model::{error_detail::CollectionStop, plan::digest, valid_digest};
 use culprit_mssql::resources::session_read::NativeReadSettlement;
+use culprit_protocol::RecipePurpose;
 use culprit_protocol::{CollectionBudget, CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef};
 mod admission;
 mod execution;

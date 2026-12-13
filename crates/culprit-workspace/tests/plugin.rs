@@ -2,11 +2,12 @@
 //! all go through them.
 
 use culprit_portable_roster::engine_ids;
+use culprit_protocol::RecipePurpose;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use culprit_core::{Check, Finding, LiveState, Provider, SnapshotDraft as Snapshot};
+use culprit_core::{Check, Finding, LiveState, Provider, ProviderReads, SnapshotDraft as Snapshot};
 use culprit_model::{
     AuthKind, Capability, EngineId, Environment, ServerInfo,
     error::{Error, ErrorCode, Result},
@@ -206,11 +207,24 @@ impl Check for Marker {
 pub(super) struct Replay;
 
 #[async_trait]
-impl Provider for Replay {
+impl culprit_core::ProviderReads for Replay {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
+    async fn probe(&self) -> Result<ServerInfo> {
+        Ok(recorded().server)
+    }
+    async fn acquire(
+        &self,
+        _connection: &str,
+        _options: &SnapshotOptions,
+    ) -> Result<culprit_core::SnapshotAcquisition> {
+        culprit_core::SnapshotAcquisition::from_snapshot(recorded())
+    }
+}
 
+#[async_trait]
+impl Provider for Replay {
     fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
         use culprit_protocol::editor::{EditorCatalogQueries, SupplementalCatalogQueries};
         Some(EditorCatalogQueries {
@@ -222,27 +236,12 @@ impl Provider for Replay {
             }),
         })
     }
-
-    async fn probe(&self) -> Result<ServerInfo> {
-        Ok(recorded().server)
-    }
-
-    async fn acquire(
-        &self,
-        _connection: &str,
-        _options: &SnapshotOptions,
-    ) -> Result<culprit_core::SnapshotAcquisition> {
-        culprit_core::SnapshotAcquisition::from_snapshot(recorded())
-    }
-
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         Err(Error::invalid("replay has no plans"))
     }
-
     async fn live(&self) -> Result<LiveState> {
         Err(Error::invalid("replay has no live state"))
     }
-
     async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         let rows = match sql {
             "/* culprit */ replay catalog columns" => {
@@ -257,11 +256,9 @@ impl Provider for Replay {
         };
         Ok(ResultSet { columns: vec![], rows, truncated: false, elapsed_ms: 0.0, messages: vec!["read".into()] })
     }
-
     async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         self.run(sql, limit).await
     }
-
     async fn execute(&self, _: &str, limit: usize) -> Result<ResultSet> {
         assert!(limit <= culprit_model::limits::MAX_RESULT_ROWS);
         Ok(ResultSet {
@@ -279,19 +276,20 @@ impl Provider for Replay {
 struct Explains;
 
 #[async_trait]
-impl Provider for Explains {
+impl culprit_core::ProviderReads for Explains {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
-
     async fn probe(&self) -> Result<ServerInfo> {
         Replay.probe().await
     }
-
     async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         Replay.acquire(connection, options).await
     }
+}
 
+#[async_trait]
+impl Provider for Explains {
     async fn explain(&self, sql: &str, _: ExplainMode) -> Result<Plan> {
         let queries = recorded().workload.map(|w| w.queries).unwrap_or_default();
         queries
@@ -300,7 +298,6 @@ impl Provider for Explains {
             .and_then(|q| q.plan)
             .ok_or_else(|| Error::invalid("no plan recorded"))
     }
-
     async fn explain_hypothetical(&self, sql: &str, _indexes: &[String]) -> Result<Plan> {
         let mut plan = self.explain(sql, ExplainMode::Estimated).await?;
         plan.edit_portable(|plan_fields| {
@@ -318,15 +315,12 @@ impl Provider for Explains {
         plan.facts_mut().virtual_indexes = vec!["<13542>btree_hypothetical_ix".into()];
         Ok(plan)
     }
-
     async fn live(&self) -> Result<LiveState> {
         Replay.live().await
     }
-
     async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         Replay.run(sql, limit).await
     }
-
     async fn execute(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         Replay.execute(sql, limit).await
     }
@@ -349,27 +343,27 @@ const SPILLED_SORT: &str = r#"[{"Plan": {
 
 #[cfg(feature = "postgres")]
 #[async_trait]
-impl Provider for NativeText {
+impl culprit_core::ProviderReads for NativeText {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
-
     async fn probe(&self) -> Result<ServerInfo> {
         Replay.probe().await
     }
-
     async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         Replay.acquire(connection, options).await
     }
+}
 
+#[cfg(feature = "postgres")]
+#[async_trait]
+impl Provider for NativeText {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         crate::fixture_admission::parse_plan_fixture(SPILLED_SORT)
     }
-
     async fn live(&self) -> Result<LiveState> {
         Replay.live().await
     }
-
     async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         Replay.run(sql, limit).await
     }
@@ -438,15 +432,13 @@ struct SharedResourceReplay {
 }
 
 #[async_trait]
-impl Provider for SharedResourceReplay {
+impl culprit_core::ProviderReads for SharedResourceReplay {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(self.engine)).unwrap()
     }
-
     async fn probe(&self) -> Result<ServerInfo> {
         unreachable!("the scan does not require a separate probe")
     }
-
     async fn acquire(&self, _: &str, options: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         assert!(options.collect_shared_resources);
         let file = fixture().with_file_name(format!("{}-demo.json", culprit_model::wire_name(&self.engine)));
@@ -464,15 +456,16 @@ impl Provider for SharedResourceReplay {
         }
         culprit_core::SnapshotAcquisition::from_snapshot(snapshot)
     }
+}
 
+#[async_trait]
+impl Provider for SharedResourceReplay {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         unreachable!("the scan does not explain queries through the workspace")
     }
-
     async fn live(&self) -> Result<LiveState> {
         unreachable!("the scan does not poll Live")
     }
-
     async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
         unreachable!("the scan does not execute editor SQL")
     }
@@ -1001,7 +994,7 @@ struct RecordedRequestProvider {
     query_log: bool,
 }
 #[async_trait]
-impl Provider for RecordedRequestProvider {
+impl culprit_core::ProviderReads for RecordedRequestProvider {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
@@ -1038,6 +1031,10 @@ impl Provider for RecordedRequestProvider {
         });
         culprit_core::SnapshotAcquisition::from_snapshot(snapshot)
     }
+}
+
+#[async_trait]
+impl Provider for RecordedRequestProvider {
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
         Explains.explain(sql, mode).await
     }
@@ -1159,7 +1156,7 @@ pub(super) fn assert_private_posture_diagnostic_absent(snapshot: &culprit_core::
 struct DbPostureReplay;
 
 #[async_trait]
-impl Provider for DbPostureReplay {
+impl culprit_core::ProviderReads for DbPostureReplay {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
@@ -1179,6 +1176,10 @@ impl Provider for DbPostureReplay {
         })));
         culprit_core::SnapshotAcquisition::from_snapshot(s)
     }
+}
+
+#[async_trait]
+impl Provider for DbPostureReplay {
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
         Replay.explain(sql, mode).await
     }
@@ -1481,3 +1482,45 @@ async fn missing_driver_refuses_before_reading_secrets_minting_tokens_or_opening
 }
 
 mod editor_catalog_pins;
+
+#[tokio::test]
+async fn provider_defaults_preserve_canonical_refusals_and_hints() {
+    fn check<T>(result: Result<T>, message: &str, hint: Option<&str>) {
+        use culprit_model::i18n::Message;
+
+        let Err(error) = result else { panic!("an unsupported operation succeeded") };
+        assert_eq!(error.code, ErrorCode::Unsupported);
+        assert_eq!(error.message, message);
+        assert_eq!(error.hint.as_deref(), hint);
+        assert!(matches!(error.message_source(), Message::Catalog { .. }));
+        if hint.is_some() {
+            assert!(matches!(error.hint_source(), Some(Message::Catalog { .. })));
+        }
+    }
+
+    let provider = DbPostureReplay;
+    let engine = culprit_model::engine_access::EngineAccess::admitted(provider.engine());
+    let target = crate::session_actions::support::target(engine_ids::POSTGRES, "42");
+    check(
+        provider.explain_hypothetical("SELECT 1", &[]).await,
+        "PostgreSQL does not support virtual index planning (--with-index)",
+        Some("Virtual index planning is supported on PostgreSQL when the `hypopg` extension is installed."),
+    );
+    check(
+        provider.preview("SELECT 1", 1).await,
+        "Quick table previews aren't available with this provider",
+        Some("Open the query in the SQL editor for this connection"),
+    );
+    check(provider.lock_waits().await, "This provider cannot report which locks waiting sessions requested.", None);
+    check(provider.query_progress("42", false).await, "PostgreSQL can't report a running statement's progress", None);
+    check(
+        provider.interrupt_session(&target, culprit_model::SessionAction::Cancel).await,
+        "PostgreSQL sessions can't be ended from Culprit",
+        None,
+    );
+    check(
+        provider.recorded_changes_in("2026-01-01T00:00:00Z", engine).await,
+        "PostgreSQL doesn't date schema changes",
+        None,
+    );
+}

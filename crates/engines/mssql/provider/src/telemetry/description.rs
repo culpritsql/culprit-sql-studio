@@ -1,201 +1,12 @@
-use crate::query_store::{
-    catalog_sql as sql,
-    decode::{integer, malformed},
-};
-use crate::read::{NativeRead, ReadError};
-use culprit_model::{DatabaseIdentity, Error, ErrorCode, Result, t};
-use culprit_mssql_knowledge::query_store::history::{HistoryMetadata, HistorySettings};
-
-pub(super) struct Description {
-    pub history: HistoryMetadata,
-    pub acquisition: super::database_acquisition::DatabaseAcquisition,
-    pub plan_upper_bound: i64,
-}
-impl Description {
-    pub(super) fn range_population(&self) -> super::cursor::PopulationRange {
-        if !self.history.settings.layout.partitioned {
-            super::cursor::PopulationRange::Unpartitioned
-        } else if self.history.replica_group_ids.is_empty() {
-            super::cursor::PopulationRange::AllGroups
-        } else {
-            super::cursor::PopulationRange::Catalog
-        }
-    }
-}
-
-pub(super) struct DatabaseProfile {
-    pub edition: i64,
-    pub configured_log_rates: Result<bool>,
-}
-
-pub(super) async fn ensure_supported<R: NativeRead>(session: &mut R) -> Result<()> {
-    supported_profile(session, culprit_mssql_knowledge::database_identity::GovernanceProjection::Identity)
-        .await
-        .map(|_| ())
-}
-
-pub(super) async fn supported_profile<R: NativeRead>(
-    session: &mut R,
-    detail: culprit_mssql_knowledge::database_identity::GovernanceProjection,
-) -> Result<DatabaseProfile> {
-    let profile = observed_profile(session, detail).await?;
-    if profile.edition != 5 {
-        return Err(Error::new(ErrorCode::Unsupported, t!("collection.azure_sql_only")));
-    }
-    Ok(profile)
-}
-
-/// Observe the native profile on this held reader. Eligibility belongs to the selected source owner;
-/// ordinary Azure-only sources continue through supported_profile above.
-pub(super) async fn observed_profile<R: NativeRead>(
-    session: &mut R,
-    detail: culprit_mssql_knowledge::database_identity::GovernanceProjection,
-) -> Result<DatabaseProfile> {
-    let query = match detail {
-        culprit_mssql_knowledge::database_identity::GovernanceProjection::Identity => sql::EDITION.to_owned(),
-        culprit_mssql_knowledge::database_identity::GovernanceProjection::ConfiguredLogRates => format!(
-            "SELECT /* culprit */ native.edition,{} AS configured_log_rate_capability FROM ({}) native",
-            culprit_mssql_knowledge::resources::log_rates::CAPABILITY,
-            sql::EDITION
-        ),
-    };
-    let rows = session.query(&query, vec![], 1).await.map_err(ReadError::into_error)?;
-    let [row] = rows.as_slice() else {
-        return Err(malformed());
-    };
-    let edition = integer(row, "edition")?;
-    let configured_log_rates = match detail {
-        culprit_mssql_knowledge::database_identity::GovernanceProjection::Identity => Ok(false),
-        culprit_mssql_knowledge::database_identity::GovernanceProjection::ConfiguredLogRates => {
-            culprit_mssql_knowledge::resources::log_rates::capability(row)
-        }
-    };
-    Ok(DatabaseProfile { edition, configured_log_rates })
-}
-
-pub(super) async fn read<R: NativeRead>(
-    session: &mut R,
-    bounds: (chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>),
-    acquisition: super::database_acquisition::DatabaseAcquisition,
-) -> Result<Description> {
-    let settings = settings(session).await?;
-    if settings.layout.edition != acquisition.edition() {
-        return Err(culprit_protocol::CollectionStop::SourceChanged.error());
-    }
-    let interval = crate::query_store::intervals::exact(session, bounds).await?;
-    let replicas = if settings.layout.partitioned {
-        crate::query_store::replicas::read(session).await?
-    } else {
-        if settings.layout.mode == crate::query_store::mode::ReadMode::ReadCaptureSecondary {
-            return Err(Error::new(ErrorCode::Unsupported, t!("provider.mssql.query_store.population_unavailable")));
-        }
-        None
-    };
-    let replica_group_ids = replicas.as_ref().map_or_else(Vec::new, |catalog| catalog.ids());
-    let population_catalog = match replicas {
-        Some(replicas) => Some(replicas.native_population_catalog()?),
-        None if !settings.layout.partitioned => {
-            Some(crate::query_store::replicas::native_catalog(&crate::query_store::replicas::unpartitioned_catalog())?)
-        }
-        None => None,
-    };
-    let plan_upper_bound = plan_upper_bound(session).await?;
-    Ok(Description {
-        history: HistoryMetadata {
-            interval,
-            owner: acquisition.owner()?,
-            settings,
-            population_catalog,
-            replica_group_ids,
-        },
-        acquisition,
-        plan_upper_bound,
-    })
-}
-
-pub(super) async fn settings<R: NativeRead>(session: &mut R) -> Result<HistorySettings> {
-    let rows = session.query(&sql::options(), vec![], 1).await.map_err(ReadError::into_error)?;
-    let [row] = rows.as_slice() else { return Err(malformed()) };
-    HistorySettings::decode(row)
-}
-
-pub(super) async fn identity<R: NativeRead>(
-    session: &mut R,
-    host: &str,
-    port: u16,
-) -> Result<(DatabaseIdentity, String)> {
-    let context = identity_detail(
-        session,
-        host,
-        port,
-        culprit_mssql_knowledge::database_identity::GovernanceProjection::Identity,
-    )
-    .await?;
-    Ok((context.database, context.physical_incarnation))
-}
-
-/// Query Store history is a logical-database authority replicated to readable members. Reading it does not
-/// authorize replica-local operational sources or establish that this member captured the retained executions.
-pub(crate) async fn query_history_identity<R: NativeRead>(
-    session: &mut R,
-    host: &str,
-    port: u16,
-) -> Result<(DatabaseIdentity, String)> {
-    let context = database_context(session, host, port).await?;
-    Ok((context.database, context.physical_incarnation))
-}
-
-pub(super) struct DatabaseContext {
-    pub database: DatabaseIdentity,
-    pub physical_incarnation: String,
-    pub configured_log_rates: Result<Option<culprit_mssql_knowledge::resources::log_rates::ConfiguredLogRateLimits>>,
-}
-
-pub(super) async fn identity_detail<R: NativeRead>(
-    session: &mut R,
-    host: &str,
-    port: u16,
-    detail: culprit_mssql_knowledge::database_identity::GovernanceProjection,
-) -> Result<DatabaseContext> {
-    let read = crate::database_identity::read_azure_detail(session, detail).await?;
-    crate::read::require_primary(read.context.writable)?;
-    resolved_database_context(read, host, port)
-}
-
-async fn database_context<R: NativeRead>(session: &mut R, host: &str, port: u16) -> Result<DatabaseContext> {
-    let context = crate::database_identity::read_azure(session).await?;
-    resolved_database_context(
-        crate::database_identity::GovernanceRead { context, configured_log_rates: Ok(None) },
-        host,
-        port,
-    )
-}
-
-fn resolved_database_context(
-    read: crate::database_identity::GovernanceRead,
-    host: &str,
-    port: u16,
-) -> Result<DatabaseContext> {
-    let context = read.context;
-    Ok(DatabaseContext {
-        database: context.identity(host, port),
-        physical_incarnation: context.physical_incarnation().ok_or_else(malformed)?.to_owned(),
-        configured_log_rates: read.configured_log_rates,
-    })
-}
-
-async fn plan_upper_bound<R: NativeRead>(session: &mut R) -> Result<i64> {
-    let rows = session.query(sql::MAX_PLAN, vec![], 1).await.map_err(ReadError::into_error)?;
-    rows.first().map(|row| integer(row, "plan_id")).transpose()?.unwrap_or(0).checked_add(1).ok_or_else(malformed)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::{
         resources::test_support::FakeRead,
         value::{Rec, Val},
     };
+    use culprit_model::ErrorCode;
+    use culprit_mssql_knowledge::database_identity::profile::identity;
+    use culprit_mssql_knowledge::query_store::reads::history::settings;
     use culprit_protocol::wait_semantics::WaitCaptureState;
 
     fn options(state: &str) -> Rec {
@@ -235,7 +46,11 @@ mod tests {
             ("updateability", Val::Text("READ_ONLY".into())),
         ]);
         let mut history = FakeRead::new(vec![Ok(vec![row.clone()])]);
-        let (database, physical) = query_history_identity(&mut history, "fixture.invalid", 1433).await.unwrap();
+        let (database, physical) = crate::database_identity::read_azure(&mut history)
+            .await
+            .unwrap()
+            .history_identity("fixture.invalid", 1433)
+            .unwrap();
         assert_eq!(database.incarnation.as_deref(), Some("logical"));
         assert_eq!(physical, "physical");
         assert_eq!(history.calls.len(), 1);

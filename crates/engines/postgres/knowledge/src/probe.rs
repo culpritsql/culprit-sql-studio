@@ -19,6 +19,18 @@ fn grant(permission: culprit_model::AdviceFragment, role: &str) -> AdviceSql {
     statement.build()
 }
 
+pub fn generic_plan(version: u32) -> culprit_model::Result<culprit_protocol::GenericExplain> {
+    use culprit_model::{Error, ErrorCode, t};
+    crate::family::generic_explain_mode(version).ok_or_else(|| {
+        Error::new(ErrorCode::Unsupported, t!("provider.postgres.error.generic_old_version"))
+            .with_hint(t!("provider.pgwire.error.generic_old_version_hint"))
+    })
+}
+
+pub fn actual_plan(statement: &str) -> String {
+    crate::family::session::planner::actual(statement, "BUFFERS")
+}
+
 pub const VERSION_SQL: &str = "SELECT version() AS build";
 pub const DATABASE_FROZEN_XID_AGE_SQL: &str =
     "SELECT age(datfrozenxid) AS age FROM pg_database WHERE datname = current_database()";
@@ -281,10 +293,60 @@ pub fn statements_info_reset_sql(info_relation: &QuotedRelation, version_num: u3
         .then(|| format!("SELECT {} AS reset FROM {info_relation}", iso_seconds("stats_reset")))
 }
 
-pub fn classify_statement_access_failure(sql_state: Option<&str>, message: String) -> StatementsAccess {
-    match sql_state {
-        Some("55000") => StatementsAccess::NotLoaded(message),
-        _ => StatementsAccess::Failed(message),
+pub async fn probe(
+    client: &mut impl culprit_protocol::text_query::QueryRead,
+    spec_host: &str,
+    owner: culprit_model::ResolvedEngine,
+) -> culprit_model::Result<Probe> {
+    let build = culprit_protocol::text_query::query_one(client, VERSION_SQL)
+        .await?
+        .ok_or_else(|| culprit_model::Error::internal(culprit_model::t!("provider.postgres.error.probe_no_version")))?;
+    ensure_postgres(&build.string("build"))?;
+    let row = culprit_protocol::text_query::query_one(client, &probe_sql())
+        .await?
+        .ok_or_else(|| culprit_model::Error::internal(culprit_model::t!("provider.postgres.error.probe_empty")))?;
+    let mut decoded = decode_probe(&row, spec_host, owner);
+    if let Some(schema) = decoded.pgss_schema {
+        decoded.probe.statements =
+            statements_access(client, &schema, decoded.probe.version_num, decoded.pgss_workers, owner.spec()).await;
+    }
+    Ok(decoded.probe)
+}
+
+async fn statements_access(
+    client: &mut impl culprit_protocol::text_query::QueryRead,
+    schema: &str,
+    version_num: u32,
+    parallel_workers: bool,
+    profile: &culprit_model::Profile,
+) -> StatementsAccess {
+    let relation = match statements_relation(schema, profile) {
+        Ok(relation) => relation,
+        Err(error) => return StatementsAccess::Failed(error.message),
+    };
+    let info_relation = match statements_info_relation(schema, profile) {
+        Ok(relation) => relation,
+        Err(error) => return StatementsAccess::Failed(error.message),
+    };
+    if let Err(e) = client.query(&statements_access_sql(&relation), 1).await {
+        return classify_statement_access_failure(e);
+    }
+    let mut info = None;
+    if let Some(sql) = statements_info_reset_sql(&info_relation, version_num)
+        && let Ok(Some(row)) = culprit_protocol::text_query::query_one(client, &sql).await
+    {
+        info = row.text("reset").and_then(|value| crate::statements::workload::validated_reset(&value).ok());
+    }
+    StatementsAccess::Usable { relation, info_relation, info, parallel_workers }
+}
+
+fn classify_statement_access_failure(error: culprit_model::Error) -> StatementsAccess {
+    use culprit_model::error::DatabaseCode;
+    let state = error.diagnostic().and_then(|d| d.native_code());
+    if state.is_some_and(|code| Some(code) == DatabaseCode::sql_state("55000")) {
+        StatementsAccess::NotLoaded(error.message)
+    } else {
+        StatementsAccess::Failed(error.message)
     }
 }
 
@@ -546,5 +608,49 @@ mod tests {
             statements_access_sql(&statements_relation("my schema", profile).unwrap()),
             "SELECT 1 FROM \"my schema\".\"pg_stat_statements\" LIMIT 1"
         );
+    }
+}
+
+#[cfg(test)]
+mod access_tests {
+    use super::*;
+    use culprit_model::{
+        ErrorCode,
+        error::{DatabaseCode, DatabaseFailure},
+    };
+
+    fn native_failure(state: Option<&str>, words: &'static str) -> culprit_model::Error {
+        culprit_model::Error::database(
+            ErrorCode::QueryFailed,
+            DatabaseFailure::Other,
+            state.and_then(DatabaseCode::sql_state),
+        )
+        .with_message(words)
+    }
+
+    #[test]
+    fn owned_statement_access_uses_the_original_native_sqlstate() {
+        let failure = native_failure(Some("55000"), "native prerequisite");
+        assert!(
+            matches!(classify_statement_access_failure(failure), StatementsAccess::NotLoaded(message) if message == "native prerequisite")
+        );
+    }
+
+    #[test]
+    fn unknown_or_different_native_state_cannot_be_promoted_by_error_message_text() {
+        for sql_state in [None, Some("42501")] {
+            let failure = native_failure(sql_state, "native 55000 prerequisite");
+            assert!(
+                matches!(classify_statement_access_failure(failure), StatementsAccess::Failed(message) if message == "native 55000 prerequisite")
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_non_postgres_build_banner_in_connection_guard() {
+        let other = ensure_postgres("PostgreSQL 15.2-YB-2.20.1.0-b0 on x86_64-pc-linux-gnu").unwrap_err();
+        assert_eq!(other.code, culprit_model::ErrorCode::InvalidInput);
+        assert!(other.hint.as_deref().unwrap().contains("--engine yugabyte"));
+        assert!(ensure_postgres("PostgreSQL 16.4 on aarch64-unknown-linux-gnu").is_ok());
     }
 }

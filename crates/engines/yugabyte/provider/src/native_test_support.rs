@@ -1,16 +1,46 @@
 //! Native operations used by the Workspace integration fixtures for a held YSQL session.
-pub use crate::ash::read as read_activity_history;
-pub use crate::catalog::indexes as read_indexes;
-pub use crate::collect::capture_plans;
-pub use crate::global::nodes as read_nodes;
-pub use crate::history::collect as collect_plan_history;
-pub use crate::history::stored as read_stored_plan;
-pub use crate::index_usage::read as read_index_usage;
-pub use crate::probe::read as read_probe;
-pub use crate::probe::timestamp;
 pub use crate::progress::read_session as read_session_progress;
-pub use crate::progress::{test_capture as capture_progress, test_index_work as index_work};
 pub use crate::read::substep_deadline;
-pub use crate::resources::read as read_resources;
-pub use crate::terminations::read as read_terminations;
-pub use crate::workload::read as read_workload;
+pub use culprit_yugabyte_knowledge::probe::timestamp;
+pub use culprit_yugabyte_knowledge::reads::capture_plans;
+pub use culprit_yugabyte_knowledge::reads::catalog::indexes as read_indexes;
+pub use culprit_yugabyte_knowledge::reads::history::collect as collect_plan_history;
+pub use culprit_yugabyte_knowledge::reads::history::stored as read_stored_plan;
+pub use culprit_yugabyte_knowledge::reads::index_usage::read as read_index_usage;
+pub use culprit_yugabyte_knowledge::reads::workload::read as read_workload;
+pub use culprit_yugabyte_knowledge::{
+    maintenance_progress::decode_index_work as index_work, reads::progress::capture as capture_progress,
+};
+
+use culprit_model::{Result, snapshot_options::SnapshotOptions, waits::ActivityHistory};
+use culprit_pgwire::ObservedSession;
+use culprit_pgwire_host::{BorrowedQuery, BorrowedRead};
+use culprit_yugabyte_knowledge::{probe::Probe, reads};
+use culprit_yugabyte_portable::reports::{NodeResources, TerminationHistory};
+use std::collections::BTreeSet;
+
+pub async fn read_nodes(session: &ObservedSession) -> Result<BTreeSet<String>> {
+    reads::global::nodes_from(&mut BorrowedRead::new(session)).await
+}
+pub async fn read_probe(client: &tokio_postgres::Client) -> Result<Probe> {
+    reads::probe::read_from(&mut BorrowedQuery(client)).await
+}
+pub async fn read_resources(session: &ObservedSession, maximum: usize) -> Result<NodeResources> {
+    reads::resources::read_from(&mut BorrowedRead::new(session), maximum).await
+}
+pub async fn read_activity_history(
+    session: &ObservedSession,
+    probe: &Probe,
+    options: &SnapshotOptions,
+    limit: usize,
+) -> Result<ActivityHistory> {
+    reads::ash::read_from(&mut BorrowedRead::new(session), probe, options, limit).await
+}
+pub async fn read_terminations(
+    session: &ObservedSession,
+    probe: &Probe,
+    options: &SnapshotOptions,
+    limit: usize,
+) -> Result<TerminationHistory> {
+    reads::terminations::read_from(&mut BorrowedRead::new(session), probe, options, limit).await
+}

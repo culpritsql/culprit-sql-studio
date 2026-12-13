@@ -9,6 +9,7 @@ use crate::{
 };
 use chrono::{DateTime, Utc};
 use culprit_model::SourceState;
+use culprit_mssql_knowledge::session::SqlServerSession;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 #[derive(Default)]
@@ -33,7 +34,10 @@ impl ObservedRead {
     }
 }
 #[async_trait]
-impl NativeRead for ObservedRead {
+impl SqlServerSession for ObservedRead {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
         self.calls.queries.fetch_add(1, Ordering::SeqCst);
         self.native.query(sql, parameters, limit).await
@@ -53,6 +57,8 @@ impl NativeRead for ObservedRead {
         self.native.close().await
     }
 }
+
+impl NativeRead for ObservedRead {}
 #[async_trait]
 impl NativeStreamRead for ObservedRead {
     async fn begin_stream(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<()> {
@@ -97,7 +103,7 @@ fn native_reader(
     budget: &CollectionBudget,
 ) -> Result<Reader<ObservedRead>> {
     let selection = ManagedInstanceSelection::new(&subject(), window, budget)?;
-    Ok(Reader { io, selection, original: None })
+    Ok(Reader { io, capture: Capture::new(selection) })
 }
 
 #[tokio::test]
@@ -326,4 +332,18 @@ async fn cancellation_with_a_started_stream_retires_the_same_owner_before_any_fi
     assert_eq!(source.query_count(), 4);
     assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
     assert_eq!(calls.closed.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn failed_history_retry_cannot_verify_the_previous_observation() {
+    let mut responses = replies(vec![first()]);
+    responses.push(Err(ReadError::Stopped(CollectionStop::TimedOut)));
+    let io = ObservedRead::new(responses);
+    let mut source = native_reader(io, default_bounds(), &CollectionBudget::default()).unwrap();
+    source.observe().await.unwrap();
+    assert!(source.verify().await.unwrap());
+    assert!(source.observe().await.is_err());
+    assert!(source.verify().await.is_err());
+    assert_eq!(source.query_count(), 7);
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }

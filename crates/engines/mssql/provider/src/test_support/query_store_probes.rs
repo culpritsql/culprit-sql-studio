@@ -205,7 +205,7 @@ async fn seed_and_resolve<R: ProbeRead>(
     let sql = format!(
         "SELECT TOP({}) /* culprit */ {},CAST(q.is_internal_query AS int) AS engine_internal,CAST(q.is_clouddb_internal_query AS int) AS cloud_internal,t.query_sql_text AS fixture_text FROM sys.query_store_query q JOIN sys.query_store_query_text t ON t.query_text_id=q.query_text_id WHERE CHARINDEX(@P1,t.query_sql_text)>0 OPTION(MAXDOP 1)",
         count + 1,
-        crate::query_store::catalog_sql::query_identity_columns!("q.query_id")
+        crate::query_store::catalog_sql::QUERY_IDENTITY_COLUMNS
     );
     let rows =
         owner.query(&sql, vec![Parameter::Text(marker.clone())], count + 1).await.map_err(ReadError::into_error)?;

@@ -1,3 +1,4 @@
+import { previewArchiveKinds } from "./archive-connection";
 import type { ApprovalRequest } from "../gen/ApprovalRequest";
 import type { ChangeEvent } from "../gen/ChangeEvent";
 import type { Changes } from "../gen/Changes";
@@ -329,6 +330,7 @@ export async function demoApi(): Promise<Api> {
   };
   return {
     kind: "demo",
+    warehouseConnectionKinds: async () => previewArchiveKinds(),
     warehouseConnections: async () => [],
     addWarehouseConnection: () => desktopOnly(t("ui.archives.desktop_only")),
     removeWarehouseConnection: () => desktopOnly(t("ui.archives.desktop_only")),
@@ -538,8 +540,10 @@ export async function demoApi(): Promise<Api> {
         hint: t("ui.demo_api.json_plans_only_hint"),
       });
     },
-    diffPlans: async (a, b) => {
+    diffPlans: async (a, b, _nameA, _nameB, _sources, signal) => {
+      signal?.throwIfAborted();
       const sample = await shareSample();
+      signal?.throwIfAborted();
       for (const c of sample?.compares ?? []) {
         if (sameSamplePlan(c.a, a) && sameSamplePlan(c.b, b)) return c.diff;
         if (sameSamplePlan(c.a, b) && sameSamplePlan(c.b, a)) return c.reverse;
@@ -622,6 +626,7 @@ export async function demoApi(): Promise<Api> {
         object: null,
         minor: false,
         by: m.by,
+        mark_id: m.id,
         job_execution: null,
       }));
       const cloud = request.cloud ? demoCloud(reportName(name), start, end) : null;

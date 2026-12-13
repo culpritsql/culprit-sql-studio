@@ -1,7 +1,7 @@
 import { Copy } from "lucide-react";
 import { useId, useMemo, useState } from "react";
 import { SchemaData } from "./SchemaData";
-import { Sql } from "../components/Sql";
+import { Sql } from "@culpritsql/plan-viewer";
 import type { Report } from "../gen/Report";
 import type { TableStat } from "../gen/TableStat";
 import { useHotkeys } from "../lib/hotkeys";

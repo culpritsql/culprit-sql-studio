@@ -191,3 +191,15 @@ async fn collection_cache_clamping_reserves_setup_once_and_keeps_the_real_final_
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }
+
+#[tokio::test]
+async fn failed_cache_retry_cannot_reuse_the_previous_binding_proof() {
+    let reader = FakeRead::new(replies(native_rows(), crate::grants::tests::authority(AT))).with_query_limit(6);
+    let mut source = capture(reader, focus().await, &CollectionBudget::default()).unwrap();
+    source.observe().await.unwrap();
+    assert!(source.verify().await.unwrap());
+    assert!(source.observe().await.is_err());
+    assert!(source.verify().await.is_err());
+    assert_eq!(source.query_count(), 6);
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+}

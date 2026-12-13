@@ -2,7 +2,7 @@
 use super::owned_case;
 use crate::{
     conn::MsClient,
-    read::{Parameter, value_bytes},
+    read::Parameter,
     value::{Rec, Val},
 };
 use culprit_read::cancellation::CollectionCancellation;
@@ -43,7 +43,7 @@ pub(crate) async fn actual_plan_capture(
 
 /// Some native metadata statements return no showplan. The response still has to drain within all retention
 /// limits; absent XML establishes neither a zero execution grant nor production cost qualification.
-#[cfg(any(test, feature = "native-test-support"))]
+#[cfg(feature = "native-test-support")]
 pub(super) async fn metadata_plans(
     client: &mut MsClient,
     sql: &str,
@@ -108,7 +108,7 @@ async fn capture_response(
                     QueryItem::Metadata(_) => capture.metadata(),
                     QueryItem::Row(row) => {
                         if capture.limit.is_none() {
-                            capture.row(&Rec::from_row(&row));
+                            capture.row(&crate::value::from_tds(&row));
                         }
                     }
                 }
@@ -152,7 +152,7 @@ impl Capture {
     }
     fn row(&mut self, row: &Rec) {
         self.rows = self.rows.saturating_add(1);
-        self.bytes = self.bytes.saturating_add(value_bytes(row));
+        self.bytes = self.bytes.saturating_add(row.value_bytes());
         if self.rows > MAX_CAPTURE_ROWS || self.bytes > MAX_CAPTURE_BYTES {
             self.limit = Some("rows or decoded bytes");
             return;

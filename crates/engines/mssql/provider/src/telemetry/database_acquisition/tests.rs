@@ -1,10 +1,13 @@
-use super::*;
 use crate::{
-    read::{Parameter, ReadResult},
+    read::{NativeRead, Parameter, ReadError, ReadResult},
     resources::test_support::{FakeRead, instance_pressure_row, replace},
     telemetry::history_tests::{authority, native_platform, pressure},
     value::{Rec, Val},
 };
+use culprit_model::ErrorCode;
+use culprit_mssql_knowledge::database_identity::acquisition::DatabaseAcquisition;
+use culprit_mssql_knowledge::session::SqlServerSession;
+use culprit_protocol::CollectionStop;
 use culprit_protocol::SourceShutdown;
 use std::sync::{
     Arc,
@@ -106,7 +109,10 @@ struct FencedRead {
     generation: Arc<AtomicU64>,
 }
 #[async_trait::async_trait]
-impl NativeRead for FencedRead {
+impl SqlServerSession for FencedRead {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
         self.inner.query(sql, parameters, limit).await
     }
@@ -120,6 +126,8 @@ impl NativeRead for FencedRead {
         self.inner.close().await
     }
 }
+
+impl NativeRead for FencedRead {}
 #[tokio::test]
 async fn fencing_and_native_lifecycle_stops_do_not_reenter_with_a_replacement_reader() {
     for edition in [3, 8] {
@@ -181,7 +189,7 @@ async fn managed_profile_does_not_borrow_a_boxed_major_and_uses_the_existing_ins
     rows.push(Ok(vec![instance_pressure_row()]));
     let mut reader = FakeRead::new(rows);
     let acquisition = DatabaseAcquisition::read(&mut reader, "fixture.invalid", 1433).await.unwrap();
-    assert!(matches!(acquisition.profile, Profile::ManagedInstance));
+    assert_eq!(acquisition.edition(), 8);
     assert!(acquisition.target().database().unwrap().incarnation.is_none());
     acquisition.admit(&mut reader).await.unwrap();
     assert_eq!(reader.calls.len(), 4);

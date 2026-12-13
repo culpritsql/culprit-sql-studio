@@ -4,11 +4,12 @@ export_bindings!(BuiltinRecipeSafety, RecipeExecutionAdmission,);
 
 use super::{
     CollectionDescription, Deserialize, DiagnosticScope, FocusedRecipeKind, RecipeAdmission, RecipeCostReceipt,
-    RecipeCostScope, RecipeDescriptor, RecipePurpose, RecipeSelector, Result, Serialize, SourceReadExecutionScope,
-    SourceReadQuestion, TS,
+    RecipeCostScope, RecipeDescriptor, RecipeSelector, Result, Serialize, SourceReadExecutionScope, SourceReadQuestion,
+    TS,
 };
 use crate::telemetry::valid_key;
 use culprit_model::{error_detail::CollectionStop, plan::digest, valid_digest};
+use culprit_protocol::RecipePurpose;
 use culprit_protocol::{CollectionBudget, CollectionTarget, DiagnosticEvidenceRef};
 
 /// Structural policy identity only. The selected trusted registration must compare the exact source policy;
@@ -105,6 +106,8 @@ mod tests {
         let settings = [("readonly", "1")];
         let statements = ["select 1", "select 2"];
         let hash = declared_read_fingerprint(&drivers, &settings, statements);
+        let prepared = statements.map(str::to_owned);
+        assert_eq!(hash, declared_read_fingerprint(&drivers, &settings, prepared.iter().map(String::as_str)));
         assert_ne!(hash, declared_read_fingerprint(&[("driver", "1.1")], &settings, statements));
         assert_ne!(hash, declared_read_fingerprint(&drivers, &[("readonly", "0")], statements));
         assert_ne!(hash, declared_read_fingerprint(&[drivers[0], settings[0]], &[], statements));

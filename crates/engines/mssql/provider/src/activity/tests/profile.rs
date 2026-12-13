@@ -1,4 +1,5 @@
 use super::*;
+use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 use culprit_read::{NativeProfileApproval, NativeProfileGuard};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,7 +31,10 @@ struct ProfiledRead {
     change_connection_after: Option<usize>,
 }
 #[async_trait::async_trait]
-impl NativeRead for ProfiledRead {
+impl SqlServerSession for ProfiledRead {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
         self.profile.check_connection(Some(self.generation)).map_err(ReadError::Source)?;
         let result = self.original.query(sql, parameters, limit).await;
@@ -52,6 +56,8 @@ impl NativeRead for ProfiledRead {
         self.original.close().await
     }
 }
+
+impl NativeRead for ProfiledRead {}
 fn context(writable: bool) -> NativeReadContext {
     let row = authority(&replace(
         &metadata(0),
@@ -76,7 +82,7 @@ fn profiled(
         &metadata(42),
         &[("updateability", Val::Text(if writable { "READ_WRITE" } else { "READ_ONLY" }.into()))],
     );
-    let mut original = baseline_reader(vec![native]).io;
+    let mut original = baseline_reader(vec![native]).fixture_parts().0;
     // The existing factory's authority bounds must retain that same known native role.
     for index in [0, 2] {
         let row = original.replies[index].as_ref().unwrap()[0].clone();
@@ -108,12 +114,13 @@ fn profiled(
 async fn exact_profile_reuses_the_original_three_reads_and_preserves_writable_or_readonly_native_role() {
     for writable in [true, false] {
         let (mut reader, profile, _) = profiled(context(writable), writable);
-        let pending = capture::PendingActivityFrame::begin_profiled_census(&mut reader, &profile).await.unwrap();
+        let pending =
+            capture::PendingActivityFrame::begin_profiled_census(&mut reader, &profile.binding()).await.unwrap();
         let completed = pending.finish(&mut reader).await.unwrap();
         assert_eq!(completed.snapshot.database_writable, Some(writable));
         assert_eq!(reader.query_count(), 3);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-        assert_eq!(reader.io.original.closed, 1);
+        assert_eq!(reader.session().original.closed, 1);
     }
 }
 #[tokio::test]
@@ -140,10 +147,11 @@ async fn a_foreign_native_profile_or_unknown_role_stops_before_activity_populati
         }
         let (mut reader, profile, _) = profiled(expected, true);
         if field == "unknown-role" {
-            let row = reader.io.original.replies[0].as_ref().unwrap()[0].clone();
-            reader.io.original.replies[0] = Ok(vec![replace(&row, &[("updateability", Val::Null)])]);
+            let row = reader.session().original.replies[0].as_ref().unwrap()[0].clone();
+            reader.fixture_session_mut().original.replies[0] = Ok(vec![replace(&row, &[("updateability", Val::Null)])]);
         }
-        let error = capture::PendingActivityFrame::begin_profiled_census(&mut reader, &profile).await.err().unwrap();
+        let error =
+            capture::PendingActivityFrame::begin_profiled_census(&mut reader, &profile.binding()).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged, "{field}");
         assert_eq!(reader.query_count(), 1, "{field}: no population or final query");
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
@@ -153,9 +161,12 @@ async fn a_foreign_native_profile_or_unknown_role_stops_before_activity_populati
 async fn retirement_between_authority_population_or_final_work_never_commits_or_heals_on_reactivation() {
     for retire_after in [1, 2, 3] {
         let (mut reader, profile, active) = profiled(context(true), true);
-        reader.io.retire_after = Some(retire_after);
+        reader.fixture_session_mut().retire_after = Some(retire_after);
         let result = async {
-            capture::PendingActivityFrame::begin_profiled_census(&mut reader, &profile).await?.finish(&mut reader).await
+            capture::PendingActivityFrame::begin_profiled_census(&mut reader, &profile.binding())
+                .await?
+                .finish(&mut reader)
+                .await
         }
         .await;
         assert_eq!(CollectionStop::from_error(&result.err().unwrap()), CollectionStop::SourceChanged);
@@ -163,14 +174,14 @@ async fn retirement_between_authority_population_or_final_work_never_commits_or_
         active.store(true, Ordering::Release);
         assert!(profile.guard().ensure_active().is_err());
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-        assert_eq!(reader.io.original.closed, 1);
+        assert_eq!(reader.session().original.closed, 1);
     }
 }
 #[tokio::test]
 async fn a_retired_held_connection_is_not_replaced_before_the_next_internal_dispatch() {
     let (mut reader, profile, _) = profiled(context(true), true);
-    reader.io.change_connection_after = Some(2);
-    let pending = capture::PendingActivityFrame::begin_profiled_census(&mut reader, &profile).await.unwrap();
+    reader.fixture_session_mut().change_connection_after = Some(2);
+    let pending = capture::PendingActivityFrame::begin_profiled_census(&mut reader, &profile.binding()).await.unwrap();
     let error = pending.finish(&mut reader).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
     assert_eq!(reader.query_count(), 2);
@@ -180,12 +191,12 @@ async fn a_retired_held_connection_is_not_replaced_before_the_next_internal_disp
 #[tokio::test]
 async fn an_unconfirmed_original_close_is_not_healed_by_profile_retirement() {
     let (mut reader, profile, _) = profiled(context(true), true);
-    reader.io.retire_after = Some(2);
-    reader.io.original.shutdown = SourceShutdown::Unconfirmed;
-    let pending = capture::PendingActivityFrame::begin_profiled_census(&mut reader, &profile).await.unwrap();
+    reader.fixture_session_mut().retire_after = Some(2);
+    reader.fixture_session_mut().original.shutdown = SourceShutdown::Unconfirmed;
+    let pending = capture::PendingActivityFrame::begin_profiled_census(&mut reader, &profile.binding()).await.unwrap();
     assert!(pending.finish(&mut reader).await.is_err());
     assert_eq!(reader.close().await, SourceShutdown::Unconfirmed);
-    assert_eq!(reader.io.original.closed, 1);
+    assert_eq!(reader.session().original.closed, 1);
 }
 #[test]
 fn retirement_prevents_the_actual_owned_setup_recorder_from_charging_or_dispatching_set() {

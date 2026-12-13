@@ -2,13 +2,12 @@
 use crate::{
     probe::{Probe, QueryStoreProbe, server_info},
     resources::test_support::{FakeRead, replace},
-    value::{Rec, Val},
+    value::Val,
 };
 use culprit_model::{Coverage, Environment, UtcInstant};
 use culprit_mssql_knowledge::{
     catalog::projection::CatalogRows,
     cleanup::capture::ScanCleanup,
-    platform::Deployment,
     row::NativeRow,
     scan::{MssqlAcquisition, MssqlScanOriginals, PopulationWorkloads, WorkloadRead, database_fields},
 };
@@ -38,14 +37,13 @@ pub async fn operational_scan_acquisition(
         ]),
         Ok(vec![crate::operations::native::test_support::temp_space_row()]),
         Ok(vec![]),
-        Ok(vec![Rec::from_native(suspect_row)]),
+        Ok(vec![suspect_row]),
     ];
     let mut io = FakeRead::new(responses);
     let probe = Probe {
         version: "16.0.4135.4".into(),
-        major: 16,
+        capabilities: crate::probe::observed(3, Some(16), false),
         edition: "Standard Edition (64-bit)".into(),
-        engine_edition: 3,
         database: database.clone(),
         data_bytes: None,
         can_view_database_state: Some(true),
@@ -56,7 +54,6 @@ pub async fn operational_scan_acquisition(
         user: "dbo".into(),
         started_at: None,
         query_store: QueryStoreProbe::Failed(crate::read::invalid_data()),
-        deployment: Deployment::from_observation(3, None, false, None),
     };
     let server = server_info(&probe, vec![], vec![], crate::conn::standalone_owner());
     let storage = crate::operations::collect_with(&mut io, &probe, target, &server, Some(&identity)).await;

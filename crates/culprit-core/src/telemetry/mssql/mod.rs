@@ -92,10 +92,12 @@ pub use relational_input_proof::{
 pub(crate) use request_resources::request_grant_fits_source;
 pub use request_resources::{ExecutionGrantObservation, RequestMemorySnapshot, request_memory_acquisition_context};
 pub(crate) use storage::database_file_fits_source;
-pub(crate) use suspect_pages::retained_suspect_pages_from_captured;
 pub use suspect_pages::{
     retained_suspect_pages, suspect_page_context, suspect_page_observation, suspect_page_sample,
     suspect_pages_header_is_valid,
+};
+pub(crate) use suspect_pages::{
+    retained_suspect_pages_from_captured, selected_description as selected_suspect_pages_description,
 };
 pub use table_memory::table_memory_point_fits_source;
 pub use table_memory::{

@@ -1,15 +1,27 @@
 //! Core adapter binding `SnapshotDraft` projections to `culprit_checks::summary`.
 
+use crate::analysis::checks::signals;
 use crate::{Finding, SnapshotDraft as Snapshot};
-use culprit_checks::summary::SummaryInput;
+use culprit_checks::summary::{
+    SummaryInput,
+    workload::{self, StatementInputs},
+};
 use culprit_model::finding::Summary;
 
-pub fn summarize_in(
-    snapshot: &Snapshot,
-    findings: &[Finding],
-    engine: culprit_model::engine_access::EngineAccess,
-) -> Summary {
+pub fn summarize_in(snapshot: &Snapshot, findings: &[Finding], engine: culprit_model::EngineAccess) -> Summary {
+    let metrics = &engine.profile().reporting.statement_metrics;
+    let tracking = metrics.planning_setting.and_then(|name| snapshot.setting(name));
+    let planning_disabled = tracking.is_some_and(|setting| setting.is_off());
+    let workload_assessment = snapshot.workload.as_ref().map(|workload| {
+        workload::assess(
+            workload,
+            findings.iter().map(|finding| &finding.base),
+            |facts| &facts.base,
+            |query| statement_inputs(query, metrics.lock_time, planning_disabled),
+        )
+    });
     let input = SummaryInput {
+        workload_assessment,
         workload: snapshot.workload.as_ref(),
         options: snapshot.options.as_ref(),
         profile: engine.profile(),
@@ -24,6 +36,26 @@ pub fn summarize_in(
         index_usage: crate::snapshot_index_usage(snapshot),
     };
     culprit_checks::summary::summarize(input, findings.iter().map(|finding| &finding.base))
+}
+
+fn statement_inputs(query: &crate::QueryStat, lock_time: bool, planning_disabled: bool) -> StatementInputs {
+    let costs = query.costs.as_ref();
+    let log_bytes = costs.and_then(|costs| costs.log_bytes);
+    StatementInputs {
+        unfinished: costs.and_then(crate::QueryCosts::unfinished),
+        failed: costs.and_then(|costs| costs.failed),
+        aborted: costs.and_then(|costs| costs.aborted),
+        aborted_mean_ms: costs.and_then(|costs| costs.aborted_mean_ms),
+        plan_ms: costs.and_then(|costs| costs.plan_ms),
+        plans: costs.and_then(|costs| costs.plans),
+        planning_disabled,
+        jit_ms: costs.and_then(|costs| costs.jit_ms),
+        lock_ms: if lock_time { query.observed_wait_ms(culprit_model::WaitClass::Lock) } else { None },
+        log_bytes,
+        row_bytes: costs.and_then(|costs| costs.row_bytes),
+        writes: log_bytes.is_some() && signals::is_write(query),
+        returns_rows: query.rows.is_some() && signals::returns_rows(query),
+    }
 }
 
 #[cfg(test)]

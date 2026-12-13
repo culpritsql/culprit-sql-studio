@@ -16,6 +16,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable},
     runtime_measurement::RuntimeMetricKey,
 };
+use culprit_pgwire_host::BorrowedQuery;
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityPopulation, CollectionBudget, CollectionStatus, CollectionSubject,
@@ -202,34 +203,35 @@ async fn native_streamed_statements_definitions_and_health_pass_through_common_c
        CREATE TRIGGER reject_writes BEFORE INSERT ON culprit_native.child FOR EACH ROW EXECUTE FUNCTION culprit_native.reject_writes();
        ANALYZE culprit_native.child; ANALYZE culprit_native.parent;
        SELECT pg_catalog.pg_create_physical_replication_slot('culprit_native_slot',false);")).await.unwrap();
+    let mut read = BorrowedQuery(&admin);
     let columns =
-        culprit_postgres_provider::native_test_support::inspection::columns(&mut &admin, 180_000).await.unwrap();
+        culprit_postgres_provider::native_test_support::inspection::columns(&mut read, 180_000).await.unwrap();
     assert!(columns.iter().any(|column| column.schema == "culprit_native"
         && column.name == "note"
         && column.default.as_deref().is_some_and(|value| value.contains("private-literal"))));
     assert!(
-        culprit_postgres_provider::native_test_support::inspection::foreign_keys(&mut &admin)
+        culprit_postgres_provider::native_test_support::inspection::foreign_keys(&mut read)
             .await
             .unwrap()
             .iter()
             .any(|key| key.schema == "culprit_native" && key.ref_table == "parent")
     );
     let probe = culprit_postgres_provider::native_test_support::inspection::probe(
-        &mut &admin,
+        &mut read,
         "127.0.0.1",
         culprit_postgres_provider::native_test_support::inspection::owner(),
     )
     .await
     .unwrap();
     assert!(
-        culprit_postgres_provider::native_test_support::inspection::indexes(&mut &admin, &probe)
+        culprit_postgres_provider::native_test_support::inspection::indexes(&mut read, &probe)
             .await
             .unwrap()
             .iter()
             .any(|index| index.schema == "culprit_native" && index.is_primary_key)
     );
     assert!(
-        culprit_postgres_provider::native_test_support::inspection::tables(&mut &admin, probe.version_num)
+        culprit_postgres_provider::native_test_support::inspection::tables(&mut read, probe.version_num)
             .await
             .unwrap()
             .iter()
@@ -488,8 +490,8 @@ async fn native_activity_persists_waiting_and_idle_metadata_before_optional_live
         (waiter, result)
     });
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+    let mut read = BorrowedQuery(&admin);
     loop {
-        let mut read = &admin;
         let row = QueryRead::query(
             &mut read,
             &format!("SELECT wait_event_type FROM pg_catalog.pg_stat_activity WHERE pid={waiter_pid}"),
@@ -595,15 +597,16 @@ async fn native_temporary_work_matches_scan_and_capture_without_executing_applic
         )
         .await
         .unwrap();
+    let mut read = BorrowedQuery(&admin);
     let probe = culprit_postgres_provider::native_test_support::inspection::probe(
-        &mut &admin,
+        &mut read,
         "127.0.0.1",
         culprit_postgres_provider::native_test_support::inspection::owner(),
     )
     .await
     .unwrap();
     let workload = culprit_postgres_provider::native_test_support::inspection::statement_workload(
-        &mut &admin,
+        &mut read,
         &probe,
         &culprit_model::snapshot_options::SnapshotOptions { plans: 0, top_queries: 100, ..Default::default() },
     )
@@ -686,4 +689,4 @@ async fn native_temporary_work_matches_scan_and_capture_without_executing_applic
     assert!(captured.identity.qualifiers.contains_key("stats_since"));
 }
 
-use culprit_core::Provider as _;
+use culprit_core::ProviderReads as _;

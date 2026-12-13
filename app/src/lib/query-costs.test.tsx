@@ -2,9 +2,10 @@ import { expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import demo from "../../../fixtures/demo/pg-demo.report.json";
-import type { Finding } from "../gen/Finding";
+import type { StatementMetric } from "../gen/StatementMetric";
+import { assessFirstQuery } from "../test/statement-assessment";
 import type { Report } from "../gen/Report";
-import { QueryCostsPanel } from "../components/BeyondTime";
+import { QueryCostsPanel } from "../components/QueryCostsPanel";
 import { RuntimeSpread } from "../components/RuntimeSpread";
 import { ENGINES, engineLabel, statementMetrics } from "./engines";
 import { t } from "./i18n";
@@ -28,6 +29,8 @@ test(`Query cost rendering follows shared statement metrics for all ${profiles.l
       top_error: null, jit_ms: null, jit_functions: null, log_bytes: null, log_share: null,
       log_full_pages: null, row_bytes: null, compile_history: null,
     };
+    const unfinished = { kind: "unfinished", share: 0.1, timeout: false, all: false } as const;
+    assessFirstQuery(report, [unfinished, { kind: "planning", share: 0.2, average_ms: 5, runs_per_plan: 1, each: true }]);
     const measured = renderToStaticMarkup(createElement(QueryCostsPanel, { report, query }));
     check(measured.includes(`>${t(metrics.planning_label)}</span>`), `${engine}: wrong planning terminology`);
     check(measured.includes("Query Store counts errors") === !!metrics.errors_note, `${engine}: another source's error note leaked`);
@@ -39,14 +42,19 @@ test(`Query cost rendering follows shared statement metrics for all ${profiles.l
     report.snapshot.settings = metrics.planning_setting
       ? [{ name: metrics.planning_setting, value: "off", default_value: "off", scope: "session" }]
       : [];
+    assessFirstQuery(report, metrics.planning_setting ? [unfinished, { kind: "planning-disabled" }] : [unfinished]);
     const disabled = renderToStaticMarkup(createElement(QueryCostsPanel, { report, query }));
     check(disabled.includes("track_planning is off") === !!metrics.planning_setting, `${engine}: wrong planning setting explanation`);
     report.snapshot.settings = [];
+    assessFirstQuery(report, [unfinished]);
     const unknown = renderToStaticMarkup(createElement(QueryCostsPanel, { report, query }));
     check(!unknown.includes("track_planning is off"), `${engine}: missing evidence was reported as an off setting`);
     query.text = "UPDATE public.orders SET status = 'paid'";
     query.costs.log_bytes = 102400;
     query.waits = [{ category: "Lock", wait_type: null, mechanism: null, wait_ms: 1000, tasks: null }];
+    const observed: StatementMetric[] = [{ kind: "log", bytes_per_run: 1024, bytes_per_row: null, row_takeaway: false }];
+    if (metrics.lock_time) observed.push({ kind: "lock", share: 0.5, per_run_ms: 100 });
+    assessFirstQuery(report, observed);
     const io = renderToStaticMarkup(createElement(QueryCostsPanel, { report, query }));
     check(io.includes(`>${t(metrics.log_label)}</span>`), `${product}: wrong log terminology`);
     check(io.includes(">Lock waits</span>") === metrics.lock_time, `${product}: another source's lock timing leaked`);
@@ -56,37 +64,50 @@ test(`Query cost rendering follows shared statement metrics for all ${profiles.l
   }
 });
 
-test("query cost warnings require a typed finding for the displayed statement", () => {
+test("query costs use the assessed statement and lead, even when raw data or a finding name suggests another one", () => {
   const report = fromRust<Report>(demo);
-  report.snapshot.server.engine = "mssql";
   const query = report.snapshot.workload!.queries[0]!;
-  query.text = "SELECT * FROM sales.orders";
-  query.executions = 10;
-  query.costs = partial<NonNullable<typeof query.costs>>({ failed: 1, log_bytes: 1_024_000, plan_ms: 600, jit_ms: 500 });
-  query.total_time_ms = 1000;
-  query.rows = query.executions * 10000;
-  query.waits = [{ category: "Lock", wait_type: null, mechanism: null, wait_ms: 1000, tasks: null }];
+  query.costs = partial<NonNullable<typeof query.costs>>({ failed: 1, log_share: 0.2, jit_ms: 200 });
+  query.total_time_ms = 200;
   const render = () => renderToStaticMarkup(createElement(QueryCostsPanel, { report, query }));
-  for (const [check, facts] of [
-    ["failing-query", { signal_slot: "failing-query" }],
-    ["lock-time", { refine_role: "lock-time" }],
-    ["log-volume", { refine_role: "log-volume" }],
-    ["planning-time", { cause: "planning-overhead" }],
-    ["jit-overhead", { cause: "jit-compilation" }],
-    ["big-result", { cause: "result-volume" }],
-  ] as const) {
-    const finding = partial<Finding>({
-      check: "plugin.query-pressure", facts, severity: "high", actionability: "needs-attention", queries: [{ id: query.id }],
-    });
-    report.findings = [finding];
-    expect(render(), check).toContain('class="beyond-lead bad"');
-    finding.queries[0]!.id = "another-query";
-    expect(render(), check).toContain('class="beyond-lead info"');
-    finding.queries[0]!.id = query.id;
-    finding.check = check;
-    delete finding.facts;
-    expect(render(), check).toContain('class="beyond-lead info"');
+  const details: StatementMetric[] = [
+    { kind: "unfinished", share: 0.1, timeout: false, all: false },
+    { kind: "planning", share: 0.6, average_ms: null, runs_per_plan: null, each: false },
+    { kind: "jit", share: 0.1, per_run_ms: 500, dominates: false },
+    { kind: "lock", share: 0.7, per_run_ms: 100 },
+    { kind: "log", bytes_per_run: 10, bytes_per_row: null, row_takeaway: false },
+    { kind: "result", rows_per_run: 10, bytes_per_run: null },
+  ];
+  for (const [lead, metric] of details.entries()) {
+    assessFirstQuery(report, details, lead, "watch");
+    const rendered = render();
+    expect(rendered, metric.kind).toContain('class="beyond-lead watch"');
+    expect(rendered, metric.kind).not.toContain(t("ui.beyond_time.recorded_costs"));
+    expect(rendered, metric.kind).not.toMatch(/NaN|Infinity/);
   }
+  report.findings = [partial<Report["findings"][number]>({
+    check: "lock-time", severity: "high", actionability: "needs-attention", queries: [{ id: query.id }],
+  })];
+  assessFirstQuery(report, details);
+  expect(render()).toContain('class="beyond-lead info"');
+  expect(render()).toContain(t("ui.beyond_time.recorded_costs"));
+  assessFirstQuery(report, details, 0);
+  const other = report.snapshot.workload!.queries[1]!;
+  const otherPanel = renderToStaticMarkup(createElement(QueryCostsPanel, { report, query: other }));
+  expect(otherPanel).not.toContain('class="beyond-lead bad"');
+});
+
+test("partial evidence never gains a log share or a made-up number of plans", () => {
+  const report = fromRust<Report>(demo);
+  const query = report.snapshot.workload!.queries[0]!;
+  query.costs = null;
+  assessFirstQuery(report, [
+    { kind: "log", bytes_per_run: 200, bytes_per_row: null, row_takeaway: false },
+    { kind: "planning", share: 0.8, average_ms: null, runs_per_plan: null, each: false },
+  ], 0);
+  const panel = renderToStaticMarkup(createElement(QueryCostsPanel, { report, query }));
+  expect(panel).toContain(t("ui.beyond_time.recorded_costs"));
+  expect(panel).not.toMatch(/writes 0%|every run|NaN|Infinity/);
 });
 
 test("MySQL and MariaDB runtime coverage follows collected data and preserves the source's scope", () => {

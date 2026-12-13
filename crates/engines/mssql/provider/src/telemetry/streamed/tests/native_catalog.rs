@@ -1,9 +1,11 @@
-//! Pure driver tests for `CatalogReader`: SQL construction, physical decoding, database scope, errors, cancel and close.
+//! Pure driver tests for the catalog stream: SQL construction, physical decoding, database scope, errors, cancel and close.
 use super::*;
-use crate::telemetry::streamed::catalog::{CatalogReader, CatalogRecipe};
-use crate::telemetry::{columns::Columns, index_operations::IndexOperations, tables::Tables};
 use culprit_model::ErrorCode;
 use culprit_mssql_knowledge::catalog::capture::{CatalogRead, CatalogRow};
+use culprit_mssql_knowledge::catalog::reads::capture::CatalogCapture as CatalogDeclaration;
+use culprit_mssql_knowledge::catalog::reads::capture::{
+    CatalogRecipe, columns::Columns, index_operations::IndexOperations, tables::Tables,
+};
 use culprit_read::NativePagedCapture;
 
 const FROM: &str = "2020-01-01T06:02:00Z";
@@ -76,9 +78,9 @@ fn reader<D: CatalogRecipe>(
     batches: Vec<ReadResult<ReadBatch>>,
     pause_batches: bool,
     budget: CollectionBudget,
-) -> CatalogReader<D, StreamingRead> {
+) -> StreamReader<StreamingRead, CatalogDeclaration<D>> {
     let io = StreamingRead { native, batches: batches.into(), starts: 0, pause_batches };
-    CatalogReader::new(recipe, io, catalog_budget(&budget), "fixture.invalid".into(), 1433)
+    StreamReader::bind(io, CatalogDeclaration::new(recipe, catalog_budget(&budget), "fixture.invalid".into(), 1433))
 }
 
 #[tokio::test]
@@ -95,6 +97,9 @@ async fn catalog_reader_constructs_bounded_sql_and_decodes_physical_rows_for_col
     assert!(stream_call.sql.contains("DATALENGTH(dc.definition)<=1024"));
     assert!(matches!(stream_call.parameters.as_slice(), [Parameter::Integer(18)]));
     assert_eq!(stream_call.limit, 18);
+    let attempts = columns.query_count();
+    assert!(columns.recheck().await.is_err());
+    assert_eq!(columns.query_count(), attempts, "the original stream has to drain before the scope check");
     let page = columns.next_batch().await.unwrap();
     assert!(page.complete);
     let [CatalogRow::Column(column)] = page.rows.as_slice() else { panic!("decoded column row") };
@@ -180,6 +185,27 @@ async fn cancelling_a_paused_catalog_stream_keeps_close_owned_on_the_same_reader
     paused.begin().await.unwrap();
     assert!(tokio::time::timeout(std::time::Duration::from_millis(1), paused.next_batch()).await.is_err());
     assert_eq!(paused.io.starts, 1);
+    let attempts = paused.query_count();
+    assert!(paused.next_batch().await.is_err());
+    assert!(paused.recheck().await.is_err());
+    assert_eq!(paused.query_count(), attempts, "a retired delivery cannot touch the held stream again");
     assert_eq!(paused.close().await, SourceShutdown::Unconfirmed);
     assert_eq!(paused.io.native.closed, 1);
+}
+
+#[tokio::test]
+async fn failed_catalog_retry_retires_the_original_layout_and_database_owner() {
+    let mut replies = azure_replies(CatalogRead::Columns);
+    replies.truncate(4);
+    replies.push(Err(ReadError::Stopped(CollectionStop::TimedOut)));
+    let mut source = reader(Columns, FakeRead::new(replies), vec![], false, CollectionBudget::default());
+    source.describe().await.unwrap();
+    let error = source.describe().await.err().unwrap();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
+    let attempts = source.query_count();
+    assert!(source.begin().await.is_err());
+    assert!(source.recheck().await.is_err());
+    assert_eq!(source.io.starts, 0);
+    assert_eq!(source.query_count(), attempts);
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }

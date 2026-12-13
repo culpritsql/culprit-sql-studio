@@ -27,11 +27,9 @@ impl StatementGrantRead {
         let source = crate::read_sources::activity::STATEMENT_GRANTS.id.to_owned();
         let coverage = match &rows {
             // Hash-selected entries can never exhaust the entire plan cache.
-            Some(rows) => culprit_model::StateSourceCoverage::observed(
-                source,
-                u32::try_from(rows.len()).map_err(|_| crate::row::invalid_data())?,
-                false,
-            ),
+            Some(rows) => {
+                culprit_model::StateSourceCoverage::observed(source, crate::row::narrow::<u32>(rows.len())?, false)
+            }
             None => culprit_model::StateSourceCoverage::not_applicable(source),
         };
         let observations = rows.unwrap_or_default();

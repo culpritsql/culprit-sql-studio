@@ -131,7 +131,7 @@ async fn writer_investigation_reads_only_original_handles_and_keeps_waiters_sepa
     );
     assert_eq!(writer.request.as_ref().unwrap().key.session.id, "43");
     assert_eq!(captured.observation.page.as_ref().unwrap().request.key.session.id, "42");
-    let selected = &owner.io.calls[12];
+    let selected = &owner.session().calls[12];
     assert!(
         selected
             .sql
@@ -146,7 +146,7 @@ async fn writer_investigation_reads_only_original_handles_and_keeps_waiters_sepa
     );
     assert_eq!(owner.query_count(), 17);
     assert_eq!(owner.close().await, SourceShutdown::Quiescent);
-    assert_eq!(owner.io.closed, 1);
+    assert_eq!(owner.session().closed, 1);
 }
 
 #[tokio::test]
@@ -231,7 +231,7 @@ async fn vanished_wait_or_changed_mapping_withholds_contemporary_writers_and_ear
                 .all(|candidate| candidate.binding.is_none() && candidate.relation == PageWriterRelation::Unavailable)
         );
         if early {
-            assert!(owner.io.calls.iter().all(|call| !call.sql.contains("dm_exec_text_query_plan")));
+            assert!(owner.session().calls.iter().all(|call| !call.sql.contains("dm_exec_text_query_plan")));
         }
         assert_eq!(owner.close().await, SourceShutdown::Quiescent);
     }
@@ -266,7 +266,7 @@ async fn echoed_final_selectors_cannot_relabel_a_different_native_header_as_the_
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage, "{field}");
         assert_eq!(owner.query_count(), 16, "no final metadata read after native header corruption");
         assert_eq!(owner.close().await, SourceShutdown::Quiescent);
-        assert_eq!(owner.io.closed, 1);
+        assert_eq!(owner.session().closed, 1);
     }
 }
 
@@ -296,10 +296,10 @@ async fn stricter_sql_plan_and_aggregate_limits_are_independent_and_never_reset_
     let eight = payload_allowance(&observation, &wide, native_wire_size).unwrap();
     assert!(eight.statement < one.statement && eight.plan < one.plan);
     let mut owner = reader(replies());
-    owner.options.budget.max_plan_bytes = 1024;
-    owner.options.budget.validate().unwrap();
+    owner.fixture_options_mut().budget.max_plan_bytes = 1024;
+    owner.fixture_options_mut().budget.validate().unwrap();
     assert!(write_plan().encode_utf16().count() * 2 > 1024);
-    let supplied = &mut owner.io;
+    let supplied = owner.fixture_session_mut();
     // A real native length probe omits the oversized plan body; the exact length remains a fact.
     let mut scripted = replies();
     scripted[12] = Ok(vec![replace(&payload(STATEMENT, &write_plan()), &[("plan", Val::Null)])]);
@@ -310,7 +310,7 @@ async fn stricter_sql_plan_and_aggregate_limits_are_independent_and_never_reset_
         DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized }
     ));
     assert!(captured.observation.candidates[0].binding.is_none());
-    assert!(matches!(owner.io.calls[12].parameters[2], Parameter::Integer(1024)));
+    assert!(matches!(owner.session().calls[12].parameters[2], Parameter::Integer(1024)));
     assert_eq!(owner.close().await, SourceShutdown::Quiescent);
 }
 
@@ -318,7 +318,7 @@ async fn stricter_sql_plan_and_aggregate_limits_are_independent_and_never_reset_
 async fn budget_cancellation_and_final_role_change_stop_the_same_owner_before_publication() {
     let focus = writer_lookup().await;
     let mut owner = reader(Vec::new());
-    owner.io = FakeRead::new(replies()).with_query_limit(10);
+    *owner.fixture_session_mut() = FakeRead::new(replies()).with_query_limit(10);
     assert_eq!(
         CollectionStop::from_error(&owner.read_page_wait_writers(&focus, native_wire_size).await.err().unwrap()),
         CollectionStop::QueryLimit
@@ -326,11 +326,11 @@ async fn budget_cancellation_and_final_role_change_stop_the_same_owner_before_pu
     assert_eq!(owner.query_count(), 10);
     assert_eq!(owner.close().await, SourceShutdown::Quiescent);
     let mut owner = reader(Vec::new());
-    owner.io = FakeRead::new(replies()).pause_on_query(13);
+    *owner.fixture_session_mut() = FakeRead::new(replies()).pause_on_query(13);
     tokio::select! { biased; _=owner.read_page_wait_writers(&focus, native_wire_size)=>panic!("paused payload"),_=tokio::task::yield_now()=>{} }
     assert_eq!(owner.query_count(), 13);
     assert_eq!(owner.close().await, SourceShutdown::Quiescent);
-    assert_eq!(owner.io.closed, 1);
+    assert_eq!(owner.session().closed, 1);
     let mut scripted = replies();
     scripted[16] = Ok(vec![replace(&context(), &[("updateability", Val::Text("READ_ONLY".into()))])]);
     let mut owner = reader(scripted);
@@ -349,7 +349,7 @@ async fn native_timeout_or_unconfirmed_cancellation_never_triggers_a_followup_re
         scripted[12] = Err(ReadError::Stopped(stop));
         let mut owner = reader(scripted);
         if stop == CollectionStop::CancellationUnconfirmed {
-            owner.io.shutdown = SourceShutdown::Unconfirmed;
+            owner.fixture_session_mut().shutdown = SourceShutdown::Unconfirmed;
         }
         let error = owner.read_page_wait_writers(&focus, native_wire_size).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), stop);
@@ -362,7 +362,7 @@ async fn native_timeout_or_unconfirmed_cancellation_never_triggers_a_followup_re
                 SourceShutdown::Quiescent
             }
         );
-        assert_eq!(owner.io.closed, 1);
+        assert_eq!(owner.session().closed, 1);
     }
 }
 

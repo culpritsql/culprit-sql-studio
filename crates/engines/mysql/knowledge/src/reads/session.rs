@@ -1,0 +1,439 @@
+//! The MySQL session contract preserves database values without exposing a wire library.
+use culprit_model::{Result, limits::MAX_RESULT_ROWS as APPLICATION_ROWS};
+use std::future::Future;
+
+pub const TAG: &str = "/* culprit */";
+pub const VERSION_SQL: &str = "SELECT VERSION() AS version";
+
+/// Session setup and bounded collection use the same native version evidence.
+pub fn require_version(value: Option<String>) -> Result<String> {
+    value.filter(|version| !version.trim().is_empty()).ok_or_else(invalid_native_row)
+}
+
+pub fn read_version(rows: &[Rec]) -> Result<String> {
+    let [row] = rows else { return Err(invalid_native_row()) };
+    require_version(row.native_text("version")?)
+}
+
+mod same_connection;
+pub use same_connection::SameConnection;
+
+/// Only the endpoint identity is required for catalog and workload scope. No driver handles or credentials.
+#[derive(Clone, Copy)]
+pub struct Target<'a> {
+    pub host: &'a str,
+    pub port: u16,
+    pub database: Option<&'a str>,
+}
+
+impl Target<'_> {
+    pub fn requested_database(&self) -> Result<String> {
+        self.database.map(str::to_owned).ok_or_else(crate::probe::needs_database_error)
+    }
+}
+
+/// A scan owns the scope and budget of each read. The driver creates lazy, separately settled sessions.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    Server,
+    Database,
+}
+
+pub trait SessionHost: Sync + Send {
+    type Reader: QueryRead + culprit_protocol::SettledSession;
+
+    fn target(&self) -> Target<'_>;
+    fn owner(&self) -> culprit_model::ResolvedEngine;
+    fn flavor(&self) -> super::Flavor;
+    fn version(&self) -> Option<&str>;
+    /// The shared transport fence stays unconfirmed if any session could not settle.
+    fn source_shutdown(&self) -> culprit_protocol::SourceShutdown;
+    fn application(self: &std::sync::Arc<Self>, scope: Scope) -> Self::Reader;
+    fn bounded(self: &std::sync::Arc<Self>, budget: culprit_protocol::CollectionBudget) -> Self::Reader;
+}
+
+pub async fn confirmed_result<T>(reader: &mut impl culprit_protocol::SettledSession, result: Result<T>) -> Result<T> {
+    culprit_protocol::confirm_shutdown(reader.settle_session().await, result)
+}
+
+/// The host owns the connection, deadlines, cancellation and confirmed shutdown.
+pub trait QueryRead: Send {
+    /// Only a currently owned original client may supply this process-local acquisition generation.
+    fn connection_generation(&self) -> Option<u64> {
+        None
+    }
+    fn read(
+        &mut self,
+        sql: &str,
+        parameters: Vec<Value>,
+        row_limit: usize,
+    ) -> impl Future<Output = Result<Vec<Rec>>> + Send;
+    fn explain(&mut self, sql: &str) -> impl Future<Output = Result<Option<Rec>>> + Send;
+}
+
+/// Distinguish exact binary numbers, raw bytes and calendar values before interpreting a field.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Value {
+    Null,
+    Bytes(Vec<u8>),
+    Int(i64),
+    UInt(u64),
+    Float(f32),
+    Double(f64),
+    Date(u16, u8, u8, u8, u8, u8, u32),
+    Time(bool, u32, u8, u8, u8, u32),
+}
+
+impl From<&str> for Value {
+    fn from(value: &str) -> Self {
+        Self::Bytes(value.as_bytes().to_vec())
+    }
+}
+impl From<&String> for Value {
+    fn from(value: &String) -> Self {
+        Self::from(value.as_str())
+    }
+}
+impl From<String> for Value {
+    fn from(value: String) -> Self {
+        Self::Bytes(value.into_bytes())
+    }
+}
+impl From<&[u8]> for Value {
+    fn from(value: &[u8]) -> Self {
+        Self::Bytes(value.into())
+    }
+}
+impl From<Vec<u8>> for Value {
+    fn from(value: Vec<u8>) -> Self {
+        Self::Bytes(value)
+    }
+}
+impl<T: Into<Value>> From<Option<T>> for Value {
+    fn from(value: Option<T>) -> Self {
+        value.map(Into::into).unwrap_or(Self::Null)
+    }
+}
+impl From<u32> for Value {
+    fn from(value: u32) -> Self {
+        Self::UInt(u64::from(value))
+    }
+}
+impl From<u64> for Value {
+    fn from(value: u64) -> Self {
+        Self::UInt(value)
+    }
+}
+impl From<i64> for Value {
+    fn from(value: i64) -> Self {
+        Self::Int(value)
+    }
+}
+impl From<f64> for Value {
+    fn from(value: f64) -> Self {
+        Self::Double(value)
+    }
+}
+
+/// One result row with case-insensitive access by column name, tolerant of whatever protocol and type the server used.
+pub struct Rec {
+    columns: Vec<String>,
+    values: Vec<Value>,
+}
+
+impl Rec {
+    #[cfg(any(test, feature = "native-test-support"))]
+    pub fn with_fields(&self, fields: &[(&str, Value)]) -> Self {
+        let mut row = Self { columns: self.columns.clone(), values: self.values.clone() };
+        for (name, value) in fields {
+            if let Some(index) = row.columns.iter().position(|column| column == name) {
+                row.values[index] = value.clone();
+            } else {
+                row.columns.push((*name).into());
+                row.values.push(value.clone());
+            }
+        }
+        row
+    }
+    #[cfg(any(test, feature = "native-test-support"))]
+    pub fn from_values(values: Vec<(&str, Value)>) -> Self {
+        Self {
+            columns: values.iter().map(|(name, _)| name.to_ascii_lowercase()).collect(),
+            values: values.into_iter().map(|(_, value)| value).collect(),
+        }
+    }
+
+    /// Native metadata and values must be paired and have unambiguous ASCII-insensitive names.
+    pub fn from_native(mut columns: Vec<String>, values: Vec<Value>) -> Result<Self> {
+        columns.iter_mut().for_each(|column| column.make_ascii_lowercase());
+        let row = Self { columns, values };
+        let names: std::collections::BTreeSet<_> = row.columns.iter().collect();
+        if names.len() != row.columns.len() || row.columns.len() != row.values.len() {
+            return Err(invalid_native_row());
+        }
+        Ok(row)
+    }
+
+    fn native_value(&self, name: &str) -> Result<Option<&Value>> {
+        let name = name.to_ascii_lowercase();
+        let index = self.columns.iter().position(|column| *column == name).ok_or_else(invalid_native_row)?;
+        Ok(self.values.get(index).filter(|value| !matches!(value, Value::Null)))
+    }
+    pub fn has_column(&self, name: &str) -> bool {
+        self.columns.iter().any(|column| column.eq_ignore_ascii_case(name))
+    }
+
+    /// Missing columns are malformed; native NULL is unavailable. Never pass exact counters through f64.
+    pub fn unsigned(&self, name: &str) -> Result<Option<u64>> {
+        match self.native_value(name)? {
+            None => Ok(None),
+            Some(Value::UInt(value)) => Ok(Some(*value)),
+            Some(Value::Int(value)) => u64::try_from(*value).map(Some).map_err(|_| invalid_native_row()),
+            Some(Value::Bytes(value)) if !value.is_empty() && value.iter().all(u8::is_ascii_digit) => {
+                std::str::from_utf8(value)
+                    .ok()
+                    .and_then(|value| value.parse().ok())
+                    .map(Some)
+                    .ok_or_else(invalid_native_row)
+            }
+            _ => Err(invalid_native_row()),
+        }
+    }
+
+    /// Native text must be valid UTF-8. Display helpers may be forgiving; exported identities and SQL cannot be.
+    pub fn native_text(&self, name: &str) -> Result<Option<String>> {
+        match self.native_value(name)? {
+            None => Ok(None),
+            Some(Value::Bytes(value)) => String::from_utf8(value.clone()).map(Some).map_err(|_| invalid_native_row()),
+            _ => Err(invalid_native_row()),
+        }
+    }
+
+    /// Optional native diagnostics may be absent, unrecognized, or in another encoding.
+    pub fn text_bytes(&self, name: &str) -> Option<&[u8]> {
+        let Value::Bytes(bytes) = self.value(name)? else { return None };
+        Some(bytes)
+    }
+
+    pub fn decoded_value_bytes(&self) -> usize {
+        decoded_value_bytes(&self.values)
+    }
+
+    fn value(&self, name: &str) -> Option<&Value> {
+        let name = name.to_ascii_lowercase();
+        let index = self.columns.iter().position(|c| *c == name)?;
+        self.values.get(index).filter(|v| !matches!(v, Value::Null))
+    }
+
+    pub fn text(&self, name: &str) -> Option<String> {
+        self.value(name).map(value_text)
+    }
+
+    /// The first column, whatever the server named it (`ANALYZE`, `EXPLAIN`).
+    pub fn first_text(&self) -> Option<String> {
+        self.values.first().filter(|v| !matches!(v, Value::Null)).map(value_text)
+    }
+
+    pub fn string(&self, name: &str) -> String {
+        self.text(name).unwrap_or_default()
+    }
+
+    pub fn number(&self, name: &str) -> Option<f64> {
+        match self.value(name)? {
+            Value::Int(i) => Some(*i as f64),
+            Value::UInt(u) => Some(*u as f64),
+            Value::Float(f) => Some(f64::from(*f)),
+            Value::Double(d) => Some(*d),
+            Value::Bytes(b) => String::from_utf8_lossy(b).trim().parse().ok(),
+            _ => None,
+        }
+    }
+
+    pub fn flag(&self, name: &str) -> bool {
+        self.number(name).is_some_and(|n| n != 0.0)
+            || self.text(name).is_some_and(|t| matches!(t.to_ascii_uppercase().as_str(), "YES" | "ON" | "TRUE"))
+    }
+}
+
+impl super::NativeEvidenceRow for Rec {
+    fn has_column(&self, field: &str) -> bool {
+        self.has_column(field)
+    }
+    fn unsigned(&self, field: &str) -> Result<Option<u64>> {
+        self.unsigned(field)
+    }
+    fn native_text(&self, field: &str) -> Result<Option<String>> {
+        self.native_text(field)
+    }
+}
+
+impl super::ScanRow for Rec {
+    fn text(&self, field: &str) -> Option<String> {
+        self.text(field)
+    }
+    fn first_text(&self) -> Option<String> {
+        self.first_text()
+    }
+    fn number(&self, field: &str) -> Option<f64> {
+        self.number(field)
+    }
+    fn flag(&self, field: &str) -> bool {
+        self.flag(field)
+    }
+}
+
+pub fn decoded_value_bytes(values: &[Value]) -> usize {
+    values.iter().fold(0usize, |total, value| {
+        total.saturating_add(match value {
+            Value::Null => 0,
+            Value::Bytes(value) => value.len(),
+            Value::Int(_) | Value::UInt(_) | Value::Double(_) => 8,
+            Value::Float(_) => 4,
+            Value::Date(..) => 11,
+            Value::Time(..) => 12,
+        })
+    })
+}
+
+fn invalid_native_row() -> culprit_model::Error {
+    culprit_protocol::CollectionStop::InvalidPage.error()
+}
+
+pub fn value_text(value: &Value) -> String {
+    match value {
+        Value::Null => String::new(),
+        Value::Bytes(b) => String::from_utf8_lossy(b).into_owned(),
+        Value::Int(i) => i.to_string(),
+        Value::UInt(u) => u.to_string(),
+        Value::Float(f) => f.to_string(),
+        Value::Double(d) => d.to_string(),
+        Value::Date(y, mo, d, h, mi, s, us) => {
+            if *us > 0 {
+                format!("{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{s:02}.{us:06}")
+            } else {
+                format!("{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{s:02}")
+            }
+        }
+        Value::Time(negative, days, h, mi, s, us) => {
+            let hours = u32::from(*h) + days * 24;
+            let sign = if *negative { "-" } else { "" };
+            if *us > 0 {
+                format!("{sign}{hours:02}:{mi:02}:{s:02}.{us:06}")
+            } else {
+                format!("{sign}{hours:02}:{mi:02}:{s:02}")
+            }
+        }
+    }
+}
+
+pub async fn query(conn: &mut impl QueryRead, sql: &str) -> Result<Vec<Rec>> {
+    conn.read(sql, vec![], APPLICATION_ROWS).await
+}
+pub async fn query_one(conn: &mut impl QueryRead, sql: &str) -> Result<Option<Rec>> {
+    let mut rows = conn.read(sql, vec![], 1).await?;
+    Ok(rows.pop())
+}
+
+/// EXPLAIN through the binary protocol: a prepared statement can only ever hold one statement, whatever the text says.
+/// Servers that can't prepare EXPLAIN (ER_UNSUPPORTED_PS) get the text protocol; callers have already checked the text
+/// is a single statement.
+pub async fn explain_one(conn: &mut impl QueryRead, sql: &str) -> Result<Option<Rec>> {
+    conn.explain(sql).await
+}
+
+/// A query with bound parameters (the schema name, mostly), so names are never spliced into SQL.
+pub async fn query_with(conn: &mut impl QueryRead, sql: &str, params: Vec<Value>) -> Result<Vec<Rec>> {
+    conn.read(sql, params, APPLICATION_ROWS).await
+}
+
+impl crate::replication::StatusColumns for Rec {
+    fn has_column(&self, name: &str) -> bool {
+        self.has_column(name)
+    }
+
+    fn text(&self, name: &str) -> Result<Option<String>> {
+        self.native_text(name)
+    }
+
+    fn unsigned(&self, name: &str) -> Result<Option<u64>> {
+        self.unsigned(name)
+    }
+
+    fn bytes(&self, name: &str) -> Option<&[u8]> {
+        self.text_bytes(name)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_requires_one_nonempty_native_text_value() {
+        let version = |value| Rec::from_values(vec![("version", value)]);
+        let valid = || version(Value::Bytes(b"10.6-MariaDB".to_vec()));
+        assert_eq!(read_version(&[valid()]).unwrap(), "10.6-MariaDB");
+        for rows in [
+            vec![],
+            vec![valid(), valid()],
+            vec![version(Value::Null)],
+            vec![version(Value::UInt(8))],
+            vec![version(Value::Bytes(b" ".to_vec()))],
+            vec![version(Value::Bytes(vec![0xff]))],
+        ] {
+            assert!(read_version(&rows).is_err());
+        }
+    }
+
+    #[test]
+    fn values_render_as_text() {
+        assert_eq!(value_text(&Value::Bytes(b"abc".to_vec())), "abc");
+        assert_eq!(value_text(&Value::Date(2026, 1, 2, 3, 4, 5, 0)), "2026-01-02 03:04:05");
+        assert_eq!(value_text(&Value::Time(false, 1, 2, 3, 4, 0)), "26:03:04");
+        assert_eq!(value_text(&Value::UInt(7)), "7");
+    }
+
+    #[test]
+    fn native_counters_preserve_unsigned_precision_in_both_protocols() {
+        let row = Rec::from_values(vec![
+            ("binary", Value::UInt(u64::MAX)),
+            ("text", Value::Bytes(b"18446744073709551615".to_vec())),
+            ("above_js", Value::Bytes(b"9007199254740993".to_vec())),
+        ]);
+        assert_eq!(row.unsigned("binary").unwrap(), Some(u64::MAX));
+        assert_eq!(row.unsigned("text").unwrap(), Some(u64::MAX));
+        assert_eq!(row.unsigned("above_js").unwrap(), Some(9_007_199_254_740_993));
+    }
+
+    #[test]
+    fn native_null_is_distinct_from_missing_malformed_negative_or_rounded_counters() {
+        let row = Rec::from_values(vec![("unknown", Value::Null), ("zero", Value::UInt(0))]);
+        assert_eq!(row.unsigned("unknown").unwrap(), None);
+        assert_eq!(row.unsigned("zero").unwrap(), Some(0));
+        assert!(row.unsigned("missing").is_err());
+        for value in [
+            Value::Int(-1),
+            Value::Double(42.0),
+            Value::Bytes(b" 42".to_vec()),
+            Value::Bytes(b"42.0".to_vec()),
+            Value::Bytes(b"18446744073709551616".to_vec()),
+        ] {
+            assert!(Rec::from_values(vec![("value", value)]).unsigned("value").is_err());
+        }
+    }
+
+    #[test]
+    fn native_text_rejects_corrupt_identities_and_accounts_for_decoded_values() {
+        let row = Rec::from_values(vec![
+            ("text", Value::Bytes(b"native".to_vec())),
+            ("null", Value::Null),
+            ("bad", Value::Bytes(vec![0xff])),
+            ("counter", Value::UInt(u64::MAX)),
+        ]);
+        assert_eq!(row.native_text("text").unwrap().as_deref(), Some("native"));
+        assert_eq!(row.native_text("null").unwrap(), None);
+        assert!(row.native_text("bad").is_err());
+        assert!(row.native_text("missing").is_err());
+        assert_eq!(row.decoded_value_bytes(), 15);
+    }
+}

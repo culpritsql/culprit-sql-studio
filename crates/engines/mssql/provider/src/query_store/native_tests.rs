@@ -14,6 +14,7 @@ use culprit_model::{
     snapshot_options::SnapshotOptions,
     workload::StatementOrigin,
 };
+use culprit_mssql_knowledge::query_store::reads::families;
 use culprit_mssql_knowledge::{
     operations::{queues::QueueKind, storage::OperationalRows},
     query_store::fragment::QueryStoreFragment,
@@ -139,7 +140,7 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     let monitoring_sql = "SELECT N'collector-diagnostic-canary' AS label, SUM(v.n) AS n FROM (VALUES(1),(2),(3)) v(n)";
     batch(&mut application, &crate::statement_origin::monitoring_batch(monitoring_sql)).await;
     batch(&mut application, "EXEC sys.sp_query_store_flush_db").await;
-    let mut reader = Reader::open(pool.clone());
+    let mut reader = crate::query_store::reader::open(pool.clone());
     let summary = reader.summary(60).await.unwrap();
     assert!(!summary.is_empty());
     let ids = summary.iter().map(|row| row.identity.query_id.clone()).collect::<Vec<_>>();
@@ -180,7 +181,10 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
                     .read(
                         &catalog_sql::query_definitions(false),
                         vec![
-                            reader::ids_parameter(std::slice::from_ref(&definition.id)).unwrap(),
+                            culprit_mssql_knowledge::query_store::reads::reader::ids_parameter(std::slice::from_ref(
+                                &definition.id,
+                            ))
+                            .unwrap(),
                             Parameter::Integer(256 * 1024),
                         ],
                         1,
@@ -247,7 +251,7 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     reader.read_rows(&costs::database_compilation_sql()).await.unwrap();
     let snapshots =
         reader.read(&costs::compilation_snapshot_sql(), vec![Parameter::Integer(1000)], 1000).await.unwrap();
-    let snapshots = snapshots.iter().map(|row| costs::Compilation::decode(row)).collect::<Result<Vec<_>>>().unwrap();
+    let snapshots = snapshots.iter().map(costs::Compilation::decode).collect::<Result<Vec<_>>>().unwrap();
     assert!(
         snapshots.iter().any(|row| row.identity.query_id == query_id && row.count > 0 && row.observation().is_valid())
     );
@@ -402,7 +406,7 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     let gauges = topology.gauges();
     assert_eq!(gauges.len(), 3);
     assert!(gauges.iter().all(|value| value.is_valid() && value.scope == MeasurementScope::Server));
-    let cache = crate::cache_summary::read(&mut operations).await.unwrap();
+    let cache = culprit_mssql_knowledge::plan_cache::reads::summary::read(&mut operations).await.unwrap();
     assert!(cache.application().total_plans > 0.0, "the fixture has compiled its own native workload");
     assert_eq!(cache.counters().len(), 6);
     batch(
@@ -437,7 +441,7 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
             && row.scope == MeasurementScope::Server
             && row.counts().into_iter().any(|count| count > 0)
     }));
-    let sampled = crate::pressure::sample(&mut wait_reader, false, 1).await.unwrap();
+    let sampled = crate::pressure::sample(&mut wait_reader, crate::waits::Scope::Server, 1).await.unwrap();
     assert!(sampled.seconds >= 1.0);
     assert!(sampled.categories.iter().all(|row| row.wait_ms.is_some_and(|ms| ms.is_finite() && ms >= 0.0)));
     assert_eq!(wait_reader.close().await, SourceShutdown::Quiescent);
@@ -569,7 +573,7 @@ async fn session_setup_is_tagged_on_the_wire_and_retains_its_safety_settings() {
         .unwrap();
         let [row] = rows.as_slice() else { panic!("one owned setup session") };
         let sql = row.string("sent_sql");
-        let comments = culprit_model::sql::lexer::block_comments_for_grammar(&sql, crate::native_owner().grammar())
+        let comments = culprit_model::sql::lexer::block_comments_for_grammar(&sql, crate::DRIVER.owner().grammar())
             .unwrap()
             .unwrap();
         assert!(

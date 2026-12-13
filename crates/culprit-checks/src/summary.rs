@@ -1,6 +1,8 @@
 //! The report's summary: counts by category and severity, the share of database time the top findings touch, and the
 //! headline sentence.
 
+pub mod workload;
+
 use culprit_check_kit::workload_finding::{
     summary_window_with, top_findings_cost_message, top_findings_scans_message, top_findings_share,
 };
@@ -16,6 +18,7 @@ use culprit_model::{Capability, Profile, Severity, message};
 /// Borrowed portable inputs needed to assemble a [`Summary`] without binding to Core's snapshot wrapper.
 pub struct SummaryInput<'a, P, C, V, W> {
     pub workload: Option<&'a Workload<P, C, V, W>>,
+    pub workload_assessment: Option<culprit_model::workload::assessment::WorkloadAssessment>,
     pub options: Option<&'a SnapshotOptions>,
     pub profile: &'static Profile,
     pub interval_window_key: Option<CatalogKey<'static>>,
@@ -117,6 +120,7 @@ pub fn summarize<'a, P, C, V, W, Facts: 'a>(
         no_workload: input.no_workload,
         runs_said: runs_said(input.workload),
         over_scans: over_scans(input.workload),
+        workload_assessment: input.workload_assessment,
         index_notes: input.index_notes,
         index_counting: input.index_counting,
         foreign_key_indexes: input.foreign_key_indexes,

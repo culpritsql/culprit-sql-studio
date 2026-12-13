@@ -298,8 +298,9 @@ export function serverName(engine: Engine, product?: string | null): string {
   return matched?.label ?? spec.label;
 }
 
-export function planEngineName(plan: Pick<Plan, "engine" | "props">): string {
-  return serverName(plan.engine, plan.props?.flavor);
+/** Use the parser's product identity. Display properties may be truncated or supplied by the user. */
+export function planEngineName({ engine, facts: { flavor } }: Pick<Plan, "engine"> & { facts: Pick<Plan["facts"], "flavor"> }): string {
+  return serverName(engine, flavor);
 }
 
 // ── Number and duration formatting ──
@@ -322,6 +323,23 @@ export function digits(text: string): string {
   const { decimal, group } = locale();
   if (decimal === "." && group === ",") return text;
   return text.replace(/[.,]/g, (c) => (c === "." ? decimal : group));
+}
+
+const BYTES_PER_KB = 1024;
+const KB_PER_MB = 1024;
+const KB_PER_GB = KB_PER_MB * 1024;
+
+/** Memory grants report whole KB. Byte counters retain one decimal after scaling. */
+export function dataSize(value: number, unit: "bytes" | "kb"): string {
+  if (unit === "bytes" && value < BYTES_PER_KB) return t("ui.format.bytes.b", { value: digits(fixed(value, 0)) });
+  const kb = unit === "kb" ? value : value / BYTES_PER_KB;
+  if (kb >= KB_PER_GB) return t("ui.format.bytes.gb", { value: digits(fixed(kb / KB_PER_GB, 1)) });
+  if (kb >= KB_PER_MB) {
+    const mb = kb / KB_PER_MB;
+    const places = unit === "kb" && mb >= 10 ? 0 : 1;
+    return t("ui.format.bytes.mb", { value: digits(fixed(mb, places)) });
+  }
+  return t("ui.format.bytes.kb", { value: digits(fixed(kb, unit === "kb" ? 0 : 1)) });
 }
 
 export function dateLocale(): string {
@@ -563,6 +581,21 @@ export function exact(value: number | null): string {
   if (value == null || !Number.isFinite(value)) return "—";
   if (Math.abs(value) >= 100 || Number.isInteger(value)) return digits(Math.round(value).toLocaleString("en-US"));
   return digits(value.toLocaleString("en-US", { maximumFractionDigits: 2 }));
+}
+
+export function planCost(value: number): string {
+  return digits(fixed(value, value < 10 ? 3 : 1));
+}
+
+/** Comparison cards keep more precision than operator labels at small costs. */
+export function comparisonCost(value: number): string {
+  if (value >= 10_000) return count(value);
+  return digits(fixed(value, value < 10 ? 3 : value < 100 ? 1 : 0));
+}
+
+export function comparisonRatio(value: number): string {
+  if (value >= 1_000) return `${count(value)}×`;
+  return `${digits(fixed(value, value >= 10 ? 0 : 1))}×`;
 }
 
 export function cost(value: number): string {

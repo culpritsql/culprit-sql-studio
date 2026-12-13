@@ -170,12 +170,13 @@ fn node(map: &Map<String, Value>, next_id: &mut u32, parallelism: f64, divisor: 
     let loops_or_one = loops.unwrap_or(1.0).max(1.0);
     // Rows per loop are averaged and rounded by PostgreSQL; the total is a whole number of rows.
     let act_rows = number(map, "Actual Rows").map(|r| (r * loops_or_one).round());
-    let removed_filter = number(map, "Rows Removed by Filter").map(|r| r * loops_or_one);
-    let removed_recheck = number(map, "Rows Removed by Index Recheck").map(|r| r * loops_or_one);
-    let removed = match (removed_filter, removed_recheck) {
+    let rows_removed_by_filter = number(map, "Rows Removed by Filter").and_then(nonnegative);
+    let rows_removed_by_recheck = number(map, "Rows Removed by Index Recheck").and_then(nonnegative);
+    let removed = match (rows_removed_by_filter, rows_removed_by_recheck) {
         (Some(f), Some(r)) => Some(f + r),
         (f, r) => f.or(r),
-    };
+    }
+    .and_then(|rows| nonnegative(rows * loops_or_one));
 
     let object = text(map, "Relation Name").map(|relation| match text(map, "Schema") {
         Some(schema) => format!("{schema}.{relation}"),
@@ -289,7 +290,11 @@ fn node(map: &Map<String, Value>, next_id: &mut u32, parallelism: f64, divisor: 
             heap_fetches: number(map, "Heap Fetches").filter(|_| op == "Index Only Scan").and_then(nonnegative),
             lossy_heap_blocks: number(map, "Lossy Heap Blocks").and_then(nonnegative),
             exact_heap_blocks: number(map, "Exact Heap Blocks").and_then(nonnegative),
-            rows_removed_by_recheck: number(map, "Rows Removed by Index Recheck").and_then(nonnegative),
+            rows_removed_by_filter,
+            rows_removed_by_recheck,
+            io_read_ms: number(map, "I/O Read Time").and_then(nonnegative),
+            io_write_ms: number(map, "I/O Write Time").and_then(nonnegative),
+            wal_bytes: number(map, "WAL Bytes").and_then(whole),
             workers_planned: number(map, "Workers Planned").and_then(count),
             workers_launched: number(map, "Workers Launched").and_then(count),
             sort_on_disk: text(map, "Sort Space Type").and_then(|s| match s.as_str() {
@@ -312,7 +317,7 @@ fn node(map: &Map<String, Value>, next_id: &mut u32, parallelism: f64, divisor: 
         est_executions: if analyzed { loops_or_one } else { 1.0 },
         act_rows,
         act_executions: loops,
-        rows_read: act_rows.map(|r| r + removed.unwrap_or(0.0)).filter(|_| removed.is_some()),
+        rows_read: act_rows.zip(removed).and_then(|(returned, removed)| nonnegative(returned + removed)),
         table_rows: None,
         subtree_cost: total_cost,
         self_cost: 0.0,
@@ -451,5 +456,52 @@ fn prop_text(value: &Value) -> Option<String> {
             Some(items.iter().filter_map(prop_text).collect::<Vec<_>>().join(", "))
         }
         other => Some(other.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn operator(value: Value) -> PlanNode {
+        node(value.as_object().unwrap(), &mut 0, 1.0, None).0
+    }
+
+    #[test]
+    fn operator_measurements_preserve_units_zero_and_per_loop_filter_counts() {
+        let scan = operator(json!({
+            "Node Type": "Bitmap Heap Scan", "Actual Rows": 4, "Actual Loops": 3,
+            "Rows Removed by Filter": 2, "Rows Removed by Index Recheck": 1,
+            "I/O Read Time": 0, "I/O Write Time": 1.25, "WAL Bytes": 2560
+        }));
+        let facts = scan.facts();
+        assert_eq!(facts.io_read_ms, Some(0.0));
+        assert_eq!(facts.io_write_ms, Some(1.25));
+        assert_eq!(facts.wal_bytes, Some(2560.0));
+        assert_eq!(facts.rows_removed_by_filter, Some(2.0));
+        assert_eq!(facts.rows_removed_by_recheck, Some(1.0));
+        assert_eq!(scan.rows_read, Some(21.0));
+    }
+
+    #[test]
+    fn absent_or_malformed_measurements_do_not_invent_zeroes_or_negative_reads() {
+        for value in [
+            json!({"Node Type": "Seq Scan", "Actual Rows": 4}),
+            json!({
+                "Node Type": "Seq Scan", "Actual Rows": 4, "Rows Removed by Filter": -1,
+                "Rows Removed by Index Recheck": -2, "I/O Read Time": "1.5",
+                "I/O Write Time": -1, "WAL Bytes": 2.5
+            }),
+        ] {
+            let scan = operator(value);
+            let facts = scan.facts();
+            assert_eq!(facts.io_read_ms, None);
+            assert_eq!(facts.io_write_ms, None);
+            assert_eq!(facts.wal_bytes, None);
+            assert_eq!(facts.rows_removed_by_filter, None);
+            assert_eq!(facts.rows_removed_by_recheck, None);
+            assert_eq!(scan.rows_read, None);
+        }
     }
 }

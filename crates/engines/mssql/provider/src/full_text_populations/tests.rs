@@ -1,4 +1,4 @@
-pub(crate) use super::fixture::selection;
+pub(crate) use super::fixture::{empty_row, row, selection};
 use super::*;
 use crate::{
     resources::test_support::{FakeRead, replace},
@@ -9,12 +9,6 @@ use culprit_model::{
 };
 use culprit_mssql_knowledge::ID;
 use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition};
-pub(crate) fn row() -> Rec {
-    Rec::from_native(super::fixture::row())
-}
-pub(crate) fn empty_row() -> Rec {
-    Rec::from_native(super::fixture::empty_row())
-}
 fn context() -> NativeReadContext {
     NativeReadContext {
         target: DatabaseIdentity::server(ID, "db", "original.invalid", 1433, None).into(),

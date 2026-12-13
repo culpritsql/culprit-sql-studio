@@ -10,12 +10,12 @@ import { SOURCE_IDS } from "../../lib/health-sources";
 import { t } from "../../lib/i18n";
 import { indexKey, indexUsage, plannedQueryCount } from "../../lib/index-usage";
 import { setState } from "../../lib/store";
-import { engineUi, NativeSchemaIndexRows } from "../engine-registry";
+import { enginePanels, NativeSchemaIndexRows } from "../engine-panels";
 
 /** Each index: keys, the captured queries that use it, reads and writes, size, and what its counters do and don't show. */
 export function Indexes({ report, table, indexes }: { report: Report; table: TableStat; indexes: IndexStat[] }) {
   const engine = report.snapshot.server.engine;
-  const IndexKeyDetail = engineUi(engine)?.views.SchemaIndexKeyDetail;
+  const IndexKeyDetail = enginePanels(engine)?.SchemaIndexKeyDetail;
   const sourceState = report.snapshot.sources?.find((source) => source.source === SOURCE_IDS.INDEXES)?.state ?? null;
   const usageId = useId();
   const usage = useMemo(() => indexUsage(report), [report]);

@@ -21,6 +21,7 @@ use culprit_model::{
     identity::SharedResourceKind,
     plan::{DefinitionPayload, PayloadUnavailable},
 };
+use culprit_protocol::RecipePurpose;
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle,
     collector_fleet::DiagnosticAnalysisIssue,

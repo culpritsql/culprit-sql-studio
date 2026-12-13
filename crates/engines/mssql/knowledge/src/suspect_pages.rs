@@ -17,7 +17,8 @@ use ts_rs::TS;
 use crate::{
     LocalDatabaseAuthority, SqlServerVersion,
     authority::{invalid, native_datetime, native_id},
-    declared_read::{CaptureRecipe, DatabaseRole, DeclaredRead, ReadRoute, ScanPolicy, own},
+    declared_read::{CaptureRecipe, DatabaseRole, DeclaredRead, ReadRoute, ScanPolicy, SelectedRead, own},
+    publication::LocalPointKind,
 };
 
 mod section;
@@ -26,7 +27,7 @@ pub use section::{build_section, coverage_only, from_retained, from_scan};
 pub const SOURCE: &str = "suspect_pages";
 pub const CAPTURE_SOURCE: &str = "suspect-page-history-state";
 pub const MAX_ROWS: u32 = 1;
-const SELECTED_EDITIONS: &[u32] = &[2, 3, 4];
+const SELECTED_EDITIONS: &[u32] = crate::platform::BOXED_VERSION_EDITIONS;
 const SELECTED_MIN_MAJOR: u32 = 16;
 pub const QUERY: &str = r#"BEGIN TRY EXEC /* culprit */ sys.sp_executesql N'SELECT /* culprit */ CONVERT(varchar(40),SYSUTCDATETIME(),127)+N''Z'' AS observed_at,DB_ID() AS native_database_id,DB_NAME() AS database_name,CONVERT(nvarchar(60),DATABASEPROPERTYEX(DB_NAME(),N''Updateability'')) AS updateability,0 AS native_error,COUNT_BIG(CASE WHEN event_type IN(1,2,3) THEN 1 END) AS count,COUNT_BIG(*) AS retained_rows,CONVERT(varchar(30),MAX(CASE WHEN event_type IN(1,2,3) THEN last_update_date END),126) AS last_native_at FROM msdb.dbo.suspect_pages WHERE database_id=DB_ID() OPTION(MAXDOP 1)'; END TRY BEGIN CATCH IF ERROR_NUMBER() NOT IN(207,208,229,297,300,916) THROW; SELECT /* culprit */ CONVERT(varchar(40),SYSUTCDATETIME(),127)+N'Z' AS observed_at,DB_ID() AS native_database_id,DB_NAME() AS database_name,CONVERT(nvarchar(60),DATABASEPROPERTYEX(DB_NAME(),N'Updateability')) AS updateability,ERROR_NUMBER() AS native_error,CAST(NULL AS bigint) AS count,CAST(NULL AS bigint) AS retained_rows,CAST(NULL AS varchar(30)) AS last_native_at OPTION(MAXDOP 1); END CATCH;"#;
 
@@ -98,29 +99,24 @@ pub const READ: DeclaredRead<SuspectPages, SuspectPagesSection> = DeclaredRead {
         },
         dataset: || DatasetFields::Native(SuspectPagesDataset::SuspectPages),
     },
-    admit: admit_description,
+    selected: SelectedRead {
+        source: CAPTURE_SOURCE,
+        context: selected_context,
+        publication: LocalPointKind::SuspectPagesContext,
+        section: from_retained,
+    },
+    admit: |description| description_context(description).map(drop),
+    validate: validate_read,
     meaning: explain,
     share: share_section,
 };
 
-/// The selected capture source and dataset identify the same declared read.
-/// A foreign owner or a partial match must not fall through to a registered extension.
-pub fn owns_retained_read(key: &culprit_protocol::MeaningKey) -> Result<bool> {
-    let source = key.source.as_str() == CAPTURE_SOURCE;
-    let dataset = key.dataset == READ.recipe.id;
-    if !source && !dataset {
-        return Ok(false);
-    }
-    if !source || !dataset || key.owner != ID || key.stream != READ.recipe.stream {
-        return Err(culprit_model::locate_error!(culprit_model::error_detail::DeliveryProblem::Integrity.error()));
-    }
-    Ok(true)
-}
-
 fn available(version: SqlServerVersion, route: ReadRoute) -> bool {
     match route {
-        ReadRoute::Scan | ReadRoute::OptInScan => !version.is_azure_database(),
-        ReadRoute::Selected => SELECTED_EDITIONS.contains(&version.edition) && version.major >= SELECTED_MIN_MAJOR,
+        ReadRoute::Scan | ReadRoute::OptInScan => version.is_local_instance(),
+        ReadRoute::Selected => {
+            SELECTED_EDITIONS.contains(&version.edition.get()) && version.major.get() >= SELECTED_MIN_MAJOR
+        }
     }
 }
 
@@ -172,22 +168,27 @@ impl SuspectPageRow {
     }
 }
 
-fn admit_description(description: &CollectionDescription<SuspectPages>) -> Result<()> {
+pub fn valid_coverage(records: u32, sources: &[culprit_model::StateSourceCoverage]) -> bool {
+    records <= MAX_ROWS
+        && matches!(sources, [source] if source.source == SOURCE && source.records == records && source.state != SourceState::Empty)
+}
+
+fn selected_context(description: &CollectionDescription<SuspectPages>) -> Result<NativeReadContext> {
+    description_context(description)?.ok_or_else(|| CollectionStop::InvalidPage.error())
+}
+
+fn description_context(description: &CollectionDescription<SuspectPages>) -> Result<Option<NativeReadContext>> {
     own(description)?;
     let Some(database) = description.target.database() else { return invalid() };
     let ObservationFrame::Snapshot { observed_from, observed_until, records, sources } = &description.observation
     else {
         return invalid();
     };
-    if description.source.as_str() != SOURCE
-        || *records > MAX_ROWS
-        || !matches!(sources.as_slice(), [source] if source.source == SOURCE && source.state != SourceState::Empty)
-        || database.engine != ID
-    {
+    if description.source.as_str() != SOURCE || !valid_coverage(*records, sources) || database.engine != ID {
         return invalid();
     }
     match &description.scope {
-        SuspectPagesScope::Scan { .. } if description.partition == SourcePartition::Target => Ok(()),
+        SuspectPagesScope::Scan { .. } if description.partition == SourcePartition::Target => Ok(None),
         SuspectPagesScope::Selected { native_database, database_writable: true } => {
             let context = NativeReadContext {
                 target: description.target.clone(),
@@ -201,7 +202,7 @@ fn admit_description(description: &CollectionDescription<SuspectPages>) -> Resul
                 identity: native_database.clone(),
                 recovery_epoch: culprit_model::Digest::parse(&culprit_model::plan::digest(&encoded))?,
             };
-            if authority.matches(&context) { Ok(()) } else { invalid() }
+            if authority.matches(&context) { Ok(Some(context)) } else { invalid() }
         }
         _ => invalid(),
     }
@@ -281,7 +282,7 @@ pub fn validate_scan_read(
 }
 
 pub fn validate_read(read: &SuspectPagesRead) -> Result<()> {
-    admit_description(&read.description)?;
+    (READ.admit)(&read.description)?;
     own(read)?;
     let Some(sample) = read.rows.first() else { return Ok(()) };
     let row = &sample.row;

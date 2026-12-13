@@ -9,6 +9,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_mssql_knowledge::query_store::reads::waits;
 
 fn runtime(group: Option<i64>, query: i64, plan: i64) -> Rec {
     replace(
@@ -72,7 +73,10 @@ async fn each_native_dataset_is_read_once_and_partitioned_without_borrowing_othe
     let selected = reader.waits(60, Some(&["4".into()])).await.unwrap();
     assert_eq!(waits::fold(&selected).values[0].wait_ms, Some(20.0));
     let (timeline, trends) =
-        crate::timeline::collect(&mut reader, 60, 1.0, None, &["3".into()]).await.unwrap().unwrap();
+        culprit_mssql_knowledge::query_store::reads::timeline::collect(&mut reader, 60, 1.0, None, &["3".into()])
+            .await
+            .unwrap()
+            .unwrap();
     assert_eq!(timeline.time_ms, [Some(40.0)]);
     assert_eq!(trends["3"].time_ms, [Some(40.0)]);
     assert_eq!(reader.queries(), 8);
@@ -86,22 +90,25 @@ async fn each_native_dataset_is_read_once_and_partitioned_without_borrowing_othe
     assert_eq!(waits::fold(&all).values[0].wait_ms, Some(75.0), "unmatched positive waits remain group context");
     assert!(all.iter().all(|wait| wait.plan_id.is_none()));
     let (timeline, trends) =
-        crate::timeline::collect(&mut reader, 60, 1.0, None, &["8".into()]).await.unwrap().unwrap();
+        culprit_mssql_knowledge::query_store::reads::timeline::collect(&mut reader, 60, 1.0, None, &["8".into()])
+            .await
+            .unwrap()
+            .unwrap();
     assert_eq!(timeline.time_ms, [Some(3.0)]);
     assert_eq!(trends["8"].time_ms, [Some(3.0)]);
     assert_eq!(reader.queries(), 8, "later groups only select frozen rows");
-    assert_eq!(reader.io.calls[4].parameters.len(), 1);
-    assert!(!reader.io.calls[4].sql.contains("@P2"));
-    assert!(reader.io.calls[4].sql.contains("definition_plan_id"));
+    assert_eq!(reader.session().calls[4].parameters.len(), 1);
+    assert!(!reader.session().calls[4].sql.contains("@P2"));
+    assert!(reader.session().calls[4].sql.contains("definition_plan_id"));
     assert!(
-        reader.io.calls[7].sql.contains("AND p.query_id IN (@P3,@P4)")
-            && !reader.io.calls[7].sql.contains("IN (3,8)")
-            && !reader.io.calls[7].sql.contains("/ 15"),
+        reader.session().calls[7].sql.contains("AND p.query_id IN (@P3,@P4)")
+            && !reader.session().calls[7].sql.contains("IN (3,8)")
+            && !reader.session().calls[7].sql.contains("/ 15"),
         "one bounded parameterized union covers both groups' selected trends: {}",
-        reader.io.calls[7].sql
+        reader.session().calls[7].sql
     );
     assert_eq!(
-        reader.io.calls[7].parameters,
+        reader.session().calls[7].parameters,
         vec![
             crate::read::Parameter::Integer(1),
             crate::read::Parameter::Integer(15),
@@ -113,7 +120,7 @@ async fn each_native_dataset_is_read_once_and_partitioned_without_borrowing_othe
     assert!(reader.series_rows(60, 30, &["8".into()]).await.is_err(), "cached buckets cannot be rebound");
     assert_eq!(reader.queries(), 8);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-    assert_eq!(reader.io.closed, 1);
+    assert_eq!(reader.session().closed, 1);
 }
 
 #[tokio::test]
@@ -131,7 +138,10 @@ async fn query_trend_preserves_null_measurements_and_recorded_zeroes() {
     start(&mut reader, "1").await;
     reader.summary(60).await.unwrap();
     let (timeline, trends) =
-        crate::timeline::collect(&mut reader, 60, 1.0, None, &["3".into()]).await.unwrap().unwrap();
+        culprit_mssql_knowledge::query_store::reads::timeline::collect(&mut reader, 60, 1.0, None, &["3".into()])
+            .await
+            .unwrap()
+            .unwrap();
     assert_eq!(trends["3"].time_ms, [None, Some(0.0)]);
     assert_eq!(trends["3"].executions, [Some(0.0), None]);
     assert_eq!(timeline.statement_bucket(&trends["3"], 0), None);
@@ -247,10 +257,10 @@ async fn unpartitioned_batches_reuse_native_datasets_without_inventing_replica_c
     assert_eq!(totals.len(), 1);
     assert_eq!(queries.len(), 1);
     assert_eq!(reader.queries(), 6);
-    for call in reader.io.calls.iter().skip(2) {
+    for call in reader.session().calls.iter().skip(2) {
         assert!(!call.sql.contains("ws.replica_group_id") && !call.sql.contains("rs.replica_group_id"));
     }
-    assert!(reader.io.calls[5].sql.contains("query_initial_compile_at"));
+    assert!(reader.session().calls[5].sql.contains("query_initial_compile_at"));
 }
 
 #[tokio::test]
@@ -263,7 +273,10 @@ async fn empty_single_population_totals_do_not_start_a_per_query_read() {
         Ok(vec![]),
     ]));
     reader.summary(60).await.unwrap();
-    let result = crate::timeline::collect(&mut reader, 60, 1.0, None, &["3".into()]).await.unwrap();
+    let result =
+        culprit_mssql_knowledge::query_store::reads::timeline::collect(&mut reader, 60, 1.0, None, &["3".into()])
+            .await
+            .unwrap();
     assert!(result.is_none());
     assert_eq!(reader.queries(), 5, "an empty total dataset ends the timeline read");
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
@@ -278,9 +291,19 @@ async fn empty_all_group_totals_are_frozen_without_any_per_query_read() {
     ]);
     start(&mut reader, "1").await;
     reader.summary(60).await.unwrap();
-    assert!(crate::timeline::collect(&mut reader, 60, 1.0, None, &["3".into()]).await.unwrap().is_none());
+    assert!(
+        culprit_mssql_knowledge::query_store::reads::timeline::collect(&mut reader, 60, 1.0, None, &["3".into()])
+            .await
+            .unwrap()
+            .is_none()
+    );
     reader.select_batch_population(Some(&NativeIdentity::new("7"))).await.unwrap();
-    assert!(crate::timeline::collect(&mut reader, 60, 1.0, None, &["8".into()]).await.unwrap().is_none());
+    assert!(
+        culprit_mssql_knowledge::query_store::reads::timeline::collect(&mut reader, 60, 1.0, None, &["8".into()])
+            .await
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(reader.queries(), 6, "all groups share the explicit empty timeline dataset");
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
@@ -303,7 +326,7 @@ async fn series_rows_refuses_non_integer_empty_or_overflowing_query_ids_before_q
         let result = reader.series_rows(60, 15, &bad).await;
         assert!(result.is_err(), "invalid query_ids {bad:?} must be refused");
         assert!(
-            reader.io.calls.iter().all(|call| !call.sql.contains("p.query_id IN (")),
+            reader.session().calls.iter().all(|call| !call.sql.contains("p.query_id IN (")),
             "per-query timeline SQL must not run for invalid query_ids {bad:?}"
         );
     }
@@ -322,7 +345,10 @@ async fn series_rows_binds_bucket_minutes_and_query_ids_and_refuses_non_positive
         Ok(vec![bucket(&original, 4.0)]),
     ]));
     assert!(reader.series_rows(60, 0, &["300001".into()]).await.is_err());
-    assert!(reader.io.calls.iter().all(|call| !call.sql.contains("DATEDIFF(minute")), "zero minutes must not query");
+    assert!(
+        reader.session().calls.iter().all(|call| !call.sql.contains("DATEDIFF(minute")),
+        "zero minutes must not query"
+    );
 
     // Non-positive query IDs and counts above the parameter bound must be refused before querying.
     for bad in [vec!["0".into()], vec!["-1".into()], vec![i64::MIN.to_string()], excess_ids] {
@@ -334,7 +360,7 @@ async fn series_rows_binds_bucket_minutes_and_query_ids_and_refuses_non_positive
         ]));
         assert!(reader.series_rows(60, 47, &bad).await.is_err(), "invalid ids of len {} must be refused", bad.len());
         assert!(
-            reader.io.calls.iter().all(|call| !call.sql.contains("p.query_id IN (")),
+            reader.session().calls.iter().all(|call| !call.sql.contains("p.query_id IN (")),
             "per-query timeline SQL must not run for invalid ids"
         );
     }
@@ -349,11 +375,11 @@ async fn series_rows_binds_bucket_minutes_and_query_ids_and_refuses_non_positive
     let (totals, queries) = reader.series_rows(60, 47, &["300001".into(), "800002".into()]).await.unwrap();
     assert_eq!(totals.len(), 1);
     assert_eq!(queries.len(), 1);
-    let totals_call = &reader.io.calls[2];
+    let totals_call = &reader.session().calls[2];
     assert_eq!(totals_call.parameters, vec![crate::read::Parameter::Integer(1), crate::read::Parameter::Integer(47)]);
     assert!(totals_call.sql.contains("/ @P2"), "totals SQL must bind bucket minutes: {}", totals_call.sql);
     assert!(!totals_call.sql.contains("47"), "totals SQL must not splice bucket minutes: {}", totals_call.sql);
-    let per_query_call = &reader.io.calls[3];
+    let per_query_call = &reader.session().calls[3];
     assert_eq!(
         per_query_call.parameters,
         vec![

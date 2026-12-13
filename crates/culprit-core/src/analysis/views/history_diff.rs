@@ -185,6 +185,7 @@ fn map_event(event: HistoryEvent) -> ChangeEvent {
         object: event.object,
         minor: event.minor,
         by: None,
+        mark_id: None,
         job_execution: None,
     }
 }

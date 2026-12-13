@@ -18,6 +18,8 @@ use culprit_postgres_provider::native_test_support::cache_rows::cache_row_at;
 use culprit_postgres_provider::native_test_support::inspection::{
     self as native_activity, Context, transaction::observe_point,
 };
+use culprit_protocol::RecipePurpose;
+use culprit_protocol::text_query::MeteredQuery as _;
 use culprit_protocol::{
     ActivityPopulation, ActivitySnapshotDescription, CollectionBudget, CollectionSubject, DiagnosticEvidenceRef,
     SourcePartition, SourceShutdown, TelemetryStream,
@@ -58,11 +60,14 @@ impl QueryRead for Scripted {
         result
     }
 }
-#[async_trait::async_trait]
-impl NativeRead for Scripted {
+impl culprit_protocol::text_query::MeteredQuery for Scripted {
     fn queries(&self) -> u32 {
         self.native.queries()
     }
+}
+
+#[async_trait::async_trait]
+impl NativeRead for Scripted {
     fn metrics(&self) -> Option<culprit_read::ClientReadMetrics> {
         self.native.metrics()
     }

@@ -5,6 +5,7 @@ use culprit_model::{error_detail::CollectionStop, plan::digest};
 use culprit_pgwire_host::{ApplicationReadScope, COLLECTOR, NativeRead, QueryRead, ReadSession};
 use culprit_portable_roster::engine_ids;
 use culprit_postgres_provider::native_test_support::case;
+use culprit_protocol::text_query::MeteredQuery as _;
 use culprit_protocol::{CollectionBudget, SourceShutdown};
 use culprit_read::cancellation::CollectionCancellation;
 use std::time::Duration;
@@ -47,7 +48,7 @@ async fn owned_normal_native_parameters_sqlstate_and_trust_cleanup_keep_one_orig
             case::admitted(&cancel,reader.batch_execute(local_sql)).await?;
             let transaction = case::admitted(&cancel,reader.query("SELECT current_setting('transaction_read_only') AS read_only,current_setting('work_mem') AS work_mem,pg_backend_pid()::text AS pid",1)).await?;
             case::require_active(&cancel)?;
-            culprit_pgwire_host::trust::end(&mut reader).await;
+            culprit_pgwire_host::trust::end(&mut reader).await?;
             let released = case::admitted(&cancel,reader.query("SELECT pg_backend_pid()::text AS pid,current_setting('work_mem') AS work_mem",1)).await?;
             Ok::<_,culprit_model::error::Error>((settings,parameters,prerequisite,synchronized,transaction,released,local_memory))
         }.await;

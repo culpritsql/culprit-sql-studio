@@ -117,7 +117,7 @@ pub(crate) use mssql::{
     backup_history_point_fits_source, component_fits_source, component_read, database_file_fits_source,
     database_properties_point_fits_source, instance_resource_point_fits_source, pool_accepts_operational,
     pool_authority_matches_snapshot, qualified_backup_original, qualified_columnstore_original,
-    request_grant_fits_source, retained_suspect_pages_from_captured,
+    request_grant_fits_source, retained_suspect_pages_from_captured, selected_suspect_pages_description,
 };
 pub use mssql::{
     cdc_point_fits_source, change_feed_point_fits_source, database_properties_read, full_text_point_fits_source,
@@ -212,7 +212,7 @@ pub use activity::{
 };
 pub use activity_frame::{ActivityFrameEvidence, ActivityFrameRow};
 pub use blocking::ActivityBlockingFocusResult;
-pub use catalog::{ObjectDefinitionFact, ObjectDefinitionRecord, bind_family_catalog};
+pub use catalog::{ObjectDefinitionFact, ObjectDefinitionRecord};
 pub use counter_history::{
     CounterIncidentFrame, CounterIncidentInterval, MysqlOperationalFrame, counter_history_barrier,
     counter_history_depth, counter_history_namespace, counter_history_predecessor, counter_history_predecessors,
@@ -301,8 +301,8 @@ pub use read_metrics::{
     ReadWorkSummary,
 };
 pub use recipes::{
-    FocusedRecipeKind, MAX_TELEMETRY_RECIPES, RecipeAdmission, RecipeDescriptor, RecipePurpose, RecipeSelector,
-    RecipeSubject, recipe_catalog_is_valid,
+    FocusedRecipeKind, MAX_TELEMETRY_RECIPES, RecipeAdmission, RecipeDescriptor, RecipeSelector, RecipeSubject,
+    recipe_catalog_is_valid,
 };
 pub use replication::{ReplicationFact, ReplicationObservation, mysql_channel_observation};
 pub use replication_snapshot::{ReplicationReadContext, ReplicationSnapshot};

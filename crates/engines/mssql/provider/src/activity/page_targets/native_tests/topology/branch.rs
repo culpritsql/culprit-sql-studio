@@ -2,11 +2,13 @@
 use super::*;
 use crate::activity::page_targets::rows::HeaderRecord;
 
+#[cfg(feature = "native-test-support")]
 const LOOKAHEAD: usize = 2;
 // Documented cached-page coordinates join the exact IN_ROW allocation unit to the owned partition/HoBT.
 // TOP bounds returned rows, not buffer-pool enumeration. This paid fixture query grants no source cost approval.
 // https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-views/sys-dm-os-buffer-descriptors-transact-sql
 // https://learn.microsoft.com/sql/relational-databases/system-catalog-views/sys-allocation-units-transact-sql
+#[cfg(feature = "native-test-support")]
 const LOCATOR: &str = r#"SELECT TOP(@P1) /* culprit fixture exact owned branch locator */
  b.database_id,b.file_id,b.page_id,b.page_level,
  CONVERT(varchar(24),b.allocation_unit_id) AS allocation_unit_id,
@@ -44,6 +46,7 @@ pub(super) fn tree(locators: &BTreeMap<PageAddress, LocatedPage>) -> Result<&Loc
     Ok(first)
 }
 
+#[cfg(feature = "native-test-support")]
 pub(super) async fn locate(
     reader: &mut ActivityReader,
     database: u32,
@@ -59,7 +62,8 @@ pub(super) async fn locate(
         Parameter::Integer(native_id(&tree.partition)?),
         Parameter::Integer(native_id(&tree.hobt)?),
     ];
-    let rows = reader.io.query(LOCATOR, parameters, LOOKAHEAD).await.map_err(ReadError::into_error)?;
+    let rows =
+        reader.fixture_session_mut().query(LOCATOR, parameters, LOOKAHEAD).await.map_err(ReadError::into_error)?;
     decode(database, tree, &rows)
 }
 

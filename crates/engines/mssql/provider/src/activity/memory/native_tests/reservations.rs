@@ -6,7 +6,6 @@ use crate::{
     conn::{SessionKind, map_error},
     read::{Parameter, invalid_data, optional_counter, text},
     test_support::{assert_no_execution_grant, owned_case::until_cancelled, save_cost_receipt},
-    value::Rec,
 };
 use culprit_model::{Result, plan::DefinitionPayload};
 use culprit_mssql_knowledge::request_work::memory::{
@@ -213,7 +212,7 @@ async fn compare_native_reservation(
     if rows.len() != 2 {
         return Err(CollectionStop::SourceChanged.error());
     }
-    let rows = rows.iter().map(Rec::from_row).collect::<Vec<_>>();
+    let rows = rows.iter().map(crate::value::from_tds).collect::<Vec<_>>();
     for original in [holder, waiter] {
         let key = &original.request.as_ref().ok_or_else(invalid_data)?.key;
         let native = rows
@@ -256,7 +255,7 @@ async fn native_capacity(
     let results = query.query(client).await.map_err(map_error)?.into_results().await.map_err(map_error)?;
     let [rows] = results.as_slice() else { return Err(invalid_data()) };
     let [row] = rows.as_slice() else { return Err(invalid_data()) };
-    let row = Rec::from_row(row);
+    let row = crate::value::from_tds(row);
     Ok(serde_json::json!({
         "resource": resource,
         "target_memory_kibibytes": optional_counter(&row, "target_memory_kb")?,

@@ -7,6 +7,7 @@ use crate::{
     value::{Rec, Val},
 };
 use culprit_model::{ErrorCode, SharedResourceKind};
+use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::{CollectionStop, SourcePartition};
 use std::sync::{
     Mutex,
@@ -25,7 +26,7 @@ fn with_io<R: NativeRead + 'static>(
     port: u16,
 ) -> TaskSpaceReader<R> {
     let options = ReadOptions { budget: bounded_budget(budget), identity: IdentityDetail::Endpoint };
-    TaskSpaceReader::new(ActivityReader::new(io, options, host, port), scope)
+    TaskSpaceReader::new(ActivityReader::new(io, options, host, port), TaskSpaceRequest(scope))
 }
 
 fn platform(edition: i64, major: i64) -> Rec {
@@ -82,7 +83,10 @@ struct SourceRead {
 }
 
 #[async_trait::async_trait]
-impl NativeRead for SourceRead {
+impl SqlServerSession for SourceRead {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
         self.trace.queries.lock().unwrap().push(sql.into());
         self.inner.query(sql, parameters, limit).await
@@ -99,6 +103,8 @@ impl NativeRead for SourceRead {
         self.inner.close().await
     }
 }
+
+impl NativeRead for SourceRead {}
 
 fn source(
     io: FakeRead,
@@ -158,7 +164,7 @@ async fn boxed_reader_reuses_the_shared_native_owner_without_global_database_aut
     assert_eq!(source.query_count(), 10);
     assert_eq!(read.snapshot.observations.len(), 2);
     assert!(source.verify().await.unwrap());
-    assert_eq!(source.query_count(), crate::task_space::MAX_BOXED_QUERIES);
+    assert_eq!(source.query_count(), culprit_mssql_knowledge::scan::areas::task_space::MAX_BOXED_QUERIES);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.closed.load(Ordering::SeqCst), 1);
     assert!(trace.queries.lock().unwrap().iter().all(|sql| !sql.contains("sys.dm_user_db_resource_governance")));
@@ -186,7 +192,7 @@ async fn azure_reader_retains_native_identity_and_primary_admission_before_task_
             assert!(read.context.partition.is_qualified());
             assert_eq!(read.snapshot.observations.len(), 2);
             assert!(source.verify().await.unwrap());
-            assert_eq!(source.query_count(), crate::task_space::MAX_AZURE_QUERIES);
+            assert_eq!(source.query_count(), culprit_mssql_knowledge::scan::areas::task_space::MAX_AZURE_QUERIES);
             let queries = trace.queries.lock().unwrap();
             for index in [1, 6, 7] {
                 assert!(queries[index].contains("sys.dm_user_db_resource_governance"));
@@ -321,7 +327,7 @@ async fn cancelled_failed_and_stricter_caller_reads_keep_the_original_close_owne
     assert_eq!(read.snapshot.observations.len(), 1);
     assert!(!read.complete_scope);
     assert!(capped.verify().await.unwrap());
-    assert_eq!(capped.query_count(), crate::task_space::MAX_BOXED_QUERIES);
+    assert_eq!(capped.query_count(), culprit_mssql_knowledge::scan::areas::task_space::MAX_BOXED_QUERIES);
     assert_eq!(capped.close().await, SourceShutdown::Quiescent);
     for stop in [CollectionStop::TimedOut, CollectionStop::Cancelled, CollectionStop::CancellationUnconfirmed] {
         let mut rows = replies(3, 16);
@@ -355,7 +361,7 @@ async fn source_question_reuses_native_task_reader_on_a_known_readable_member_wi
         assert_eq!(read.context.database_writable, Some(writable));
         assert_eq!(read.snapshot.observations.len(), 2);
         assert!(source.verify().await.unwrap());
-        assert_eq!(source.query_count(), crate::task_space::MAX_BOXED_QUERIES);
+        assert_eq!(source.query_count(), culprit_mssql_knowledge::scan::areas::task_space::MAX_BOXED_QUERIES);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
         assert_eq!(trace.closed.load(Ordering::SeqCst), 1);
         assert_eq!(

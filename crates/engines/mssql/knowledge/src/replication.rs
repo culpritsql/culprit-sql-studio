@@ -1,4 +1,5 @@
 //! SQL Server native replica inventories and recovery gates.
+pub mod reads;
 use culprit_model::{i18n::Message, message};
 pub mod hyperscale;
 pub mod recovery;
@@ -199,7 +200,7 @@ pub fn hyperscale_sql(limit: usize, database_id: u32) -> String {
 }
 
 pub const fn permits_local_recovery(edition: i64, major: u32, writable: Option<bool>) -> bool {
-    edition == 3 && major == 16 && matches!(writable, Some(false))
+    crate::platform::qualified_enterprise_2022(edition, major) && matches!(writable, Some(false))
 }
 
 pub fn confirms_local_secondary(

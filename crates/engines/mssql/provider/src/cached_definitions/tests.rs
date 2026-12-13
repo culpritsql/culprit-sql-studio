@@ -1,8 +1,14 @@
 use super::*;
+use crate::{cached_statements, value::Rec};
 use crate::{resources::test_support::replace, value::Val};
+use culprit_model::Result;
 use culprit_model::{
     DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind,
     plan::{DefinitionPayload, PayloadUnavailable},
+};
+use culprit_mssql_knowledge::{
+    plan_cache::definitions::{MAX_MSSQL_RELATIONAL_INPUT_BINDINGS, MssqlCachedDefinition},
+    plan_capture::PlanInputOrigin,
 };
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionTarget, SourcePartition};
 pub(crate) fn decode(row: &Rec, limits: &Limits, origin: Option<PlanInputOrigin<'_>>) -> Result<MssqlCachedDefinition> {

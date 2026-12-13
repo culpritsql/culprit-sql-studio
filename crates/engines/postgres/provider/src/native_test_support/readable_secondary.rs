@@ -7,6 +7,7 @@ use crate::{
 };
 use culprit_model::{NativeActivityIdentity, plan::digest};
 use culprit_postgres_knowledge::secondary_recovery::RecoveryEndpoint;
+use culprit_protocol::text_query::MeteredQuery as _;
 use culprit_protocol::{
     CollectionBudget, CollectionStop, SourceShutdown, collector_fleet::ActivityPolicy, connection::ConnectionSpec,
     request_work::RequestOrigin,
@@ -76,7 +77,7 @@ impl ReadableSecondaryFixture {
         receipt.unwrap();
     }
     async fn open(receipt_case: &'static str) -> Self {
-        let roster = crate::native_roster();
+        let roster = crate::DRIVER.roster();
         let engine = roster.require(&culprit_postgres_knowledge::ID).unwrap();
         assert_eq!(std::env::var("CULPRIT_PG_RECOVERY_FIXTURE").as_deref(), Ok("owned-physical-standby"));
         let nonce = std::env::var("CULPRIT_PG_REPLICATION_NONCE").unwrap();
@@ -150,7 +151,7 @@ impl ReadableSecondaryFixture {
         }
     }
     pub async fn verify_native_reader_retirement(&self) -> (ClientReadMetrics, ClientReadMetrics) {
-        let roster = crate::native_roster();
+        let roster = crate::DRIVER.roster();
         let engine = roster.require(&culprit_postgres_knowledge::ID).unwrap();
         case::require_active(&self.cancellation).unwrap();
         let connector = crate::wire::connector(&self.specification, engine).unwrap();
@@ -160,7 +161,7 @@ impl ReadableSecondaryFixture {
         (timeout, cancellation)
     }
     pub async fn prepare(&mut self) {
-        let roster = crate::native_roster();
+        let roster = crate::DRIVER.roster();
         let engine = roster.require(&culprit_postgres_knowledge::ID).unwrap();
         self.primary.execute("SET statement_timeout='1s';SET lock_timeout='1s'").await.unwrap();
         self.schema_created = true;
@@ -291,7 +292,7 @@ impl ReadableSecondaryFixture {
         &self,
         original: RequestOrigin<'_>,
     ) -> (Box<RecoveryEndpoint>, ClientReadMetrics, u32) {
-        let roster = crate::native_roster();
+        let roster = crate::DRIVER.roster();
         let engine = roster.require(&culprit_postgres_knowledge::ID).unwrap();
         case::require_active(&self.cancellation).unwrap();
         let connector = crate::wire::connector(&self.specification, engine).unwrap();

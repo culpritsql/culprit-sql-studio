@@ -104,10 +104,12 @@ async fn endpoint_discovery_does_not_bypass_azure_primary_or_known_platform_admi
         assert_eq!(source.query_count(), 2, "no column inventory or grant read follows an unknown/secondary role");
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
-    let mut unknown = reader(vec![vec![replace(&metadata(), &[("edition", Val::Int(0))])]]);
-    assert_eq!(unknown.observe().await.err().unwrap().code, ErrorCode::Unsupported);
-    assert_eq!(unknown.query_count(), 1);
-    assert_eq!(unknown.close().await, SourceShutdown::Quiescent);
+    for (field, invalid) in [("edition", Val::Int(0)), ("edition", Val::Int(73)), ("major", Val::Text("0".into()))] {
+        let mut unknown = reader(vec![vec![replace(&metadata(), &[(field, invalid)])]]);
+        assert_eq!(unknown.observe().await.err().unwrap().code, ErrorCode::Unsupported);
+        assert_eq!(unknown.query_count(), 1);
+        assert_eq!(unknown.close().await, SourceShutdown::Quiescent);
+    }
 }
 
 #[tokio::test]

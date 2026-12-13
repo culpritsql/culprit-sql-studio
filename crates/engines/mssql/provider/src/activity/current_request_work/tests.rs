@@ -8,6 +8,7 @@ use crate::{
 };
 use culprit_model::{NativeActivityIdentity, SourceState};
 use culprit_mssql_knowledge::request_work::mssql_request_statement_identity;
+use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::{CollectionTarget, SourceShutdown, request_work::NativeRequestOrigin};
 use std::sync::{
     Arc, Mutex,
@@ -39,7 +40,10 @@ pub(crate) struct Io {
     pub change_at: Option<u32>,
 }
 #[async_trait::async_trait]
-impl NativeRead for Io {
+impl SqlServerSession for Io {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
         self.trace.calls.lock().unwrap().push(sql.into());
         // ReadSession retires its held client on a Source error. Record any later invocation that
@@ -64,6 +68,8 @@ impl NativeRead for Io {
         self.inner.close().await
     }
 }
+
+impl NativeRead for Io {}
 pub(crate) fn io(replies: Vec<ReadResult<Vec<Rec>>>) -> Io {
     Io { inner: FakeRead::new(replies), trace: Arc::default(), generation: Some(1), change_at: None }
 }
@@ -214,8 +220,8 @@ async fn held_current_request_counts_and_cache_generation_keep_exact_native_owne
             .contains("private-current-request-secret")
     );
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-    assert_eq!(reader.io.trace.closes.load(Ordering::SeqCst), 1);
-    let sql = reader.io.trace.calls.lock().unwrap();
+    assert_eq!(reader.session().trace.closes.load(Ordering::SeqCst), 1);
+    let sql = reader.session().trace.calls.lock().unwrap();
     assert_eq!(sql.iter().filter(|sql| sql.contains("FROM sys.dm_exec_query_stats stats")).count(), 2);
     assert!(sql.iter().all(|sql| !sql.contains("total_worker_time")
         && !sql.contains("execution_count")
@@ -389,7 +395,7 @@ async fn role_member_process_database_or_clock_conflicts_never_publish_borrowed_
         "fixture.invalid".into(),
         1433,
     );
-    reader.io.change_at = Some(7);
+    reader.fixture_session_mut().change_at = Some(7);
     let result = reader.read_current_request_work(origin.as_origin()).await;
     let Err(error) = result else {
         panic!("expected SourceChanged error");

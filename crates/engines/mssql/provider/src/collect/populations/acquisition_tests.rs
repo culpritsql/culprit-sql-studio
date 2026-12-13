@@ -10,8 +10,10 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
-use culprit_model::{DatabaseIdentity, Error, ErrorCode, SourceState, workload::RuntimePopulationMembership};
+use crate::{read::SqlServerSession, sources};
+use culprit_model::{Coverage, DatabaseIdentity, Error, ErrorCode, SourceState, workload::RuntimePopulationMembership};
 use culprit_mssql_knowledge::ID as MSSQL;
+use culprit_mssql_knowledge::scan::fixtures::failed_part;
 use culprit_protocol::SourcePartition;
 
 fn layout() -> Rec {
@@ -338,7 +340,7 @@ async fn empty_duplicate_or_malformed_final_authority_keeps_its_original_failure
         let mut workloads = acquire(&mut reader, &options()).await;
         assert!(workloads.stop_followup);
         assert!(!workloads.allows_cache_fallback(), "a failed final proof cannot start an independent cache read");
-        assert!(workloads.pending_compilation.is_none());
+        assert!(!workloads.has_pending_compilation());
         assert!(workloads.requested.workload.is_none());
         assert!(workloads.populations.iter().all(|(_, part)| part.workload.is_none() && part.database.is_none()));
         for part in std::iter::once(&workloads.requested).chain(workloads.populations.iter().map(|(_, part)| part)) {

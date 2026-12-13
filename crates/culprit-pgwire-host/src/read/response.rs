@@ -38,7 +38,9 @@ impl ReadOutput {
     }
     pub(super) async fn push(&mut self, row: ReadRow, bytes: usize) -> Result<()> {
         match (self, row) {
-            (Self::Text(output), ReadRow::Text(row)) => output.push(Row::from_native(row), bytes).await,
+            (Self::Text(output), ReadRow::Text(row)) => {
+                output.push(culprit_pgwire::rows::from_native(row), bytes).await
+            }
             (Self::Native(output), ReadRow::Native(row)) => output.push(row, bytes).await,
             (Self::Text(output), ReadRow::Native(row)) => output.push(project_text_row(&row)?, bytes).await,
             _ => Err(CollectionStop::InvalidPage.error()),
@@ -82,7 +84,7 @@ fn native_value_bytes(row: &tokio_postgres::Row) -> Result<usize> {
 pub(crate) async fn text_projection(stream: tokio_postgres::RowStream, limit: usize) -> Result<Vec<Row>> {
     use futures_util::TryStreamExt;
     tokio::pin!(stream);
-    let mut budget = culprit_read::ReadBudget::new(limit, culprit_model::limits::MAX_RESULT_BYTES);
+    let mut budget = culprit_protocol::ReadBudget::new(limit, culprit_model::limits::MAX_RESULT_BYTES);
     let mut retained = Ok(Vec::new());
     while let Some(row) = stream.try_next().await.map_err(crate::connect::map_error)? {
         if let Ok(rows) = &mut retained {
@@ -99,7 +101,7 @@ pub(crate) async fn text_projection(stream: tokio_postgres::RowStream, limit: us
     retained
 }
 
-fn project_text_row(row: &tokio_postgres::Row) -> Result<Row> {
+pub(crate) fn project_text_row(row: &tokio_postgres::Row) -> Result<Row> {
     let columns = row
         .columns()
         .iter()
@@ -109,6 +111,8 @@ fn project_text_row(row: &tokio_postgres::Row) -> Result<Row> {
             let value = if *kind == Type::BOOL {
                 row.try_get::<_, Option<bool>>(index)
                     .map(|value| value.map(|value| if value { "t" } else { "f" }.to_owned()))
+            } else if *kind == Type::OID {
+                row.try_get::<_, Option<u32>>(index).map(|value| value.map(|value| value.to_string()))
             } else if *kind == Type::FLOAT8 {
                 row.try_get::<_, Option<f64>>(index).map(|value| value.map(|value| value.to_string()))
             } else {

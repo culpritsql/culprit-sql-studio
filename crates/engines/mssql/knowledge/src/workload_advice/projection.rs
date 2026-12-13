@@ -3,7 +3,7 @@ use super::{
     capture::{TUNING, TuningRead, TuningRow},
 };
 use culprit_model::{Coverage, plan::DefinitionPayload};
-use culprit_protocol::{CollectionStop, SourceShutdown};
+use culprit_protocol::SourceShutdown;
 impl TuningRead {
     pub fn finish(
         self,
@@ -13,25 +13,15 @@ impl TuningRead {
         query_store_readable: bool,
     ) -> Option<TuningAdvice> {
         let mut advice = TuningAdvice {
-            plan_scope: if shutdown == SourceShutdown::Quiescent { self.plan_scope } else { Default::default() },
+            plan_scope: culprit_protocol::confirm_shutdown(shutdown, Ok(self.plan_scope)).unwrap_or_default(),
             ..Default::default()
         };
         let mut successful = 0;
         let mut failed = 0;
         let mut partial = false;
         for (kind, result) in self.parts {
-            let result = if shutdown == SourceShutdown::Unconfirmed {
-                Err(CollectionStop::CancellationUnconfirmed.error())
-            } else {
-                result
-            };
-            let result = result.map_err(|error| {
-                if error.code == culprit_model::ErrorCode::PermissionDenied && error.hint.is_none() {
-                    error.with_hint(grant_hint)
-                } else {
-                    error
-                }
-            });
+            let result = culprit_protocol::confirm_shutdown(shutdown, result);
+            let result = result.map_err(|error| crate::sources::permission_hint(error, || grant_hint));
             match result {
                 Ok(None) => coverage
                     .not_applicable(kind.source(), culprit_model::message!("provider.mssql.tuning.not_applicable")),

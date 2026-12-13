@@ -1,5 +1,5 @@
 import { test } from "bun:test";
-import { tokenize } from "./sql-highlight";
+import { tokenizeSql } from "@culpritsql/plan-viewer";
 
 test("SQL highlighting preserves native casts and all source characters", () => {
   // Highlighting is presentation only: copying rendered YSQL casts, parameters and quoted text must preserve SQL.
@@ -9,7 +9,7 @@ test("SQL highlighting preserves native casts and all source characters", () => 
     "SELECT 'unclosed text, $standalone, @, :",
     "SELECT '🦊 café', 值 FROM 数据 -- symbols: $ @ : ?",
   ]) {
-    if (tokenize(sql).map((token) => token.text).join("") !== sql) {
+    if (tokenizeSql(sql).map((token) => token.text).join("") !== sql) {
       throw new Error(`SQL highlighting changed its source: ${sql}`);
     }
   }

@@ -24,6 +24,11 @@ pub struct LiveProcessesRead {
 }
 
 impl LiveProcesses {
+    pub async fn read(session: &impl Session) -> Result<LiveProcessesRead> {
+        let owner = Identity::read(session).await?;
+        Self::capture(session, &owner).await
+    }
+
     pub async fn capture(session: &impl Session, owner: &Identity) -> Result<LiveProcessesRead> {
         let read = &Self::READ;
         let rows = query_rows::<Self>(

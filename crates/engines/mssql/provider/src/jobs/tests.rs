@@ -1,11 +1,18 @@
 use super::*;
+use crate::read::SqlServerSession;
 use crate::{
     instance::test_support::{epoch, metadata},
     read::ReadResult,
     resources::test_support::{FakeRead, instance_pressure_row, replace},
     value::Val,
 };
+use crate::{
+    read::{ReadError, integer, text},
+    value::Rec,
+};
+use culprit_model::{Error, ErrorCode};
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SourceState};
+use culprit_mssql_knowledge::agent_jobs::reads::{MAX_SOURCE_QUERIES, layout};
 use culprit_mssql_knowledge::agent_jobs::{
     MssqlAgentAccess, MssqlAgentAvailability, MssqlAgentMetadataRecheck, MssqlAgentObject, MssqlAgentVisibility,
 };
@@ -38,14 +45,15 @@ async fn scan_and_snapshot_share_one_bounded_native_reader_with_independent_inst
         && !call.sql.contains("owner_sid")
         && !call.sql.contains("sp_start_job")));
     let (subject, budget) = request();
-    let mut reader = Reader::new(FakeRead::new(replies()), subject, budget, "fixture.invalid".into(), 1433);
+    let capture = Capture::new(&subject, budget, "fixture.invalid".into(), 1433).unwrap();
+    let mut reader = FrozenReader::bind(FakeRead::new(replies()), capture);
     let observed = reader.observe().await.unwrap();
-    assert_eq!(reader.io.queries(), 13);
+    assert_eq!(reader.query_count(), 13);
     assert!(reader.verify().await.unwrap());
-    assert_eq!(reader.io.queries(), 13, "finish does not issue a rescue query");
+    assert_eq!(reader.query_count(), 13, "finish does not issue a rescue query");
     assert_eq!(observed.observations.len(), captured.observations.len());
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-    assert_eq!(reader.io.closed, 1);
+    assert_eq!(reader.session().closed, 1);
 }
 #[tokio::test]
 async fn azure_sql_never_dispatches_msdb_and_express_retains_a_truthful_not_applicable_profile() {
@@ -400,28 +408,23 @@ async fn collection_setup_keeps_all_thirteen_native_checks_and_refuses_the_stric
         assert_eq!(total.max_queries, maximum);
         let native = ReadSession::budget_after_setup(total.clone()).unwrap();
         let (subject, _) = request();
-        let mut reader = Reader::new(
-            FakeRead::new(replies()).with_query_limit(native.max_queries),
-            subject,
-            total,
-            "fixture.invalid".into(),
-            1433,
-        );
+        let capture = Capture::new(&subject, total, "fixture.invalid".into(), 1433).unwrap();
+        let mut reader = FrozenReader::bind(FakeRead::new(replies()).with_query_limit(native.max_queries), capture);
         let result = reader.observe().await;
         if maximum == MAX_SOURCE_QUERIES {
             assert_eq!(
                 CollectionStop::from_error(&result.expect_err("the stricter caller cannot fund the final check")),
                 CollectionStop::QueryLimit
             );
-            assert_eq!(reader.io.queries(), MAX_SOURCE_QUERIES - ReadSession::SESSION_SETUP_QUERIES);
-            assert!(!reader.verified, "the final native epoch check cannot be skipped");
+            assert_eq!(reader.query_count(), MAX_SOURCE_QUERIES - ReadSession::SESSION_SETUP_QUERIES);
+            assert!(!reader.verify().await.unwrap(), "the final native epoch check cannot be skipped");
         } else {
             result.unwrap();
             assert!(reader.verify().await.unwrap());
-            assert_eq!(reader.io.queries(), MAX_SOURCE_QUERIES);
+            assert_eq!(reader.query_count(), MAX_SOURCE_QUERIES);
         }
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-        assert_eq!(reader.io.closed, 1);
+        assert_eq!(reader.session().closed, 1);
     }
 }
 
@@ -458,4 +461,20 @@ async fn empty_agent_tables_preserve_the_two_native_context_points_and_partial_r
     }
     assert_eq!(io.queries(), MAX_SOURCE_QUERIES);
     assert_eq!(io.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn failed_agent_retry_retires_the_prior_observations_epoch() {
+    let (subject, budget) = request();
+    let declaration = Capture::new(&subject, budget, "fixture.invalid".into(), 1433).unwrap();
+    let io = FakeRead::new(replies()).with_query_limit(MAX_SOURCE_QUERIES);
+    let mut reader = FrozenReader::bind(io, declaration);
+    assert!(!reader.verify().await.unwrap());
+    reader.observe().await.unwrap();
+    assert!(reader.verify().await.unwrap());
+    let error = reader.observe().await.unwrap_err();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
+    assert!(!reader.verify().await.unwrap());
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    assert_eq!(reader.session().closed, 1);
 }

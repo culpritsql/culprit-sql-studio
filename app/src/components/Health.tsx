@@ -9,6 +9,7 @@ import type { Signal } from "../gen/Signal";
 import type { SignalStatus } from "../gen/SignalStatus";
 import { evidencePresentation } from "../lib/engines";
 import { dateFormat, duration, percent, percentValue } from "../lib/format";
+import { svgPoint } from "../lib/svg";
 import { findingStatus, transactionState, worstFinding } from "../lib/health";
 import { SOURCE_IDS } from "../lib/health-sources";
 import { t } from "../lib/i18n";
@@ -19,7 +20,7 @@ import type { ReactNode } from "react";
 import type { CleanupSnapshot } from "../gen/CleanupSnapshot";
 import type { SessionMemorySnapshot } from "../gen/SessionMemorySnapshot";
 import { QueryWaitFragments, RuntimeFragments } from "./QueryHistoryFragments";
-import { ReportSections } from "./ReportSections";
+import { portableSections } from "./ReportSections";
 import type { NativeFailureViewEvidence } from "./RetainedNativeFailures";
 import { Replication, StorageLatency } from "./BeyondTime";
 import type { CleanupEvidence } from "./CleanupEvidence";
@@ -90,7 +91,7 @@ export type HealthTabProps = {
   engine?: Engine;
 };
 
-type HealthSection = { hasEvidence: boolean; content: ReactNode };
+export type HealthSection = { hasEvidence: boolean; content: ReactNode };
 export type HealthPresentation = {
   lead?: ReactNode;
   panels?: ReactNode;
@@ -112,6 +113,7 @@ export function HealthTab({ pressure, resources, report, engineLabel, engine, pr
   const historicalSignals = signals.filter((s) => isHistoricalSignalScope(s.scope));
   const sources = report.snapshot.sources ?? [];
   const nativeFailures = presentation.failures;
+  const sections = portableSections(report);
   const jobsAssessed = report.sections.some((section) => section.kind === "jobs");
   const explicitNativeFailureSource = sources.some((outcome) => outcome.source === (nativeFailures?.source ?? SOURCE_IDS.NATIVE_FAILURES));
   const nativeIssue = nativeFailureReadIssue(nativeFailures?.source, sources, report.snapshot.scan_request?.collect_native_failures === true && (!jobsAssessed || explicitNativeFailureSource));
@@ -158,8 +160,7 @@ export function HealthTab({ pressure, resources, report, engineLabel, engine, pr
     instanceEvidence?.hasEvidence,
     connectionOutcomes,
     connectionOutcomesRead,
-    jobsAssessed,
-    report.sections.some((section) => section.kind === "generic"),
+    sections.length > 0,
     runtime,
     waits,
     cleanup,
@@ -227,7 +228,7 @@ export function HealthTab({ pressure, resources, report, engineLabel, engine, pr
       {!(requests && requestReport) && requestIssue && <ObservationSourceIssue source={requestIssue} title={t("view.request_memory.title")} />}
       {sessions && sessionReport && <SessionMemoryParticipants key={`session-memory-participants:${sessions.observed_until}`} evidence={sessions} report={sessionReport} />}
       {!(sessions && sessionReport) && sessionIssue && <ObservationSourceIssue source={sessionIssue} title={t("view.session_memory.title")} />}
-      <ReportSections report={report} />
+      {sections}
       {runtime && <RuntimeFragments key={`runtime:${report.snapshot.id}`} report={runtime} />}
       {waits && <QueryWaitFragments key={`query-waits:${report.snapshot.id}`} report={waits} />}
       {statementWork && statementWorkReport && <StatementWork key={`statement-work:${report.snapshot.id}`} evidence={statementWork} report={statementWorkReport} />}
@@ -307,7 +308,7 @@ function ResourceChart({ label, qualification, status, times, values }: { label:
   const x = (time: number) => ((time - from) / Math.max(1, to - from)) * VW;
   const y = (v: number) => VH - (Math.min(100, Math.max(0, v)) / 100) * VH;
   const points = values.map((v, i) => (v == null ? null : [x(times[i]!), y(v)] as const)).filter((p): p is readonly [number, number] => p != null);
-  const line = points.map(([px, py], i) => `${i ? "L" : "M"}${px.toFixed(1)},${py.toFixed(1)}`).join("");
+  const line = points.map(([px, py], i) => `${i ? "L" : "M"}${svgPoint(px, py)}`).join("");
   const area = `${line}L${points[points.length - 1]![0]},${VH}L${points[0]![0]},${VH}Z`;
   const atLimit = known.filter((v) => v >= LIMIT).length / known.length;
   const peakIndex = values.reduce<number>((best, v, i) => (v != null && v > (values[best] ?? -1) ? i : best), 0);

@@ -1,6 +1,6 @@
 //! SQL Server row accounting over the shared bounded delivery channel.
 use super::{ReadError, ReadResult};
-use crate::value::{Rec, Val};
+use crate::value::Rec;
 use culprit_protocol::CollectionStop;
 use tokio::sync::mpsc;
 pub(crate) type ReadBatch = culprit_read::ReadBatch<Rec>;
@@ -25,13 +25,4 @@ impl Output {
     pub async fn finish(self) -> Vec<Rec> {
         self.0.finish().await
     }
-}
-pub(crate) fn value_bytes(row: &Rec) -> usize {
-    row.columns().fold(0usize, |total, (_, value)| {
-        total.saturating_add(match value {
-            Val::Text(value) => value.len(),
-            Val::Bytes(value) => value.len(),
-            _ => 16,
-        })
-    })
 }

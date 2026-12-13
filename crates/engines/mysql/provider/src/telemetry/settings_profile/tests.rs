@@ -1,5 +1,6 @@
 //! Scripted source controls reuse the existing phase-counting native reader, never a second connection.
 use super::*;
+use crate::rows::Value;
 use crate::{
     read::{
         OwnedRead, QueryRead,
@@ -9,7 +10,6 @@ use crate::{
 };
 use culprit_protocol::{LocalResourceReadScope, NativeReadContext};
 use culprit_read::NativeProfileGuard;
-use mysql_async::Value;
 use std::{
     collections::VecDeque,
     sync::{
@@ -32,7 +32,6 @@ struct Stream {
     native_batches: usize,
     page_rows: usize,
 }
-#[async_trait::async_trait]
 impl QueryRead for Stream {
     fn connection_generation(&self) -> Option<u64> {
         if self.stream_active { None } else { self.native.connection_generation() }
@@ -130,7 +129,7 @@ fn visibility(maria: bool) -> Result<Vec<Rec>> {
 fn rows() -> Vec<Rec> {
     vec![
         Rec::from_values(vec![("variable_name", "slow_query_log".into()), ("value", "OFF".into())]),
-        Rec::from_values(vec![("variable_name", "sort_buffer_size".into()), ("value", Value::NULL)]),
+        Rec::from_values(vec![("variable_name", "sort_buffer_size".into()), ("value", Value::Null)]),
     ]
 }
 fn replies(maria: bool, instrumented: bool, writable: bool) -> Vec<Result<Vec<Rec>>> {
@@ -152,7 +151,7 @@ async fn reader(
 ) -> (MysqlSnapshotReader<Stream>, Arc<AtomicBool>) {
     let original = super::super::activity::tests::connector();
     let mut expected = Read::with(replies(maria, instrumented, writable));
-    let expected = metadata::settings(&mut expected, &original).await.unwrap();
+    let expected = metadata::settings(&mut expected, original.target()).await.unwrap();
     let expected = expected.activity_context(&expected).unwrap();
     assert!(expected.has_qualified_local_owner());
     let active = Arc::new(AtomicBool::new(true));
@@ -180,15 +179,11 @@ async fn reader(
                 page_rows: budget.page_rows as usize,
             },
             connector,
-            declared: vec![Recipe::Settings],
+            read: PagedRead::new(MysqlSnapshotKind::Settings, budget),
             pending: VecDeque::new(),
             current: None,
-            reading: false,
             unavailable: BTreeMap::new(),
             not_applicable: BTreeSet::new(),
-            metadata: None,
-            layout: None,
-            budget: budget.clone(),
             generation: None,
         },
         active,
@@ -368,7 +363,7 @@ async fn unsupported_versions_missing_native_member_and_denied_metadata_never_op
             }
             "member" => {
                 reader.io.native.replies[2] =
-                    Ok(vec![visibility(false).unwrap().remove(0).with_fields(&[("native_member", Value::NULL)])])
+                    Ok(vec![visibility(false).unwrap().remove(0).with_fields(&[("native_member", Value::Null)])])
             }
             "visibility" => {
                 reader.io.native.replies[2] =
@@ -377,7 +372,7 @@ async fn unsupported_versions_missing_native_member_and_denied_metadata_never_op
             "clock" => reader.io.native.replies[1] = Ok(vec![]),
             "null-role" => {
                 reader.io.native.replies[0] = Ok(vec![
-                    context(FROM, false, false, true).unwrap().remove(0).with_fields(&[("read_only", Value::NULL)]),
+                    context(FROM, false, false, true).unwrap().remove(0).with_fields(&[("read_only", Value::Null)]),
                 ])
             }
             "foreign-database" => {

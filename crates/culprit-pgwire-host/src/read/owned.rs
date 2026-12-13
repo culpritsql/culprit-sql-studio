@@ -100,7 +100,10 @@ impl ReadTask {
                 outcome.failed = result.is_err();
                 outcome.timed_out |= timed_out;
                 outcome.unconfirmed = !confirmed;
-                return TaskResult { result, confirmed, interrupted: false, outcome };
+                let interrupted=result.as_ref().err().is_some_and(|error|
+                    error.sql_state.as_ref()==Some(&tokio_postgres::error::SqlState::QUERY_CANCELED)
+                );
+                return TaskResult { result, confirmed, interrupted, outcome };
             }
         };
         retention.discard();
@@ -147,7 +150,7 @@ async fn drain(
     progress.started.store(true, Ordering::Release);
     let parameter = match &request.dispatch {
         ReadDispatch::Simple => None,
-        ReadDispatch::Array(values) => Some(values.value()),
+        ReadDispatch::Array(values) => Some(super::array_value(values)),
     };
     match send_read(client, &request.sql, policy.statement_suffix, parameter).await? {
         Response::Text(stream) => {
@@ -174,7 +177,7 @@ async fn drain_messages(
     mut output: ReadOutput,
 ) -> NativeResult<ReadRows> {
     tokio::pin!(stream);
-    let mut budget = culprit_read::ReadBudget::new(request.row_limit, request.byte_limit);
+    let mut budget = culprit_protocol::ReadBudget::new(request.row_limit, request.byte_limit);
     let mut failure: Option<NativeReadFailure> = None;
     let mut sets = 0;
     while let Some(message) = stream.next().await {

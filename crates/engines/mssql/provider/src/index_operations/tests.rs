@@ -1,6 +1,7 @@
 pub(crate) use super::fixture::layout_row;
 pub(crate) use super::fixture::row;
 use super::*;
+use crate::read::ReadError;
 use crate::{
     read::invalid_data,
     resources::test_support::{FakeRead, replace},
@@ -8,6 +9,8 @@ use crate::{
 };
 use culprit_model::measurement::CounterUnit;
 use culprit_mssql_knowledge::catalog::index_operations::MssqlIndexCounter::{self, *};
+use culprit_mssql_knowledge::catalog::{index_operations::summary, reads::index_operations::MAX_APPLICATION_ROWS};
+use culprit_protocol::CollectionStop;
 async fn layout(sequential: bool, missing: &[&str]) -> Layout {
     Layout::read(&mut FakeRead::new(vec![Ok(vec![layout_row(sequential, missing)])])).await.unwrap()
 }

@@ -8,7 +8,7 @@ import { connectFacts, connectionSecurityFacts, engineLabel } from "../../lib/en
 import { certificateControls } from "../../lib/connection-security";
 import { key, t } from "../../lib/i18n";
 import { LatestRequest } from "../../lib/requests";
-import { engineUi } from "../engine-registry";
+import { productUi } from "../../lib/product-ui";
 import "./connection-settings.css";
 
 const SOURCE_KEYS = {
@@ -42,7 +42,7 @@ export function ConnectionSecurityFields({ engine, info, value, source, disabled
   useEffect(() => () => choosing.current.invalidate(), []);
   const facts = connectionSecurityFacts(engine);
   if (!facts) return connectFacts(engine).file
-    ? <div className="connection-file-security"><ShieldCheck size={17} aria-hidden />{t(engineUi(engine)?.fileSecurityNotice ?? key("ui.connection_security.local_file"), { engine: engineLabel(engine) })}</div>
+    ? <div className="connection-file-security"><ShieldCheck size={17} aria-hidden />{t(productUi(engine)?.fileSecurityNotice ?? key("ui.connection_security.local_file"), { engine: engineLabel(engine) })}</div>
     : null;
   const { mode, ca, hostname, trust } = certificateControls(facts, info, value);
   const defaultMode = facts.modes.find((mode) => mode.value === (info?.default_mode ?? facts.default_mode));
@@ -81,7 +81,7 @@ export function ConnectionSecurityFields({ engine, info, value, source, disabled
         {facts.modes.map((mode) => <option key={mode.value} value={mode.value} disabled={requiresVerification && !mode.verifies_identity}>{t(mode.label)}</option>)}
       </select>
       {mode && <p className={`connection-security-description${mode.allows_plaintext ? " caution" : ""}`}>{t(mode.description)}</p>}
-      {ca && mode?.ca_verifies_certificate && value.ca_certificate && <p className="connection-security-hint">{t("ui.connection_security.postgres_ca")}</p>}
+      {ca && mode?.ca_verifies_certificate && value.ca_certificate && <p className="connection-security-hint">{t("ui.connection_security.verifies_ca")}</p>}
       <p className="connection-security-source">{t(SOURCE_KEYS[value.mode === null && source !== "custom" ? "default" : source])}</p>
       {requiresVerification && <p className="connection-security-auth">{t("ui.connection_security.required")}</p>}
       {(ca || hostname || trust !== "hidden") && <details className="connection-certificate-options">

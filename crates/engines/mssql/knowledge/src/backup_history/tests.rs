@@ -1,14 +1,12 @@
 use super::*;
-use crate::authority::fixture::{FORK, GUID, local, point};
+use crate::authority::fixture::{BOXED_2022, FORK, GUID, local, point};
 use culprit_model::DatabaseIdentity;
 use culprit_protocol::{CollectionTarget, SourcePartition};
-
-const VERSION: SqlServerVersion = SqlServerVersion { edition: 3, major: 16 };
 
 fn local_layout() -> (NativeReadContext, BackupLayout) {
     let (context, database) = local();
     let layout = BackupLayout {
-        version: VERSION,
+        version: BOXED_2022,
         authority: BackupAuthority::Msdb { database },
         columns_match: true,
         observed_at: point(1),
@@ -64,9 +62,9 @@ fn row() -> BackupRow {
 
 #[test]
 fn local_history_checks_current_fork_and_full_lookahead_before_truncating() {
-    assert!(!available(VERSION, ReadRoute::Scan));
-    assert!(!available(VERSION, ReadRoute::OptInScan));
-    assert!(available(VERSION, ReadRoute::Selected));
+    assert!(!available(BOXED_2022, ReadRoute::Scan));
+    assert!(!available(BOXED_2022, ReadRoute::OptInScan));
+    assert!(available(BOXED_2022, ReadRoute::Selected));
     let (context, layout) = local_layout();
     let witness = BackupWitness::bind(context, layout).unwrap();
     let first = row();
@@ -123,7 +121,7 @@ fn azure_requires_primary_logical_and_physical_authority_with_conventional_layou
     };
     let authority = AzureDatabaseAuthority { logical_guid: GUID.into(), physical_guid: FORK.into() };
     let layout = BackupLayout {
-        version: SqlServerVersion { edition: 5, ..VERSION },
+        version: SqlServerVersion::from_native(5, 16).unwrap(),
         authority: BackupAuthority::Azure { database: authority.clone(), database_id: 7, hyperscale: Some(false) },
         columns_match: true,
         observed_at: point(1),

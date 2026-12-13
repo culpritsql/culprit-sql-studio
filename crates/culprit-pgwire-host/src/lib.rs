@@ -5,7 +5,6 @@ pub mod catalog;
 pub mod connect;
 pub mod executor;
 pub mod generic;
-pub mod helpers;
 pub mod policy;
 pub mod read;
 pub mod results;
@@ -15,19 +14,14 @@ pub mod trust;
 pub use connect::{COLLECTOR, Connector, EXECUTION, INTERACTIVE, SessionLimits, map_error, sql_state};
 use culprit_pgwire::{ObservedSession, rows::Row};
 pub use executor::SqlExecutor;
-pub use policy::{GenericPlan, PlanPolicy, WirePolicy};
+pub use policy::{GenericPlan, PlanPolicy, PreparedPlan, WirePolicy};
 pub use read::{
-    ApplicationReadScope, ArrayParameter, NativeRead, NativeReadFailure, NativeResult, QueryRead, ReadSession,
-    query as read_query, query_bounded as read_query_bounded, query_one as read_query_one,
+    ApplicationReadScope, ArrayParameter, BorrowedQuery, NativeRead, NativeReadFailure, NativeResult, QueryRead,
+    ReadSession, query as read_query, query_bounded as read_query_bounded, query_one as read_query_one,
 };
 pub use rows::{query, query_bounded, query_one};
-pub use trust::{elevated as elevated_login, elevated_read};
 
-/// Distributed native observations must carry warning counts alongside bounded wire reads.
-#[async_trait::async_trait]
-pub trait NoticeRead: QueryRead {
-    fn notices(&self) -> u64;
-}
+pub use culprit_protocol::text_query::NoticeRead;
 
 /// Interactive projection over the same bounded SQL interface. It makes no owned-shutdown claim.
 pub struct BorrowedRead<'a>(pub &'a ObservedSession);
@@ -48,7 +42,7 @@ impl QueryRead for BorrowedRead<'_> {
         values: ArrayParameter,
         limit: usize,
     ) -> culprit_model::Result<Vec<Row>> {
-        let rows = self.0.client().query_array(sql, values.value()).await.map_err(connect::map_error)?;
+        let rows = self.0.client().query_array(sql, read::array_value(&values)).await.map_err(connect::map_error)?;
         read::response::text_projection(rows, limit).await
     }
 }

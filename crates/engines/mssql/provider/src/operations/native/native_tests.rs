@@ -1,5 +1,7 @@
 //! Execute the unchanged storage templates only on the existing explicit disposable endpoint.
 use super::*;
+use crate::read::NativeRead;
+use crate::read::SqlServerSession;
 use crate::{
     read::measurement::{MeasuredRead, shutdown_state},
     test_support::{

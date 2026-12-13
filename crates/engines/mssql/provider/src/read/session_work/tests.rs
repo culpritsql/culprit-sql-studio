@@ -7,6 +7,8 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use crate::{local_source::Context, value::Rec};
+use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_mssql_knowledge::{
     query_store::page_server_reads::PageServerReadAvailability,
     resources::session_read::{
@@ -69,7 +71,7 @@ fn boundary(work: &mut SessionWork, at: u32, cpu: i64, ordinal: u32) {
     let Observation::Point(point) = sample(&authority(at), &self_row(Some(cpu), Some(30)), ordinal, 1) else {
         panic!("native boundary fixture")
     };
-    work.source_boundary(&point.authority, point.session, point.point, point.generation);
+    point.record_boundary(work);
 }
 
 #[test]
@@ -158,13 +160,13 @@ fn unrelated_source_capability_discovery_does_not_change_independent_boundary_id
     captured.activity.request_page_server_read_capability = PageServerReadAvailability::Available;
     let mut work = SessionWork::default();
     let Observation::Point(point) = sample(&prepared, &self_row(Some(5), Some(30)), 0, 1) else { panic!() };
-    work.source_boundary(&point.authority, point.session, point.point, point.generation);
+    point.record_boundary(&mut work);
     work.observe(sample(&captured, &self_row(Some(10), Some(30)), 3, 1));
     captured.activity.at = "2020-01-01T06:00:02Z".into();
     work.observe(sample(&captured, &self_row(Some(17), Some(20)), 9, 1));
     prepared.activity.at = "2020-01-01T06:00:03Z".into();
     let Observation::Point(point) = sample(&prepared, &self_row(Some(20), Some(20)), 9, 1) else { panic!() };
-    work.source_boundary(&point.authority, point.session, point.point, point.generation);
+    point.record_boundary(&mut work);
     work.close(SourceShutdown::Quiescent, 1);
     assert_eq!(measured(&work).as_deref(), Some("15"));
     assert_eq!(body(&work).interval.unwrap().context.observed_from, "2020-01-01T06:00:00.000000000Z");
@@ -332,7 +334,14 @@ struct RecordingRead {
     generation: u64,
 }
 #[async_trait::async_trait]
-impl NativeRead for RecordingRead {
+impl SqlServerSession for RecordingRead {
+    fn observe_session_work(&mut self, observation: Observation) {
+        self.work.observe(observation);
+    }
+
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
         self.io.query(sql, parameters, limit).await
     }
@@ -342,15 +351,14 @@ impl NativeRead for RecordingRead {
     fn connection_generation(&self) -> Option<u64> {
         Some(self.generation)
     }
-    fn observe_session_work(&mut self, observation: Observation) {
-        self.work.observe(observation);
-    }
     async fn close(&mut self) -> SourceShutdown {
         let shutdown = self.io.close().await;
         self.work.close(shutdown, self.generation);
         shutdown
     }
 }
+
+impl NativeRead for RecordingRead {}
 fn context_row(cpu: Option<Val>, at: u32) -> Rec {
     let original = row(3);
     let counters = self_row(Some(10), Some(30));

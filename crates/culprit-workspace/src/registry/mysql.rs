@@ -6,7 +6,7 @@ pub(crate) mod fixture;
 use std::sync::Arc;
 
 use culprit_core::{
-    ChangeEvent, LiveState, LockWait, Provider, ProviderReadContext, ProviderReadGap, QueryProgress,
+    ChangeEvent, LiveState, LockWait, Provider, ProviderReadContext, ProviderReadGap, ProviderReads, QueryProgress,
     SnapshotAcquisition, TelemetryProvider, WaitSample, WaitStat,
 };
 use culprit_model::{ComponentVersion, NativeIdentity};
@@ -31,9 +31,7 @@ use culprit_read::{ReaderObservation, ReaderObserver};
 pub(super) struct MysqlBinding(pub(super) MysqlProvider);
 
 pub(super) fn recipe_catalog() -> Vec<culprit_core::telemetry::RecipeDescriptor> {
-    use culprit_core::read_adapter::{mysql_host_read_signature, mysql_read_catalog};
-    let signature = mysql_host_read_signature(&compiled_read_signature(), include_str!("mysql.rs"));
-    mysql_read_catalog(&declared_reads(), component_version(), &signature)
+    culprit_core::read_adapter::mysql_read_catalog(&declared_reads(), component_version(), compiled_read_signature)
 }
 
 pub(super) fn verify_builtin_safety(policy: &culprit_core::telemetry::BuiltinRecipeSafety) -> Result<bool> {
@@ -47,11 +45,7 @@ pub(super) fn profile_selectors() -> Vec<culprit_core::telemetry::RecipeSelector
 
 impl MysqlBinding {
     pub(super) fn new(spec: &ConnectionSpec, context: ProviderReadContext) -> Result<Self> {
-        let owner = context.admitted_engine().unwrap_or_else(|| {
-            culprit_portable_roster::builtin_roster()
-                .require(&culprit_portable_roster::engine_ids::MYSQL)
-                .expect("the built-in roster includes MySQL")
-        });
+        let owner = super::driver_owner(spec, &context, culprit_portable_roster::engine_ids::MYSQL)?;
         let observer =
             context.is_observed().then(|| -> Arc<dyn ReaderObserver> { Arc::new(ReadObservation(context.clone())) });
         let driver = MysqlProvider::new_in(spec, owner, observer)?;
@@ -79,66 +73,37 @@ impl ReaderObserver for ReadObservation {
 }
 
 #[async_trait::async_trait]
-impl Provider for MysqlBinding {
-    fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
-        Some(self)
-    }
-
+impl ProviderReads for MysqlBinding {
     fn collector_version(&self) -> ComponentVersion {
         component_version()
     }
-
     fn engine(&self) -> ResolvedEngine {
         self.0.engine()
     }
-
     fn source_shutdown(&self) -> SourceShutdown {
         self.0.source_shutdown()
     }
-
     async fn probe(&self) -> Result<ServerInfo> {
         self.0.probe().await
     }
-
     async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
         self.0
             .acquire(connection, options, culprit_core::telemetry::check_mysql_event_wire_size)
             .await
             .map(SnapshotAcquisition::from_mysql)
     }
-
-    async fn explain_recorded(&self, statement: RecordedStatement<'_>) -> Result<Plan> {
-        bind_plan(self.engine(), self.0.explain_recorded(statement.sql()).await?)
-    }
-
-    async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
-        bind_plan(self.engine(), self.0.explain(sql, mode).await?)
-    }
-
-    async fn interrupt_session(
-        &self,
-        target: &SessionActionTarget,
-        action: SessionAction,
-    ) -> Result<SessionActionOutcome> {
-        self.0.interrupt_session(target, action).await
-    }
-
     async fn lock_waits(&self) -> Result<Vec<LockWait>> {
         self.0.lock_waits().await.map(|waits| waits.into_iter().map(bind_lock).collect())
     }
-
     async fn deadlocks_in(&self, since_hours: f64, _engine: EngineAccess) -> Result<DeadlockReport> {
         self.0.deadlocks(since_hours).await
     }
-
     async fn recorded_changes_in(&self, since: &str, _engine: EngineAccess) -> Result<Vec<ChangeEvent>> {
         self.0.recorded_changes(since).await.map(|changes| changes.into_iter().map(Into::into).collect())
     }
-
     async fn wait_sample(&self, seconds: u32) -> Result<WaitSample> {
         self.0.wait_sample(seconds).await.map(Into::into)
     }
-
     async fn period_stats(
         &self,
         baseline: &Period,
@@ -147,23 +112,38 @@ impl Provider for MysqlBinding {
     ) -> Result<Option<PeriodData>> {
         self.0.period_stats(baseline, recent, population).await
     }
-
     async fn query_progress(&self, session: &str, with_plan: bool) -> Result<QueryProgress> {
         self.0.query_progress(session, with_plan).await.and_then(culprit_core::read_adapter::bind_mysql_progress)
     }
+}
 
+#[async_trait::async_trait]
+impl Provider for MysqlBinding {
+    fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
+        Some(self)
+    }
+    async fn explain_recorded(&self, statement: RecordedStatement<'_>) -> Result<Plan> {
+        bind_plan(self.engine(), self.0.explain_recorded(statement.sql()).await?)
+    }
+    async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
+        bind_plan(self.engine(), self.0.explain(sql, mode).await?)
+    }
+    async fn interrupt_session(
+        &self,
+        target: &SessionActionTarget,
+        action: SessionAction,
+    ) -> Result<SessionActionOutcome> {
+        self.0.interrupt_session(target, action).await
+    }
     async fn live(&self) -> Result<LiveState> {
         self.0.live().await.map(|reply| bind_live(self.engine(), reply))
     }
-
     async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         self.0.run(sql, limit).await
     }
-
     async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         self.0.preview(sql, limit).await
     }
-
     async fn execute(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         self.0.execute(sql, limit).await
     }

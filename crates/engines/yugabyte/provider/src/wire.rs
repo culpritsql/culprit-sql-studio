@@ -5,13 +5,31 @@ use culprit_pgwire_host::{PlanPolicy, WirePolicy, executor::VirtualIndexes};
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_yugabyte_portable::ID;
 
+use culprit_yugabyte_knowledge::{
+    family::{
+        hypopg,
+        session::{self, planner},
+    },
+    probe,
+};
 pub(crate) static POLICY: WirePolicy = WirePolicy {
     owner: ID,
     statement_suffix: Some(culprit_yugabyte_knowledge::hints::PLAN_HISTORY_SKIP_COMMENT),
     entra_host_refusal,
     plan: PlanPolicy {
-        analyze_option: "DIST",
-        generic: culprit_yugabyte_knowledge::probe::generic_plan,
+        elevated: |reader| Box::pin(session::elevated(reader)),
+        foreign_code: |reader| Box::pin(session::foreign_code(reader)),
+        server_version: |reader| Box::pin(planner::server_version(reader)),
+        estimated: planner::estimated,
+        actual: probe::actual_plan,
+        native_generic: planner::generic,
+        prepared: culprit_pgwire_host::PreparedPlan {
+            name: planner::PREPARED_NAME,
+            pending: |reader| Box::pin(planner::pending(reader)),
+            parameters: |reader| Box::pin(planner::parameters(reader)),
+            explain: planner::prepared,
+        },
+        generic: probe::generic_plan,
         withheld: crate::trust::withheld,
     },
 };
@@ -37,21 +55,10 @@ pub(crate) fn decode_plan(
 }
 
 pub(crate) static VIRTUAL_INDEXES: VirtualIndexes = VirtualIndexes {
-    namespace_sql: culprit_yugabyte_knowledge::family::hypopg::NAMESPACE_SQL,
-    statements: |namespace| {
-        let experiment = culprit_yugabyte_knowledge::family::hypopg::Experiment::from_namespace(
-            namespace,
-            culprit_yugabyte_portable::PROFILE.dialect(),
-        )?;
-        Ok((experiment.reset_sql, experiment.create_sql))
-    },
-    candidate: |statement, grammar| {
-        if !culprit_model::sql::creates_index_for_grammar(statement, grammar) {
-            return Err(Error::invalid(t!("provider.pgwire.error.not_create_index")));
-        }
-        Ok(culprit_yugabyte_knowledge::family::hypopg::candidate_argument(statement))
-    },
-    created: culprit_yugabyte_knowledge::family::hypopg::require_created,
+    namespace: |reader| Box::pin(hypopg::namespace(reader)),
+    statements: hypopg::statements,
+    candidate: hypopg::candidate,
+    created_names: hypopg::created_names,
 };
 
 #[cfg(test)]
@@ -89,4 +96,23 @@ async fn wire_applies_owner_decoration_once_to_setup_reads_preparation_and_clean
         assert_eq!(captured.matches("__YB_STAT_PLANS_SKIP").count(), 1);
         assert!(captured.starts_with(sql.strip_suffix(culprit_pgwire::rows::TAG).unwrap_or(sql).trim_end()));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn identifiers_use_the_admitted_dialect() {
+    use culprit_yugabyte_knowledge::family::quote_ident_for;
+    let ysql = &culprit_yugabyte_portable::PROFILE;
+    assert_eq!(quote_ident_for(ysql, ""), Err(culprit_model::dialect::EmptyIdentifier));
+    assert_eq!(quote_ident_for(ysql, "nonconcurrently").unwrap(), r#""nonconcurrently""#);
+}
+
+#[cfg(test)]
+#[test]
+fn own_statement_sql_quotes_schema_and_binds_queryid() {
+    use culprit_yugabyte_knowledge::statements::{own_statement_sql, statement_relation};
+    let relation = statement_relation(false, Some(r#"stats"schema"#), &culprit_yugabyte_portable::PROFILE).unwrap();
+    let sql = own_statement_sql(&relation);
+    assert!(sql.contains(r#"FROM "stats""schema"."pg_stat_statements" "#));
+    assert!(sql.contains("WHERE queryid=($1::bigint[])[1] "));
 }

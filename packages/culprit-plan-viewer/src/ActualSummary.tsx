@@ -1,13 +1,7 @@
 import { Clock, Cpu, Database, Gauge, HardDrive, Scale, TriangleAlert, Users } from "lucide-react";
 import type { ReactNode } from "react";
-import { actualFacts, count, duration, estRowsForRuns, percent, rowCount, t, tx, when } from "./host.js";
+import { actualFacts, count, dataSize, duration, estRowsForRuns, percent, rowCount, t, tx, when } from "./host.js";
 import type { Plan } from "./types.js";
-
-function kb(value: number): string {
-  if (value >= 1024 * 1024) return `${(value / 1024 / 1024).toFixed(1)} GB`;
-  if (value >= 1024) return `${(value / 1024).toFixed(value >= 10 * 1024 ? 0 : 1)} MB`;
-  return `${Math.round(value)} KB`;
-}
 
 function where(node: { op: string; object: string | null }): string {
   const table = node.object?.split(".").pop();
@@ -127,12 +121,12 @@ export function ActualSummary({ plan, onPick }: { plan: Plan; onPick?: (id: numb
             <span style={{ width: `${Math.min(100, (memory.used / memory.granted) * 100)}%` }} />
           </span>
           <span>
-            {tx("ui.actual_summary.memory_used", { granted: kb(memory.granted) }, { used: <b>{kb(memory.used)}</b> })}
+            {tx("ui.actual_summary.memory_used", { granted: dataSize(memory.granted, "kb") }, { used: <b>{dataSize(memory.used, "kb")}</b> })}
             {idle >= 0.75 && memory.granted >= 10 * 1024 && <span className="muted"> · {t("ui.actual_summary.memory_idle", { share: percent(idle) })}</span>}
           </span>
         </div>
       )}
-      {f.grantedKb != null && f.grantedKb > 0 && f.usedKb == null && <p className="as-note">{t("ui.actual_summary.memory_unrecorded", { granted: kb(f.grantedKb) })}</p>}
+      {f.grantedKb != null && f.grantedKb > 0 && f.usedKb == null && <p className="as-note">{t("ui.actual_summary.memory_unrecorded", { granted: dataSize(f.grantedKb, "kb") })}</p>}
       {f.triggers.length > 0 && (
         <section className="actual-triggers" aria-label={t("ui.actual_summary.triggers_label")}>
           <h4>{t("ui.actual_summary.triggers")}</h4>

@@ -1,21 +1,29 @@
 #[cfg(test)]
 mod admission_prerequisites;
 pub(crate) mod connection_work;
+mod frozen;
+pub(crate) use frozen::FrozenReader;
 #[cfg(test)]
 mod fixture_dispatch_tests;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod measurement;
 #[cfg(test)]
 mod native_tests;
-mod observed_session;
 mod output;
 pub(crate) mod qualification;
 pub(crate) mod session_work;
+use culprit_mssql_knowledge::query_store::reads::plan_transport::PlanColumn;
 use output::Output;
-pub(crate) use output::{ReadBatch, value_bytes};
+pub(crate) use output::ReadBatch;
 use std::{sync::Arc, time::Duration};
 
-use culprit_model::{Error, ErrorCode, ErrorDetail, Result};
+use culprit_model::Result;
+#[cfg(test)]
+use culprit_model::{Error, ErrorCode};
+pub(crate) use culprit_mssql_knowledge::session::SqlServerSession;
+#[cfg(any(test, feature = "native-test-support"))]
+pub(crate) use culprit_mssql_knowledge::session::one;
+pub(crate) use culprit_mssql_knowledge::session::{ReadError, ReadResult};
 use culprit_protocol::{CollectionBudget, CollectionStop};
 use futures_util::TryStreamExt;
 use tiberius::{Query, QueryItem};
@@ -39,58 +47,7 @@ pub(crate) fn bind_parameter<'a>(query: &mut Query<'a>, parameter: &'a Parameter
     }
 }
 
-#[derive(Debug)]
-pub enum ReadError {
-    Source(Error),
-    Stopped(CollectionStop),
-}
-
-impl From<Error> for ReadError {
-    fn from(error: Error) -> Self {
-        Self::Source(error)
-    }
-}
-
-impl ReadError {
-    pub(crate) fn into_error(self) -> Error {
-        match self {
-            Self::Source(error) => error,
-            Self::Stopped(reason) => reason.error(),
-        }
-    }
-}
-
-pub(crate) type ReadResult<T> = std::result::Result<T, ReadError>;
 type OwnedRead = tokio::task::JoinHandle<ReadResult<(MsClient, Vec<Rec>)>>;
-
-/// Safety, ownership and whole-read budget failures forbid follow-up SQL. A completed source-specific error
-/// remains an independent coverage gap. RowLimit can be a per-source overflow witness; the enclosing owner must
-/// separately stop when its total snapshot row budget is exhausted.
-pub(crate) fn stops_remaining_reads(error: &Error) -> bool {
-    matches!(error.code, ErrorCode::Timeout | ErrorCode::ConnectionFailed | ErrorCode::AuthFailed)
-        || matches!(
-            error.detail,
-            Some(ErrorDetail::CollectionStopped(
-                CollectionStop::Cancelled
-                    | CollectionStop::CancellationUnconfirmed
-                    | CollectionStop::TimedOut
-                    | CollectionStop::QueryLimit
-                    | CollectionStop::ByteLimit
-                    | CollectionStop::PageLimit
-                    | CollectionStop::Pressure
-                    | CollectionStop::PressureUnavailable
-                    | CollectionStop::SourceChanged
-            ))
-        )
-}
-
-pub(crate) fn source_failure(source: String, error: Error) -> Result<culprit_model::StateSourceCoverage> {
-    let stopped = CollectionStop::from_error(&error);
-    if stops_remaining_reads(&error) {
-        return Err(error);
-    }
-    Ok(culprit_model::StateSourceCoverage::unavailable(source, error.code, Some(stopped)))
-}
 
 // These observational handles follow one dispatched read; their existing finish/drop owners stay unchanged.
 struct ReadObservations {
@@ -132,70 +89,25 @@ impl ReadQuery {
     }
 }
 
+/// The transport owner also accounts for client work and captures the final native observation.
 #[async_trait::async_trait]
-pub(crate) trait NativeRead: Send {
-    #[cfg(not(test))]
-    fn engine(&self) -> culprit_model::ResolvedEngine;
-    #[cfg(test)]
-    fn engine(&self) -> culprit_model::ResolvedEngine {
-        crate::conn::standalone_owner()
-    }
-
-    async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, row_limit: usize) -> ReadResult<Vec<Rec>>;
-    fn queries(&self) -> u32;
-    /// Currently owned transport generation, not the last acquisition counter. None before first acquisition,
-    /// after retirement/return, or when ownership is uncertain. An unsettled original task retains its owner;
-    /// callers must still await that task and source completion. This is no native server/counter identity.
-    fn connection_generation(&self) -> Option<u64> {
-        None
-    }
+pub(crate) trait NativeRead: SqlServerSession {
     fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
         None
     }
-    fn observe_session_work(&mut self, _observation: session_work::Observation) {}
     /// Final independent measurement belongs to the successful cancellable finish path, never cleanup.
     async fn finish_measurement(&mut self) -> ReadResult<()> {
         Ok(())
-    }
-    async fn close(&mut self) -> culprit_protocol::SourceShutdown;
-}
-
-/// Adapt the provider's existing close fence to the lower read contract.
-pub(crate) struct ReadSettlement<'a, R>(pub(crate) &'a mut R);
-
-#[async_trait::async_trait]
-impl<R: NativeRead> culprit_protocol::SettledSession for ReadSettlement<'_, R> {
-    fn generation(&self) -> Option<u64> {
-        self.0.connection_generation()
-    }
-
-    async fn settle_session(&mut self) -> culprit_protocol::SourceShutdown {
-        self.0.close().await
     }
 }
 
 #[async_trait::async_trait]
 pub(crate) trait NativeStreamRead: NativeRead {
+    async fn begin_read(&mut self, query: culprit_mssql_knowledge::session::StreamQuery) -> ReadResult<()> {
+        self.begin_stream(&query.sql, query.parameters, query.row_limit).await
+    }
     async fn begin_stream(&mut self, sql: &str, parameters: Vec<Parameter>, row_limit: usize) -> ReadResult<()>;
     async fn next_batch(&mut self) -> ReadResult<ReadBatch>;
-}
-
-const APPLICATION_ROWS: usize = 10_000;
-const APPLICATION_PAGE_BYTES: u32 = 8 * 1024 * 1024;
-
-pub(crate) async fn rows<R: NativeRead>(reader: &mut R, sql: &str) -> Result<Vec<Rec>> {
-    let rows = reader.query(sql, vec![], APPLICATION_ROWS + 1).await.map_err(ReadError::into_error)?;
-    if rows.len() > APPLICATION_ROWS {
-        return Err(CollectionStop::RowLimit.error());
-    }
-    Ok(rows)
-}
-pub(crate) async fn one<R: NativeRead>(reader: &mut R, sql: &str) -> Result<Rec> {
-    let mut rows = reader.query(sql, vec![], 2).await.map_err(ReadError::into_error)?;
-    if rows.len() != 1 {
-        return Err(invalid_data());
-    }
-    Ok(rows.remove(0))
 }
 
 #[cfg(all(feature = "native-test-support", debug_assertions))]
@@ -263,7 +175,7 @@ impl ReadSession {
         Self::new(pool, Self::application_budget())
     }
     pub(crate) fn application_budget() -> CollectionBudget {
-        CollectionBudget { page_bytes: APPLICATION_PAGE_BYTES, ..Default::default() }
+        culprit_mssql_knowledge::scan::application_budget()
     }
     pub(crate) fn new(pool: Arc<Pool>, budget: CollectionBudget) -> Self {
         let deadline = Instant::now() + Duration::from_millis(budget.total_timeout_ms.into());
@@ -593,10 +505,7 @@ impl ReadSession {
     }
 
     pub(crate) async fn finish<T>(&mut self, result: Result<T>) -> Result<T> {
-        if self.close().await == culprit_protocol::SourceShutdown::Unconfirmed {
-            return Err(CollectionStop::CancellationUnconfirmed.error());
-        }
-        result
+        culprit_mssql_knowledge::session::finish(self, result).await
     }
 }
 
@@ -614,7 +523,11 @@ impl Drop for ReadSession {
 }
 
 #[async_trait::async_trait]
-impl NativeRead for ReadSession {
+impl SqlServerSession for ReadSession {
+    fn observe_session_work(&mut self, observation: session_work::Observation) {
+        self.native_work.observe(observation);
+    }
+
     fn engine(&self) -> culprit_model::ResolvedEngine {
         self.pool.engine()
     }
@@ -628,14 +541,14 @@ impl NativeRead for ReadSession {
     fn connection_generation(&self) -> Option<u64> {
         self.owned_connection_generation()
     }
-    fn observe_session_work(&mut self, observation: session_work::Observation) {
-        self.native_work.observe(observation);
-    }
-    fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
-        ReadSession::source_metrics(self)
-    }
     async fn close(&mut self) -> culprit_protocol::SourceShutdown {
         ReadSession::close(self).await
+    }
+}
+
+impl NativeRead for ReadSession {
+    fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
+        ReadSession::source_metrics(self)
     }
 }
 
@@ -763,7 +676,7 @@ async fn read(
         bind_parameter(&mut query, parameter);
     }
     let mut stream = query.query(&mut **client).await.map_err(map_error)?;
-    let mut budget = culprit_read::ReadBudget::new(row_limit, byte_limit);
+    let mut budget = culprit_protocol::ReadBudget::new(row_limit, byte_limit);
     let mut sets = 0;
     let mut plan_decoder = None;
     while let Some(item) = stream.try_next().await.map_err(map_error)? {
@@ -773,10 +686,7 @@ async fn read(
                 if sets > 1 {
                     return Err(ReadError::Stopped(CollectionStop::InvalidPage));
                 }
-                plan_decoder = crate::query_store::plan_transport::Decoder::for_columns(
-                    metadata.columns().iter().map(|c| c.name()),
-                    &parameters,
-                )?;
+                plan_decoder = PlanColumn::for_columns(metadata.columns().iter().map(|c| c.name()), &parameters)?;
             }
             QueryItem::Row(row) => {
                 // Receiver release is paired with cancellation. Continue consuming the existing response during
@@ -785,12 +695,12 @@ async fn read(
                     continue;
                 }
                 budget.row_started().map_err(|error| ReadError::Stopped(CollectionStop::from_error(&error)))?;
-                let mut row = Rec::from_row(&row);
+                let mut row = crate::value::from_tds(&row);
                 if let Some(decoder) = &plan_decoder {
-                    decoder.decode(&mut row)?;
+                    decoder.restore(&mut row, crate::query_store::plan_transport::inflate)?;
                 }
                 progress.rows.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let row_bytes = output::value_bytes(&row);
+                let row_bytes = row.value_bytes();
                 progress.bytes.fetch_add(row_bytes as u64, std::sync::atomic::Ordering::Relaxed);
                 if let Some(admission) = &admission {
                     admission.charge(row_bytes).map_err(ReadError::Stopped)?;
@@ -807,10 +717,11 @@ async fn read(
     Ok(output.finish().await)
 }
 
+pub(crate) use culprit_mssql_knowledge::row::invalid_data;
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) use culprit_mssql_knowledge::row::{
-    boolean, database_writable, database_writable_field, integer, invalid_data, optional_boolean, optional_counter,
-    optional_integer, optional_nonnegative_number, optional_signed_integer, optional_text, require_primary,
-    required_nonnegative_number, signed_integer, text,
+    boolean, integer, optional_boolean, optional_counter, optional_integer, optional_signed_integer, optional_text,
+    signed_integer, text,
 };
 
 #[cfg(test)]
@@ -860,10 +771,13 @@ mod tests {
     fn collection_profile_totals_intersect_the_original_caller_and_reserve_setup_once() {
         for maximum in [1, 2, 9, 10, 11] {
             let caller = CollectionBudget { max_queries: maximum, ..Default::default() };
-            let native = crate::request_memory::bounded_budget(&caller);
+            let native = culprit_mssql_knowledge::scan::areas::request_memory::bounded_budget(&caller);
             let total = ReadSession::budget_including_setup(&caller, native);
             assert_eq!(total.max_queries, maximum.min(10));
-            let rebound = ReadSession::budget_including_setup(&total, crate::request_memory::bounded_budget(&total));
+            let rebound = ReadSession::budget_including_setup(
+                &total,
+                culprit_mssql_knowledge::scan::areas::request_memory::bounded_budget(&total),
+            );
             assert_eq!(rebound, total, "repeated recipe/source clamping cannot renew the setup allowance");
             if maximum > 1 {
                 let reader =

@@ -25,13 +25,13 @@ mod retained;
 mod runtime_inputs;
 mod scan_completion;
 mod statement_input;
+mod writes;
+pub use writes::{PlannedWrites, WriteTarget, planned_writes};
 
 pub use parameters::restore as restore_parameter_context;
 pub use retained::clear_unrecorded_times;
 pub use runtime_inputs::{NativeRuntimeInputRelation, original_plan_hash, runtime_input_relation};
-pub use statement_input::{
-    BatchSlice, BatchSliceError, ExpectedBindings, OriginalNamespace, StatementInput, StatementOrigin,
-};
+pub use statement_input::{ExpectedBindings, OriginalNamespace, StatementInput, StatementOrigin};
 
 const EXCHANGE_SPILL: &str = "ExchangeSpill";
 
@@ -528,6 +528,7 @@ fn parse_relop(relop: Node, depth: usize, page_server_io: &mut BTreeMap<u32, Pla
         index_spool: (physical == "Index Spool" && logical == "Eager Spool")
             .then_some(culprit_model::plan_facts::PlanIndexSpool::Eager),
         parallel_operator: relop.attribute("Parallel").and_then(native_boolean),
+        estimated_cpu_share: estimated_cpu_share(relop),
         relational_input: operator.and_then(relational_inputs::from_operator),
         hash_build_input: hash_join::build_input(relop),
         serial_execution_count: execution_population
@@ -1023,6 +1024,14 @@ fn child<'a, 'i>(node: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
 
 fn children<'a, 'i: 'a>(node: Node<'a, 'i>, name: &'a str) -> impl Iterator<Item = Node<'a, 'i>> + 'a {
     node.children().filter(move |n| n.has_tag_name_local(name))
+}
+
+fn estimated_cpu_share(operator: Node) -> Option<f64> {
+    let estimate =
+        |name| operator.attribute(name)?.parse::<f64>().ok().and_then(culprit_model::plan_facts::nonnegative);
+    let cpu = estimate("EstimateCPU")?;
+    let total = cpu + estimate("EstimateIO")?;
+    (total.is_finite() && total > 0.0).then(|| cpu / total)
 }
 
 fn attr_f64(node: Node, name: &str) -> f64 {

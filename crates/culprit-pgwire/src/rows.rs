@@ -1,4 +1,3 @@
-use culprit_model::{Result, error_detail::CollectionStop};
 #[cfg(any(test, feature = "native-test-support"))]
 use tokio_postgres::Client;
 use tokio_postgres::SimpleQueryRow;
@@ -9,74 +8,15 @@ use crate::WireClient;
 /// (which keeps trailing comments but drops leading ones).
 pub const TAG: &str = "/* culprit */";
 
-/// Separator used by `string_agg` in catalog queries; it cannot appear in identifiers.
-pub const LIST_SEPARATOR: char = '\u{1f}';
+pub use culprit_protocol::text_query::{LIST_SEPARATOR, Row};
 
-/// A row from the simple-query protocol, where every value arrives as text.
-#[derive(Clone, Debug)]
-pub struct Row {
-    columns: Vec<(String, Option<String>)>,
-}
-
-impl Row {
-    pub fn from_fields(columns: impl IntoIterator<Item = (String, Option<String>)>) -> Self {
-        Self { columns: columns.into_iter().collect() }
-    }
-    pub fn from_native(row: SimpleQueryRow) -> Self {
-        Self::from_fields(
-            row.columns()
-                .iter()
-                .enumerate()
-                .map(|(index, column)| (column.name().to_owned(), row.get(index).map(str::to_owned))),
-        )
-    }
-    /// Preserve absent columns separately from native NULL when another PostgreSQL-wire provider decodes a row.
-    pub fn value(&self, column: &str) -> Option<Option<&str>> {
-        self.columns.iter().find(|(name, _)| name == column).map(|(_, value)| value.as_deref())
-    }
-
-    pub fn text(&self, column: &str) -> Option<String> {
-        self.value(column).flatten().map(str::to_owned)
-    }
-
-    /// Retain exact unsigned native text. NULL is unknown; absent columns and noncanonical values are invalid.
-    pub fn unsigned_text(&self, column: &str) -> Result<Option<String>> {
-        match self.value(column) {
-            Some(Some(value)) => value
-                .parse::<u64>()
-                .ok()
-                .filter(|parsed| parsed.to_string() == value)
-                .map(|_| Some(value.to_owned()))
-                .ok_or_else(|| CollectionStop::InvalidPage.error()),
-            Some(None) => Ok(None),
-            None => Err(CollectionStop::InvalidPage.error()),
-        }
-    }
-
-    pub fn string(&self, column: &str) -> String {
-        self.text(column).unwrap_or_default()
-    }
-
-    pub fn number(&self, column: &str) -> Option<f64> {
-        let value = self.value(column).flatten()?;
-        value.trim().parse::<f64>().ok().filter(|v| v.is_finite())
-    }
-
-    pub fn flag(&self, column: &str) -> bool {
-        matches!(self.value(column).flatten(), Some("t" | "true" | "on" | "1"))
-    }
-
-    pub fn list(&self, column: &str) -> Vec<String> {
-        self.text(column)
-            .map(|v| v.split(LIST_SEPARATOR).filter(|s| !s.is_empty()).map(str::to_string).collect())
-            .unwrap_or_default()
-    }
-}
-
-impl culprit_protocol::NativeRow for Row {
-    fn value(&self, column: &str) -> Option<Option<&str>> {
-        Row::value(self, column)
-    }
+pub fn from_native(row: SimpleQueryRow) -> Row {
+    Row::from_fields(
+        row.columns()
+            .iter()
+            .enumerate()
+            .map(|(index, column)| (column.name().to_owned(), row.get(index).map(str::to_owned))),
+    )
 }
 
 /// Low-level simple-query carrier. The production implementation owns wire decoration.

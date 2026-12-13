@@ -2,6 +2,7 @@ import { Flag } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "../lib/api";
 import { eventsChanged } from "../lib/events";
+import { useFocusTrap } from "../lib/focus";
 import { t } from "../lib/i18n";
 import { toast } from "../lib/store";
 import "./timeline.css";
@@ -24,7 +25,9 @@ export function MarkButton({ connection, label = t("ui.mark_button.mark") }: { c
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
-  const box = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLSpanElement>(null);
+  const dialog = useRef<HTMLDivElement>(null);
+  useFocusTrap(dialog, open, () => setOpen(false));
 
   useEffect(() => {
     if (!open) return;
@@ -63,13 +66,14 @@ export function MarkButton({ connection, label = t("ui.mark_button.mark") }: { c
       </button>
       {open && (
         <div
+          ref={dialog}
           className="mark-pop"
           role="dialog"
           aria-label={t("ui.mark_button.title")}
           onKeyDown={(e) => {
             e.stopPropagation();
             if (e.key === "Escape") setOpen(false);
-            if (e.key === "Enter") void save();
+            if (e.key === "Enter" && e.target instanceof HTMLInputElement) void save();
           }}
         >
           <h4>

@@ -2,11 +2,18 @@ import { actionLabel, isActionable } from "../lib/findings";
 import { ArrowUpRight, Bot, Check, Copy, EyeOff, Flame, History, SquarePen } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { SignalEvidence } from "./report-evidence";
-import { CachedGrantStatement } from "./engine-registry";
+import { CachedGrantStatement } from "./engine-panels";
 import { FindingShareMenu, VerifyButton, VerifyResult, useVerify } from "../components/FindingShare";
-import { PlanView, shortPredicate } from "../components/PlanView";
-import { Prose } from "../components/Prose";
-import { Sql } from "../components/Sql";
+import {
+  estRows,
+  findingNoShareReason,
+  Prose,
+  rowsOut,
+  shortPredicate,
+  Sql,
+  stepShare,
+} from "@culpritsql/plan-viewer";
+import { PlanView } from "../components/PlanView";
 import type { QueryStat } from "../lib/report-workload";
 import type { Finding } from "../gen/Finding";
 import type { Plan } from "../gen/Plan";
@@ -16,8 +23,8 @@ import { api } from "../lib/api";
 import { ago, count, duration, findingMetric, percent, rowCount } from "../lib/format";
 import { useHotkeys } from "../lib/hotkeys";
 import { t } from "../lib/i18n";
-import { aboutThePlan, doesRealWork, estRows, findingNoShareReason, findingStepShare, hottestStep, rowsOut, rowsRead, stepShare } from "../lib/plan-format";
-import { figures, honest } from "../lib/rates";
+import { aboutThePlan, doesRealWork, hottestStep, rowsRead } from "../lib/plan-format";
+import { figures } from "../lib/rates";
 import { setState, toast, toggleDismissed, useStore } from "../lib/store";
 import { copyAndTell } from "../lib/clipboard";
 import { useCanOpenFixInEditor } from "../components/OpenFixInEditor";
@@ -280,9 +287,6 @@ function QueryCard({ report, query, node }: { report: Report; query: QueryStat; 
   // Share, runs and average as the report states them: over Culprit's scans where they measured it.
   const stated = w ? figures(report, query) : null;
   const share = w && w.total_time_ms > 0 ? stated!.share : null;
-  // Per day only over a long enough window; a few minutes of data stays a measured count, and a burst (or fewer runs
-  // than days) its count with when it ran.
-  const rates = w ? honest(w) : null;
   const ran = stated?.said ?? null;
   return (
     <div
@@ -300,7 +304,7 @@ function QueryCard({ report, query, node }: { report: Report; query: QueryStat; 
         <span>
           {ran != null
             ? ran
-            : <><b>{count(stated ? stated.runs : query.executions)}</b>{" "}{(stated?.perDay ?? rates?.perDay)
+            : <><b>{count(stated ? stated.runs : query.executions)}</b>{" "}{stated?.perDay
               ? t("ui.finding_detail.runs_per_day", { n: stated ? stated.runs : query.executions })
               : t("ui.finding_detail.runs", { n: stated ? stated.runs : query.executions })}</>}
         </span>
@@ -374,7 +378,7 @@ function HotNode({ plan, query, focus, weighed, aboutThePlan }: { plan: Plan; qu
   const node = named ?? (hot && stepShare(plan, hot) != null ? hot : null);
   if (!node) return null;
   // A share only where the plan can state one, in a plan that does real work; otherwise why not.
-  const share = findingStepShare(plan, node);
+  const share = stepShare(plan, node);
   const why = share == null ? findingNoShareReason(plan, node, query) : null;
   const read = rowsRead(plan, node);
   // Counted only by an actual plan whose engine reported it; otherwise the optimizer's estimate or the table's size.

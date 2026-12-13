@@ -79,6 +79,10 @@ pub fn probe_sql() -> String {
     )
 }
 
+pub fn actual_plan(statement: &str) -> String {
+    crate::family::session::planner::actual(statement, "DIST")
+}
+
 pub fn generic_plan(version: u32) -> Result<GenericExplain> {
     generic_explain_mode(version).ok_or_else(|| {
         Error::new(ErrorCode::Unsupported, t!("collection.unsupported"))

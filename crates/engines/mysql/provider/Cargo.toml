@@ -12,14 +12,13 @@ doctest = false
 
 [features]
 # Explicit owned-fixture composition only; absent from ordinary provider/desktop/MCP graphs.
-native-test-support = ["dep:futures-util"]
+native-test-support = ["dep:futures-util", "culprit-mysql-knowledge/native-test-support"]
 
 [dependencies]
 culprit-mysql-knowledge = { path = "../knowledge" }
 culprit-protocol = { path = "../../../culprit-protocol", default-features = false }
 culprit-model = { path = "../../../culprit-model", default-features = false }
 culprit-mysql-portable = { path = "../portable", default-features = false, features = ["native-profile", "plan-codecs"] }
-culprit-plans.workspace = true
 culprit-read.workspace = true
 async-trait.workspace = true
 futures-util = { workspace = true, optional = true }
@@ -30,5 +29,6 @@ serde_json.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
+culprit-mysql-knowledge = { path = "../knowledge", features = ["native-test-support"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

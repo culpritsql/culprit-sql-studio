@@ -79,17 +79,13 @@ pub(crate) fn recommendation_row() -> Rec {
     Rec::of(&columns)
 }
 fn layout() -> Layout {
-    Layout {
-        metadata_visible: true,
-        automatic_tuning: true,
-        recommendations: true,
-        query_store: true,
-        forcing_type: true,
-        runtime_replica: true,
-        hints: true,
-        hint_replica: true,
-        hint_source: true,
-    }
+    Layout::decode(&layout_row()).unwrap()
+}
+
+fn partial_layout(hidden: bool, absent: &[&str]) -> Layout {
+    let mut changes = absent.iter().map(|name| (*name, Val::Int(0))).collect::<Vec<_>>();
+    changes.push(("metadata_visibility", Val::Bool(!hidden)));
+    Layout::decode(&replace(&layout_row(), &changes)).unwrap()
 }
 
 #[tokio::test]
@@ -134,12 +130,11 @@ async fn recommendation_time_cpu_and_aborted_counts_drive_the_same_app_projectio
 }
 #[tokio::test]
 async fn absent_features_do_not_execute_queries_and_failed_or_oversized_sources_do_not_report_empty_success() {
-    let mut missing = layout();
-    missing.hints = false;
+    let missing = partial_layout(false, &["hints"]);
     let mut reader = FakeRead::new(vec![]);
     assert!(read_kind(&mut reader, Kind::Hints, &missing, 3).await.unwrap().is_none());
     assert!(reader.calls.is_empty());
-    missing.metadata_visible = false;
+    let missing = partial_layout(true, &["hints"]);
     let error = read_kind(&mut reader, Kind::Hints, &missing, 3).await.err().unwrap();
     assert_eq!(error.code, culprit_model::ErrorCode::PermissionDenied);
     assert!(error.hint.as_ref().is_some_and(|hint| hint.contains("VIEW DEFINITION")));
@@ -193,9 +188,7 @@ async fn hints_keep_replica_identity_and_hide_oversized_payloads_before_fetching
         &facts[0],
         TuningRow::Hint(value) if value.scope == QueryStoreScope::Unknown
     ));
-    let mut local_layout = layout();
-    local_layout.hint_replica = false;
-    local_layout.runtime_replica = false;
+    let local_layout = partial_layout(false, &["hint_replica", "runtime_replica"]);
     let facts = read_kind(&mut FakeRead::new(vec![Ok(vec![null_scope.clone()])]), Kind::Hints, &local_layout, 3)
         .await
         .unwrap()
@@ -204,7 +197,7 @@ async fn hints_keep_replica_identity_and_hide_oversized_payloads_before_fetching
         &facts[0],
         TuningRow::Hint(value) if value.scope == QueryStoreScope::Local
     ));
-    local_layout.metadata_visible = false;
+    let local_layout = partial_layout(true, &["hint_replica", "runtime_replica"]);
     let facts = read_kind(&mut FakeRead::new(vec![Ok(vec![null_scope])]), Kind::Hints, &local_layout, 3)
         .await
         .unwrap()
@@ -280,9 +273,7 @@ async fn application_plan_scope_requires_visible_positively_unpartitioned_native
         assert_eq!(advice.forced_plans.len(), 1, "unknown scope must not erase independently measured facts");
         assert_eq!(reader.calls.len(), 5, "scope qualification shares the existing native layout read");
     }
-    let mut absent = layout();
-    absent.query_store = false;
-    absent.runtime_replica = false;
+    let absent = partial_layout(false, &["query_store", "runtime_replica"]);
     assert_eq!(absent.plan_scope(), QueryStoreScope::Unknown);
     assert!(LAYOUT.contains("sys.query_store_runtime_stats"));
     assert!(!forced_plans_sql(true).contains("query_store_plan_forcing_locations"));

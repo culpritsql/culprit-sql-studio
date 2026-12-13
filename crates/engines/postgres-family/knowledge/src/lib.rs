@@ -21,6 +21,7 @@ pub mod maintenance_command;
 pub mod maintenance_progress;
 pub mod replica_view;
 pub mod retained_catalog;
+pub mod row_helpers;
 pub mod session;
 pub mod sql_lint;
 pub mod statement_family;

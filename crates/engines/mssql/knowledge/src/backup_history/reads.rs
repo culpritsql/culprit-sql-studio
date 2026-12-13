@@ -1,0 +1,139 @@
+//! Metadata-only, selected native database backup history. No media access, restore, backup or application work.
+use crate::backup_history::{MAX_ROWS, MssqlBackupHistoryProfile, MssqlBackupHistoryScope};
+use crate::platform::NativeDeployment;
+use crate::row::{NativeRow, boolean, database_writable, integer, invalid_data, text};
+use crate::session::{ReadError, SqlServerSession};
+use crate::sql_parameter::SqlParameter;
+use crate::{AzureDatabaseAuthority, SqlServerVersion, backup_history as contract};
+use culprit_model::time::canonical_time;
+use culprit_model::{Result, UtcInstant};
+use culprit_protocol::{CollectionStop, NativeReadContext};
+mod authority;
+mod capture;
+pub use authority::Authority;
+pub use capture::{Capture, bounded_budget};
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct Metadata {
+    pub scope: MssqlBackupHistoryScope,
+    pub observed_at: String,
+    pub layout_available: bool,
+}
+pub async fn metadata(reader: &mut impl SqlServerSession, authority: &Authority) -> Result<Metadata> {
+    let rows =
+        reader.query(&contract::metadata_sql(authority.profile()), vec![], 2).await.map_err(ReadError::into_error)?;
+    let [row] = rows.as_slice() else {
+        return Err(invalid_data());
+    };
+    if integer(row, "engine_edition")? != authority.edition()
+        || text(row, "major")?.parse::<u32>().map_err(|_| invalid_data())? != authority.major()
+        || text(row, "database_name")? != authority.database().database
+        || database_writable(row)? != Some(authority.writable()?)
+    {
+        return Err(CollectionStop::SourceChanged.error());
+    }
+    let deployment = NativeDeployment::decode(row)?;
+    let hyperscale = if authority.profile() == MssqlBackupHistoryProfile::AzureSqlDatabase {
+        if deployment.hyperscale() {
+            Some(true)
+        } else if deployment.conventional() {
+            Some(false)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    Ok(Metadata {
+        scope: authority.scope(crate::row::narrow(integer(row, "database_id")?)?, hyperscale)?,
+        observed_at: canonical_time(&text(row, "observed_at")?)?,
+        layout_available: boolean(row, "layout_available")?,
+    })
+}
+impl Metadata {
+    pub fn witness(&self, authority: &Authority, from: &str, until: &str) -> Result<contract::BackupWitness> {
+        let version = SqlServerVersion::from_native(authority.edition(), authority.major())?;
+        let observed = match self.scope.profile {
+            MssqlBackupHistoryProfile::AzureSqlDatabase => contract::BackupAuthority::Azure {
+                database: AzureDatabaseAuthority {
+                    logical_guid: self.scope.native_database.id.clone(),
+                    physical_guid: self
+                        .scope
+                        .native_database
+                        .qualifiers
+                        .get("physical_database_guid")
+                        .ok_or_else(invalid_data)?
+                        .clone(),
+                },
+                database_id: self.scope.database_id,
+                hyperscale: self.scope.hyperscale,
+            },
+            _ => contract::BackupAuthority::Msdb {
+                database: crate::LocalDatabaseAuthority::from_identity(&self.scope.native_database)?,
+            },
+        };
+        contract::BackupWitness::bind(
+            NativeReadContext {
+                target: authority.database().into(),
+                partition: authority.partition()?,
+                observed_from: from.into(),
+                observed_until: until.into(),
+                database_writable: Some(authority.writable()?),
+            },
+            contract::BackupLayout {
+                version,
+                authority: observed,
+                columns_match: self.layout_available,
+                observed_at: UtcInstant::parse(&self.observed_at)?,
+            },
+        )
+    }
+}
+
+pub async fn read(
+    reader: &mut impl SqlServerSession,
+    authority: &Authority,
+    metadata: &Metadata,
+    limit: u32,
+) -> Result<Vec<contract::BackupRow>> {
+    if limit == 0 || limit > MAX_ROWS {
+        return Err(invalid_data());
+    }
+    metadata.witness(authority, authority.at(), &metadata.observed_at)?.require_layout()?;
+    let mut parameters =
+        vec![SqlParameter::Integer(i64::from(limit) + 1), SqlParameter::Text(uuid_value(authority.database_guid()?)?)];
+    if authority.profile() != MssqlBackupHistoryProfile::AzureSqlDatabase {
+        parameters.push(SqlParameter::Text(authority.database().database));
+    }
+    let rows = reader
+        .query(&contract::history_sql(authority.profile()), parameters, limit as usize + 1)
+        .await
+        .map_err(ReadError::into_error)?;
+    let points = rows.iter().map(|row| decode(row, authority, metadata)).collect::<Result<Vec<_>>>()?;
+    if !contract::backup_history_roster_is_unique(points.iter().map(|point| &point.record)) {
+        return Err(invalid_data());
+    }
+    Ok(points)
+}
+fn decode(row: &NativeRow, authority: &Authority, metadata: &Metadata) -> Result<contract::BackupRow> {
+    let database = authority.database();
+    let writable = authority.writable()?;
+    let azure_identity = if metadata.scope.profile == MssqlBackupHistoryProfile::AzureSqlDatabase {
+        let frame = crate::database_identity::DatabaseAuthority::from_window(row)?;
+        if frame.database != database.database || frame.writable != Some(writable) {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        let physical_guid = frame.physical_incarnation().ok_or_else(invalid_data)?.to_owned();
+        Some(AzureDatabaseAuthority { logical_guid: frame.incarnation.ok_or_else(invalid_data)?, physical_guid })
+    } else {
+        None
+    };
+    contract::BackupRow::decode(row, &metadata.scope, &database, writable, azure_identity)
+}
+fn uuid_value(value: &str) -> Result<String> {
+    let id = uuid::Uuid::parse_str(value).map_err(|_| invalid_data())?;
+    if id.is_nil() {
+        return Err(invalid_data());
+    }
+    Ok(id.to_string())
+}

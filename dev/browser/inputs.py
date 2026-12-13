@@ -19,6 +19,22 @@ class BrowserInputs:
     def path(self, group, name):
         return self.root / self.groups[group][name]
 
+    def viewer_modules(self) -> tuple[Path, ...]:
+        """One relative source path for each module emitted by the viewer compiler."""
+        source = self.require_input(Path(self.groups["viewer"]["package"]) / "src", directory=True)
+        modules = {}
+        for path in sorted(source.rglob("*")):
+            if path.is_symlink():
+                raise RuntimeError(f"refusing symlinked viewer source: {path}")
+            if not path.is_file() or path.suffix not in {".ts", ".tsx"}:
+                continue
+            relative = path.relative_to(source)
+            target = relative.with_suffix(".js")
+            if target in modules or relative.name.endswith(".d.ts"):
+                raise RuntimeError(f"ambiguous viewer module: {relative}")
+            modules[target] = relative
+        return tuple(modules.values())
+
     @property
     def node_modules(self):
         manifest = self.path("ui", "manifest")

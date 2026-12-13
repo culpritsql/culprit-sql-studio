@@ -6,7 +6,7 @@ use culprit_model::{
     workload::{QueryStat, Workload},
 };
 
-use super::{PER_DAY_MIN_HOURS, no_workload};
+use super::no_workload;
 use culprit_model::reports::dashboard::{
     ItemKind, MetricFormat, Tile, TileItem, TileKey, TileMetric, TileStatus, last, span,
 };
@@ -141,22 +141,20 @@ pub fn db_time<'a, P: 'a, C: 'a, V: 'a, W: 'a>(
     let Some(w) = workload else {
         return no_workload(TileKey::DbTime, t!("view.dashboard.no_workload.db_time"));
     };
-    let per_day = w.measurement_hours().is_some_and(|hours| hours >= PER_DAY_MIN_HOURS);
+    let daily = culprit_model::workload::assessment::DailyWorkload::measured(w);
     let window = w.window_phrase();
     let mut metrics = Vec::new();
-    if per_day {
-        let day = w.per_day(w.total_time_ms).expect("a measured positive window");
+    if let Some(day) = &daily {
         metrics.push(TileMetric::measured(
             "per-day",
             catalog_key!("view.dashboard.db_time.metric.per_day"),
-            Some(day),
+            Some(day.time_ms),
             MetricFormat::Duration,
         ));
-        let runs = w.per_day(w.total_executions).expect("a measured positive window");
         metrics.push(TileMetric::measured(
             "runs-per-day",
             catalog_key!("common.metric.runs_per_day"),
-            Some(runs),
+            Some(day.runs),
             MetricFormat::Count,
         ));
     } else {
@@ -192,8 +190,8 @@ pub fn db_time<'a, P: 'a, C: 'a, V: 'a, W: 'a>(
     let changes = plan_changes(w, active_app_queries, variant_info);
     let total = format::duration(w.total_time_ms);
     let factor = |t: &Trend| t!("common.factor", n = format::digits(format!("{:.1}", t.ratio)));
-    let (status, takeaway) = match trend(w) {
-        Some(trend) if trend.ratio >= 1.5 && trend.material() => {
+    let (status, takeaway) = match (trend(w), daily) {
+        (Some(trend), _) if trend.ratio >= 1.5 && trend.material() => {
             let (recent, baseline) = trend_spans(&trend);
             (
                 if trend.ratio >= 3.0 { TileStatus::Bad } else { TileStatus::Watch },
@@ -201,7 +199,7 @@ pub fn db_time<'a, P: 'a, C: 'a, V: 'a, W: 'a>(
             )
         }
         // Up, but from almost nothing: said as it is, not as steady and not as a warning.
-        Some(trend) if trend.ratio >= 1.5 => (
+        (Some(trend), _) if trend.ratio >= 1.5 => (
             TileStatus::Info,
             t!(
                 "view.dashboard.db_time.up_small",
@@ -211,7 +209,7 @@ pub fn db_time<'a, P: 'a, C: 'a, V: 'a, W: 'a>(
                 window = &window
             ),
         ),
-        Some(trend) if trend.ratio <= 1.0 / 1.5 => {
+        (Some(trend), _) if trend.ratio <= 1.0 / 1.5 => {
             let (recent, baseline) = trend_spans(&trend);
             (
                 TileStatus::Good,
@@ -223,23 +221,15 @@ pub fn db_time<'a, P: 'a, C: 'a, V: 'a, W: 'a>(
                 ),
             )
         }
-        Some(_) if per_day => (
-            TileStatus::Good,
-            t!(
-                "view.dashboard.db_time.steady_per_day",
-                per_day = format::duration(w.per_day(w.total_time_ms).expect("a measured positive window"))
-            ),
-        ),
-        Some(_) => (TileStatus::Good, t!("view.dashboard.db_time.steady", total = &total, window = &window)),
-        None if per_day => (
+        (Some(_), Some(day)) => {
+            (TileStatus::Good, t!("view.dashboard.db_time.steady_per_day", per_day = format::duration(day.time_ms)))
+        }
+        (Some(_), None) => (TileStatus::Good, t!("view.dashboard.db_time.steady", total = &total, window = &window)),
+        (None, Some(day)) => (
             TileStatus::Info,
-            t!(
-                "view.dashboard.db_time.per_day",
-                per_day = format::duration(w.per_day(w.total_time_ms).expect("a measured positive window")),
-                window = &window
-            ),
+            t!("view.dashboard.db_time.per_day", per_day = format::duration(day.time_ms), window = &window),
         ),
-        None => (TileStatus::Info, t!("view.dashboard.db_time.total", total = &total, window = &window)),
+        (None, None) => (TileStatus::Info, t!("view.dashboard.db_time.total", total = &total, window = &window)),
     };
     let mut tile = Tile::new(TileKey::DbTime, status, takeaway);
     tile.metrics = metrics;

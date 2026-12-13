@@ -2171,11 +2171,19 @@ keys = [
 [owners."feature.provider-contract"]
 fragment = "crates/culprit-core/locales/provider-contract"
 keys = [
+  "provider.interrupt_session.unsupported",
+  "provider.lock_waits.unsupported",
   "provider.optional_source.unreported",
+  "provider.preview.hint",
+  "provider.preview.unsupported",
+  "provider.query_progress.unsupported",
+  "provider.recorded_changes.unsupported",
   "provider.request_memory.details",
   "provider.request_memory.unsupported",
   "provider.shared_resources.details",
   "provider.shared_resources.unsupported",
+  "provider.virtual_index.hint",
+  "provider.virtual_index.unsupported",
 ]
 
 [owners."feature.queries"]
@@ -2950,7 +2958,6 @@ keys = [
   "ui.connection_security.import_default",
   "ui.connection_security.local_file",
   "ui.connection_security.may_be_unencrypted",
-  "ui.connection_security.postgres_ca",
   "ui.connection_security.provider_default",
   "ui.connection_security.required",
   "ui.connection_security.saved",
@@ -2966,6 +2973,7 @@ keys = [
   "ui.connection_security.unencrypted",
   "ui.connection_security.unknown",
   "ui.connection_security.unreadable_ca",
+  "ui.connection_security.verifies_ca",
   "ui.connection_security.verify_identity",
   "ui.connection_security.weaker_than_default",
   "ui.counter_ratios.source",

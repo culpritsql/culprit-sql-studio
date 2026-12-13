@@ -1,17 +1,16 @@
 //! MySQL and MariaDB provider for Culprit: read-only snapshots from performance_schema, information_schema and the
 //! slow query log table, plans via EXPLAIN (and MariaDB's ANALYZE), live sessions with lock waits.
 
-mod builtin_safety;
 mod cancellation;
-pub use builtin_safety::compiled_read_signature;
-mod catalog;
-mod collect;
+mod safety;
+use culprit_mysql_knowledge::reads::acquire::collect;
+pub use safety::compiled_read_signature;
 mod connect;
-mod deadlocks;
-pub mod fingerprint;
-mod jobs;
-mod native;
-mod native_failures;
+use culprit_mysql_knowledge::reads::acquire::deadlocks;
+pub use culprit_mysql_knowledge::reads::acquire::fingerprint;
+#[cfg(test)]
+use culprit_mysql_knowledge::reads::acquire::native_failures;
+use culprit_mysql_knowledge::reads::native;
 #[cfg(feature = "native-test-support")]
 pub mod native_test_support;
 #[cfg(all(test, not(feature = "native-test-support")))]
@@ -22,49 +21,46 @@ fn fixture_owner_nonce(owner: &str) -> bool {
     owner.len() == 24 && owner.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-mod operations;
-mod pressure;
+use culprit_mysql_knowledge::reads::acquire::pressure;
 mod preview;
-mod probe;
+use culprit_mysql_knowledge::reads::acquire::probe;
 mod progress;
 mod read;
-mod recorded;
+use culprit_mysql_knowledge::reads::acquire::recorded;
 mod rows;
-mod session_memory;
+#[cfg(test)]
+use culprit_mysql_knowledge::reads::acquire::session_memory;
 mod sessions;
-mod signals;
-mod slowlog;
+use culprit_mysql_knowledge::reads::acquire::slowlog;
 pub mod sources;
 mod telemetry;
-mod vars;
-mod workload;
 
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::rows::Value;
 use culprit_model::{
-    ComponentVersion, EngineId, Environment, Error, ErrorCode, ResolvedEngine, Result, Roster, ServerInfo,
-    SessionAction, format,
+    ComponentVersion, EngineId, Environment, Error, ErrorCode, ResolvedEngine, Result, ServerInfo, SessionAction,
+    format,
     interactive::{ExplainMode, ResultSet},
     plan::PlanKind,
     snapshot_options::SnapshotOptions,
     t,
 };
 use culprit_protocol::connection::ConnectionSpec;
-use culprit_protocol::{Session, SessionActionOutcome, SessionActionTarget};
+use culprit_protocol::{SessionActionOutcome, SessionActionTarget};
+use mysql_async::Conn;
 use mysql_async::consts::ColumnType;
 use mysql_async::prelude::Queryable;
-use mysql_async::{Conn, Value};
 use serde_json::Value as Json;
 
 use connect::{Connector, Flavor, Scope, map_error};
 pub use native::locks::LiveLockWait;
 pub use native_plan::MysqlPlan;
-use rows::{explain_one, query_one, tagged, value_text};
+use rows::{explain_one, tagged, value_text};
 
 /// The host measures the published scan envelope while the native read still owns settlement.
-pub type ScanEventWireValidation =
-    fn(&culprit_mysql_knowledge::jobs::EventAcquisition, &culprit_protocol::CollectionBudget) -> Result<()>;
+pub use collect::ScanEventWireValidation;
 
 /// Identity of this crate's collector and native-plan parser, including a build revision when supplied.
 pub fn component_version() -> ComponentVersion {
@@ -80,31 +76,14 @@ pub fn declared_reads() -> Vec<culprit_mysql_knowledge::read_request::ReadDeclar
     telemetry::recipes()
 }
 
-fn native_roster() -> Roster {
-    Roster::new([&culprit_mysql_portable::PROFILE], &[&culprit_mysql_portable::ID])
-        .expect("one native profile has one engine id")
-}
-
-fn native_owner() -> ResolvedEngine {
-    static OWNER: std::sync::OnceLock<ResolvedEngine> = std::sync::OnceLock::new();
-    *OWNER.get_or_init(|| {
-        native_roster().require(&culprit_mysql_portable::ID).expect("the native profile admits its own id")
-    })
-}
+static DRIVER: culprit_read::DriverProfile = culprit_read::DriverProfile::new(&culprit_mysql_portable::PROFILE);
 
 #[cfg(test)]
 fn fixture_owner() -> ResolvedEngine {
-    native_owner()
+    DRIVER.owner()
 }
 
-pub struct LiveReply {
-    pub notes: Vec<String>,
-    pub taken_at: String,
-    pub sessions: Vec<Session>,
-    pub lock_waits: Vec<LiveLockWait>,
-    pub wait_counts: Vec<(String, u32)>,
-    pub session_actions: Vec<SessionAction>,
-}
+pub use culprit_mysql_knowledge::reads::acquire::live::LiveReply;
 
 pub struct MysqlProvider {
     connector: Arc<Connector>,
@@ -113,7 +92,7 @@ pub struct MysqlProvider {
 
 impl MysqlProvider {
     pub fn new(spec: &ConnectionSpec) -> Result<Self> {
-        Self::new_in(spec, native_owner(), None)
+        Self::new_in(spec, DRIVER.owner(), None)
     }
 
     pub fn new_in(
@@ -173,24 +152,26 @@ impl MysqlProvider {
                 if flavor == Flavor::Mysql {
                     let _ = conn.query_drop(tagged("SET SESSION explain_json_format_version = 1")).await;
                 }
-                let row =
-                    match explain_one(&mut conn, &culprit_mysql_knowledge::workload::explain_estimated_sql(statement))
-                        .await
+                let row = match explain_one(
+                    &mut read::Borrowed(&mut conn),
+                    &culprit_mysql_knowledge::workload::explain_estimated_sql(statement),
+                )
+                .await
+                {
+                    // Culprit's sessions are read-only (EXPLAIN can evaluate stored functions), and the server refuses
+                    // to plan a write inside one. Nothing would have been written: say what happened instead.
+                    Err(e)
+                        if WRITES.contains(&verb.as_str())
+                            && e.diagnostic().and_then(|d| d.native_code()).is_some_and(|code| {
+                                code == culprit_model::error::DatabaseCode::Number(
+                                    connect::READ_ONLY_TRANSACTION.into(),
+                                )
+                            }) =>
                     {
-                        // Culprit's sessions are read-only (EXPLAIN can evaluate stored functions), and the server refuses
-                        // to plan a write inside one. Nothing would have been written: say what happened instead.
-                        Err(e)
-                            if WRITES.contains(&verb.as_str())
-                                && e.diagnostic().and_then(|d| d.native_code()).is_some_and(|code| {
-                                    code == culprit_model::error::DatabaseCode::Number(
-                                        connect::READ_ONLY_TRANSACTION.into(),
-                                    )
-                                }) =>
-                        {
-                            return Err(no_plan_for_write(flavor, &verb, lower_starts_values(statement)));
-                        }
-                        result => result?.ok_or_else(|| no_plan(PlanCommand::Explain))?,
-                    };
+                        return Err(no_plan_for_write(flavor, &verb, lower_starts_values(statement)));
+                    }
+                    result => result?.ok_or_else(|| no_plan(PlanCommand::Explain))?,
+                };
                 let json = row.text("explain").ok_or_else(|| no_plan(PlanCommand::Explain))?;
                 crate::native_plan::parse_in(
                     &json,
@@ -210,7 +191,7 @@ impl MysqlProvider {
                 }
                 let sql = culprit_mysql_knowledge::workload::explain_analyze_sql(flavor, statement);
                 conn.query_drop(tagged("START TRANSACTION READ ONLY")).await.map_err(map_error)?;
-                let result = explain_one(&mut conn, &sql).await;
+                let result = explain_one(&mut read::Borrowed(&mut conn), &sql).await;
                 let rollback = conn.query_drop(tagged("ROLLBACK")).await;
                 let row = result?.ok_or_else(|| no_plan(PlanCommand::Analyze))?;
                 rollback.map_err(map_error)?;
@@ -258,7 +239,7 @@ impl MysqlProvider {
     }
 
     pub fn check_capture_database(&self) -> Result<()> {
-        crate::probe::database_of(&self.connector).map(drop)
+        self.connector.target().requested_database().map(drop)
     }
 
     pub fn open_capture(
@@ -289,8 +270,9 @@ impl MysqlProvider {
 
     pub async fn probe(&self) -> Result<ServerInfo> {
         let mut conn = crate::read::ReadSession::application(self.connector.clone(), Scope::Server);
-        let result =
-            probe::probe(&mut conn, &self.connector).await.map(|probe| probe.server_info(self.connector.owner.spec()));
+        let result = probe::probe(&mut conn, self.connector.target())
+            .await
+            .map(|probe| probe.server_info(self.connector.owner.spec()));
         conn.finish(result).await
     }
 
@@ -342,11 +324,7 @@ impl MysqlProvider {
 
     pub async fn lock_waits(&self) -> Result<Vec<LiveLockWait>> {
         let mut conn = crate::read::ReadSession::application(self.connector.clone(), Scope::Server);
-        let out = async {
-            query_one(&mut conn, culprit_mysql_knowledge::lock_capture::VERSION_SQL).await?;
-            deadlocks::lock_waits(&mut conn, self.connector.flavor()).await
-        }
-        .await;
+        let out = deadlocks::lock_waits(&mut conn).await;
         conn.finish(out).await
     }
 
@@ -375,7 +353,7 @@ impl MysqlProvider {
             Scope::Server,
             std::time::Duration::from_secs(seconds.into()),
         );
-        let result = crate::pressure::sample(&mut conn, seconds).await;
+        let result = crate::pressure::sample(&mut conn, seconds, tokio::time::sleep).await;
         conn.finish(result).await
     }
 
@@ -389,22 +367,7 @@ impl MysqlProvider {
         SnapshotOptions { workload_population: population.cloned(), ..Default::default() }
             .require_default_workload_population()?;
         let mut conn = crate::read::ReadSession::application(self.connector.clone(), Scope::Server);
-        let result = async {
-            let probe = probe::probe(&mut conn, &self.connector).await?;
-            if probe.performance_schema || !probe.slow_log_table() {
-                return Ok(None);
-            }
-            let runs = slowlog::read(
-                &mut conn,
-                &probe.database,
-                &slowlog::sql_time(&baseline.start),
-                Some(&slowlog::sql_time(&recent.end)),
-            )
-            .await?;
-            let logged_since = runs.iter().map(|r| r.at).reduce(f64::min);
-            Ok(Some(slowlog::periods(&runs, baseline, recent, logged_since, self.connector.owner.grammar())))
-        }
-        .await;
+        let result = slowlog::period_stats(&mut conn, self.connector.as_ref(), baseline, recent).await;
         conn.finish(result).await
     }
 
@@ -418,108 +381,13 @@ impl MysqlProvider {
 
     pub async fn live(&self) -> Result<LiveReply> {
         let mut conn = crate::read::ReadSession::application(self.connector.clone(), Scope::Server);
-        let acquired = async {
-            let now = query_one(&mut conn, culprit_mysql_knowledge::scan::pressure::NOW_SQL)
-                .await?
-                .map(|row| row.string("now"))
-                .unwrap_or_default();
-            let flavor = self.connector.flavor();
-            let rows =
-                sessions::live_rows(&mut conn, &self.connector, self.environment.is_production(), flavor).await?;
-            let blocking = deadlocks::blocking_evidence(&mut conn, flavor).await;
-            let last_statements = deadlocks::last_statements(&mut conn, self.connector.owner.grammar()).await;
-            Ok((now, rows, blocking, last_statements))
-        }
+        let result = culprit_mysql_knowledge::reads::acquire::live::acquire(
+            &mut conn,
+            self.connector.as_ref(),
+            self.environment.is_production(),
+        )
         .await;
-        let (now, rows, blocking, last_statements) = crate::read::confirmed_result(&mut conn, acquired).await?;
-        let deadlocks::BlockingEvidence { blockers, locks, resources, mut notes } = blocking;
-
-        let sessions: Vec<Session> = rows
-            .rows
-            .iter()
-            .filter(|r| {
-                !r.text("info").is_some_and(|i| {
-                    culprit_model::workload::StatementOrigin::from_sql_for_grammar(&i, self.connector.owner.grammar())
-                        .0
-                        .is_culprit()
-                })
-            })
-            .map(|r| {
-                let id = r.string("id");
-                let command = r.string("command");
-                let in_transaction = r.number("trx_ms").is_some();
-                let state = match command.as_str() {
-                    "Sleep" if in_transaction => "idle in transaction".to_string(),
-                    "Sleep" => "idle".to_string(),
-                    _ => "active".to_string(),
-                };
-                let active = state == "active";
-                let wait = if active { r.text("state").filter(|s| !s.is_empty()) } else { None };
-                Session {
-                    resource_usage: None,
-                    progress_eligible: None,
-                    sql_context: None,
-                    activity_key: None,
-                    action_target: rows.target(r),
-                    blocked_by: blockers.get(&id).cloned(),
-                    user: r.text("user_name"),
-                    application: None,
-                    host: r.text("host"),
-                    database: r.text("db"),
-                    command: active.then(|| command.to_uppercase()),
-                    waiting_on_lock: native::activity::waiting_on_lock(wait.as_deref(), blockers.contains_key(&id)),
-                    wait: wait.map(|w| with_progress(w, r)),
-                    wait_ms: None,
-                    wait_resources: resources.get(&id).cloned(),
-                    elapsed_ms: r.number("ms").or_else(|| r.number("seconds").map(|s| s * 1000.0)),
-                    transaction_ms: r.number("trx_ms"),
-                    cpu_ms: None,
-                    reads: None,
-                    // An idle session in a transaction shows its last statement: usually what took the locks.
-                    sql: r
-                        .text("info")
-                        .filter(|s| !s.is_empty())
-                        .or_else(|| in_transaction.then(|| last_statements.get(&id).cloned()).flatten()),
-                    maintenance: if active {
-                        r.text("info").filter(|s| !s.is_empty()).and_then(|raw| {
-                            culprit_model::StatementMaintenance::classify_for_grammar(
-                                &raw,
-                                culprit_mysql_portable::PROFILE.grammar(),
-                            )
-                            .maintenance_kind()
-                        })
-                    } else {
-                        None
-                    },
-                    state,
-                    id,
-                }
-            })
-            .collect();
-        let mut wait_counts: Vec<(String, u32)> = Vec::new();
-        for session in sessions.iter().filter(|s| s.state == "active") {
-            let waiting = session.wait.as_deref().unwrap_or("").to_ascii_lowercase();
-            let category = if session.waiting_on_lock == Some(true) {
-                "Lock"
-            } else if waiting.starts_with("waiting") {
-                "Waiting"
-            } else {
-                "Running"
-            }
-            .to_string();
-            match wait_counts.iter_mut().find(|(kind, _)| kind == &category) {
-                Some((_, count)) => *count += 1,
-                None => wait_counts.push((category, 1)),
-            }
-        }
-        if sessions.iter().any(|s| {
-            s.blocked_by.is_none()
-                && s.wait.as_deref().is_some_and(|w| w.to_ascii_lowercase().contains("metadata lock"))
-        }) {
-            notes.push(unresolved_metadata_lock());
-        }
-        let session_actions = rows.session_actions();
-        Ok(LiveReply { notes, taken_at: now, sessions, lock_waits: locks, wait_counts, session_actions })
+        conn.finish(result).await
     }
 
     pub async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
@@ -549,28 +417,6 @@ impl MysqlProvider {
         let mut result = result?;
         result.elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
         Ok(result)
-    }
-}
-
-/// A process-list state with MariaDB's progress report, when the statement has one (ALTER TABLE, LOAD DATA, …).
-fn with_progress(state: String, r: &rows::Rec) -> String {
-    progress_label(state, r.number("progress"), r.number("stage"), r.number("max_stage"))
-}
-
-fn progress_label(state: String, progress: Option<f64>, stage: Option<f64>, max: Option<f64>) -> String {
-    let Some(progress) = progress.filter(|p| *p > 0.0) else {
-        return state;
-    };
-    let percent = format::digits(format!("{progress:.0}"));
-    match (stage, max) {
-        (Some(stage), Some(max)) if max > 1.0 => t!(
-            "provider.mysql.live.progress_stage",
-            state = state,
-            stage = format::digits(format!("{stage:.0}")),
-            stages = format::digits(format!("{max:.0}")),
-            percent = percent
-        ),
-        _ => t!("provider.mysql.live.progress", state = state, percent = percent),
     }
 }
 
@@ -635,10 +481,6 @@ fn recorded_without_values(flavor: Flavor) -> Error {
         .with_hint(t!("provider.mysql.explain.recorded_without_values_hint"))
 }
 
-fn unresolved_metadata_lock() -> String {
-    t!("provider.mysql.live.unresolved_metadata_lock")
-}
-
 /// What running a statement says: how many rows it returned (`notice`: why Culprit stopped reading them), or, for a
 /// change the person ran (`committed`), how many it changed; a change that returned rows says it committed.
 fn result_messages(count: u64, notice: Option<String>, columns: bool, committed: bool) -> Vec<String> {
@@ -692,7 +534,7 @@ async fn read_result_tracked(
     let mut budget = culprit_model::limits::ResultBudget::new(limit);
     while let Some(row) = result.next().await? {
         progress.rows.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let values = row.unwrap();
+        let values = rows::decode_values(row.unwrap());
         let charged = rows::decoded_value_bytes(&values);
         progress.bytes.fetch_add(charged as u64, std::sync::atomic::Ordering::Relaxed);
         if budget.truncated() {
@@ -719,7 +561,7 @@ async fn read_result_tracked(
 
 fn json_value(value: &Value, kind: Option<&ColumnType>) -> Json {
     match value {
-        Value::NULL => Json::Null,
+        Value::Null => Json::Null,
         Value::Int(i) => Json::from(*i),
         Value::UInt(u) => Json::from(*u),
         Value::Float(f) => serde_json::Number::from_f64(f64::from(*f)).map(Json::Number).unwrap_or(Json::Null),
@@ -801,7 +643,7 @@ mod tests {
             json_value(&Value::Bytes(b"1.50".to_vec()), Some(&ColumnType::MYSQL_TYPE_NEWDECIMAL)),
             Json::String("1.50".into())
         );
-        assert_eq!(json_value(&Value::NULL, None), Json::Null);
+        assert_eq!(json_value(&Value::Null, None), Json::Null);
     }
 
     #[test]
@@ -924,7 +766,7 @@ mod tests {
     }
 
     #[test]
-    fn results_and_sessions_say_what_happened_in_english() {
+    fn results_say_what_happened_in_english() {
         assert_eq!(result_messages(1, None, true, false), ["1 row"]);
         assert_eq!(result_messages(1500, None, true, false), ["1500 rows"]);
         assert_eq!(result_messages(0, None, true, false), ["0 rows"]);
@@ -933,29 +775,8 @@ mod tests {
         assert_eq!(result_messages(1, None, false, true), ["1 row changed, committed."]);
         assert_eq!(result_messages(2, None, true, true), ["2 rows", "Committed."]);
         assert_eq!(result_messages(0, None, false, false), ["0 rows"]);
-        assert_eq!(progress_label("altering table".into(), None, None, None), "altering table");
-        assert_eq!(progress_label("altering table".into(), Some(0.0), Some(1.0), Some(2.0)), "altering table");
-        assert_eq!(
-            progress_label("altering table".into(), Some(42.4), Some(1.0), Some(2.0)),
-            "altering table · stage 1 of 2, 42%"
-        );
-        assert_eq!(
-            progress_label("copy to tmp table".into(), Some(7.6), Some(1.0), Some(1.0)),
-            "copy to tmp table · 8%"
-        );
-        assert_eq!(progress_label("copy to tmp table".into(), Some(50.0), None, None), "copy to tmp table · 50%");
-        assert_eq!(
-            unresolved_metadata_lock(),
-            "A metadata-lock wait is visible but its holder could not be resolved. Check sys.schema_table_lock_waits, \
-             metadata-lock instrumentation and this login's visibility; an unresolved blocker is not an unblocked \
-             session."
-        );
     }
 }
 
-mod group_replication;
-
-mod galera;
-
-mod native_plan;
+use culprit_mysql_knowledge::reads::acquire::native_plan;
 mod native_profile;

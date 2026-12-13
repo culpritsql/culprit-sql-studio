@@ -329,6 +329,10 @@ pub struct Summary {
     /// ([`crate::workload::Workload::cost_of`]). A surface that lists statements (the app) says these; the others' figures are
     /// their totals over the window.
     pub over_scans: Vec<StatementCost>,
+    /// Presentation figures and measured signals in workload order. Older reports lack this assessment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub workload_assessment: Option<crate::workload::assessment::WorkloadAssessment>,
     /// What the schema view says under an index, from the evidence the index checks use: whether no reads makes it
     /// unused (a week of counters, not too new, not needed for a key, uniqueness or a foreign key), and what covers it.
     /// The app renders these instead of judging the counters itself.

@@ -1,0 +1,155 @@
+//! Observe settings on the selected database and retain per-family coverage.
+use super::{Kind, read, read_current};
+use crate::{
+    activity::profile::{ActivityBinding, supports_builtin_census},
+    catalog::settings::{LocalSettingsVersion, SettingRow, SettingsFrame, bounded_budget},
+    database_identity::GovernanceProjection,
+    platform::{ENGINE_EDITION_AZURE_SQL_DATABASE, ENGINE_EDITION_MANAGED_INSTANCE},
+    row::invalid_data,
+    session::{SqlServerSession, source_failure},
+    subject::{DatabaseAuthority, Identity, observation::HeldSubject},
+};
+use culprit_model::{Error, ErrorCode, Result, StateSourceCoverage};
+use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext};
+struct ObservedSettings {
+    owner: Identity,
+    context: NativeReadContext,
+}
+pub struct Capture {
+    host: String,
+    port: u16,
+    max_rows: usize,
+    profile: Option<ActivityBinding>,
+    observed: Option<ObservedSettings>,
+}
+
+pub fn unsupported() -> Error {
+    Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported"))
+}
+
+impl Capture {
+    pub fn new(host: String, port: u16, budget: &CollectionBudget, profile: Option<ActivityBinding>) -> Self {
+        Self { host, port, max_rows: bounded_budget(budget).max_snapshot_rows as usize, profile, observed: None }
+    }
+    fn admit_owner(&self, owner: &Identity) -> Result<()> {
+        let (edition, major) = match owner {
+            Identity::LocalDatabase(local) => (local.activity.edition, local.activity.major),
+            Identity::Database { .. } => (ENGINE_EDITION_AZURE_SQL_DATABASE, 12),
+            _ => return Err(unsupported()),
+        };
+        if matches!(self.profile, Some(ActivityBinding::Builtin(_))) && !supports_builtin_census(edition, major) {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        if let Identity::LocalDatabase(local) = owner
+            && !(local.is_qualified()
+                && local.activity.writable == Some(true)
+                && (edition == ENGINE_EDITION_MANAGED_INSTANCE
+                    || crate::platform::BOXED_EDITIONS.contains(&edition) && major >= 13))
+        {
+            return Err(unsupported());
+        }
+        Ok(())
+    }
+    async fn family(
+        &self,
+        io: &mut impl SqlServerSession,
+        owner: &Identity,
+        kind: Kind,
+        rows: &mut Vec<SettingRow>,
+    ) -> Result<StateSourceCoverage> {
+        let source = kind.source().name.to_owned();
+        if kind == Kind::Server && !matches!(owner, Identity::LocalDatabase(_)) {
+            return Ok(StateSourceCoverage::not_applicable(source));
+        }
+        let remaining = self.max_rows.saturating_sub(rows.len());
+        if remaining == 0 {
+            return Err(CollectionStop::RowLimit.error());
+        }
+        let held = HeldSubject::new(owner, self.profile.as_ref());
+        held.admit(io).await?;
+        let result = match owner {
+            Identity::LocalDatabase(local) => read_current(io, kind, remaining, local).await,
+            _ => read(io, kind, remaining).await,
+        };
+        held.confirm_after(io, &result)?;
+        let batch = match result {
+            Ok(batch) => batch,
+            Err(error) => return source_failure(source, error),
+        };
+        let count = crate::row::narrow::<u32>(batch.len())?;
+        rows.extend(batch);
+        Ok(StateSourceCoverage::collected(source, count))
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::session::FrozenDeclaration for Capture {
+    type Frame = SettingsFrame;
+    fn binding(&self) -> Option<&dyn culprit_protocol::text_query::ReadBinding> {
+        self.profile.as_ref().map(|approval| approval.guard().as_ref())
+    }
+    async fn observe<S: SqlServerSession>(&mut self, io: &mut S) -> Result<SettingsFrame> {
+        self.observed = None;
+        if let Some(approval) = &self.profile {
+            approval.guard().ensure_active()?;
+        }
+        let owner = DatabaseAuthority::LocalDatabase
+            .read(io, &self.host, self.port, GovernanceProjection::Identity)
+            .await?
+            .identity;
+        self.admit_owner(&owner)?;
+        let local = match &owner {
+            Identity::LocalDatabase(local) => Some(local),
+            _ => None,
+        };
+        if let (Some(approval), Some(local)) = (&self.profile, local) {
+            approval.guard().bind_native(&local.completed(local)?, io.connection_generation())?;
+        }
+        let held = HeldSubject::new(&owner, self.profile.as_ref());
+        let (from, _) = held.clock(io).await?;
+        let mut context = NativeReadContext {
+            target: owner.target(),
+            partition: owner.partition()?,
+            observed_from: from.clone(),
+            observed_until: from.clone(),
+            database_writable: Some(true),
+        };
+        if let Some(approval) = &self.profile
+            && local.is_none()
+        {
+            approval.guard().bind_native(&context, io.connection_generation())?;
+        }
+        let version = local.filter(|_| self.profile.is_some()).map(|local| LocalSettingsVersion {
+            managed_instance: local.activity.edition == ENGINE_EDITION_MANAGED_INSTANCE,
+            major: local.activity.major,
+        });
+        let mut values = Vec::new();
+        let mut coverage = Vec::new();
+        for kind in Kind::ALL {
+            coverage.push(self.family(io, &owner, kind, &mut values).await?);
+        }
+        context.observed_until = held.clock(io).await?.0;
+        if !owner.accepts_observation_bounds(&from, &context.observed_until) {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        self.observed = Some(ObservedSettings { owner, context: context.clone() });
+        Ok(SettingsFrame { context, version, coverage, values })
+    }
+
+    async fn verify<S: SqlServerSession>(&self, io: &mut S) -> Result<bool> {
+        let original = self.observed.as_ref().ok_or_else(invalid_data)?;
+        HeldSubject::new(&original.owner, self.profile.as_ref()).check(io)?;
+        let after = original.owner.recheck(io, &self.host, self.port).await?;
+        if !original.owner.confirmed_by(&after, &original.context.observed_until) {
+            return Ok(false);
+        }
+        if let Some(approval) = &self.profile {
+            let context = match (&original.owner, &after) {
+                (Identity::LocalDatabase(before), Identity::LocalDatabase(after)) => before.completed(after)?,
+                _ => original.context.clone(),
+            };
+            approval.guard().verify_final(&context, io.connection_generation())?;
+        }
+        Ok(true)
+    }
+}

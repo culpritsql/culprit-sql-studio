@@ -1,6 +1,7 @@
 //! Explicit small/medium cost control with a genuine SqlClient MARS actor; no ordinary smoke admission.
 use super::{ActivityReader, IdentityDetail, ReadOptions, census};
 use crate::SourceReadMetrics;
+use crate::read::NativeRead;
 use crate::read::{Parameter, ReadSession};
 use crate::read::{invalid_data, text};
 use crate::test_support::{
@@ -362,13 +363,13 @@ async fn measure<A: CensusArchive>(
     let work = census::capture(&mut reader, None);
     let result = AssertUnwindSafe(until_cancelled(cancellation, Box::pin(work))).catch_unwind().await;
     let shutdown = reader.close().await;
-    let quiet = reader.io.is_quiet().await;
-    let metrics = reader.source_metrics();
+    let quiet = reader.fixture_session_mut().is_quiet().await;
+    let metrics = reader.session().source_metrics();
     let valid_metrics = metrics.as_ref().is_some_and(A::validate_measurement);
     let saved = save_cost_receipt(
         directory,
         &format!("idle-connection-cost-{population}-{round}"),
-        &json!({"population":population,"round":round,"source_queries":reader.query_count(),"source_accounting":reader.io.report(),"source_scope":reader.io.scope(),"metrics":metrics.map(|work| A::measurement_receipt(work).metrics),"shutdown":shutdown_state(shutdown),"quiet":quiet.as_ref().ok(),"source_cost_qualified":false,"error":result.as_ref().ok().and_then(|result|result.as_ref().err()).map(|error|error.code)}),
+        &json!({"population":population,"round":round,"source_queries":reader.query_count(),"source_accounting":reader.session().report(),"source_scope":reader.session().scope(),"metrics":metrics.map(|work| A::measurement_receipt(work).metrics),"shutdown":shutdown_state(shutdown),"quiet":quiet.as_ref().ok(),"source_cost_qualified":false,"error":result.as_ref().ok().and_then(|result|result.as_ref().err()).map(|error|error.code)}),
     );
     let read = match result {
         Ok(result) => result?,
@@ -378,7 +379,7 @@ async fn measure<A: CensusArchive>(
         return Err(CollectionStop::CancellationUnconfirmed.error());
     }
     saved?;
-    if reader.io.report()["measurement_complete"] != true || !valid_metrics || reader.query_count() != 7 {
+    if reader.session().report()["measurement_complete"] != true || !valid_metrics || reader.query_count() != 7 {
         return Err(invalid_data());
     }
     A::validate_frame(&read)?;

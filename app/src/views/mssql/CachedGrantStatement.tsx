@@ -1,6 +1,6 @@
-import { Sql } from "../../components/Sql";
+import { Sql } from "@culpritsql/plan-viewer";
 import { t } from "../../lib/i18n";
-import type { StatementGrantProps } from "../engine-registry";
+import type { StatementGrantProps } from "../engine-panels";
 import { originalStatementGrant } from "./statement-grant-reference";
 
 /** Original cache-entry text is read-only evidence, never a fabricated workload query or an execution action. */

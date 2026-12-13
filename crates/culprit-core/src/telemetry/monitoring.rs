@@ -1,9 +1,10 @@
 //! Standard enrollment is policy; only a selected registration and authenticated native evidence grant admission.
 use super::{
     BuiltinRecipeSafety, CollectionRequest, CollectionSelection, RecipeAdmission, RecipeCostReceipt, RecipeCostScope,
-    RecipeDescriptor, RecipePurpose, RecipeSelector, Result,
+    RecipeDescriptor, RecipeSelector, Result,
 };
 use culprit_model::{error_detail::CollectionStop, identity::SharedResourceKind, valid_digest};
+use culprit_protocol::RecipePurpose;
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, NativeReadContext, SourcePartition};
 
 /// A structural request for one approved source profile, independent of any episode or affected request.

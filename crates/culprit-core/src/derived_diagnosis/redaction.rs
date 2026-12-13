@@ -51,6 +51,7 @@ impl DerivedChange {
         } else {
             ProseSource::Engine
         };
+        self.change.mark_id = None;
         self.change.title.redact(|message| redact_event_message(message, grammar, source));
         if let Some(detail) = &mut self.change.detail {
             detail.redact(|message| redact_event_message(message, grammar, source));

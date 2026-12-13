@@ -31,21 +31,34 @@ test("compiled context retains native NULL and quoted commas as escaped text", (
 test("captured plan compilation context stays with its exact plan rather than the first lane", () => {
   const query = partial<QueryStat>({
     plans: [plan("old", null), plan("current", null)], executions: 200, plan_id: "current",
-    plan: partial<Plan>({ plan_version: 1, props: { Parameters: "@optional = NULL, @text = (N'a,b')" } }),
+    plan: partial<Plan>({
+      plan_version: 1,
+      facts: { compiled_parameters: "@optional = NULL, @text = (N'a,b')" },
+      props: { Parameters: "@truncated = NULL" },
+    }),
   });
   const markup = show(query);
   const oldLane = markup.slice(markup.indexOf('class="rs-lane"'), markup.indexOf('class="rs-lane"', markup.indexOf('class="rs-lane"') + 1));
   expect(oldLane).not.toContain("@optional");
   expect(markup).toContain("@optional = NULL");
   expect(markup).toContain("a,b");
+  expect(markup).not.toContain("@truncated");
 });
 
 test("unknown compiled context is not borrowed from a plan without a matching identity", () => {
   const markup = show(partial<QueryStat>({
     plans: [plan("7", null)], executions: 100, plan_id: null,
-    plan: partial<Plan>({ plan_version: 1, props: { Parameters: "@unjoined = NULL" } }),
+    plan: partial<Plan>({ plan_version: 1, facts: { compiled_parameters: "@unjoined = NULL" } }),
   }));
   expect(markup).not.toContain("@unjoined");
+});
+
+test("a matching lane cannot promote display properties to captured parameter evidence", () => {
+  const markup = show(partial<QueryStat>({
+    plans: [plan("7", null)], executions: 100, plan_id: "7",
+    plan: partial<Plan>({ plan_version: 1, facts: {}, props: { Parameters: "@display_only = NULL" } }),
+  }));
+  expect(markup).not.toContain("@display_only");
 });
 
 const ms = (value: number) => ({ unit: "milliseconds" as const, value });

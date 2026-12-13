@@ -1,5 +1,5 @@
 //! One outstanding native request per source. Losing its HTTP response leaves settlement unconfirmed.
-use culprit_clickhouse_knowledge::reads::{Session, decode_response};
+use culprit_clickhouse_knowledge::reads::{Parameters, Session, invalid_response};
 use culprit_model::{
     Error, ErrorCode, ResolvedEngine, Result, Secret,
     error::{DatabaseCode, DatabaseFailure},
@@ -11,7 +11,6 @@ use culprit_protocol::{
 };
 use culprit_read::{ReadApproval, StatementObserver};
 use ring::rand::{SecureRandom, SystemRandom};
-use serde::de::DeserializeOwned;
 use std::{
     net::{IpAddr, Ipv6Addr},
     sync::{
@@ -40,7 +39,7 @@ pub(crate) const READ_SETTINGS: &[(&str, &str)] = &[
 const MAX_RESPONSE_BYTES: u64 = 8 * 1024 * 1024;
 
 #[derive(Clone)]
-pub(crate) struct Client {
+pub struct Client {
     endpoint: Arc<Endpoint>,
     timeout: Duration,
     deadline: Option<std::time::Instant>,
@@ -79,8 +78,6 @@ pub(crate) enum QueryOutput {
     Display { rows: usize },
     PruningPlan,
 }
-
-pub(crate) use culprit_clickhouse_knowledge::reads::Parameters;
 
 impl Client {
     pub(crate) fn new(
@@ -162,19 +159,10 @@ impl Client {
         Self { timeout: self.timeout.min(timeout), ..self.clone() }
     }
 
-    pub(crate) fn remember_version(&self, version: &str) {
-        if !version.is_empty() {
-            let _ = self.endpoint.server_version.set(version.into());
-        }
-    }
-
     pub(crate) fn cached_version(&self) -> Option<&str> {
         self.endpoint.server_version.get().map(String::as_str)
     }
 
-    pub(crate) fn endpoint_labels(&self) -> &str {
-        &self.endpoint.endpoint_labels
-    }
     pub(crate) fn session(&self) -> Result<Self> {
         Ok(Self {
             session: Some(Arc::new(HttpSession { id: request_id()?, established: AtomicBool::new(false) })),
@@ -189,9 +177,6 @@ impl Client {
             ..self.session()?
         })
     }
-    pub(crate) fn profiled(&self) -> bool {
-        self.approval.is_some()
-    }
     pub(crate) fn check_admission(&self) -> Result<()> {
         if self.deadline.is_some_and(|end| std::time::Instant::now() >= end) {
             return Err(CollectionStop::TimedOut.error());
@@ -202,17 +187,7 @@ impl Client {
             Ok(())
         }
     }
-    pub(crate) fn shutdown(&self) -> SourceShutdown {
-        if self.endpoint.outstanding.load(Ordering::Acquire) {
-            SourceShutdown::Unconfirmed
-        } else {
-            SourceShutdown::Quiescent
-        }
-    }
 
-    pub(crate) async fn rows<T: DeserializeOwned>(&self, sql: &'static str, params: Parameters) -> Result<Vec<T>> {
-        decode_response(&self.query(sql, params).await?)
-    }
     pub(crate) async fn dispatch(&self, sql: String, params: Parameters, output: QueryOutput) -> Result<Vec<u8>> {
         self.check_admission()?;
         let id = request_id()?;
@@ -246,6 +221,28 @@ impl Client {
 }
 
 impl Session for Client {
+    fn shutdown(&self) -> SourceShutdown {
+        if self.endpoint.outstanding.load(Ordering::Acquire) {
+            SourceShutdown::Unconfirmed
+        } else {
+            SourceShutdown::Quiescent
+        }
+    }
+
+    fn profiled(&self) -> bool {
+        self.approval.is_some()
+    }
+
+    fn endpoint_labels(&self) -> &str {
+        &self.endpoint.endpoint_labels
+    }
+
+    fn remember_version(&self, version: &str) {
+        if !version.is_empty() {
+            let _ = self.endpoint.server_version.set(version.into());
+        }
+    }
+
     async fn query(&self, sql: &'static str, parameters: Parameters) -> Result<Vec<u8>> {
         self.dispatch(format!("{sql}\nFORMAT JSON"), parameters, QueryOutput::Native).await
     }
@@ -254,14 +251,14 @@ impl Session for Client {
 /// Report whether the native client would use HTTP or HTTPS without making a request.
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub fn parsed_tls_mode(spec: &ConnectionSpec) -> Result<&'static str> {
-    let client = Client::new(spec, crate::test_owner(), None)?;
+    let client = Client::new(spec, crate::DRIVER.owner(), None)?;
     Ok(if client.endpoint.url.starts_with("https://") { "verify-full" } else { "disable" })
 }
 
 /// Plaintext permitted, chain verified, and server identity verified.
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub fn parsed_tls_verification(spec: &ConnectionSpec) -> Result<(bool, bool, bool)> {
-    let client = Client::new(spec, crate::test_owner(), None)?;
+    let client = Client::new(spec, crate::DRIVER.owner(), None)?;
     let plaintext = !client.endpoint.url.starts_with("https://");
     let verifies = !plaintext && !client.endpoint.agent.config().tls_config().disable_verification();
     Ok((plaintext, verifies, verifies))
@@ -269,7 +266,7 @@ pub fn parsed_tls_verification(spec: &ConnectionSpec) -> Result<(bool, bool, boo
 
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub fn parsed_tls_uses_configured_ca(spec: &ConnectionSpec) -> Result<bool> {
-    let client = Client::new(spec, crate::test_owner(), None)?;
+    let client = Client::new(spec, crate::DRIVER.owner(), None)?;
     Ok(matches!(client.endpoint.agent.config().tls_config().root_certs(), ureq::tls::RootCerts::Specific(_)))
 }
 
@@ -283,13 +280,13 @@ fn configured_ca_replaces_bundled_roots_in_clickhouse_tls_options() {
         engine: Some(culprit_clickhouse_portable::ID),
         ..Default::default()
     };
-    let default = Client::new(&spec, crate::test_owner(), None).unwrap();
+    let default = Client::new(&spec, crate::DRIVER.owner(), None).unwrap();
     assert!(matches!(default.endpoint.agent.config().tls_config().root_certs(), RootCerts::WebPki));
 
     let path =
         concat!(env!("CARGO_MANIFEST_DIR"), "/../../../authentication/culprit-auth-aws/certs/rds-global-bundle.pem");
     spec.options.insert("sslrootcert".into(), path.into());
-    let configured = Client::new(&spec, crate::test_owner(), None).unwrap();
+    let configured = Client::new(&spec, crate::DRIVER.owner(), None).unwrap();
     let RootCerts::Specific(certs) = configured.endpoint.agent.config().tls_config().root_certs() else {
         panic!("a configured CA must select specific roots");
     };
@@ -323,21 +320,8 @@ fn authority(host: &str) -> Option<String> {
 #[async_trait::async_trait]
 impl culprit_protocol::SettledSession for Client {
     async fn settle_session(&mut self) -> culprit_protocol::SourceShutdown {
-        self.protocol_shutdown()
+        self.shutdown()
     }
-}
-
-impl Client {
-    pub(crate) fn protocol_shutdown(&self) -> culprit_protocol::SourceShutdown {
-        match self.shutdown() {
-            SourceShutdown::Quiescent => culprit_protocol::SourceShutdown::Quiescent,
-            SourceShutdown::Unconfirmed => culprit_protocol::SourceShutdown::Unconfirmed,
-        }
-    }
-}
-
-pub(crate) fn invalid_response() -> Error {
-    Error::new(ErrorCode::QueryFailed, message!("provider.clickhouse.response"))
 }
 
 fn load_ca_certificates(path: &std::path::Path) -> Result<Vec<ureq::tls::Certificate<'static>>> {
@@ -530,7 +514,7 @@ mod failure_tests {
         };
         let approved = Arc::new(AtomicBool::new(true));
         let active = approved.clone();
-        let client = Client::new(&spec, crate::test_owner(), None)
+        let client = Client::new(&spec, crate::DRIVER.owner(), None)
             .unwrap()
             .with_budget(&CollectionBudget::default(), Some(Arc::new(move || active.load(Ordering::Acquire))))
             .unwrap();
@@ -580,7 +564,8 @@ mod failure_tests {
         ca_conflict.options.insert("sslmode".into(), "verify-full".into());
         ca_conflict.options.insert("sslrootcert".into(), "/test/a.pem".into());
         ca_conflict.options.insert("sslca".into(), "/test/b.pem".into());
-        let err = Client::new(&ca_conflict, crate::test_owner(), None).err().expect("conflicting CAs must be refused");
+        let err =
+            Client::new(&ca_conflict, crate::DRIVER.owner(), None).err().expect("conflicting CAs must be refused");
         assert_eq!(err.code, ErrorCode::InvalidInput);
         assert_eq!(err.message, culprit_model::t!("core.connection_security.unsupported_certificate_options"));
 
@@ -588,7 +573,7 @@ mod failure_tests {
         let mut disable_with_ca = base();
         disable_with_ca.options.insert("sslmode".into(), "disable".into());
         disable_with_ca.options.insert("sslrootcert".into(), "/test/a.pem".into());
-        let err = Client::new(&disable_with_ca, crate::test_owner(), None)
+        let err = Client::new(&disable_with_ca, crate::DRIVER.owner(), None)
             .err()
             .expect("sslmode=disable with sslrootcert must be refused");
         assert_eq!(err.code, ErrorCode::InvalidInput);
@@ -599,19 +584,19 @@ mod failure_tests {
         mode_conflict.options.insert("sslmode".into(), "verify-full".into());
         mode_conflict.options.insert("ssl-mode".into(), "disable".into());
         let err =
-            Client::new(&mode_conflict, crate::test_owner(), None).err().expect("conflicting modes must be refused");
+            Client::new(&mode_conflict, crate::DRIVER.owner(), None).err().expect("conflicting modes must be refused");
         assert_eq!(err.code, ErrorCode::InvalidInput);
 
         // Agreeing mode aliases succeed.
         let mut mode_agree = base();
         mode_agree.options.insert("sslmode".into(), "verify-full".into());
         mode_agree.options.insert("ssl-mode".into(), "VERIFY-FULL".into());
-        assert!(Client::new(&mode_agree, crate::test_owner(), None).is_ok());
+        assert!(Client::new(&mode_agree, crate::DRIVER.owner(), None).is_ok());
 
         // Undeclared option keys are refused naming the key and never the value.
         let mut undeclared = base();
         undeclared.options.insert("sslcert".into(), "/secret/CANARY_CH_CERT.pem".into());
-        let err = Client::new(&undeclared, crate::test_owner(), None)
+        let err = Client::new(&undeclared, crate::DRIVER.owner(), None)
             .err()
             .expect("ClickHouse client must refuse undeclared option sslcert");
         assert_eq!(err.code, ErrorCode::InvalidInput);

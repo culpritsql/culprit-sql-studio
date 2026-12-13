@@ -1,8 +1,10 @@
 use super::*;
+use crate::rows::{Rec, Value};
 use crate::{
     native::activity::test_support::{consumers, row, row_with},
     read::{OwnedRead, test_support::Read},
 };
+use culprit_mysql_knowledge::reads::acquire::live::{live_rows, observed_target};
 use culprit_protocol::{CollectionStop, SourcePartition, SourceShutdown};
 
 const UUID: &str = "f54a461c-0001-4000-8000-000000000001";
@@ -48,7 +50,7 @@ async fn original() -> SessionActionTarget {
     replies.push(Ok(vec![row(7, "Query", true)]));
     replies.extend(context(LATER, UUID, false, 100));
     let mut reader = Read::with(replies);
-    let live = live_rows(&mut reader, &connector(), false, EXTRA).await.unwrap();
+    let live = live_rows(&mut reader, connector().target(), false, EXTRA).await.unwrap();
     live.target(&live.rows[0]).unwrap()
 }
 fn attempt(point: Rec, uuid: &str, read_only: bool, uptime: u64, query_limit: u32) -> Read {
@@ -174,7 +176,7 @@ async fn dispatch_is_attempted_once_and_success_requires_confirmed_native_shutdo
 #[tokio::test]
 async fn production_live_runs_only_its_existing_processlist_read_and_has_no_action_authority() {
     let mut reader = Read::with(vec![Ok(vec![row(7, "Query", true)])]);
-    let live = live_rows(&mut reader, &connector(), true, EXTRA).await.unwrap();
+    let live = live_rows(&mut reader, connector().target(), true, EXTRA).await.unwrap();
     assert_eq!(reader.queries.len(), 1);
     assert!(!reader.queries[0].0.contains("performance_schema"));
     assert_eq!(live.rows.len(), 1);
@@ -193,7 +195,7 @@ async fn live_offers_only_actions_supported_by_the_original_retained_generations
         replies.push(Ok(vec![row(7, command, current)]));
         replies.extend(context(LATER, UUID, false, 100));
         let mut reader = Read::with(replies);
-        let live = live_rows(&mut reader, &connector(), false, EXTRA).await.unwrap();
+        let live = live_rows(&mut reader, connector().target(), false, EXTRA).await.unwrap();
         assert_eq!(live.session_actions(), expected);
         assert_eq!(reader.queries.len(), 9);
     }
@@ -203,13 +205,13 @@ async fn live_offers_only_actions_supported_by_the_original_retained_generations
 async fn unavailable_instrumentation_preserves_diagnostics_and_terminal_errors_do_not_start_a_fallback() {
     let denied = culprit_model::Error::new(culprit_model::ErrorCode::PermissionDenied, "fixture denied");
     let mut reader = Read::with(vec![Err(denied), Ok(vec![row(7, "Query", true)])]);
-    let live = live_rows(&mut reader, &connector(), false, EXTRA).await.unwrap();
+    let live = live_rows(&mut reader, connector().target(), false, EXTRA).await.unwrap();
     assert_eq!(live.rows.len(), 1);
     assert!(live.target(&live.rows[0]).is_none());
     assert!(live.session_actions().is_empty());
     assert_eq!(reader.queries.len(), 2);
     let mut reader = Read::with(vec![Err(CollectionStop::TimedOut.error())]);
-    assert!(live_rows(&mut reader, &connector(), false, EXTRA).await.is_err());
+    assert!(live_rows(&mut reader, connector().target(), false, EXTRA).await.is_err());
     assert_eq!(reader.queries.len(), 1);
 }
 
@@ -222,7 +224,7 @@ async fn mariadb_native_uid_and_request_generations_use_the_same_twenty_phase_ow
     replies.push(Ok(vec![row(7, "Query", true)]));
     replies.extend(authority(LATER));
     let mut reader = Read::with(replies);
-    let live = live_rows(&mut reader, &connector(), false, EXTRA).await.unwrap();
+    let live = live_rows(&mut reader, connector().target(), false, EXTRA).await.unwrap();
     let target = live.target(&live.rows[0]).unwrap();
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &target.context.partition else {
         panic!("native MariaDB member required")
@@ -256,7 +258,7 @@ async fn unsupported_or_denied_mariadb_uid_keeps_diagnostics_without_action_auth
         }
         replies.push(Ok(vec![row(7, "Query", true)]));
         let mut reader = Read::with(replies);
-        let live = live_rows(&mut reader, &connector(), false, EXTRA).await.unwrap();
+        let live = live_rows(&mut reader, connector().target(), false, EXTRA).await.unwrap();
         assert_eq!(live.rows.len(), 1);
         assert!(live.target(&live.rows[0]).is_none());
         assert!(live.session_actions().is_empty());
@@ -273,7 +275,7 @@ async fn unsupported_or_denied_mariadb_uid_keeps_diagnostics_without_action_auth
 async fn system_sentinel_and_foreign_database_rows_never_gain_actions() {
     let target = original().await;
     for changes in [
-        vec![("thread_id", Value::NULL)],
+        vec![("thread_id", Value::Null)],
         vec![("thread_id", 0u64.into())],
         vec![("user_name", "system user".into())],
         vec![("command", "Daemon".into())],

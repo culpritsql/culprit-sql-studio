@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import english from "../../../locales/en.json";
-import { PlanTypeSchema } from "../components/PlanTypeSchema";
+import { PlanTypeSchema } from "@culpritsql/plan-viewer";
 import type { Plan } from "../gen/Plan";
 import { currentTypeSchema, typeSchemaPlan } from "../test/plan-type-schema";
 

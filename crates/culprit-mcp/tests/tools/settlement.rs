@@ -194,7 +194,7 @@ impl ReadSteps {
 }
 
 #[async_trait]
-impl Provider for PausedRead {
+impl culprit_core::ProviderReads for PausedRead {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::MSSQL)).unwrap()
     }
@@ -204,6 +204,10 @@ impl Provider for PausedRead {
     async fn acquire(&self, name: &str, options: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         self.replay.acquire(name, options).await
     }
+}
+
+#[async_trait]
+impl Provider for PausedRead {
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
         self.replay.explain(sql, mode).await
     }

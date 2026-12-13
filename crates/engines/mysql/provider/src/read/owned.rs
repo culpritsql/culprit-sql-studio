@@ -9,6 +9,8 @@ use std::{
     sync::atomic::AtomicBool,
 };
 
+pub(crate) use culprit_mysql_knowledge::reads::session::VERSION_SQL as VERSION;
+pub(crate) const AUTOCOMMIT: &str = "SET SESSION autocommit = 1";
 pub(super) const ACKNOWLEDGEMENT_TIMEOUT: Duration = Duration::from_secs(5);
 pub(super) const PREVIEW_EXECUTION_GRACE: Duration = Duration::from_millis(250);
 
@@ -294,7 +296,7 @@ impl Phase<'_> {
             let progress = ReadProgress::default();
             let (limits, receiver) = mpsc::channel(1);
             let work = async {
-                let result = client.exec_iter(&statement, request.parameters.clone()).await?;
+                let result = client.exec_iter(&statement, crate::rows::wire_parameters(&request.parameters)).await?;
                 drain(result, request, &progress, limits, output).await
             };
             self.run(&request.sql, work, receiver, &progress, retention).await
@@ -377,28 +379,18 @@ async fn initialize(
     let rows = phase
         .rows(
             client,
-            &Request {
-                sql: "SELECT VERSION() AS version".into(),
-                parameters: vec![],
-                row_limit: 1,
-                byte_limit: 1024,
-                prepared: false,
-            },
+            &Request { sql: VERSION.into(), parameters: vec![], row_limit: 1, byte_limit: 1024, prepared: false },
             RowOutput::buffered(),
         )
         .await?;
-    let version = rows
-        .first()
-        .ok_or_else(|| CollectionStop::InvalidPage.error())?
-        .native_text("version")?
-        .ok_or_else(|| CollectionStop::InvalidPage.error())?;
+    let version = culprit_mysql_knowledge::reads::session::read_version(&rows)?;
     let flavor = Flavor::of_version(&version);
     if let Some(profile) = connector.profile() {
         profile.verify_version(flavor, &version)?;
     }
     connector.record_version(version);
     // Do not inherit a server/application default that could retain metadata locks across polls.
-    phase.setup(client, "SET SESSION autocommit = 1".into()).await?;
+    phase.setup(client, AUTOCOMMIT.into()).await?;
     for (statement, _) in SESSION_SETUP {
         phase.setup(client, statement.into()).await?;
     }
@@ -426,13 +418,13 @@ pub(super) async fn drain<P: Protocol>(
     limits: mpsc::Sender<CollectionStop>,
     mut output: RowOutput<Rec>,
 ) -> mysql_async::Result<Result<Vec<Rec>>> {
-    let mut budget = culprit_read::ReadBudget::new(request.row_limit, request.byte_limit);
+    let mut budget = culprit_protocol::ReadBudget::new(request.row_limit, request.byte_limit);
     let mut failure = None;
     while let Some(row) = result.next().await? {
         if failure.is_some() || output.discarding() {
             continue;
         }
-        let retained = match Rec::from_native(row) {
+        let retained = match crate::rows::decode_row(row) {
             Ok(row) => {
                 let bytes = row.decoded_value_bytes();
                 progress.rows.fetch_add(1, Ordering::Relaxed);
@@ -466,7 +458,7 @@ pub(super) async fn drain<P: Protocol>(
 mod tests {
     #[test]
     fn request_markers_are_unique_and_remain_one_tagged_sql_comment_prefix() {
-        let roster = crate::native_roster();
+        let roster = crate::DRIVER.roster();
         let first = super::marker();
         let second = super::marker();
         assert_ne!(first, second);

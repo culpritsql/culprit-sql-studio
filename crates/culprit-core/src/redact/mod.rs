@@ -361,11 +361,9 @@ fn redact_snapshot_with<E>(
         if let Some(storage) = &mut table.storage {
             // Never trust a stored PartitionExpiryFacts; only facts recomputed from unredacted tables survive.
             storage.partition_expiry = None;
-            for option in &mut storage.options {
-                if let Some(bound) = option.strip_prefix("partition_bound=") {
-                    *option = format!("partition_bound={}", redact_partition_bound_for_grammar(bound, grammar));
-                }
-            }
+            culprit_model::catalog::options::rewrite_partition_bounds(&mut storage.options, |bound| {
+                redact_partition_bound_for_grammar(bound, grammar)
+            });
         }
     }
     for (idx, facts) in precomputed_expiry {

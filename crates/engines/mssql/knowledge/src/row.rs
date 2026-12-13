@@ -19,6 +19,17 @@ pub struct NativeRow {
 }
 
 impl NativeRow {
+    /// The same byte charge applies to native delivery, retained pages and population batches.
+    pub fn value_bytes(&self) -> usize {
+        self.columns().fold(0usize, |total, (_, value)| {
+            total.saturating_add(match value {
+                Val::Text(value) => value.len(),
+                Val::Bytes(value) => value.len(),
+                _ => 16,
+            })
+        })
+    }
+
     pub fn new(columns: impl IntoIterator<Item = (impl AsRef<str>, Val)>) -> Self {
         Self { cols: columns.into_iter().map(|(name, value)| (name.as_ref().to_ascii_lowercase(), value)).collect() }
     }
@@ -31,9 +42,8 @@ impl NativeRow {
         self.cols.retain(|(name, _)| keep(name));
     }
 
-    fn get(&self, name: &str) -> Option<&Val> {
-        let name = name.to_ascii_lowercase();
-        self.cols.iter().find(|(n, _)| *n == name).map(|(_, v)| v)
+    pub(crate) fn get(&self, name: &str) -> Option<&Val> {
+        self.cols.iter().find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value)
     }
 
     pub fn f64(&self, name: &str) -> Option<f64> {
@@ -86,17 +96,22 @@ pub fn invalid_data() -> Error {
     Error::new(culprit_model::ErrorCode::QueryFailed, culprit_model::t!("collection.invalid_source"))
         .with_detail(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage))
 }
+/// Narrow a native count or bound without wrapping or replacing an invalid value.
+pub fn narrow<T>(value: impl TryInto<T>) -> Result<T> {
+    value.try_into().map_err(|_| invalid_data())
+}
+
 pub fn integer(row: &NativeRow, name: &str) -> culprit_model::Result<i64> {
     signed_integer(row, name).and_then(|value| if value >= 0 { Ok(value) } else { Err(invalid_data()) })
 }
 pub fn signed_integer(row: &NativeRow, name: &str) -> culprit_model::Result<i64> {
-    match row.columns().find(|(column, _)| *column == name).map(|(_, value)| value) {
+    match row.get(name) {
         Some(Val::Int(value)) => Ok(*value),
         _ => Err(invalid_data()),
     }
 }
 pub fn optional_signed_integer(row: &NativeRow, name: &str) -> Result<Option<i64>> {
-    match row.columns().find(|(column, _)| *column == name).map(|(_, value)| value) {
+    match row.get(name) {
         Some(Val::Null) => Ok(None),
         Some(Val::Int(value)) => Ok(Some(*value)),
         _ => Err(invalid_data()),
@@ -112,7 +127,7 @@ pub fn optional_counter(row: &NativeRow, name: &str) -> Result<Option<String>> {
     Ok(optional_integer(row, name)?.map(|value| value.to_string()))
 }
 pub fn optional_boolean(row: &NativeRow, name: &str) -> Result<Option<bool>> {
-    match row.columns().find(|(column, _)| *column == name).map(|(_, value)| value) {
+    match row.get(name) {
         Some(Val::Null) => Ok(None),
         Some(Val::Bool(value)) => Ok(Some(*value)),
         Some(Val::Int(0)) => Ok(Some(false)),
@@ -127,7 +142,7 @@ pub fn text(row: &NativeRow, name: &str) -> culprit_model::Result<String> {
     row.str(name).filter(|value| !value.is_empty()).ok_or_else(invalid_data)
 }
 pub fn optional_text(row: &NativeRow, name: &str) -> Result<Option<String>> {
-    match row.columns().find(|(key, _)| *key == name).map(|(_, value)| value) {
+    match row.get(name) {
         Some(Val::Null) => Ok(None),
         Some(Val::Text(value)) => Ok(Some(value.clone())),
         _ => Err(invalid_data()),
@@ -158,7 +173,7 @@ pub fn required_nonnegative_number(row: &NativeRow, name: &str) -> Result<f64> {
     optional_nonnegative_number(row, name)?.ok_or_else(invalid_data)
 }
 pub fn optional_nonnegative_number(row: &NativeRow, name: &str) -> Result<Option<f64>> {
-    match row.columns().find(|(key, _)| *key == name).map(|(_, value)| value) {
+    match row.get(name) {
         Some(Val::Null) => Ok(None),
         Some(Val::Int(value)) if *value >= 0 => Ok(Some(*value as f64)),
         Some(Val::Float(value)) if value.is_finite() && *value >= 0.0 => Ok(Some(*value)),
@@ -169,6 +184,18 @@ pub fn optional_nonnegative_number(row: &NativeRow, name: &str) -> Result<Option
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_narrowing_preserves_edges_and_missing_values_without_wrapping() {
+        assert_eq!(narrow::<u16>(i64::from(u16::MAX)).unwrap(), u16::MAX);
+        assert!(narrow::<u16>(i64::from(u16::MAX) + 1).is_err());
+        assert!(narrow::<u16>(-1_i64).is_err());
+        assert_eq!(narrow::<i8>(i64::from(i8::MIN)).unwrap(), i8::MIN);
+        assert!(narrow::<i8>(i64::from(i8::MIN) - 1).is_err());
+        assert_eq!(None::<i64>.map(narrow::<u16>).transpose().unwrap(), None);
+        let overflow = Some(i64::MAX);
+        assert!(overflow.map(narrow::<u16>).transpose().is_err());
+    }
 
     #[test]
     fn native_numbers_do_not_coerce_text_or_missing_fields_to_zero() {

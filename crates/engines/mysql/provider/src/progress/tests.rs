@@ -1,19 +1,19 @@
 use super::*;
+use crate::rows::Value;
 use crate::{read::test_support::Read, rows::Rec};
 use culprit_model::{Error, ErrorCode, SourceState, plan::DefinitionPayload};
+use culprit_mysql_knowledge::request_work::valid_current_request_read;
 use culprit_protocol::{CollectionReadFields, TelemetryStream};
 use culprit_read::FrozenStream;
-use mysql_async::Value;
 use test_support::*;
 
 async fn collect(reader: &mut Read, focus: Option<&NativeRequestOrigin>) -> Result<Captured> {
-    capture_from(
+    current_request(
         reader,
-        &connector(),
+        connector().as_ref(),
         7,
         focus.map(NativeRequestOrigin::as_origin),
         &bounded_budget(&CollectionBudget::default()),
-        PlanRead::None,
     )
     .await
 }
@@ -62,7 +62,7 @@ async fn participant_changes_never_install_the_current_row_or_a_plan_by_numeric_
         assert!(captured.snapshot.observations.is_empty());
         assert!(!captured.snapshot.coverage.complete_scope);
         assert_eq!(captured.snapshot.coverage.state, SourceState::Partial);
-        assert!(captured.plan.plan.is_none());
+        assert!(!captured.has_plan());
     }
 }
 
@@ -133,8 +133,8 @@ async fn known_current_owner_does_not_supply_missing_original_owner_and_session_
     let mut io = reader(after(), Ok(vec![stage(&[])]), statement(&[]));
     let captured = collect(&mut io, Some(&focus)).await.unwrap();
     assert_eq!(captured.snapshot.outcome.binding, FocusedRequestBinding::UnverifiedOriginalScope);
-    let mut io = reader(after(), Ok(vec![stage(&[])]), statement(&[("request_db", Value::NULL)]));
-    io.replies[4] = Ok(vec![statement(&[("request_db", Value::NULL)])]);
+    let mut io = reader(after(), Ok(vec![stage(&[])]), statement(&[("request_db", Value::Null)]));
+    io.replies[4] = Ok(vec![statement(&[("request_db", Value::Null)])]);
     let captured = collect(&mut io, None).await.unwrap();
     assert_eq!(captured.snapshot.observations[0].scope, ActivityScopeBasis::SessionDatabase);
     assert_eq!(captured.snapshot.coverage.state, SourceState::Partial);
@@ -159,7 +159,7 @@ async fn missing_and_foreign_scope_are_not_healthy_empty_or_a_completion_verdict
 async fn maria_stage_events_keep_parent_identity_but_never_project_mysql_only_work_columns() {
     let mut replies = bound(BEFORE, "11.8.9-MariaDB", Some(UID), false, 100, true);
     replies.push(Ok(vec![statement(&[])]));
-    replies.push(Ok(vec![stage(&[("work_completed", Value::NULL), ("work_estimated", Value::NULL)])]));
+    replies.push(Ok(vec![stage(&[("work_completed", Value::Null), ("work_estimated", Value::Null)])]));
     replies.push(Ok(vec![statement(&[])]));
     replies.extend(bound(AFTER, "11.8.9-MariaDB", Some(UID), false, 100, true));
     let mut io = Read::with(replies).with_native_phases().with_query_budget(MAX_SOURCE_QUERIES, 7);
@@ -360,7 +360,7 @@ async fn mariadb_native_live_plan_keeps_operator_points_but_never_sums_stage_com
     for (with_plan, changed) in [(false, false), (true, false), (true, true)] {
         let mut replies = bound(BEFORE, "11.8.9-MariaDB", Some(UID), false, 100, true);
         replies.push(Ok(vec![statement(&[])]));
-        replies.push(Ok(vec![stage(&[("work_completed", Value::NULL), ("work_estimated", Value::NULL)])]));
+        replies.push(Ok(vec![stage(&[("work_completed", Value::Null), ("work_estimated", Value::Null)])]));
         replies.push(Ok(vec![Rec::from_values(vec![("ANALYZE", json.into())])]));
         let changes = if changed { vec![("event_id", 5u64.into())] } else { vec![] };
         replies.push(Ok(vec![statement(&changes)]));

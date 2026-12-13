@@ -14,6 +14,7 @@ use crate::{
     value::Val,
 };
 use culprit_mssql_knowledge::request_work::page_waits::MappedPageIdentity;
+use culprit_mssql_knowledge::session::SqlServerSession;
 
 use culprit_mssql_knowledge::request_work::page_waits::PageWaitResolution;
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
@@ -24,7 +25,10 @@ struct ConnectionRead {
     changed_at: Option<usize>,
 }
 #[async_trait::async_trait]
-impl NativeRead for ConnectionRead {
+impl SqlServerSession for ConnectionRead {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
         self.native.query(sql, parameters, limit).await
     }
@@ -39,6 +43,8 @@ impl NativeRead for ConnectionRead {
         self.native.close().await
     }
 }
+
+impl NativeRead for ConnectionRead {}
 fn reader(
     rows: Vec<ReadResult<Vec<Rec>>>,
     generation: Option<u64>,
@@ -199,7 +205,9 @@ async fn shared_capture_and_final_file_verification_use_the_same_null_preserving
     assert_eq!(row.target.as_ref().unwrap().identity_basis, PageTargetIdentityBasis::LocalTempdbPrimaryFileEpoch);
     assert!(verified.unwrap());
     assert_eq!(reader.query_count(), 18);
-    let Parameter::Text(files) = &reader.io.native.calls.last().unwrap().parameters[0] else { panic!("file roster") };
+    let Parameter::Text(files) = &reader.session().native.calls.last().unwrap().parameters[0] else {
+        panic!("file roster")
+    };
     assert_eq!(files, "<files><file id=\"1\"/></files>");
 }
 

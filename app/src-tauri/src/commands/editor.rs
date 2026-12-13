@@ -108,9 +108,31 @@ pub(crate) async fn prepare_editor_sql(
     lang: AppLang<'_>,
     engine: culprit_model::EngineId,
     sql: String,
-) -> Result<script::PreparedEditorSql> {
+) -> Result<culprit_model::sql::PreparedEditorSql> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
         Ok(script::prepare(&sql, ws.roster().require(&engine)?))
+    })
+    .await
+}
+
+/// Prepare a captured workload statement without opening the connection.
+#[tauri::command]
+pub(crate) async fn prepare_captured_query(
+    ws: Ws<'_>,
+    lang: AppLang<'_>,
+    engine: culprit_model::EngineId,
+    text: String,
+    parameters: Option<String>,
+    compiled: Option<String>,
+) -> Result<culprit_model::sql::CapturedEditorQuery> {
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
+        let engine = ws.roster().require(&engine)?;
+        Ok(culprit_model::sql::prepare_captured_query(
+            &engine.plan_policy(),
+            &text,
+            parameters.as_deref(),
+            compiled.as_deref(),
+        ))
     })
     .await
 }

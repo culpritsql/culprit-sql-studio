@@ -1,11 +1,12 @@
 import { ChevronRight, Search, TriangleAlert } from "lucide-react";
-import { Fragment, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { DEFAULT_ENGINES } from "./defaults.js";
-import { DocdbWork } from "./DocdbWork.js";
-import { cost, count, duration, estRowsForRuns, exact, misestimate, operatorRuns, operatorView, percent, propValue, shortPredicate, t } from "./host.js";
+import { PageServerIoDetails, PlanStorage } from "./engines/panels.js";
+import * as projectedFields from "./engines/properties.js";
+import { cost, count, dataSize, duration, estRowsForRuns, exact, misestimate, operatorRuns, operatorView, percent, propValue, shortPredicate, t } from "./host.js";
 import { OpIcon } from "./OpIcon.js";
 import type { PlanViewerTheme } from "./PlanViewer.js";
-import type { Engine, Plan, PlanInsight, PlanNode, PlanPageServerIoView } from "./types.js";
+import type { Engine, Plan, PlanInsight, PlanNode } from "./types.js";
 
 function warningLabel(warning: string): string {
   switch (warning) {
@@ -28,58 +29,7 @@ function warningLabel(warning: string): string {
   }
 }
 
-const SHOWN = new Set([
-  "PhysicalOp",
-  "LogicalOp",
-  "EstimateRows",
-  "EstimatedRowsRead",
-  "TableCardinality",
-  "EstimatedTotalSubtreeCost",
-  "EstimateCPU",
-  "EstimateIO",
-  "ActualRows",
-  "ActualExecutions",
-  "ActualRowsRead",
-  "ActualLogicalReads",
-  "ActualPhysicalReads",
-  "ActualExecutionMode",
-  "EstimateRebinds",
-  "EstimateRewinds",
-  "OutputList",
-  "Rows Removed by Filter",
-  "Parent Relationship",
-  "Shared Hit Blocks",
-  "Shared Read Blocks",
-  "Shared Dirtied Blocks",
-  "Shared Written Blocks",
-  "Local Hit Blocks",
-  "Local Read Blocks",
-  "Temp Read Blocks",
-  "Temp Written Blocks",
-  "I/O Read Time",
-  "I/O Write Time",
-  "WAL Bytes",
-  "WAL Records",
-  "Workers Planned",
-  "Workers Launched",
-  "Sort Space Used",
-]);
-
-const MAX_PAGE_SERVER_METRICS = 4;
-const MAX_PAGE_SERVER_LIMITATIONS = 2;
-
-function formatKb(kb: number): string {
-  if (kb >= 1024 * 1024) return `${(kb / 1024 / 1024).toFixed(1)}\u00a0GB`;
-  if (kb >= 1024) return `${(kb / 1024).toFixed(kb >= 10 * 1024 ? 0 : 1)}\u00a0MB`;
-  return `${Math.round(kb)}\u00a0KB`;
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024 / 1024).toFixed(1)}\u00a0GB`;
-  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)}\u00a0MB`;
-  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)}\u00a0KB`;
-  return `${Math.round(bytes)}\u00a0B`;
-}
+const SHOWN = new Set<string>(Object.values(projectedFields).flat());
 
 function pageSizeKb(engine?: Engine): number | null {
   return engine ? DEFAULT_ENGINES[engine]?.page_size_kb ?? null : null;
@@ -89,38 +39,7 @@ function formatPages(pages: number, engine?: Engine): string {
   const base = exact(pages);
   const sizeKb = pageSizeKb(engine);
   if (sizeKb == null || pages <= 0) return base;
-  return `${base} (${formatKb(pages * sizeKb)})`;
-}
-
-function optNumber(raw: string | undefined): number | null {
-  if (raw == null || raw.trim() === "") return null;
-  const n = Number(raw);
-  return Number.isFinite(n) && n > 0 ? n : null;
-}
-
-function PageServerIoDetails({ view }: { view: PlanPageServerIoView }) {
-  return (
-    <details className="nd-all nd-page-server">
-      <summary>
-        <ChevronRight size={13} className="chev" aria-hidden="true" /> {t("view.plan_page_server_io.title")}
-      </summary>
-      <div className="nd-card nd-page-server-body">
-        <dl>
-          {view.metrics.slice(0, MAX_PAGE_SERVER_METRICS).map((metric) => (
-            <Fragment key={metric.key || metric.label}>
-              <dt>{metric.label}</dt>
-              <dd>{metric.text ?? t("view.plan_page_server_io.unknown")}</dd>
-            </Fragment>
-          ))}
-        </dl>
-        {view.limitations.slice(0, MAX_PAGE_SERVER_LIMITATIONS).map((limitation) => (
-          <p className="nd-page-server-limit muted" key={limitation}>
-            {limitation}
-          </p>
-        ))}
-      </div>
-    </details>
-  );
+  return `${base} (${dataSize(pages * sizeKb, "kb")})`;
 }
 
 function ratio(plan: Plan | undefined, n: PlanNode) {
@@ -167,13 +86,9 @@ export function NodeDetails({
       .filter(([k, v]) => !q || k.toLowerCase().includes(q) || v.toLowerCase().includes(q))
       .sort(([a], [b]) => a.localeCompare(b));
   }, [node, filter]);
-  const cpu = Number(node.props.EstimateCPU ?? NaN);
-  const io = Number(node.props.EstimateIO ?? NaN);
-  const split = Number.isFinite(cpu) && Number.isFinite(io) && cpu + io > 0 ? cpu / (cpu + io) : null;
-  const removed = node.props["Rows Removed by Filter"];
+  const split = node.facts.estimated_cpu_share;
+  const removed = node.facts.rows_removed_by_filter;
   const executions = operatorRuns(plan, node) ?? 0;
-  const pageServerIo = operatorView(plan, node)?.page_server_io;
-  const metrics = plan?.native?.engine === "yugabyte" ? plan.native.facts.nodes?.[String(node.id)] : undefined;
 
   const rt = node.runtime;
   const logicalReads = rt?.logical_reads ?? null;
@@ -185,9 +100,9 @@ export function NodeDetails({
   const heapFetches = node.facts.heap_fetches != null && node.facts.heap_fetches > 0 ? node.facts.heap_fetches : null;
   const sortSpaceKb = node.facts.sort_space_kb != null && node.facts.sort_space_kb > 0 ? node.facts.sort_space_kb : null;
   const diskUsageKb = node.facts.disk_usage_kb != null && node.facts.disk_usage_kb > 0 ? node.facts.disk_usage_kb : null;
-  const ioReadMs = optNumber(node.props["I/O Read Time"]);
-  const ioWriteMs = optNumber(node.props["I/O Write Time"]);
-  const walBytes = optNumber(node.props["WAL Bytes"]);
+  const ioReadMs = node.facts.io_read_ms;
+  const ioWriteMs = node.facts.io_write_ms;
+  const walBytes = node.facts.wal_bytes;
   const execMode = node.facts.actual_execution_mode ?? null;
 
   const hasIoCard =
@@ -251,7 +166,7 @@ export function NodeDetails({
         </ul>
       )}
 
-      <DocdbWork metrics={metrics} basis="loop" />
+      <PlanStorage plan={plan} nodeId={node.id} />
       <div className="nd-grid">
         {(node.seek_predicate || node.predicate) && (
           <section className="nd-card wide">
@@ -296,10 +211,10 @@ export function NodeDetails({
                   <dd>{exact(node.rows_read)}</dd>
                 </>
               )}
-              {removed && (
+              {removed != null && (
                 <>
                   <dt>{t("ui.node_details.filtered_out")}</dt>
-                  <dd>{propValue(removed)}</dd>
+                  <dd>{exact(removed)}</dd>
                 </>
               )}
               {node.table_rows != null && (
@@ -389,13 +304,13 @@ export function NodeDetails({
               {sortSpaceKb != null && (
                 <>
                   <dt>{t("ui.node_details.sort_memory")}</dt>
-                  <dd>{formatKb(sortSpaceKb)}</dd>
+                  <dd>{dataSize(sortSpaceKb, "kb")}</dd>
                 </>
               )}
               {diskUsageKb != null && sortSpaceKb == null && (
                 <>
                   <dt>{t("ui.node_details.work_memory")}</dt>
-                  <dd>{formatKb(diskUsageKb)}</dd>
+                  <dd>{dataSize(diskUsageKb, "kb")}</dd>
                 </>
               )}
               {heapFetches != null && (
@@ -425,7 +340,7 @@ export function NodeDetails({
               {walBytes != null && (
                 <>
                   <dt>{t("ui.node_details.wal_bytes")}</dt>
-                  <dd>{formatBytes(walBytes)}</dd>
+                  <dd>{dataSize(walBytes, "bytes")}</dd>
                 </>
               )}
               {execMode != null && (
@@ -505,7 +420,7 @@ export function NodeDetails({
         )}
       </div>
 
-      {pageServerIo && <PageServerIoDetails key={node.id} view={pageServerIo} />}
+      <PageServerIoDetails key={node.id} operator={operatorView(plan, node)} />
 
       {Object.keys(node.props).length > 0 && (
         <details className="nd-all">

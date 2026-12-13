@@ -1,4 +1,5 @@
 use super::*;
+use crate::read::ReadError;
 use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
@@ -7,6 +8,7 @@ use culprit_model::{
     MeasurementScope,
     native_counters::{CounterUnit, MeasurementValue},
 };
+use culprit_protocol::CollectionStop;
 
 pub(crate) fn row() -> Rec {
     Rec::of(&[
@@ -45,7 +47,7 @@ async fn shared_gateway_policy_is_exact_and_never_becomes_a_database_allocation_
     assert_eq!(signal.measurement_scope, Some(MeasurementScope::Server));
     assert_eq!(signal.status, culprit_model::resources::SignalStatus::Info);
     assert_eq!(signal.value, 2.0);
-    assert!(signal.healthy.unwrap().contains("ownership"));
+    assert!(signal.healthy_message.unwrap().render().contains("ownership"));
     assert_eq!(reader.calls.len(), 1);
     let restored = CompilerGatewayFacts::from_counters(&first_counters).unwrap();
     assert_eq!(restored.threshold_bytes, Some(9_007_199_254_740_993));

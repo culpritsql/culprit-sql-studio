@@ -1,0 +1,20 @@
+/** These native fields have dedicated rows in the selected operator. */
+export const projectedFields = [
+  "Rows Removed by Filter",
+  "Parent Relationship",
+  "Shared Hit Blocks",
+  "Shared Read Blocks",
+  "Shared Dirtied Blocks",
+  "Shared Written Blocks",
+  "Local Hit Blocks",
+  "Local Read Blocks",
+  "Temp Read Blocks",
+  "Temp Written Blocks",
+  "I/O Read Time",
+  "I/O Write Time",
+  "WAL Bytes",
+  "WAL Records",
+  "Workers Planned",
+  "Workers Launched",
+  "Sort Space Used",
+] as const;

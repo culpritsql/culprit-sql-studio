@@ -45,7 +45,7 @@ impl Drop for Probe {
 }
 
 #[async_trait]
-impl Provider for Probe {
+impl culprit_core::ProviderReads for Probe {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(self.engine)).unwrap()
     }
@@ -60,6 +60,10 @@ impl Provider for Probe {
     async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         Err(Error::new(ErrorCode::Unsupported, "probe only"))
     }
+}
+
+#[async_trait]
+impl Provider for Probe {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         Err(Error::new(ErrorCode::Unsupported, "probe only"))
     }

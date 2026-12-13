@@ -102,7 +102,7 @@ async fn start_actor(fixture: &mut Fixture) -> Result<Actor> {
             client.simple_query(ACTOR_SETUP_SQL).await.map_err(map_error)?.into_results().await.map_err(map_error)?;
         let mut rows = setup.iter().flatten();
         let original = rows.next().ok_or_else(|| invalid("native fixture setup returned no identity"))?;
-        let actor = Actor::decode(&Rec::from_row(original))?;
+        let actor = Actor::decode(&crate::value::from_tds(original))?;
         if rows.next().is_some() {
             return Err(invalid("native fixture setup returned more than its one identity row"));
         }
@@ -111,7 +111,7 @@ async fn start_actor(fixture: &mut Fixture) -> Result<Actor> {
             client.simple_query(ACTOR_WAIT_SQL).await.map_err(map_error)?.into_results().await.map_err(map_error)?;
         let mut rows = waited.iter().flatten();
         let completed = rows.next().ok_or_else(|| invalid("native fixture returned no completion"))?;
-        let completed = integer(&Rec::from_row(completed), "completed")?;
+        let completed = integer(&crate::value::from_tds(completed), "completed")?;
         if rows.next().is_some() {
             return Err(invalid("native fixture returned more than one completion row"));
         }
@@ -165,13 +165,14 @@ fn native_temporary_object_ids_can_be_negative_without_losing_application_scope(
 }
 
 fn reader(fixture: &Fixture, readiness_remaining: Option<Duration>) -> Result<ActivityReader> {
-    let mut budget = crate::page_waits::bounded_budget(&CollectionBudget::default());
+    let mut budget =
+        culprit_mssql_knowledge::request_work::page_waits::budget::bounded_budget(&CollectionBudget::default());
     if let Some(remaining) = readiness_remaining {
         let milliseconds = u32::try_from(remaining.as_millis()).unwrap_or(u32::MAX);
         budget.total_timeout_ms = budget.total_timeout_ms.min(milliseconds);
         budget.statement_timeout_ms = budget.statement_timeout_ms.min(budget.total_timeout_ms);
     }
-    ActivityReader::open(
+    crate::activity::open(
         fixture.pool.as_ref().ok_or_else(|| invalid("owned application pool was absent"))?.clone(),
         ReadOptions { budget, identity: IdentityDetail::Endpoint },
         "127.0.0.1".into(),
@@ -303,7 +304,7 @@ async fn map_shared_allocation_pages(fixture: &Fixture, actor: &Actor) -> Result
                 .retain_file(last.file_epoch.as_ref().ok_or_else(|| invalid("native file epoch was absent"))?)?;
             targets.push(target);
         }
-        if !reader.verify_page_wait_context(&PageWaitGuard(checked)).await? {
+        if !reader.verify_page_wait_context(&PageWaitGuard::from_fixture(checked)).await? {
             return Err(invalid(
                 "native shared tempdb database, selected file or process epoch failed final verification",
             ));
@@ -316,7 +317,7 @@ async fn map_shared_allocation_pages(fixture: &Fixture, actor: &Actor) -> Result
 
 async fn settle_reader<T>(reader: &mut ActivityReader, result: Result<T>, expected_queries: u32) -> Result<T> {
     let shutdown = reader.close().await;
-    let metrics = reader.source_metrics().ok_or_else(|| invalid("native page reader metrics were absent"))?;
+    let metrics = reader.session().source_metrics().ok_or_else(|| invalid("native page reader metrics were absent"))?;
     if shutdown != SourceShutdown::Quiescent
         || metrics.has_unconfirmed_work(culprit_read::ClientReadMetrics::has_unconfirmed_work)
         || metrics.client.untracked_tasks != 0

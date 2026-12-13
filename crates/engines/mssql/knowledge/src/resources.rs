@@ -1,4 +1,5 @@
 //! One native field projection per source, shared by scans, admission and retained-history capture.
+pub mod reads;
 pub const MSSQL_SCHEDULER_OBJECT: &str = "sys.dm_os_schedulers";
 pub const MSSQL_MEMORY_CLERK_OBJECT: &str = "sys.dm_os_memory_clerks";
 
@@ -106,7 +107,7 @@ impl HistoryTable {
 /// Inventory counts say whether an exact retained window can be read, independently of any sample value.
 pub fn retention_counts(row: &crate::row::NativeRow, maximum: u32) -> culprit_model::Result<(u32, i64)> {
     use crate::row::{integer, invalid_data};
-    let selected = u32::try_from(integer(row, "selected_count")?).map_err(|_| invalid_data())?;
+    let selected = crate::row::narrow::<u32>(integer(row, "selected_count")?)?;
     let retained = integer(row, "retained_count")?;
     if retained > i64::from(maximum) {
         return Err(culprit_protocol::CollectionStop::RowLimit.error());

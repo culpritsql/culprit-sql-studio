@@ -1,0 +1,63 @@
+//! Script the native replies, notices, and statement order without a wire driver.
+use culprit_model::Result;
+use culprit_protocol::text_query::{ArrayParameter, NoticeRead, QueryRead, Row};
+use std::collections::VecDeque;
+pub(super) const NODE: &str = "3d2d9e10555b4ae2a683a8402505e416";
+pub(super) const OTHER_NODE: &str = "3d2d9e10555b4ae2a683a8402505e417";
+pub(super) const BACKEND: &str = "2020-01-01T05:30:00.000001Z";
+pub(super) const REQUEST: &str = "2020-01-01T05:59:00.000002Z";
+pub(super) const NOW: &str = "2020-01-01T06:00:00.000003Z";
+
+#[derive(Default)]
+pub(super) struct Reader {
+    pub notices: u64,
+    pub replies: VecDeque<Result<Vec<Row>>>,
+    pub calls: Vec<String>,
+    pub replace_after: Option<usize>,
+}
+#[async_trait::async_trait]
+impl QueryRead for Reader {
+    fn connection_generation(&self) -> Option<u64> {
+        self.replace_after.map(|call| if self.calls.len() >= call { 2 } else { 1 })
+    }
+
+    async fn query(&mut self, sql: &str, _: usize) -> Result<Vec<Row>> {
+        self.calls.push(sql.into());
+        self.replies.pop_front().expect("unexpected extra dispatch")
+    }
+
+    async fn query_array_rows(&mut self, sql: &str, _: ArrayParameter, limit: usize) -> Result<Vec<Row>> {
+        self.query(sql, limit).await
+    }
+}
+impl NoticeRead for Reader {
+    fn notices(&self) -> u64 {
+        self.notices
+    }
+}
+
+pub(super) fn row(fields: &[(&str, Option<&str>)]) -> Row {
+    Row::from_fields(fields.iter().map(|(key, value)| ((*key).into(), value.map(str::to_owned))))
+}
+pub(super) fn context(node: &str, started: &str) -> Vec<Result<Vec<Row>>> {
+    vec![
+        Ok(vec![row(&[
+            ("version", Some("PostgreSQL 15.2-YB-2025.2.0.0-b0")),
+            ("compatibility", Some("150002")),
+            ("database", Some("shop")),
+            ("oid", Some("42")),
+            ("now", Some(NOW)),
+            ("started", Some(started)),
+            ("global_views", Some("f")),
+            ("statement_schema", None),
+            ("statement_info", Some("f")),
+            ("cluster_statements", Some("f")),
+            ("metrics", Some("f")),
+            ("rpc_metrics", Some("f")),
+            ("role_oid", Some("10")),
+            ("all_stats", Some("t")),
+        ])]),
+        Ok(vec![row(&[("node", Some(node))])]),
+        Ok(vec![row(&[("backend", Some("777"))])]),
+    ]
+}

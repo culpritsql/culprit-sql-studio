@@ -677,7 +677,7 @@ async fn retained_error_log_metadata_is_shared_bounded_and_message_free() {
     let rows = reader
         .read(
             &error_log::query(),
-            vec![mysql_async::Value::UInt((error_log::MAX_ROWS + 1) as u64)],
+            vec![crate::rows::Value::UInt((error_log::MAX_ROWS + 1) as u64)],
             error_log::MAX_ROWS + 1,
         )
         .await
@@ -693,7 +693,7 @@ async fn retained_error_log_metadata_is_shared_bounded_and_message_free() {
     let expected_clock = native::one(
         &mut reader,
         "SELECT DATE_FORMAT(FROM_UNIXTIME(?), '%Y-%m-%dT%H:%i:%s.%fZ') AS native_utc",
-        vec![mysql_async::Value::from(format!("{}.{:06}", micros / 1_000_000, micros % 1_000_000))],
+        vec![crate::rows::Value::from(format!("{}.{:06}", micros / 1_000_000, micros % 1_000_000))],
     )
     .await
     .unwrap();
@@ -889,7 +889,7 @@ async fn session_allocations_are_shared_bounded_and_context_only() {
 
 async fn session_memory_actor_ready(reader: &mut ReadSession, actor_id: &str, nonce: &str) -> Result<()> {
     use crate::read::QueryRead;
-    use mysql_async::Value;
+    use crate::rows::Value;
     use std::time::Duration;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     loop {
@@ -915,18 +915,18 @@ async fn session_memory_actor_ready(reader: &mut ReadSession, actor_id: &str, no
 
 #[test]
 fn digest_decoder_preserves_missing_and_oversized_text_without_a_replacement() {
-    use mysql_async::Value;
+    use crate::rows::Value;
     for (bytes, reason) in
-        [(Value::NULL, PayloadUnavailable::Missing), (Value::UInt(1025), PayloadUnavailable::Oversized)]
+        [(Value::Null, PayloadUnavailable::Missing), (Value::UInt(1025), PayloadUnavailable::Oversized)]
     {
         let row = crate::rows::Rec::from_values(vec![
             ("schema_name", "shop".into()),
             ("digest", "0123456789abcdef0123456789abcdef".into()),
-            ("sql_text", Value::NULL),
+            ("sql_text", Value::Null),
             ("source_text_bytes", bytes.clone()),
         ]);
         let native = native::statements::definition(&row, "shop", 1024, crate::fixture_owner().grammar()).unwrap();
         assert_eq!(native.sql, DefinitionPayload::Unavailable { reason });
-        assert_eq!(native.source_text_bytes.as_deref(), (bytes != Value::NULL).then_some("1025"));
+        assert_eq!(native.source_text_bytes.as_deref(), (bytes != Value::Null).then_some("1025"));
     }
 }

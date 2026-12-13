@@ -3,6 +3,7 @@ import { useMemo, type ReactNode } from "react";
 import type { QueryStat, Workload } from "../lib/report-workload";
 import type { Timeline } from "../gen/Timeline";
 import { count, duration } from "../lib/format";
+import { svgPoint } from "../lib/svg";
 import { t } from "../lib/i18n";
 import { workloadSource } from "../lib/rates";
 import { slot, withElements } from "../lib/message-parts";
@@ -211,7 +212,7 @@ function linePath(points: (number | null)[], b: Bucket[], x: (t: number) => numb
       return;
     }
     const mid = (bucket.start + bucket.end) / 2;
-    d += `${open ? "L" : "M"}${x(mid).toFixed(1)},${y(v).toFixed(1)}`;
+    d += `${open ? "L" : "M"}${svgPoint(x(mid), y(v))}`;
     open = true;
   });
   return d;

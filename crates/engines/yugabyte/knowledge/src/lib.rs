@@ -12,6 +12,7 @@ pub mod evidence;
 pub mod evidence_rules;
 pub mod hints;
 pub mod maintenance_progress;
+pub mod reads;
 pub mod retries;
 pub mod retry_check;
 pub mod settings;

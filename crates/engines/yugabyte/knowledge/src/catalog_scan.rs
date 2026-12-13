@@ -303,12 +303,19 @@ pub enum OriginalRelation {
 
 pub struct OriginalCatalogRow {
     pub identity: culprit_model::NativeIdentity,
-    pub object_type: &'static str,
+    pub relation: OriginalRelation,
     pub properties: BTreeMap<String, String>,
     pub estimate: Option<f64>,
 }
 
 impl OriginalRelation {
+    pub fn object_type(self) -> &'static str {
+        match self {
+            Self::Table => "docdb-table",
+            Self::Index => "docdb-index",
+        }
+    }
+
     pub fn sql(self, limit: usize) -> String {
         match self {
             Self::Table=>format!("SELECT c.oid::text AS native_id,
@@ -351,11 +358,11 @@ impl OriginalRelation {
         let identity = culprit_model::NativeIdentity::new(c.text("native_id")?)
             .qualified("database_oid", database_oid.to_string());
         let properties = relation_properties(self, row)?;
-        let (object_type, estimate) = match self {
-            Self::Table => ("docdb-table", c.finite("row_estimate")?.filter(|estimate| *estimate >= 0.0)),
-            Self::Index => ("docdb-index", None),
+        let estimate = match self {
+            Self::Table => c.finite("row_estimate")?.filter(|estimate| *estimate >= 0.0),
+            Self::Index => None,
         };
-        Ok(OriginalCatalogRow { identity, object_type, properties, estimate })
+        Ok(OriginalCatalogRow { identity, relation: self, properties, estimate })
     }
 }
 
@@ -409,20 +416,20 @@ pub fn project_archived_index(
     filter: Option<String>,
     columns: &BTreeMap<(String, u32), String>,
 ) -> Option<IndexStat> {
-    use crate::family::catalog as family_catalog;
+    use crate::family::{catalog as family_catalog, retained_catalog::recorded_flag};
     let index_name = properties.get("name").cloned().unwrap_or_default();
     let (key_cols, include_cols) = crate::family::retained_catalog::IndexColumns {
         attributes: properties.get("key_numbers")?,
-        key_count: properties.get("key_count").map(String::as_str),
-        attribute_count: properties.get("attribute_count").map(String::as_str),
-        options: properties.get("options").map(String::as_str),
+        key_count: properties.get("key_count")?,
+        attribute_count: Some(properties.get("attribute_count")?),
+        options: properties.get("options")?,
         expression_digest: properties.get("expression_md5").map(String::as_str),
     }
-    .resolve(table_oid, &index_name, columns)?;
-    let primary = properties.get("primary").is_some_and(|v| matches!(v.as_str(), "t" | "true"));
-    let unique = properties.get("unique").is_some_and(|v| matches!(v.as_str(), "t" | "true"));
-    let ready = properties.get("ready").is_some_and(|v| matches!(v.as_str(), "t" | "true"));
-    let valid = properties.get("valid").is_some_and(|v| matches!(v.as_str(), "t" | "true"));
+    .resolve(table_oid, columns)?;
+    let primary = recorded_flag(properties, "primary")?;
+    let unique = recorded_flag(properties, "unique")?;
+    let ready = recorded_flag(properties, "ready")?;
+    let valid = recorded_flag(properties, "valid")?;
     let schema = properties.get("schema_name").cloned().unwrap_or_default();
     let table = properties.get("table_name").cloned().unwrap_or_default();
     let opclasses = family_catalog::archived_index_opclasses(properties, key_cols.len());
@@ -457,18 +464,13 @@ pub fn project_archived_index(
     })
 }
 
-pub struct ArchivedTable {
-    pub table: TableStat,
-    pub recorded_primary_key: bool,
-}
-
 /// A retained catalog identifies the logical table. It cannot supply any counter absent from the capture.
-pub fn project_archived_table(props: &BTreeMap<String, String>, estimated_rows: Option<f64>) -> Option<ArchivedTable> {
-    let schema = props.get("schema_name").cloned().unwrap_or_default();
-    let name = props.get("name").cloned().filter(|name| !name.is_empty())?;
-    let has_pk = props.get("has_pk").is_some_and(|v| matches!(v.as_str(), "t" | "true"));
+fn project_archived_table(props: &BTreeMap<String, String>, estimated_rows: Option<f64>) -> Option<TableStat> {
+    let schema = props.get("schema_name").filter(|name| !name.is_empty())?.clone();
+    let name = props.get("name").filter(|name| !name.is_empty())?.clone();
+    let has_pk = crate::family::retained_catalog::recorded_flag(props, "has_pk")?;
     let kind = Some(if props.get("kind").is_some_and(|k| k == "p") { "partitioned".into() } else { "docdb".into() });
-    let table = TableStat {
+    Some(TableStat {
         schema,
         name,
         kind,
@@ -498,8 +500,7 @@ pub fn project_archived_table(props: &BTreeMap<String, String>, estimated_rows: 
         storage: None,
         partition_of: props.get("partition_of").cloned(),
         counters_since: None,
-    };
-    Some(ArchivedTable { table, recorded_primary_key: props.contains_key("has_pk") })
+    })
 }
 
 /// Project validation evidence under the native inheritance rules for this catalog.

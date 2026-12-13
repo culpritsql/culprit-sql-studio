@@ -15,6 +15,7 @@ use culprit_model::Result;
 use culprit_mssql_knowledge::request_work::page_waits::capture::ActivityRequestSelector;
 #[cfg(feature = "native-test-support")]
 use culprit_mssql_knowledge::request_work::page_waits::capture::PagePopulation;
+use culprit_mssql_knowledge::session::SqlServerSession;
 #[cfg(feature = "native-test-support")]
 use culprit_protocol::CollectionBudget;
 use culprit_protocol::{CollectionStop, SourceShutdown};
@@ -52,7 +53,18 @@ struct GatedRead<R> {
     original_requests: Vec<ActivityRequestSelector>,
 }
 #[async_trait::async_trait]
-impl<R: NativeRead> NativeRead for GatedRead<R> {
+impl<R: NativeRead> SqlServerSession for GatedRead<R> {
+    fn observe_session_work(&mut self, observation: Observation) {
+        if self.pause.is_some() {
+            match &observation {
+                Observation::Point(_) => self.preparation = Preparation::Observed,
+                Observation::Unavailable(_) => self.preparation = Preparation::Unavailable,
+                Observation::Started => {}
+            }
+        }
+        self.inner.observe_session_work(observation);
+    }
+
     fn engine(&self) -> culprit_model::ResolvedEngine {
         self.inner.engine()
     }
@@ -85,22 +97,15 @@ impl<R: NativeRead> NativeRead for GatedRead<R> {
     fn connection_generation(&self) -> Option<u64> {
         self.inner.connection_generation()
     }
-    fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
-        self.inner.source_metrics()
-    }
-    fn observe_session_work(&mut self, observation: Observation) {
-        if self.pause.is_some() {
-            match &observation {
-                Observation::Point(_) => self.preparation = Preparation::Observed,
-                Observation::Unavailable(_) => self.preparation = Preparation::Unavailable,
-                Observation::Started => {}
-            }
-        }
-        self.inner.observe_session_work(observation);
-    }
     async fn close(&mut self) -> SourceShutdown {
         self.pause.take();
         self.inner.close().await
+    }
+}
+
+impl<R: NativeRead> NativeRead for GatedRead<R> {
+    fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
+        self.inner.source_metrics()
     }
 }
 

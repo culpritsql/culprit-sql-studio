@@ -58,6 +58,11 @@ class StagePlanViewerRepoTests(unittest.TestCase):
         (template / "workflows/ci.yml").write_text("name: CI\n")
         (template / "workflows/publish.yml").write_text("name: Publish\n")
 
+        for component in ("PlanViewer", "PlanDiffViewer", "DeadlockViewer", "engines/fixture/ExtendedEventsViewer"):
+            module = package / "src" / f"{component}.tsx"
+            module.parent.mkdir(parents=True, exist_ok=True)
+            module.write_text(f"export function {module.stem}() {{ return null; }}\n")
+
         files = {
             "index.js": b"export {};\n",
             "index.d.ts": b"export {};\n",
@@ -68,13 +73,15 @@ class StagePlanViewerRepoTests(unittest.TestCase):
             "PlanDiffViewer.d.ts": b"export declare function PlanDiffViewer(): null;\n",
             "DeadlockViewer.js": b"export function DeadlockViewer() { return null; }\n",
             "DeadlockViewer.d.ts": b"export declare function DeadlockViewer(): null;\n",
-            "ExtendedEventsViewer.js": b"export function ExtendedEventsViewer() { return null; }\n",
-            "ExtendedEventsViewer.d.ts": b"export declare function ExtendedEventsViewer(): null;\n",
+            "engines/fixture/ExtendedEventsViewer.js": b"export function ExtendedEventsViewer() { return null; }\n",
+            "engines/fixture/ExtendedEventsViewer.d.ts": b"export declare function ExtendedEventsViewer(): null;\n",
             "THIRD-PARTY-LICENSES.txt": b"Third-party notices\n",
             "models/Plan.d.ts": b"export type Plan = unknown;\n",
         }
         for rel, content in files.items():
-            (package / "pkg" / rel).write_bytes(content)
+            target = package / "pkg" / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
 
         report = {
             "target": "es2022-react-esm",
@@ -107,9 +114,41 @@ class StagePlanViewerRepoTests(unittest.TestCase):
         self.assertEqual(manifest["version"], "0.5.6")
         self.assertTrue((self.out / "assets/hero-dark.png").is_file())
         self.assertFalse((self.out / ".github").exists())
+        for directory, extension in (("src", "tsx"), ("pkg", "js"), ("pkg", "d.ts")):
+            module = f"{directory}/engines/fixture/ExtendedEventsViewer.{extension}"
+            self.assertEqual((self.root / "packages/culprit-plan-viewer" / module).read_bytes(),
+                             (self.out / module).read_bytes())
 
         report_text = (self.out / "pkg/build-report.json").read_text()
         self.assertNotIn("/Users/", report_text)
+
+    def test_seed_includes_the_owned_source_tree_without_compiled_files(self) -> None:
+        stage_repository(self.out, root=self.root, include_pkg=False)
+        self.assertTrue((self.out / "src/engines/fixture/ExtendedEventsViewer.tsx").is_file())
+        self.assertFalse((self.out / "pkg").exists())
+
+    def test_unowned_module_and_incomplete_module_pair_are_refused(self) -> None:
+        directory = self.root / "packages/culprit-plan-viewer/pkg/engines/fixture"
+        unowned = directory / "Extra.d.ts"
+        unowned.write_text("export {};")
+        with self.assertRaisesRegex(RuntimeError, "unexpected artifact.*Extra"):
+            stage_repository(self.out, root=self.root)
+        unowned.unlink()
+        (directory / "ExtendedEventsViewer.d.ts").unlink()
+        with self.assertRaisesRegex(RuntimeError, "missing required.*ExtendedEventsViewer"):
+            stage_repository(self.out, root=self.root)
+
+    def test_symlinked_source_is_refused_even_when_seeding(self) -> None:
+        src = self.root / "packages/culprit-plan-viewer/src"
+        (src / "engines/fixture/Linked.ts").symlink_to(src / "index.ts")
+        with self.assertRaisesRegex(RuntimeError, "symlinked"):
+            stage_repository(self.out, root=self.root, include_pkg=False)
+
+    def test_duplicate_source_for_a_single_output_is_refused(self) -> None:
+        source = self.root / "packages/culprit-plan-viewer/src/engines/fixture/ExtendedEventsViewer.ts"
+        source.write_text("export {};")
+        with self.assertRaisesRegex(RuntimeError, "ambiguous viewer module"):
+            stage_repository(self.out, root=self.root)
 
     def test_change_detection_ignores_build_report_metadata_churn(self) -> None:
         stage_repository(self.out, root=self.root, include_pkg=True, include_workflows=False)

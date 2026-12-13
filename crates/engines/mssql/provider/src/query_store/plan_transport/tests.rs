@@ -1,6 +1,13 @@
 use super::*;
-use crate::{query_store::payload::Payload, read::value_bytes};
+use crate::query_store::payload::Payload;
+use crate::{
+    read::Parameter,
+    value::{Rec, Val},
+};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
+use culprit_mssql_knowledge::query_store::reads::plan_transport::{
+    COMPRESS_FROM_BYTES, ENCODED_COLUMN, PlanColumn, Transfer,
+};
 use flate2::{Compression, write::GzEncoder};
 use std::io::Write;
 
@@ -25,7 +32,7 @@ fn wire_row(column: &str, value: Val, size: usize) -> Rec {
 
 fn restore(row: &mut Rec, limit: usize) -> Result<()> {
     let parameters = [Parameter::Text("<ids/>".into()), Parameter::Integer(limit as i64)];
-    Decoder::for_columns(row.columns().map(|(name, _)| name), &parameters)?.unwrap().decode(row)
+    PlanColumn::for_columns(row.columns().map(|(name, _)| name), &parameters)?.unwrap().restore(row, inflate)
 }
 
 #[test]
@@ -44,12 +51,12 @@ fn original_plan_text_read_accounting_and_redacted_evidence_are_identical_across
         let wire = if n >= COMPRESS_FROM_BYTES { gzip(&bytes) } else { bytes };
         let mut restored = wire_row(ENCODED_COLUMN, Val::Bytes(wire), n);
         restore(&mut restored, n).unwrap();
-        assert_eq!(value_bytes(&old), value_bytes(&restored));
+        assert_eq!(old.value_bytes(), restored.value_bytes());
         let plan = Payload::read(&restored, Some(n), n).unwrap();
         assert_eq!(plan.text(), Some(xml.as_str()));
         let archived = culprit_mssql_knowledge::request_work::original::redact_showplan_payload_in(
             plan.text().unwrap(),
-            crate::native_owner().grammar(),
+            crate::DRIVER.owner().grammar(),
         );
         // The historical Showplan redactor masks the two SQL strings and copies the
         // surrounding markup and spaces verbatim. The digests are of those expected UTF-8 bytes.
@@ -176,7 +183,7 @@ async fn native_plan_transfer_restores_sql_server_utf16_and_gzip_before_budgetin
             let rows =
                 session.query(&sql, vec![Parameter::Text(raw.clone()), Parameter::Integer(n as i64)], 1).await.unwrap();
             assert_eq!(rows.len(), 1);
-            charges.push(value_bytes(&rows[0]));
+            charges.push(rows[0].value_bytes());
             assert_eq!(Payload::read(&rows[0], Some(n), n).unwrap().text(), Some(raw.as_str()));
         }
         assert_eq!(charges[0], charges[1]);

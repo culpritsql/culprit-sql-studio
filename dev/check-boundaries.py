@@ -13,11 +13,13 @@ import tomllib
 from collections import Counter
 from pathlib import Path
 
+from boundary_driver_reads import verify_driver_reads
+from boundary_pgwire import verify_pgwire_drivers
 from boundary_rust import (
     ATTR, BRACES, BRACKETS, DECL, FOLLOWING_ATTRIBUTE, MOD, PARENTHESES, PATH, PATH_ATTR, RUST_TOKENS, TEST_ATTR, USE,
     RustNames, RustSources, after_balanced, blank_ranges, comma_separated, containing_block, import_paths, item_end,
     manifest_site, mask_tokens, module_item_surface, module_surface, modules_in_file, path_parts, production_source,
-    without_doc_attributes,
+    rust_ascii_string, rust_string_literals, without_doc_attributes,
 )
 from boundary_secrets import ACCESS_METHODS, GRAPH_LIMIT, secret_access_ceilings, verify_secret_holders
 from boundary_test_home import verify_test_workspaces
@@ -25,7 +27,7 @@ from boundary_typescript import TypeScriptSource
 from browser_inputs import BrowserInputs, export_map
 from catalog import BROWSER_CATALOG_RAW, browser_catalog_source_dirs
 import catalog_ownership
-import clickhouse_safety_inputs
+import driver_safety_inputs
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -116,7 +118,8 @@ PORTABLE_FORBIDDEN = (FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD |
                       {"culprit-core", "culprit-auth", "culprit-http", "culprit-process", "process-wrap", "culprit-read", "culprit-admission", "culprit-evidence", "culprit-synthesis", "culprit-warehouse", "culprit-workspace", "culprit-checks"})
 WASM_MODEL_ROOTS = {"Plan", "PlanDiff", "Deadlock", "Engine", "CompareContext", "ExportFile", "ExportFormat",
                     "ExportOptions", "ExtendedEventsBatch", "ExtendedEventsFormat", "NativeLogLimits", "Error",
-                    "PlanFormat", "PlanRule", "PortablePlan", "AnyNativePlan"}
+                    "PlanFormat", "PlanRule", "PortablePlan", "AnyNativePlan",
+                    "TablePreviewOptions", "PreparedEditorSql", "CapturedEditorQuery", "EditorPreview"}
 FOUNDATION_LAYERS = {
     "culprit-model": {"culprit-engine-owners-derive"},
     "culprit-http": {"culprit-model"},
@@ -1140,14 +1143,25 @@ SNAPSHOT_BINDER = re.compile(r"\bfn\s+(\w+)\s*\([^{};]*\)\s*->\s*SnapshotDataset
 NATIVE_REGISTRATION = re.compile(r'\bRegistration::(snapshot|baseline|investigation)\s*\(\s*"([^"]+)"\s*,')
 
 
-def native_dataset_bindings(host, provider):
+def catalog_definition_arms(model):
+    converter = re.search(r"\bimpl From<(?:\w+::)*CatalogDefinitionKind> for SnapshotDataset\s*\{", model)
+    if not converter:
+        return ""
+    end = after_balanced(model, converter.end(), BRACES, "{")
+    return rust_function_body(model[converter.end():end - 1], "from")
+
+
+def native_dataset_bindings(host, provider, model=""):
     """Only credit host bindings that the provider actually calls."""
     variants = {}
     for method in SNAPSHOT_BINDER.finditer(host):
         if not re.search(rf"\b{method[1]}\s*\(", provider):
             continue
         end = after_balanced(host, method.end(), BRACES, "{")
-        for arm in NATIVE_DATASET_ARM.finditer(host, method.end(), end):
+        mapping = host[method.end():end]
+        if re.search(r"\b\w+::Catalog\((\w+)\)\s*=>\s*\1\.into\(\)", mapping):
+            mapping += "\n" + catalog_definition_arms(model)
+        for arm in NATIVE_DATASET_ARM.finditer(mapping):
             for selector in re.findall(r"::(\w+)", arm[1]):
                 variants.setdefault(selector, set()).add(arm[2])
     for source, target in re.findall(r"\bSelf::(\w+)\s*=>\s*\w+::(\w+)\s*,", provider):
@@ -1215,6 +1229,62 @@ def installed_telemetry_delegates(routes, syntax, provider, rust):
     return captures, paged_captures
 
 
+def recipe_module(root, engine, rust, path):
+    """Follow a driver's Knowledge import, never an unrelated declaration in the same engine."""
+    if not path or path[0] != f"culprit_{engine}_knowledge":
+        return ""
+    source = (root / "crates/engines" / engine / "knowledge/src").joinpath(*path[1:]).with_suffix(".rs")
+    return rust.read(source).code if source.is_file() else ""
+
+
+def registration_table(code):
+    syntax = mask_tokens(code, literals=True)
+    table = re.search(r"\bconst REGISTRATIONS\s*:[^=]+?=\s*&\[", syntax)
+    if not table:
+        return []
+    end = after_balanced(syntax, table.end(), BRACKETS, "[")
+    return [(code[table.end():end - 1], syntax[table.end():end - 1])]
+
+
+def installed_route_catalog(root, engine, rust, routes):
+    """The host binds a registry re-exported by the selected driver from Knowledge."""
+    imported = dict(module_imports(routes)).get("REGISTRATIONS")
+    if imported != (f"culprit_{engine}_provider", "recipes", "REGISTRATIONS"):
+        return []
+    declarations = rust_function_body(routes, "declarations")
+    opened = rust_function_body(routes, "open")
+    if not (re.fullmatch(r"\s*REGISTRATIONS\.iter\(\)\.map\(bind_descriptor\)\.collect\(\)\s*", declarations)
+            and re.search(r"\bREGISTRATIONS\.iter\(\)\.find\(", opened)
+            and re.search(r"\bopen_route\(registration\.route,\s*driver,\s*&bounded\)", opened)):
+        return []
+    driver = root / "crates/engines" / engine / "provider/src/lib.rs"
+    if not driver.is_file():
+        return []
+    exports = mask_tokens(rust.read(driver).code, literals=True)
+    module = re.search(r"\bpub use ((?:\w+::)+recipes);", exports)
+    return registration_table(recipe_module(root, engine, rust, path_parts(module[1]))) if module else []
+
+
+def installed_read_catalog(root, engine, rust, provider):
+    """The host selects declared reads, then dispatches the same selection to its native driver."""
+    if not re.fullmatch(r"\s*telemetry::recipes\(\)\s*", rust_function_body(provider, "declared_reads")):
+        return []
+    driver = root / "crates/engines" / engine / "provider/src/telemetry/mod.rs"
+    if not driver.is_file():
+        return []
+    native = mask_tokens(rust.read(driver).code, literals=True)
+    if not re.fullmatch(r"\s*recipes::read_declarations\(\)\s*", rust_function_body(native, "recipes")):
+        return []
+    code = recipe_module(root, engine, rust, dict(module_imports(native)).get("recipes"))
+    syntax = mask_tokens(code, literals=True)
+    if not re.search(r"\bkind:\s*self\.acquisition\s*,", rust_function_body(syntax, "declaration")):
+        return []
+    declarations = rust_function_body(syntax, "read_declarations")
+    if not re.fullmatch(r"\s*REGISTRATIONS\.iter\(\)\.map\(Registration::declaration\)\.collect\(\)\s*", declarations):
+        return []
+    return registration_table(code)
+
+
 def installed_dataset_routes(root, engine, provider, rust):
     """Recognize the composition root's installed adapter and its handoff to a real native reader."""
     registry = root / "crates/culprit-workspace/src/registry.rs"
@@ -1237,17 +1307,21 @@ def installed_dataset_routes(root, engine, provider, rust):
     paged = any(native_reader_exists(provider, name) for name in direct)
     for match in re.finditer(r"Self::Snapshot\(recipe\)\s*=>\s*(\w+(?:::\w+)*)\(driver,\s*request,\s*recipe\)", syntax):
         paged |= match[1] in paged_captures
-    return ([(code, syntax)] if paged else []), installed_capture_datasets(syntax, provider, captures)
+    installed = installed_route_catalog(root, engine, rust, syntax) if paged else []
+    registrations = "".join(table for _, table in installed)
+    if paged:
+        installed.append((code, syntax))
+    return installed, installed_capture_datasets(syntax, provider, captures, registrations)
 
 
-def installed_capture_datasets(syntax, provider, delegates=()):
-    registered = set(re.findall(r"\bRegistration\s*\{[^{}]*\broute\s*:\s*Route::(\w+)[^{}]*\}", syntax))
+def installed_capture_datasets(syntax, provider, delegates=(), registrations=""):
+    registered = set(re.findall(r"\bRegistration\s*\{[^{}]*\broute\s*:\s*Route::(\w+)[^{}]*\}", syntax + registrations))
     datasets = dict(re.findall(
-        r"\bSelf::(\w+)\s*=>\s*(?:\{\s*)?TelemetryCollection::Snapshot\(SnapshotDataset::(\w+)\)", syntax
+        r"\b(?:Self|Route)::(\w+)\s*=>\s*(?:\{\s*)?TelemetryCollection::Snapshot\(SnapshotDataset::(\w+)\)", syntax
     ))
     acquired = set()
-    for arm in re.finditer(r"\b(Self::\w+(?:\s*\|\s*Self::\w+)*)\s*=>\s*", syntax):
-        selectors = registered.intersection(re.findall(r"Self::(\w+)", arm[1]), datasets)
+    for arm in re.finditer(r"\b((?:Self|Route)::\w+(?:\s*\|\s*(?:Self|Route)::\w+)*)\s*=>\s*", syntax):
+        selectors = registered.intersection(re.findall(r"::(\w+)", arm[1]), datasets)
         if not selectors:
             continue
         if syntax[arm.end():].startswith("{"):
@@ -1284,8 +1358,21 @@ def installed_native_selector(root, engine, provider, host, rust):
 def installs_recipe_catalog(registry, recipes, engine):
     install = rust_function_body(registry, f"{engine}_registration")
     declarations = rust_function_body(recipes, "declarations")
+    installed = rust_function_body(recipes, "registered_declarations")
     return (re.search(rf"\b{engine}::recipes::declarations\s*\(", install)
-            and re.search(r"\bREGISTRATIONS\.iter\(\)\.map\(Registration::descriptor\)\.collect\(\)", declarations))
+            and re.fullmatch(r"\s*registered_declarations\(\)\.to_vec\(\)\s*", declarations)
+            and re.fullmatch(
+                r"\s*static\s+(\w+)\s*:[^=]+=\s*(?:\w+::)*LazyLock::new\(\|\|\s*"
+                r"REGISTRATIONS\.iter\(\)\.map\(Registration::descriptor\)\.collect\(\)\);\s*&\1\s*",
+                installed,
+            ))
+
+
+def module_imports(syntax):
+    for statement in USE.finditer(syntax):
+        end = syntax.index(";", statement.end())
+        for parts, alias in import_paths(syntax[statement.end():end]):
+            yield alias, parts
 
 
 def installed_streamed_datasets(root, engine, rust, family):
@@ -1321,7 +1408,9 @@ def installed_streamed_datasets(root, engine, rust, family):
         (delegate, rf"self\.0\.open_{family}\(read,\s*&request\.budget\b"),
         (syntax(routes.parent / "lib.rs"), rf"\btelemetry::open_{family}\(\s*self\.pool\.clone\(\),\s*read,"),
         (syntax(routes / "mod.rs"), rf"\buse streamed::{family}::open as open_{family}\s*;"),
-        (native, rf"\b{kind}Reader::new\(\$recipe,\s*io,"),
+        (rust_function_body(native, "open"), r"\bOk\(from_reader\(io,\s*read,\s*budget,"),
+        (rust_function_body(native, "from_reader"),
+         rf"\bStreamReader::bind\(io,\s*{kind}Declaration::new\(\$recipe,\s*budget\b"),
     )
     if any(not re.search(pattern, source) for source, pattern in route):
         return set()
@@ -1330,22 +1419,25 @@ def installed_streamed_datasets(root, engine, rust, family):
     if any(not re.search(pattern, delegate) for pattern in transfer):
         return set()
 
-    imports = {}
-    for statement in USE.finditer(native):
-        end = native.index(";", statement.end())
-        for parts, alias in import_paths(native[statement.end():end]):
-            if parts[:2] == ("crate", "telemetry") and len(parts) == 4:
-                imports[alias] = parts[-2:]
+    # Resolve both a directly imported recipe and a recipe selected through
+    # its imported module. It must come from the declaration bound to this IO.
+    imports = dict(module_imports(native))
+    declaration = imports.get(f"{kind}Declaration", ())
+    if not declaration or declaration[0] != f"culprit_{engine}_knowledge" or declaration[-1] != f"{kind}Capture":
+        return set()
+    owner = declaration[:-1]
+    capture = routes.parents[2].joinpath("knowledge/src", *owner[1:])
     bindings = native_dataset_bindings(syntax(host), recipes)
     datasets = set()
     for selector, path in re.findall(rf"\b{kind}Read::(\w+)\s*=>\s*reader!\((\w+(?:::\w+)?)\)", native):
         if selector not in registered:
             continue
-        target = path.split("::") if "::" in path else imports.get(path)
-        if not target:
+        name, *suffix = path.split("::")
+        target = (*imports.get(name, ()), *suffix)
+        if target[:-2] != owner:
             continue
-        module, reader = target
-        recipe = syntax(routes / f"{module}.rs")
+        module, reader = target[-2:]
+        recipe = syntax(capture / f"{module}.rs")
         impl = re.search(rf"\bimpl {kind}Recipe for {reader}\s*\{{", recipe)
         if impl:
             end = after_balanced(recipe, impl.end(), BRACES, "{")
@@ -1390,6 +1482,115 @@ def constructs_frozen_reader(module, concrete):
             and re.fullmatch(rf"\s*{boxed}\s*{io},[^;]*\}}\s*\)\s*", rust_function_body(module, constructor)))
 
 
+def bound_frozen_declaration(reader):
+    """Follow a single acquired session through a direct or delegated constructor."""
+    opening = rust_function_body(reader, "open")
+    acquire = re.search(r"\blet (?:mut )?(\w+)\s*=\s*ReadSession::collection\(\s*pool,", opening)
+    if not acquire:
+        return None
+    io = acquire[1]
+    delegated = re.search(rf"\bOk\(\s*(\w+)\(\s*{io},[^;]*\)\s*\)\s*$", opening)
+    constructor = rust_function_body(reader, delegated[1]) if delegated else opening
+    binding = re.search(rf"\bBox::new\(\s*FrozenReader::bind\({io},\s*(\w+)\s*\)\s*\)\s*\)?\s*$", constructor)
+    if not binding:
+        return None
+    declaration = re.search(rf"\blet {binding[1]}\s*=\s*(\w+)::new\(", constructor[:binding.start()])
+    return declaration[1] if declaration else None
+
+
+def declared_frozen_frame(syntax, provider, reader, declaration):
+    transport = syntax(provider / "read/frozen.rs")
+    if not (re.search(r"NativeFrozenCapture for FrozenReader<R, D>\s*\{\s*type Frame = D::Frame;", transport)
+            and re.fullmatch(r"\s*self\.declaration\.observe\(&mut self\.io\)\.await\s*",
+                             rust_function_body(transport, "observe"))):
+        return None
+    engine = provider.parents[1]
+    for alias, parts in module_imports(reader):
+        if alias not in {declaration, "*"} or parts[0] != f"culprit_{engine.name}_knowledge":
+            continue
+        name = declaration if alias == "*" else parts[-1]
+        source = syntax(engine.joinpath("knowledge/src", *parts[1:-1]).with_suffix(".rs"))
+        implementation = re.search(
+            rf"\bimpl (?:\w+::)*FrozenDeclaration for {name}\s*\{{\s*type Frame\s*=\s*(\w+)", source
+        )
+        if not implementation:
+            continue
+        end = after_balanced(source, source.index("{", implementation.start()) + 1, BRACES, "{")
+        observe = rust_function_body(source[implementation.end():end], "observe")
+        if (re.search(r"\b\w+\(\s*io\b[^;]*?\.await\b", observe)
+                and re.search(rf"\bNativeFrozenCapture<Frame\s*=\s*{implementation[1]}\b", reader)):
+            return implementation[1]
+    return None
+
+
+def held_request(reader):
+    """The selected request and acquired session must enter the same returned reader."""
+    opening = rust_function_body(reader, "open")
+    acquired = re.search(
+        r"\blet (\w+)\s*=\s*super::held::open\(\s*pool,[^;]+\)\?\s*;\s*"
+        r"Ok\(Box::new\(super::held::Reader::new\(\1,\s*(\w+)\)\)\)\s*$",
+        opening,
+    )
+    if not acquired:
+        return None
+    request = acquired[2]
+    constructed = re.search(rf"\blet {request}\s*=\s*(\w+)\s*\{{", opening[:acquired.start()])
+    if constructed:
+        return constructed[1]
+    direct = re.search(rf"\bfn open\([^;{{}}]*?\b{request}:\s*(\w+)\s*[,)]", reader)
+    return direct[1] if direct else None
+
+
+def held_capture_module(syntax, provider):
+    """Prove frame transport through the driver and its imported Knowledge session."""
+    driver = syntax(provider / "telemetry/held.rs")
+    reader = re.search(r"\bNativeFrozenCapture for Reader<R, D>\s*\{\s*type Frame = D::Frame;", driver)
+    if not reader or not re.fullmatch(r"\s*Self\(HeldCapture::new\(reader,\s*request\)\)\s*",
+                                     rust_function_body(driver, "new")):
+        return None
+    if not re.fullmatch(r"\s*self\.0\.observe\(\)\.await\s*", rust_function_body(driver[reader.end():], "observe")):
+        return None
+    engine = provider.parents[1]
+    for alias, parts in module_imports(driver):
+        if alias != "HeldCapture" or parts[0] != f"culprit_{engine.name}_knowledge":
+            continue
+        path = engine.joinpath("knowledge/src", *parts[1:-1])
+        module = syntax(path.with_suffix(".rs"))
+        implementation = re.search(r"\bimpl[^;{}]* HeldCapture<S, D>\s*\{", module)
+        if not implementation:
+            continue
+        capture = module[implementation.end():]
+        binding = r"Self\s*\{\s*reader,\s*request,\s*original:\s*None\s*\}"
+        observation = (r"let \((\w+),\s*\w+\)\s*=\s*self\.request\.observe\(&mut self\.reader\)\.await\?;"
+                       r"[^{}]*\bOk\(\1\)\s*$")
+        if (re.search(binding, rust_function_body(capture, "new"))
+                and re.search(observation, rust_function_body(capture, "observe"))):
+            return path, module
+    return None
+
+
+def held_declaration_frame(syntax, provider, reader, request):
+    binding = held_capture_module(syntax, provider)
+    if not binding:
+        return None
+    path, module = binding
+    for name in re.findall(r"\bmod (\w+);", module):
+        source = syntax(path / f"{name}.rs")
+        declaration = re.search(rf"\bimpl HeldRequest for {request}\s*\{{\s*type Frame\s*=\s*(\w+);", source)
+        if not declaration:
+            continue
+        frame = declaration[1]
+        if not re.search(rf"\bNativeFrozenCapture<Frame\s*=\s*{frame}\b", reader):
+            continue
+        end = after_balanced(source, source.index("{", declaration.start()) + 1, BRACES, "{")
+        body = rust_function_body(source[declaration.end():end], "observe")
+        observed = r"reader\.read_\w+\(\s*self\b[^;]*?\.await\?"
+        if (re.fullmatch(rf"\s*Ok\(\({observed},\s*\(\)\)\)\s*", body)
+                or re.search(rf"\blet (\w+)\s*=\s*Box::pin\({observed};[^;]*;\s*Ok\(\(\1,\s*\w+\)\)\s*$", body)):
+            return frame
+    return None
+
+
 def native_frozen_frame(syntax, provider, opening):
     constructor = rust_function_body(syntax(provider / "lib.rs"), opening)
     native = re.search(r"\b(\w+)::(open(?:_\w+)?)\(\s*self\.pool\.clone\(\)", constructor)
@@ -1405,6 +1606,10 @@ def native_frozen_frame(syntax, provider, opening):
         reader = syntax(provider / f"{module}.rs")
     else:
         return None
+    if request := held_request(reader):
+        return held_declaration_frame(syntax, provider, reader, request)
+    if declaration := bound_frozen_declaration(reader):
+        return declared_frozen_frame(syntax, provider, reader, declaration)
     implementation = re.search(r"\bNativeFrozenCapture for (\w+)[^{;]*\{\s*type Frame\s*=\s*(\w+)", reader)
     if not implementation or not constructs_frozen_reader(reader, implementation[1]):
         return None
@@ -1528,6 +1733,28 @@ def installed_frozen_datasets(root, engine, rust):
     return found
 
 
+def installed_instance_datasets(engine, host, provider):
+    """Trace one registered instance read through its selector, host acceptance and native driver."""
+    select = rust_function_body(host, f"{engine}_read_selector")
+    prepare = rust_function_body(host, f"{engine}_capture_selection")
+    discovery = rust_function_body(host, f"bind_{engine}_instance")
+    mapping = f"{engine}_instance_dataset"
+    if not all((
+        re.search(rf"\bInstance\(read\)\s*=>\s*snapshot\({mapping}\(read\)\)", select),
+        re.search(rf"\bReadKind::Instance\(read\)\s*=>\s*\{{\s*let dataset = {mapping}\(read\);", prepare),
+        re.search(r"\brequest\.selection\s*==\s*CollectionSelection::plain_snapshot\(dataset\)", prepare),
+        re.search(r"\bCaptureSelection::Instance\s*\{\s*identity:\s*resource,\s*read\s*\}", prepare),
+        re.search(rf"\bTelemetryCollection::Snapshot\({mapping}\(read\)\)", discovery),
+        re.search(r"\bCaptureSelection::Instance\s*\{\s*identity,\s*read\s*\}\s*=>\s*"
+                  r"instance::source\(connector,\s*identity,\s*read,\s*budget\)", provider),
+    )):
+        return {}
+    handlers = set(re.findall(r"\bInstanceRead::(\w+)\s*=>\s*open::<\1>\(", provider))
+    return {read: dataset for read, dataset in re.findall(
+        r"\bInstanceRead::(\w+)\s*=>\s*SnapshotDataset::(\w+)\s*,", rust_function_body(host, mapping)
+    ) if read in handlers}
+
+
 def registered_capture_datasets(root, engine, provider_files, rust):
     """Follow a registered native selector through its production host dataset binding."""
     binding = root / "crates/culprit-core/src/read_adapter" / f"{engine}.rs"
@@ -1546,8 +1773,14 @@ def registered_capture_datasets(root, engine, provider_files, rust):
     binding_calls = [syntax for _, syntax in sources]
     if typed_route:
         binding_calls.append(host)
-    variants = native_dataset_bindings(host, "\n".join(binding_calls))
-    native_datasets = dict(re.findall(r"(\w+)\s*=>\s*snapshot\(SnapshotDataset::(\w+)\)", host))
+        sources.extend(installed_read_catalog(root, engine, rust, provider))
+    model = root / "crates/culprit-core/src/telemetry/state.rs"
+    model_syntax = mask_tokens(rust.read(model).code, literals=True) if model.is_file() else ""
+    variants = native_dataset_bindings(host, "\n".join(binding_calls), model_syntax)
+    instances = installed_instance_datasets(engine, host, provider) if typed_route else {}
+    native_datasets = dict(re.findall(
+        r"(\w+)\s*=>\s*(?:snapshot\(SnapshotDataset|RecipeSelector::Focused\(FocusedRecipeKind)::(\w+)\)", host
+    ))
     for code, syntax in sources:
         for call in NATIVE_REGISTRATION.finditer(code):
             if not syntax.startswith("Registration::", call.start()):
@@ -1555,9 +1788,13 @@ def registered_capture_datasets(root, engine, provider_files, rust):
             end = after_balanced(syntax, call.end(), PARENTHESES, "(")
             args = syntax[call.end():end-1].strip().rstrip(",").strip()
             if call[1] != "snapshot":
-                wrapped = re.fullmatch(r"Acquisition::Snapshot\s*\((.*)\)", args, re.S)
+                instance = re.fullmatch(r"ReadKind::Instance\(InstanceRead::(\w+)\)", args)
+                if instance and instance[1] in instances:
+                    declared.add(instances[instance[1]])
+                    continue
+                wrapped = re.fullmatch(r"ReadKind::Snapshot\s*\((.*)\)", args, re.S)
                 if not wrapped:
-                    direct = re.fullmatch(r"Acquisition::(\w+)", args)
+                    direct = re.fullmatch(r"ReadKind::(\w+)", args)
                     if (
                         typed_route and direct and direct[1] in native_datasets
                         and re.search(rf"\b(?:CaptureSelection|InstanceRead)::{direct[1]}\b[^=]*=>", provider)
@@ -1575,6 +1812,22 @@ def registered_capture_datasets(root, engine, provider_files, rust):
     return declared
 
 
+def verify_runtime_dataset_inventory(registry, portable):
+    name = "shared_snapshot_datasets_have_two_installed_provider_owners"
+    syntax = mask_tokens(registry, literals=True)
+    test = rust_function_body(syntax, name)
+    shared = re.search(r"\blet shared\s*=\s*\[([^\]]*)\]\s*;", test)
+    if not shared or not re.search(rf"#\[test\]\s*fn {name}\(", syntax):
+        raise RuntimeError(f"missing Workspace runtime dataset inventory in {name}")
+    actual = Counter(re.findall(r"\bSnapshotDataset::(\w+)\b", shared[1]))
+    expected = Counter(portable)
+    if actual != expected:
+        raise RuntimeError(
+            f"Workspace runtime dataset inventory in {name} differs from SnapshotDataset: "
+            f"missing {sorted(expected - actual)}, extra or repeated {sorted(actual - expected)}"
+        )
+
+
 def verify_dataset_owners(root, rust=None):
     rust = rust or RustSources(root)
     model = root / "crates/culprit-core/src/telemetry/state.rs"
@@ -1584,6 +1837,9 @@ def verify_dataset_owners(root, rust=None):
     if rust.strict and not variants:
         raise RuntimeError(f"cannot identify production SnapshotDataset in {model}")
     portable = {variant for variant in variants if variant.lower() not in ENGINE_DIRS}
+    if rust.strict:
+        registry = root / "crates/culprit-workspace/src/registry.rs"
+        verify_runtime_dataset_inventory(registry.read_text(), portable)
     owners = {variant: set() for variant in portable}
     for provider in root.glob("crates/engines/*/provider"):
         engine = provider.parent.name
@@ -1591,11 +1847,16 @@ def verify_dataset_owners(root, rust=None):
         for name in registered_capture_datasets(root, engine, provider_files, rust) & portable:
             owners[name].add(engine)
         for path in provider_files:
-            # This is a minimum. Giving a provider credit for a suffix discarded by the original
-            # rule could turn a one-owner rejection into a pass. Keep its exact evidence text.
-            for name in DATASET_EMISSION.findall(re.sub(r"//[^\n]*", "", rust.read(path).raw)):
-                if name in owners:
-                    owners[name].add(engine)
+            # Count only live selectors. Keep the historical line cutoff as a second
+            # constraint so a previously discarded suffix cannot supply the missing owner.
+            source = rust.read(path)
+            evidence = re.sub(r"//[^\n]*", lambda m: " " * len(m[0]), source.raw)
+            claimed = [m for m in DATASET_EMISSION.finditer(evidence) if m[1] in owners]
+            if claimed:
+                syntax = mask_tokens(without_doc_attributes(source.code), literals=True)
+                for match in claimed:
+                    if syntax[match.start(1):match.end(1)] == match[1]:
+                        owners[match[1]].add(engine)
     for name, engines in sorted(owners.items()):
         if len(engines) < 2:
             raise RuntimeError(f"shared SnapshotDataset::{name} needs two provider owners, found {sorted(engines)}")
@@ -4322,32 +4583,13 @@ def strongly_connected_cycles(edges):
     return sorted(cycles)
 
 
-def _rust_string_literals(code):
-    """Keep strings and Rust literal concatenations with their source locations."""
-    if "concat" in code:
-        syntax = mask_tokens(code, literals=True)
-        ranges = []
-        for call in re.finditer(r"\bconcat\s*!\s*\(", syntax):
-            if ranges and call.start() < ranges[-1][1]:
-                continue
-            end = after_balanced(syntax, call.end(), PARENTHESES, "(")
-            pieces = RUST_TOKENS.finditer(code, call.end(), end)
-            yield call.start(), "".join(rust_ascii_string(piece[0].removeprefix("b")) for piece in pieces)
-            ranges.append((call.start(), end))
-        code = blank_ranges(code, ranges)
-    for token in RUST_TOKENS.finditer(code):
-        spelling = token[0].removeprefix("b")
-        if spelling.startswith(('"', 'r')):
-            yield token.start(), rust_ascii_string(spelling)
-
-
 def collector_host_capture_table_sites(root, loaded, *, workspace_bindings=False):
     """Only outbox::repository and its children issue SQL against the shared capture tables."""
     for path, code, module in loaded:
         # The file body already contains inline modules. Unit-test-only fault injection was stripped by the loader.
         if module.offset or (not workspace_bindings and module.name[:2] == ("outbox", "repository")):
             continue
-        for offset, sql in _rust_string_literals(without_doc_attributes(code)):
+        for offset, sql in rust_string_literals(without_doc_attributes(code)):
             sql = sql.replace(r'\n', '\n').replace(r'\r', '\r').replace(r'\t', '\t').replace(r'\"', '"')
             sql = re.sub(r"/\*.*?\*/|--[^\n]*|'(?:''|[^'])*'", lambda match: (
                 match[0] if match[0][1:-1].lower() in COLLECTOR_CAPTURE_TABLES else " "
@@ -4464,7 +4706,7 @@ def redaction_producer_sites(root, rust):
             continue
         code = without_doc_attributes(code)
         syntax = mask_tokens(code, literals=True)
-        for offset, literal in _rust_string_literals(code):
+        for offset, literal in rust_string_literals(code):
             if literal == "redacted-" and rel == Path("crates/culprit-model/src/redaction_token.rs"):
                 continue  # The model validates the public wire prefix.
             if literal.startswith(("culprit:redaction:", "workspace-redaction:", "redacted-")):
@@ -4588,11 +4830,21 @@ CLICKHOUSE_SQL = re.compile(
 )
 
 
+CLICKHOUSE_READ_POLICY = re.compile(
+    r"\b(?:SnapshotBase(?:Fields)?|Coverage|StateSourceCoverage|ClickHouseObservation|IDENTITY_READS"
+    r"|scan_health_reads|query_rows|decode_response|decode_row|QueryFamilies)\b"
+    r"|\.\s*(?:rows|capture_health)\s*(?:\(|::)"
+)
+
+
 def verify_clickhouse_read_ownership(root, rust):
     """Keep SQL in the declaring owner and source selection out of the selected-capture host."""
-    provider = root / clickhouse_safety_inputs.PROVIDER
+    provider = root / driver_safety_inputs.provider("clickhouse")
     if (provider / "src/lib.rs").is_file():
         for path, code in rust.under(provider):
+            if match := CLICKHOUSE_READ_POLICY.search(mask_tokens(code, literals=True)):
+                raise RuntimeError(location(path.relative_to(root), code, match.start(),
+                                            "ClickHouse read selection and decoding belong to Knowledge"))
             for literal in RUST_TOKENS.finditer(code):
                 if not literal[0].startswith(('"', "r")):
                     continue
@@ -4600,7 +4852,6 @@ def verify_clickhouse_read_ownership(root, rust):
                 if CLICKHOUSE_SQL.search(value) or value.endswith(".sql"):
                     raise RuntimeError(location(path.relative_to(root), code, literal.start(),
                                                 "ClickHouse read SQL belongs to its Knowledge declaration"))
-        clickhouse_safety_inputs.verify(root)
     verify_registered_capture_host(root, rust, "ClickHouse", r"click_?house")
 
 
@@ -5031,20 +5282,6 @@ def explicit_error_locators(rel, body, syntax):
             yield literal, left
 
 
-def rust_ascii_string(literal):
-    if literal.startswith("r"):
-        return literal.split('"', 1)[1].rsplit('"', 1)[0]
-
-    # Decode Rust escapes that can spell ASCII key names and skip escaped line endings.
-    def decode(match):
-        if digits := match[1] or match[2]:
-            return chr(int(digits.replace("_", ""), 16))
-        return "" if match[0][1:].startswith(("\n", "\r\n")) else match[0]
-
-    return re.sub(r"\\(?:x([0-9a-fA-F]{2})|u\{([0-9a-fA-F_]+)\}|\r?\n[ \t\r\n]*|.)",
-                  decode, literal[1:-1])
-
-
 def verify_unique_production_error_locators(root, rust):
     # Load production targets and their external modules. The source walk keeps possible
     # feature branches and masks test-only items without shifting source line numbers.
@@ -5370,6 +5607,77 @@ MYSQL_PRODUCT_TYPES = {
 }
 
 
+# Both completed files and saved-id lookups produce an owner-bound, one-shot operation.
+# Shared code may select an owner or a transport shape, never a concrete source or native slot.
+PER_SOURCE_SCAN = re.compile(r"\bfn\s+(?:r#)?scan_(?:populations_)?with_(?:captured_\w+|completed_(?!captures?\b)\w+)\b")
+CAPTURE_DOWNCAST = re.compile(r"\b(?:Any|TypeId|downcast(?:_ref|_mut)?|transmute|unsafe)\b")
+SHARED_CAPTURE_SOURCE = re.compile(
+    r"\b(?:facts|analysis|SnapshotDataset|(?!CompletedCaptureAnalysis\b)\w+CaptureAnalysis)\s*::"
+    r"|\b(?:Captured(?!OperationalRead\b)\w+Read|Recorded\w+Read|engine_ids)\b"
+    r"|\benum\s+(?:r#)?CapturedScanEvidence\b"
+)
+
+
+def verify_capture_admission(module, relative):
+    """Check fallible calls in execution order. Comments, strings and tests cannot fulfill a check."""
+    def require(function, *steps):
+        body = re.sub(r"\s+", "", rust_function_body(module.syntax, function))
+        for pattern, reason in steps:
+            match = re.search(pattern, body)
+            if not match:
+                raise RuntimeError(f"{relative}: {function} must {reason}")
+            body = body[match.end():]
+
+    require("authenticate",
+            (r"\.into_scan_analysis\(\w+,\w+,self\.analysis,?\)\?", "authenticate the saved route and selection"),
+            (r"\(self\.evidence\)\(", "dispatch the selected capture only after authentication"))
+    require("admit",
+            (r"\.require_owner\(&?self\.engine\)\?", "enforce the registered capture owner"),
+            (r"\(self\.validate\)\(&?\w+,\w+,?\)\?", "propagate original validation failure"),
+            (r"::authenticated\(\w+,\w+,self\.append,?\)", "bind the validated read to its registered append operation"))
+    require("authenticated",
+            (r"\.require_owner\(&?\w+\.server\.engine\)\?", "check the settled snapshot owner"),
+            (r"append\(", "append only after checking the settled snapshot"))
+
+
+def verify_capture_registrations(root, rust):
+    crate = root / "crates/culprit-workspace"
+    rust.load_crate(crate)
+    modules = [module for (owner, _), group in rust.target_modules.items() if owner == crate for module in group]
+    if any("scan_with_completed_capture" in module.syntax for module in modules) and not any(
+        module.name == ("scan", "captured") for module in modules
+    ):
+        raise RuntimeError("the completed scan must reach its typed capture registry")
+    for module in modules:
+        relative = module.path.relative_to(root)
+        syntax = module.syntax
+        if PER_SOURCE_SCAN.search(syntax):
+            raise RuntimeError(f"{relative}: register the original instead of adding a per-source scan method")
+        if module.name[:2] == ("scan", "captured") or module.name[:2] == ("scan", "completed_capture"):
+            native = module.name[2] if len(module.name) >= 3 and module.name[2] in ENGINE_DIRS else None
+        elif module.name[:1] == ("local_capture_actions",):
+            native = None
+        else:
+            continue
+        if CAPTURE_DOWNCAST.search(syntax):
+            raise RuntimeError(f"{relative}: captured originals must remain typed through attachment")
+        if native:
+            if re.search(r"::\s*authenticated\s*\(", syntax):
+                raise RuntimeError(f"{relative}: native attachments must use the registered validator")
+            for owner in re.findall(r"\bengine_ids\s*::\s*(\w+)", syntax):
+                if owner.lower() != native:
+                    raise RuntimeError(f"{relative}: cannot claim another capture owner {owner}")
+            continue
+        if SHARED_CAPTURE_SOURCE.search(syntax):
+            raise RuntimeError(f"{relative}: a concrete source or slot belongs in its capture owner")
+        for declaration in re.finditer(r"\benum\s+\w+[^;{]*\{", syntax):
+            end = after_balanced(syntax, declaration.end(), BRACES, "{")
+            if re.search(r"\bCapturedOperationalRead\b", syntax[declaration.end():end]):
+                raise RuntimeError(f"{relative}: a per-source capture enum cannot own original reads")
+        if module.name == ("scan", "captured"):
+            verify_capture_admission(module, relative)
+
+
 def verify_capture_type_ownership(root, rust):
     crates = root / "crates"
     verify_type_declarations(root, rust, crates, CAPTURE_TYPE_OWNERS)
@@ -5398,7 +5706,11 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_secret_holders(root, rust, report=print)
     verify_dataset_owners(root, rust)
     verify_capture_type_ownership(root, rust)
+    verify_capture_registrations(root, rust)
     verify_declared_source_descriptors(root, rust)
+    # Source fragments in the unit fixtures have no resolved Cargo graph.
+    if rust.strict:
+        driver_safety_inputs.synchronize(root)
     verify_clickhouse_read_ownership(root, rust)
     verify_sqlite_read_ownership(root, rust)
     verify_family_catalog_wire_binding(root, rust)
@@ -5407,6 +5719,8 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_family_fact_ownership(root, rust)
     verify_mysql_native_ownership(root, rust)
     verify_family_read_ownership(root, rust)
+    verify_pgwire_drivers(root, rust)
+    verify_driver_reads(root, rust)
     verify_error_locators(root, rust=rust)
     verify_native_failure_text(root, rust)
     verify_retired_engine_entries(root)
@@ -5666,12 +5980,11 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
 
     # Literals can spell the forbidden engine switch or user-facing name. Put examples in a line comment.
     ui_engine_switch = re.compile(r"\bengine\b\s*(?:===|!==)\s*(['\"])(?!(?:string|undefined|object|number|boolean|function|symbol|bigint)\1)")
-    # These three tagged-union projections select the payload to display. They do
-    # not select engine policy from the plan's saved engine ID.
+    # Only each panel's tagged-union projection may select its own native payload.
+    # No panel selects policy from the saved plan's engine ID.
     native_plan_projection = {
-        "NodeDetails.tsx": 'plan?.native?.engine === "yugabyte" ? plan.native.facts.nodes',
-        "PlanSurface.tsx": 'plan.native?.engine === "yugabyte" ? plan.native.facts.docdb',
-        "PlanTypeSchema.tsx": 'plan.native?.engine === "mssql" ? plan.native.facts.current_type_schema',
+        "engines/yugabyte/DocdbWork.tsx": 'plan?.native?.engine === "yugabyte" ? plan.native.facts : undefined',
+        "engines/mssql/PlanTypeSchema.tsx": 'plan.native?.engine === "mssql" ? plan.native.facts.current_type_schema : undefined',
     }
     native_prefixes = alternatives(ENGINE_DIRS | {"timescale", "mariadb", "hyperscale"})
     ui_engine_fact = re.compile(
@@ -5705,8 +6018,8 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
             )
             if in_engine_view:
                 continue
-            if rel_dir == "packages/culprit-plan-viewer/src" and path.parent == target:
-                if projection := native_plan_projection.get(path.name):
+            if rel_dir == "packages/culprit-plan-viewer/src":
+                if projection := native_plan_projection.get(path.relative_to(target).as_posix()):
                     text = text.replace(projection, " " * len(projection), 1)
             if switch := ui_engine_switch.search(text):
                 site = location(path.relative_to(root), text, switch.start(), "has engine === switch outside views/<engine>/")

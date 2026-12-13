@@ -55,6 +55,7 @@ pub use interactive_session::{
 };
 mod native_read_sql;
 mod observation;
+pub mod text_query;
 pub use observation::{ObservedSample, ObservedSourceId};
 mod outbox;
 mod page_prerequisite;
@@ -85,7 +86,10 @@ mod request;
 pub mod request_work;
 mod session;
 mod snapshot;
-pub use snapshot::{PagedSnapshotDescription, SnapshotStreams, StateSnapshotDescription, TelemetryCollection};
+pub use snapshot::{
+    PagedSnapshotDescription, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotStreams,
+    StateSnapshotDescription, TelemetryCollection,
+};
 mod collected_window;
 mod stream;
 mod subject;
@@ -106,7 +110,7 @@ pub mod monitor;
 pub mod reports;
 
 pub use admission::{
-    CollectionAdmissionRecord, CollectionAdmissionStatus, ConnectionTestKind, CurrentRecoveryTarget,
+    CollectionAdmissionRecord, CollectionAdmissionStatus, ConnectionTestKind, CurrentRecoveryTarget, RecipePurpose,
     RecipeQualificationGap, RecoveryLabel, RecoveryTransport, SavedAdmissionTarget, ScanRecoveryRoute,
     ScanRecoveryStatus, SourceAdmissionRoute, SourceAdmissionStart,
 };
@@ -115,7 +119,7 @@ pub use archive_metrics::{
 };
 pub use archive_outbox::{ArchiveCandidate, ArchiveOutbox, ArchivePage};
 pub use archive_selector::{IncidentDatabaseSelector, IncidentTarget};
-pub use budget::CollectionBudget;
+pub use budget::{CollectionBudget, ReadBudget};
 pub use capture::{
     CapturedRead, CapturedReadFields, CollectionDescription, CollectionDescriptionFields, CollectionReadFields,
     EngineTypes, MAX_CURSOR_BYTES, ObservationFrame, Sample, SourceCompletionFields,

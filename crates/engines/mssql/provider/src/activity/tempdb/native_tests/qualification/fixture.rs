@@ -1,5 +1,6 @@
 use super::*;
-use crate::{conn::MsClient, read::integer, test_support::verify_owned_source, value::Rec};
+use crate::{conn::MsClient, read::integer, test_support::verify_owned_source};
+use culprit_protocol::CollectionStop;
 
 const ACTOR_WORK: &str = "SET NOCOUNT ON; CREATE TABLE #culprit_cost_task(payload varchar(2000) NOT NULL); WITH n AS(SELECT v FROM(VALUES(0),(1),(2),(3),(4),(5),(6),(7))d(v)) INSERT #culprit_cost_task SELECT REPLICATE('x',2000) FROM n a CROSS JOIN n b; WAITFOR DELAY '00:02:00'; DROP TABLE #culprit_cost_task;";
 
@@ -107,7 +108,7 @@ impl CostFixture {
                 .map_err(map_error)?
                 .ok_or_else(crate::read::invalid_data)?;
             self.control_in_flight = false;
-            if integer(&Rec::from_row(&row), "ready")? as usize == count {
+            if integer(&crate::value::from_tds(&row), "ready")? as usize == count {
                 return Ok(());
             }
             if Instant::now() >= deadline {

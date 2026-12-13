@@ -65,7 +65,7 @@ impl SettledJobs {
                     if matches!(state.state, SourceState::Collected | SourceState::Empty) {
                         coverage.recorded(source, state.state, None);
                     } else {
-                        coverage.recorded_message(source, state.state, message!("provider.postgres.jobs.coverage"));
+                        coverage.recorded(source, state.state, message!("provider.postgres.jobs.coverage"));
                     }
                 }
                 Some(bound)

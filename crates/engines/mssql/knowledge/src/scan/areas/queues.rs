@@ -1,0 +1,60 @@
+//! Account queue coverage after the native read settles.
+use crate::session::SqlServerSession;
+
+use crate::operations::queues::{QueueKind, QueueSample};
+use crate::operations::reads::queues::*;
+use culprit_model::resources::Signal;
+use culprit_model::{Coverage, Result};
+
+pub fn record_application_result(
+    coverage: &mut Coverage,
+    kind: QueueKind,
+    result: Result<QueueSample>,
+) -> Option<Signal> {
+    let sample = coverage.read(source(kind), result)?;
+    let count = sample.count.parse::<u64>().expect("validated native queue count");
+    if !sample.attribution_complete() {
+        coverage.partial(source(kind), culprit_model::message!("provider.mssql.queues.attribution_unknown"));
+        if count == 0 {
+            return None;
+        }
+    }
+    let count = count as f64;
+    Some(match kind {
+        QueueKind::MemoryGrants => crate::resources::scan_pressure::signals::pending_grants_signal(count),
+        QueueKind::WorkerTasks => crate::resources::scan_pressure::signals::threadpool_now_signal(count),
+        QueueKind::CompilationRequests => {
+            crate::resources::scan_pressure::signals::compilation_waiting_signal(count, sample.minimum_wait_ms)
+        }
+    })
+}
+pub async fn application(
+    sessions: &impl crate::scan::ScanSessions,
+    probe: &crate::probe::Probe,
+    coverage: &mut Coverage,
+) -> Vec<Signal> {
+    let reader = sessions.open(culprit_protocol::CollectionBudget::default());
+    collect_queues(reader, probe.grant_hint(), coverage).await
+}
+
+pub async fn collect_queues<R: SqlServerSession>(
+    mut reader: R,
+    permission_hint: String,
+    coverage: &mut Coverage,
+) -> Vec<Signal> {
+    let mut series = crate::session::ReadSeries::default();
+    let mut observations = Vec::with_capacity(KINDS.len());
+    for kind in KINDS {
+        let result = series.read(read(&mut reader, kind)).await;
+        observations.push((kind, result));
+    }
+    let shutdown = crate::session::settle(&mut reader).await;
+    observations
+        .into_iter()
+        .filter_map(|(kind, result)| {
+            let result = culprit_protocol::confirm_shutdown(shutdown, result)
+                .map_err(|error| crate::sources::permission_hint(error, || &permission_hint));
+            record_application_result(coverage, kind, result)
+        })
+        .collect()
+}

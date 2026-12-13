@@ -1,5 +1,6 @@
 import { sectionBody } from "../lib/report-sections";
-import { extractNativeActivityHistory, extractNativeJobs, resolveNativeNodeHealthSummary, workloadReadNote } from "./engine-registry";
+import { extractNativeJobs } from "./job-evidence";
+import { extractNativeActivityHistory, resolveNativeNodeHealthSummary } from "./health-evidence";
 import { JobComparisonContext } from "./report-evidence";
 import { GitCompareArrows, Search } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
@@ -8,7 +9,7 @@ import type { ChangeRequest } from "../gen/ChangeRequest";
 import type { Finding } from "../gen/Finding";
 import type { Report } from "../gen/Report";
 import { ago, byPeriod, bytes, count, duration, percent } from "../lib/format";
-import { workloadSource, windowPhrase, windowUnknown } from "../lib/rates";
+import { workloadReadNote, workloadSource, windowPhrase, windowUnknown } from "../lib/rates";
 import { useHotkeys } from "../lib/hotkeys";
 import { key, t, useLanguage } from "../lib/i18n";
 import { changeRequest, setState, useStore } from "../lib/store";
@@ -16,6 +17,7 @@ import { planFlags, trendNote, WorkloadTrend } from "../components/Trends";
 import { chartEvents } from "../components/ChangeTimeline";
 import { MarkButton } from "../components/MarkButton";
 import { useEvents } from "../lib/events";
+import { ResourceFailure } from "../components/ResourceFailure";
 import type { Flag, Range } from "../components/TimeChart";
 import { CheckedFine } from "../components/CheckedFine";
 import { WorkloadUnlock } from "../components/WorkloadUnlock";
@@ -220,7 +222,7 @@ function Header({
   const end = w?.timeline ? Date.parse(w.timeline.end) : Date.now();
   const start = w?.timeline?.starts[0] ? Date.parse(w.timeline.starts[0]) : NaN;
   // Marks, schema and settings changes, restarts and cloud throttling on a lane under the chart.
-  const log = useEvents(w?.timeline ? snapshot.connection : null, start, end);
+  const { log, error, retry } = useEvents(w?.timeline ? snapshot.connection : null, start, end, snapshot.id);
   const events = useMemo(
     () =>
       chartEvents(log?.events ?? [], (r) =>
@@ -234,9 +236,8 @@ function Header({
   );
   const flags: Flag[] = w ? planFlags(w, compareSince) : [];
   if (changes?.since) flags.push({ at: Date.parse(changes.since), label: t("ui.overview.since_flag"), tone: "anchor" });
-  // Under 20 hours of history a "per day" figure would be an extrapolation: show what was measured, and over how long.
   const hours = w?.window_hours ?? null;
-  const short = w != null && (hours == null || hours < 20);
+  const daily = summary.workload_assessment?.per_day;
   const emptyHistory = queryHistoryEmptyState(report);
   const span = !w
     ? ""
@@ -257,13 +258,13 @@ function Header({
       <p>{headlineTail(report)}</p>
       <div className="vitals">
         <div className="vital">
-          <div className="label">{short ? t("ui.overview.db_time") : t("ui.overview.db_time_per_day")}</div>
-          <div className="value">{w ? duration(short || hours == null ? w.total_time_ms : perDay(w.total_time_ms, hours)) : "—"}</div>
+          <div className="label">{daily ? t("ui.overview.db_time_per_day") : t("ui.overview.db_time")}</div>
+          <div className="value">{w ? duration(daily?.time_ms ?? w.total_time_ms) : "—"}</div>
           <div className="hint" title={w ? t("ui.overview.workload_title", { queryCount: w.query_count, queries: count(w.query_count), runCount: w.total_executions, runs: count(w.total_executions), span }) : undefined}>
             {w
-              ? short || hours == null
+              ? !daily
                 ? span
-                : t("ui.overview.workload_hint", { span, queryCount: w.query_count, queries: count(w.query_count), runCount: perDay(w.total_executions, hours), runs: count(perDay(w.total_executions, hours)) })
+                : t("ui.overview.workload_hint", { span, queryCount: w.query_count, queries: count(w.query_count), runCount: daily.runs, runs: count(daily.runs) })
               : emptyHistory?.kind === "choose-group" ? emptyHistory.detail : t("ui.overview.no_workload")}
           </div>
         </div>
@@ -282,6 +283,7 @@ function Header({
         </div>
       </div>
       <HealthLine report={report} onOpen={onOpenWaits} nodeSummary={resolveNativeNodeHealthSummary(report.snapshot)} />
+      <ResourceFailure error={error} retry={retry} />
       {w?.timeline && w.timeline.starts.length >= 2 ? (
         <WorkloadTrend
           timeline={w.timeline}
@@ -317,18 +319,13 @@ function compactSpan(hours: number): string {
   return t("ui.overview.span.minutes", { count: String(Math.max(1, Math.round(hours * 60))) });
 }
 
-function perDay(value: number, hours: number): number {
-  return hours > 0 ? (value * 24) / hours : value;
-}
-
 function headlineTail(report: Report): string {
   const empty = queryHistoryEmptyState(report);
   if (empty?.kind === "choose-group") return empty.detail;
   const w = report.snapshot.workload;
-  const share = report.summary.top_share;
+  if (report.summary.takeaway) return report.summary.takeaway;
   const span = w ? windowPhrase(w) : "";
   if (report.summary.opportunities === 0) return w ? t("ui.overview.headline.nothing_over", { span }) : t("ui.overview.headline.nothing");
-  if (w && share != null && share >= 0.05) return t("ui.overview.headline.top_share", { share: percent(share), span });
   if (w) return t("ui.overview.headline.based_on", { source: workloadSource(w), span });
   return t("ui.overview.headline.no_workload");
 }

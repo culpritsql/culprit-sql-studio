@@ -52,38 +52,25 @@ impl NativeFailure {
 }
 
 #[async_trait]
-impl Provider for NativeFailure {
+impl culprit_core::ProviderReads for NativeFailure {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         self.native.engine()
     }
-
     async fn probe(&self) -> Result<ServerInfo> {
         Ok(self.fixture_snapshot().server)
     }
-
-    async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
-        self.native.explain(sql, mode).await
-    }
-
     async fn query_progress(&self, session: &str, with_plan: bool) -> Result<culprit_core::QueryProgress> {
         self.native.query_progress(session, with_plan).await
     }
-
     async fn last_actual_plan(
         &self,
         request: &culprit_protocol::RetainedActualPlanRequest,
     ) -> Result<culprit_core::telemetry::RetainedActualPlan> {
         self.native.last_actual_plan(request).await
     }
-
-    async fn explain_recorded(&self, statement: culprit_protocol::RecordedStatement<'_>) -> Result<Plan> {
-        self.native.explain_recorded(statement).await
-    }
-
     async fn stored_plan(&self, query: &str, plan: &str) -> Result<Option<Plan>> {
         self.native.stored_plan(query, plan).await
     }
-
     async fn deadlocks_in(
         &self,
         hours: f64,
@@ -91,14 +78,6 @@ impl Provider for NativeFailure {
     ) -> Result<culprit_model::deadlock::DeadlockReport> {
         self.native.deadlocks_in(hours, engine).await
     }
-
-    async fn live(&self) -> Result<LiveState> {
-        if self.forward_live {
-            return self.native.live().await;
-        }
-        Err(self.native.explain(FAILED_SQL, ExplainMode::Estimated).await.unwrap_err())
-    }
-
     async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         let mut snapshot = self.fixture_snapshot();
         let mut coverage = Coverage::default();
@@ -114,17 +93,30 @@ impl Provider for NativeFailure {
         coverage.append_to(&mut snapshot);
         culprit_core::SnapshotAcquisition::from_snapshot(snapshot)
     }
+    fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
+        self.native.source_shutdown()
+    }
+}
 
+#[async_trait]
+impl Provider for NativeFailure {
+    async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
+        self.native.explain(sql, mode).await
+    }
+    async fn explain_recorded(&self, statement: culprit_protocol::RecordedStatement<'_>) -> Result<Plan> {
+        self.native.explain_recorded(statement).await
+    }
+    async fn live(&self) -> Result<LiveState> {
+        if self.forward_live {
+            return self.native.live().await;
+        }
+        Err(self.native.explain(FAILED_SQL, ExplainMode::Estimated).await.unwrap_err())
+    }
     async fn statement_types(&self, sql: &str) -> Result<Option<Vec<culprit_core::ServerStatement>>> {
         self.native.statement_types(sql).await
     }
-
     async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         self.native.run(sql, limit).await
-    }
-
-    fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
-        self.native.source_shutdown()
     }
 }
 

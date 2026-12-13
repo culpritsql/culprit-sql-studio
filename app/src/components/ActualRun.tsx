@@ -1,18 +1,19 @@
-import { Activity, Check, Copy, History, Play, SquarePen } from "lucide-react";
+import { Activity, Check, Copy, History, Play } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { QueryStat } from "../lib/report-workload";
 import type { Engine } from "../gen/Engine";
 import type { Plan } from "../gen/Plan";
 import { api, operationError, type ApiError } from "../lib/api";
-import { canOpenQueryInEditor, prepareQueryForEditor } from "../lib/editor-sql";
+import { OpenQueryInEditor } from "./OpenQueryInEditor";
 import { evidencePresentation, serverName } from "../lib/engines";
 import { t } from "../lib/i18n";
 import { tx } from "../lib/message-parts";
-import { currentReport, setState, useStore } from "../lib/store";
+import { currentReport, useStore } from "../lib/store";
 import { NativeErrorDetail } from "./NativeErrorDetail";
 import { takePlanRead } from "../lib/query-plan-reads";
 import { LatestRequest } from "../lib/requests";
-import { PlanSurface, type PlanLook } from "./PlanSurface";
+import { type PlanLook } from "@culpritsql/plan-viewer";
+import { PlanSurface } from "./PlanSurface";
 import { copyAndTell } from "../lib/clipboard";
 import { measurementOrigin } from "../lib/measurement";
 import { tabListKeys } from "../lib/keys";
@@ -158,16 +159,7 @@ export function LastActualRun(props: { connection: string; engine: Engine; query
             <Play size={13} /> {t("ui.actual_run.measure")}
           </button>
         )}
-        {(() => {
-          const editorSql = prepareQueryForEditor(query, engine);
-          return (
-            canOpenQueryInEditor(query.text, editorSql) && (
-              <button type="button" className="btn" onClick={() => setState({ view: "editor", editorSql })}>
-                <SquarePen size={13} /> {t("ui.common.open_in_editor")}
-              </button>
-            )
-          );
-        })()}
+        <OpenQueryInEditor engine={engine} query={query} />
       </div>
     </div>
   );

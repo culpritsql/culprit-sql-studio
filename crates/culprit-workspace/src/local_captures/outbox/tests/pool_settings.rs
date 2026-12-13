@@ -1,6 +1,7 @@
 use super::*;
 use crate::capture_fixtures::pool_settings::PoolSettingsCase;
 use crate::capture_fixtures::pool_settings::pool_settings_evidence;
+use crate::scan::captured::mssql::POOL_SETTINGS;
 use culprit_model::{error::Result, limits::OperationGuard};
 use culprit_protocol::TelemetryStream;
 async fn analyze(reader: &OutboxCaptureReader, connection: &str, id: &str) -> Result<Box<LocalPoolSettings>> {
@@ -112,8 +113,8 @@ async fn independent_saved_pool_original_is_idempotent_never_rebound_to_current_
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     let current_database = snapshot.server.database.clone();
-    crate::scan::CapturedScanEvidence::pool_settings(original.clone()).unwrap().attach(&mut snapshot).unwrap();
-    crate::scan::CapturedScanEvidence::pool_settings(original).unwrap().attach(&mut snapshot).unwrap();
+    POOL_SETTINGS.admit(owner, original.clone()).unwrap().attach(&mut snapshot).unwrap();
+    POOL_SETTINGS.admit(owner, original).unwrap().attach(&mut snapshot).unwrap();
     assert_eq!(snapshot.server.database, current_database);
     let Some(RecordedPoolSettingsRead::Captured { read }) = culprit_core::facts::mssql::pool_settings(&snapshot) else {
         panic!()
@@ -128,7 +129,7 @@ async fn independent_saved_pool_original_is_idempotent_never_rebound_to_current_
     .unwrap();
     let replacement =
         analyze(&reader, "local-evidence", &other.manifest.capture.observation_id).await.unwrap().into_read();
-    assert!(crate::scan::CapturedScanEvidence::pool_settings(replacement).unwrap().attach(&mut snapshot).is_err());
+    assert!(POOL_SETTINGS.admit(owner, replacement).unwrap().attach(&mut snapshot).is_err());
     let report = culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], &roster, owner).unwrap();
     assert_eq!(report.sections.pool_settings().unwrap().fields.len(), 6);
     let checked = culprit_core::ResolvedSnapshot::open(&snapshot, &roster, owner).unwrap();

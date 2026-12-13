@@ -5,11 +5,12 @@ use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDatase
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
 use super::{MssqlBinding, MssqlProvider};
-use culprit_core::Provider;
+use culprit_core::ProviderReads;
 use culprit_core::{TelemetryProvider, telemetry::*};
 use culprit_model::NativeIdentity;
 use culprit_model::identity::{SharedResourceIdentity, SharedResourceKind};
 use culprit_portable_roster::engine_ids;
+use culprit_protocol::RecipePurpose;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown};
 
 fn fixture_binding() -> MssqlBinding {

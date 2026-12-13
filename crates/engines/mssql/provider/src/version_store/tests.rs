@@ -3,6 +3,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
+use culprit_protocol::SourceShutdown;
 
 pub(crate) fn row() -> Rec {
     Rec::of(&[("native_rows", Val::Int(1)), ("known_rows", Val::Int(1)), ("reserved_space_kb", Val::Int(0))])
@@ -54,14 +55,6 @@ async fn unknown_meaning_or_scope_cannot_be_projected_as_database_store_bytes() 
         NativeCounterSample { scope: MeasurementScope::Server, ..sample.clone() },
     ] {
         assert!(bytes(&changed).is_none());
-    }
-}
-
-#[test]
-fn tempdb_context_cannot_measure_adr_versions_or_an_unknown_recovery_configuration() {
-    for adr in [None, Some(true), Some(false)] {
-        let context = StoreContext { tempdb_bytes: Some(1024.0), persistent: None, adr_enabled: adr };
-        assert_eq!(context.tempdb_cleanup_context(), if adr == Some(false) { Some(1024.0) } else { None });
     }
 }
 

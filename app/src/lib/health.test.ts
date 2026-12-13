@@ -1,12 +1,11 @@
 import { test } from "bun:test";
-import type { QueryStat } from "./report-workload";
 import type { Finding } from "../gen/Finding";
 import type { FileIo } from "../gen/FileIo";
 import type { FileReference } from "../gen/FileReference";
 import type { FindingFacts } from "../gen/FindingFacts";
 import type { Replica } from "../gen/Replica";
 import type { Report } from "../gen/Report";
-import { findingStatus, querySignalStatus, replicaState, replicaStatus, storageStatus } from "./health";
+import { findingStatus, replicaState, replicaStatus, storageStatus } from "./health";
 import { partial } from "../test/fixtures";
 import { t } from "./i18n";
 
@@ -29,19 +28,6 @@ function reference(file: FileIo): FileReference {
 }
 
 test("Health warnings follow measured evidence", () => {
-  // A tiny query can spend nearly all its time planning or in JIT without costing a meaningful amount of time.
-  const tiny = { id: "tiny", executions: 1000, total_time_ms: 1, costs: { jit_ms: 0.9, plan_ms: 10 } } as QueryStat;
-  const lockWait = (f: Finding) => f.facts?.refine_role === "lock-time";
-  const locks = finding({
-    check: "plugin.lock-pressure", severity: "medium",
-    queries: [{ id: "tiny", plan_node: null, note: null }],
-    facts: partial<FindingFacts>({ refine_role: "lock-time" }),
-  });
-  check(querySignalStatus(report([]), tiny, lockWait) === "info", "A large ratio alone cannot warn");
-  check(querySignalStatus(report([{ ...locks, inactive: true }]), tiny, lockWait) === "info", "Stopped findings cannot alarm current health");
-  check(querySignalStatus(report([locks]), tiny, lockWait) === "watch", "A supported warning must remain visible");
-  check(querySignalStatus(report([{ ...locks, check: "lock-time", facts: undefined }]), tiny, lockWait) === "info", "A check ID cannot establish the row's role");
-
   // Bulk reads are a Low context finding; a file with the same name in another database is separate evidence.
   const context = { read: "storage-operation", write: "storage-operation", replica_id: null } as const;
   const file = { name: "data, archive", database: "shop", kind: "data", context, reads: 10000, read_ms: 1_000_000 } as FileIo;

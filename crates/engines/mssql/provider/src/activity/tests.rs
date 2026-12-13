@@ -2,6 +2,7 @@ pub(crate) use super::fixture_metadata::metadata;
 use super::*;
 use crate::{read::ReadResult, value::Val};
 use culprit_model::{ActivityScopeBasis, SourceState, wait_resources::WaitResourceKind};
+use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::{SourcePartition, activity::ActivityPopulation};
 use std::collections::VecDeque;
 mod census;
@@ -20,7 +21,10 @@ struct FakeRead {
     shutdown: SourceShutdown,
 }
 #[async_trait::async_trait]
-impl NativeRead for FakeRead {
+impl SqlServerSession for FakeRead {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, row_limit: usize) -> ReadResult<Vec<Rec>> {
         self.calls.push(Call { sql: sql.to_owned(), parameters, limit: row_limit });
         self.replies.pop_front().expect("unexpected native read")
@@ -33,6 +37,8 @@ impl NativeRead for FakeRead {
         self.shutdown
     }
 }
+
+impl NativeRead for FakeRead {}
 fn reader(replies: Vec<ReadResult<Vec<Rec>>>, identity: IdentityDetail) -> ActivityReader<FakeRead> {
     ActivityReader::new(
         FakeRead { replies: replies.into(), calls: Vec::new(), closed: 0, shutdown: SourceShutdown::Quiescent },
@@ -166,7 +172,7 @@ async fn live_and_baseline_share_all_request_facts_without_baseline_sql_enrichme
     let session = live.census.rows.iter().find(|row| row.point.key.session.id == "42").unwrap();
     assert_eq!(live.census.rows.len(), 2);
     assert_eq!(session.sql.as_deref(), Some(sql));
-    assert_eq!(interactive.io.closed, 1);
+    assert_eq!(interactive.session().closed, 1);
     let mut exporting = baseline_reader(rows);
     let frame = crate::activity::census::capture(&mut exporting, None).await.unwrap();
     assert_eq!(frame.rows.len(), 2, "ordinary short requests are baseline evidence too");
@@ -184,10 +190,10 @@ async fn live_and_baseline_share_all_request_facts_without_baseline_sql_enrichme
     assert!(frame.snapshot.coverage.complete_scope);
     assert_eq!(frame.snapshot.population, ActivityPopulation::UserSessionsCurrentRequestsAndBlockers);
     assert_eq!(exporting.query_count(), 3);
-    assert!(exporting.io.calls[2].sql.contains("WHERE sd.name=@culprit_catalog_current_name"));
-    assert!(exporting.io.calls[2].sql.contains("@culprit_catalog_current_id int=DB_ID()"));
-    assert!(!exporting.io.calls.iter().any(|call| call.sql.contains("sys.dm_exec_sql_text")));
-    assert!(xml_parameter(&interactive.io.calls[1]).contains("session=\"99\""));
+    assert!(exporting.session().calls[2].sql.contains("WHERE sd.name=@culprit_catalog_current_name"));
+    assert!(exporting.session().calls[2].sql.contains("@culprit_catalog_current_id int=DB_ID()"));
+    assert!(!exporting.session().calls.iter().any(|call| call.sql.contains("sys.dm_exec_sql_text")));
+    assert!(xml_parameter(&interactive.session().calls[1]).contains("session=\"99\""));
 }
 #[tokio::test]
 async fn idle_previous_batches_are_separate_from_the_metadata_baseline() {
@@ -204,7 +210,7 @@ async fn idle_previous_batches_are_separate_from_the_metadata_baseline() {
     assert_eq!(sleeper.point.elapsed_ms, None, "a prior batch has no current-request elapsed time");
     assert_eq!(sleeper.point.transaction_age_ms.as_deref(), Some("90000"));
     assert_eq!(sleeper.point.session_counters.cpu_ms.as_deref(), Some("1000"));
-    assert_eq!(interactive.io.calls[2].sql, sql::details(true, sql::QueryPolicy::Activity));
+    assert_eq!(interactive.session().calls[2].sql, sql::details(true, sql::QueryPolicy::Activity));
     let mut exporting = baseline_reader(rows);
     let frame = crate::activity::census::capture(&mut exporting, None).await.unwrap();
     let sleeper = frame.rows.iter().find(|row| row.key.session.id == "55").unwrap();
@@ -226,7 +232,7 @@ async fn quiet_and_short_request_baselines_never_fetch_sql_or_drop_normal_rows()
         assert_eq!(frame.rows.len(), expected);
         assert_eq!(frame.snapshot.coverage.records, expected as u32);
         assert_eq!(reader.query_count(), 3);
-        assert!(reader.io.calls.iter().all(|call| !call.sql.contains("sys.dm_exec_sql_text")));
+        assert!(reader.session().calls.iter().all(|call| !call.sql.contains("sys.dm_exec_sql_text")));
     }
 }
 #[tokio::test]
@@ -261,7 +267,7 @@ async fn sql_handles_and_offsets_allow_statements_without_query_hashes() {
         );
         let (live, _) = crate::live::collect_native_from(&mut reader, false).await.unwrap();
         assert_eq!(live.census.rows[0].sql.as_deref(), Some("WAITFOR DELAY '00:00:10'"));
-        let selectors = xml_parameter(&reader.io.calls[1]);
+        let selectors = xml_parameter(&reader.session().calls[1]);
         assert!(selectors.contains("handle=\"ABAB"));
         assert!(selectors.contains("begin=\"0\" end=\"-1\""));
     }
@@ -302,12 +308,12 @@ async fn restricted_or_overflowed_activity_never_looks_like_a_clean_empty_databa
     let error = crate::live::collect_native_from(&mut reader, false).await.err().unwrap();
     assert_eq!(error.code, ErrorCode::PermissionDenied);
     assert!(error.message.contains("GRANT VIEW DATABASE STATE"));
-    assert_eq!(reader.io.closed, 1);
+    assert_eq!(reader.session().closed, 1);
     let mut reader = super::tests::reader(vec![Ok(vec![metadata(42), metadata(43)])], IdentityDetail::Endpoint);
-    reader.options.budget.max_snapshot_rows = 1;
+    reader.fixture_options_mut().budget.max_snapshot_rows = 1;
     let error = crate::live::collect_native_from(&mut reader, false).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::RowLimit);
-    assert_eq!(reader.io.calls[0].limit, 2);
+    assert_eq!(reader.session().calls[0].limit, 2);
 }
 #[tokio::test]
 async fn optional_detail_failure_retains_metadata_with_explicit_unavailability() {
@@ -320,7 +326,7 @@ async fn optional_detail_failure_retains_metadata_with_explicit_unavailability()
     assert_eq!(live.census.rows[0].point.request_counters.as_ref().unwrap().logical_reads.as_deref(), Some("20"));
     assert!(live.census.rows[0].sql.is_none());
     assert_eq!(live.notes.len(), 1);
-    assert_eq!(reader.io.closed, 1);
+    assert_eq!(reader.session().closed, 1);
 }
 #[tokio::test]
 async fn stopped_or_unconfirmed_reads_close_owned_work_and_never_return_fresh_live_counts() {
@@ -328,11 +334,11 @@ async fn stopped_or_unconfirmed_reads_close_owned_work_and_never_return_fresh_li
         let mut reader = reader(vec![Ok(vec![metadata(42)]), Err(ReadError::Stopped(stop))], IdentityDetail::Endpoint);
         let error = crate::live::collect_native_from(&mut reader, false).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), stop);
-        assert_eq!(reader.io.closed, 1);
+        assert_eq!(reader.session().closed, 1);
     }
     let mut reader =
         reader(vec![Ok(vec![replace(&metadata(42), &[("session_id", Val::Null)])])], IdentityDetail::Endpoint);
-    reader.io.shutdown = SourceShutdown::Unconfirmed;
+    reader.fixture_session_mut().shutdown = SourceShutdown::Unconfirmed;
     let error = crate::live::collect_native_from(&mut reader, false).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
 }
@@ -388,7 +394,7 @@ async fn duplicate_or_reused_native_identities_in_one_read_are_rejected() {
     {
         let mut reader = reader(vec![Ok(vec![metadata(42), duplicate])], IdentityDetail::Endpoint);
         assert!(crate::live::collect_native_from(&mut reader, false).await.is_err());
-        assert_eq!(reader.io.closed, 1);
+        assert_eq!(reader.session().closed, 1);
     }
 }
 #[tokio::test]
@@ -406,7 +412,7 @@ async fn endpoint_projection_works_for_sql_server_without_azure_database_identit
     let (live, _) = crate::live::collect_native_from(&mut reader, false).await.unwrap();
     assert_eq!(live.census.rows.len(), 1);
     assert_eq!(
-        reader.io.calls[0].sql,
+        reader.session().calls[0].sql,
         sql::metadata(IdentityDetail::Endpoint, page_server_reads::Availability::Unknown)
     );
     assert_eq!(reader.query_count(), 2);
@@ -428,7 +434,7 @@ fn native_sql_handles_preserve_variable_length_binary_values() {
     for length in [1, 44, 64] {
         let handle = "AB".repeat(length);
         let row = replace(&metadata(42), &[("sql_handle", Val::Text(handle.clone()))]);
-        assert_eq!(rows::record(&row).unwrap().unwrap().current_locator.unwrap().handle, handle);
+        assert_eq!(rows::record(&row).unwrap().unwrap().current_locator().unwrap().handle(), handle);
     }
     for handle in [String::new(), "A".into(), "AZ".into(), "AB".repeat(65)] {
         let row = replace(&metadata(42), &[("sql_handle", Val::Text(handle))]);
@@ -530,7 +536,7 @@ async fn an_unidentified_page_stays_unknown_and_invalid_native_identifiers_canno
 #[tokio::test]
 async fn baseline_retains_prefix_and_permission_limited_positives_without_absence_authority() {
     let mut prefix = baseline_reader(vec![healthy(42), healthy(43)]);
-    prefix.options.budget.max_snapshot_rows = 1;
+    prefix.fixture_options_mut().budget.max_snapshot_rows = 1;
     let frame = crate::activity::census::capture(&mut prefix, None).await.unwrap();
     assert_eq!(frame.rows.len(), 1);
     assert_eq!(frame.rows[0].key.session.id, "42");
@@ -539,7 +545,7 @@ async fn baseline_retains_prefix_and_permission_limited_positives_without_absenc
     assert_eq!(frame.snapshot.coverage.state, SourceState::Partial);
     assert_eq!(frame.snapshot.coverage.stopped, Some(CollectionStop::RowLimit));
     assert!(!frame.snapshot.coverage.complete_scope);
-    assert_eq!(prefix.io.calls[1].limit, 2);
+    assert_eq!(prefix.session().calls[1].limit, 2);
     assert_eq!(prefix.query_count(), 3);
     let mut restricted = baseline_reader(vec![replace(&healthy(42), &[("database_wide", Val::Int(0))])]);
     let frame = crate::activity::census::capture(&mut restricted, None).await.unwrap();
@@ -577,7 +583,7 @@ async fn a_forty_second_native_lock_wait_is_retained_without_a_visible_owner_or_
     assert!(row.wait.as_ref().unwrap().owners.is_empty());
     assert!(matches!(row.statement, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }));
     assert_eq!(reader.query_count(), 3);
-    assert!(reader.io.calls.iter().all(|call| !call.sql.contains("sys.dm_exec_sql_text")
+    assert!(reader.session().calls.iter().all(|call| !call.sql.contains("sys.dm_exec_sql_text")
         && !call.sql.contains("sys.dm_db_page_info")
         && !call.sql.contains("sys.dm_tran_locks")));
 }
@@ -602,8 +608,8 @@ async fn baseline_final_identity_clock_and_terminal_read_failures_cannot_commit_
         replace(&authority(&metadata(0)), &[("observed_at", Val::Text("2020-01-01T05:59:59Z".into()))]),
     ] {
         let mut reader = baseline_reader(vec![healthy(42)]);
-        reader.io.replies.pop_back();
-        reader.io.replies.push_back(Ok(vec![after]));
+        reader.fixture_session_mut().replies.pop_back();
+        reader.fixture_session_mut().replies.push_back(Ok(vec![after]));
         let error = crate::activity::census::capture(&mut reader, None).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
         assert_eq!(reader.query_count(), 3);
@@ -611,12 +617,12 @@ async fn baseline_final_identity_clock_and_terminal_read_failures_cannot_commit_
     }
     for stop in [CollectionStop::Cancelled, CollectionStop::TimedOut, CollectionStop::CancellationUnconfirmed] {
         let mut reader = baseline_reader(vec![healthy(42)]);
-        reader.io.replies.pop_back();
-        reader.io.replies.push_back(Err(ReadError::Stopped(stop)));
+        reader.fixture_session_mut().replies.pop_back();
+        reader.fixture_session_mut().replies.push_back(Err(ReadError::Stopped(stop)));
         let error = crate::activity::census::capture(&mut reader, None).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), stop);
         assert_eq!(reader.query_count(), 3);
-        assert!(reader.io.replies.is_empty());
+        assert!(reader.session().replies.is_empty());
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -627,11 +633,11 @@ async fn denied_optional_authority_retains_native_actors_but_cannot_authorize_fo
         let mut reader = baseline_reader(vec![healthy(42)]);
         let denied = Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture")));
         if before {
-            reader.io.replies.pop_front();
-            reader.io.replies.push_front(denied);
+            reader.fixture_session_mut().replies.pop_front();
+            reader.fixture_session_mut().replies.push_front(denied);
         } else {
-            reader.io.replies.pop_back();
-            reader.io.replies.push_back(denied);
+            reader.fixture_session_mut().replies.pop_back();
+            reader.fixture_session_mut().replies.push_back(denied);
         }
         let frame = crate::activity::census::capture(&mut reader, None).await.unwrap();
         assert_eq!(frame.rows.len(), 1);
@@ -652,12 +658,14 @@ async fn selected_database_reader_keeps_the_existing_native_template_and_fixed_s
     let mut owner = reader(vec![Ok(vec![metadata(42)])], IdentityDetail::Endpoint);
     let baseline = owner.observe_baseline().await.unwrap();
     baseline.into_complete().unwrap();
-    assert_eq!(owner.io.calls.len(), 1);
+    assert_eq!(owner.session().calls.len(), 1);
     assert_eq!(
-        owner.io.calls[0].sql,
+        owner.session().calls[0].sql,
         sql::metadata(IdentityDetail::Endpoint, page_server_reads::Availability::Unknown)
     );
-    assert!(matches!(&owner.io.calls[0].parameters[1], Parameter::Integer(value) if *value == CURRENT_DATABASE_SCOPE));
+    assert!(
+        matches!(&owner.session().calls[0].parameters[1], Parameter::Integer(value) if *value == CURRENT_DATABASE_SCOPE)
+    );
     assert_eq!(CURRENT_DATABASE_SCOPE, 1);
     assert_eq!(owner.close().await, SourceShutdown::Quiescent);
 }
@@ -666,7 +674,7 @@ async fn selected_database_reader_keeps_the_existing_native_template_and_fixed_s
 fn current_activity_frames_keep_current_dmv_filters_and_select_catalog_context_by_original_name() {
     for identity in [IdentityDetail::Endpoint, IdentityDetail::AzureDatabase] {
         let native = sql::metadata(identity, page_server_reads::Availability::Unknown);
-        assert_eq!(native.matches(crate::database_identity::catalog::BINDING).count(), 1);
+        assert_eq!(native.matches(culprit_mssql_knowledge::database_identity::catalog::BINDING).count(), 1);
         assert!(native.contains("FROM sys.databases WHERE name=@culprit_catalog_current_name) AS compatibility_level"));
         assert!(native.contains("FROM (SELECT @culprit_catalog_current_name AS database_name) d"));
         assert!(native.contains("r.database_id=DB_ID()"));

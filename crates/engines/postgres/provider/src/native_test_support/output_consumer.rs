@@ -63,7 +63,7 @@ impl OutputConsumerFixture {
         receipt.unwrap();
     }
     async fn open() -> Self {
-        let roster = crate::native_roster();
+        let roster = crate::DRIVER.roster();
         let engine = roster.require(&culprit_postgres_knowledge::ID).unwrap();
         let database = std::env::var("CULPRIT_PREVIEW_PG_DATABASE").unwrap();
         let specification = Box::pin(specification(&database, CollectionBudget::default())).await;

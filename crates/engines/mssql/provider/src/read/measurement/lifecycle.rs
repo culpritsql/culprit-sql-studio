@@ -186,9 +186,3 @@ async fn uncertain_refuses_rearm(
         "accounting":reader.report(),
     }))
 }
-
-pub(crate) async fn assert_no_followup(reader: &mut MeasuredRead) {
-    let queries = reader.queries();
-    assert!(reader.owner.query("SELECT /* culprit fixture forbidden followup */ 1", vec![], 1).await.is_err());
-    assert_eq!(reader.queries(), queries, "a retired or uncertain owner cannot admit follow-up native SQL");
-}

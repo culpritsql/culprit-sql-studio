@@ -2,18 +2,16 @@ import type { Ability as EngineAbility } from "../gen/Ability";
 import type { Engine } from "../gen/Engine";
 import type { DatabaseProduct } from "../gen/DatabaseProduct";
 import type { EngineFacts } from "../gen/EngineFacts";
-import type { Plan } from "../gen/Plan";
 import type { SessionAction } from "../gen/SessionAction";
 import type { NativeActivityIdentity } from "../gen/NativeActivityIdentity";
 import engines from "../gen/engines.json" with { type: "json" };
 import { t } from "./i18n";
 
-/** Everything the app knows about each engine without a connection: its label, what it can answer, its session
- *  actions and why it refuses what it can't do. Written from the engine files in culprit-core (`engines/*.rs`) to
- *  `gen/engines.json` by its tests, so views, the desktop and the browser demo all answer as the engine does. */
+/** The portable roster exports each engine's profile to gen/engines.json.
+ * Views, the desktop and the browser demo read the same facts before connecting. */
 const FACTS = engines as Record<Engine, EngineFacts>;
 
-/** Every engine, in the order the engine files list them (`Engine::ALL`). */
+/** Every engine in the generated roster order. */
 export const ENGINES = Object.keys(FACTS) as Engine[];
 /** Products and their execution providers, from the same generated catalog as core. */
 export const PRODUCTS = ENGINES.flatMap((engine) => FACTS[engine].products.map((product) => ({ ...product, engine })));
@@ -129,9 +127,4 @@ export function measuresRuns(engine: Engine): boolean {
 /** The server's name in sentences: "SQL Server", "PostgreSQL", "MySQL" or "MariaDB". */
 export function serverName(engine: Engine, product?: string | null): string {
   return productIdentity(admitEngine(engine), product)?.label ?? engineLabel(engine);
-}
-
-/** The engine a plan came from, telling MariaDB's plans from MySQL's. */
-export function planEngineName(plan: Pick<Plan, "engine" | "props">): string {
-  return serverName(plan.engine, plan.props?.flavor);
 }

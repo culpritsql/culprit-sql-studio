@@ -1,6 +1,7 @@
 //! App writes run only in a nonce database on the disposable loopback fixture. The observer reads metadata.
 use super::TaskSpaceObservation;
 use culprit_model::plan::DefinitionPayload;
+use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::{CollectionBudget, SourceShutdown};
 #[cfg(feature = "native-test-support")]
 pub(crate) mod qualification;
@@ -34,7 +35,7 @@ struct RecordedRead {
     calls: Vec<RecordedCall>,
 }
 #[async_trait::async_trait]
-impl NativeRead for RecordedRead {
+impl SqlServerSession for RecordedRead {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         self.owner.engine()
     }
@@ -48,11 +49,14 @@ impl NativeRead for RecordedRead {
     fn connection_generation(&self) -> Option<u64> {
         self.owner.connection_generation()
     }
-    fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
-        self.owner.source_metrics()
-    }
     async fn close(&mut self) -> SourceShutdown {
         self.owner.close().await
+    }
+}
+
+impl NativeRead for RecordedRead {
+    fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
+        self.owner.source_metrics()
     }
 }
 
@@ -135,10 +139,10 @@ async fn prove_task_space(
     verify_capture: impl AsyncFnOnce(crate::MssqlProvider, TaskSpaceObservation, crate::SourceReadMetrics, u32),
 ) {
     wait_for_fixture_request(pool.clone(), session).await;
-    let budget = crate::task_space::bounded_budget(&CollectionBudget::default());
+    let budget = culprit_mssql_knowledge::scan::areas::task_space::bounded_budget(&CollectionBudget::default());
     assert_eq!(
         (budget.max_queries, budget.statement_timeout_ms, budget.total_timeout_ms),
-        (crate::task_space::MAX_BOXED_QUERIES, 1000, 5000)
+        (culprit_mssql_knowledge::scan::areas::task_space::MAX_BOXED_QUERIES, 1000, 5000)
     );
     let mut reader = ActivityReader::new(
         RecordedRead { owner: ReadSession::new(pool.clone(), budget.clone()), calls: vec![] },
@@ -177,13 +181,13 @@ async fn prove_task_space(
     compare_native_task(pool.clone(), task).await;
     assert_eq!(
         reader.query_count(),
-        crate::task_space::MAX_BOXED_QUERIES,
+        culprit_mssql_knowledge::scan::areas::task_space::MAX_BOXED_QUERIES,
         "all native owner and task reads include collector completion"
     );
-    assert_eq!(reader.io.calls[3].row_limit, MAX_NATIVE_ROWS + 1);
-    assert!(reader.io.calls.iter().all(|call| call.row_limit <= MAX_NATIVE_ROWS + 1));
+    assert_eq!(reader.session().calls[3].row_limit, MAX_NATIVE_ROWS + 1);
+    assert!(reader.session().calls.iter().all(|call| call.row_limit <= MAX_NATIVE_ROWS + 1));
     assert!(
-        reader.io.calls[2..7].iter().all(|call| call.sql.contains("LOOP JOIN")),
+        reader.session().calls[2..7].iter().all(|call| call.sql.contains("LOOP JOIN")),
         "task and participant projections retain their serial metadata hints"
     );
     let provider = crate::MssqlProvider {
@@ -192,10 +196,10 @@ async fn prove_task_space(
         endpoint_port: port,
         environment: culprit_model::Environment::Development,
     };
-    verify_capture(provider, task.clone(), reader.source_metrics().unwrap(), reader.query_count()).await;
+    verify_capture(provider, task.clone(), reader.session().source_metrics().unwrap(), reader.query_count()).await;
 
     let mut qualification = pool.connect(SessionKind::User).await.unwrap();
-    for (query, call) in reader.io.calls.iter().enumerate() {
+    for (query, call) in reader.session().calls.iter().enumerate() {
         let template = crate::statement_origin::template_id(&call.sql);
         match observe_metadata_execution_grant(&mut qualification, &call.sql, call.parameters.clone()).await {
             Some(plans) => {

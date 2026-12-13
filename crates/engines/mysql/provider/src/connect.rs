@@ -22,8 +22,9 @@ use mysql_async::{Conn, DriverError, IoError, OptsBuilder, SslOpts};
 
 /// Marks Culprit's own statements so workload collection leaves them out of the application's history.
 use crate::native_profile::NativeProfile;
+use culprit_mysql_knowledge::reads::session::{VERSION_SQL, require_version};
 
-pub const TAG: &str = "/* culprit */";
+pub use culprit_mysql_knowledge::reads::session::TAG;
 const DEFAULT_STATEMENT_TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const NATIVE_PACKET_BYTES: usize = 16 * 1024 * 1024;
@@ -114,7 +115,7 @@ fn configured_tls(spec: &ConnectionSpec, security: &ConnectionSecuritySpec) -> R
 /// Report the native parser's policy without connecting to a server.
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub fn parsed_tls_mode(spec: &ConnectionSpec) -> Result<&'static str> {
-    let security = crate::native_owner().spec().connection_security().expect("MySQL has network security settings");
+    let security = crate::DRIVER.owner().spec().connection_security().expect("MySQL has network security settings");
     Ok(match configured_tls(spec, &security)? {
         Tls::Disabled => "DISABLED",
         Tls::Preferred => "PREFERRED",
@@ -144,11 +145,7 @@ pub fn parsed_tls_uses_configured_ca(spec: &ConnectionSpec) -> Result<bool> {
         .is_some_and(|options| options.disable_built_in_roots() && !options.root_certs().is_empty()))
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Scope {
-    Server,
-    Database,
-}
+pub use culprit_mysql_knowledge::reads::session::Scope;
 
 pub struct Connector {
     pub(crate) owner: ResolvedEngine,
@@ -168,10 +165,44 @@ pub struct Connector {
     profile: Option<NativeProfile>,
 }
 
+impl culprit_mysql_knowledge::reads::session::SessionHost for Connector {
+    type Reader = crate::read::ReadSession;
+
+    fn target(&self) -> culprit_mysql_knowledge::reads::session::Target<'_> {
+        self.target()
+    }
+    fn owner(&self) -> ResolvedEngine {
+        self.owner
+    }
+    fn flavor(&self) -> Flavor {
+        self.flavor()
+    }
+    fn version(&self) -> Option<&str> {
+        self.version()
+    }
+    fn source_shutdown(&self) -> SourceShutdown {
+        Connector::source_shutdown(self)
+    }
+    fn application(self: &Arc<Self>, scope: Scope) -> Self::Reader {
+        Self::Reader::application(self.clone(), scope)
+    }
+    fn bounded(self: &Arc<Self>, budget: culprit_protocol::CollectionBudget) -> Self::Reader {
+        Self::Reader::new(self.clone(), budget, Scope::Server)
+    }
+}
+
 impl Connector {
+    pub(crate) fn target(&self) -> culprit_mysql_knowledge::reads::session::Target<'_> {
+        culprit_mysql_knowledge::reads::session::Target {
+            host: &self.host,
+            port: self.port,
+            database: self.database.as_deref(),
+        }
+    }
+
     #[cfg(any(test, feature = "native-test-support"))]
     pub fn new(spec: &ConnectionSpec) -> Result<Connector> {
-        Self::new_in(spec, crate::native_owner())
+        Self::new_in(spec, crate::DRIVER.owner())
     }
 
     pub(crate) fn new_in(spec: &ConnectionSpec, owner: ResolvedEngine) -> Result<Connector> {
@@ -309,8 +340,8 @@ impl Connector {
             Some(flavor) => *flavor,
             None => {
                 let version: Option<String> =
-                    conn.query_first(format!("SELECT VERSION() {TAG}")).await.map_err(map_error)?;
-                self.record_version(version.unwrap_or_default())
+                    conn.query_first(format!("{VERSION_SQL} {TAG}")).await.map_err(map_error)?;
+                self.record_version(require_version(version)?)
             }
         };
         let timeout = session_timeout_sql(flavor, DEFAULT_STATEMENT_TIMEOUT);
@@ -688,6 +719,14 @@ mod tests {
             state: MARKER.into(),
         }));
         assert!(error.message.contains("1064"));
+        assert_eq!(error.code, ErrorCode::QueryFailed);
+        assert_eq!(
+            error.diagnostic().and_then(|diagnostic| diagnostic.class),
+            Some(culprit_model::error::FailureClass::Database {
+                kind: culprit_model::error::DatabaseFailure::Syntax,
+                code: Some(culprit_model::error::DatabaseCode::Number(1064)),
+            })
+        );
         assert!(!format!("{error:?}").contains(MARKER));
         assert!(!serde_json::to_string(&error).unwrap().contains(MARKER));
         assert!(culprit_model::error::local_operation_error_detail(&error).unwrap().contains(MARKER));
@@ -784,7 +823,7 @@ mod tests {
 
     #[test]
     fn ssl_modes_follow_mysql_names() {
-        let roster = crate::native_roster();
+        let roster = crate::DRIVER.roster();
         let security = roster.require(&ID).unwrap().spec().connection_security().unwrap();
         for (name, mode) in [
             ("DISABLED", Tls::Disabled),
@@ -877,7 +916,7 @@ mod tests {
     // What connecting says when it can't, word for word: its messages come from locales/en.json.
     #[test]
     fn connection_errors_say_why_in_english() {
-        let roster = crate::native_roster();
+        let roster = crate::DRIVER.roster();
         let security = roster.require(&ID).unwrap().spec().connection_security().unwrap();
         let mut unknown = spec();
         unknown.options.insert("ssl-mode".into(), "bogus".into());

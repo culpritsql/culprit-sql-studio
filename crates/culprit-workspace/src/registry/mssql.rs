@@ -22,7 +22,7 @@ mod scripted;
 mod telemetry_routes;
 use culprit_core::facts::mssql::bind_reader_work as bind_source_metrics;
 use culprit_core::{
-    ChangeEvent, LiveState, LockWait, PopulationAcquisition, Provider, QueryProgress, ServerStatement,
+    ChangeEvent, LiveState, LockWait, PopulationAcquisition, Provider, ProviderReads, QueryProgress, ServerStatement,
     SnapshotAcquisition, TelemetryProvider, WaitSample,
     facts::mssql::bind_plan,
     telemetry::{
@@ -71,14 +71,7 @@ pub(super) struct MssqlBinding(pub(super) MssqlProvider);
 
 impl MssqlBinding {
     pub(super) fn new(spec: &ConnectionSpec, context: ProviderReadContext) -> Result<Self> {
-        let owner = match context.admitted_engine() {
-            Some(owner) => {
-                EngineAccess::admitted(owner).require_owner(culprit_portable_roster::engine_ids::MSSQL)?;
-                culprit_core::ResolvedConnection::open(spec, owner)?;
-                owner
-            }
-            None => culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL)?,
-        };
+        let owner = super::driver_owner(spec, &context, culprit_portable_roster::engine_ids::MSSQL)?;
         let observer = context
             .is_observed()
             .then(|| -> Arc<dyn ReaderObserver<ReaderWork>> { Arc::new(ReadObservation(context.clone())) });
@@ -417,71 +410,45 @@ impl ReaderObserver<ReaderWork> for ReadObservation {
 }
 
 #[async_trait::async_trait]
-impl Provider for MssqlBinding {
-    fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
-        Some(self)
-    }
-
+impl ProviderReads for MssqlBinding {
     fn collector_version(&self) -> ComponentVersion {
         component_version()
     }
-
     fn engine(&self) -> ResolvedEngine {
         self.0.engine()
     }
-
     fn source_shutdown(&self) -> SourceShutdown {
         self.0.source_shutdown()
     }
-
     async fn probe(&self) -> Result<ServerInfo> {
         self.0.probe().await
     }
-
     async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
         let input = self.0.read_snapshot(connection, options).await?;
         SnapshotAcquisition::from_mssql_readings(input, options)
     }
-
     async fn acquire_populations(&self, connection: &str, options: &SnapshotOptions) -> Result<PopulationAcquisition> {
         let input = self.0.read_populations(connection, options).await?;
         PopulationAcquisition::from_mssql_readings(input, options)
     }
-
-    async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
-        bind_plan(self.0.explain(sql, mode).await?)
-    }
-
-    async fn interrupt_session(
-        &self,
-        target: &SessionActionTarget,
-        action: SessionAction,
-    ) -> Result<SessionActionOutcome> {
-        self.0.interrupt_session(target, action).await
-    }
-
     async fn lock_waits(&self) -> Result<Vec<LockWait>> {
         self.0
             .lock_waits()
             .await
             .map(|waits| waits.into_iter().map(|wait| wait.map_native(|never| match never {})).collect())
     }
-
     async fn deadlocks_in(&self, since_hours: f64, _engine: EngineAccess) -> Result<DeadlockReport> {
         self.0.deadlocks(since_hours).await
     }
-
     async fn recorded_changes_in(&self, since: &str, _engine: EngineAccess) -> Result<Vec<ChangeEvent>> {
         self.0
             .recorded_changes(since)
             .await
             .map(|changes| changes.into_iter().map(culprit_core::facts::mssql::bind_catalog_change).collect())
     }
-
     async fn wait_sample(&self, seconds: u32) -> Result<WaitSample> {
         self.0.wait_sample(seconds).await.map(WaitSample::from)
     }
-
     async fn period_stats(
         &self,
         baseline: &Period,
@@ -490,41 +457,49 @@ impl Provider for MssqlBinding {
     ) -> Result<Option<PeriodData>> {
         self.0.period_stats(baseline, recent, population).await
     }
-
     async fn query_progress(&self, session: &str, with_plan: bool) -> Result<QueryProgress> {
         self.0.query_progress(session, with_plan).await.and_then(culprit_core::facts::mssql::bind_progress)
     }
-
-    async fn live(&self) -> Result<LiveState> {
-        self.0.live().await.and_then(culprit_core::facts::mssql::bind_live)
-    }
-
-    async fn live_with_database(&self) -> Result<(LiveState, Option<DatabaseIdentity>)> {
-        let (live, database) = self.0.live_with_database().await?;
-        Ok((culprit_core::facts::mssql::bind_live(live)?, database))
-    }
-
-    async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        self.0.run(sql, limit).await
-    }
-
-    async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        self.0.preview(sql, limit).await
-    }
-
-    async fn execute(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        self.0.execute(sql, limit).await
-    }
-
     async fn stored_plan(&self, query_id: &str, plan_id: &str) -> Result<Option<Plan>> {
         self.0.stored_plan(query_id, plan_id).await?.map(bind_plan).transpose()
     }
-
     async fn last_actual_plan(&self, request: &RetainedActualPlanRequest) -> Result<RetainedActualPlan> {
         let retained = self.0.last_actual_plan(request).await?;
         Ok(RetainedActualPlan { plan: bind_plan(retained.plan)?, provenance: retained.provenance })
     }
+}
 
+#[async_trait::async_trait]
+impl Provider for MssqlBinding {
+    fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
+        Some(self)
+    }
+    async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
+        bind_plan(self.0.explain(sql, mode).await?)
+    }
+    async fn interrupt_session(
+        &self,
+        target: &SessionActionTarget,
+        action: SessionAction,
+    ) -> Result<SessionActionOutcome> {
+        self.0.interrupt_session(target, action).await
+    }
+    async fn live(&self) -> Result<LiveState> {
+        self.0.live().await.and_then(culprit_core::facts::mssql::bind_live)
+    }
+    async fn live_with_database(&self) -> Result<(LiveState, Option<DatabaseIdentity>)> {
+        let (live, database) = self.0.live_with_database().await?;
+        Ok((culprit_core::facts::mssql::bind_live(live)?, database))
+    }
+    async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+        self.0.run(sql, limit).await
+    }
+    async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+        self.0.preview(sql, limit).await
+    }
+    async fn execute(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+        self.0.execute(sql, limit).await
+    }
     async fn statement_types(&self, sql: &str) -> Result<Option<Vec<ServerStatement>>> {
         Ok(self
             .0

@@ -1,11 +1,14 @@
 //! Owned-fixture instrumentation around the real reader. Observer and preparation work are separate from source work.
-use super::observed_session::{self, Counters, Sample, SessionIdentity, observer_scope};
 use super::*;
 use crate::{activity::IdentityDetail, local_source};
-use culprit_model::NativeActivityIdentity;
+use culprit_model::{Error, NativeActivityIdentity};
 use culprit_model::{ObservationBounds, plan::digest, valid_digest};
 use culprit_mssql_knowledge::resources::session_read::MssqlSessionReadPoint;
+use culprit_mssql_knowledge::resources::session_read::observation::{
+    self as observed_session, Counters, Sample, SessionIdentity, observer_scope,
+};
 use culprit_mssql_knowledge::resources::session_read::{NativeReadSettlement, NativeReadWorkIssue};
+use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::{NativeReadContext, SourceShutdown};
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,10 +18,17 @@ const SAMPLE_INTERVAL: Duration = Duration::from_millis(10);
 const MAX_PHASES: usize = 32;
 const MAX_OBSERVER_QUERIES: u32 = 512;
 const OBSERVER_TOTAL_TIMEOUT_MS: u32 = 60_000;
+#[cfg(feature = "native-test-support")]
 mod lifecycle;
 mod observation;
 mod result_trace;
-pub(crate) use lifecycle::assert_no_followup;
+pub(crate) async fn assert_no_followup(reader: &mut MeasuredRead) {
+    let queries = reader.queries();
+    assert!(reader.owner.query("SELECT /* culprit fixture forbidden followup */ 1", vec![], 1).await.is_err());
+    assert_eq!(reader.queries(), queries, "a retired or uncertain owner cannot admit follow-up native SQL");
+}
+
+#[cfg(feature = "native-test-support")]
 pub(crate) use lifecycle::lifecycle_cases;
 use observation::{await_observed, measured_result, settled_sample};
 use result_trace::ResultTrace;
@@ -178,6 +188,7 @@ impl MeasuredRead {
         })
     }
 
+    #[cfg(feature = "native-test-support")]
     pub(crate) fn active_seen(&self) -> Arc<AtomicBool> {
         self.active_seen.clone()
     }
@@ -413,14 +424,15 @@ impl ReadSession {
 }
 
 #[async_trait::async_trait]
-impl NativeRead for MeasuredRead {
+impl SqlServerSession for MeasuredRead {
+    fn observe_session_work(&mut self, observation: super::session_work::Observation) {
+        self.owner.observe_session_work(observation);
+    }
+
     fn engine(&self) -> culprit_model::ResolvedEngine {
         self.owner.engine()
     }
 
-    fn observe_session_work(&mut self, observation: super::session_work::Observation) {
-        self.owner.observe_session_work(observation);
-    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, row_limit: usize) -> ReadResult<Vec<Rec>> {
         self.begin(sql, &parameters, row_limit).await.map_err(ReadError::Source)?;
         let phase = self.phase.as_mut().ok_or_else(|| ReadError::Source(invalid_data()))?;
@@ -448,9 +460,6 @@ impl NativeRead for MeasuredRead {
     }
     fn connection_generation(&self) -> Option<u64> {
         self.owner.connection_generation()
-    }
-    fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
-        self.owner.source_metrics()
     }
     async fn close(&mut self) -> SourceShutdown {
         self.closing = true;
@@ -487,6 +496,12 @@ impl NativeRead for MeasuredRead {
         let shutdown = self.owner.close().await;
         self.closed = true;
         shutdown
+    }
+}
+
+impl NativeRead for MeasuredRead {
+    fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
+        self.owner.source_metrics()
     }
 }
 
@@ -585,18 +600,15 @@ impl Observer {
         }
     }
 }
-impl Counters {
-    fn delta(&self, after: &Self) -> culprit_model::Result<Value> {
-        let delta =
-            |before, after: u64| after.checked_sub(before).map(|value| value.to_string()).ok_or_else(invalid_data);
-        Ok(json!({
-            "cpu_ms":delta(self.cpu_ms,after.cpu_ms)?,
-            "logical_reads":delta(self.logical_reads,after.logical_reads)?,
-            "reads":delta(self.reads,after.reads)?,
-            "dirty_marks":delta(self.dirty_marks,after.dirty_marks)?,
-            "cpu_resolution":"native integer milliseconds; zero is not a zero-cost claim",
-        }))
-    }
+fn counter_delta(before: &Counters, after: &Counters) -> culprit_model::Result<Value> {
+    let delta = |before, after: u64| after.checked_sub(before).map(|value| value.to_string()).ok_or_else(invalid_data);
+    Ok(json!({
+        "cpu_ms":delta(before.cpu_ms,after.cpu_ms)?,
+        "logical_reads":delta(before.logical_reads,after.logical_reads)?,
+        "reads":delta(before.reads,after.reads)?,
+        "dirty_marks":delta(before.dirty_marks,after.dirty_marks)?,
+        "cpu_resolution":"native integer milliseconds; zero is not a zero-cost claim",
+    }))
 }
 
 fn qualified_delta(
@@ -608,7 +620,7 @@ fn qualified_delta(
     if expected_generation != actual_generation {
         return Err(CollectionStop::SourceChanged.error());
     }
-    before.delta(after)
+    counter_delta(before, after)
 }
 impl Phase {
     fn observe(&mut self, sample: &Sample) {

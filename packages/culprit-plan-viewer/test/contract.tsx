@@ -16,6 +16,13 @@ import {
   PlanTree,
   PlanView,
   PlanViewer,
+  actualFacts,
+  allNodes,
+  planShares,
+  tokenizeSql,
+  type ActualFacts,
+  type Shares,
+  type SqlToken,
   type AnyNativePlan,
   type Deadlock,
   type ExtendedEventsBatch,
@@ -35,7 +42,10 @@ export function verifyViewerContract(
   const portable: PortablePlan = plan;
   const native: AnyNativePlan | undefined = plan.native;
   const names: PlanNodeNames | undefined = portable.root.names;
-  void native; void names;
+  const measurements: ActualFacts | null = actualFacts(plan);
+  const shares: Shares = planShares(plan);
+  const tokens: SqlToken[] = tokenizeSql(allNodes(plan.root)[0]?.op ?? "");
+  void native; void names; void measurements; void shares; void tokens;
   return [
     <PlanViewer key="pv" plan={plan} defaultLook="diagram" theme="dark" />,
     <PlanCanvas key="pc" plan={plan} lens="time" showInsights={false} height={480} theme="dark" />,
@@ -55,3 +65,9 @@ export function verifyViewerContract(
     <DeadlockGraph key="dg" deadlock={deadlock} showLegend={false} theme="dark" />,
   ];
 }
+
+// Native panels and their data remain public after moving behind the engine registry.
+export { DocdbWork, PlanTypeSchema } from "../pkg/index.js";
+export type {
+  ClickHousePlanFacts, DocdbMetrics, MssqlExtendedEventKind, MssqlExtendedEventObservation, MssqlPlanFacts, YugabytePlanFacts,
+} from "../pkg/index.js";

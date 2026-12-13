@@ -8,6 +8,7 @@ use culprit_postgres_knowledge::timescale::jobs::evidence::{
 };
 use culprit_postgres_provider::native_test_support::case;
 use culprit_protocol::connection::ConnectionSpec;
+use culprit_protocol::text_query::MeteredQuery as _;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::{FutureExt, future::LocalBoxFuture};

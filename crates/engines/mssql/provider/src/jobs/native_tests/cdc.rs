@@ -8,7 +8,9 @@ use crate::{
 use culprit_model::Result;
 use culprit_protocol::CollectionStop;
 use culprit_read::cancellation::CollectionCancellation;
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(feature = "native-test-support")]
+use serde_json::json;
 use std::time::Duration;
 
 mod capture_job;
@@ -166,9 +168,9 @@ impl Fixture {
                     Box::pin(async {
                         let response = Box::pin(client.simple_query(sql)).await.map_err(ControlFailure::from)?;
                         let results = Box::pin(response.into_results()).await.map_err(ControlFailure::from)?;
-                        let rows = results.into_iter().flatten().map(|row| Rec::from_row(&row)).collect::<Vec<_>>();
-                        if rows.len() > CONTROL_ROWS
-                            || rows.iter().map(crate::read::value_bytes).sum::<usize>() > CONTROL_BYTES
+                        let rows =
+                            results.into_iter().flatten().map(|row| crate::value::from_tds(&row)).collect::<Vec<_>>();
+                        if rows.len() > CONTROL_ROWS || rows.iter().map(Rec::value_bytes).sum::<usize>() > CONTROL_BYTES
                         {
                             return Err(ControlFailure::from(invalid_data()));
                         }

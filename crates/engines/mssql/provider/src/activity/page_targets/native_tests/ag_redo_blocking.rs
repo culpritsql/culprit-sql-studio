@@ -72,7 +72,7 @@ impl AgRedoBlockingFixture {
             verify.query(&mut primary_check).await.map_err(map_error)?.into_results().await.map_err(map_error)?;
         let [rows] = rows.as_slice() else { return Err(invalid_data()) };
         let [row] = rows.as_slice() else { return Err(invalid_data()) };
-        let rec = Rec::from_row(row);
+        let rec = crate::value::from_tds(row);
         let expected_machine = format!("p{}", &primary_owner[..14]);
         if text(&rec, "machine")? != expected_machine
             || text(&rec, "owned_database")? != secondary.database
@@ -239,7 +239,7 @@ impl AgRedoBlockingFixture {
             );
             q.bind(spid);
             let rows = q.query(&mut elapsed_probe).await.map_err(map_error)?.into_results().await.map_err(map_error)?;
-            let rec = Rec::from_row(&rows[0][0]);
+            let rec = crate::value::from_tds(&rows[0][0]);
             if integer(&rec, "ready")? >= 1 {
                 break;
             }
@@ -279,7 +279,7 @@ impl AgRedoBlockingFixture {
             );
             q.bind(spid);
             let rows = q.query(&mut sec_probe).await.map_err(map_error)?.into_results().await.map_err(map_error)?;
-            let rec = Rec::from_row(&rows[0][0]);
+            let rec = crate::value::from_tds(&rows[0][0]);
             if integer(&rec, "blocked")? >= 1 {
                 break;
             }
@@ -326,7 +326,7 @@ impl AgRedoBlockingFixture {
             q.bind(spid);
             q.bind(raw_login_time.as_str());
             let rows = q.query(&mut sec_probe).await.map_err(map_error)?.into_results().await.map_err(map_error)?;
-            let rec = Rec::from_row(&rows[0][0]);
+            let rec = crate::value::from_tds(&rows[0][0]);
             if integer(&rec, "applied")? == 1 && integer(&rec, "remaining_reader")? == 0 {
                 break;
             }
@@ -363,7 +363,7 @@ async fn query_one(client: &mut MsClient, sql: &str) -> Result<Rec> {
     let sets = client.simple_query(sql).await.map_err(map_error)?.into_results().await.map_err(map_error)?;
     let [rows] = sets.as_slice() else { return Err(invalid_data()) };
     let [row] = rows.as_slice() else { return Err(invalid_data()) };
-    Ok(Rec::from_row(row))
+    Ok(crate::value::from_tds(row))
 }
 
 pub async fn run_ag_redo_blocking_case<F>(body: F)

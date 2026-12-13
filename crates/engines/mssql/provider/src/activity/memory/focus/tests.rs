@@ -1,4 +1,5 @@
 use super::*;
+use crate::read::Parameter;
 use crate::{
     activity::memory::tests::{columns, context, reader_with_identity, row},
     activity::tests::details,
@@ -81,7 +82,7 @@ async fn the_original_generation_and_statement_are_filtered_before_sql_enrichmen
     assert!(!capture.observations[1].request.as_ref().unwrap().statement.is_available());
     assert_eq!(capture.observations[1].statement_relationship, GrantStatementRelationship::Unresolved);
     assert_eq!(reader.query_count(), 5);
-    let [Parameter::Text(selectors), ..] = reader.io.calls[4].parameters.as_slice() else { panic!() };
+    let [Parameter::Text(selectors), ..] = reader.session().calls[4].parameters.as_slice() else { panic!() };
     assert!(selectors.contains("42"));
     assert!(!selectors.contains("43"));
     assert!(reader.verify_memory_context(&capture.owner).await.unwrap().has_qualified_local_owner());
@@ -188,6 +189,6 @@ async fn one_row_cost_approval_cannot_read_or_publish_a_larger_native_set_by_fil
     let error = reader.capture_grant_participants(&native_lookup()).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::RowLimit);
     assert_eq!(reader.query_count(), 4, "the limit applies before selection and SQL enrichment");
-    assert_eq!(reader.io.calls[3].limit, 2, "one native allowance plus its overflow sentinel");
+    assert_eq!(reader.session().calls[3].limit, 2, "one native allowance plus its overflow sentinel");
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }

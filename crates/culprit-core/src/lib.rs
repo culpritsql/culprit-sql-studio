@@ -136,7 +136,9 @@ pub use crate::incident_read::{IncidentAnalysisContext, IncidentEvidenceRelation
 pub use crate::local_capture_analysis::{LocalCaptureAnalysisKind, LocalCaptureReadPlan, LocalSnapshotReport};
 pub use crate::maintenance::classify_maintenance_for_grammar;
 pub use crate::observation::{Observation, ObservationBody};
-pub use crate::provider::{Provider, ServerStatement, SnapshotOptIn, TelemetryProvider, TelemetryRequest};
+pub use crate::provider::{
+    Provider, ProviderReads, ServerStatement, SnapshotOptIn, TelemetryProvider, TelemetryRequest,
+};
 pub use crate::provider_observation::{
     MAX_PROVIDER_ACQUISITION_BYTES, MAX_PROVIDER_READERS, ProviderAcquisitionSummary, ProviderAttempt, ProviderCall,
     ProviderFactoryObservation, ProviderFactoryOutcome, ProviderFactorySpan, ProviderOperationObservation,

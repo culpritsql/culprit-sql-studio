@@ -79,7 +79,7 @@ async fn focus_uses_only_the_original_native_request_and_retains_baseline_contex
     assert!(point.target.is_some());
     assert_eq!(point.request.client.as_ref().unwrap().application.as_deref(), Some("later native client"));
     assert_eq!(original_app.as_deref(), Some("app"));
-    let query = &native.io.calls[1];
+    let query = &native.session().calls[1];
     assert!(query.sql.contains("r.session_id=@P2 AND r.request_id=@P3"));
     assert!(!query.sql.contains("LIKE 'PAGELATCH"));
     assert_eq!(query.parameters.len(), 3);
@@ -132,7 +132,7 @@ async fn boxed_baseline_native_recovery_epoch_is_accepted_by_the_same_focused_re
     let authority_row = crate::activity::page_targets::tests::boxed_context();
     let mut authority_reader =
         reader(vec![Ok(vec![platform.clone()]), Ok(vec![ticks.clone()]), Ok(vec![authority_row.clone()])]);
-    authority_reader.options.identity = crate::activity::IdentityDetail::Endpoint;
+    authority_reader.fixture_options_mut().identity = crate::activity::IdentityDetail::Endpoint;
     let native_authority = crate::activity::database_context::initial(&mut authority_reader).await.unwrap();
     let authority = native_authority.capture_context().unwrap();
     let lookup = lookup_with(
@@ -155,7 +155,7 @@ async fn boxed_baseline_native_recovery_epoch_is_accepted_by_the_same_focused_re
     supplied.insert(last, Ok(vec![platform]));
     supplied.insert(last + 1, Ok(vec![ticks]));
     let mut native = reader(supplied);
-    native.options.identity = crate::activity::IdentityDetail::Endpoint;
+    native.fixture_options_mut().identity = crate::activity::IdentityDetail::Endpoint;
     let (capture, check) = native.read_page_wait_focus(&lookup, None).await.unwrap();
     assert!(check.permits_page_lookup(lookup.origin.as_origin().observed_at));
     assert!(capture.snapshot.observations[0].target.is_some());
@@ -165,7 +165,7 @@ async fn boxed_baseline_native_recovery_epoch_is_accepted_by_the_same_focused_re
         "native-database-guid"
     );
     assert_eq!(native.query_count(), 12);
-    assert!(native.io.calls.iter().all(|call| !call.sql.contains("sys.dm_user_db_resource_governance")));
+    assert!(native.session().calls.iter().all(|call| !call.sql.contains("sys.dm_user_db_resource_governance")));
     assert_eq!(native.close().await, SourceShutdown::Quiescent);
 }
 
@@ -205,7 +205,7 @@ async fn changed_generation_statement_or_wait_cannot_trigger_header_or_replaceme
         assert_eq!(native.query_count(), 3);
         assert!(
             native
-                .io
+                .session()
                 .calls
                 .iter()
                 .all(|call| !call.sql.contains("sys.dm_db_page_info(") && !call.sql.contains("sys.dm_exec_sql_text("))
@@ -223,7 +223,7 @@ async fn absent_original_does_not_get_replaced_by_another_active_page_waiter() {
     assert!(!check.permits_page_lookup(lookup.origin.as_origin().observed_at));
     assert!(capture.snapshot.observations.is_empty());
     assert_eq!(native.query_count(), 3);
-    assert!(native.io.calls[1].sql.contains("r.session_id=@P2 AND r.request_id=@P3"));
+    assert!(native.session().calls[1].sql.contains("r.session_id=@P2 AND r.request_id=@P3"));
 }
 
 #[tokio::test]
@@ -265,5 +265,5 @@ async fn changed_request_at_the_pre_header_check_cannot_be_mapped_as_the_origina
     assert_eq!(check.request, PageWaitRequestState::Changed);
     assert!(!check.permits_page_lookup(lookup.origin.as_origin().observed_at));
     assert_eq!(native.query_count(), 4);
-    assert!(native.io.calls.iter().all(|call| !call.sql.contains("OUTER APPLY sys.dm_db_page_info")));
+    assert!(native.session().calls.iter().all(|call| !call.sql.contains("OUTER APPLY sys.dm_db_page_info")));
 }

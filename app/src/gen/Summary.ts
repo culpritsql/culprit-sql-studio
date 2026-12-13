@@ -9,6 +9,7 @@ import type { RunsSaid } from "./RunsSaid";
 import type { SeverityCount } from "./SeverityCount";
 import type { StatementCost } from "./StatementCost";
 import type { TableDdl } from "./TableDdl";
+import type { WorkloadAssessment } from "./WorkloadAssessment";
 
 export type Summary = { opportunities: number, by_category: Array<CategoryCount>, by_severity: Array<SeverityCount>, 
 /**
@@ -34,6 +35,10 @@ runs_said: Array<RunsSaid>,
  * their totals over the window.
  */
 over_scans: Array<StatementCost>, 
+/**
+ * Presentation figures and measured signals in workload order. Older reports lack this assessment.
+ */
+workload_assessment?: WorkloadAssessment, 
 /**
  * What the schema view says under an index, from the evidence the index checks use: whether no reads makes it
  * unused (a week of counters, not too new, not needed for a key, uniqueness or a foreign key), and what covers it.

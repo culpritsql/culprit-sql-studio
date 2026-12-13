@@ -1,55 +1,33 @@
 //! One selected lock point shares Activity/native lock decoders and the held read owner.
 use super::*;
-use crate::read::{OwnedRead, QueryRead, SameConnection};
-use culprit_model::{
-    ObservationBounds,
-    identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
-};
+use crate::read::OwnedRead;
+#[cfg(any(test, feature = "native-test-support"))]
+use crate::rows::Value;
+#[cfg(test)]
+use culprit_model::identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership};
+#[cfg(any(test, feature = "native-test-support"))]
 use culprit_mysql_knowledge::{
     activity::MysqlActivityPoint,
     blocking_capture::{BlockingCapture, BlockingDetail as Detail},
-    frozen_capture::FrozenCapture,
-    read_request::{BlockingRequest, mysql_session_id as session_id, native_thread},
 };
-use culprit_protocol::{
-    MAX_BLOCKING_PARTICIPANTS, NativeReadContext, activity::BlockingClosureStatus, request_work::RequestOrigin,
+use culprit_mysql_knowledge::{
+    frozen_capture::FrozenCapture, read_request::BlockingRequest, reads::capture::blocking::capture,
 };
+use culprit_protocol::NativeReadContext;
+#[cfg(test)]
+use culprit_protocol::activity::BlockingClosureStatus;
+#[cfg(any(test, feature = "native-test-support"))]
+use culprit_protocol::request_work::RequestOrigin;
 use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
-use mysql_async::Value;
-mod edges;
+#[cfg(any(test, feature = "native-test-support"))]
+#[path = "blocking/metadata_context/tests.rs"]
 mod metadata_context;
+#[cfg(any(test, feature = "native-test-support"))]
+use culprit_mysql_knowledge::reads::capture::blocking::metadata_budget;
+#[cfg(any(test, feature = "native-test-support"))]
+use culprit_mysql_knowledge::reads::capture::blocking::{METADATA_MAX_QUERIES, bounded_budget};
 #[cfg(feature = "native-test-support")]
-pub use metadata_context::tests::acquire_blocking_fixture;
-mod participants;
-
-// Seven owned setup phases, both metadata5 bounds, consumers+MDL2, exact root2,
-// paired data/metadata edges8 and paired selected participants4. PREPARE is always charged.
-const MAX_QUERIES: u32 = 33;
-// Explicit deep ticket endpoints each pay PREPARE + execute. The builtin path remains 33.
-const METADATA_MAX_QUERIES: u32 = 37;
-const MAX_BYTES: u32 = 1024 * 1024;
-const MAX_SQL_BYTES: u32 = 64 * 1024;
-const STATEMENT_TIMEOUT_MS: u32 = 1000;
-const TOTAL_TIMEOUT_MS: u32 = 5000;
-
-pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
-    bounded(requested, MAX_QUERIES)
-}
-pub(super) fn metadata_budget(requested: &CollectionBudget) -> CollectionBudget {
-    bounded(requested, METADATA_MAX_QUERIES)
-}
-fn bounded(requested: &CollectionBudget, queries: u32) -> CollectionBudget {
-    let mut budget = requested.clone();
-    budget.max_queries = budget.max_queries.min(queries);
-    budget.max_snapshot_rows = budget.max_snapshot_rows.min(MAX_BLOCKING_PARTICIPANTS);
-    budget.page_rows = budget.page_rows.min(MAX_BLOCKING_PARTICIPANTS);
-    budget.total_bytes = budget.total_bytes.min(MAX_BYTES);
-    budget.page_bytes = budget.page_bytes.min(budget.total_bytes);
-    budget.max_sql_bytes = budget.max_sql_bytes.min(MAX_SQL_BYTES);
-    budget.statement_timeout_ms = budget.statement_timeout_ms.min(STATEMENT_TIMEOUT_MS);
-    budget.total_timeout_ms = budget.total_timeout_ms.min(TOTAL_TIMEOUT_MS);
-    budget
-}
+pub use metadata_context::acquire_blocking_fixture;
 pub(super) fn native_source(
     connector: Arc<Connector>,
     focus: BlockingRequest,
@@ -78,8 +56,11 @@ impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
     type Work = ClientReadMetrics;
 
     async fn observe(&mut self) -> Result<FrozenCapture> {
+        self.verified = None;
+        self.generation = None;
         let captured =
-            Box::pin(capture(&mut self.io, &self.connector, &self.focus, &self.budget, self.focus.detail)).await?;
+            Box::pin(capture(&mut self.io, self.connector.as_ref(), &self.focus, &self.budget, self.focus.detail))
+                .await?;
         self.generation = self.io.connection_generation();
         self.verified = Some(captured.context.clone());
         Ok(FrozenCapture::Blocking(Box::new(captured)))
@@ -102,147 +83,6 @@ impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
     async fn close(&mut self) -> SourceShutdown {
         self.io.close().await
     }
-}
-struct Observation {
-    frame: participants::Frame,
-    binding: FocusedRequestBinding,
-    membership: FocusedRequestMembership,
-    request_end: BlockingRequestState,
-    status: BlockingClosureStatus,
-}
-async fn capture<R: QueryRead>(
-    reader: &mut R,
-    connector: &Connector,
-    selection: &BlockingRequest,
-    budget: &CollectionBudget,
-    detail: Detail,
-) -> Result<BlockingCapture> {
-    let focus = selection.original.as_origin();
-    connector.check_profile()?;
-    let opening = reader.connection_generation();
-    let before = Box::new(Box::pin(metadata::activity(reader, connector)).await?);
-    if matches!(detail, Detail::MetadataLocks)
-        && !crate::native_profile::supported(before.connection.flavor, &before.connection.version)
-    {
-        return Err(culprit_model::Error::new(
-            culprit_model::ErrorCode::Unsupported,
-            culprit_model::t!("collection.unsupported"),
-        ));
-    }
-    if !before.connection.performance_schema || !before.process_wide {
-        return Err(CollectionStop::SourceUnavailable.error());
-    }
-    if let Some(profile) = connector.profile() {
-        profile.verify_metadata(&before)?;
-    }
-    let generation =
-        reader.connection_generation().filter(|id| *id > 0).ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
-    if opening.is_some_and(|old| old != generation) {
-        return Err(CollectionStop::SourceChanged.error());
-    }
-    let mut held = SameConnection::new(reader, generation)?;
-    let initial = before.activity_context(&before)?;
-    if !focus.matches_scope(&initial) {
-        return Err(CollectionStop::SourceChanged.error());
-    }
-    if let Some(profile) = connector.profile() {
-        profile.guard.bind_native(&initial, held.connection_generation())?;
-    }
-    if !native::activity::instrumentation_enabled(&mut held).await?
-        || !native::locks::selected::instrumented(&mut held).await?
-    {
-        return Err(CollectionStop::SourceUnavailable.error());
-    }
-    if selection.execution.as_ref().is_some_and(|execution| !execution.matches_context(&initial)) {
-        return Err(CollectionStop::SourceChanged.error());
-    }
-    let grammar = connector.owner.grammar();
-    let observed = match detail {
-        Detail::Blocking => Box::pin(observe(&mut held, &before, focus, budget, grammar)).await?,
-        Detail::MetadataLocks => {
-            Box::pin(metadata_context::observe(&mut held, &before, focus, budget, grammar)).await?
-        }
-    };
-    let after = Box::pin(metadata::activity(&mut held, connector)).await?;
-    let context = before.activity_context(&after)?;
-    if !after.process_wide
-        || !focus.matches_scope(&context)
-        || ObservationBounds::new(&observed.frame.at, &context.observed_until).is_none()
-    {
-        return Err(CollectionStop::SourceChanged.error());
-    }
-    if let Some(profile) = connector.profile() {
-        profile.guard.verify_final(&context, held.connection_generation())?;
-    }
-    if selection.execution.as_ref().is_some_and(|execution| !execution.matches_context(&context)) {
-        return Err(CollectionStop::SourceChanged.error());
-    }
-    let limited = match detail {
-        Detail::Blocking => observed.status.is_limited(),
-        Detail::MetadataLocks => metadata_context::limited(&observed.frame),
-    };
-    Ok(BlockingCapture {
-        detail,
-        context,
-        at: observed.frame.at,
-        participants: observed.frame.rows,
-        binding: observed.binding,
-        membership: observed.membership,
-        request_end: observed.request_end,
-        status: observed.status,
-        limited,
-    })
-}
-async fn observe<R: QueryRead>(
-    reader: &mut R,
-    meta: &Metadata,
-    focus: RequestOrigin<'_>,
-    budget: &CollectionBudget,
-    grammar: &culprit_model::dialect::GrammarProfile,
-) -> Result<Observation> {
-    let sql_bytes = (budget.max_sql_bytes as usize).min(budget.total_bytes as usize / 8);
-    let root = participants::root(reader, meta, focus, true, sql_bytes, grammar).await?;
-    let state = participants::request_state(&root, focus);
-    if state != BlockingRequestState::SameStatement {
-        return Ok(Observation {
-            frame: participants::Frame { rows: vec![], at: root.at, limited: root.limited },
-            binding: if state == BlockingRequestState::Missing {
-                FocusedRequestBinding::ParticipantMissing
-            } else {
-                FocusedRequestBinding::ParticipantChanged
-            },
-            membership: FocusedRequestMembership::NotObserved,
-            request_end: BlockingRequestState::NotRead,
-            status: BlockingClosureStatus::NotRead,
-        });
-    }
-    let before = edges::read(reader, meta, focus, budget.max_snapshot_rows).await?;
-    let selection = before.participants(focus, budget.max_snapshot_rows)?;
-    let first = participants::selected(reader, meta, &selection.ids, true, selection.ids.len()).await?;
-    let after = edges::read(reader, meta, focus, budget.max_snapshot_rows).await?;
-    let end = participants::selected(reader, meta, &selection.ids, true, selection.ids.len()).await?;
-    ordered(&root.at, &first.at)?;
-    ordered(&first.at, &end.at)?;
-    let request_end = participants::request_state(&end, focus);
-    let (frame, status) = edges::correlate(
-        root,
-        first,
-        &end,
-        edges::RosterPair { before, after },
-        selection.limited,
-        focus,
-        budget.max_snapshot_rows,
-    )?;
-    Ok(Observation {
-        frame,
-        status,
-        request_end,
-        binding: FocusedRequestBinding::Matched,
-        membership: FocusedRequestMembership::Observed,
-    })
-}
-fn ordered(before: &str, after: &str) -> Result<()> {
-    ObservationBounds::new(before, after).map(|_| ()).ok_or_else(|| CollectionStop::SourceChanged.error())
 }
 #[cfg(any(test, feature = "native-test-support"))]
 pub(super) mod tests;

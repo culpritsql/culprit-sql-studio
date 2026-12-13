@@ -122,17 +122,21 @@ impl Read {
         }
     }
 
-    pub fn budget(&self, caller: &CollectionBudget) -> Result<CollectionBudget> {
-        caller.validate()?;
+    pub(crate) fn statement_timeout_ms(&self, caller: &CollectionBudget) -> u32 {
         let timeout = match self.dataset {
             FileDataset::Sizes | FileDataset::Integrity => 3_000,
             FileDataset::QueryLog => CollectionBudget::upper_limits().statement_timeout_ms,
             _ => file::METADATA_TIMEOUT_MS,
         };
+        timeout.min(caller.statement_timeout_ms).min(caller.total_timeout_ms)
+    }
+
+    pub fn budget(&self, caller: &CollectionBudget) -> Result<CollectionBudget> {
+        caller.validate()?;
         Ok(caller.intersection(&CollectionBudget {
             page_rows: self.max_rows.min(CollectionBudget::upper_limits().page_rows),
             max_snapshot_rows: self.max_rows,
-            statement_timeout_ms: timeout,
+            statement_timeout_ms: self.statement_timeout_ms(caller),
             ..CollectionBudget::upper_limits()
         }))
     }

@@ -1,56 +1,47 @@
 import { Archive, Database, FolderOpen, type LucideIcon } from "lucide-react";
-import { useState, type FormEvent, type ReactNode } from "react";
-import type { SaveWarehouseConnection } from "../../gen/SaveWarehouseConnection";
+import { Fragment, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { WarehouseConnectionInfo } from "../../gen/WarehouseConnectionInfo";
-import type { WarehousesApi } from "../../lib/api/warehouses";
 import { errorMessage } from "../../lib/api";
-import { t } from "../../lib/i18n";
+import { archiveConnectionInput, type ArchiveField, type ArchiveForms } from "../../lib/archive-connection";
+import type { ArchiveLoader } from "../../lib/archive-reads";
+import { key, t } from "../../lib/i18n";
 
-export function ArchiveConnectionForm({ client, onSaved, onCancel }: { client: () => Promise<WarehousesApi>; onSaved: (value: WarehouseConnectionInfo) => void; onCancel: () => void }) {
-  const [name, setName] = useState("");
-  const [kind, setKind] = useState<"adx" | "clickhouse">("adx");
-  const [endpoint, setEndpoint] = useState("");
-  const [database, setDatabase] = useState("");
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [warehouseProfile, setWarehouseProfile] = useState("warehouse-read");
-  const [warehouseTenant, setWarehouseTenant] = useState("");
-  const [recovery, setRecovery] = useState<"azure-blob" | "s3">("azure-blob");
-  const [account, setAccount] = useState("");
-  const [container, setContainer] = useState("");
-  const [prefix, setPrefix] = useState("");
-  const [region, setRegion] = useState("");
-  const [owner, setOwner] = useState("");
-  const [recoveryProfile, setRecoveryProfile] = useState("recovery-read");
-  const [recoveryIdentity, setRecoveryIdentity] = useState("");
-  const [pipeline, setPipeline] = useState("");
-  const [shard, setShard] = useState("");
+interface Props {
+  client: ArchiveLoader;
+  forms: ArchiveForms;
+  onSaved: (value: WarehouseConnectionInfo) => void;
+  onCancel: () => void;
+}
+
+export function ArchiveConnectionForm({ client, forms, onSaved, onCancel }: Props) {
+  const [store, setStore] = useState(forms.store.first);
+  const [recovery, setRecovery] = useState(forms.recovery.first);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  async function save(event: FormEvent) {
+  const pending = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => pending.current?.abort(), []);
+
+  async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    if (pending.current) return;
+    const owner = new AbortController();
+    pending.current = owner;
     setBusy(true);
     setError(null);
-    const input: SaveWarehouseConnection = {
-      name,
-      settings: {
-        pipeline, shard,
-        warehouse: kind === "adx" ? { kind, endpoint, database, authentication: { name: warehouseProfile, tenant: warehouseTenant || null } }
-          : { kind, endpoint, database, username, credential_name: warehouseProfile },
-        recovery: recovery === "azure-blob" ? { kind: recovery, account, container, prefix, authentication: { name: recoveryProfile, tenant: recoveryIdentity || null } }
-          : { kind: recovery, bucket: container, region, prefix, expected_owner: owner, authentication: { name: recoveryProfile, profile: recoveryIdentity || null } },
-      },
-      password: kind === "clickhouse" ? password : null,
-    };
     try {
-      const saved = await (await client()).addWarehouseConnection(input);
-      onSaved(saved);
+      const form = event.currentTarget;
+      const input = archiveConnectionInput(new FormData(form), store, recovery);
+      const password = form.querySelector<HTMLInputElement>('input[type="password"]');
+      if (password) password.value = "";
+      const api = await client(owner.signal);
+      owner.signal.throwIfAborted();
+      const saved = await api.addWarehouseConnection(input);
+      if (!owner.signal.aborted) onSaved(saved);
     } catch (failure) {
-      setError(errorMessage(failure).message);
+      if (!owner.signal.aborted) setError(errorMessage(failure).message);
     } finally {
-      setPassword("");
-      setBusy(false);
+      pending.current = null;
+      if (!owner.signal.aborted) setBusy(false);
     }
   }
 
@@ -64,41 +55,15 @@ export function ArchiveConnectionForm({ client, onSaved, onCancel }: { client: (
       }}>
       <h1 id="archive-setup-title">{t("ui.archives.add")}</h1>
       <Section title={t("ui.archives.form_identity")} hint={t("ui.archives.form_identity_hint")} icon={Archive} busy={busy}>
-        <Field label={t("ui.connection_card.name")} value={name} set={setName} autoFocus wide />
-        <Field label={t("ui.archives.pipeline")} value={pipeline} set={setPipeline} />
-        <Field label={t("ui.archives.shard")} value={shard} set={setShard} />
+        <Field name="name" label={key("ui.connection_card.name")} autoFocus wide />
+        <Field name="pipeline" label={key("ui.archives.pipeline")} />
+        <Field name="shard" label={key("ui.archives.shard")} />
       </Section>
       <Section title={t("ui.archives.form_warehouse")} hint={t("ui.archives.form_warehouse_hint")} icon={Database} busy={busy}>
-        <label className="field">{t("ui.archives.warehouse")}
-          <select value={kind} onChange={(event) => { setKind(event.target.value as typeof kind); setPassword(""); }}>
-            <option value="adx">{t("ui.archives.adx")}</option>
-            <option value="clickhouse">{t("ui.archives.clickhouse")}</option>
-          </select>
-        </label>
-        <Field label={t("ui.connection_settings.database")} value={database} set={setDatabase} />
-        <Field label={t("ui.archives.endpoint")} type="url" value={endpoint} set={setEndpoint} wide />
-        <p className="archive-auth-hint">{kind === "adx" ? t("ui.archives.form_adx_auth") : t("ui.archives.form_clickhouse_auth")}</p>
-        <Field label={t("ui.archives.warehouse_profile")} value={warehouseProfile} set={setWarehouseProfile} wide={kind === "clickhouse"} />
-        {kind === "adx" ? <Field label={t("ui.archives.tenant")} value={warehouseTenant} set={setWarehouseTenant} optional /> : <>
-          <Field label={t("ui.new_connection_form.user")} value={username} set={setUsername} />
-          <Field label={t("ui.new_connection_form.password")} value={password} set={setPassword} type="password" />
-        </>}
+        <AdapterFields label={t("ui.archives.warehouse")} entries={forms.store.choices} selected={store} choose={setStore} />
       </Section>
       <Section title={t("ui.archives.form_originals")} hint={t("ui.archives.form_originals_hint")} icon={FolderOpen} busy={busy}>
-        <label className="field">{t("ui.archives.recovery")}
-          <select value={recovery} onChange={(event) => { setRecovery(event.target.value as typeof recovery); setRecoveryIdentity(""); }}>
-            <option value="azure-blob">{t("ui.archives.azure_blob")}</option>
-            <option value="s3">{t("ui.archives.s3")}</option>
-          </select>
-        </label>
-        {recovery === "azure-blob" ? <Field label={t("ui.archives.account")} value={account} set={setAccount} />
-          : <Field label={t("ui.archives.region")} value={region} set={setRegion} />}
-        <Field label={recovery === "azure-blob" ? t("ui.archives.container") : t("ui.archives.bucket")} value={container} set={setContainer} />
-        <Field label={t("ui.archives.prefix")} value={prefix} set={setPrefix} />
-        {recovery === "s3" && <Field label={t("ui.archives.expected_owner")} value={owner} set={setOwner} wide />}
-        <p className="archive-auth-hint">{recovery === "azure-blob" ? t("ui.archives.form_blob_auth") : t("ui.archives.form_s3_auth")}</p>
-        <Field label={t("ui.archives.recovery_profile")} value={recoveryProfile} set={setRecoveryProfile} />
-        <Field label={recovery === "azure-blob" ? t("ui.archives.tenant") : t("ui.archives.aws_profile")} value={recoveryIdentity} set={setRecoveryIdentity} optional />
+        <AdapterFields label={t("ui.archives.recovery")} entries={forms.recovery.choices} selected={recovery} choose={setRecovery} />
       </Section>
       <footer className="archive-form-footer">
         {error && <p role="alert">{error}</p>}
@@ -121,12 +86,31 @@ function Section({ title, hint, icon: Icon, busy, children }: {
   </fieldset>;
 }
 
-function Field({ label, value, set, optional, type = "text", wide, autoFocus }: {
-  label: string; value: string; set: (value: string) => void; optional?: boolean;
-  type?: "text" | "url" | "password"; wide?: boolean; autoFocus?: boolean;
-}) {
-  return <label className={wide ? "field wide" : "field"}>{label}
-    <input type={type} value={value} onChange={(event) => set(event.target.value)} required={!optional}
-      autoFocus={autoFocus} autoComplete={type === "password" ? "new-password" : "off"} />
-  </label>;
+function AdapterFields<T extends { kind: string; label: string; fields: readonly ArchiveField[] }>({
+  label, entries, selected, choose,
+}: { label: string; entries: readonly T[]; selected: T; choose: (entry: T) => void }) {
+  return <>
+    <label className="field">{label}
+      <select value={selected.kind} onChange={(event) => {
+        const choice = entries.find((entry) => entry.kind === event.target.value);
+        if (choice) choose(choice);
+      }}>
+        {entries.map((entry) => <option key={entry.kind} value={entry.kind}>{t(entry.label)}</option>)}
+      </select>
+    </label>
+    {/* A new adapter starts with its own fields, including fresh credential controls. */}
+    <Fragment key={selected.kind}>
+      {selected.fields.map((field) => <Field key={field.name} {...field} />)}
+    </Fragment>
+  </>;
+}
+
+function Field({ name, label, initial, optional, type = "text", wide, hint, autoFocus }: ArchiveField & { autoFocus?: boolean }) {
+  return <>
+    {hint && <p className="archive-auth-hint">{t(hint)}</p>}
+    <label className={wide ? "field wide" : "field"}>{t(label)}
+      <input type={type} name={name} defaultValue={initial} required={!optional}
+        autoFocus={autoFocus} autoComplete={type === "password" ? "new-password" : "off"} />
+    </label>
+  </>;
 }

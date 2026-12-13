@@ -280,7 +280,7 @@ impl Workspace {
             &route,
             options,
             None,
-            Some(super::CapturedScanEvidence::Multiple(originals)),
+            Some(CapturedScanEvidence::batch(originals)),
             observation,
         ))
         .await

@@ -128,7 +128,7 @@ fn bind_row(
             ))
         }
         PageRow::Catalog(kind, raw) => {
-            let definition = bind_family_catalog(*kind, raw.clone(), &header.database_oid)?;
+            let definition = raw.bind(*kind, &header.database_oid)?;
             let source = kind.source();
             let record = if *kind == culprit_protocol::CatalogDefinitionKind::Statistics {
                 let counters = NativeCounterSet {

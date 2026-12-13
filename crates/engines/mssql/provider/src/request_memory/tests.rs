@@ -55,7 +55,11 @@ fn native_profile_caps_default_and_expanded_requests_without_widening_stricter_c
 #[tokio::test]
 async fn default_scan_policy_does_not_open_a_session_or_read_current_grants() {
     let pool = Arc::new(Pool::new(crate::test_support::config(1, "not-a-database", "not-a-password", "culprit"), None));
-    let (rows, coverage) = collect(pool, false, "no-native-request.invalid".into(), 1).await;
+    let (rows, coverage) = collect(
+        &crate::collect::Scan(&crate::test_support::scan_provider(pool, "no-native-request.invalid", 1)),
+        false,
+    )
+    .await;
     assert!(rows.is_none());
     assert_eq!(state(&coverage), SourceState::NotApplicable);
 }

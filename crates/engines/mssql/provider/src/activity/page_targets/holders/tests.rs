@@ -7,6 +7,7 @@ use crate::{
     value::{Rec, Val},
 };
 use culprit_model::time::ObservationBounds;
+use culprit_mssql_knowledge::request_work::page_waits::MappedPageIdentity;
 use culprit_protocol::{SourceShutdown, request_work::RequestOrigin};
 
 fn task_row() -> Rec {
@@ -127,14 +128,14 @@ async fn exact_reported_task_holder_is_distinct_from_parallel_waiter_and_uses_on
     assert_eq!(page.target, Some(focus.target.clone()), "the first mapping remains its original native point");
     assert!(captured.observation.final_target.is_some());
     assert_eq!(native.query_count(), 15);
-    let query = &native.io.calls[1];
+    let query = &native.session().calls[1];
     assert!(query.sql.contains("holder.task_address=CASE WHEN selected.reported_session>0"));
     assert!(query.sql.contains("r.session_id=a.session_id AND r.request_id=a.request_id"));
     assert!(!query.sql.contains("dm_exec_query_stats"));
     assert!(!query.sql.contains("dm_exec_query_plan"));
     assert!(matches!(&query.parameters[3], Parameter::Text(address) if address == &focus.task.task_address));
     assert_eq!(native.close().await, SourceShutdown::Quiescent);
-    assert_eq!(native.io.closed, 1);
+    assert_eq!(native.session().closed, 1);
 }
 
 #[tokio::test]
@@ -206,7 +207,7 @@ async fn native_sentinel_missing_owner_and_ambiguous_rows_never_choose_a_represe
         assert_eq!(captured.observation.before.holder.relation, relation, "{kind}");
         assert!(captured.observation.before.holder.request.is_none());
         assert_eq!(
-            native.io.calls.iter().filter(|call| call.sql.contains("sys.dm_exec_sql_text(")).count(),
+            native.session().calls.iter().filter(|call| call.sql.contains("sys.dm_exec_sql_text(")).count(),
             1,
             "only the affected waiter SQL is read, {kind}"
         );
@@ -240,7 +241,7 @@ async fn terminal_budget_or_cancel_stops_have_no_followup_native_work_and_keep_c
         assert_eq!(CollectionStop::from_error(&error), stop);
         assert_eq!(native.query_count(), 11);
         assert_eq!(native.close().await, SourceShutdown::Quiescent);
-        assert_eq!(native.io.closed, 1);
+        assert_eq!(native.session().closed, 1);
     }
     let mut native = super::super::tests::reader_with_native(FakeRead::new(replies()).with_query_limit(10));
     let error = native.read_page_task_holders(&focus, native_wire_size).await.err().unwrap();
@@ -352,7 +353,7 @@ async fn a_task_seen_only_at_the_final_point_keeps_its_holder_without_a_disappea
     assert_eq!(native.query_count(), 5);
     assert!(
         native
-            .io
+            .session()
             .calls
             .iter()
             .all(|call| { !call.sql.contains("sys.dm_db_page_info(") && !call.sql.contains("sys.dm_exec_sql_text(") })
@@ -403,13 +404,13 @@ async fn a_resolving_task_pointer_cannot_admit_headers_or_sql_after_the_original
         assert!(captured.observation.after.holder.request.is_none());
         assert_eq!(native.query_count(), 5);
         assert!(
-            native.io.calls.iter().all(|call| {
+            native.session().calls.iter().all(|call| {
                 !call.sql.contains("sys.dm_db_page_info(") && !call.sql.contains("sys.dm_exec_sql_text(")
             })
         );
         assert!(captured.observation.is_valid());
         assert_eq!(native.close().await, SourceShutdown::Quiescent);
-        assert_eq!(native.io.closed, 1);
+        assert_eq!(native.session().closed, 1);
     }
 }
 
@@ -429,12 +430,12 @@ async fn malformed_native_waiter_or_holder_pointers_stop_before_headers_payloads
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage, "{field}={malformed}");
         assert_eq!(native.query_count(), 2);
         assert!(
-            native.io.calls.iter().all(|call| {
+            native.session().calls.iter().all(|call| {
                 !call.sql.contains("sys.dm_db_page_info(") && !call.sql.contains("sys.dm_exec_sql_text(")
             })
         );
         assert_eq!(native.close().await, SourceShutdown::Quiescent);
-        assert_eq!(native.io.closed, 1);
+        assert_eq!(native.session().closed, 1);
     }
 }
 
@@ -475,7 +476,7 @@ async fn task_resource_diagnostics_do_not_replace_native_holder_fields_or_retire
     assert!(captured.observation.is_valid());
     assert_eq!(native.query_count(), 15);
     assert_eq!(native.close().await, SourceShutdown::Quiescent);
-    assert_eq!(native.io.closed, 1);
+    assert_eq!(native.session().closed, 1);
 }
 
 #[tokio::test]
@@ -496,6 +497,6 @@ async fn duplicate_native_task_rows_cannot_hide_a_changed_page_wait_or_reported_
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged, "{field}");
         assert_eq!(native.query_count(), 2);
         assert_eq!(native.close().await, SourceShutdown::Quiescent);
-        assert_eq!(native.io.closed, 1);
+        assert_eq!(native.session().closed, 1);
     }
 }

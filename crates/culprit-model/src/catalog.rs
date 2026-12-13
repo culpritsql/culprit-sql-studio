@@ -4,7 +4,7 @@ use ts_rs::TS;
 
 mod native;
 pub use native::{NativeCatalogCounters, NativeCatalogDefinition};
-mod options;
+pub mod options;
 pub use options::{StorageParameter, TableOptions};
 mod expression;
 pub use expression::{CatalogExpression, MAX_CATALOG_EXPRESSION_BYTES};
@@ -249,6 +249,11 @@ pub struct Setting {
 }
 
 impl Setting {
+    /// An explicit disabled value. A missing or unfamiliar value is inconclusive.
+    pub fn is_off(&self) -> bool {
+        matches!(self.value.trim().to_ascii_lowercase().as_str(), "off" | "0" | "false" | "no")
+    }
+
     /// Find a recorded setting by its case-insensitive name.
     pub fn named<'a>(settings: &'a [Self], name: &str) -> Option<&'a Self> {
         settings.iter().find(|setting| setting.name.eq_ignore_ascii_case(name))

@@ -39,6 +39,17 @@ pub(crate) fn cancel_warehouse_read(
 ) {
     requests.0.cancel(window.label(), &request_id);
 }
+/// Installed readers only. No saved connection, credentials or remote requests.
+#[tauri::command]
+pub(crate) fn warehouse_connection_kinds() -> (Vec<String>, Vec<String>) {
+    use culprit_workspace::evidence::{builtin_recovery_registry, builtin_store_registry};
+
+    fn names(kinds: Vec<&str>) -> Vec<String> {
+        kinds.into_iter().map(str::to_owned).collect()
+    }
+    (names(builtin_store_registry().kinds()), names(builtin_recovery_registry().kinds()))
+}
+
 #[tauri::command]
 pub(crate) async fn warehouse_connections(ws: Ws<'_>, lang: AppLang<'_>) -> Result<Vec<WarehouseConnectionInfo>> {
     blocking_workspace(ws.inner().clone(), lang.current(), |ws| ws.warehouse_connections()).await

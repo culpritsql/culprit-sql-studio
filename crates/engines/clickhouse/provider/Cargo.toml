@@ -18,7 +18,6 @@ culprit-model = { path = "../../../culprit-model", default-features = false }
 culprit-protocol = { path = "../../../culprit-protocol" }
 culprit-clickhouse-portable = { path = "../portable", default-features = false, features = ["native-profile", "plan-codecs"] }
 async-trait.workspace = true
-chrono.workspace = true
 culprit-read.workspace = true
 culprit-http.workspace = true
 ring.workspace = true

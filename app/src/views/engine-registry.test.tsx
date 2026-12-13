@@ -9,21 +9,24 @@ import type { Report } from "../gen/Report";
 import type { Snapshot } from "../gen/Snapshot";
 import type { TableStat } from "../gen/TableStat";
 import { admitEngine, ENGINES } from "../lib/engines";
-import { planFileAccept } from "../lib/plans";
+import { engineBadgeLogo, productUi } from "../lib/product-ui";
 import { seventh, withSeventhProfile } from "../test/seventh-engine";
 import { readsPerRun, resourceValue } from "./query-measurements";
 import { partial } from "../test/fixtures";
 import { jobsEvidence, JOBS_SOURCE } from "../test/jobs";
 import { t } from "../lib/i18n";
+import { extractNativeFailures, fromNativeFailureFact, matchNativeFailureRow } from "./failure-evidence";
+import { extractNativeJobs, fromNativeJobsFact, matchNativeJobEntry, renderNativeJobExecutionTime, resolveNativeJobsHeader } from "./job-evidence";
 import {
-  archiveLookupPanels, archivePanels, extractNativeActivityHistory, extractNativeCleanupReads,
-  extractNativeFailures, extractNativeJobs, extractNativeSessionMemory, fromNativeFailureFact,
-  fromNativeJobsFact, hasNativeHealthEvidence, hasNativeHealthReadIssue, hasNativeInstanceResourceOriginals,
-  engineUi, engineViews, looksLikePlan, hasNativeOperationalHealth, hasNativeTerminationHistory, healthLeadPanelFor, matchNativeCleanupFact,
-  matchNativeFailureRow, matchNativeJobEntry, NativeHealthPanels, NativeOperationalHealthCards,
-  NativeOperationalHealthDetails, NativeOperationalHealthLeadCards, NativeQueryWork, NativeSchemaIndexRows,
-  NativeSchemaTableHeaderPanels, renderNativeJobExecutionTime, resolveNativeJobsHeader, resolveNativeNodeHealthSummary,
-} from "./engine-registry";
+  archiveLookupPanels, archivePanels, enginePanels, healthLeadPanelFor, NativeHealthPanels,
+  NativeOperationalHealthCards, NativeOperationalHealthDetails, NativeOperationalHealthLeadCards,
+  NativeQueryWork, NativeSchemaIndexRows, NativeSchemaTableHeaderPanels,
+} from "./engine-panels";
+import {
+  extractNativeActivityHistory, extractNativeCleanupReads, extractNativeSessionMemory, hasNativeHealthEvidence,
+  hasNativeHealthReadIssue, hasNativeInstanceResourceOriginals, hasNativeOperationalHealth,
+  hasNativeTerminationHistory, matchNativeCleanupFact, resolveNativeNodeHealthSummary,
+} from "./health-evidence";
 
 const engine = "eighth" as Engine;
 const snapshot = partial<Snapshot>({ server: { engine }, observations: [], sources: [] });
@@ -75,14 +78,13 @@ test("shared registry readers skip an unregistered id and keep their empty resul
 });
 
 test("registry lookup cannot alter published entries, product assets or panels", () => {
-  const entry = engineUi("postgres")!;
-  const logo = entry.logo;
-  const product = entry.productLogos!.timescale;
-  expect(Reflect.set(entry, "logo", "changed")).toBe(false);
-  expect(Reflect.set(entry.productLogos!, "timescale", "changed")).toBe(false);
-  expect(Reflect.set(entry.views, "extractJobs", undefined)).toBe(false);
-  expect(engineUi("postgres")?.logo).toBe(logo);
-  expect(engineUi("postgres")?.productLogos?.timescale).toBe(product);
+  const product = productUi("postgres", "TimescaleDB 2.31")!;
+  const logo = product.logo;
+  expect(Reflect.set(product, "logo", "changed")).toBe(false);
+  expect(Reflect.set(enginePanels("postgres")!, "CountedDeadlockDetails", undefined)).toBe(false);
+  expect(engineBadgeLogo("postgres", "timescale")).toBe(logo);
+  expect(engineBadgeLogo("mysql", "timescale")).toBeUndefined();
+  expect(engineBadgeLogo("postgres", "mariadb")).toBeUndefined();
 });
 
 test("an absent first registration leaves later jobs and resource rendering available", () => {
@@ -126,13 +128,13 @@ test("query measures retain portable counters without registered native selector
 test("archive panels retain their order when the roster begins with an unregistered engine", async () => {
   const archiveOrder = archivePanels().map(([id]) => id);
   expect(archiveOrder.length).toBeGreaterThan(0);
-  const isolatedModule = "./engine-registry.tsx?unregistered-roster";
+  const isolatedModule = "./engine-panels.tsx?unregistered-roster";
   ENGINES.unshift(engine);
   try {
-    const isolated: typeof import("./engine-registry") = await import(isolatedModule);
+    const isolated: typeof import("./engine-panels") = await import(isolatedModule);
     expect(isolated.archivePanels().map(([id]) => id)).toEqual(archiveOrder);
-    expect(engineUi(engine)).toBeUndefined();
-    expect(engineUi("constructor" as Engine)).toBeUndefined();
+    expect(productUi(engine)).toBeUndefined();
+    expect(productUi("constructor" as Engine)).toBeUndefined();
   } finally {
     ENGINES.shift();
   }
@@ -141,21 +143,9 @@ test("archive panels retain their order when the roster begins with an unregiste
 test("an admitted engine can have a complete profile and an empty native registry", () => {
   withSeventhProfile(() => {
     expect(admitEngine(seventh)?.label).toBe("Seventh");
-    expect(engineViews(seventh)).toEqual({});
+    expect(enginePanels(seventh)).toEqual({});
+    expect(productUi(seventh)).toBeUndefined();
     expect(healthLeadPanelFor(seventh)).toBeUndefined();
-    expect(engineViews(engine)).toBeUndefined();
+    expect(enginePanels(engine)).toBeUndefined();
   });
-});
-
-test("registered clipboard hints preserve native plan detection and the generated file choices", () => {
-  for (const text of [
-    "   <ShowPlanXML />",
-    '[{"Plan": {"Node Type": "Seq Scan"}}]',
-    '{"query_block": {}}',
-    'Seq Scan (cost=0.00..1.07 rows=7 width=12)',
-    'EXPLAIN: -> Table scan on orders (cost=0.4 rows=1)',
-    'QUERY PLAN\n`--SCAN orders',
-  ]) expect(looksLikePlan(text), text).toBe(true);
-  expect(looksLikePlan("SELECT id FROM orders")).toBe(false);
-  expect(planFileAccept()).toBe(".sqlplan,.json,.txt,.xml");
 });

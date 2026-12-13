@@ -1,22 +1,21 @@
-import { ChevronLeft, ChevronRight, GitCompareArrows, Search, SquareArrowOutUpRight, SquarePen } from "lucide-react";
+import { ChevronLeft, ChevronRight, GitCompareArrows, Search, SquareArrowOutUpRight } from "lucide-react";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { planKindLabel } from "../components/PlanView";
-import { LookToggle, PlanSurface, rememberLook, rememberedLook, type PlanLook } from "../components/PlanSurface";
+import { LookToggle, planKindLabel, type PlanLook, rememberedLook, rememberLook, Sql } from "@culpritsql/plan-viewer";
+import { PlanSurface } from "../components/PlanSurface";
 import { NativeErrorDetail } from "../components/NativeErrorDetail";
 import { LastActualRun, PlanSourceToggle, type PlanSource } from "../components/ActualRun";
 import { evidencePresentation, measuresRuns, statementMetrics } from "../lib/engines";
 import { QueryTrend, Sparkline } from "../components/Trends";
 import { RuntimeSpread } from "../components/RuntimeSpread";
 import { PlanForcingStatus } from "../components/PlanForcingStatus";
-import { QueryCostsPanel } from "../components/BeyondTime";
-import { NativeQueryWork } from "./engine-registry";
+import { QueryCostsPanel } from "../components/QueryCostsPanel";
+import { NativeQueryWork } from "./engine-panels";
 import { RESOURCE_MEASURES, formatResource, hasExecutionWindow, hasStorageEntries, isResourceMeasure, readsPerRun, resourceLabel, resourceValue, type ResourceMeasure } from "./query-measurements";
-import { Sql } from "../components/Sql";
 import type { QueryStat } from "../lib/report-workload";
 import type { Plan } from "../gen/Plan";
 import type { Report } from "../gen/Report";
 import { api, operationError, type ApiError } from "../lib/api";
-import { canOpenQueryInEditor, prepareQueryForEditor } from "../lib/editor-sql";
+import { OpenQueryInEditor } from "../components/OpenQueryInEditor";
 import { regressedQueryIds } from "../lib/findings";
 import { count, duration, oneLine, percent, when } from "../lib/format";
 import { useHotkeys } from "../lib/hotkeys";
@@ -54,6 +53,23 @@ const COLUMNS: { key: ColumnKey; optional?: boolean }[] = [
   { key: "rows", optional: true },
   { key: "reads", optional: true },
 ];
+
+function SortHeader({ field, selected, onSort, label, title, optional }: {
+  field: ColumnKey | "share";
+  selected: SortKey;
+  onSort: (field: SortKey) => void;
+  label: string;
+  title?: string;
+  optional?: boolean;
+}) {
+  const active = selected === field;
+  return (
+    <th scope="col" aria-sort={active ? "descending" : undefined}
+      className={`sortable ${field === "share" ? "" : "r"} ${active ? "sorted" : ""} ${optional ? "col-optional" : ""}`}>
+      <button type="button" onClick={() => onSort(field)} title={title}>{label}</button>
+    </th>
+  );
+}
 
 /** A column heading reflects the native measurements present in this workload. */
 function columnLabel(key: ColumnKey, storageEntries: boolean): string {
@@ -157,7 +173,7 @@ export function Queries({ report }: { report: Report }) {
 
   // Per-day only over windows long enough to mean it; measured totals otherwise. A burst, or fewer runs than days, is
   // its count, with when it ran (`figures`).
-  const rates = honest(workload);
+  const rates = honest(report);
   const resourceSort = isResourceMeasure(sort) ? sort : null;
 
   return (
@@ -181,23 +197,17 @@ export function Queries({ report }: { report: Report }) {
           <table className="grid">
             <thead>
               <tr>
-                <th className={`sortable ${sort === "share" ? "sorted" : ""}`} onClick={() => setSort("share")}>
-                  {t("ui.queries.col.share")}
-                </th>
+                <SortHeader field="share" selected={sort} onSort={setSort} label={t("ui.queries.col.share")} />
                 <th className="col-query">{t("ui.queries.col.query")}</th>
                 <th className="col-trend" title={t("ui.queries.col.trend_title")}>
                   {t("ui.queries.col.trend")}
                 </th>
-                {resourceSort && <th className="r">{resourceLabel(resourceSort)}</th>}
+                {resourceSort && <th scope="col" aria-sort="descending" className="r">{resourceLabel(resourceSort)}</th>}
                 {COLUMNS.map((c) => (
-                  <th
-                    key={c.key}
-                    className={`r sortable ${sort === c.key ? "sorted" : ""} ${c.optional ? "col-optional" : ""}`}
-                    onClick={() => setSort(c.key)}
+                  <SortHeader key={c.key} field={c.key} optional={c.optional} selected={sort} onSort={setSort}
+                    label={columnLabel(c.key, storageEntries)}
                     title={c.key === "reads" && storageEntries ? t("ui.queries.col.entries_title") : c.key === "runs" && !rates.perDay ? t("ui.queries.col.runs_title", { suffix: rates.suffix }) : undefined}
-                  >
-                    {columnLabel(c.key, storageEntries)}
-                  </th>
+                  />
                 ))}
               </tr>
             </thead>
@@ -211,7 +221,7 @@ export function Queries({ report }: { report: Report }) {
                     <td>
                       <span className="sharecell" title={f.over ? t("ui.common.over", { over: f.over }) : undefined}>
                         <span className="bar">
-                          <span style={{ width: `${Math.max(2, Math.sqrt(share) * 100)}%`, background: share >= 0.15 ? "var(--high)" : share >= 0.03 ? "var(--medium)" : "var(--low)" }} />
+                          <span style={{ width: `${Math.max(2, Math.sqrt(share) * 100)}%`, background: f.shareBand ? `var(--${f.shareBand})` : undefined }} />
                         </span>
                         <span className="num">{percent(share)}</span>
                       </span>
@@ -279,7 +289,7 @@ function QueryDetail({ report, query }: { report: Report; query: QueryStat }) {
   // since the source began counting beside them where those differ twofold.
   const stated = figures(report, query);
   const share = stated.share;
-  const rates = honest(w);
+  const rates = honest(report);
   // A burst, or fewer runs than days: its count and when it ran ("runs on Oct 11, 15:51–15:55 UTC").
   const ran = stated.said;
   const related = report.findings.filter((f) => f.queries.some((r) => r.id === query.id));
@@ -316,16 +326,7 @@ function QueryDetail({ report, query }: { report: Report; query: QueryStat }) {
           {query.object_name && <span className="tag mono">{query.object_name}</span>}
           {query.plans.length > 1 && <span className="tag medium">{t("ui.queries.plan_count", { n: query.plans.length, count: String(query.plans.length) })}</span>}
           <span style={{ flex: 1 }} />
-          {(() => {
-            const editorSql = prepareQueryForEditor(query, report.snapshot.server.engine);
-            return (
-              canOpenQueryInEditor(query.text, editorSql) && (
-                <button type="button" className="btn" onClick={() => setState({ view: "editor", editorSql })}>
-                  <SquarePen size={13} /> {t("ui.common.open_in_editor")}
-                </button>
-              )
-            );
-          })()}
+          <OpenQueryInEditor engine={report.snapshot.server.engine} query={query} />
         </div>
         <div className="qd-tabs" role="tablist" aria-label={t("ui.queries.detail")} onKeyDown={tabListKeys}>
           {tabs.map((item) => (
@@ -350,7 +351,7 @@ function QueryDetail({ report, query }: { report: Report; query: QueryStat }) {
                 ) : stated.over ? (
                   <Metric value={count(stated.runs)} label={stated.perDay ? t("ui.queries.metric.runs_per_day") : t("ui.queries.metric.runs_count", { n: stated.runs })} />
                 ) : (
-                  <Metric value={count(rates.value(query.executions))} label={t("ui.queries.metric.runs_over", { suffix: rates.suffix })} />
+                  <Metric value={count(stated.runs)} label={t("ui.queries.metric.runs_over", { suffix: rates.suffix })} />
                 )}
                 <Metric value={duration(stated.mean)} label={t("ui.queries.metric.average")} />
                 <Metric value={duration(query.max_time_ms)} label={t("ui.queries.metric.slowest")} />

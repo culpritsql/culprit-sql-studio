@@ -1,15 +1,9 @@
-use super::{FrozenWindow, SqlParameter};
+use super::{FrozenWindow, IntervalFilter, SqlParameter};
 use crate::query_store::sql::{DECLARATION, MEMBERSHIP};
 
 // Bound the optimizer's OR tree for sparse populations. XML still represents every frozen interval exactly.
 const MAX_INLINE_RANGES: usize = 24;
 const INTERVAL_ID: &str = "i.runtime_stats_interval_id";
-
-pub struct IntervalFilter {
-    pub declaration: &'static str,
-    pub membership: String,
-    pub parameters: Vec<SqlParameter>,
-}
 
 impl FrozenWindow {
     pub fn interval_filter(&self) -> IntervalFilter {

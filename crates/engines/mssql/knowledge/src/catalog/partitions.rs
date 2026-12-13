@@ -116,9 +116,8 @@ impl Boundary {
 
 impl Boundary {
     pub fn decode(row: &NativeRow, maximum_bytes: usize, grammar: &culprit_model::GrammarProfile) -> Result<Boundary> {
-        let narrow = |field| integer(row, field)?.try_into().map_err(|_| invalid_data());
-        let boundary_id =
-            optional_integer(row, "boundary_id")?.map(|id| id.try_into().map_err(|_| invalid_data())).transpose()?;
+        let narrow = |field| crate::row::narrow(integer(row, field)?);
+        let boundary_id = optional_integer(row, "boundary_id")?.map(crate::row::narrow).transpose()?;
         let definition = MssqlPartitionBoundary {
             table: MssqlObjectIdentity {
                 database_id: narrow("database_id")?,
@@ -148,14 +147,14 @@ impl Boundary {
             )?,
             fanout: narrow("fanout")?,
             boundary_on_right: boolean(row, "boundary_value_on_right")?,
-            parameter_id: integer(row, "parameter_id")?.try_into().map_err(|_| invalid_data())?,
+            parameter_id: crate::row::narrow(integer(row, "parameter_id")?)?,
             parameter_type_schema: text(row, "parameter_type_schema")?,
             parameter_type: text(row, "parameter_type")?,
-            parameter_system_type_id: integer(row, "system_type_id")?.try_into().map_err(|_| invalid_data())?,
+            parameter_system_type_id: crate::row::narrow(integer(row, "system_type_id")?)?,
             parameter_user_type_id: narrow("user_type_id")?,
-            parameter_maximum_bytes: integer(row, "max_length")?.try_into().map_err(|_| invalid_data())?,
-            parameter_precision: integer(row, "precision")?.try_into().map_err(|_| invalid_data())?,
-            parameter_scale: integer(row, "scale")?.try_into().map_err(|_| invalid_data())?,
+            parameter_maximum_bytes: crate::row::narrow(integer(row, "max_length")?)?,
+            parameter_precision: crate::row::narrow(integer(row, "precision")?)?,
+            parameter_scale: crate::row::narrow(integer(row, "scale")?)?,
             parameter_collation: optional_text(row, "collation_name")?,
             boundary_id,
             value_is_null: optional_boolean(row, "value_is_null")?,

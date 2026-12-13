@@ -8,6 +8,7 @@ use culprit_model::{
     error_detail::{CollectionStop, DeliveryProblem},
     plan::digest,
 };
+use culprit_protocol::RecipePurpose;
 use culprit_protocol::{CollectionStatus, SourceWorkState, collector_fleet::DiagnosticAttemptReceipt};
 use culprit_read::cancellation::CollectionCancellation;
 

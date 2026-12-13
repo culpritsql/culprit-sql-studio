@@ -54,8 +54,8 @@ async fn quiet_user_sessions_keep_library_lifetimes_and_exact_counters_without_a
     let mut reader = reader(vec![Ok(vec![census_row(55, None, "Sleeping")])], IdentityDetail::Endpoint);
     let (live, _) = crate::live::collect_native_from(&mut reader, false).await.unwrap();
     assert_eq!(reader.query_count(), 1);
-    assert_eq!(reader.io.closed, 1);
-    assert!(!reader.io.calls.iter().any(|call| call.sql.contains("sys.dm_exec_sql_text")));
+    assert_eq!(reader.session().closed, 1);
+    assert!(!reader.session().calls.iter().any(|call| call.sql.contains("sys.dm_exec_sql_text")));
     let participant = &live.census.rows[0];
     assert!(participant.sql.is_none());
     let point = &participant.point;
@@ -72,7 +72,7 @@ async fn quiet_user_sessions_keep_library_lifetimes_and_exact_counters_without_a
     assert!(native.tds_protocol_version.is_none() && native.request_connection_id.is_none());
     assert_eq!(native.elapsed_ms.as_deref(), Some("123456"));
     assert_ne!(native.elapsed_ms, context.login_age_ms);
-    assert!(reader.io.calls[0].sql.contains("s.total_elapsed_time AS session_elapsed_ms"));
+    assert!(reader.session().calls[0].sql.contains("s.total_elapsed_time AS session_elapsed_ms"));
     assert_eq!(native.session_database_id.as_deref(), Some("7"));
     assert_eq!(native.session_database_name.as_deref(), Some("shop"));
     assert!(native.request_database_id.is_none());
@@ -91,10 +91,10 @@ async fn quiet_rows_do_not_expand_the_existing_active_request_sql_enrichment_pop
     let (live, _) = crate::live::collect_native_from(&mut reader, false).await.unwrap();
     assert_eq!(live.census.rows.len(), 2);
     assert_eq!(reader.query_count(), 2);
-    assert_eq!(reader.io.closed, 1);
-    assert_eq!(reader.io.calls[1].sql, sql::details(false, sql::QueryPolicy::Activity));
-    assert!(!xml_parameter(&reader.io.calls[1]).contains("session=\"55\""));
-    assert!(!reader.io.calls.iter().any(|call| call.sql.contains("most_recent_sql_handle")));
+    assert_eq!(reader.session().closed, 1);
+    assert_eq!(reader.session().calls[1].sql, sql::details(false, sql::QueryPolicy::Activity));
+    assert!(!xml_parameter(&reader.session().calls[1]).contains("session=\"55\""));
+    assert!(!reader.session().calls.iter().any(|call| call.sql.contains("most_recent_sql_handle")));
     let active = live.census.rows.iter().find(|row| row.point.key.session.id == "42").unwrap();
     assert!(active.point.key.request.is_some());
     assert_eq!(active.sql.as_deref(), Some("SELECT 1"));
@@ -172,14 +172,14 @@ async fn prelogin_sentinels_and_malformed_details_cannot_authorize_current_reque
 #[tokio::test]
 async fn limits_keep_request_priority_and_explicit_original_population_gaps() {
     let mut reader = baseline_reader(vec![census_row(42, Some(0), "Running"), census_row(55, None, "Sleeping")]);
-    reader.options.budget.max_snapshot_rows = 1;
+    reader.fixture_options_mut().budget.max_snapshot_rows = 1;
     let frame = crate::activity::census::capture(&mut reader, None).await.unwrap();
     assert_eq!(frame.snapshot.native_rows, 2);
     assert_eq!(frame.snapshot.observations, 1);
     assert!(!frame.snapshot.coverage.complete_scope);
     assert_eq!(frame.snapshot.coverage.stopped, Some(CollectionStop::RowLimit));
     assert_eq!(frame.rows[0].key.session.id, "42");
-    let query = &reader.io.calls[1].sql;
+    let query = &reader.session().calls[1].sql;
     assert!(query.contains("OR s.database_id=DB_ID()"));
     assert!(query.contains("CASE WHEN a.request_id IS NOT NULL THEN 0"));
     assert!(!query.contains("sys.dm_exec_sql_text"));
@@ -199,7 +199,7 @@ fn current_request_database_context_survives_an_unavailable_sql_locator_and_diff
             ],
         );
         let record = rows::record(&row).unwrap().unwrap();
-        assert!(record.current_locator.is_none());
+        assert!(record.current_locator().is_none());
         assert!(record.facts.statement_identity.is_none());
         let native = record.facts.session.as_ref().unwrap().native.as_deref().unwrap();
         assert_eq!(native.session_database_id.as_deref(), Some("4"));
@@ -224,7 +224,7 @@ fn null_zero_and_hidden_native_session_database_names_are_retained_without_reque
         assert_eq!(native.session_database_id.as_deref(), expected);
         assert!(native.session_database_name.is_none());
         assert!(native.request_database_id.is_none());
-        assert!(record.current_locator.is_none());
+        assert!(record.current_locator().is_none());
         assert_eq!(
             record.facts.database,
             Some("shop".into()),
@@ -260,7 +260,7 @@ async fn same_session_projection_preserves_signed_native_elapsed_zero_unknown_an
         let row = replace(&census_row(55, None, "Sleeping"), &[("session_elapsed_ms", value)]);
         let mut reader = reader(vec![Ok(vec![row])], IdentityDetail::Endpoint);
         let result = crate::live::collect_native_from(&mut reader, false).await;
-        assert_eq!(reader.io.closed, 1);
+        assert_eq!(reader.session().closed, 1);
         let (live, _) = result.unwrap();
         let native = live.census.rows[0].point.session.as_ref().unwrap().native.as_deref().unwrap();
         assert_eq!(native.elapsed_ms.as_deref(), expected);
@@ -286,7 +286,7 @@ async fn malformed_or_missing_native_elapsed_is_refused_and_the_original_source_
         };
         let mut reader = reader(vec![Ok(vec![row])], IdentityDetail::Endpoint);
         let result = crate::live::collect_native_from(&mut reader, false).await;
-        assert_eq!(reader.io.closed, 1);
+        assert_eq!(reader.session().closed, 1);
         assert!(result.is_err());
         assert_eq!(reader.query_count(), 1);
     }
@@ -320,7 +320,7 @@ async fn explicit_census_adds_idle_primary_connection_without_changing_live_or_r
     assert!(matches!(connection(&frame.rows[0]), Some(MssqlIdleSessionConnection::Observed { .. })));
     assert!(frame.rows[0].idle && frame.rows[0].key.request.is_none() && frame.rows[0].statement_identity.is_none());
     assert_eq!(source.query_count(), 3);
-    let query = &source.io.calls[1].sql;
+    let query = &source.session().calls[1].sql;
     assert!(query.contains("IF @idle_connection_scope=1 AND @idle_connection_visibility=1"));
     assert!(query.contains("SELECT TOP (2) CONVERT(varchar(36),c.connection_id)"));
     assert!(
@@ -361,7 +361,7 @@ fn idle_primary_candidates_withhold_ambiguity_missing_and_restricted_without_fab
     ] {
         let row = rows::record(&idle_connection_row(visible, count, id, at)).unwrap().unwrap();
         assert_eq!(connection(&row.facts), Some(&expected));
-        assert!(row.current_locator.is_none() && row.facts.request_counters.is_none());
+        assert!(row.current_locator().is_none() && row.facts.request_counters.is_none());
     }
     for (count, id, at) in [
         (Val::Int(3), uuid(), clock()),
@@ -392,7 +392,7 @@ fn selected_database_request_absence_does_not_authorize_idle_connection_with_a_f
     let row = rows::record(&foreign).unwrap().unwrap();
     assert!(row.facts.key.request.is_none() && !row.facts.idle);
     assert!(connection(&row.facts).is_none());
-    assert!(row.current_locator.is_none());
+    assert!(row.current_locator().is_none());
     let mut active = census_row(55, Some(1), "Running");
     let mut columns = active.columns().map(|(n, v)| (n, v.clone())).collect::<Vec<_>>();
     columns.extend(
@@ -442,8 +442,11 @@ async fn same_census_reader_retains_unrelated_idle_pool_sessions_and_native_comp
     assert_eq!(context.last_request_end_age_ms.as_deref(), Some("60000"));
     assert_eq!(row.facts.session_counters.physical_reads.as_deref(), Some("100"));
     assert_eq!(row.facts.session_counters.logical_reads.as_deref(), Some("9007199254740993"));
-    assert_eq!(reader.io.calls[0].limit, 501);
-    assert!(matches!(reader.io.calls[0].parameters.as_slice(), [Parameter::Integer(501), Parameter::Integer(1)]));
+    assert_eq!(reader.session().calls[0].limit, 501);
+    assert!(matches!(
+        reader.session().calls[0].parameters.as_slice(),
+        [Parameter::Integer(501), Parameter::Integer(1)]
+    ));
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     assert_eq!(reader.query_count(), 1);
 }

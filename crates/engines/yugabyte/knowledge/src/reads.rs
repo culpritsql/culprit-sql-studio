@@ -1,0 +1,277 @@
+//! YSQL observation policy over one borrowed session. The driver owns connection lifetime,
+//! cancellation, wall-clock scheduling and execution of user statements.
+pub mod activity;
+pub mod ash;
+#[cfg(test)]
+mod capture_tests;
+pub mod catalog;
+#[cfg(test)]
+mod fixture;
+pub mod global;
+pub mod history;
+pub mod index_usage;
+pub mod native;
+pub mod operational;
+pub mod paged;
+pub mod probe;
+pub mod progress;
+pub mod recipes;
+pub mod resources;
+pub mod sessions;
+pub mod terminations;
+pub mod trust;
+pub mod waits;
+pub mod workload;
+
+use crate::{
+    plan_capture::YugabytePlan,
+    scan::{ScanFacts, YugabyteAcquisition, YugabyteWorkload},
+    scan_sources as sources,
+};
+use culprit_model::{
+    Capability, Coverage, Environment, ResolvedEngine, Result, SnapshotBase, SnapshotBaseFields, UtcInstant,
+    catalog::StatisticsInfo, resources::Pressure, snapshot_options::SnapshotOptions,
+};
+use culprit_protocol::text_query::NoticeRead;
+use std::{
+    future::Future,
+    time::{Duration, Instant},
+};
+
+const MAX_PLANS: u32 = 1000;
+
+pub struct Target<'a> {
+    pub owner: ResolvedEngine,
+    pub host: &'a str,
+    pub port: u16,
+    pub environment: Environment,
+}
+
+pub trait ScanDriver: Sync {
+    type Elapsed: Send;
+    fn target(&self) -> Target<'_>;
+    fn now(&self) -> Instant;
+    fn plan_timeout(&self) -> Duration;
+    fn estimate(&self, sql: &str) -> impl Future<Output = Result<YugabytePlan>> + Send;
+    fn until<T: Send>(
+        &self,
+        deadline: Instant,
+        work: impl Future<Output = T> + Send,
+    ) -> impl Future<Output = std::result::Result<T, Self::Elapsed>> + Send;
+
+    fn within<T: Send>(
+        &self,
+        budget: Duration,
+        work: impl Future<Output = Result<T>> + Send,
+    ) -> impl Future<Output = Result<T>> + Send {
+        async move {
+            self.until(self.now() + budget, work).await.unwrap_or_else(|_| Err(culprit_model::limits::timeout_error()))
+        }
+    }
+}
+
+#[cfg(test)]
+fn fixture_owner() -> ResolvedEngine {
+    let owner = &culprit_yugabyte_portable::ID;
+    culprit_model::Roster::new([&culprit_yugabyte_portable::PROFILE], &[owner]).unwrap().require(owner).unwrap()
+}
+
+pub async fn observe(
+    driver: &impl ScanDriver,
+    name: &str,
+    options: &SnapshotOptions,
+    session: &mut impl NoticeRead,
+) -> culprit_model::Result<YugabyteAcquisition> {
+    let started = Instant::now();
+    let probe = probe::read_from(session).await?;
+    let target = driver.target();
+    let profile = target.owner.spec();
+    let mut coverage = Coverage::default();
+    if options.collect_shared_resources {
+        coverage.shared_resource_details_unavailable_in(target.owner.label());
+    }
+    if options.collect_request_memory {
+        coverage.request_memory_unavailable_in(target.owner.label());
+    }
+    let mut tables = coverage.read_rows(&sources::TABLES, catalog::tables(session).await).unwrap_or_default();
+    let mut indexes = coverage.read_rows(&sources::INDEXES, catalog::indexes(session).await).unwrap_or_default();
+    let columns = coverage.read_rows(&sources::COLUMNS, catalog::columns(session, &probe).await).unwrap_or_default();
+    let foreign_keys =
+        coverage.read_rows(&sources::FOREIGN_KEYS, catalog::foreign_keys(session, &probe).await).unwrap_or_default();
+    let settings = coverage
+        .read_rows(&sources::SETTINGS, catalog::settings(session, probe.node.as_deref()).await)
+        .unwrap_or_default();
+    let constraints = catalog::constraints(session, probe.compatibility).await;
+    let truncated = constraints.as_ref().is_ok_and(|(_, truncated)| *truncated);
+    let constraints = coverage.read_rows(&sources::CONSTRAINTS, constraints.map(|(rows, _)| rows)).unwrap_or_default();
+    if truncated {
+        coverage.partial(
+            &sources::CONSTRAINTS,
+            culprit_model::message!("provider.yugabyte.coverage.constraints_truncated"),
+        );
+    }
+    let mut workload = workload::read(session, &probe, options.top_queries, &mut coverage, profile).await;
+    let storage = catalog::details(session, &mut tables, &mut indexes, &mut coverage).await;
+    let (index_population, uptime_hours) = index_usage::read(session, &probe, &mut indexes, &mut coverage).await;
+    let node_resources = resources::collect(driver, session, &mut coverage).await;
+    let activity = ash::collect(driver, session, &probe, options, &mut coverage).await;
+    let terminations = terminations::collect(driver, session, &probe, options, &mut coverage).await;
+    let statistics = tables
+        .iter()
+        .map(|t| StatisticsInfo {
+            schema: t.schema.clone(),
+            table: t.name.clone(),
+            name: t.name.clone(),
+            last_updated: None,
+            rows: t.rows,
+            rows_sampled: None,
+            modifications: None,
+            auto_created: false,
+        })
+        .collect();
+    if let Some(workload) = &mut workload {
+        capture_plans(driver, session, &probe, workload, options.plans, &mut coverage).await;
+    }
+    coverage.note("DocDB measurements", culprit_model::message!("provider.yugabyte.coverage.docdb_measurements"));
+    let server = probe::server(&probe);
+    let mut identity = culprit_model::DatabaseIdentity::server(
+        culprit_yugabyte_portable::ID,
+        &server.database,
+        target.host,
+        target.port,
+        None,
+    );
+    identity.incarnation = Some(probe.oid.to_string());
+    let base = SnapshotBase::assemble(
+        SnapshotBaseFields {
+            id: probe.now.replace(['-', ':'], ""),
+            connection: name.into(),
+            environment: target.environment,
+            taken_at: UtcInstant::parse(&probe.now)?,
+            duration_ms: started.elapsed().as_secs_f64() * 1000.0,
+            server,
+            identity: Some(identity),
+            runtime_populations: None,
+            workload: None,
+            query_families: Vec::new(),
+            tables,
+            indexes,
+            columns,
+            foreign_keys,
+            missing_indexes: Vec::new(),
+            statistics,
+            constraints,
+            histograms: None,
+            settings,
+            waits: Vec::new(),
+            resources: Vec::new(),
+            pressure: uptime_hours.map(|hours| Pressure { uptime_hours: Some(hours), ..Default::default() }),
+            deadlocks: None,
+            evictions_before: None,
+            sizes_before: None,
+            scan_request: None,
+            notes: Vec::new(),
+            sources: Vec::new(),
+        },
+        coverage,
+    )?;
+    YugabyteAcquisition::new(
+        base,
+        ScanFacts { workload, storage, index_population, node_resources, activity, terminations },
+    )
+}
+
+pub async fn capture_plans(
+    driver: &impl ScanDriver,
+    session: &mut impl NoticeRead,
+    probe: &probe::Probe,
+    workload: &mut YugabyteWorkload,
+    requested: u32,
+    coverage: &mut Coverage,
+) {
+    use trust::own_ysql_text_from;
+    if workload.queries.is_empty() {
+        return;
+    }
+    // One budget for the phase, including ownership checks and connection setup, rather than 1,000 timeouts.
+    let deadline = driver.now() + driver.plan_timeout();
+    if driver.until(deadline, history::collect(session, probe, workload, coverage)).await.is_err() {
+        coverage.partial(
+            &crate::DocdbRead::PlanHistory.source(),
+            culprit_model::message!("provider.yugabyte.coverage.plan_history_deadline"),
+        );
+        return;
+    }
+    if requested == 0 {
+        return;
+    }
+    let count = requested.min(MAX_PLANS) as usize;
+    let mut retained = culprit_model::limits::ResultBudget::new(count * 2);
+    if driver.until(deadline, history::capture(session, probe, workload, count, &mut retained, coverage)).await.is_err()
+    {
+        coverage.partial(
+            &crate::DocdbRead::PlanHistory.source(),
+            culprit_model::message!("provider.yugabyte.coverage.plan_capture_deadline"),
+        );
+    }
+    let elevated = match driver.until(deadline, crate::family::session::elevated(session)).await {
+        Ok(Ok(value)) => Some(value),
+        _ => {
+            coverage.note("YSQL plans", culprit_model::message!("provider.yugabyte.coverage.plan_permissions"));
+            None
+        }
+    };
+    let mut failed = false;
+    let mut foreign = false;
+    for q in workload.queries.iter_mut().take(count) {
+        if retained.truncated() {
+            break;
+        }
+        let capture = async {
+            let text = if elevated.ok_or_else(trust::not_its_own)? {
+                own_ysql_text_from(session, &q.id, probe.cluster, driver.target().owner.spec())
+                    .await?
+                    .ok_or_else(trust::not_its_own)?
+            } else {
+                q.text.clone()
+            };
+            driver.estimate(&text).await
+        };
+        match driver.until(deadline, capture).await {
+            Ok(Ok(plan)) => {
+                let bytes = plan
+                    .raw
+                    .as_deref()
+                    .map_or(0, str::len)
+                    .saturating_add(plan.statement.as_deref().map_or(0, str::len));
+                if !retained.retain(bytes) {
+                    coverage.note("YSQL plans", culprit_model::message!("provider.yugabyte.coverage.plans_budget"));
+                    break;
+                }
+                q.plan = Some(plan);
+            }
+            Ok(Err(error)) => {
+                foreign |= error.code == culprit_model::ErrorCode::PermissionDenied;
+                failed = true;
+            }
+            Err(_) => {
+                coverage.note("YSQL plans", culprit_model::message!("provider.yugabyte.coverage.plans_deadline"));
+                break;
+            }
+        }
+    }
+    if failed {
+        coverage.note("YSQL plans", culprit_model::message!("provider.yugabyte.coverage.plans_failed"));
+    }
+    if foreign {
+        coverage.note("YSQL plans", culprit_model::message!("provider.yugabyte.coverage.plans_foreign"));
+    }
+    if workload
+        .queries
+        .iter()
+        .any(|q| q.plan.is_some() || q.plan_history.as_ref().is_some_and(|h| h.captured_plan.is_some()))
+    {
+        coverage.delivered(Capability::EstimatedPlans);
+        coverage.delivered(Capability::QueryPlans);
+    }
+}

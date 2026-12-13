@@ -764,9 +764,12 @@ impl Execution<'_> {
         let observed = self.connections.observed_provider_at_route_in(route, self.reports.roster).await?;
         let provider = observed.provider();
         let result = crate::operation::within(std::time::Duration::from_secs(u64::from(seconds) + 15), async {
-            let sample =
+            let mut sample =
                 self.connections.forget_rejected_on(&route.name, Some(route), provider.wait_sample(seconds).await)?;
             owner.require_owner(&sample.engine)?;
+            for signal in &mut sample.signals {
+                signal.render_messages();
+            }
             Ok(sample)
         })
         .await;

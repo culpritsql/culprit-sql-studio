@@ -1,0 +1,376 @@
+use super::*;
+use crate::reads::testing::Read;
+
+mod replica_status;
+
+fn index(table: &str, name: &str) -> Rec {
+    Rec::from_values(vec![
+        ("table_name", table.into()),
+        ("index_name", name.into()),
+        ("column_name", "id".into()),
+        ("non_unique", 0u64.into()),
+        ("index_type", "BTREE".into()),
+    ])
+}
+
+fn size(table: &str, name: &str, pages: u64) -> Rec {
+    Rec::from_values(vec![("t", table.into()), ("i", name.into()), ("pages", pages.into())])
+}
+
+fn table_engine(table: &str) -> Rec {
+    Rec::from_values(vec![("name", table.into()), ("engine", "InnoDB".into())])
+}
+
+fn leaf(table: &str, part: Option<&str>, subpart: Option<&str>, native_table: &str) -> Rec {
+    Rec::from_values(vec![
+        ("name", table.into()),
+        ("part", part.into()),
+        ("subpart", subpart.into()),
+        ("stats_schema", "shop".into()),
+        ("native_table", native_table.into()),
+    ])
+}
+
+fn usage(table: &str, name: &str, reads: u64, writes: u64) -> Rec {
+    Rec::from_values(vec![
+        ("t", table.into()),
+        ("i", name.into()),
+        ("read_count", reads.into()),
+        ("write_count", writes.into()),
+    ])
+}
+
+fn dictionary_row(name: &str) -> Rec {
+    Rec::from_values(vec![("dictionary_name", name.into())])
+}
+
+fn warning_count(warnings: u64) -> Rec {
+    Rec::from_values(vec![("warnings", warnings.into())])
+}
+
+#[test]
+fn only_a_denied_performance_schema_read_offers_an_index_usage_grant() {
+    use culprit_model::{AdviceDisclosure, Error, ErrorCode};
+    use culprit_mysql_portable::PROFILE;
+
+    crate::reads::testing::complete(async {
+        for (instrumented, code, grant) in [
+            (true, ErrorCode::PermissionDenied, true),
+            (true, ErrorCode::Timeout, false),
+            (true, ErrorCode::QueryFailed, false),
+            (false, ErrorCode::PermissionDenied, false),
+        ] {
+            let mut probe = crate::reads::acquire::probe::fixture(Flavor::Mariadb, instrumented);
+            probe.userstat = Some(true);
+            probe.user = r"o'brien\@host's".into();
+            let mut read = Read::with(vec![
+                Ok(vec![index("orders", "PRIMARY")]),
+                Ok(vec![]),
+                Err(Error::new(code, "usage unavailable")),
+            ]);
+            let (catalog, missing) = indexes(&mut read, "shop", &probe).await.unwrap();
+            assert_eq!(catalog.len(), 1);
+            assert!(catalog[0].reads.is_none() && catalog[0].writes.is_none());
+            let missing = missing.unwrap();
+            assert_eq!(missing.capability, Capability::IndexUsage);
+            assert!(missing.reason.source().is_some() && missing.reason.text().contains("usage unavailable"));
+            assert!(missing.fix.is_none());
+            assert_eq!(missing.action.is_some(), grant);
+            if let Some(action) = missing.action {
+                assert_eq!(
+                    action.sql.render(AdviceDisclosure::Granted, PROFILE.dialect(), PROFILE.grammar()).unwrap(),
+                    r"GRANT SELECT ON performance_schema.* TO 'o''brien\\'@'host''s';"
+                );
+                assert_eq!(
+                    action.sql.render(AdviceDisclosure::Redacted, PROFILE.dialect(), PROFILE.grammar()).unwrap(),
+                    "GRANT SELECT ON performance_schema.* TO [login-name]@[server];"
+                );
+            }
+        }
+    });
+}
+
+#[test]
+fn index_measurements_keep_case_distinct_tables_and_unambiguous_partitions() {
+    crate::reads::testing::complete(async {
+        let mut probe = crate::reads::acquire::probe::fixture(Flavor::Mysql, true);
+        probe.version = "8.0.18".into();
+        let mut read = Read::with(vec![
+            Ok(vec![
+                index("Orders", "PRIMARY"),
+                index("orders", "PRIMARY"),
+                index("orders", "secondary"),
+                index("ORDERS", "PRIMARY"),
+                index("events", "PRIMARY"),
+                index("events", "secondary"),
+                index("orders#P#east", "PRIMARY"),
+            ]),
+            Ok(vec![
+                table_engine("Orders"),
+                table_engine("orders"),
+                table_engine("ORDERS"),
+                table_engine("events"),
+                table_engine("orders#P#east"),
+            ]),
+            Ok(vec![
+                usage("Orders", "primary", 12, 4),
+                usage("orders", "PRIMARY", 0, 3),
+                usage("orders", "secondary", 3, 5),
+                usage("orders", "secondary", 4, 5),
+            ]),
+            Ok(vec![
+                leaf("Orders", None, None, "Orders"),
+                leaf("orders", Some("East"), None, "orders"),
+                leaf("orders", Some("West"), None, "orders"),
+                leaf("ORDERS", None, None, "ORDERS"),
+                leaf("events", Some("Active"), Some("D#tail-1"), "events"),
+                leaf("orders#P#east", None, None, "orders#P#east"),
+            ]),
+            Ok(vec![
+                dictionary_row("shop/Orders"),
+                dictionary_row("shop/orders#P#East"),
+                dictionary_row("shop/orders#P#West"),
+                dictionary_row("shop/ORDERS"),
+                dictionary_row("shop/events#P#Active#SP#D@0023tail@002d1"),
+                dictionary_row("shop/orders@0023P@0023east"),
+            ]),
+            Ok(vec![warning_count(0)]),
+            Ok(vec![Rec::from_values(vec![("page", 4096u64.into())])]),
+            Ok(vec![
+                size("Orders", "PRIMARY", 2),
+                size("orders#P#East", "primary", 3),
+                size("orders#P#West", "PRIMARY", 5),
+                size("orders#P#East", "secondary", 1), // west has no measurement.
+                size("ORDERS#p#undeclared", "PRIMARY", 7),
+                size("events#P#Active#SP#D#tail-1", "PRIMARY", 0),
+                size("events#P#Active#SP#D#tail-1", "secondary", 1),
+                size("events#P#Active#SP#D#tail-1", "secondary", 1),
+                size("orders#P#east", "PRIMARY", 19),
+            ]),
+        ]);
+        let (mut observed, note) = indexes(&mut read, "shop", &probe).await.unwrap();
+        measure_innodb_catalog(&mut read, &probe, &mut [], &mut observed).await;
+        assert!(note.is_none());
+        assert_eq!(observed.len(), 7);
+        let metrics = |table, name| {
+            let index = observed.iter().find(|index| index.table == table && index.name == name).unwrap();
+            (index.size_bytes, index.reads, index.writes, index.is_clustered)
+        };
+        assert_eq!(metrics("Orders", "PRIMARY"), (Some(8192.0), Some(12.0), Some(4.0), true));
+        assert_eq!(metrics("orders", "PRIMARY"), (Some(32768.0), Some(0.0), Some(3.0), true));
+        assert_eq!(metrics("orders", "secondary"), (None, None, None, false));
+        assert_eq!(metrics("ORDERS", "PRIMARY"), (None, None, None, true));
+        assert_eq!(metrics("orders#P#east", "PRIMARY"), (Some(77824.0), None, None, true));
+        assert_eq!(metrics("events", "PRIMARY"), (Some(0.0), None, None, true));
+        assert_eq!(metrics("events", "secondary"), (None, None, None, false));
+        let (dictionary_query, parameters, limit) = &read.queries[4];
+        assert!(dictionary_query.contains("information_schema.INNODB_TABLES"));
+        assert!(dictionary_query.contains("SUBSTRING_INDEX(NAME, '/', 1) = CAST(? AS BINARY)"));
+        assert_eq!(parameters, &[Value::from("shop")]);
+        assert_eq!(*limit, culprit_model::limits::MAX_RESULT_ROWS);
+        assert!(read.replies.is_empty());
+    });
+}
+
+#[test]
+fn visible_literal_cannot_use_the_global_stats_key_of_a_dictionary_partition() {
+    crate::reads::testing::complete(async {
+        let mut probe = crate::reads::acquire::probe::fixture(Flavor::Mysql, true);
+        probe.version = "8.4.0".into();
+        let literal = "events#p#east";
+        let mut read = Read::with(vec![
+            Ok(vec![leaf(literal, None, None, literal), leaf("orders", None, None, "orders")]),
+            Ok(vec![
+                dictionary_row("shop/events@0023p@0023east"),
+                dictionary_row("shop/events#p#east"),
+                dictionary_row("shop/orders"),
+            ]),
+            Ok(vec![warning_count(0)]),
+        ]);
+        let (_, mut keys) = innodb_keys(&mut read, &probe).await.unwrap().unwrap();
+        keys.record(literal, "PRIMARY", Some(3));
+        keys.record("orders", "PRIMARY", Some(7));
+        assert_eq!(keys.unpartitioned_table(literal), None);
+        assert_eq!(keys.bytes(literal, "PRIMARY", 4096), None);
+        assert_eq!(keys.statistics_keys().collect::<Vec<_>>(), ["orders"]);
+        assert_eq!(keys.unpartitioned_table("orders"), Some("orders"));
+        assert_eq!(keys.bytes("orders", "PRIMARY", 4096), Some(7 * 4096));
+    });
+}
+
+#[test]
+fn a_missing_or_incomplete_dictionary_keeps_only_proven_plain_keys() {
+    crate::reads::testing::complete(async {
+        let mut probe = crate::reads::acquire::probe::fixture(Flavor::Mysql, true);
+        probe.version = "5.7.44".into();
+        let reads = [
+            vec![Err(crate::reads::native::invalid())],
+            vec![Ok(vec![]), Ok(vec![warning_count(0)])],
+            vec![
+                Ok(vec![dictionary_row("shop/events#P#East"), dictionary_row("shop/orders")]),
+                Ok(vec![warning_count(0)]),
+            ],
+            vec![
+                Ok(vec![
+                    dictionary_row("shop/events#P#East"),
+                    dictionary_row("shop/events#P#West"),
+                    dictionary_row("shop/orders"),
+                ]),
+                Ok(vec![warning_count(1)]),
+            ],
+            vec![
+                Ok(vec![
+                    dictionary_row("shop/events#P#East"),
+                    dictionary_row("shop/events#P#West"),
+                    dictionary_row("shop/events#P#North"),
+                    dictionary_row("shop/orders"),
+                ]),
+                Ok(vec![warning_count(0)]),
+            ],
+        ];
+        for mut replies in reads {
+            replies.insert(
+                0,
+                Ok(vec![
+                    leaf("orders", None, None, "orders"),
+                    leaf("events", Some("East"), None, "events"),
+                    leaf("events", Some("West"), None, "events"),
+                ]),
+            );
+            let mut read = Read::with(replies);
+            let (_, keys) = innodb_keys(&mut read, &probe).await.unwrap().unwrap();
+            assert_eq!(keys.statistics_keys().collect::<Vec<_>>(), ["orders"]);
+            assert!(read.queries[1].0.contains("information_schema.INNODB_SYS_TABLES"));
+            assert!(read.replies.is_empty());
+        }
+    });
+}
+
+#[test]
+fn a_plain_catalog_needs_no_dictionary_round_trip() {
+    crate::reads::testing::complete(async {
+        let mut read = Read::with(vec![Ok(vec![leaf("Orders", None, None, "orders")])]);
+        let probe = crate::reads::acquire::probe::fixture(Flavor::Mariadb, true);
+        let (_, keys) = innodb_keys(&mut read, &probe).await.unwrap().unwrap();
+        assert_eq!(keys.statistics_keys().collect::<Vec<_>>(), ["orders"]);
+        assert_eq!(keys.unpartitioned_table("orders"), Some("Orders"));
+        assert_eq!(read.queries.len(), 1);
+    });
+}
+
+#[test]
+fn a_unicode_schema_preserves_plain_statistics_with_or_without_partitioned_tables() {
+    crate::reads::testing::complete(async {
+        let mut probe = crate::reads::acquire::probe::fixture(Flavor::Mysql, true);
+        probe.database = "café".into();
+        for partitioned in [false, true] {
+            let mut rows = vec![leaf("orders", None, None, "orders")];
+            if partitioned {
+                rows.push(leaf("events", Some("East"), None, "events"));
+            }
+            let rows = rows
+                .into_iter()
+                .map(|row| row.with_fields(&[("stats_schema", Value::from(probe.database.as_str()))]))
+                .collect();
+            let mut replies = vec![Ok(rows)];
+            if partitioned {
+                replies.push(Err(crate::reads::native::invalid()));
+            }
+            let mut read = Read::with(replies);
+            let (schema, mut keys) = innodb_keys(&mut read, &probe).await.unwrap().unwrap();
+            assert_eq!(schema, probe.database);
+            assert_eq!(read.queries.len(), if partitioned { 2 } else { 1 });
+            assert_eq!(keys.statistics_keys().collect::<Vec<_>>(), ["orders"]);
+            assert_eq!(keys.unpartitioned_table("orders"), Some("orders"));
+            keys.record("orders", "PRIMARY", Some(3));
+            assert_eq!(keys.bytes("orders", "PRIMARY", 4096), Some(3 * 4096));
+            assert_eq!(keys.bytes("events", "PRIMARY", 4096), None);
+        }
+    });
+}
+
+#[test]
+fn unicode_and_device_names_keep_independent_partition_sizes_and_reject_a_literal_collision() {
+    crate::reads::testing::complete(async {
+        let mut probe = crate::reads::acquire::probe::fixture(Flavor::Mysql, true);
+        probe.database = "café".into();
+        let rows = [
+            leaf("aux", None, None, "aux"),
+            leaf("café", None, None, "café"),
+            leaf("events", Some("aux"), None, "events"),
+            leaf("events", Some("café"), None, "events"),
+            leaf("jobs", Some("aux"), None, "jobs"),
+            leaf("jobs#P#aux", None, None, "jobs#P#aux"),
+        ]
+        .into_iter()
+        .map(|row| row.with_fields(&[("stats_schema", Value::from("café"))]))
+        .collect();
+        let names = ["aux@@@", "caf@0p", "events#P#aux@@@", "events#P#caf@0p", "jobs#P#aux@@@", "jobs@0023P@0023aux"];
+        let dictionary = names.into_iter().map(|name| dictionary_row(&format!("caf@0p/{name}"))).collect();
+        let mut read = Read::with(vec![Ok(rows), Ok(dictionary), Ok(vec![warning_count(0)])]);
+        let (schema, mut keys) = innodb_keys(&mut read, &probe).await.unwrap().unwrap();
+        assert_eq!(schema, "café");
+        assert_eq!(read.queries[1].1, [Value::from("caf@0p")]);
+        for (key, pages) in [("aux", 2), ("café", 7), ("events#P#aux", 3), ("events#P#café", 5), ("jobs#P#aux", 13)] {
+            keys.record(key, "PRIMARY", Some(pages));
+        }
+        assert_eq!(keys.bytes("aux", "PRIMARY", 4096), Some(2 * 4096));
+        assert_eq!(keys.bytes("café", "PRIMARY", 4096), Some(7 * 4096));
+        assert_eq!(keys.bytes("events", "PRIMARY", 4096), Some(8 * 4096));
+        assert_eq!(keys.bytes("jobs", "PRIMARY", 4096), None);
+        assert_eq!(keys.bytes("jobs#P#aux", "PRIMARY", 4096), None);
+    });
+}
+
+#[test]
+fn dictionary_uses_the_physical_namespace_but_statistics_use_the_decoded_schema() {
+    crate::reads::testing::complete(async {
+        let mut probe = crate::reads::acquire::probe::fixture(Flavor::Mariadb, true);
+        probe.database = "Case-Shop".into();
+        let topology = leaf("Events", Some("EaSt"), Some("Sub"), "events")
+            .with_fields(&[("stats_schema", Value::from("case-shop"))]);
+        let mut read = Read::with(vec![
+            Ok(vec![topology]),
+            Ok(vec![dictionary_row("case@002dshop/events#P#EaSt#SP#Sub")]),
+            Ok(vec![warning_count(0)]),
+        ]);
+        let (schema, keys) = innodb_keys(&mut read, &probe).await.unwrap().unwrap();
+        assert_eq!(read.queries[0].1, [Value::from("Case-Shop")]);
+        assert_eq!(read.queries[1].1, [Value::from("case@002dshop")]);
+        assert_eq!(schema, "case-shop");
+        let (_, values) = statistics_scope(&schema, keys.statistics_keys()).unwrap();
+        assert_eq!(values, [Value::from("case-shop"), Value::from("events#P#EaSt#SP#Sub")]);
+    });
+}
+
+#[test]
+fn userstat_attributes_an_absent_index_to_zero_only_on_its_observed_table() {
+    crate::reads::testing::complete(async {
+        let mut probe = crate::reads::acquire::probe::fixture(Flavor::Mariadb, false);
+        probe.userstat = Some(true);
+        let mut read = Read::with(vec![
+            Ok(vec![index("Orders", "PRIMARY"), index("Orders", "secondary"), index("orders", "PRIMARY")]),
+            Ok(vec![]),
+            Ok(vec![Rec::from_values(vec![("t", "Orders".into()), ("changed", 4u64.into())])]),
+            Ok(vec![Rec::from_values(vec![
+                ("t", "Orders".into()),
+                ("i", "PRIMARY".into()),
+                ("rows_read", 7u64.into()),
+            ])]),
+        ]);
+        let (observed, note) = indexes(&mut read, "shop", &probe).await.unwrap();
+        assert!(note.is_none());
+        let counts: Vec<_> = observed
+            .iter()
+            .map(|index| (index.table.as_str(), index.name.as_str(), index.reads, index.writes))
+            .collect();
+        assert_eq!(
+            counts,
+            [
+                ("Orders", "PRIMARY", Some(7.0), Some(4.0)),
+                ("Orders", "secondary", Some(0.0), Some(4.0)),
+                ("orders", "PRIMARY", None, None),
+            ]
+        );
+    });
+}

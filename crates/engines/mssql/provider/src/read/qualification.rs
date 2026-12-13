@@ -1,13 +1,15 @@
 //! One explicitly admitted qualification lifetime. Ordinary sources never construct this reader.
-use super::{
-    observed_session::{self, PreparedSession, Sample},
-    *,
-};
+use super::*;
 use culprit_model::{NativeActivityIdentity, ObservationBounds};
+use culprit_mssql_knowledge::resources::session_read::observation::{
+    self as observed_session, PreparedSession, Sample,
+};
 use culprit_mssql_knowledge::resources::session_read::{
     MssqlSessionReadPoint, MssqlSessionReadWork, NativeReadSettlement, NativeReadWorkIssue,
     qualification::{Phase, Qualification},
 };
+use culprit_mssql_knowledge::row::require_primary;
+use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::{NativeSourceReadScope, SourceShutdown};
 use culprit_read::ClientReadMetrics;
 use std::sync::Mutex;
@@ -391,7 +393,15 @@ fn empty_client_metrics() -> ClientReadMetrics {
     ClientReadMetrics { connection_work: None, active_tasks: 0, untracked_tasks: 0, templates: vec![] }
 }
 #[async_trait::async_trait]
-impl<R: QualificationSession> NativeRead for QualificationRead<R> {
+impl<R: QualificationSession> SqlServerSession for QualificationRead<R> {
+    fn observe_session_work(&mut self, observation: session_work::Observation) {
+        if self.stage == Stage::Measuring
+            && let Some(owner) = &mut self.owner
+        {
+            owner.observe_session_work(observation);
+        }
+    }
+
     fn engine(&self) -> culprit_model::ResolvedEngine {
         self.observer.engine()
     }
@@ -402,18 +412,39 @@ impl<R: QualificationSession> NativeRead for QualificationRead<R> {
         self.result(result)
     }
     fn queries(&self) -> u32 {
-        if self.preparation.is_some() { self.owner.as_ref().map_or(0, NativeRead::queries) } else { 0 }
+        if self.preparation.is_some() { self.owner.as_ref().map_or(0, SqlServerSession::queries) } else { 0 }
     }
     fn connection_generation(&self) -> Option<u64> {
-        self.owner.as_ref().and_then(NativeRead::connection_generation)
+        self.owner.as_ref().and_then(SqlServerSession::connection_generation)
     }
-    fn observe_session_work(&mut self, observation: session_work::Observation) {
-        if self.stage == Stage::Measuring
+    async fn close(&mut self) -> SourceShutdown {
+        if let Some(shutdown) = self.shutdown {
+            return shutdown;
+        }
+        if self.stage != Stage::Finished
             && let Some(owner) = &mut self.owner
         {
-            owner.observe_session_work(observation);
+            owner.session_work().poison(NativeReadWorkIssue::MissingFinalObservation);
         }
+        // Close owns no SQL. Interrupted preparation/finish cannot be resumed or repaired by cleanup.
+        let source = match &mut self.owner {
+            Some(owner) => owner.close().await,
+            None => SourceShutdown::Unconfirmed,
+        };
+        let observer = self.observer.close().await;
+        let shutdown = if source == SourceShutdown::Unconfirmed || observer == SourceShutdown::Unconfirmed {
+            SourceShutdown::Unconfirmed
+        } else {
+            SourceShutdown::Quiescent
+        };
+        self.shutdown = Some(shutdown);
+        self.stage = Stage::Closed;
+        shutdown
     }
+}
+
+#[async_trait::async_trait]
+impl<R: QualificationSession> NativeRead for QualificationRead<R> {
     fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
         let preparation = match &self.preparation {
             Some(preparation) => preparation.clone(),
@@ -452,30 +483,6 @@ impl<R: QualificationSession> NativeRead for QualificationRead<R> {
         let result = self.final_boundary().await;
         self.stage = if result.is_ok() { Stage::Finished } else { Stage::Failed };
         result.map_err(ReadError::Source)
-    }
-    async fn close(&mut self) -> SourceShutdown {
-        if let Some(shutdown) = self.shutdown {
-            return shutdown;
-        }
-        if self.stage != Stage::Finished
-            && let Some(owner) = &mut self.owner
-        {
-            owner.session_work().poison(NativeReadWorkIssue::MissingFinalObservation);
-        }
-        // Close owns no SQL. Interrupted preparation/finish cannot be resumed or repaired by cleanup.
-        let source = match &mut self.owner {
-            Some(owner) => owner.close().await,
-            None => SourceShutdown::Unconfirmed,
-        };
-        let observer = self.observer.close().await;
-        let shutdown = if source == SourceShutdown::Unconfirmed || observer == SourceShutdown::Unconfirmed {
-            SourceShutdown::Unconfirmed
-        } else {
-            SourceShutdown::Quiescent
-        };
-        self.shutdown = Some(shutdown);
-        self.stage = Stage::Closed;
-        shutdown
     }
 }
 #[async_trait::async_trait]

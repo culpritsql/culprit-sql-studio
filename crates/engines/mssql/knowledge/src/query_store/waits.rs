@@ -1,6 +1,6 @@
 //! Query Store wait names and IDs govern both measured waits and exported capture metadata.
 use super::population::Population;
-use crate::row::{NativeRow, integer, invalid_data, text};
+use crate::row::{NativeRow, integer, text};
 use culprit_model::{
     Result,
     waits::{QueryWaitCoverage, WaitClass, WaitStat},
@@ -80,9 +80,9 @@ impl Summary {
         Ok(Self {
             population: Population::from_row(row)?,
             plan_id: if by_plan { Some(integer(row, "plan_id")?.to_string()) } else { None },
-            category_id: integer(row, "wait_category")?.try_into().map_err(|_| invalid_data())?,
+            category_id: crate::row::narrow(integer(row, "wait_category")?)?,
             category: text(row, "wait_category_desc")?,
-            total_ms: integer(row, "wait_ms")?.try_into().map_err(|_| invalid_data())?,
+            total_ms: crate::row::narrow(integer(row, "wait_ms")?)?,
         })
     }
 }

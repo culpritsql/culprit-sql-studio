@@ -67,7 +67,7 @@ pub async fn run_task_space_cost_matrix(receipts: TaskSpaceReceipts) {
                     "native_cpu_io_cost_qualified":false,
                 }))?;
             }
-            let limited = capture_with_budget(&fixture, CollectionBudget { max_snapshot_rows:1,page_rows:1,..crate::task_space::bounded_budget(&CollectionBudget::default()) }).await?;
+            let limited = capture_with_budget(&fixture, CollectionBudget { max_snapshot_rows:1,page_rows:1,..culprit_mssql_knowledge::scan::areas::task_space::bounded_budget(&CollectionBudget::default()) }).await?;
             save_cost_receipt(&directory, &format!("actors-{actors}-row-cap"), &json!({"case":"strict-caller-row-cap","source_work":limited,"native_cpu_io_cost_qualified":false}))?;
             if actors == *ACTOR_COUNTS.last().unwrap() {
                 let lifecycle = lifecycle_cases(&async |budget| fixture.measure(budget).await).await?;
@@ -98,7 +98,11 @@ pub async fn run_task_space_cost_matrix(receipts: TaskSpaceReceipts) {
 }
 
 async fn capture(fixture: &CostFixture) -> culprit_model::Result<Value> {
-    capture_with_budget(fixture, crate::task_space::bounded_budget(&CollectionBudget::default())).await
+    capture_with_budget(
+        fixture,
+        culprit_mssql_knowledge::scan::areas::task_space::bounded_budget(&CollectionBudget::default()),
+    )
+    .await
 }
 
 async fn capture_with_budget(fixture: &CostFixture, budget: CollectionBudget) -> culprit_model::Result<Value> {
@@ -119,7 +123,7 @@ async fn capture_with_budget(fixture: &CostFixture, budget: CollectionBudget) ->
     };
     let source_elapsed_ms = source_started.elapsed().as_secs_f64() * 1000.0;
     let shutdown = reader.close().await;
-    let accounting = reader.io.report();
+    let accounting = reader.session().report();
     let outcome = json!({
         "scope":scope,
         "recipe":fixture.receipts.recipe,
@@ -164,14 +168,15 @@ async fn capture_with_budget(fixture: &CostFixture, budget: CollectionBudget) ->
             if strict_row_cap {
                 assert!(captured.limited, "the strict caller cap must retain its native overflow witness");
                 assert!(
-                    (1..=crate::task_space::MAX_BOXED_QUERIES.min(budget.max_queries)).contains(&reader.query_count()),
+                    (1..=culprit_mssql_knowledge::scan::areas::task_space::MAX_BOXED_QUERIES.min(budget.max_queries))
+                        .contains(&reader.query_count()),
                     "a limited capture may short-circuit but cannot exceed the unchanged source budget"
                 );
             } else {
                 assert!(!captured.limited, "a capped population cannot qualify the complete cardinality case");
                 assert_eq!(
                     reader.query_count(),
-                    crate::task_space::MAX_BOXED_QUERIES,
+                    culprit_mssql_knowledge::scan::areas::task_space::MAX_BOXED_QUERIES,
                     "native owner checks are measured as source work"
                 );
             }

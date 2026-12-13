@@ -43,3 +43,16 @@ fn decode(raw: &str) -> Option<SqlIdent> {
     }
     SqlIdent::new(decoded).ok()
 }
+
+/// Evidence requires a single identifier component. An unquoted dot denotes a separate qualifier.
+pub(super) fn optional_identifier(object: Node<'_, '_>, name: &str) -> Option<Option<String>> {
+    match object.attribute(name) {
+        Some(value) => identifier(value).map(Some),
+        None => Some(None),
+    }
+}
+
+pub(super) fn identifier(value: &str) -> Option<String> {
+    let mut parts = culprit_model::sql::lexer::identifier_parts(value)?;
+    (parts.len() == 1).then(|| parts.remove(0))
+}

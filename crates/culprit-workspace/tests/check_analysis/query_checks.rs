@@ -12,6 +12,8 @@ use culprit_model::{
 use culprit_mssql::workload_advice::{ForcedPlan, TuningAdvice, TuningRecommendation};
 use culprit_portable_roster::BuiltinPlan as Plan;
 
+mod workload_assessment;
+
 fn snapshot(name: &str) -> Snapshot {
     let text =
         std::fs::read_to_string(format!("{}/../../fixtures/{name}", env!("CARGO_MANIFEST_DIR"))).expect("fixture");

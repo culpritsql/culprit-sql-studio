@@ -1,5 +1,6 @@
 //! Workload, statement statistics, timeline buckets, and rate/cadence evidence math.
 
+pub mod assessment;
 mod statement_origin;
 pub use statement_origin::StatementOrigin;
 

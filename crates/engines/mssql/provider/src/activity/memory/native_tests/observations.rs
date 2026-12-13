@@ -1,5 +1,6 @@
 //! One complete existing source owner per point. A failed point is recorded and is never retried.
 use super::{SOURCE_QUERY_LIMIT, SOURCE_ROW_LIMIT, options};
+use crate::read::NativeRead;
 use crate::{
     SourceReadMetrics,
     activity::{ActivityReader, IdentityDetail},
@@ -123,14 +124,14 @@ pub(super) async fn capture(
     let outcome = AssertUnwindSafe(until_cancelled(cancellation, async {
         let mut frame = reader.observe_memory().await?;
         let layout = super::super::fields::observed_layout(
-            &frame.grants.first().map(|row| row.available_columns.clone()).unwrap_or_default(),
+            &frame.grants().first().map(|row| row.available_columns.clone()).unwrap_or_default(),
         );
         let targets = frame
-            .activity
+            .activity()
             .records
             .iter()
             .enumerate()
-            .filter(|(_, record)| record.current_locator.is_some())
+            .filter(|(_, record)| record.current_locator().is_some())
             .map(|(index, _)| index)
             .collect::<Vec<_>>();
         let metadata = MetadataProbe {
@@ -139,7 +140,7 @@ pub(super) async fn capture(
                 IdentityDetail::Endpoint,
                 frame.context.request_page_server_read_capability,
             ),
-            selectors: super::super::super::selectors(&frame.activity, &targets, false)?,
+            selectors: super::super::super::selectors(frame.activity(), &targets, false)?,
         };
         reader.enrich_memory(&mut frame).await?;
         let context = reader.verify_memory_context(&frame.owner).await?;
@@ -159,7 +160,7 @@ pub(super) async fn capture(
     let queries = reader.query_count();
     // Keep and await this same native owner even when the borrowed read was cancelled or panicked.
     let shutdown = reader.close().await;
-    let metrics = reader.source_metrics();
+    let metrics = reader.session().source_metrics();
     let summary = metrics.as_ref().map(|metrics| -> Result<serde_json::Value> {
         if !metrics.is_valid(ClientReadMetrics::is_valid, ClientReadMetrics::task_count) {
             return Err(culprit_model::error_detail::DeliveryProblem::Integrity.error());
@@ -170,7 +171,7 @@ pub(super) async fn capture(
         })
         .map_err(|_| culprit_model::error_detail::DeliveryProblem::Integrity.error())
     });
-    let accounting = reader.io.report();
+    let accounting = reader.session().report();
     let state = match &outcome {
         Ok(Ok(_)) => "completed",
         Ok(Err(_)) => "failed",

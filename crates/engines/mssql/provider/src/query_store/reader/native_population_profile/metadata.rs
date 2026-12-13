@@ -30,7 +30,7 @@ JOIN sys.query_store_plan p ON p.query_id=q.query_id
 JOIN sys.query_store_runtime_stats r ON r.plan_id=p.plan_id
 WHERE q.query_id=@P1
 ORDER BY r.runtime_stats_id,r.plan_id OPTION(MAXDOP 1)"#,
-        catalog_sql::query_identity_columns!("q.query_id")
+        catalog_sql::QUERY_IDENTITY_COLUMNS
     )
 }
 
@@ -130,7 +130,7 @@ impl NativeProfilePoint {
             readonly_reason: field_integer(row, "profile_readonly_reason")?.map(|value| value.to_string()),
             performance_permission: field_boolean(row, "profile_performance_permission")?,
         };
-        let layout = row.map(|row| NativeLayout::decode(row));
+        let layout = row.map(NativeLayout::decode);
         let (native_layout, layout_error) = component(layout);
         let layout_fields = native_layout.map(|layout| {
             json!({

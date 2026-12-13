@@ -42,17 +42,7 @@ pub fn component_version() -> culprit_model::ComponentVersion {
     )
 }
 
-fn native_roster() -> culprit_model::Roster {
-    culprit_model::Roster::new([&culprit_sqlite_portable::PROFILE], &[&culprit_sqlite_portable::ID])
-        .expect("one native profile has one engine id")
-}
-
-fn native_owner() -> culprit_model::ResolvedEngine {
-    static OWNER: std::sync::OnceLock<culprit_model::ResolvedEngine> = std::sync::OnceLock::new();
-    *OWNER.get_or_init(|| {
-        native_roster().require(&culprit_sqlite_portable::ID).expect("the native profile admits its own id")
-    })
-}
+static DRIVER: culprit_read::DriverProfile = culprit_read::DriverProfile::new(&culprit_sqlite_portable::PROFILE);
 
 pub struct SqliteProvider {
     environment: culprit_model::Environment,
@@ -62,10 +52,10 @@ pub struct SqliteProvider {
 
 impl SqliteProvider {
     pub fn new(spec: &ConnectionSpec) -> Result<Self> {
-        Self::open(spec, native_owner(), None)
+        Self::new_in(spec, DRIVER.owner(), None)
     }
 
-    pub fn open(
+    pub fn new_in(
         spec: &ConnectionSpec,
         engine: culprit_model::ResolvedEngine,
         observer: Option<Arc<dyn FileReadObserver>>,
@@ -259,6 +249,34 @@ mod tests {
         let path = std::env::temp_dir().join(format!("culprit-query-{name}-{}.sqlite", std::process::id()));
         drop(Connection::open(&path).unwrap());
         path
+    }
+
+    #[tokio::test]
+    async fn a_selected_capture_cannot_reopen_the_file_after_completion_or_failure() {
+        use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
+        use culprit_sqlite_knowledge::reads::FileDataset;
+
+        let path = query_file("selected-once");
+        for max_queries in [1, CollectionBudget::default().max_queries] {
+            let budget = CollectionBudget { max_queries, ..CollectionBudget::default() };
+            let mut reader =
+                CaptureReader::new(read::FileReader::new(path.clone()), FileDataset::Tables, &budget).unwrap();
+            let first = reader.observe().await;
+            if max_queries == 1 {
+                let error = first.err().expect("query budget exhausted");
+                assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
+                assert!(!reader.file_unchanged());
+            } else {
+                first.unwrap();
+                assert!(reader.file_unchanged());
+            }
+            let charged = reader.query_count();
+            let error = reader.observe().await.err().expect("selected read reused");
+            assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
+            assert_eq!(reader.query_count(), charged);
+            assert_eq!(reader.shutdown(), SourceShutdown::Quiescent);
+        }
+        std::fs::remove_file(path).unwrap();
     }
 
     #[tokio::test]
@@ -660,7 +678,7 @@ mod tests {
 
     #[test]
     fn index_fixes_execute_in_main_and_attached_schemas() {
-        let roster = native_roster();
+        let roster = DRIVER.roster();
         let conn = Connection::open_in_memory().unwrap();
         let dialect = roster.require(&ID).unwrap().spec().dialect();
         let attached = "audit.\"logs";
@@ -736,7 +754,7 @@ mod tests {
             spec.options.insert(key.into(), canary.into());
             let err = SqliteProvider::new(&spec)
                 .err()
-                .unwrap_or_else(|| panic!("SqliteProvider::open must refuse undeclared `{key}`"));
+                .unwrap_or_else(|| panic!("SqliteProvider::new must refuse undeclared `{key}`"));
             assert_eq!(err.code, ErrorCode::InvalidInput, "{key}");
             let serialized = serde_json::to_string(&err).unwrap();
             assert!(serialized.contains(key), "{key}: must name key: {serialized}");

@@ -1,0 +1,258 @@
+use super::*;
+use crate::reads::session::Value;
+use crate::reads::{Flavor, session::Target};
+use culprit_model::{DatabaseIdentity, SharedResourceIdentity};
+
+#[derive(Clone, Debug)]
+pub struct ConnectionContext {
+    pub database: DatabaseIdentity,
+    pub database_name: String,
+    pub server_id: u64,
+    pub server_name: String,
+    pub connection_id: u64,
+    pub version: String,
+    pub flavor: Flavor,
+    pub login: String,
+    pub at: String,
+    pub performance_schema: bool,
+    pub read_only: bool,
+}
+impl ConnectionContext {
+    pub fn same_source(&self, other: &Self) -> bool {
+        self.database == other.database
+            && self.database_name == other.database_name
+            && self.server_id == other.server_id
+            && self.server_name == other.server_name
+            && self.connection_id == other.connection_id
+            && self.version == other.version
+            && self.flavor == other.flavor
+            && self.login == other.login
+            && self.performance_schema == other.performance_schema
+            && self.read_only == other.read_only
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Metadata {
+    pub connection: ConnectionContext,
+    pub database_wide: bool,
+    pub process_wide: bool,
+    /// Server process lifetime only. Never a reset marker for independently reset digest/table/status counters.
+    pub started_second: Option<u64>,
+    pub member: Option<SharedResourceIdentity>,
+}
+impl Metadata {
+    pub fn same_activity_source(&self, other: &Self) -> bool {
+        self.connection.same_source(&other.connection)
+            && self.started_second == other.started_second
+            && self.member == other.member
+    }
+    pub fn activity_context(&self, after: &Self) -> Result<culprit_protocol::NativeReadContext> {
+        use culprit_model::time::canonical_time;
+        use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition};
+        if !self.same_activity_source(after) {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        let epoch = super::local_context::process_epoch(self.started_second.ok_or_else(invalid)?);
+        let context = NativeReadContext {
+            target: self.connection.database.clone().into(),
+            partition: SourcePartition::InstanceLocal { member: self.member.clone(), epoch: Some(epoch) },
+            database_writable: Some(!self.connection.read_only),
+            observed_from: canonical_time(&self.connection.at)?,
+            observed_until: canonical_time(&after.connection.at)?,
+        };
+        if !context.is_valid() {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        Ok(context)
+    }
+    pub fn same_source(&self, other: &Self) -> bool {
+        self.connection.same_source(&other.connection)
+            && self.database_wide == other.database_wide
+            && self.process_wide == other.process_wide
+            && self.started_second == other.started_second
+            && self.member == other.member
+    }
+}
+pub async fn read<R: QueryRead>(reader: &mut R, target: Target<'_>) -> Result<Metadata> {
+    read_identity(reader, target, IdentityPurpose::Snapshot).await
+}
+/// Operational status needs a stable member on both sides of the read. The status query supplies its own reset age.
+pub async fn operational<R: QueryRead>(reader: &mut R, target: Target<'_>) -> Result<Metadata> {
+    read_identity(reader, target, IdentityPurpose::Operational).await
+}
+pub async fn activity<R: QueryRead>(reader: &mut R, target: Target<'_>) -> Result<Metadata> {
+    read_identity(reader, target, IdentityPurpose::Activity).await
+}
+pub async fn settings<R: QueryRead>(reader: &mut R, target: Target<'_>) -> Result<Metadata> {
+    read_identity(reader, target, IdentityPurpose::Settings).await
+}
+pub async fn instance_snapshot<R: QueryRead>(
+    reader: &mut R,
+    target: Target<'_>,
+    held_start: Option<u64>,
+) -> Result<Metadata> {
+    read_identity(reader, target, IdentityPurpose::InstanceSnapshot { held_start }).await
+}
+#[derive(Clone, Copy)]
+enum IdentityPurpose {
+    Snapshot,
+    Operational,
+    InstanceSnapshot { held_start: Option<u64> },
+    Activity,
+    Settings,
+}
+impl IdentityPurpose {
+    fn needs_process_epoch(self, connection: &ConnectionContext) -> bool {
+        match self {
+            Self::Snapshot | Self::Operational => false,
+            Self::InstanceSnapshot { .. } => match connection.flavor {
+                Flavor::Mysql => true,
+                Flavor::Mariadb => super::local_context::has_mariadb_uid(&connection.version),
+            },
+            Self::Activity => connection.performance_schema,
+            // Both products retain the existing global-status clock while instrumentation is disabled.
+            // No statement consumer, instrumentation or workload source is enabled by this read.
+            Self::Settings => true,
+        }
+    }
+}
+async fn read_identity<R: QueryRead>(reader: &mut R, target: Target<'_>, purpose: IdentityPurpose) -> Result<Metadata> {
+    let connection = connection_context(reader, target).await?;
+    // SHOW GLOBAL STATUS is available to a monitoring account without a Performance Schema table grant.
+    // Read uptime once on the held transport. Its UTC bounds must give a single possible start second.
+    let startup = match purpose {
+        _ if !purpose.needs_process_epoch(&connection) => StartupClock::Unavailable,
+        IdentityPurpose::InstanceSnapshot { held_start: Some(start) } => StartupClock::Known(start),
+        IdentityPurpose::InstanceSnapshot { held_start: None } => StartupClock::observe_uptime(reader).await?,
+        _ => StartupClock::Known(process_started_second(reader, connection.flavor).await?),
+    };
+    let grantee = grantee(&connection.login)?;
+    // Direct global/schema privileges are sufficient proof. Role-only grants remain unverified rather than
+    // interpreting server-specific role expansion or silently claiming an inventory is database-wide.
+    let member = member_projection(&connection, purpose);
+    let visibility_query =
+        crate::instance::visibility_sql(member, matches!(startup, StartupClock::BetweenBounds { .. }));
+    let visibility = one(
+        reader,
+        &visibility_query,
+        vec![
+            Value::from(grantee.clone()),
+            Value::from(grantee.clone()),
+            Value::from(connection.database_name.clone()),
+            Value::from(grantee),
+        ],
+    )
+    .await?;
+    let started_second = startup.resolve(&connection, &visibility)?;
+    let member = if started_second.is_some() || matches!(purpose, IdentityPurpose::Operational) {
+        visibility
+            .native_text("native_member")?
+            .map(|value| super::instance::resource(connection.flavor, &value))
+            .transpose()?
+    } else {
+        None
+    };
+    Ok(Metadata {
+        connection,
+        database_wide: flag(&visibility, "database_wide")?,
+        process_wide: flag(&visibility, "process_wide")?,
+        started_second: if matches!(purpose, IdentityPurpose::InstanceSnapshot { .. }) && member.is_none() {
+            None
+        } else {
+            started_second
+        },
+        member,
+    })
+}
+
+enum StartupClock {
+    Unavailable,
+    Known(u64),
+    BetweenBounds { uptime: u64 },
+}
+impl StartupClock {
+    async fn observe_uptime<R: QueryRead>(reader: &mut R) -> Result<Self> {
+        let row = match one(reader, crate::instance::UPTIME_SHOW_SQL, vec![]).await {
+            Ok(row) => row,
+            Err(error) if error.code == culprit_model::ErrorCode::PermissionDenied && error.detail.is_none() => {
+                return Ok(Self::Unavailable);
+            }
+            Err(error) => return Err(error),
+        };
+        Ok(Self::BetweenBounds { uptime: crate::instance::decode_uptime_show(&row)? })
+    }
+    fn resolve(self, connection: &ConnectionContext, visibility: &Rec) -> Result<Option<u64>> {
+        match self {
+            Self::Unavailable => Ok(None),
+            Self::Known(start) => Ok(Some(start)),
+            Self::BetweenBounds { uptime } => {
+                let before = culprit_model::format::epoch_seconds(&connection.at)
+                    .filter(|at| *at >= 0.0)
+                    .ok_or_else(invalid)?
+                    .floor() as u64;
+                let after = integer(visibility, "observed_second")?;
+                Ok((before == after).then(|| before.checked_sub(uptime)).flatten())
+            }
+        }
+    }
+}
+
+pub use crate::instance::grantee;
+
+fn member_projection(connection: &ConnectionContext, purpose: IdentityPurpose) -> &'static str {
+    if !matches!(purpose, IdentityPurpose::Operational) && !purpose.needs_process_epoch(connection) {
+        return "NULL";
+    }
+    super::instance::member_expression(connection.flavor, &connection.version)
+}
+
+/// Native connection/database identity and its own UTC clock, without inventing unqueried visibility facts.
+pub async fn connection_context<R: QueryRead>(reader: &mut R, target: Target<'_>) -> Result<ConnectionContext> {
+    let database = target.requested_database()?;
+    let row = one(reader, &crate::instance::connection_context_sql(), vec![Value::from(database.clone())]).await?;
+    let database_name = crate::probe::resolved_database(&row, &database)?;
+    let version = text(&row, "version")?;
+    let flavor = Flavor::of_version(&version);
+    Ok(ConnectionContext {
+        database: DatabaseIdentity::server(crate::ID, &database_name, target.host, target.port, None),
+        database_name,
+        server_id: integer(&row, "server_id")?,
+        server_name: text(&row, "server_name")?,
+        connection_id: integer(&row, "connection_id")?,
+        flavor,
+        version,
+        login: text(&row, "login")?,
+        at: text(&row, "observed_at")?,
+        performance_schema: flag(&row, "performance_schema")?,
+        read_only: flag(&row, "read_only")?,
+    })
+}
+
+/// The fixed native server startup time in whole Unix seconds, recovered within one statement: both Uptime
+/// and UNIX_TIMESTAMP() use the same query-start second. This timestamp generation retains one-second
+/// resolution, including when hashed; it is neither a globally unique boot nonce nor proof of an independent
+/// digest/table/status counter reset.
+/// https://github.com/mysql/mysql-server/blob/8.4/sql/mysqld.cc (show_starttime)
+/// https://github.com/MariaDB/server/blob/11.8/sql/mysqld.cc (show_starttime)
+pub async fn process_started_second<R: QueryRead>(reader: &mut R, flavor: Flavor) -> Result<u64> {
+    let clock = one(reader, crate::instance::process_started_sql(flavor), vec![]).await?;
+    crate::instance::decode_process_started(&clock)
+}
+
+#[cfg(test)]
+mod replication_clock_tests {
+    use super::*;
+    use crate::reads::testing::Read;
+    use culprit_model::{Error, ErrorCode};
+    #[test]
+    fn denied_uptime_leaves_the_raw_channel_read_available_while_budget_stops_propagate() {
+        crate::reads::testing::complete(async {
+            let mut denied = Read::with(vec![Err(Error::new(ErrorCode::PermissionDenied, "denied"))]);
+            assert!(matches!(StartupClock::observe_uptime(&mut denied).await, Ok(StartupClock::Unavailable)));
+            let exhausted = CollectionStop::QueryLimit.error();
+            let mut limited = Read::with(vec![Err(exhausted.clone())]);
+            assert_eq!(StartupClock::observe_uptime(&mut limited).await.err().unwrap().detail, exhausted.detail);
+        });
+    }
+}

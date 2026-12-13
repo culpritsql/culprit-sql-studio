@@ -57,11 +57,11 @@ async fn same_held_profile_exposes_request_count_once_without_borrowing_session_
         assert_eq!(records[0].request_counters.as_ref().unwrap().page_server_reads, Some(pages.to_string()));
         assert!(records[0].session_counters.page_server_reads.is_none());
         assert_eq!(source.query_count(), 3);
-        assert!(source.io.calls[1].sql.contains("r.page_server_reads"));
-        assert!(matches!(&source.io.calls[1].parameters[..], [Parameter::Integer(501), Parameter::Integer(1)]));
-        assert!(source.io.calls.iter().all(|call| call.sql.contains("/* culprit */")));
+        assert!(source.session().calls[1].sql.contains("r.page_server_reads"));
+        assert!(matches!(&source.session().calls[1].parameters[..], [Parameter::Integer(501), Parameter::Integer(1)]));
+        assert!(source.session().calls.iter().all(|call| call.sql.contains("/* culprit */")));
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
-        assert_eq!(source.io.closed, 1);
+        assert_eq!(source.session().closed, 1);
     }
 }
 
@@ -76,7 +76,7 @@ async fn unknown_unavailable_or_denied_metadata_never_promotes_a_later_capabilit
         let records = &frame.rows;
         assert_eq!(records[0].request_counters.as_ref().unwrap().page_server_reads, None);
         assert_eq!(records[0].request_counters.as_ref().unwrap().cpu_ms.as_deref(), Some("10"));
-        assert!(!source.io.calls[1].sql.contains("r.page_server_reads"));
+        assert!(!source.session().calls[1].sql.contains("r.page_server_reads"));
         assert_eq!(source.query_count(), 3);
     }
     let denied = || Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "controlled metadata denial")));
@@ -133,7 +133,7 @@ async fn context_free_metadata_can_observe_capability_without_rereading_or_inven
     assert_eq!(frame.context.request_page_server_read_capability, Availability::Available);
     assert_eq!(frame.records[0].facts.request_counters.as_ref().unwrap().page_server_reads, None);
     assert_eq!(source.query_count(), 1);
-    assert!(!source.io.calls[0].sql.contains("r.page_server_reads"));
+    assert!(!source.session().calls[0].sql.contains("r.page_server_reads"));
 }
 
 #[tokio::test]
@@ -153,10 +153,10 @@ async fn terminal_final_authority_stops_never_publish_a_first_point_count_or_ret
         let error = crate::activity::census::capture(&mut source, None).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), stop);
         assert_eq!(source.query_count(), 3);
-        assert_eq!(source.io.closed, 0, "the capture caller retains the native shutdown owner");
-        source.io.shutdown = SourceShutdown::Unconfirmed;
+        assert_eq!(source.session().closed, 0, "the capture caller retains the native shutdown owner");
+        source.fixture_session_mut().shutdown = SourceShutdown::Unconfirmed;
         assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
-        assert_eq!(source.io.closed, 1);
+        assert_eq!(source.session().closed, 1);
     }
 }
 
@@ -174,5 +174,5 @@ async fn a_stricter_caller_query_budget_cannot_skip_the_final_profile_check_or_r
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
     assert_eq!(source.query_count(), 2, "the rejected final check performs no native dispatch");
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    assert_eq!(source.io.closed, 1);
+    assert_eq!(source.session().closed, 1);
 }

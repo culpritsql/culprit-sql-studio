@@ -47,6 +47,19 @@ fn instance() -> (NativeReadContext, AgentScope) {
     (owner, AgentScope { authority, metadata: metadata(8) })
 }
 
+#[test]
+fn version_admission_retained_agent_partitions_match_the_declared_instance_profile() {
+    let (owner, _) = instance();
+    for (edition, allowed) in
+        [(0, false), (2, true), (3, true), (4, true), (5, false), (6, false), (8, true), (11, false), (73, false)]
+    {
+        let metadata = metadata(edition);
+        assert_eq!(metadata.matches_partition(&owner.target, &owner.partition), allowed, "{edition}");
+    }
+    let invalid = MssqlAgentJobsMetadata { major_version: 0, ..metadata(8) };
+    assert!(!invalid.matches_partition(&owner.target, &owner.partition));
+}
+
 fn job() -> AgentRow {
     AgentRow::Job(MssqlAgentJob {
         observed_at: point(2),
@@ -224,12 +237,12 @@ fn same_member_with_another_epoch_or_azure_incarnation_is_refused() {
     let (context, scope) = instance();
     let witness = AgentWitness::bind(context.clone(), scope.clone(), ReadRoute::OptInScan, None).unwrap();
     let mut after = NativeReadContext { observed_until: point(8).to_string(), ..context };
-    witness.recheck(&after, &scope.authority, scope.version(), &point(6)).unwrap();
-    let changed_version = SqlServerVersion { major: 17, ..scope.version() };
+    witness.recheck(&after, &scope.authority, scope.metadata.version().unwrap(), &point(6)).unwrap();
+    let changed_version = SqlServerVersion::from_native(8, 17).unwrap();
     assert!(witness.recheck(&after, &scope.authority, changed_version, &point(6)).is_err());
     let SourcePartition::InstanceLocal { epoch, .. } = &mut after.partition else { unreachable!() };
     *epoch = Some("b".repeat(64));
-    assert!(witness.recheck(&after, &scope.authority, scope.version(), &point(6)).is_err());
+    assert!(witness.recheck(&after, &scope.authority, scope.metadata.version().unwrap(), &point(6)).is_err());
 
     let azure = AzureDatabaseAuthority { logical_guid: GUID.into(), physical_guid: FORK.into() };
     let mut database = DatabaseIdentity::server(ID, "shop", "example.invalid", 1433, None);
@@ -269,5 +282,5 @@ fn same_member_with_another_epoch_or_azure_incarnation_is_refused() {
     let after = NativeReadContext { observed_until: point(9).to_string(), ..context };
     let moved =
         AgentAuthority::AzureDatabase { database: AzureDatabaseAuthority { physical_guid: GUID.into(), ..azure } };
-    assert!(witness.recheck(&after, &moved, scope.version(), &point(8)).is_err());
+    assert!(witness.recheck(&after, &moved, scope.metadata.version().unwrap(), &point(8)).is_err());
 }

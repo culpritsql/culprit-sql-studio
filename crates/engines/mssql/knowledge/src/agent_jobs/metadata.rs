@@ -94,6 +94,10 @@ pub struct MssqlAgentJobsMetadata {
     pub recheck: MssqlAgentMetadataRecheck,
 }
 impl MssqlAgentJobsMetadata {
+    pub(super) fn version(&self) -> culprit_model::Result<crate::SqlServerVersion> {
+        crate::SqlServerVersion::from_native(self.engine_edition.into(), self.major_version)
+    }
+
     pub fn capability(&self, object: MssqlAgentObject) -> Option<&MssqlAgentCapability> {
         self.capabilities.iter().find(|capability| capability.object == object)
     }
@@ -101,8 +105,9 @@ impl MssqlAgentJobsMetadata {
         self.capability(object).is_some_and(|capability| capability.access == MssqlAgentAccess::Available)
     }
     pub fn is_valid(&self) -> bool {
+        let Ok(version) = self.version() else { return false };
         let mut objects = BTreeSet::new();
-        self.major_version >= 11
+        version.supports_catalog()
             && (1..=MAX_ROWS).contains(&self.history_limit)
             && self.capabilities.len() == 6
             && self.capabilities.iter().all(|capability| {
@@ -114,14 +119,14 @@ impl MssqlAgentJobsMetadata {
             })
             && match self.availability {
                 MssqlAgentAvailability::Supported => {
-                    [2, 3, 8].contains(&self.engine_edition)
+                    version.engine_edition().supports_agent()
                         && self
                             .capabilities
                             .iter()
                             .all(|capability| capability.access != MssqlAgentAccess::NotApplicable)
                 }
                 MssqlAgentAvailability::NotApplicable => {
-                    [4, 5].contains(&self.engine_edition)
+                    version.engine_edition().agent_not_applicable()
                         && self.visibility == MssqlAgentVisibility::Unknown
                         && self.capabilities.iter().all(|capability| {
                             capability.access == MssqlAgentAccess::NotApplicable
@@ -139,18 +144,18 @@ impl MssqlAgentJobsMetadata {
     ) -> bool {
         use culprit_model::SharedResourceKind;
         use culprit_protocol::{CollectionTarget, SourcePartition};
+        let Ok(version) = self.version() else { return false };
         if target.engine() != crate::ID || !partition.is_valid_for(target) {
             return false;
         }
-        match (target, partition, self.engine_edition) {
-            (CollectionTarget::Database(_), SourcePartition::Target, 5) => {
+        match (target, partition) {
+            (CollectionTarget::Database(_), SourcePartition::Target) if version.is_azure_database() => {
                 self.availability == MssqlAgentAvailability::NotApplicable
             }
             (
                 CollectionTarget::Shared(target),
                 SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) },
-                _,
-            ) => target.kind == SharedResourceKind::Instance && target == member,
+            ) => version.is_local_instance() && target.kind == SharedResourceKind::Instance && target == member,
             _ => false,
         }
     }

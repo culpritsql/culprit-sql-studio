@@ -1,6 +1,7 @@
 use super::*;
 use crate::value::Val;
 use culprit_model::{DatabaseLocation, Error, ErrorCode, ErrorDetail, Result};
+use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::{
     SourcePartition,
     connection::{ConnectionEndpoint, ConnectionTransport},
@@ -25,12 +26,12 @@ fn only_an_active_sample_of_the_exact_template_establishes_cancellation_observat
 fn native_deltas_keep_integer_precision_and_refuse_regressing_lifetimes() {
     let before = Counters { cpu_ms: 2, logical_reads: 9_007_199_254_740_993, reads: 3, dirty_marks: 4 };
     let after = Counters { cpu_ms: 2, logical_reads: 9_007_199_254_740_994, reads: 4, dirty_marks: 4 };
-    let delta = before.delta(&after).unwrap();
+    let delta = counter_delta(&before, &after).unwrap();
     assert_eq!(delta["logical_reads"], "1");
     assert_eq!(delta["reads"], "1");
     assert_eq!(delta["cpu_ms"], "0");
     assert!(delta["cpu_resolution"].as_str().unwrap().contains("not a zero-cost"));
-    assert!(after.delta(&before).is_err());
+    assert!(counter_delta(&after, &before).is_err());
 }
 
 #[test]
@@ -280,7 +281,7 @@ async fn held_observer_acquisition_uses_its_supplied_pool_route_and_cannot_fence
 fn native_read_counts_and_dirty_marks_keep_the_core_session_meaning_without_storage_bytes() {
     let before = Counters { cpu_ms: 1, logical_reads: 9_007_199_254_740_993, reads: 10, dirty_marks: 20 };
     let after = Counters { cpu_ms: 2, logical_reads: 9_007_199_254_740_994, reads: 12, dirty_marks: 23 };
-    let delta = before.delta(&after).unwrap();
+    let delta = counter_delta(&before, &after).unwrap();
     assert_eq!(delta["reads"], "2");
     assert_eq!(delta["dirty_marks"], "3");
     assert!(delta.get("physical_reads").is_none());
@@ -296,7 +297,10 @@ struct SettlingPreparation {
     settled: tokio::sync::oneshot::Receiver<()>,
 }
 #[async_trait::async_trait]
-impl NativeRead for SettlingPreparation {
+impl SqlServerSession for SettlingPreparation {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, row_limit: usize) -> ReadResult<Vec<Rec>> {
         self.native.query(sql, parameters, row_limit).await
     }
@@ -309,6 +313,8 @@ impl NativeRead for SettlingPreparation {
         self.native.close().await
     }
 }
+
+impl NativeRead for SettlingPreparation {}
 
 #[tokio::test]
 async fn preparation_failure_cannot_return_before_original_close_finishes() {

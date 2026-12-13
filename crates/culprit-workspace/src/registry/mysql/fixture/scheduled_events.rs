@@ -15,6 +15,7 @@ use culprit_mysql_knowledge::jobs::event_budget;
 use culprit_mysql_provider::native_test_support::scheduled_events::{
     self as fixture, NativeEvent, ScheduledEventControl,
 };
+use culprit_protocol::RecipePurpose;
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::{CollectionBudget, CollectionStatus, CollectionSubject, OutboxLimits, SourceShutdown};
 use culprit_read::cancellation::CollectionCancellation;

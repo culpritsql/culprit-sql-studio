@@ -4,7 +4,6 @@ use crate::{
     conn::{MsClient, SessionKind},
     read::{integer, text},
     test_support::{OwnedSourceFixture, batch, connect},
-    value::Rec,
 };
 use culprit_model::{NativeActivityIdentity, Result};
 use culprit_mssql_knowledge::plan_cache::runtime::CachedStatementContext;
@@ -43,7 +42,7 @@ async fn scalar(client: &mut MsClient, sql: &str) -> i64 {
     let [rows] = rows.as_slice() else { panic!("one owned result set") };
     let [row] = rows.as_slice() else { panic!("one owned scalar") };
     assert_eq!(row.columns().len(), 1);
-    let row = Rec::from_row(row);
+    let row = crate::value::from_tds(row);
     let (column, _) = row.columns().next().unwrap();
     integer(&row, column).expect("native integral scalar")
 }
@@ -84,7 +83,7 @@ async fn cache_contexts(client: &mut MsClient, sql: &str) -> Vec<CachedStatement
     .expect("bounded independent native cache oracle");
     let [rows] = rows.as_slice() else { panic!("one bounded native cache relation") };
     assert!(rows.len() <= 3, "the fourth row witnesses unexpected cache ambiguity");
-    rows.iter().map(|row| crate::cached_statements::context(&Rec::from_row(row)).unwrap()).collect()
+    rows.iter().map(|row| crate::cached_statements::context(&crate::value::from_tds(row)).unwrap()).collect()
 }
 
 pub async fn with_replica_workload<F: Future<Output = Result<()>>>(

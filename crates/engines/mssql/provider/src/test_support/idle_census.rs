@@ -115,7 +115,7 @@ impl IdleClients {
         };
         let [result] = rows.as_slice() else { return Err(invalid_data()) };
         let [row] = result.as_slice() else { return Err(invalid_data()) };
-        self.identities.push(identity(&crate::value::Rec::from_row(row), &fixture.database)?);
+        self.identities.push(identity(&crate::value::from_tds(row), &fixture.database)?);
         Ok(())
     }
     pub fn fence_unconfirmed(&self, fixture: &OwnedSourceFixture) {

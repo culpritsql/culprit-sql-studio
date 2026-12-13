@@ -4,6 +4,15 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+
+#[test]
+fn desktop_archive_setup_lists_installed_readers_without_a_saved_connection() {
+    assert_eq!(
+        serde_json::to_value(warehouse_connection_kinds()).unwrap(),
+        serde_json::json!([["adx", "clickhouse"], ["azure-blob", "s3"]])
+    );
+}
+
 #[tokio::test]
 async fn replacing_or_closing_an_archive_request_cancels_its_existing_read_token_without_new_work() {
     for close in [false, true] {

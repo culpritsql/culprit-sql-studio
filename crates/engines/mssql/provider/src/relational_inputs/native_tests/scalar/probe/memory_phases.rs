@@ -8,6 +8,7 @@ use crate::{
     value::Rec,
 };
 use culprit_model::{Error, ErrorCode, Result, plan::DefinitionPayload};
+use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use serde::Serialize;
 use serde_json::json;
@@ -155,7 +156,14 @@ impl<'a, S: NativeRead, O: NativeRead> PhaseRead<'a, S, O> {
     }
 }
 #[async_trait::async_trait]
-impl<S: NativeRead, O: NativeRead> NativeRead for PhaseRead<'_, S, O> {
+impl<S: NativeRead, O: NativeRead> SqlServerSession for PhaseRead<'_, S, O> {
+    fn observe_session_work(&mut self, observation: crate::read::session_work::Observation) {
+        self.source.observe_session_work(observation);
+    }
+
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
         if self.state != TraceState::Observing || self.source_shutdown.is_some() || self.closed.is_some() {
             return Err(ReadError::Stopped(CollectionStop::Cancelled));
@@ -247,12 +255,6 @@ impl<S: NativeRead, O: NativeRead> NativeRead for PhaseRead<'_, S, O> {
     fn connection_generation(&self) -> Option<u64> {
         self.source.connection_generation()
     }
-    fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
-        self.source.source_metrics()
-    }
-    fn observe_session_work(&mut self, observation: crate::read::session_work::Observation) {
-        self.source.observe_session_work(observation);
-    }
     async fn close(&mut self) -> SourceShutdown {
         if let Some(shutdown) = self.closed {
             return shutdown;
@@ -270,6 +272,12 @@ impl<S: NativeRead, O: NativeRead> NativeRead for PhaseRead<'_, S, O> {
     }
 }
 
+impl<S: NativeRead, O: NativeRead> NativeRead for PhaseRead<'_, S, O> {
+    fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
+        self.source.source_metrics()
+    }
+}
+
 impl Probe {
     pub(in super::super) fn observe_memory_source_phases<'a>(
         &'a self,
@@ -279,7 +287,8 @@ impl Probe {
     ) -> LocalBoxFuture<'a, Result<()>> {
         Box::pin(async move {
             owned_case::require_active(&self.cancellation)?;
-            let source_budget = crate::request_memory::bounded_budget(&CollectionBudget::default());
+            let source_budget =
+                culprit_mssql_knowledge::scan::areas::request_memory::bounded_budget(&CollectionBudget::default());
             let observer_cap = source_budget
                 .max_queries
                 .checked_add(2)

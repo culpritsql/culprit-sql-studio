@@ -43,11 +43,14 @@ impl QueryRead for Scripted {
         result
     }
 }
-#[async_trait::async_trait]
-impl NativeRead for Scripted {
+impl culprit_protocol::text_query::MeteredQuery for Scripted {
     fn queries(&self) -> u32 {
         self.native.queries()
     }
+}
+
+#[async_trait::async_trait]
+impl NativeRead for Scripted {
     fn metrics(&self) -> Option<culprit_read::ClientReadMetrics> {
         self.native.metrics()
     }

@@ -60,10 +60,10 @@ async fn selected_scan_configuration_reuses_native_metadata_and_is_retained_only
             assert_eq!(read.observation.unwrap().workload_group_bytes_per_second.as_deref(), Some("9007199254740993"));
             assert!(!read.context.has_qualified_local_owner());
         }
-        assert_eq!(reader.io.calls.len(), 3);
-        assert!(reader.io.calls[1].sql.contains("primary_max_log_rate"));
-        assert!(!reader.io.calls[2].sql.contains("primary_max_log_rate"));
-        assert_eq!(reader.io.closed, 1);
+        assert_eq!(reader.session().calls.len(), 3);
+        assert!(reader.session().calls[1].sql.contains("primary_max_log_rate"));
+        assert!(!reader.session().calls[2].sql.contains("primary_max_log_rate"));
+        assert_eq!(reader.session().closed, 1);
     }
 }
 
@@ -87,10 +87,10 @@ async fn hidden_or_changed_optional_capability_keeps_original_history_without_a_
         } else {
             assert!(result.is_err());
         }
-        assert_eq!(reader.io.calls.len(), 3);
-        assert!(!reader.io.calls[1].sql.contains("primary_max_log_rate"));
-        assert!(!reader.io.calls[2].sql.contains("primary_max_log_rate"));
-        assert_eq!(reader.io.closed, 1);
+        assert_eq!(reader.session().calls.len(), 3);
+        assert!(!reader.session().calls[1].sql.contains("primary_max_log_rate"));
+        assert!(!reader.session().calls[2].sql.contains("primary_max_log_rate"));
+        assert_eq!(reader.session().closed, 1);
     }
 }
 
@@ -106,7 +106,7 @@ async fn terminal_capability_read_failure_stops_before_governance_or_runtime_bod
         let mut reader = Reader::new(io);
         reader.request_configured_log_rates().unwrap();
         assert_eq!(CollectionStop::from_error(&reader.window(60).await.err().unwrap()), stop);
-        assert_eq!(reader.io.calls.len(), 1);
+        assert_eq!(reader.session().calls.len(), 1);
         let shutdown = reader.close().await;
         let retained = reader.configured_log_rates(shutdown, "route.invalid", 1433);
         if shutdown == SourceShutdown::Quiescent {
@@ -114,6 +114,6 @@ async fn terminal_capability_read_failure_stops_before_governance_or_runtime_bod
         } else {
             assert_eq!(CollectionStop::from_error(&retained.unwrap_err()), CollectionStop::CancellationUnconfirmed);
         }
-        assert_eq!(reader.io.calls.len(), 1);
+        assert_eq!(reader.session().calls.len(), 1);
     }
 }

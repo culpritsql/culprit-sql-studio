@@ -99,6 +99,19 @@ impl NativeFieldLayout {
         }
         Ok(Self { available, object, fields })
     }
+    #[cfg(feature = "plan-codecs")]
+    pub(crate) fn declared_layouts(object: &'static str, fields: &'static [Field]) -> [Self; 2] {
+        [false, true].map(|extended| Self {
+            object,
+            fields,
+            available: fields
+                .iter()
+                .filter(|field| field.required_column || extended)
+                .map(|field| field.name.to_owned())
+                .collect(),
+        })
+    }
+
     pub fn projection(&self) -> String {
         self.fields
             .iter()

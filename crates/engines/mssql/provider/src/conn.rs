@@ -62,7 +62,7 @@ const MAX_IDLE: usize = 4;
 
 /// Bound lock waits and prefer this session as a deadlock victim. Read-uncommitted avoids shared data locks;
 /// schema and catalog locks are still possible, and these settings do not limit CPU or logical reads.
-const STATS_SESSION_SETUP: &str =
+pub(crate) const STATS_SESSION_SETUP: &str =
     "SET LOCK_TIMEOUT 2000; SET DEADLOCK_PRIORITY LOW; SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;";
 /// Applied to sessions that run user statements: same protections, default isolation.
 const USER_SESSION_SETUP: &str = "SET LOCK_TIMEOUT 2000; SET DEADLOCK_PRIORITY LOW;";
@@ -74,7 +74,7 @@ pub(crate) enum SessionKind {
 }
 
 pub(crate) fn standalone_owner() -> ResolvedEngine {
-    crate::native_owner()
+    crate::DRIVER.owner()
 }
 
 pub(crate) fn invalid_port() -> Error {
@@ -508,7 +508,7 @@ pub(crate) async fn execute(client: &mut MsClient, sql: &str) -> tiberius::Resul
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) async fn query(client: &mut MsClient, sql: &str) -> tiberius::Result<Vec<Rec>> {
     let rows = client.simple_query(crate::statement_origin::monitoring_batch(sql)).await?.into_first_result().await?;
-    Ok(rows.iter().map(Rec::from_row).collect())
+    Ok(rows.iter().map(crate::value::from_tds).collect())
 }
 
 #[cfg(any(test, feature = "native-test-support"))]
@@ -663,9 +663,7 @@ impl Pool {
 }
 
 /// What a login without the monitoring permission is told to ask for.
-pub(crate) fn permission_hint() -> String {
-    t!("provider.mssql.error.permission.hint")
-}
+pub(crate) use culprit_mssql_knowledge::probe::permission_hint;
 
 fn is_firewall_denial(code: u32) -> bool {
     matches!(code, 40615 | 40914)

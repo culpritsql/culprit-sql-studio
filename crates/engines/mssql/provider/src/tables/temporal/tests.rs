@@ -1,4 +1,4 @@
-use super::*;
+use crate::value::Rec;
 use crate::{
     resources::test_support::{FakeRead, replace},
     tables::{
@@ -8,6 +8,7 @@ use crate::{
     value::Val,
 };
 use culprit_mssql_knowledge::catalog::MssqlCatalogAvailability;
+use culprit_mssql_knowledge::catalog::reads::tables::temporal::{decode, field_names};
 fn system_versioned() -> Rec {
     replace(
         &row(),
@@ -67,12 +68,12 @@ fn independent_column_refusal_retains_other_fields_and_native_null_is_not_a_defa
 }
 #[test]
 fn missing_alias_malformed_native_scalars_and_unavailable_payloads_refuse_instead_of_defaulting() {
-    for field in COLUMNS {
+    for field in field_names() {
         let mut missing = system_versioned();
-        missing.retain_columns(|name| name != field.name);
-        assert!(decode(&missing).is_err(), "{}", field.name);
-        let bad = replace(&system_versioned(), &[(&format!("{}_availability", field.name), Val::Int(2))]);
-        assert!(decode(&bad).is_err(), "{}", field.name);
+        missing.retain_columns(|name| name != field);
+        assert!(decode(&missing).is_err(), "{}", field);
+        let bad = replace(&system_versioned(), &[(&format!("{}_availability", field), Val::Int(2))]);
+        assert!(decode(&bad).is_err(), "{}", field);
     }
     for (field, value) in [
         ("temporal_type", Val::Text("2".into())),
@@ -88,43 +89,4 @@ fn missing_alias_malformed_native_scalars_and_unavailable_payloads_refuse_instea
         tables::decode(&replace(&system_versioned(), &[("history_table_id", Val::Int(100))]), &Layout::new(true))
             .is_err()
     );
-}
-#[test]
-fn optional_native_names_compile_only_inside_one_bounded_table_statement_after_independent_layout_checks() {
-    let query = tables::select_sql(&Layout::new(true));
-    assert_eq!(query.matches("EXEC /* culprit */ sys.sp_executesql").count(), 1);
-    assert!(query.contains("TOP (@P1) DB_ID() AS database_id"));
-    assert!(query.contains("@P1=@P1"));
-    assert!(query.contains("IF @culprit_full_text_availability=0"));
-    for column in COLUMNS {
-        assert!(
-            query.contains(&format!(
-                "HAS_PERMS_BY_NAME(N'sys.tables',N'OBJECT',N'SELECT',N'{}',N'COLUMN')",
-                column.name
-            ))
-        );
-        assert!(query.contains(&format!(
-            "CASE WHEN {}=0 THEN N't.{}' ELSE N'CAST(NULL AS {})' END",
-            column.variable(),
-            column.name,
-            column.sql_type()
-        )));
-        assert!(
-            query.contains(&format!(
-                "system_type_id=TYPE_ID(N'{}') AND max_length={}",
-                column.kind, column.native_bytes
-            ))
-        );
-    }
-    for forbidden in [
-        "sys.periods",
-        "sys.internal_tables",
-        "sys.dm_fts",
-        "sp_spaceused",
-        "FOR SYSTEM_TIME",
-        "DELETE FROM",
-        "ALTER TABLE",
-    ] {
-        assert!(!query.contains(forbidden), "{forbidden}");
-    }
 }

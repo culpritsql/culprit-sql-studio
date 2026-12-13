@@ -1,0 +1,101 @@
+//! A database-local DMV point requires the original database and held process at final verification.
+use crate::declared_read::ReadRoute;
+use crate::local_point::{LocalPoint, LocalPointFrame, LocalPointSample};
+use crate::resources::performance::PROFILE;
+use crate::row::invalid_data;
+use crate::session::{SqlServerSession, source_failure};
+use crate::subject::observation::{DatabaseObservation, DatabasePoint, ObservedDatabase};
+use crate::subject::{DatabaseAuthority, Identity};
+use crate::suspect_pages::{READ, SuspectPageSample};
+use culprit_model::{Error, ErrorCode, NativeIdentity, ObservationBounds};
+use culprit_model::{Result, StateSourceCoverage};
+use culprit_protocol::CollectionStop;
+use culprit_protocol::NativeReadContext;
+fn require_owner(point: LocalPoint, owner: &Identity) -> Result<&crate::local_source::Context> {
+    if let Identity::LocalDatabase(local) = owner {
+        let version = local.activity.version()?;
+        let available = match point {
+            LocalPoint::SuspectPages => READ.available_on(version, ReadRoute::Selected),
+            LocalPoint::DatabasePerformanceCounters => version.supports_database_performance_counters(),
+        };
+        if available {
+            return Ok(local);
+        }
+    }
+    Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")))
+}
+
+async fn suspect_pages<R: SqlServerSession>(
+    reader: &mut R,
+    owner: &crate::local_source::Context,
+) -> Result<SuspectPageSample> {
+    let generation = reader.connection_generation();
+    if !owner.is_qualified()
+        || owner.activity.writable != Some(true)
+        || generation.is_none_or(|generation| generation == 0)
+        || generation != owner.connection_generation()
+    {
+        return Err(CollectionStop::SourceChanged.error());
+    }
+    let facts = crate::operations::reads::read(reader, crate::operations::reads::Kind::SuspectPages, 1).await?;
+    let crate::operations::reads::Facts::SuspectPages(point) = facts else { return Err(invalid_data()) };
+    if reader.connection_generation() != generation
+        || point.row.native_database_id != owner.database_id
+        || point.row.database != owner.activity.database.database
+        || point.row.database_writable != owner.activity.writable
+        || point.row.database_writable != Some(true)
+        || ObservationBounds::new(&owner.activity.at, point.observed_at.as_str()).is_none()
+    {
+        return Err(CollectionStop::SourceChanged.error());
+    }
+    Ok(point)
+}
+
+#[async_trait::async_trait]
+impl DatabasePoint for LocalPoint {
+    type Frame = LocalPointFrame;
+    type Rows = (NativeIdentity, StateSourceCoverage, Option<LocalPointSample>);
+    fn authority(&self) -> DatabaseAuthority {
+        DatabaseAuthority::LocalDatabase
+    }
+    fn require_owner(&self, owner: &Identity) -> Result<()> {
+        require_owner(*self, owner).map(|_| ())
+    }
+    async fn read<S: SqlServerSession>(&self, io: &mut S, started: &DatabaseObservation) -> Result<Self::Rows> {
+        let Identity::LocalDatabase(local) = &started.owner else { return Err(invalid_data()) };
+        started.owner.admit(io).await?;
+        let sample = match *self {
+            LocalPoint::SuspectPages => {
+                suspect_pages(io, local).await.map(|row| (LocalPointSample::SuspectPages(row), true))
+            }
+            LocalPoint::DatabasePerformanceCounters => {
+                let fields = PROFILE.database_field_ids.len();
+                crate::resources::reads::performance::read_current(io, fields, local).await.map(|read| {
+                    let complete = read.native_rows == fields;
+                    (LocalPointSample::DatabasePerformanceCounters(read), complete)
+                })
+            }
+        };
+        let source = self.source().into();
+        let (coverage, sample) = match sample {
+            Ok((sample, complete)) => (StateSourceCoverage::observed(source, 1, complete), Some(sample)),
+            Err(error) => (source_failure(source, error)?, None),
+        };
+        let native_database = local.native_identity()?;
+        Ok((native_database, coverage, sample))
+    }
+    fn frame(
+        &self,
+        observed: &ObservedDatabase,
+        (native_database, coverage, sample): Self::Rows,
+    ) -> Result<Self::Frame> {
+        let context = NativeReadContext {
+            target: observed.owner.target(),
+            partition: observed.owner.partition()?,
+            observed_from: observed.window.observed_from.as_str().to_owned(),
+            observed_until: observed.window.observed_until.as_str().to_owned(),
+            database_writable: Some(true),
+        };
+        Ok(LocalPointFrame { context, native_database, coverage, sample })
+    }
+}

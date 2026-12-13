@@ -89,12 +89,13 @@ export async function archiveWebApi(): Promise<Api> {
     onUpdateProgress: async () => () => {},
     restartApp: readOnly,
     saveFile: downloadInBrowser,
+    warehouseConnectionKinds: readOnly,
     addWarehouseConnection: readOnly,
     removeWarehouseConnection: readOnly,
     ...createArchiveClient(requestJson),
     ...archivePlans,
     // Archive comparisons have no catalog connection attributable to either saved plan.
-    diffPlans: (a, b, nameA, nameB) => archivePlans.diffPlans(a, b, nameA, nameB),
+    diffPlans: (a, b, nameA, nameB, _sources, signal) => archivePlans.diffPlans(a, b, nameA, nameB, null, signal),
     exportDiff: (a, b, nameA, nameB, format, options) => archivePlans.exportDiff(a, b, nameA, nameB, format, options),
     setLanguage: async (code) => {
       currentLang = code;

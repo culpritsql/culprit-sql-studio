@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -27,7 +28,7 @@ CARDINALS_JSON = INPUTS.path("viewer", "cardinals")
 THIRD_PARTY_NOTICES = ROOT / "target/licenses/THIRD-PARTY-LICENSES.txt"
 
 TS_GEN_EXPORT = re.compile(
-    r'export\s+type\s+\{\s*([A-Za-z_][A-Za-z_0-9]*(?:\s+as\s+[A-Za-z_][A-Za-z_0-9]*)?)\s*\}\s+from\s+"../../../app/src/gen/([A-Za-z_][A-Za-z_0-9]*)";'
+    r'export\s+type\s+\{\s*([A-Za-z_][A-Za-z_0-9]*(?:\s+as\s+[A-Za-z_][A-Za-z_0-9]*)?)\s*\}\s+from\s+"((?:\.\./)+app/src/gen)/([A-Za-z_][A-Za-z_0-9]*)";'
 )
 MESSAGE_KEY = re.compile(r'["\']((?:ui|common|view)\.[a-z0-9_.]+)["\']')
 ANY_IMPORT = re.compile(r'(?:from|import)\s*["\']([^"\']+)["\']')
@@ -61,26 +62,45 @@ def prerequisites() -> dict[str, object]:
     return {"missing": missing}
 
 
-def parse_model_roots() -> tuple[list[tuple[str, str]], list[str]]:
-    types_src = (SRC / "types.ts").read_text()
+def model_exports(source: Path) -> list[tuple[str, str]]:
+    """Every facade is exclusively a manifest of generated model re-exports."""
     exports: list[tuple[str, str]] = []
-    roots: list[str] = []
-    for line in types_src.splitlines():
+    for line in source.read_text().splitlines():
         stripped = line.strip()
         if not stripped:
             continue
         match = TS_GEN_EXPORT.fullmatch(stripped)
-        if not match:
-            raise ValueError(f"unexpected line in packages/culprit-plan-viewer/src/types.ts: {line}")
-        specifier, model_name = match.group(1), match.group(2)
-        exports.append((specifier, model_name))
-        roots.append(model_name)
-    return exports, roots
+        if not match or (source.parent / match[2]).resolve() != BINDINGS.resolve():
+            raise ValueError(f"unexpected model export in {source}: {line}")
+        exports.append((match[1], match[3]))
+    return exports
 
 
-def collect_message_keys() -> list[str]:
+def stage_sources(destination: Path, modules: tuple[Path, ...]) -> list[str]:
+    """Preserve engine-owned subdirectories and point all facades at one declaration closure."""
+    roots: list[str] = []
+    for relative in modules:
+        source = SRC / relative
+        if source == SRC / "defaults.ts":
+            continue
+        target = destination / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if source.name != "types.ts":
+            shutil.copyfile(source, target)
+            continue
+        models = Path(os.path.relpath(destination / "models", target.parent)).as_posix()
+        if not models.startswith("."):
+            models = f"./{models}"
+        exports = model_exports(source)
+        target.write_text("".join(f'export type {{ {spec} }} from "{models}/{name}.js";\n' for spec, name in exports))
+        roots.extend(name for _, name in exports)
+    return roots
+
+
+def collect_message_keys(modules: tuple[Path, ...]) -> list[str]:
     keys: set[str] = set()
-    for path in sorted(SRC.glob("*.ts*")):
+    for relative in modules:
+        path = SRC / relative
         if path.name in ("defaults.ts", "types.ts"):
             continue
         for match in MESSAGE_KEY.finditer(path.read_text()):
@@ -163,11 +183,13 @@ def verify_closed_imports() -> None:
             spec = match.group(1)
             if spec in ALLOWED_EXTERNALS:
                 continue
-            if not spec.startswith("./"):
+            if not spec.startswith(("./", "../")):
                 raise RuntimeError(f"non-closed module specifier in {path.relative_to(OUTPUT)}: {spec}")
             resolved = (path.parent / spec).resolve()
             if not resolved.is_relative_to(OUTPUT.resolve()):
                 raise RuntimeError(f"import escapes pkg/ in {path.relative_to(OUTPUT)}: {spec}")
+            if not resolved.is_file() and not (path.name.endswith(".d.ts") and resolved.with_suffix(".d.ts").is_file()):
+                raise RuntimeError(f"missing packaged import in {path.relative_to(OUTPUT)}: {spec}")
 
 
 def sizes() -> dict[str, object]:
@@ -206,19 +228,12 @@ def build() -> None:
     scratch_src.mkdir(parents=True)
     OUTPUT.mkdir(parents=True)
 
-    exports, roots = parse_model_roots()
+    modules = INPUTS.viewer_modules()
+    roots = stage_sources(scratch_src, modules)
     models = declaration_closure(roots, OUTPUT / "models", BINDINGS)
     shutil.copytree(OUTPUT / "models", scratch_src / "models")
 
-    for src_file in sorted(SRC.glob("*.ts*")):
-        if src_file.name in ("types.ts", "defaults.ts"):
-            continue
-        shutil.copyfile(src_file, scratch_src / src_file.name)
-
-    types_lines = [f'export type {{ {spec} }} from "./models/{model}.js";' for spec, model in exports]
-    (scratch_src / "types.ts").write_text("\n".join(types_lines) + "\n")
-
-    message_keys = collect_message_keys()
+    message_keys = collect_message_keys(modules)
     (scratch_src / "defaults.ts").write_text(render_standalone_defaults(message_keys))
 
     build_tsconfig = {

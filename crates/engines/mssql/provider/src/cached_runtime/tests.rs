@@ -1,6 +1,8 @@
 use super::*;
+use crate::value::Rec;
 use crate::{resources::test_support::replace, value::Val};
 use culprit_model::workload::StatementOrigin;
+use culprit_mssql_knowledge::plan_cache::runtime::CachedRuntimeMetric;
 
 pub(crate) use super::fixture::spill_columns;
 

@@ -1,0 +1,141 @@
+//! Native operational facts, without localized space names or inferred counter epochs.
+pub mod cdc;
+pub mod change_capture;
+pub mod change_feed;
+pub mod cleanup;
+pub mod current;
+pub mod open_transactions;
+pub mod point;
+pub mod queues;
+pub mod version_store;
+pub use crate::operations::storage::OperationalRows as Facts;
+use crate::operations::storage::SequenceReading;
+use crate::resources::files::MssqlDatabaseFile;
+use crate::resources::space::{SpaceReading, StoragePopulation};
+use crate::row::{integer, invalid_data};
+use crate::session::{ReadError, SqlServerSession};
+use culprit_model::Result;
+use culprit_protocol::CollectionStop;
+pub const MAX_OPERATION_ROWS: usize = 10_000;
+pub mod log;
+pub mod suspect_pages;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Log,
+    Filegroups,
+    Temp,
+    TempLog,
+    Sequences,
+    SuspectPages,
+}
+impl Kind {
+    // The shared log requires the explicit instance-qualified source, never an extra database scan read.
+    pub const SCAN: [Self; 5] = [Self::Log, Self::Filegroups, Self::Temp, Self::Sequences, Self::SuspectPages];
+    pub fn source(self) -> &'static culprit_model::Source {
+        match self {
+            Self::Log | Self::TempLog => &crate::sources::LOG_CAPACITY,
+            Self::Filegroups => &crate::sources::FILE_CAPACITY,
+            Self::Temp => &crate::sources::TEMP_CAPACITY,
+            Self::Sequences => &crate::sources::SEQUENCE_CAPACITY,
+            Self::SuspectPages => &crate::sources::SUSPECT_PAGES,
+        }
+    }
+    pub fn sql(self) -> String {
+        match self {
+            Self::Log | Self::TempLog => serial_select(&log::query(self)),
+            Self::Filegroups => serial_select(&files_sql()),
+            Self::Temp => serial_select(TEMP_SQL),
+            Self::Sequences => serial_select(SEQUENCES_SQL),
+            Self::SuspectPages => suspect_pages::query(),
+        }
+    }
+}
+// Builders return complete executable SQL. A read owner must not append syntax after a batch.
+fn serial_select(select: &str) -> String {
+    format!("{select} OPTION(MAXDOP 1)")
+}
+
+pub async fn read<R: SqlServerSession>(io: &mut R, kind: Kind, limit: usize) -> Result<Facts> {
+    if kind == Kind::TempLog {
+        if limit == 0 {
+            return Err(CollectionStop::RowLimit.error());
+        }
+        log::require_tempdb_layout(io).await?;
+    }
+    let sql = kind.sql();
+    let rows = io.query(&sql, vec![], limit.min(MAX_OPERATION_ROWS) + 1).await.map_err(ReadError::into_error)?;
+    if rows.len() > limit.min(MAX_OPERATION_ROWS) {
+        return Err(CollectionStop::RowLimit.error());
+    }
+    match kind {
+        Kind::Filegroups => {
+            let mut spaces = Vec::new();
+            let mut files = Vec::new();
+            for row in &rows {
+                match integer(row, "row_kind")? {
+                    0 => spaces.push(SpaceReading::decode(row, StoragePopulation::WritableOnlineDataFilegroups)?),
+                    1 => files.push(MssqlDatabaseFile::decode(row)?),
+                    _ => return Err(invalid_data()),
+                }
+            }
+            if files.is_empty() {
+                return Err(invalid_data());
+            }
+            let mut ids = std::collections::BTreeSet::new();
+            if files.iter().any(|file| !ids.insert(file.file_id.clone())) {
+                return Err(invalid_data());
+            }
+            Ok(Facts::Files { spaces, files })
+        }
+        Kind::Log => read_space(&rows, StoragePopulation::DatabaseTransactionLog),
+        Kind::Temp => read_space(&rows, StoragePopulation::SharedTempdbDataFiles),
+        Kind::TempLog => read_space(&rows, StoragePopulation::SharedTempdbTransactionLog),
+        Kind::Sequences => rows.iter().map(SequenceReading::decode).collect::<Result<Vec<_>>>().map(Facts::Sequences),
+        Kind::SuspectPages => suspect_pages::decode(&rows).map(Facts::SuspectPages),
+    }
+}
+fn read_space(rows: &[crate::row::NativeRow], population: StoragePopulation) -> Result<Facts> {
+    let [row] = rows else { return Err(invalid_data()) };
+    Ok(Facts::Spaces(vec![SpaceReading::decode(row, population)?]))
+}
+// One existing catalog dispatch now keeps every visible file independently of the narrower growth population.
+pub fn files_sql() -> String {
+    crate::database_identity::catalog::bind(&format!("DECLARE /* culprit */ @observed_at varchar(40)=CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z';
+ WITH files AS(SELECT df.*,fg.name AS filegroup_name,fg.is_read_only AS filegroup_read_only,
+ CASE WHEN df.type=0 AND df.state=0 THEN FILEPROPERTY(df.name,'SpaceUsed') END AS used_pages,
+ (SELECT CASE WHEN source_database_id IS NULL THEN CAST(0 AS bit) ELSE CAST(1 AS bit) END FROM sys.databases WHERE {catalog_predicate}) AS database_is_snapshot
+ FROM sys.database_files df LEFT JOIN sys.filegroups fg ON fg.data_space_id=df.data_space_id)
+ SELECT /* culprit */ 0 AS row_kind,@observed_at AS observed_at,{current_name} AS database_name,{current_id} AS database_id,
+ data_space_id AS native_id,filegroup_name AS name,
+ SUM(CONVERT(bigint,size))*CONVERT(bigint,8192) AS total,
+ CASE WHEN COUNT(used_pages)=COUNT(*) THEN SUM(CONVERT(bigint,used_pages))*CONVERT(bigint,8192) END AS used,
+ MAX(CASE WHEN growth>0 AND(max_size=-1 OR size<max_size) THEN 1 ELSE 0 END) AS can_grow,
+ CASE WHEN MAX(CASE WHEN growth>0 AND max_size=-1 THEN 1 ELSE 0 END)=1 THEN NULL ELSE SUM(CONVERT(bigint,CASE WHEN growth=0 OR max_size<size THEN size ELSE max_size END))*CONVERT(bigint,8192) END AS max_bytes,
+ CAST(NULL AS varchar(36)) AS file_guid,CAST(NULL AS tinyint) AS file_type,CAST(NULL AS nvarchar(60)) AS file_type_desc,
+ CAST(NULL AS tinyint) AS file_state,CAST(NULL AS nvarchar(60)) AS file_state_desc,CAST(NULL AS int) AS data_space_id,
+ CAST(NULL AS int) AS size_pages,CAST(NULL AS int) AS max_size_pages,CAST(NULL AS int) AS growth,
+ CAST(NULL AS bit) AS is_percent_growth,CAST(NULL AS bit) AS is_read_only,CAST(NULL AS bit) AS filegroup_read_only,
+ CAST(NULL AS bit) AS is_sparse,CAST(NULL AS bit) AS database_is_snapshot,CAST(NULL AS int) AS used_pages
+ FROM files WHERE type=0 AND state=0 AND filegroup_read_only=0 GROUP BY data_space_id,filegroup_name
+ UNION ALL
+ SELECT 1,@observed_at,{current_name},{current_id},file_id,name,NULL,NULL,NULL,NULL,CONVERT(varchar(36),file_guid),type,type_desc,state,state_desc,
+ data_space_id,size,max_size,growth,is_percent_growth,is_read_only,filegroup_read_only,is_sparse,database_is_snapshot,used_pages
+ FROM files ORDER BY row_kind,native_id",
+        catalog_predicate = crate::database_identity::catalog::predicate(""),
+        current_name = crate::database_identity::catalog::CURRENT_DATABASE_NAME,
+        current_id = crate::database_identity::catalog::CURRENT_DATABASE_ID,
+    ))
+}
+
+pub const TEMP_SQL: &str =
+    "DECLARE /* culprit */ @observed_at varchar(40)=CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z';
+ SELECT /* culprit */ @observed_at AS observed_at,CAST(NULL AS nvarchar(128)) AS database_name,
+ SUM(total_page_count)*CONVERT(bigint,8192) AS total,
+ SUM(total_page_count-unallocated_extent_page_count)*CONVERT(bigint,8192) AS used,
+ SUM(user_object_reserved_page_count)*CONVERT(bigint,8192) AS users,
+ SUM(internal_object_reserved_page_count)*CONVERT(bigint,8192) AS internals,
+ SUM(version_store_reserved_page_count)*CONVERT(bigint,8192) AS versions
+ FROM tempdb.sys.dm_db_file_space_usage";
+
+use crate::catalog::sql::SEQUENCES_SQL;

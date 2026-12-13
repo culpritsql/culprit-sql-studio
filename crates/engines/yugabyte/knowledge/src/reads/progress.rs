@@ -1,0 +1,178 @@
+//! Node-scoped progress and the evidence required before estimating a running statement.
+use super::{ScanDriver, native, probe};
+use crate::interactive::{ProgressCommand, YsqlProgress, progress_activity_sql, progress_phase_sql};
+use culprit_model::{ActivityKey, NativeActivityIdentity, Result, t};
+use culprit_protocol::{
+    CollectionBudget,
+    text_query::{ArrayParameter, NoticeRead, Row},
+};
+
+mod index;
+mod reader;
+pub use reader::{capture, validate_origin};
+pub const SOURCE: &str = "yugabyte-maintenance-progress";
+
+const MAX_PROGRESS_QUERIES: u32 = 10; // Owned setup, two three-query identity bounds, two actor points and progress.
+const MAX_PROGRESS_ROWS: u32 = 1;
+const PROGRESS_STATEMENT_TIMEOUT_MS: u32 = 1_000;
+const PROGRESS_TOTAL_TIMEOUT_MS: u32 = 5_000;
+
+pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+    let mut budget = requested.clone();
+    budget.max_queries = budget.max_queries.min(MAX_PROGRESS_QUERIES);
+    budget.max_snapshot_rows = budget.max_snapshot_rows.min(MAX_PROGRESS_ROWS);
+    budget.page_rows = budget.page_rows.min(MAX_PROGRESS_ROWS);
+    budget.statement_timeout_ms = budget.statement_timeout_ms.min(PROGRESS_STATEMENT_TIMEOUT_MS);
+    budget.total_timeout_ms = budget.total_timeout_ms.min(PROGRESS_TOTAL_TIMEOUT_MS);
+    budget
+}
+
+/// Reject a malformed session key before the provider starts acquiring a reader.
+pub struct Request<'a> {
+    id: &'a str,
+    node: String,
+    pid: i32,
+    started: String,
+}
+
+impl<'a> Request<'a> {
+    pub fn parse(id: &'a str) -> Result<Self> {
+        let (node, pid, started) = culprit_yugabyte_portable::session_target(id)?;
+        Ok(Self { id, node, pid, started })
+    }
+
+    pub async fn observe(
+        self,
+        session: &mut impl NoticeRead,
+        with_plan: bool,
+        owner: culprit_model::ResolvedEngine,
+    ) -> Result<(YsqlProgress, bool)> {
+        let Self { id, node, pid, started } = self;
+        let p = probe::read_from(session).await?;
+        let notices = session.notices();
+        let activity = session
+            .query_array_rows(
+                &progress_activity_sql(p.global, p.oid, pid),
+                ArrayParameter::Text(vec![started.clone(), node.clone()]),
+                2,
+            )
+            .await
+            .and_then(optional_row)?;
+        let mut progress = YsqlProgress { session: id.into(), taken_at: p.now, ..Default::default() };
+        progress.note = Some(t!("provider.yugabyte.progress.note"));
+        let Some(row) = activity else {
+            progress.note = Some(t!("provider.yugabyte.progress.backend_gone"));
+            return Ok((progress, false));
+        };
+        progress.state = row.text("state");
+        progress.running = match row.text("state").as_deref() {
+            Some("active") => Some(true),
+            Some("idle" | "idle in transaction" | "idle in transaction (aborted)") => Some(false),
+            _ => None,
+        };
+        progress.statement = row.text("query").filter(|s| s != "<insufficient privilege>");
+        progress.elapsed_ms = row.number("elapsed_ms").filter(|n| *n >= 0.0 && progress.running == Some(true));
+        progress.wait = match (row.text("wait_event_type"), row.text("wait_event")) {
+            (Some(kind), Some(event)) => Some(format!("{kind}: {event}")),
+            (kind, event) => event.or(kind),
+        };
+        let worker = row.text("backend_type").as_deref() == Some("yb-conn-mgr worker connection");
+        let partial = session.notices() != notices;
+        if worker {
+            progress.note = Some(t!("provider.yugabyte.progress.pooled_worker"));
+        } else if partial || progress.state.is_none() {
+            progress.note = Some(t!("provider.yugabyte.progress.partial"));
+        }
+        // Native YSQL progress views can also return retained COPY counters for an unrelated command. Select the view
+        // with the shared SQL lexer (including comments), then require its own native command/status metadata.
+        // Pin query_start as well as backend_start: one backend can start a different command between these reads.
+        if progress.running == Some(true)
+            && !worker
+            && !partial
+            && let (Some(query_start), Some(command)) = (
+                row.text("query_start"),
+                progress.statement.as_deref().and_then(|text| ProgressCommand::for_statement(text, owner)),
+            )
+        {
+            let before = session.notices();
+            let phase = if command == ProgressCommand::Index {
+                // This native view is documented as local. A global Activity row does not confer a remote local epoch.
+                if p.node.as_deref() != Some(node.as_str()) {
+                    progress.note = Some(t!("provider.yugabyte.progress.view_unavailable"));
+                    return Ok((progress, false));
+                }
+                let actor = ActivityKey {
+                    session: NativeActivityIdentity { id: format!("{node}/{pid}"), generation: started.clone() },
+                    request: Some(NativeActivityIdentity { id: "statement".into(), generation: query_start.clone() }),
+                    transaction: None,
+                };
+                let (query, params) = index::sql(p.oid, &node, &actor)?;
+                session.query_array_rows(&query, ArrayParameter::Text(params), 2).await.and_then(optional_row)
+            } else {
+                let phase_sql = progress_phase_sql(command, p.global, p.oid, pid);
+                session
+                    .query_array_rows(&phase_sql, ArrayParameter::Text(vec![started, query_start, node]), 2)
+                    .await
+                    .and_then(optional_row)
+            };
+            match phase {
+                Ok(Some(row)) if session.notices() == before => {
+                    if let Some((text, note)) = command.describe(&row) {
+                        progress.phase = Some(text);
+                        progress.note = Some(format!("{} {note}", progress.note.as_deref().unwrap_or_default()));
+                    }
+                }
+                Ok(None) if session.notices() == before => {}
+                Err(error)
+                    if error.detail.is_some()
+                        || !matches!(
+                            error.code,
+                            culprit_model::ErrorCode::PermissionDenied | culprit_model::ErrorCode::Unsupported
+                        ) =>
+                {
+                    return Err(error);
+                }
+                _ => {
+                    progress.note = Some(t!("provider.yugabyte.progress.view_unavailable"));
+                }
+            }
+        }
+        let allowed = with_plan
+            && progress.running == Some(true)
+            && !worker
+            && !partial
+            && progress.statement.is_some()
+            && (row.flag("own") || !crate::family::session::elevated(session).await?);
+        Ok((progress, allowed))
+    }
+}
+
+fn optional_row(mut rows: Vec<Row>) -> Result<Option<Row>> {
+    if rows.len() > 1 {
+        return Err(native::invalid());
+    }
+    Ok(rows.pop())
+}
+
+/// Estimate only after the observation session has settled. A denied or missing plan retains its reason.
+pub async fn with_estimate(
+    driver: &impl ScanDriver,
+    observation: (YsqlProgress, bool),
+    with_plan: bool,
+) -> YsqlProgress {
+    let (mut progress, allowed) = observation;
+    if allowed && progress.phase.is_none() {
+        if let Some(statement) = &progress.statement {
+            match driver.estimate(statement).await {
+                Ok(plan) => progress.plan = Some(plan),
+                Err(_) => {
+                    progress.note = Some(crate::interactive::append_unplanned_note(progress.note.as_deref()));
+                }
+            }
+        }
+    } else if with_plan && progress.running == Some(true) && progress.phase.is_none() {
+        let unauthorized = t!("provider.yugabyte.progress.not_authorized");
+        progress.note = Some(format!("{} {unauthorized}", progress.note.as_deref().unwrap_or_default()));
+    }
+    progress
+}

@@ -10,13 +10,10 @@ use culprit_checks::views::advisor::{
     PlanScanCandidateInput, PruneCandidatesContext, RedundantCleanupInput, ScanHeavyTableInput, UnusedCleanupInput,
 };
 use culprit_model::finding::SubjectKind;
-use culprit_model::reports::advice::{
-    AdviceQuery, CandidateSource, IndexAdvice, IndexCandidate, IndexCleanup, MergedRequest, TableAdvice,
-};
-use culprit_model::{Capability, Profile, format, t};
+use culprit_model::reports::advice::{AdviceQuery, IndexAdvice, IndexCandidate, IndexCleanup, TableAdvice};
+use culprit_model::{Capability, Profile};
 use culprit_model::{FindingId, engine_access::EngineAccess};
 
-use crate::analysis::checks::identities::MISSING_INDEX_DECLARATION;
 use crate::analysis::index_health::overlapping_index_finding_id;
 use crate::analysis::indexes::{
     IndexCatalogRows, backs_foreign_key, duplicate_index_finding_id, filtered_scan_finding_id,
@@ -114,14 +111,13 @@ fn index_advice_with(
     engine: EngineAccess,
     plans: culprit_model::engine_access::CheckPlans<'_>,
 ) -> IndexAdvice {
-    let plans = Some(plans);
     let s = &report.snapshot;
     if let Some(reason) = crate::analysis::evidence::index_catalog_in(s, engine) {
         return portable::catalog_incomplete(s.connection.clone(), s.server.engine.clone(), s.taken_at.clone(), reason);
     }
     let scope = AdvisorScope::new(report, profile, engine);
-    let mut candidates = Vec::new();
-    collect_optimizer_candidates(&scope, &mut candidates, plans);
+    let mut candidates = crate::native_spec(engine.resolved()).optimizer_candidates(s, engine, plans, &scope.ids);
+    let plans = Some(plans);
 
     let plan_scans = collect_plan_scan_inputs(&scope, plans);
     portable::merge_plan_scan_candidates(&mut candidates, plan_scans);
@@ -173,209 +169,6 @@ fn index_advice_with(
         cleanups,
         tables: table_advice,
         notes,
-    }
-}
-
-/// What SQL Server's optimizer asked for, merged.
-fn collect_optimizer_candidates(
-    scope: &AdvisorScope<'_>,
-    candidates: &mut Vec<IndexCandidate>,
-    plans: Option<culprit_model::engine_access::CheckPlans<'_>>,
-) {
-    let s = scope.snapshot;
-    let queries = s.queries();
-    let native = crate::native_spec(scope.engine.resolved());
-    let requests = culprit_mssql::optimizer_requests::merge_candidates(
-        s.missing_indexes
-            .iter()
-            .filter(|request| native.permits_table_index_advice(s, &request.schema, &request.table)),
-    );
-    for mut c in requests {
-        let keys = c.keys();
-        let table_name = format!("{}.{}", c.schema, c.table);
-        let asking = c.linked_queries(
-            queries,
-            |query| &query.id,
-            |query| query.query_hash.as_deref(),
-            |query| Some(check_query_plan(query, plans)?.wire().index_hints.as_slice()),
-        );
-        let parameterized = crate::analysis::indexes::ParameterizedFilter::select(s, &c, &asking);
-        let share = query_impact(s, &asking).map(|i| i.share);
-        if parameterized.is_none()
-            && culprit_mssql::optimizer_requests::too_small_to_index(
-                s.table(&c.schema, &c.table).and_then(|table| table.rows),
-                || {
-                    culprit_mssql::optimizer_index_check::request_severity(
-                        &c,
-                        share,
-                        |share| severity_for_statement_share(s, &asking, share),
-                        |lookups| counter_rate_per_day(s, lookups),
-                    )
-                },
-                || {
-                    s.tuning
-                        .as_ref()
-                        .and_then(|tuning| {
-                            culprit_mssql::workload_advice::tuning::recommended_create(
-                                tuning, &c.schema, &c.table, &keys,
-                            )
-                        })
-                        .is_some()
-                },
-            )
-        {
-            continue;
-        }
-        let lookups = c.seeks + c.scans;
-        let mut reason = vec![t!(
-            "view.advisor.optimizer.asked",
-            lookups = format::count(lookups),
-            since = scope.since(),
-            improvement = t!("common.percent", n = format!("{:.0}", c.impact_pct))
-        )];
-        if let Some(share) = share {
-            reason.push(t!(
-                "view.advisor.optimizer.share",
-                n = asking.len(),
-                count = asking.len().to_string(),
-                share = format::percent(share)
-            ));
-        }
-        let mut notes = Vec::new();
-        if let Some(note) =
-            crate::analysis::indexes::drop_large_includes_in(s, scope.engine.id(), &c.schema, &c.table, &mut c.include)
-        {
-            notes.push(note);
-        }
-        if c.include.len() > culprit_check_kit::index_remedy::MAX_INCLUDE {
-            notes.push(t!("view.advisor.optimizer.too_many_includes", count = c.include.len().to_string()));
-            c.include.clear();
-        }
-        let (index_keys, include, sql, filter, widens, mut verify) = match &parameterized {
-            Some(p) => {
-                let remainder = p.remainder(&c.include);
-                let sql = p.remainder_sql_in(s, &remainder, scope.engine);
-                let Some((sql, widens)) = sql else { continue };
-                let filter = p.index.filter.clone();
-                let columns = format::list(&p.columns());
-                let verify = vec![
-                    t!(
-                        "view.advisor.optimizer.verify_literal",
-                        literals = culprit_mssql::optimizer_index_check::condition_literals(&p.conditions)
-                    ),
-                    match widens.as_deref() {
-                        Some(index) => t!("view.advisor.optimizer.verify_seek", index = index),
-                        None => t!("view.advisor.optimizer.verify_seek_new"),
-                    },
-                ];
-                match remainder {
-                    crate::analysis::indexes::Remainder::Index { keys, include } => {
-                        reason.push(t!(
-                            "view.advisor.optimizer.parameter_finds",
-                            n = asking.len(),
-                            columns = &columns,
-                            index = &p.index.name,
-                            literals = culprit_mssql::optimizer_index_check::condition_literals(&p.conditions),
-                            keys = format::list(&keys[..keys.len() - p.missing_range.len()]),
-                            range = format::list(&p.missing_range)
-                        ));
-                        reason.push(t!("view.advisor.optimizer.rest_filtered"));
-                        (keys, include, Some(sql), filter, widens, verify)
-                    }
-                    crate::analysis::indexes::Remainder::Include(missing) => {
-                        reason.push(t!(
-                            "view.advisor.optimizer.parameter_serves",
-                            n = asking.len(),
-                            columns = &columns,
-                            index = &p.index.name,
-                            literals = culprit_mssql::optimizer_index_check::condition_literals(&p.conditions),
-                            missing = format::list(&missing)
-                        ));
-                        reason.push(t!("view.advisor.optimizer.rest_included", n = missing.len()));
-                        let keys = p.index.key_names().iter().map(|k| k.to_string()).collect();
-                        (keys, missing, Some(sql), filter, widens, verify)
-                    }
-                    crate::analysis::indexes::Remainder::Nothing => continue,
-                }
-            }
-            None => {
-                let fix = crate::analysis::indexes::catalog::fix(s, c.shape(), &asking, scope.engine);
-                let rebuilt = fix.fix.sql.as_ref().and(fix.widens.as_ref()).and_then(|name| {
-                    s.indexes.iter().find(|i| i.schema == c.schema && i.table == c.table && &i.name == name)
-                });
-                match rebuilt {
-                    Some(i) => {
-                        let held = |col: &String| {
-                            i.key_names()
-                                .into_iter()
-                                .chain(i.include.iter().map(String::as_str))
-                                .any(|h| h.eq_ignore_ascii_case(col))
-                        };
-                        let mut include = i.include.clone();
-                        for col in keys.iter().chain(&c.include) {
-                            if !held(col) && !include.iter().any(|h| h.eq_ignore_ascii_case(col)) {
-                                include.push(col.clone());
-                            }
-                        }
-                        let keys = i.key_names().iter().map(|k| k.to_string()).collect();
-                        (keys, include, fix.fix.sql, i.filter.clone(), fix.widens, Vec::new())
-                    }
-                    None => (keys.clone(), c.include.clone(), fix.fix.sql, None, fix.widens, Vec::new()),
-                }
-            }
-        };
-        if parameterized.is_none() {
-            verify = vec![
-                t!("view.advisor.optimizer.verify_plan"),
-                match widens.as_deref() {
-                    Some(index) => t!("view.advisor.optimizer.verify_uses", index = index),
-                    None => t!("view.advisor.optimizer.verify_uses_new"),
-                },
-            ];
-        }
-        if asking.is_empty() {
-            verify.remove(1);
-        }
-        verify.extend(notes);
-        let cost = sql.as_ref().and_then(|_| scope.write_cost(&c.schema, &c.table));
-        let requests = c
-            .requests
-            .iter()
-            .map(|m| MergedRequest {
-                equality: m.equality.clone(),
-                inequality: m.inequality.clone(),
-                include: m.include.clone(),
-                lookups: m.seeks + m.scans,
-                improvement: m.avg_impact_pct / 100.0,
-            })
-            .collect();
-        candidates.push(IndexCandidate {
-            schema: c.schema.clone(),
-            table: c.table.clone(),
-            keys: index_keys,
-            include,
-            source: CandidateSource::Optimizer,
-            reason: reason.join(" "),
-            sql,
-            filter,
-            widens,
-            queries: asking.iter().map(|q| advice_query(s, q)).collect(),
-            requests,
-            db_time_share: share,
-            lookups: Some(lookups),
-            estimated_improvement: Some(c.impact_pct / 100.0),
-            table_rows: scope.catalog.rows(&c.schema, &c.table),
-            writes_per_day: writes_per_day(s, &c.schema, &c.table),
-            write_cost: cost,
-            verify,
-            finding_id: scope.link(
-                culprit_model::FindingId::new(
-                    &MISSING_INDEX_DECLARATION.id,
-                    &culprit_check_kit::index_columns_subject_key(&table_name, &keys),
-                )
-                .ok(),
-            ),
-        });
     }
 }
 
@@ -813,7 +606,8 @@ mod tests {
         assert!(!uses("SELECT count(*) FROM order_items i WHERE i.quantity = (SELECT max(o.total) FROM orders o)"));
     }
 
-    use super::{CandidateSource, EngineAccess, HashSet, IndexCandidate, Report, engine_built, index_advice_in};
+    use super::{EngineAccess, HashSet, IndexCandidate, Report, engine_built, index_advice_in};
+    use culprit_model::reports::advice::CandidateSource;
 
     fn report(name: &str) -> Report {
         let text =
@@ -928,24 +722,83 @@ mod tests {
         assert!(after.candidates.iter().all(|c| c.finding_id.as_deref() != Some(id.as_str())));
     }
 
+    fn advice_for(report: &Report) -> culprit_model::reports::advice::IndexAdvice {
+        let roster =
+            culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
+        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+        index_advice_in(report, EngineAccess::admitted(owner), crate::CheckEngines::Admitted(&roster).plans()).unwrap()
+    }
+
+    #[test]
+    fn a_foreign_optimizer_request_cannot_change_postgres_advice() {
+        let mut postgres = report("pg-demo.report.json");
+        let before = advice_for(&postgres);
+        let mut request = report("mssql-demo.report.json").snapshot.missing_indexes.remove(0);
+        request.schema = "public".into();
+        request.table = "orders".into();
+        request.query_hashes.clear();
+        postgres.snapshot.missing_indexes.push(request);
+        assert_eq!(advice_for(&postgres).candidates, before.candidates);
+    }
+
+    #[test]
+    fn only_a_valid_same_key_request_can_revive_historical_optimizer_advice() {
+        let mut snapshot = report("mssql-demo.report.json").snapshot;
+        let request = snapshot.missing_indexes.iter_mut().find(|row| row.table == "order_items").unwrap();
+        let recent = request.clone();
+        request.last_used = Some("2026-08-01T09:00:00Z".into());
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        let id = "missing-index:shop.order_items(order_id)";
+        for (seeks, active) in [(f64::MAX, false), (4.0, true)] {
+            let mut input = snapshot.clone();
+            input.missing_indexes.push(culprit_model::catalog::MissingIndex { seeks, ..recent.clone() });
+            let analyzed = crate::analysis::analyze_admitted(input, &[], &roster, owner).unwrap();
+            let finding = analyzed.findings.iter().find(|f| f.id == id).unwrap();
+            assert_eq!(finding.is_actionable(), active);
+            assert_eq!(finding.fix.as_ref().and_then(|fix| fix.sql.as_ref()).is_some(), active);
+            assert_eq!(
+                advice_for(&analyzed).candidates.iter().any(|entry| entry.finding_id.as_deref() == Some(id)),
+                active
+            );
+        }
+    }
+
+    #[test]
+    fn optimizer_advice_preserves_the_selected_index_when_catalog_casing_differs() {
+        let mut report = report("mssql-demo.report.json");
+        let index = report.snapshot.indexes.iter_mut().find(|index| index.name == "ix_orders_channel").unwrap();
+        index.schema = "SHOP".into();
+        index.columns = vec!["shipped_at".into(), "created_at DESC".into()];
+        index.include = vec!["customer_id".into()];
+        let advice = advice_for(&report);
+        let rebuilt = advice
+            .candidates
+            .iter()
+            .find(|entry| {
+                entry.source == CandidateSource::Optimizer && entry.widens.as_deref() == Some("ix_orders_channel")
+            })
+            .expect("the selected definition should be widened");
+        assert!(rebuilt.sql.is_some());
+        assert_eq!(rebuilt.keys, ["shipped_at", "created_at"]);
+        assert_eq!(rebuilt.include, ["customer_id", "total"]);
+        assert_eq!(rebuilt.finding_id.as_deref(), Some("missing-index:shop.orders(shipped_at)"));
+    }
+
     #[test]
     fn sql_server_candidates_carry_their_queries_and_requests() {
-        let advice = {
-            let report: &crate::Report = &report("mssql-demo.report.json");
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            crate::analysis::index_advice_in(
-                report,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
-        };
+        let report = report("mssql-demo.report.json");
+        let advice = advice_for(&report);
         let optimizer: Vec<&IndexCandidate> =
             advice.candidates.iter().filter(|c| c.source == CandidateSource::Optimizer).collect();
         assert!(!optimizer.is_empty());
         assert!(optimizer.iter().all(|c| !c.requests.is_empty()));
+        for candidate in optimizer {
+            let id = candidate.finding_id.as_deref().expect("an optimizer finding");
+            let finding = report.findings.iter().find(|f| f.id == id).unwrap();
+            assert_eq!(candidate.sql.as_ref(), finding.fix.as_ref().and_then(|fix| fix.sql.as_ref()));
+            assert_eq!(candidate.lookups, Some(candidate.requests.iter().map(|request| request.lookups).sum()));
+        }
         assert!(advice.notes.is_empty() || advice.notes.iter().all(|n| !n.contains("PostgreSQL")));
     }
 

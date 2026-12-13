@@ -2,7 +2,7 @@ import { TableFact } from "../../components/EvidenceLayout";
 import type { IndexStat } from "../../gen/IndexStat";
 import { count } from "../../lib/format";
 import { t } from "../../lib/i18n";
-import type { TableSignalProps } from "../engine-registry";
+import type { TableSignalProps } from "../../components/BeyondTime";
 
 export function TableSignalFacts({ table }: TableSignalProps) {
   const native = table.storage?.docdb;

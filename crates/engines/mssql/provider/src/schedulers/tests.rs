@@ -1,4 +1,5 @@
 use super::*;
+use crate::read::SqlServerSession;
 use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
@@ -18,12 +19,12 @@ fn counter<'a>(sample: &'a NativeCounterSet, name: &str) -> &'a NativeCounterSam
     sample.counters.iter().find(|counter| counter.key == name).unwrap()
 }
 fn metadata_without(names: &[&str]) -> Vec<Rec> {
-    fields::all_columns().into_iter().filter(|row| !names.contains(&row.string("name").as_str())).collect()
+    fixture_columns().into_iter().filter(|row| !names.contains(&row.string("name").as_str())).collect()
 }
 
 #[tokio::test]
 async fn scheduler_facts_preserve_native_identity_shared_scope_and_exact_counting_units() {
-    let mut reader = FakeRead::new(vec![Ok(fields::all_columns()), Ok(vec![row()])]);
+    let mut reader = FakeRead::new(vec![Ok(fixture_columns()), Ok(vec![row()])]);
     let samples = read(&mut reader, 10).await.unwrap();
     assert_eq!(samples.len(), 1);
     let sample = &samples[0];
@@ -103,7 +104,7 @@ async fn scheduler_state_and_counts_do_not_change_identity_or_turn_shared_intern
                 ("failed_to_create_worker", Val::Bool(true)),
             ],
         );
-        let mut reader = FakeRead::new(vec![Ok(fields::all_columns()), Ok(vec![sample])]);
+        let mut reader = FakeRead::new(vec![Ok(fixture_columns()), Ok(vec![sample])]);
         let sample = read(&mut reader, 10).await.unwrap().remove(0);
         assert_eq!(sample.properties["status"], status);
         assert_eq!(sample.properties["is_online"], u8::from(online).to_string());
@@ -119,7 +120,7 @@ async fn scheduler_state_and_counts_do_not_change_identity_or_turn_shared_intern
 
 #[tokio::test]
 async fn metadata_failures_duplicates_and_missing_required_scope_stop_before_the_statistics_query() {
-    let mut duplicate = fields::all_columns();
+    let mut duplicate = fixture_columns();
     duplicate[0] = duplicate[1].clone();
     for metadata in [vec![], metadata_without(&[IDENTITY_COLUMN]), duplicate] {
         let mut reader = FakeRead::new(vec![Ok(metadata)]);
@@ -141,14 +142,12 @@ async fn overflow_empty_duplicate_or_invalid_statistics_never_return_partial_cou
         vec![replace(&row(), &[("is_online", Val::Int(2))])],
         vec![replace(&row(), &[(IDENTITY_COLUMN, Val::Null)])],
     ] {
-        let mut reader = FakeRead::new(vec![Ok(fields::all_columns()), Ok(statistics)]);
+        let mut reader = FakeRead::new(vec![Ok(fixture_columns()), Ok(statistics)]);
         assert!(read(&mut reader, 10).await.is_err());
         assert_eq!(reader.calls.len(), 2);
     }
-    let mut reader = FakeRead::new(vec![
-        Ok(fields::all_columns()),
-        Ok(vec![row(), replace(&row(), &[(IDENTITY_COLUMN, Val::Int(1))])]),
-    ]);
+    let mut reader =
+        FakeRead::new(vec![Ok(fixture_columns()), Ok(vec![row(), replace(&row(), &[(IDENTITY_COLUMN, Val::Int(1))])])]);
     assert_eq!(CollectionStop::from_error(&read(&mut reader, 1).await.unwrap_err()), CollectionStop::RowLimit);
     assert_eq!(reader.calls[1].limit, 2);
     let mut reader = FakeRead::new(vec![]);
@@ -167,7 +166,7 @@ async fn permission_and_transport_errors_do_not_authorize_a_fallback_or_claim_na
             ReadError::Stopped(reason) => Some(*reason),
             ReadError::Source(_) => None,
         };
-        let mut reader = FakeRead::new(vec![Ok(fields::all_columns()), Err(failure)]);
+        let mut reader = FakeRead::new(vec![Ok(fixture_columns()), Err(failure)]);
         let error = read(&mut reader, 10).await.unwrap_err();
         if let Some(stopped) = stopped {
             assert_eq!(CollectionStop::from_error(&error), stopped);
@@ -184,7 +183,7 @@ async fn retiring_either_read_leaves_the_existing_owner_responsible_for_confirme
     use std::time::Duration;
     for pause in [1, 2] {
         for shutdown in [SourceShutdown::Quiescent, SourceShutdown::Unconfirmed] {
-            let mut reader = FakeRead::new(vec![Ok(fields::all_columns())]).pause_on_query(pause);
+            let mut reader = FakeRead::new(vec![Ok(fixture_columns())]).pause_on_query(pause);
             reader.shutdown = shutdown;
             {
                 let work = read(&mut reader, 10);
@@ -269,7 +268,7 @@ async fn modern_native_nulls_and_nonfinite_or_negative_values_never_become_obser
         .map(|field| field.name)
         .collect::<Vec<_>>();
     let raw = replace(&row(), &fields.iter().map(|name| (*name, Val::Null)).collect::<Vec<_>>());
-    let mut reader = FakeRead::new(vec![Ok(fields::all_columns()), Ok(vec![raw])]);
+    let mut reader = FakeRead::new(vec![Ok(fixture_columns()), Ok(vec![raw])]);
     let samples = read(&mut reader, 10).await.unwrap();
     let point = MssqlSchedulerPoint::from_sample(&samples[0]).unwrap();
     for name in &fields {
@@ -280,8 +279,7 @@ async fn modern_native_nulls_and_nonfinite_or_negative_values_never_become_obser
     }
     for name in fields {
         for invalid in [Val::Int(-1), Val::Float(f64::NAN), Val::Float(f64::INFINITY)] {
-            let mut reader =
-                FakeRead::new(vec![Ok(fields::all_columns()), Ok(vec![replace(&row(), &[(name, invalid)])])]);
+            let mut reader = FakeRead::new(vec![Ok(fixture_columns()), Ok(vec![replace(&row(), &[(name, invalid)])])]);
             assert!(read(&mut reader, 10).await.is_err(), "{name}");
         }
     }

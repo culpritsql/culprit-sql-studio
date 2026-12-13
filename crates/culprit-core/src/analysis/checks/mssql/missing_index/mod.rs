@@ -1,7 +1,7 @@
 //! The `missing-index` check: Index suggestions recorded by SQL Server's optimizer, merged with each other and checked against existing indexes.
 
 use culprit_model::{
-    Capability, Severity,
+    Capability,
     catalog::MissingIndex,
     finding::{Category, CheckInfo},
 };
@@ -13,7 +13,6 @@ use culprit_model::catalog::IndexStat as PortableIndex;
 use culprit_model::engine_access::EngineAccess;
 use culprit_model::t;
 use culprit_model::workload::QueryStat as PortableQuery;
-use culprit_mssql::included_columns::LargeIncludes;
 use culprit_mssql::optimizer_index_check as optimizer;
 use std::sync::LazyLock;
 
@@ -23,9 +22,9 @@ fn declared_id() -> culprit_model::CheckId {
     culprit_model::CheckId::parse(ID).expect("declared check ID")
 }
 
-pub(crate) static MISSING_INDEX_DECLARATION: LazyLock<CheckDecl> =
-    LazyLock::new(|| optimizer::declaration(declared_id()));
+static MISSING_INDEX_DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| optimizer::declaration(declared_id()));
 
+pub(crate) mod advisor;
 mod candidates;
 mod parameterized;
 
@@ -33,7 +32,6 @@ mod parameterized;
 pub(crate) use candidates::merge_candidates;
 pub(crate) use candidates::{asking_queries, merge_candidates_in};
 pub(crate) use culprit_mssql::optimizer_requests::Candidate;
-pub(crate) use parameterized::{ParameterizedFilter, Remainder};
 
 pub fn missing_index_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
     let crate::CheckEngines::Admitted(roster) = engines;
@@ -95,11 +93,6 @@ impl<'a> Measurements<'a> {
         self.base.fields().indexes.get(n)
     }
 
-    fn native_index(&self, index: &PortableIndex) -> Option<&'a IndexStat> {
-        let n = self.base.fields().indexes.iter().position(|row| std::ptr::eq(row, index))?;
-        self.snapshot.indexes.get(n)
-    }
-
     fn native_queries(&self, queries: &[&PortableQuery]) -> Vec<&'a QueryStat> {
         queries
             .iter()
@@ -127,40 +120,15 @@ impl<'a> optimizer::Measurements<'a> for Measurements<'a> {
     }
 
     fn parameterized(&self, candidate: &Candidate, linked: &[&PortableQuery]) -> Option<optimizer::FilteredIndex<'a>> {
-        let proof = ParameterizedFilter::select(self.snapshot, candidate, &self.native_queries(linked))?;
-        Some(optimizer::FilteredIndex {
-            index: self.portable_index(proof.index)?,
-            conditions: proof.conditions,
-            keys: proof.keys,
-            missing_range: proof.missing_range,
-        })
+        parameterized::parameterized_filter(self.snapshot, candidate, &self.native_queries(linked))
     }
 
     fn all_stopped(&self, linked: &[&PortableQuery]) -> bool {
         crate::analysis::all_stopped(self.snapshot, &self.native_queries(linked))
     }
 
-    fn impact(&self, linked: &[&PortableQuery]) -> Option<optimizer::Impact> {
-        let impact = query_impact(self.snapshot, &self.native_queries(linked))?;
-        Some(optimizer::Impact { share: impact.share, per_day_ms: impact.per_day_ms })
-    }
-
-    fn severity_for_share(&self, linked: &[&PortableQuery], share: f64) -> Severity {
-        severity_for_statement_share(self.snapshot, &self.native_queries(linked), share)
-    }
-
-    fn lookups_per_day(&self, lookups: f64) -> Option<f64> {
-        counter_rate_per_day(self.snapshot, lookups)
-    }
-
-    fn recommendation(&self, candidate: &Candidate) -> Option<Option<f64>> {
-        culprit_mssql::workload_advice::tuning::recommended_create(
-            self.snapshot.tuning.as_ref()?,
-            &candidate.schema,
-            &candidate.table,
-            &candidate.keys(),
-        )
-        .map(|r| r.score)
+    fn tuning(&self) -> Option<&culprit_mssql::workload_advice::TuningAdvice> {
+        self.snapshot.tuning.as_ref()
     }
 
     fn writes(&self, candidate: &Candidate) -> Option<(f64, f64)> {
@@ -170,10 +138,6 @@ impl<'a> optimizer::Measurements<'a> for Measurements<'a> {
     fn serving(&self, candidate: &Candidate) -> Option<(&'a PortableIndex, Vec<String>)> {
         let (index, keys) = catalog::serving_index(self.snapshot, candidate.shape(), self.access)?;
         Some((self.portable_index(index)?, keys))
-    }
-
-    fn large_includes(&self, schema: &str, table: &str, include: &mut Vec<String>) -> Option<LargeIncludes> {
-        large_includes_in(self.snapshot, self.access.id(), schema, table, include)
     }
 
     fn candidate_fix(
@@ -187,16 +151,9 @@ impl<'a> optimizer::Measurements<'a> for Measurements<'a> {
     fn remainder_sql(
         &self,
         index: &optimizer::FilteredIndex<'_>,
-        remainder: &Remainder,
+        remainder: &optimizer::Remainder,
     ) -> Option<culprit_model::SuggestedSql> {
-        ParameterizedFilter {
-            index: self.native_index(index.index)?,
-            conditions: index.conditions.clone(),
-            keys: index.keys.clone(),
-            missing_range: index.missing_range.clone(),
-        }
-        .remainder_sql_in(self.snapshot, remainder, self.access)
-        .map(|(sql, _)| sql)
+        parameterized::remainder_sql(self.snapshot, self.access, index, remainder)
     }
 
     fn new_index_cost(&self, candidate: &Candidate) -> Option<String> {

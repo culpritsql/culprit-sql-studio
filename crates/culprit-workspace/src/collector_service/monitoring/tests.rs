@@ -18,6 +18,7 @@ use culprit_model::{
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::engine_ids;
+use culprit_protocol::RecipePurpose;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, FleetCollectionEvent, FleetSummary, MonitoringGapReason, NativeReadContext,
     SourcePartition, SourceShutdown, TelemetryStream,
@@ -75,10 +76,7 @@ impl culprit_core::TelemetryProvider for NativeProvider {
     }
 }
 #[async_trait::async_trait]
-impl Provider for NativeProvider {
-    fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
-        Some(self)
-    }
+impl culprit_core::ProviderReads for NativeProvider {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::MSSQL)).unwrap()
     }
@@ -87,6 +85,13 @@ impl Provider for NativeProvider {
     }
     async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         panic!("no scan")
+    }
+}
+
+#[async_trait::async_trait]
+impl Provider for NativeProvider {
+    fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
+        Some(self)
     }
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         panic!("no application execution")

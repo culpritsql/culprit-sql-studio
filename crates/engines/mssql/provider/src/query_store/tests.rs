@@ -188,7 +188,7 @@ async fn definitions_read_complete_bounded_native_text_and_keep_private_literals
     assert_eq!(definition.payload.text(), Some(sql));
     assert_eq!(definition.query.unwrap().query_id, "3");
     let redacted =
-        DefinitionPayload::sql_with_grammar(definition.payload.text().unwrap(), crate::native_owner().grammar());
+        DefinitionPayload::sql_with_grammar(definition.payload.text().unwrap(), crate::DRIVER.owner().grammar());
     let DefinitionPayload::Available { text, .. } = redacted else { panic!("safe SQL") };
     assert!(!text.contains("private-definition-canary"));
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
@@ -221,11 +221,13 @@ async fn source_budget_and_cancellation_errors_are_not_retried_as_schema_fallbac
     let error = reader.summary(60).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-    let Parameter::Text(ids) = reader::ids_parameter(&["3".into(), "4".into()]).unwrap() else {
+    let Parameter::Text(ids) =
+        culprit_mssql_knowledge::query_store::reads::reader::ids_parameter(&["3".into(), "4".into()]).unwrap()
+    else {
         panic!("XML selectors")
     };
     assert_eq!(ids, "<ids><id id=\"3\"/><id id=\"4\"/></ids>");
-    assert!(reader::ids_parameter(&["3);DROP TABLE x".into()]).is_err());
+    assert!(culprit_mssql_knowledge::query_store::reads::reader::ids_parameter(&["3);DROP TABLE x".into()]).is_err());
 }
 
 #[test]
@@ -356,4 +358,20 @@ fn native_definition_times_are_canonical_before_interactive_or_export_consumers_
     assert_eq!(decode::query_identity(&first).unwrap(), decode::query_identity(&equivalent).unwrap());
     let malformed = replace(&first, &[("query_initial_compile_at", Val::Text("not-a-time".into()))]);
     assert!(decode::query_identity(&malformed).is_err());
+}
+
+#[tokio::test]
+async fn stored_plan_checks_close_even_after_a_native_error() {
+    for shutdown in [SourceShutdown::Quiescent, SourceShutdown::Unconfirmed] {
+        let mut io = FakeRead::new(vec![Err(ReadError::Stopped(CollectionStop::TimedOut))]);
+        io.shutdown = shutdown;
+        let request = definitions::StoredPlan::new("3", "4").unwrap();
+        let error = request.read(Reader::new(io)).await.err().unwrap();
+        let expected = if shutdown == SourceShutdown::Quiescent {
+            CollectionStop::TimedOut
+        } else {
+            CollectionStop::CancellationUnconfirmed
+        };
+        assert_eq!(CollectionStop::from_error(&error), expected);
+    }
 }

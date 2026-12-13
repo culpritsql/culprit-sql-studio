@@ -1,6 +1,6 @@
 //! One declaration for each analysis, its original families, permitted inputs and ordered admission.
-use super::{RetainedBaseline, RetainedDefinition};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_protocol::WarehousePrimary;
 
 /// A scoped interpreter validates the original native relation before admitting its owners.
 /// All other row readers admit every selected original before presentation.
@@ -12,16 +12,58 @@ pub enum Admission {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Input {
-    Population,
-    Activity,
-    Baseline(RetainedBaseline),
-    Blocking,
-    Definitions(RetainedDefinition),
+pub(super) enum ArchiveRead {
+    Metadata,
+    QueryHistory,
+    Scoped(EvidenceFamily),
+    Originals(EvidenceFamily),
+    Related(WarehousePrimary),
+}
+
+impl ArchiveRead {
+    pub(super) const fn families(&self) -> &[EvidenceFamily] {
+        match self {
+            Self::Metadata => &[],
+            Self::QueryHistory => &[
+                EvidenceFamily::QueryDefinitions,
+                EvidenceFamily::PlanDefinitions,
+                EvidenceFamily::QueryRuntime,
+                EvidenceFamily::QueryWaits,
+            ],
+            Self::Scoped(family) | Self::Originals(family) => std::slice::from_ref(family),
+            Self::Related(WarehousePrimary::QueryRuntime) => &[EvidenceFamily::QueryRuntime],
+            Self::Related(
+                WarehousePrimary::PageWaits
+                | WarehousePrimary::MaintenanceProgress
+                | WarehousePrimary::QueryCompilation
+                | WarehousePrimary::CacheEntryMemory
+                | WarehousePrimary::CachedStatements,
+            ) => &[EvidenceFamily::OperationalSamples],
+        }
+    }
+
+    const fn admission(self) -> Admission {
+        match self {
+            Self::Metadata => Admission::Metadata,
+            Self::QueryHistory
+            | Self::Scoped(_)
+            | Self::Related(
+                WarehousePrimary::PageWaits
+                | WarehousePrimary::MaintenanceProgress
+                | WarehousePrimary::QueryCompilation,
+            ) => Admission::Scoped,
+            Self::Originals(_)
+            | Self::Related(
+                WarehousePrimary::QueryRuntime
+                | WarehousePrimary::CacheEntryMemory
+                | WarehousePrimary::CachedStatements,
+            ) => Admission::Originals,
+        }
+    }
 }
 
 macro_rules! catalog {
-    ($($analysis:ident => $name:literal, [$($family:ident),*], $admission:ident $(, $input:expr)*;)+) => {
+    ($($analysis:ident => $name:literal, $read:expr;)+) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum Analysis { $($analysis),+ }
 
@@ -32,16 +74,16 @@ macro_rules! catalog {
                 match self { $(Self::$analysis => $name),+ }
             }
 
+            pub(super) const fn read(self) -> &'static ArchiveRead {
+                match self { $(Self::$analysis => &$read),+ }
+            }
+
             pub const fn required_families(self) -> &'static [EvidenceFamily] {
-                match self { $(Self::$analysis => &[$(EvidenceFamily::$family),*]),+ }
+                self.read().families()
             }
 
             pub const fn admission(self) -> Admission {
-                match self { $(Self::$analysis => Admission::$admission),+ }
-            }
-
-            pub(super) const fn inputs(self) -> &'static [Input] {
-                match self { $(Self::$analysis => &[$($input),*]),+ }
+                self.read().admission()
             }
 
             pub fn families(self) -> Vec<EvidenceFamily> {
@@ -55,64 +97,66 @@ macro_rules! catalog {
     };
 }
 
+use ArchiveRead::{Metadata, Originals, QueryHistory, Related, Scoped};
+
 catalog! {
-    IncidentHistory => "incident-history", [OperationalSamples], Scoped;
-    Queries => "queries", [QueryDefinitions, PlanDefinitions, QueryRuntime, QueryWaits], Scoped, Input::Population;
-    SourceOverhead => "source-overhead", [], Metadata;
-    Blocking => "blocking", [ActivityObservations], Scoped;
-    SessionCensus => "session-census", [ActivityObservations], Originals;
-    MemoryFailures => "memory-failures", [OperationalSamples], Scoped;
-    NativeFailures => "native-failures", [OperationalSamples], Scoped;
-    Jobs => "jobs", [OperationalSamples], Scoped;
-    RequestMemory => "request-memory", [OperationalSamples], Scoped;
-    SessionMemory => "session-memory", [OperationalSamples], Scoped;
-    PageWaits => "page-waits", [OperationalSamples], Scoped, Input::Activity;
-    PageWaitWriters => "page-wait-writers", [OperationalSamples], Originals;
-    PageTaskHolders => "page-task-holders", [OperationalSamples], Originals;
-    TaskSpace => "task-space", [OperationalSamples], Scoped;
-    StatementWork => "statement-work", [OperationalSamples], Scoped;
-    CompletedSpills => "completed-spills", [OperationalSamples], Originals, Input::Definitions(RetainedDefinition::CachedStatement);
-    PageServerReads => "page-server-reads", [QueryRuntime], Originals, Input::Definitions(RetainedDefinition::QueryStoreRuntime);
-    QueryWaitFragments => "query-wait-fragments", [QueryWaits], Originals;
-    RuntimeFragments => "runtime-fragments", [QueryRuntime], Originals;
-    StatementGrants => "statement-grants", [OperationalSamples], Originals;
-    CacheEntryMemory => "cache-entry-memory", [OperationalSamples], Originals, Input::Baseline(RetainedBaseline::CacheEntryMemory);
-    RuntimeDistributions => "runtime-distributions", [OperationalSamples], Originals;
-    CachedPlans => "cached-plans", [ObjectDefinitions], Scoped;
-    Compilation => "compilation", [OperationalSamples], Scoped, Input::Baseline(RetainedBaseline::Compilation), Input::Definitions(RetainedDefinition::QueryStoreCompilation);
-    CompilerAdmission => "compiler-admission", [OperationalSamples], Originals;
-    Maintenance => "maintenance", [ActivityObservations], Originals;
-    MaintenanceProgress => "maintenance-progress", [OperationalSamples], Originals;
-    MaintenanceBlocking => "maintenance-blocking", [OperationalSamples], Scoped, Input::Blocking;
-    CurrentRequestWork => "current-request-work", [OperationalSamples], Originals;
-    Replication => "replication", [ReplicationSamples], Scoped;
-    ConnectionOutcomes => "connection-outcomes", [OperationalSamples], Originals;
-    ConfiguredLogRates => "configured-log-rates", [OperationalSamples], Originals;
-    HyperscaleLogComponents => "hyperscale-log-components", [OperationalSamples], Originals;
-    CounterRatios => "counter-ratios", [OperationalSamples], Originals;
-    PerformanceCounters => "performance-counters", [OperationalSamples], Scoped;
-    MemoryClerks => "memory-clerks", [OperationalSamples], Originals;
-    TempdbMetadataMemory => "tempdb-metadata-memory", [OperationalSamples], Originals;
-    DatabaseProperties => "database-properties", [OperationalSamples], Scoped;
-    TableFullText => "table-full-text", [OperationalSamples], Originals;
-    TableTemporal => "table-temporal", [OperationalSamples], Originals;
-    IndexConfiguration => "index-configuration", [OperationalSamples], Originals;
-    IndexedViews => "indexed-views", [OperationalSamples], Originals;
-    InstanceResources => "instance-resources", [OperationalSamples], Originals;
-    ManagedInstanceResources => "managed-instance-resources", [ResourceSamples], Originals;
-    Storage => "storage", [OperationalSamples], Originals;
-    WaitCounters => "wait-counters", [WaitCounterSamples], Scoped;
-    Cleanup => "cleanup", [OperationalSamples], Originals;
-    Cdc => "cdc", [OperationalSamples], Originals;
-    ChangeFeed => "change-feed", [OperationalSamples], Originals;
-    ColumnstoreRowgroups => "columnstore-rowgroups", [OperationalSamples], Originals;
-    FullTextPopulations => "full-text-populations", [OperationalSamples], Originals;
-    TableMemory => "table-memory", [OperationalSamples], Originals;
-    GroupReplication => "group-replication", [OperationalSamples], Originals;
-    Galera => "galera", [OperationalSamples], Originals;
-    PoolSettings => "pool-settings", [SettingObservations], Originals;
-    BackupHistory => "backup-history", [OperationalSamples], Originals;
-    Tuning => "tuning", [TuningObservations], Originals;
+    IncidentHistory => "incident-history", Scoped(EvidenceFamily::OperationalSamples);
+    Queries => "queries", QueryHistory;
+    SourceOverhead => "source-overhead", Metadata;
+    Blocking => "blocking", Scoped(EvidenceFamily::ActivityObservations);
+    SessionCensus => "session-census", Originals(EvidenceFamily::ActivityObservations);
+    MemoryFailures => "memory-failures", Scoped(EvidenceFamily::OperationalSamples);
+    NativeFailures => "native-failures", Scoped(EvidenceFamily::OperationalSamples);
+    Jobs => "jobs", Scoped(EvidenceFamily::OperationalSamples);
+    RequestMemory => "request-memory", Scoped(EvidenceFamily::OperationalSamples);
+    SessionMemory => "session-memory", Scoped(EvidenceFamily::OperationalSamples);
+    PageWaits => "page-waits", Related(WarehousePrimary::PageWaits);
+    PageWaitWriters => "page-wait-writers", Originals(EvidenceFamily::OperationalSamples);
+    PageTaskHolders => "page-task-holders", Originals(EvidenceFamily::OperationalSamples);
+    TaskSpace => "task-space", Scoped(EvidenceFamily::OperationalSamples);
+    StatementWork => "statement-work", Scoped(EvidenceFamily::OperationalSamples);
+    CompletedSpills => "completed-spills", Related(WarehousePrimary::CachedStatements);
+    PageServerReads => "page-server-reads", Related(WarehousePrimary::QueryRuntime);
+    QueryWaitFragments => "query-wait-fragments", Originals(EvidenceFamily::QueryWaits);
+    RuntimeFragments => "runtime-fragments", Originals(EvidenceFamily::QueryRuntime);
+    StatementGrants => "statement-grants", Originals(EvidenceFamily::OperationalSamples);
+    CacheEntryMemory => "cache-entry-memory", Related(WarehousePrimary::CacheEntryMemory);
+    RuntimeDistributions => "runtime-distributions", Originals(EvidenceFamily::OperationalSamples);
+    CachedPlans => "cached-plans", Scoped(EvidenceFamily::ObjectDefinitions);
+    Compilation => "compilation", Related(WarehousePrimary::QueryCompilation);
+    CompilerAdmission => "compiler-admission", Originals(EvidenceFamily::OperationalSamples);
+    Maintenance => "maintenance", Originals(EvidenceFamily::ActivityObservations);
+    MaintenanceProgress => "maintenance-progress", Originals(EvidenceFamily::OperationalSamples);
+    MaintenanceBlocking => "maintenance-blocking", Related(WarehousePrimary::MaintenanceProgress);
+    CurrentRequestWork => "current-request-work", Originals(EvidenceFamily::OperationalSamples);
+    Replication => "replication", Scoped(EvidenceFamily::ReplicationSamples);
+    ConnectionOutcomes => "connection-outcomes", Originals(EvidenceFamily::OperationalSamples);
+    ConfiguredLogRates => "configured-log-rates", Originals(EvidenceFamily::OperationalSamples);
+    HyperscaleLogComponents => "hyperscale-log-components", Originals(EvidenceFamily::OperationalSamples);
+    CounterRatios => "counter-ratios", Originals(EvidenceFamily::OperationalSamples);
+    PerformanceCounters => "performance-counters", Scoped(EvidenceFamily::OperationalSamples);
+    MemoryClerks => "memory-clerks", Originals(EvidenceFamily::OperationalSamples);
+    TempdbMetadataMemory => "tempdb-metadata-memory", Originals(EvidenceFamily::OperationalSamples);
+    DatabaseProperties => "database-properties", Scoped(EvidenceFamily::OperationalSamples);
+    TableFullText => "table-full-text", Originals(EvidenceFamily::OperationalSamples);
+    TableTemporal => "table-temporal", Originals(EvidenceFamily::OperationalSamples);
+    IndexConfiguration => "index-configuration", Originals(EvidenceFamily::OperationalSamples);
+    IndexedViews => "indexed-views", Originals(EvidenceFamily::OperationalSamples);
+    InstanceResources => "instance-resources", Originals(EvidenceFamily::OperationalSamples);
+    ManagedInstanceResources => "managed-instance-resources", Originals(EvidenceFamily::ResourceSamples);
+    Storage => "storage", Originals(EvidenceFamily::OperationalSamples);
+    WaitCounters => "wait-counters", Scoped(EvidenceFamily::WaitCounterSamples);
+    Cleanup => "cleanup", Originals(EvidenceFamily::OperationalSamples);
+    Cdc => "cdc", Originals(EvidenceFamily::OperationalSamples);
+    ChangeFeed => "change-feed", Originals(EvidenceFamily::OperationalSamples);
+    ColumnstoreRowgroups => "columnstore-rowgroups", Originals(EvidenceFamily::OperationalSamples);
+    FullTextPopulations => "full-text-populations", Originals(EvidenceFamily::OperationalSamples);
+    TableMemory => "table-memory", Originals(EvidenceFamily::OperationalSamples);
+    GroupReplication => "group-replication", Originals(EvidenceFamily::OperationalSamples);
+    Galera => "galera", Originals(EvidenceFamily::OperationalSamples);
+    PoolSettings => "pool-settings", Originals(EvidenceFamily::SettingObservations);
+    BackupHistory => "backup-history", Originals(EvidenceFamily::OperationalSamples);
+    Tuning => "tuning", Originals(EvidenceFamily::TuningObservations);
 }
 
 #[cfg(test)]

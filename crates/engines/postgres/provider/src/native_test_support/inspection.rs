@@ -8,16 +8,18 @@ pub use crate::{
         replication::acquire as read_replication,
     },
     probe::probe,
-    telemetry::activity::reader::capture as capture_activity,
     trust::begin,
     wire::connector,
 };
+pub use culprit_postgres_knowledge::reads::activity::capture as capture_activity;
 pub async fn statement_workload(
     reader: &mut impl crate::read::QueryRead,
     probe: &crate::probe::Probe,
     options: &culprit_model::snapshot_options::SnapshotOptions,
 ) -> culprit_model::Result<Option<culprit_postgres_knowledge::scan::PostgresWorkload>> {
-    Ok(crate::workload::collect_workload(reader, probe, options).await?.map(|capture| capture.workload))
+    Ok(culprit_postgres_knowledge::reads::workload::collect_workload(&crate::workload::Planner, reader, probe, options)
+        .await?
+        .map(|capture| capture.workload))
 }
 
 pub mod metadata {
@@ -39,10 +41,10 @@ pub fn held_connector(driver: &crate::PostgresProvider) -> &culprit_pgwire_host:
     &driver.connector
 }
 pub fn owner() -> culprit_model::ResolvedEngine {
-    crate::native_owner()
+    crate::DRIVER.owner()
 }
 pub fn roster() -> culprit_model::Roster {
-    crate::native_roster()
+    crate::DRIVER.roster()
 }
 pub fn quote_ident(name: &str) -> String {
     crate::rows::quote_ident(name)
@@ -53,17 +55,17 @@ pub mod local_context {
 pub use crate::native::statements::GUARDED_COLUMNS;
 
 pub mod progress {
-    pub use crate::progress::live_progress_budget;
     pub fn session_pid(session: &str) -> culprit_model::Result<u32> {
         crate::progress::pid(session)
     }
-    pub use crate::progress::analyze::{SOURCE as ANALYZE, sql as analyze_sql};
-    pub use crate::progress::cluster::SOURCE as CLUSTER;
-    pub use crate::progress::copy::read as read_copy;
-    pub use crate::progress::index::decode as decode_index;
-    pub use crate::progress::maintenance::read as read_maintenance;
-    pub use crate::progress::reader::{Mode, capture};
-    pub use crate::progress::vacuum::SOURCE as VACUUM;
+    pub use culprit_postgres_knowledge::maintenance_progress::{
+        ANALYZE_PROGRESS_SOURCE as ANALYZE, CLUSTER_PROGRESS_SOURCE as CLUSTER, VACUUM_PROGRESS_SOURCE as VACUUM,
+        analyze_progress_sql as analyze_sql, decode_index_progress as decode_index,
+    };
+    pub use culprit_postgres_knowledge::reads::progress::{
+        live_progress_budget, read_copy, read_maintenance,
+        reader::{Mode, capture},
+    };
 }
 pub use crate::jobs::collect_fixture as collect_jobs;
 pub use crate::{

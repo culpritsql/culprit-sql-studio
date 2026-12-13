@@ -1,132 +1,14 @@
-//! "What changed" from Query Store: every query and plan in two periods, snapped to Query Store's intervals.
-//!
-//! Period boundaries move to the start of the interval they fall in, so an interval belongs wholly to one period.
-//! Averages are weighted by executions; the fastest and slowest run come from the intervals' own min and max.
-
-use std::collections::BTreeMap;
-
-use culprit_model::period::{Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods};
-use culprit_model::workload::TimelineSource;
-
-use crate::workload::split_parameters;
-
-use crate::query_store::period_sql::{coverage_sql, literal, per_plan_sql, totals_sql};
-use crate::read::{boolean, optional_nonnegative_number};
-
-pub(crate) async fn collect<R: crate::read::NativeRead>(
-    reader: &mut crate::query_store::Reader<R>,
-    baseline: &Period,
-    recent: &Period,
-) -> culprit_model::Result<Option<PeriodData>> {
-    let (Some(b0), Some(r0), Some(r1)) = (literal(&baseline.start), literal(&recent.start), literal(&recent.end))
-    else {
-        return Ok(None);
-    };
-    let population = reader.population().await?;
-    if population == crate::query_store::replicas::Population::AllGroups {
-        return Err(reader.source_changed());
-    }
-    let mut data = PeriodData {
-        source: TimelineSource::IntervalHistory,
-        population: population.identity()?,
-        baseline: baseline.clone(),
-        recent: recent.clone(),
-        ..Default::default()
-    };
-    for r in reader.read_rows(&totals_sql(&b0, &r0, &r1, population)).await? {
-        if crate::query_store::replicas::Population::from_row(&r)? != population {
-            return Err(reader.source_changed());
-        }
-        let stats = PeriodStats::new(
-            optional_nonnegative_number(&r, "executions")?,
-            optional_nonnegative_number(&r, "total_ms")?,
-        );
-        let snapped =
-            Period { start: r.str("period_start").unwrap_or_default(), end: r.str("period_end").unwrap_or_default() };
-        if boolean(&r, "recent")? {
-            data.recent_total = stats;
-            data.recent = snapped;
-        } else {
-            data.baseline_total = stats;
-            data.baseline = snapped;
-        }
-    }
-    // Snapped periods can't run past what was asked for.
-    data.recent.end = min_iso(&data.recent.end, &recent.end);
-    data.baseline.end = min_iso(&data.baseline.end, &data.recent.start);
-    if data.baseline.start.is_empty() {
-        data.baseline = baseline.clone();
-    }
-    if data.recent.start.is_empty() {
-        data.recent = recent.clone();
-    }
-    let coverage = reader.read_rows(&coverage_sql(&b0, &r0, population)?).await?.into_iter().next();
-    let covered = coverage.as_ref().and_then(|r| r.f64("covered")).unwrap_or(0.0);
-    let wanted = coverage.as_ref().and_then(|r| r.f64("wanted")).unwrap_or(baseline.hours() * 3600.0);
-    data.baseline_coverage = if wanted > 0.0 { (covered / wanted).clamp(0.0, 1.0) } else { 0.0 };
-
-    let mut queries: BTreeMap<String, QueryPeriods> = BTreeMap::new();
-    for r in reader.read_rows(&per_plan_sql(&b0, &r0, &r1, population)).await? {
-        if crate::query_store::replicas::Population::from_row(&r)? != population {
-            return Err(reader.source_changed());
-        }
-        let query_id = r.string("query_id");
-        let mut stats = PeriodStats::new(
-            optional_nonnegative_number(&r, "executions")?,
-            optional_nonnegative_number(&r, "total_ms")?,
-        );
-        stats.min_ms = r.f64("min_ms");
-        stats.max_ms = r.f64("max_ms");
-        let is_recent = boolean(&r, "recent")?;
-        let q = queries.entry(query_id.clone()).or_insert_with(|| QueryPeriods { query_id, ..Default::default() });
-        let side = if is_recent { &mut q.recent } else { &mut q.baseline };
-        match side {
-            Some(existing) => existing.add(&stats),
-            None => *side = Some(stats.clone()),
-        }
-        let plan_id = r.string("plan_id");
-        let plan = match q.plans.iter().position(|p| p.id == plan_id) {
-            Some(i) => &mut q.plans[i],
-            None => {
-                q.plans.push(PlanPeriods { id: plan_id, ..Default::default() });
-                q.plans.last_mut().expect("just pushed")
-            }
-        };
-        if is_recent {
-            plan.recent = Some(stats);
-            plan.first_recent = r.str("first_start");
-        } else {
-            plan.baseline = Some(stats);
-        }
-    }
-
-    let ids = queries.keys().cloned().collect::<Vec<_>>();
-    for row in reader.definitions(&ids, crate::query_store::definitions::Kind::Query, 256 * 1024).await? {
-        if let Some(query) = queries.get_mut(&row.id) {
-            let (_, text) = split_parameters(row.payload.text().unwrap_or_default());
-            query.text = text;
-            query.object_name = row.object_name;
-        }
-    }
-    data.queries = queries.into_values().collect();
-    reader.verify_population().await?;
-    Ok(Some(data))
-}
-
-fn min_iso(a: &str, b: &str) -> String {
-    match (culprit_model::period::epoch(a), culprit_model::period::epoch(b)) {
-        (Some(x), Some(y)) if y < x => b.to_string(),
-        (Some(_), _) => a.to_string(),
-        _ => b.to_string(),
-    }
-}
-
+#[cfg(test)]
+use culprit_model::period::Period;
+#[cfg(test)]
+use culprit_mssql_knowledge::query_store::reads::period_sql::literal;
+pub(crate) use culprit_mssql_knowledge::query_store::reads::periods::collect;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::read::SqlServerSession;
     use crate::{
         query_store::{Reader, replicas::tests::row as replica, window_sql::tests::layout_row},
-        read::NativeRead,
         resources::test_support::{FakeRead, replace},
         value::{Rec, Val},
     };
@@ -150,6 +32,18 @@ mod tests {
 
     fn native_row(group: i64) -> Rec {
         Rec::of(&[("replica_group_id", Val::Int(group))])
+    }
+
+    #[tokio::test]
+    async fn unconfirmed_period_close_cannot_publish_even_an_empty_result() {
+        let mut io = FakeRead::new(Vec::new());
+        io.shutdown = SourceShutdown::Unconfirmed;
+        let (mut baseline, recent) = periods();
+        baseline.start.clear();
+        let result =
+            culprit_mssql_knowledge::query_store::reads::periods::compare(Reader::new(io), &baseline, &recent, None)
+                .await;
+        assert_eq!(CollectionStop::from_error(&result.err().unwrap()), CollectionStop::CancellationUnconfirmed);
     }
 
     #[tokio::test]

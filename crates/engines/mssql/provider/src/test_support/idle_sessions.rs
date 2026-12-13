@@ -75,7 +75,7 @@ impl IdleSessions {
                     .map_err(crate::conn::map_error)?;
                 let [rows] = rows.as_slice() else { return Err(crate::read::invalid_data()) };
                 let [row] = rows.as_slice() else { return Err(crate::read::invalid_data()) };
-                Ok(Rec::from_row(row))
+                Ok(crate::value::from_tds(row))
             })
             .await
             .map_err(|_| CollectionStop::TimedOut.error())??;

@@ -5,6 +5,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_mssql_knowledge::session::SqlServerSession;
 
 fn layout() -> Rec {
     replace(&layout_row(), &[("replicas", Val::Int(1))])
@@ -23,6 +24,41 @@ fn reader(mut replies: Vec<ReadResult<Vec<Rec>>>) -> Reader<FakeRead> {
     initial.append(&mut replies);
     Reader::new(FakeRead::new(initial))
 }
+#[tokio::test]
+async fn failed_batch_discovery_cannot_retry_under_a_new_native_layout() {
+    // The failed observation is followed by enough rows to make a replacement discovery succeed.
+    let mut reader =
+        Reader::new(FakeRead::new(vec![Ok(Vec::new()), Ok(vec![layout()]), Ok(vec![replica(1, 1, None)])]));
+    let failure = reader.prepare_population_batch(1, 60).await.unwrap_err();
+    assert_eq!(reader.queries(), 1);
+    assert!(!reader.is_population_batch(), "no population budget is usable after failed discovery");
+    assert_eq!(reader.select_batch_population(None).await.unwrap_err().code, failure.code);
+    assert_eq!(reader.native_layout().await.err().expect("failed discovery").code, failure.code);
+    assert_eq!(reader.queries(), 1, "failed discovery cannot reopen a native layout");
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn cancelled_discovery_retires_the_layout_and_its_budget_before_reuse() {
+    for pause in [1, 2] {
+        let session = FakeRead::new(vec![Ok(vec![layout()]), Ok(vec![replica(1, 1, None)])]).pause_on_query(pause);
+        let mut reader = Reader::new(session);
+        {
+            let discovery = std::pin::pin!(reader.prepare_population_batch(1, 60));
+            let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+            assert!(std::future::Future::poll(discovery, &mut context).is_pending());
+        }
+        let stopped = reader.retirement_reason().expect("dropped in-flight discovery");
+        assert_eq!(CollectionStop::from_error(stopped), CollectionStop::Cancelled);
+        assert!(!reader.is_population_batch());
+        assert!(reader.select_batch_population(None).await.is_err());
+        assert!(reader.native_layout().await.is_err());
+        assert_eq!(reader.queries() as usize, pause);
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+        assert_eq!(reader.session().closed, 1);
+    }
+}
+
 fn identities(definition: &Rec) -> HashMap<String, NativeQueryIdentity> {
     [("3".into(), crate::query_store::decode::query_identity(definition).unwrap())].into()
 }
@@ -54,7 +90,7 @@ async fn definitions_are_shared_only_for_the_same_native_incarnation_and_payload
     reader.query_definitions(&["3".into()], &identities(&changed), 128).await.unwrap();
     assert_eq!(reader.queries(), 8, "a payload acquired under another bound is not silently substituted");
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-    assert_eq!(reader.io.closed, 1);
+    assert_eq!(reader.session().closed, 1);
 }
 
 #[tokio::test]
@@ -66,7 +102,7 @@ async fn a_conflicting_native_definition_retires_all_cached_rows_before_any_foll
     reader.select_batch_population(Some(&NativeIdentity::new("1"))).await.unwrap();
     let error = reader.query_definitions(&["3".into()], &identities(&original), 256).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
-    assert!(reader.batch.is_none());
+    assert!(!reader.is_population_batch());
     assert!(reader.query_definitions(&["3".into()], &identities(&original), 256).await.is_err());
     assert!(reader.read_rows("SELECT /* culprit */ forbidden after changed binding").await.is_err());
     assert_eq!(reader.queries(), 4);
@@ -77,7 +113,10 @@ struct ReconnectingRead {
     native: FakeRead,
 }
 #[async_trait::async_trait]
-impl NativeRead for ReconnectingRead {
+impl SqlServerSession for ReconnectingRead {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
         self.native.query(sql, parameters, limit).await
     }
@@ -92,6 +131,8 @@ impl NativeRead for ReconnectingRead {
     }
 }
 
+impl NativeRead for ReconnectingRead {}
+
 #[tokio::test]
 async fn a_transport_reconnect_after_native_authority_does_not_inherit_cached_population_or_payload_proof() {
     let definition = definition_row("SELECT 1");
@@ -105,19 +146,19 @@ async fn a_transport_reconnect_after_native_authority_does_not_inherit_cached_po
     reader.select_batch_population(Some(&NativeIdentity::new("7"))).await.unwrap();
     let error = reader.query_definitions(&["3".into()], &identities(&definition), 256).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
-    assert!(reader.batch.is_none());
+    assert!(!reader.is_population_batch());
     assert_eq!(reader.population_catalog(), Some(&catalog), "raw discovery is retained without enrichment authority");
     assert!(reader.finish_population_batch().await.is_err());
     assert_eq!(reader.queries(), 3, "no payload or copied recheck can authorize the replacement connection");
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-    assert_eq!(reader.io.native.closed, 1);
+    assert_eq!(reader.session().native.closed, 1);
 }
 
 #[tokio::test]
 async fn the_shared_byte_budget_retires_cached_and_native_paths_without_a_per_population_reset() {
     let mut reader = reader(vec![Ok(vec![Rec::of(&[("payload", Val::Text("more than four bytes".into()))])])]);
     reader.prepare_population_batch(1, 60).await.unwrap();
-    reader.batch.as_mut().unwrap().budget = culprit_read::ReadBudget::new(MAX_BATCH_ROWS, 4);
+    reader.limit_fixture_batch_bytes(4);
     reader.select_batch_population(Some(&NativeIdentity::new("1"))).await.unwrap();
     let error = reader.read_rows("SELECT /* culprit */ bounded payload").await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::ByteLimit);

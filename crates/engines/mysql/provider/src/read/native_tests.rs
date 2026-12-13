@@ -96,16 +96,17 @@ async fn a_client_parameter_mismatch_dispatches_no_execution_and_keeps_the_proto
 #[ignore = "requires the owned MySQL/MariaDB fixture"]
 async fn catalog_resolves_the_selected_schema_and_measures_only_its_table_and_partition_indexes() {
     let database = catalog_schema();
-    let mut connection = connector().connect(Scope::Server).await.unwrap();
+    let mut socket = connector().connect(Scope::Server).await.unwrap();
+    let mut connection = Borrowed(&mut socket);
     let mode = table_name_mode(&mut connection).await;
     let requests = if mode == 0 { database.clone() } else { database.to_ascii_uppercase() };
     let spec = connection_spec(Some(requests));
     let route = Connector::new(&spec).unwrap();
-    let probe = crate::probe::probe(&mut connection, &route).await.unwrap();
+    let probe = crate::probe::probe(&mut connection, route.target()).await.unwrap();
     let catalog_name = if mode == 1 { database.to_ascii_lowercase() } else { database.clone() };
     let physical_schema = if mode == 0 { database } else { database.to_ascii_lowercase() };
     assert_eq!(probe.database, catalog_name);
-    let native = crate::native::metadata::connection_context(&mut connection, &route).await.unwrap();
+    let native = crate::native::metadata::connection_context(&mut connection, route.target()).await.unwrap();
     assert_eq!(native.database_name, probe.database);
 
     let snapshot = catalog_scan(&spec).await;
@@ -119,7 +120,7 @@ async fn catalog_resolves_the_selected_schema_and_measures_only_its_table_and_pa
         assert_eq!(snapshot.tables.iter().filter(|table| table.name.eq_ignore_ascii_case("CaseCatalog")).count(), 1);
     }
     let physical_table = if mode == 0 { "CaseCatalog" } else { "casecatalog" };
-    let analyzed = crate::rows::query_with(
+    let analyzed = culprit_mysql_knowledge::reads::session::query_with(
         &mut connection,
         "SELECT DATE_FORMAT(last_update, '%Y-%m-%dT%H:%i:%sZ') AS analyzed
            FROM mysql.innodb_table_stats WHERE database_name=CAST(? AS BINARY) AND table_name=CAST(? AS BINARY)",
@@ -170,7 +171,7 @@ fn catalog_schema() -> String {
 }
 
 async fn table_name_mode(connection: &mut impl QueryRead) -> u64 {
-    crate::rows::query_one(connection, "SELECT @@lower_case_table_names AS mode")
+    culprit_mysql_knowledge::reads::session::query_one(connection, "SELECT @@lower_case_table_names AS mode")
         .await
         .unwrap()
         .unwrap()
@@ -193,7 +194,7 @@ async fn catalog_scan(spec: &ConnectionSpec) -> SnapshotBaseFields {
 }
 
 async fn exact_index_bytes(connection: &mut impl QueryRead, schema: &str, key: &str, index: &str) -> u64 {
-    let rows = crate::rows::query_with(
+    let rows = culprit_mysql_knowledge::reads::session::query_with(
         connection,
         "SELECT stat_value AS pages, @@innodb_page_size AS page_size FROM mysql.innodb_index_stats
           WHERE database_name=CAST(? AS BINARY) AND table_name=CAST(? AS BINARY)
@@ -220,7 +221,6 @@ struct CatalogReadWithFault<'a> {
     attempted: &'a mut bool,
 }
 
-#[async_trait::async_trait]
 impl QueryRead for CatalogReadWithFault<'_> {
     fn connection_generation(&self) -> Option<u64> {
         self.native.connection_generation()
@@ -260,6 +260,16 @@ impl QueryRead for CatalogReadWithFault<'_> {
 }
 
 #[async_trait::async_trait]
+impl SettledSession for CatalogReadWithFault<'_> {
+    fn generation(&self) -> Option<u64> {
+        self.native.generation()
+    }
+    async fn settle_session(&mut self) -> SourceShutdown {
+        self.native.settle_session().await
+    }
+}
+
+#[async_trait::async_trait]
 impl OwnedRead for CatalogReadWithFault<'_> {
     fn query_count(&self) -> u32 {
         self.native.query_count()
@@ -280,8 +290,9 @@ async fn catalog_scan_keeps_definitions_and_usage_when_topology_is_denied_or_bou
     let spec = connection_spec(Some(catalog_schema()));
     let good = catalog_scan(&spec).await;
     let route = Arc::new(Connector::new(&spec).unwrap());
-    let mut control = route.connect(Scope::Server).await.unwrap();
-    let probe = crate::probe::probe(&mut control, &route).await.unwrap();
+    let mut socket = route.connect(Scope::Server).await.unwrap();
+    let mut control = Borrowed(&mut socket);
+    let probe = crate::probe::probe(&mut control, route.target()).await.unwrap();
     let mode = table_name_mode(&mut control).await;
     let primaries = good
         .indexes

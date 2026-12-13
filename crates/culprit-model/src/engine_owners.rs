@@ -283,6 +283,7 @@ leaves!(
     f64,
     std::time::Duration,
     std::num::NonZeroU16,
+    std::num::NonZeroU32,
     chrono::DateTime<chrono::Utc>,
     chrono::DateTime<chrono::FixedOffset>,
     chrono::NaiveDate,

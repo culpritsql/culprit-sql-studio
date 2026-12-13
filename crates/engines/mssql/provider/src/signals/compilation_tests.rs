@@ -14,6 +14,7 @@ use crate::{
 use culprit_model::{Error, ErrorCode, SourceState};
 use culprit_mssql_knowledge::query_store::compilation::CompileHistory;
 use culprit_mssql_knowledge::scan_workload::QueryCosts;
+use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::{CollectionStop, SourceShutdown};
 
 #[tokio::test]
@@ -48,11 +49,12 @@ async fn unsupported_or_unknown_compilation_profile_is_unavailable_without_selec
         let pending = read_compilations(&mut reader, &participants).await;
         assert_eq!(reader.queries(), 0, "both selected and SUM(count_compiles) must be refused before SQL");
         let closed = reader.close().await;
-        let result = pending.finish(60, &mut participants, closed, None);
+        let mut coverage = Coverage::default();
+        let result = observed(pending.finish(60, &mut participants, closed, None), &mut coverage);
         drop(participants);
         assert!(result.snapshot.is_none() && result.signals.is_empty());
         assert!(queries[0].costs.as_ref().is_none_or(|costs| costs.compile_history.is_none()));
-        let outcomes = result.coverage.outcomes();
+        let outcomes = coverage.outcomes();
         assert_eq!(outcomes.len(), 1);
         assert_eq!(outcomes[0].state, SourceState::Unavailable);
     }
@@ -277,22 +279,27 @@ fn assert_compilation_withheld(query: &QueryStat) {
 
 // Borrow the existing native fixture so this owner can inspect exact query and closure accounting afterward.
 #[async_trait::async_trait]
-impl NativeRead for &mut FakeRead {
+impl SqlServerSession for &mut FakeRead {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
     async fn query(
         &mut self,
         sql: &str,
         parameters: Vec<crate::read::Parameter>,
         limit: usize,
     ) -> crate::read::ReadResult<Vec<crate::value::Rec>> {
-        <FakeRead as NativeRead>::query(self, sql, parameters, limit).await
+        <FakeRead as SqlServerSession>::query(self, sql, parameters, limit).await
     }
     fn queries(&self) -> u32 {
-        <FakeRead as NativeRead>::queries(self)
+        <FakeRead as SqlServerSession>::queries(self)
     }
     async fn close(&mut self) -> SourceShutdown {
-        <FakeRead as NativeRead>::close(self).await
+        <FakeRead as SqlServerSession>::close(self).await
     }
 }
+
+impl NativeRead for &mut FakeRead {}
 
 #[tokio::test]
 async fn replica_participants_share_one_compilation_acquisition_without_borrowing_global_compile_tax() {

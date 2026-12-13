@@ -6,10 +6,16 @@ pub type MssqlActivityPoint = culprit_protocol::activity::ActivityPoint<
     locks::MssqlActivityLock,
 >;
 
+pub const FRAME_CLOCK: &str = concat!(
+    include_str!("database_identity/catalog_binding.sql"),
+    "\nDECLARE /* culprit */ @at datetime2=SYSUTCDATETIME(), @native_now datetime2=SYSDATETIME();\n"
+);
+
 pub mod blocking;
 pub mod live;
 pub mod locks;
 pub mod profile;
+pub mod reads;
 pub mod session_context;
 pub mod waits;
 
@@ -87,15 +93,26 @@ pub fn details(previous: bool, policy: QueryPolicy) -> String {
     format!("{body}{}", policy.hints())
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum WaitScope {
     Database,
     Server,
     ElasticPool,
 }
+impl WaitScope {
+    pub fn for_scan(azure_sql_database: bool) -> Self {
+        if azure_sql_database { Self::Database } else { Self::Server }
+    }
+    pub(crate) fn view_name(self) -> &'static str {
+        match self {
+            Self::Database => "sys.dm_db_wait_stats",
+            Self::Server | Self::ElasticPool => "sys.dm_os_wait_stats",
+        }
+    }
+}
 pub fn waits_sql(scope: WaitScope) -> String {
     let pool = matches!(scope, WaitScope::ElasticPool);
-    let view = if matches!(scope, WaitScope::Database) { "sys.dm_db_wait_stats" } else { "sys.dm_os_wait_stats" };
+    let view = scope.view_name();
     let top = if pool { "/* culprit */ TOP (@P1) " } else { "" };
     let order = if pool { "ORDER BY wait_type " } else { "" };
     format!(
@@ -177,7 +194,7 @@ impl WaitSample {
     }
 }
 
-pub const WORKLOAD_GROUP_EDITIONS: &[i64] = &[2, 3, 4];
+pub const WORKLOAD_GROUP_EDITIONS: &[i64] = crate::platform::BOXED_EDITIONS;
 pub const WORKLOAD_GROUP_MIN_MAJOR: u32 = 17;
 
 pub fn supports_workload_group(edition: i64, major: u32) -> bool {
@@ -207,11 +224,8 @@ pub const TASK_SPACE_PERMISSION: &str = r#"CASE WHEN CAST(SERVERPROPERTY('Engine
 /// observed function on every route; boxed SQL Server additionally needs its documented 2019+ native layout.
 pub fn supports_page_info(edition: i64, major: u32, available: bool) -> bool {
     available
-        && match edition {
-            5 | 8 => true,
-            2..=4 => major >= 15,
-            _ => false,
-        }
+        && crate::platform::EngineEdition::from_native(edition)
+            .is_ok_and(|edition| edition.is_managed() || edition.is_boxed() && major >= 15)
 }
 
 pub const BLOCKING_OUTPUT_COLUMNS: &str = "1 AS output_context_collected,@output_population_visible AS output_request_population_visible,output_roster.current_requests AS output_owner_current_requests,output_roster.request_id AS output_owner_request_id,CONVERT(varchar(40),CAST(output_roster.request_generation AS datetime2),126) AS output_owner_request_generation,output_roster.wait_type AS output_owner_wait_type,output_roster.wait_ms AS output_owner_wait_ms,output_roster.sql_handle AS output_owner_sql_handle,output_roster.statement_start AS output_owner_statement_start,output_roster.statement_end AS output_owner_statement_end,output_roster.request_database_id AS output_owner_request_database_id";
@@ -260,14 +274,14 @@ OPTION(MAXDOP 1,LOOP JOIN)"#
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{SqlServerVersion, agent_jobs, backup_history, declared_read::ReadRoute};
+    use crate::{agent_jobs, backup_history, declared_read::ReadRoute};
 
     #[test]
     fn permission_to_inspect_workload_groups_is_distinct_from_role_and_scan_opt_in() {
         assert!(supports_workload_group(3, 17));
         assert!(!supports_workload_group(3, 16));
         assert!(!supports_workload_group(5, 17));
-        let boxed = SqlServerVersion { edition: 3, major: 16 };
+        let boxed = crate::authority::fixture::BOXED_2022;
         assert!(!agent_jobs::available(boxed, ReadRoute::Scan));
         assert!(agent_jobs::available(boxed, ReadRoute::OptInScan));
         assert!(!backup_history::available(boxed, ReadRoute::OptInScan));

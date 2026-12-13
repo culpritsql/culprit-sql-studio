@@ -68,7 +68,10 @@ pub(super) async fn open<H: ReplicationQualificationHost>(
         H::read_work,
     )
     .await?;
-    Ok(Reader { limit, io, host: "127.0.0.1".into(), port: fixture.port, owner: None, replica_authority: None })
+    Ok(Reader::bind(
+        io,
+        culprit_mssql_knowledge::replication::reads::capture::Capture::new(limit, "127.0.0.1".into(), fixture.port),
+    ))
 }
 
 pub(super) async fn capture<H: ReplicationQualificationHost>(
@@ -78,7 +81,7 @@ pub(super) async fn capture<H: ReplicationQualificationHost>(
 ) -> Result<Capture<H::Bound>> {
     let started = Instant::now();
     let mut reader = open::<H>(fixture, budget.clone()).await?;
-    let scope = reader.io.scope().clone();
+    let scope = reader.session().scope().clone();
     let source_started = Instant::now();
     let raw = reader.observe().await;
     let native = raw.as_ref().ok().map(NativeSummary::from_frame);
@@ -98,7 +101,7 @@ pub(super) async fn capture<H: ReplicationQualificationHost>(
             .err()
             .is_some_and(|error| CollectionStop::from_error(error) == CollectionStop::QueryLimit)
     {
-        assert_no_followup(&mut reader.io).await;
+        assert_no_followup(reader.fixture_session_mut()).await;
     }
     Ok(Capture {
         native,
@@ -106,7 +109,7 @@ pub(super) async fn capture<H: ReplicationQualificationHost>(
         verification,
         shutdown,
         scope,
-        accounting: reader.io.report(),
+        accounting: reader.session().report(),
         queries: reader.query_count(),
         profile_elapsed_ms: started.elapsed().as_secs_f64() * 1000.0,
         source_elapsed_ms,
@@ -132,7 +135,10 @@ impl<B> Capture<B> {
         assert!(native.rows_len <= budget.max_snapshot_rows as usize);
         assert!(self.queries <= budget.max_queries);
         assert_eq!(native.sources.len(), 1, "a boxed fixture cannot qualify MI or Azure Geo families");
-        assert_eq!(native.sources[0].source, crate::replication::Selection::AvailabilityGroup.source());
+        assert_eq!(
+            native.sources[0].source,
+            culprit_mssql_knowledge::replication::reads::Selection::AvailabilityGroup.source()
+        );
         assert_eq!(native.sources[0].records as usize, native.rows_len);
         if native.rows_len == 0 {
             assert_eq!(native.sources[0].state, SourceState::Empty);

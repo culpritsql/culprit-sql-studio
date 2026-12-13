@@ -10,6 +10,7 @@ use crate::collector::{
 use culprit_clickhouse_knowledge::evidence::{ClickHouseExecution, ClickHouseInvestigation, ClickHouseObservation};
 use culprit_core::telemetry::*;
 use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop, plan::digest};
+use culprit_protocol::RecipePurpose;
 use culprit_protocol::{
     CollectionBudget, CollectionTarget, DiagnosticAnalysisStatus, DiagnosticEvidenceRef,
     collector_fleet::DiagnosticAnalysisIssue,

@@ -15,10 +15,10 @@ pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
 const SOURCE_READ_QUERIES: u32 = 10;
 const MAX_ENTRIES: usize = 256;
 
-pub fn bounded_budget(caller: &CollectionBudget, session_setup_queries: u32) -> CollectionBudget {
+pub fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
     caller.intersection(&CollectionBudget {
         max_snapshot_rows: MAX_HYPERSCALE_LOG_COMPONENT_ROWS,
-        max_queries: SOURCE_READ_QUERIES + session_setup_queries,
+        max_queries: SOURCE_READ_QUERIES,
         page_rows: 64,
         max_pages: 32,
         page_bytes: 256 * 1024,
@@ -61,7 +61,9 @@ pub struct Layout {
 
 impl Layout {
     pub fn decode(row: &NativeRow) -> Result<Self> {
-        if integer(row, "edition")? != 5 || optional_text(row, "database_edition")?.as_deref() != Some("Hyperscale") {
+        if integer(row, "edition")? != crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE
+            || optional_text(row, "database_edition")?.as_deref() != Some("Hyperscale")
+        {
             return Err(Error::new(ErrorCode::Unsupported, t!("view.hyperscale_log_components.unavailable")));
         }
         require_primary(match optional_text(row, "updateability")?.as_deref() {
@@ -75,7 +77,7 @@ impl Layout {
         if integer(row, "supported_columns")? != 10 {
             return Err(invalid_data());
         }
-        let database_id = u32::try_from(integer(row, "database_id")?).map_err(|_| invalid_data())?;
+        let database_id = crate::row::narrow::<u32>(integer(row, "database_id")?)?;
         if database_id == 0 || database_id > i32::MAX as u32 {
             return Err(invalid_data());
         }
@@ -97,7 +99,7 @@ impl Layout {
             replica_id: optional_text(row, "replica_id")?,
             file_id: optional_counter(row, "file_id")?,
             component_id: text(row, "component_id")?,
-            role: u8::try_from(integer(row, "role")?).map_err(|_| invalid_data())?,
+            role: crate::row::narrow::<u8>(integer(row, "role")?)?,
             role_desc: optional_text(row, "role_desc")?,
             current_max_log_rate_bps: integer(row, "current_max_log_rate_bps")?.to_string(),
             catchup_rate_bps: integer(row, "catchup_rate_bps")?.to_string(),
@@ -335,4 +337,10 @@ fn role(role: u8) -> String {
         14 => t!("view.hyperscale_log_components.role.migration"),
         _ => t!("view.hyperscale_log_components.role.unrecognized"),
     }
+}
+
+pub async fn read_layout(reader: &mut impl crate::session::SqlServerSession) -> Result<Layout> {
+    let rows = reader.query(LAYOUT, vec![], 1).await.map_err(crate::session::ReadError::into_error)?;
+    let [row] = rows.as_slice() else { return Err(invalid_data()) };
+    Layout::decode(row)
 }

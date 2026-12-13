@@ -47,11 +47,27 @@ test("removing a site requires lowering its reviewed count", () => {
   ]);
 });
 
-test("comments, fixtures, and the composition root do not add reviewed sites", () => {
+test("comments and fixtures do not add reviewed sites", () => {
   const code = 'const logo = { mssql: asset };';
   expect(countSites("app/src/components/Generic.tsx", `// ${code}\n/* ${code} */`)).toEqual({});
-  expect(countSites("app/src/views/engine-registry.tsx", code)).toEqual({});
   expect(countSites("app/src/components/Generic.test.tsx", code)).toEqual({});
+});
+
+test("the registry can only re-export panels for the declared owner", () => {
+  const registry = "app/src/views/engine-registry.ts";
+  const registration = 'export { panels as mssql } from "./mssql/index";';
+  expect(countSites(registry, registration)).toEqual({});
+  for (const change of [
+    'export { health as mssql } from "./mssql/index";',
+    'export { panels as postgres } from "./mssql/index";',
+    'export { panels as mssql } from "./mssql/health";',
+    'export * from "./mssql/index";',
+    'export { panels as mssql, health } from "./mssql/index";',
+    registration + '\nconst logo = { mssql: asset };',
+  ]) expect(countSites(registry, change), change).not.toEqual({});
+  for (const file of [registry, "app/src/views/engine-registry.tsx", "app/src/views/engine-panels.tsx"]) {
+    expect(countSites(file, 'const logo = { mssql: asset };')).toEqual({ b: 1 });
+  }
 });
 
 test("owner-specific report imports count even when their names contain no engine id", () => {
@@ -64,4 +80,35 @@ test("owner-specific report imports count even when their names contain no engin
   expect(countSites(file, 'import type { GenericSection } from "../gen/GenericSection";')).toEqual({});
   expect(countSites(file, 'import type { JobsSection } from "../gen/JobsSection";')).toEqual({});
   expect(countSites(file, 'import type { JobEntryRow } from "../gen/JobEntryRow";')).toEqual({});
+});
+
+test("shared components cannot import or re-export view composition", () => {
+  const component = "app/src/components/Generic.tsx";
+  for (const source of [
+    'import { enginePanels } from "../views/engine-panels";',
+    'export { Queries } from "../views/Queries";',
+    'const load = () => import("../views/ReportHealth");',
+  ]) {
+    expect(countSites(component, source)).toEqual({ d: 1 });
+    expect(countSites("app/src/views/Overview.tsx", source)).toEqual({});
+  }
+  expect(countSites(component, 'import type { Report } from "../gen/Report";')).toEqual({});
+});
+
+test("only registered browser owners can keep native panels or adapter editors", () => {
+  const code = 'const selected = plan.native.engine === "mssql";';
+  const viewer = "packages/culprit-plan-viewer/src/engines";
+  const wasm = "packages/culprit-wasm/src/engines";
+  for (const folder of [viewer, wasm]) {
+    expect(countSites(`${folder}/mssql/details.tsx`, code)).toEqual({});
+    expect(countSites(`${folder}/invented/details.tsx`, code)).toEqual({ d: 1 });
+    expect(countSites(`${folder}/index.ts`, 'export type { MssqlPlanFacts } from "./mssql/types.js";')).toEqual({});
+    expect(countSites(`${folder}/index.ts`, 'export type { MssqlPlanFacts } from "./invented/types.js";')).not.toEqual({});
+    expect(countSites(`${folder}/index.ts`, 'export { panel } from "./mssql/panel.js";' + code)).not.toEqual({});
+    expect(countSites(`${folder}/index.ts`, 'export { panel } from "./mssql/../mysql/panel.js";')).not.toEqual({});
+  }
+  const editor = 'const type = "clickhouse";';
+  expect(countSites("app/src/lib/archive-adapters/clickhouse/editor.ts", editor)).toEqual({});
+  expect(countSites("app/src/lib/archive-adapters/mysql/editor.ts", editor)).toEqual({ g: 1 });
+  expect(countSites("app/src/lib/archive-adapters/index.ts", editor)).toEqual({ g: 1 });
 });

@@ -333,6 +333,7 @@ fn export_protocol_declarations() {
     let config = Config::from_env().with_out_dir(directory);
     StatementCounterSample::export(&config).unwrap();
     StatementDistribution::export(&config).unwrap();
+    RecipePurpose::export(&config).unwrap();
     RecipeQualificationGap::export(&config).unwrap();
     ActivityBlockingStatus::export(&config).unwrap();
     ActivityCondition::export(&config).unwrap();

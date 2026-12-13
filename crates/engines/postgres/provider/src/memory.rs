@@ -1,67 +1,19 @@
-//! Scan projection owns the native allocation read until shutdown is confirmed. Allocation size alone is not a
-//! pressure assessment; the same native reader/projection serves explicit instance collection.
+//! Own the shared-resource connection through shutdown, including failed observations.
 use crate::{
     connect::Connector,
-    native,
-    read::{NativeRead, ReadSession},
-    sources,
+    native::memory,
+    read::{ApplicationReadScope, NativeRead, ReadSession},
 };
-use culprit_model::{Coverage, Result, native_counters::NativeCounterSet};
-use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 
-const MAX_MEMORY_SNAPSHOT_ROWS: u32 = 4096;
-const MAX_MEMORY_SNAPSHOT_QUERIES: u32 = 5;
-
-pub(crate) async fn collect(
-    connector: &Connector,
-    version: u32,
-    scope: crate::read::ApplicationReadScope,
-) -> (Option<Vec<NativeCounterSet>>, Coverage) {
-    if !native::memory::supported(version) {
-        let mut coverage = Coverage::default();
-        coverage.not_applicable(
-            &sources::SHARED_MEMORY_ALLOCATIONS,
-            culprit_model::message!("provider.postgres.shared_memory_allocations.unavailable_version"),
-        );
-        return (None, coverage);
-    }
-    let budget = CollectionBudget {
-        max_queries: MAX_MEMORY_SNAPSHOT_QUERIES,
-        max_snapshot_rows: MAX_MEMORY_SNAPSHOT_ROWS,
-        ..Default::default()
-    };
-    let mut reader = ReadSession::new(connector.clone(), budget).under_scope(scope);
+pub(crate) async fn collect(connector: &Connector, scope: ApplicationReadScope) -> memory::Observation {
+    let mut reader = ReadSession::new(connector.clone(), memory::scan_budget()).under_scope(scope);
     collect_from(&mut reader, &connector.host, connector.port).await
 }
 
-pub async fn collect_from<R: NativeRead>(
-    reader: &mut R,
-    host: &str,
-    port: u16,
-) -> (Option<Vec<NativeCounterSet>>, Coverage) {
-    let result = read_snapshot(reader, host, port).await;
-    let result = if reader.close().await == SourceShutdown::Unconfirmed {
-        Err(CollectionStop::CancellationUnconfirmed.error())
-    } else {
-        result
-    };
-    let mut coverage = Coverage::default();
-    let counters = coverage.read_rows(&sources::SHARED_MEMORY_ALLOCATIONS, result);
-    (counters, coverage)
+pub async fn collect_from<R: NativeRead>(reader: &mut R, host: &str, port: u16) -> memory::Observation {
+    let result = memory::read_snapshot(reader, host, port).await;
+    memory::complete(result, reader.close().await)
 }
 
-async fn read_snapshot<R: NativeRead>(reader: &mut R, host: &str, port: u16) -> Result<Vec<NativeCounterSet>> {
-    let before = native::metadata::read(reader, host, port).await?;
-    match native::memory::access(reader, before.version).await? {
-        native::memory::Access::Available => {}
-        native::memory::Access::Restricted => return Err(native::memory::permission_error()),
-        native::memory::Access::Unsupported => return Err(CollectionStop::SourceChanged.error()),
-    }
-    let values =
-        native::memory::read(reader, before.version, &before.started_at, MAX_MEMORY_SNAPSHOT_ROWS as usize).await?;
-    let after = native::metadata::read(reader, host, port).await?;
-    if !before.same_source(&after) {
-        return Err(CollectionStop::SourceChanged.error());
-    }
-    Ok(values)
-}
+#[cfg(test)]
+mod tests;

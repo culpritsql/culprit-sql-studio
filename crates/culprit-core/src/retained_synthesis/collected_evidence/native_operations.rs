@@ -3,6 +3,7 @@
 use crate::evidence::EvidenceCapture;
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::checks_synthesis::explanations::Explanation;
+use crate::telemetry::publication::SelectedContext;
 use crate::{
     Finding, LocalCaptureAnalysisKind, LocalSnapshotReport, SnapshotDraft as Snapshot, WindowTelemetry, telemetry::*,
 };
@@ -75,8 +76,17 @@ pub(crate) type CaptureRegistration =
 #[derive(Clone, Copy)]
 pub(crate) enum ReadProjection {
     Operational(&'static dyn OperationalProjection),
-    Selected { kind: LocalCaptureAnalysisKind, project: fn(&CapturedOperationalRead) -> Result<LocalSnapshotReport> },
-    Catalog { project: CatalogProjection, section: CatalogSection, setting: SettingProjection },
+    Selected {
+        source: &'static str,
+        kind: LocalCaptureAnalysisKind,
+        publish: fn(&CollectionDescription) -> Result<SelectedContext<'_>>,
+        project: fn(&CapturedOperationalRead) -> Result<LocalSnapshotReport>,
+    },
+    Catalog {
+        project: CatalogProjection,
+        section: CatalogSection,
+        setting: SettingProjection,
+    },
 }
 
 static BUILTIN_READS: &[CaptureRegistration] = &[
@@ -92,7 +102,15 @@ fn meaning_key(source: &CollectionDescription) -> Result<Option<MeaningKey>> {
         .snapshot()
         .map(|header| header.dataset)
         .or_else(|| source.observation.paged_snapshot().map(|header| header.dataset));
-    let Some(dataset) = dataset else { return Ok(None) };
+    let Some(dataset) = dataset else {
+        // A selected snapshot's source cannot be repurposed as an unrelated history.
+        if BUILTIN_READS.iter().any(|registration| {
+            matches!(registration.meaning, ReadProjection::Selected { source: reserved, .. } if source.source == reserved)
+        }) {
+            return Err(culprit_model::locate_error!(DeliveryProblem::Integrity.error()));
+        }
+        return Ok(None);
+    };
     Ok(Some(MeaningKey {
         owner: source.target.engine(),
         stream: dataset.stream(),
@@ -144,7 +162,20 @@ impl<'a> DeclaredCapture<'a> {
 }
 
 pub(crate) fn check_declared_row(source: &CollectionDescription, record: &TelemetryRecord) -> Result<()> {
-    if let Some(read) = DeclaredCapture::from_description(source)?
+    let declared = DeclaredCapture::from_description(source)?;
+    if let Some(read) = &declared
+        && matches!(read.registration.meaning, ReadProjection::Selected { .. })
+    {
+        return read.check_record(record);
+    }
+    if matches!(record, TelemetryRecord::Operational(row) if matches!(row.body, crate::ObservationBody::DeclaredSample(_)))
+    {
+        return Err(culprit_model::locate_error!(
+            culprit_protocol::CollectionStop::InvalidPage.error(),
+            "telemetry.export.declared_sample_matches_source"
+        ));
+    }
+    if let Some(read) = declared
         && read.registration.plain_records
     {
         read.check_record(record)?;
@@ -152,14 +183,26 @@ pub(crate) fn check_declared_row(source: &CollectionDescription, record: &Teleme
     Ok(())
 }
 
+pub(crate) fn selected_publication(source: &CollectionDescription) -> Result<Option<SelectedContext<'_>>> {
+    let Some(read) = DeclaredCapture::from_description(source)? else { return Ok(None) };
+    let ReadProjection::Selected { publish, .. } = read.registration.meaning else { return Ok(None) };
+    publish(source).map(Some)
+}
+
 /// Only selected-report declarations can use this path. They do not populate a scan or imply scan coverage.
 pub(crate) fn project_selected_report(
     read: &CapturedOperationalRead,
-    requested: LocalCaptureAnalysisKind,
+    requested: Option<LocalCaptureAnalysisKind>,
 ) -> Result<Option<LocalSnapshotReport>> {
     let Some(declared) = DeclaredCapture::from_description(&read.description)? else { return Ok(None) };
-    let ReadProjection::Selected { kind, project } = declared.registration.meaning else { return Ok(None) };
-    if requested != kind {
+    let ReadProjection::Selected { kind, project, .. } = declared.registration.meaning else { return Ok(None) };
+    if requested.is_some_and(|requested| requested != kind)
+        || read
+            .description
+            .observation
+            .snapshot()
+            .is_none_or(|snapshot| !kind.accepts_snapshot_dataset(snapshot.dataset))
+    {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
     let owner = read.description.target.engine();
@@ -167,7 +210,7 @@ pub(crate) fn project_selected_report(
         .map_err(|_| culprit_model::locate_error!(DeliveryProblem::Integrity.error()))?;
     declared.check_description()?;
     let report = project(read)?;
-    if report.kind() != requested {
+    if report.kind() != kind {
         return Err(culprit_model::locate_error!(DeliveryProblem::Integrity.error()));
     }
     Ok(Some(report))

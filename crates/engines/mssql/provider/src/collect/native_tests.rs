@@ -112,7 +112,7 @@ async fn verify_trigger_metadata(pool: &Arc<Pool>) {
                     .await
                     .map_err(crate::read::ReadError::into_error)?;
                 rows.iter()
-                    .map(|row| culprit_mssql_knowledge::catalog::triggers::MssqlDmlTrigger::decode(row))
+                    .map(culprit_mssql_knowledge::catalog::triggers::MssqlDmlTrigger::decode)
                     .collect::<Result<Vec<_>>>()
             })
         })
@@ -275,19 +275,24 @@ async fn verify_partition_accounting(pool: &Arc<Pool>) {
 async fn verify_object_metadata(pool: &Arc<Pool>) {
     let mut reader = crate::read::ReadSession::application(pool.clone());
     let rows = reader
-        .query(&crate::recorded::select_sql(false), vec![crate::read::Parameter::Integer(10_001)], 10_001)
+        .query(
+            &culprit_mssql_knowledge::catalog::sql::objects(false),
+            vec![crate::read::Parameter::Integer(10_001)],
+            10_001,
+        )
         .await
         .map_err(crate::read::ReadError::into_error)
         .unwrap();
     let objects = rows
         .iter()
-        .map(|row| culprit_mssql_knowledge::catalog::objects::MssqlCatalogObject::decode(row))
+        .map(culprit_mssql_knowledge::catalog::objects::MssqlCatalogObject::decode)
         .collect::<Result<Vec<_>>>()
         .unwrap();
     let object = objects.iter().find(|object| object.name == "scan_fixture").unwrap();
     assert_eq!(object.native_type, "U");
     assert!(!object.modified_without_offset.ends_with('Z'));
-    let events = crate::recorded::changes(&mut reader, "2000-01-01T00:00:00Z").await.unwrap();
+    let events =
+        culprit_mssql_knowledge::catalog::reads::changes::changes(&mut reader, "2000-01-01T00:00:00Z").await.unwrap();
     assert!(events.iter().any(|event| event.title().render().contains("scan_fixture")));
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }

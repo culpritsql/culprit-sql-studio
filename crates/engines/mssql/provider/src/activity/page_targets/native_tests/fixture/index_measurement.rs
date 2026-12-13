@@ -1,12 +1,12 @@
 //! A round keeps one native counter reader through both endpoints and its confirmed close.
 use super::invalid;
 use crate::{
-    index_operations::{self, Layout},
     local_source::Context,
     read::{NativeRead, Parameter, ReadError},
 };
 use culprit_model::Result;
 use culprit_mssql_knowledge::catalog::index_operations::{MssqlIndexCounter, MssqlIndexOperations};
+use culprit_mssql_knowledge::catalog::reads::index_operations::{self, Layout};
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext, SourceShutdown};
 use std::collections::BTreeMap;
 
@@ -251,6 +251,7 @@ pub(super) async fn read_indexes<R: NativeRead>(reader: &mut R, layout: &Layout)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::read::SqlServerSession;
     use crate::{
         activity::page_targets::tests::boxed_context,
         index_operations::tests::{layout_row, row},
@@ -289,7 +290,10 @@ mod tests {
     }
 
     #[async_trait::async_trait]
-    impl NativeRead for Reader {
+    impl crate::read::SqlServerSession for Reader {
+        fn engine(&self) -> culprit_model::ResolvedEngine {
+            crate::conn::standalone_owner()
+        }
         async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
             let task = self.metrics.begin(sql);
             let result = self.inner.query(sql, parameters, limit).await;
@@ -309,6 +313,16 @@ mod tests {
                 generation + u64::from(self.reconnect_at.is_some_and(|at| self.inner.calls.len() >= at))
             })
         }
+        async fn close(&mut self) -> SourceShutdown {
+            if self.pause_close {
+                self.pause_close = false;
+                std::future::pending::<()>().await;
+            }
+            self.inner.close().await
+        }
+    }
+
+    impl NativeRead for Reader {
         fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
             if self.omit_metrics {
                 return None;
@@ -318,13 +332,6 @@ mod tests {
                 edit(&mut metrics);
             }
             Some(crate::SourceReadMetrics::unqualified(metrics, None))
-        }
-        async fn close(&mut self) -> SourceShutdown {
-            if self.pause_close {
-                self.pause_close = false;
-                std::future::pending::<()>().await;
-            }
-            self.inner.close().await
         }
     }
 

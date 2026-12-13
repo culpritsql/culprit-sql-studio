@@ -1,5 +1,6 @@
 //! Authority for selected-only native backup metadata. Media, restore and recovery operations are outside the read.
 
+pub mod reads;
 use std::collections::BTreeSet;
 
 use culprit_model::{
@@ -332,7 +333,7 @@ fn scope_matches_layout(scope: &MssqlBackupHistoryScope, layout: &BackupLayout) 
                     .is_some_and(|id| id.eq_ignore_ascii_case(&database.physical_guid))
         }
         (BackupAuthority::Msdb { database }, profile) => {
-            let observed_profile = if layout.version.edition == 8 {
+            let observed_profile = if layout.version.engine_edition().is_managed_instance() {
                 MssqlBackupHistoryProfile::ManagedInstanceMsdb
             } else {
                 MssqlBackupHistoryProfile::SqlServerMsdb

@@ -43,7 +43,7 @@ async fn original_node_attachment_is_idempotent_and_a_changed_same_identity_with
             .unwrap();
     snapshot.identity = None;
     for original in [read.clone(), read.clone()] {
-        CapturedScanEvidence::numa_nodes(original).unwrap().attach(&mut snapshot).unwrap();
+        mssql::NUMA_NODES.admit(owner, original).unwrap().attach(&mut snapshot).unwrap();
     }
     assert_eq!(culprit_core::facts::mssql::numa_nodes(&snapshot).len(), 1);
     let original = culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], &roster, owner).unwrap();
@@ -67,7 +67,7 @@ async fn original_node_attachment_is_idempotent_and_a_changed_same_identity_with
     );
     let mut changed = read;
     changed.read_complete = false;
-    assert!(CapturedScanEvidence::numa_nodes(changed.clone()).unwrap().attach(&mut snapshot).is_err());
+    assert!(mssql::NUMA_NODES.admit(owner, changed.clone()).unwrap().attach(&mut snapshot).is_err());
     culprit_core::facts::mssql::push_numa_node(&mut snapshot, RecordedOperationalRead::Captured { read: changed });
     let raw = culprit_core::facts::mssql::numa_nodes(&snapshot).clone();
     let report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();

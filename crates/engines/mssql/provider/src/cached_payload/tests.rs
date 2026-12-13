@@ -1,5 +1,7 @@
 use super::*;
 use crate::value::Val;
+use crate::{query_store::payload::Payload, value::Rec};
+use culprit_model::plan::PayloadUnavailable;
 
 #[test]
 fn native_payload_projection_delimits_reserved_and_embedded_delimiter_aliases() {

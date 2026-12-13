@@ -178,6 +178,36 @@ pub struct CatalogRow {
     pub has_definition: bool,
 }
 
+impl CatalogRow {
+    /// Bind one selected family row to its admitted database. Retained catalogs never carry private DDL.
+    pub fn bind(
+        &self,
+        kind: DefinitionKind,
+        database_oid: &str,
+    ) -> Result<culprit_model::catalog::NativeCatalogDefinition> {
+        use culprit_model::{
+            NativeIdentity,
+            catalog::{CatalogExpression, NativeCatalogDefinition},
+            plan::{DefinitionPayload, PayloadUnavailable},
+        };
+        if self.definition.is_some() {
+            return Err(invalid());
+        }
+        let definition = self.has_definition.then_some(CatalogExpression {
+            native_sha256: None,
+            payload: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+        });
+        let value = NativeCatalogDefinition {
+            identity: NativeIdentity::new(&self.native_id).qualified("database_oid", database_oid),
+            object_type: kind.object_type().into(),
+            properties: self.properties.clone(),
+            definition,
+            predicate: None,
+        };
+        value.is_valid().then_some(value).ok_or_else(invalid)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct SequenceRow {
@@ -614,31 +644,32 @@ pub fn archived_index_opclasses(
     )
 }
 
-pub fn resolve_index_columns(
+pub(crate) fn resolve_index_columns(
     table_oid: &str,
-    index_name: &str,
     key_nums: &[i32],
     key_count: usize,
     options: &[i32],
     expressions_md5: Option<&str>,
     col_names_by_oid: &std::collections::BTreeMap<(String, u32), String>,
 ) -> Option<(Vec<String>, Vec<String>)> {
-    if key_nums.is_empty() || key_nums.iter().any(|&attnum| attnum < 0) {
+    if !(1..=key_nums.len()).contains(&key_count)
+        || key_nums.iter().any(|&attnum| attnum < 0)
+        || key_nums[key_count..].contains(&0)
+        || options.len() != key_count
+    {
         return None;
     }
     let mut key_cols = Vec::new();
     let mut include_cols = Vec::new();
     for (pos, &attnum) in key_nums.iter().enumerate() {
         let col_name = if attnum == 0 {
-            match expressions_md5.filter(|s| !s.is_empty()) {
-                Some(md5) => format!("(expr:{md5}:{pos})"),
-                None => format!("(expr:{index_name}:{pos})"),
-            }
+            let digest = expressions_md5.filter(|value| !value.is_empty())?;
+            format!("(expr:{digest}:{pos})")
         } else {
             col_names_by_oid.get(&(table_oid.to_owned(), attnum as u32))?.clone()
         };
         if pos < key_count {
-            let desc = options.get(pos).is_some_and(|opt| (opt & 1) == 1);
+            let desc = (options[pos] & 1) == 1;
             key_cols.push(if desc { format!("{col_name} DESC") } else { col_name });
         } else {
             include_cols.push(col_name);
@@ -660,9 +691,45 @@ mod retained_index_tests {
             (("73".into(), 3), "unrelated".into()),
         ]);
         assert_eq!(
-            resolve_index_columns("42", "tenant_idx", &[1, 0, 2], 2, &[1, 0], Some("recorded"), &columns),
+            resolve_index_columns("42", &[1, 0, 2], 2, &[1, 0], Some("recorded"), &columns),
             Some((vec!["tenant_id DESC".into(), "(expr:recorded:1)".into()], vec!["amount".into()])),
         );
-        assert!(resolve_index_columns("42", "tenant_idx", &[3], 1, &[], None, &columns).is_none());
+        assert!(resolve_index_columns("42", &[3], 1, &[0], None, &columns).is_none());
+        assert!(resolve_index_columns("42", &[1], 1, &[], None, &columns).is_none());
+    }
+
+    #[test]
+    fn expression_keys_require_the_original_expression_identity() {
+        for digest in [None, Some("")] {
+            assert!(resolve_index_columns("42", &[0], 1, &[0], digest, &BTreeMap::new()).is_none());
+        }
+    }
+}
+
+#[cfg(test)]
+mod family_catalog_tests {
+    use culprit_model::{
+        NativeIdentity,
+        plan::{DefinitionPayload, PayloadUnavailable},
+    };
+
+    use super::{CatalogRow, DefinitionKind};
+
+    #[test]
+    fn catalog_binding_records_withholding_without_fabricating_a_digest() {
+        let row = CatalogRow {
+            native_id: "42:1".into(),
+            properties: [("column_name".into(), "status".into())].into(),
+            definition: None,
+            has_definition: true,
+        };
+        let bound = row.bind(DefinitionKind::Columns, "12").unwrap();
+        assert_eq!(bound.identity, NativeIdentity::new("42:1").qualified("database_oid", "12"));
+        assert_eq!(bound.object_type, "column");
+        let expression = bound.definition.unwrap();
+        assert!(expression.native_sha256.is_none());
+        assert_eq!(expression.payload, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
+        let private = CatalogRow { definition: Some("'private'".into()), ..row };
+        assert!(private.bind(DefinitionKind::Columns, "12").is_err());
     }
 }

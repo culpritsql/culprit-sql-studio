@@ -50,7 +50,7 @@ mod json;
 mod local_capture_actions;
 mod local_captures;
 #[cfg(feature = "collector")]
-pub use local_capture_actions::{LocalCaptureScan, ScanAttachment};
+pub use local_capture_actions::LocalCaptureScan;
 pub use local_captures::{
     AuthorizedLocalCaptureRequest, AuthorizedLocalCaptureScope, LocalActivityRead, LocalBlockingAnalysis,
     LocalCaptureAnalysisKind, LocalCaptureIdsTask, LocalCaptureReader, LocalCaptureRequest, LocalCaptureRoute,
@@ -64,6 +64,8 @@ pub use local_captures::{
     LocalCaptureById, LocalCaptureByIdRequest, LocalCaptureIdReader, LocalCaptureIdTask, OutboxCaptureReader,
     OutboxLocalCaptureReader,
 };
+#[cfg(feature = "collector")]
+pub use scan::captured::ScanAttachment;
 pub mod marks;
 pub mod native_logs;
 #[cfg(feature = "notify")]
@@ -819,7 +821,7 @@ pub(crate) fn capture_fixture_roster() -> std::sync::Arc<culprit_model::Roster> 
 #[cfg(test)]
 mod tests;
 
-fn ensure_source_quiet(provider: &dyn culprit_core::Provider) -> culprit_model::error::Result<()> {
+fn ensure_source_quiet(provider: &dyn culprit_core::ProviderReads) -> culprit_model::error::Result<()> {
     if provider.source_shutdown() == culprit_protocol::SourceShutdown::Unconfirmed {
         return Err(culprit_model::error_detail::CollectionStop::CancellationUnconfirmed.error());
     }

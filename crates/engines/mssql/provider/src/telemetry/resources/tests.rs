@@ -52,7 +52,7 @@ async fn paged_exports_validate_native_lookahead_and_verify_the_same_selection()
     assert!(next_cursor.is_none());
     assert!(source.recheck().await.unwrap());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    assert_eq!(source.session.closed, 1);
+    assert_eq!(source.read.session().closed, 1);
     assert_eq!(source.query_count(), 7);
 }
 
@@ -68,7 +68,7 @@ async fn invalid_native_lookahead_fails_the_page_without_advancing_the_pager() {
     assert!(source.read_page(TelemetryStream::ResourceSamples, None).await.is_err());
     assert_eq!(source.query_count(), 4);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    assert_eq!(source.session.closed, 1);
+    assert_eq!(source.read.session().closed, 1);
 }
 
 #[tokio::test]
@@ -158,7 +158,7 @@ async fn retiring_resource_description_requires_explicit_native_close() {
     assert!(tokio::time::timeout(std::time::Duration::from_millis(1), source.observe()).await.is_err());
     assert_eq!(source.query_count(), 1);
     assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
-    assert_eq!(source.session.closed, 1);
+    assert_eq!(source.read.session().closed, 1);
 }
 
 #[tokio::test]
@@ -175,6 +175,31 @@ async fn archive_pages_require_positive_primary_role_and_cannot_upgrade_unknown_
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
         assert_eq!(source.query_count(), 4);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
-        assert_eq!(source.session.closed, 1);
+        assert_eq!(source.read.session().closed, 1);
     }
+}
+
+#[tokio::test]
+async fn failed_resource_reobservation_retires_the_first_inventory_and_cursor() {
+    let mut source = single_row_pages(vec![
+        Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
+        Ok(vec![identity()]),
+        Ok(vec![inventory_row()]),
+        Ok(vec![row("2020-01-01T06:00:15Z"), row("2020-01-01T06:00:30Z")]),
+        Err(ReadError::Stopped(CollectionStop::TimedOut)),
+    ]);
+    source.observe().await.unwrap();
+    let ResourceHistoryPage::Page { next_cursor: Some(cursor), .. } =
+        source.read_page(TelemetryStream::ResourceSamples, None).await.unwrap()
+    else {
+        panic!("expected a paged result")
+    };
+    let error = source.observe().await.err().unwrap();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
+    let attempts = source.query_count();
+    assert!(source.read_page(TelemetryStream::ResourceSamples, Some(&cursor)).await.is_err());
+    assert!(source.read_page(TelemetryStream::ResourceSamples, None).await.is_err());
+    assert!(source.recheck().await.is_err());
+    assert_eq!(source.query_count(), attempts);
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }

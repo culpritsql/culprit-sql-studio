@@ -7,7 +7,8 @@ import tomllib
 
 from boundary_secret_macros import expand_item_catalogs
 from boundary_secret_types import (
-    PRELUDE, SYMBOL, Definition, Storage, Type, TypeScope, arguments, generic_header, matches, parameters, split_top_level, variable,
+    PRELUDE, SYMBOL, Definition, InferredWrappers, Storage, Type, TypeScope, arguments, generic_header,
+    matches, parameters, split_top_level, variable,
 )
 from boundary_rust import (
     BRACES, PARENTHESES, PATH, Module, RustNames, RustSources, after_balanced, comma_separated, containing_block, import_paths, mask_tokens, module_surface, path_parts,
@@ -561,23 +562,34 @@ class HolderCatalog:
         return {value for value in holders if value.name in self.definitions}
 
     def infer_holders(self, storage):
+        # Register every explicit slot and specialization before considering inferred arguments.
         storage.expand()
+        patterns = [value for value, _, _ in self.traits]
+        patterns.extend(value for implementations in self.witnesses.values() for value in implementations)
         holders = storage.reaching(self.seeds)
-        # A bounded parameter can retain a concrete implementor even where the constructor infers its type.
-        # Instantiate the stored parameter with each known holder implementing its declared workspace interfaces.
+        wrappers = InferredWrappers(storage, patterns, holders)
+        examined = set()
         while True:
-            for owner, bounds in self.bounds.items():
-                definition = self.definitions[owner]
-                for index, (_, param) in enumerate(definition.parameters):
-                    constraints = [t for t in bounds.get(param, ()) if t[0] != "<external>"]
-                    if not constraints:
-                        continue
-                    for holder in holders:
-                        if all(any(storage.matches(w, holder) for w in self.witnesses[t]) for t in constraints):
-                            args = list(definition.defaults)
-                            args[index] = holder
-                            storage.register(Type(owner, tuple(args)))
+            canonical = {storage.canonical(holder) for holder in holders}
+            fresh = [holder for holder in holders - examined
+                     if not wrappers.repeats(storage.canonical(holder), canonical)]
+            self.infer_arguments(storage, fresh)
             if not storage.pending:
                 return holders
+            examined.update(holders)
             storage.expand()
             holders = storage.reaching(self.seeds)
+
+    def infer_arguments(self, storage, holders):
+        # A bounded parameter can retain a concrete implementor even where its constructor infers the type.
+        for owner, bounds in self.bounds.items():
+            definition = self.definitions[owner]
+            for index, (_, param) in enumerate(definition.parameters):
+                constraints = [t for t in bounds.get(param, ()) if t[0] != "<external>"]
+                if not constraints:
+                    continue
+                for holder in holders:
+                    if all(any(storage.matches(w, holder) for w in self.witnesses[t]) for t in constraints):
+                        args = list(definition.defaults)
+                        args[index] = holder
+                        storage.register(Type(owner, tuple(args)))

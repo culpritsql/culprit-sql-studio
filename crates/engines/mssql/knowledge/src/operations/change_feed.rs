@@ -132,7 +132,9 @@ pub enum MssqlChangeFeedData {
 impl MssqlChangeFeedData {
     pub fn is_valid(&self) -> bool {
         match self {
-            Self::Availability(value) => value.native_major > 0 && matches!(value.native_edition, 2 | 3 | 4 | 5 | 8),
+            Self::Availability(value) => {
+                value.native_major > 0 && crate::platform::CATALOG_EDITIONS.contains(&value.native_edition)
+            }
             Self::ScanSession(row) => {
                 [&row.started_without_offset, &row.ended_without_offset, &row.processed_commit_without_offset]
                     .into_iter()

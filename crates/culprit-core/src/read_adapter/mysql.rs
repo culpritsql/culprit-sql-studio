@@ -24,7 +24,7 @@ use culprit_mysql_knowledge::{
     digest_history::{DigestCounters, DigestDefinition},
     frozen_capture::{FrozenCapture, InstanceCapture},
     paged_capture::{MysqlPagedHeader, MysqlSettingsFrame, MysqlSnapshotKind, MysqlSnapshotRow},
-    read_request::{BlockingRequest, CaptureSelection, ReadDeclaration, ReadKind, ReadPurpose},
+    read_request::{BlockingRequest, CaptureSelection, ReadDeclaration, ReadKind},
     reads::sources,
     request_work::{MysqlCurrentRequestRead, MysqlProgress, valid_current_request_read},
     resource_discovery::{DiscoveredInstance, InstanceRead},
@@ -34,8 +34,9 @@ use culprit_mysql_knowledge::{
     group_replication::MYSQL_GROUP_REPLICATION_SOURCE, jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE,
     thread_pool::MARIADB_THREAD_POOL_GROUPS,
 };
+use culprit_protocol::SnapshotRecord;
 use culprit_protocol::{CollectionTarget, SourcePartition};
-use culprit_read::{ClientReadMetrics, NativePagedCapture, SnapshotRecord};
+use culprit_read::{ClientReadMetrics, NativePagedCapture};
 
 pub fn prepare_mysql_capture(
     request: &CollectionRequest,
@@ -56,20 +57,8 @@ pub fn prepare_mysql_capture(
             )
         })?;
     let mut request = request.clone();
-    request.budget = request.budget.intersection(&declaration.budget);
-    request.budget.validate()?;
+    request.budget = declaration.capture_budget(&request.budget)?;
     let selection = mysql_capture_selection(&request, declaration.kind, database)?;
-    if matches!(
-        declaration.kind,
-        ReadKind::Activity
-            | ReadKind::DeadlockHistory
-            | ReadKind::Blocking
-            | ReadKind::MetadataLocks
-            | ReadKind::CurrentRequestWork
-            | ReadKind::Jobs
-    ) {
-        request.budget = (declaration.clamp)(&request.budget);
-    }
     Ok((selection, request))
 }
 
@@ -121,7 +110,7 @@ fn mysql_capture_selection(
             }
             capture
         }
-        ReadKind::Snapshot(kind) => {
+        ReadKind::Snapshot(recipe) => {
             request.subject.require_database()?;
             database()?;
             if !matches!(
@@ -130,24 +119,10 @@ fn mysql_capture_selection(
             ) {
                 return Err(culprit_read::invalid_source());
             }
-            CaptureSelection::Paged(kind)
+            CaptureSelection::Paged(recipe.snapshot_kind())
         }
-        kind @ (ReadKind::NativeFailures
-        | ReadKind::SessionMemory
-        | ReadKind::GroupReplication
-        | ReadKind::Galera
-        | ReadKind::ThreadPool) => {
-            let (dataset, read) = match kind {
-                ReadKind::NativeFailures => (SnapshotDataset::NativeFailures, InstanceRead::NativeFailures),
-                ReadKind::SessionMemory => {
-                    (SnapshotDataset::Mysql(MysqlDataset::SessionMemory), InstanceRead::SessionMemory)
-                }
-                ReadKind::GroupReplication => {
-                    (SnapshotDataset::Mysql(MysqlDataset::GroupReplication), InstanceRead::GroupReplication)
-                }
-                ReadKind::Galera => (SnapshotDataset::Mysql(MysqlDataset::Galera), InstanceRead::Galera),
-                _ => (SnapshotDataset::Operational, InstanceRead::ThreadPool),
-            };
+        ReadKind::Instance(read) => {
+            let dataset = mysql_instance_dataset(read);
             let resource = match &request.subject {
                 CollectionSubject::Shared { resource }
                     if request.selection == CollectionSelection::plain_snapshot(dataset)
@@ -248,13 +223,9 @@ pub fn mysql_read_selector(kind: ReadKind) -> crate::telemetry::RecipeSelector {
         DeadlockHistory => RecipeSelector::Collection(TelemetryCollection::DeadlockHistory),
         CurrentRequestWork => RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork),
         RuntimeDistributions => snapshot(SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions)),
-        NativeFailures => snapshot(SnapshotDataset::NativeFailures),
+        Instance(read) => snapshot(mysql_instance_dataset(read)),
         Jobs => snapshot(SnapshotDataset::Jobs),
-        SessionMemory => snapshot(SnapshotDataset::Mysql(MysqlDataset::SessionMemory)),
-        GroupReplication => snapshot(SnapshotDataset::Mysql(MysqlDataset::GroupReplication)),
-        Galera => snapshot(SnapshotDataset::Mysql(MysqlDataset::Galera)),
-        ThreadPool => snapshot(SnapshotDataset::Operational),
-        Snapshot(kind) => snapshot(mysql_snapshot_dataset(kind)),
+        Snapshot(recipe) => snapshot(mysql_snapshot_dataset(recipe.snapshot_kind())),
     }
 }
 
@@ -262,53 +233,29 @@ pub fn mysql_read_subject(kind: ReadKind) -> crate::telemetry::RecipeSubject {
     use crate::telemetry::RecipeSubject;
     use culprit_model::identity::SharedResourceKind;
     match kind {
-        ReadKind::NativeFailures
-        | ReadKind::SessionMemory
-        | ReadKind::GroupReplication
-        | ReadKind::Galera
-        | ReadKind::ThreadPool => RecipeSubject::Shared(SharedResourceKind::Instance),
+        ReadKind::Instance(_) => RecipeSubject::Shared(SharedResourceKind::Instance),
         _ => RecipeSubject::Database,
     }
 }
 
-/// Qualify both ends of a native capture. The driver owns its template signature and the host owns binding bytes.
-pub fn mysql_host_read_signature(driver: &str, installer: &'static str) -> String {
-    culprit_protocol::declared_read_fingerprint(
-        &[("mysql-native-reader", driver)],
-        &[],
-        [
-            installer,
-            include_str!("../read_adapter/paged.rs"),
-            include_str!("../read_adapter/frozen.rs"),
-            include_str!("../read_adapter/mysql.rs"),
-            include_str!("../read_adapter/snapshot.rs"),
-            include_str!("../read_adapter/profile.rs"),
-            include_str!("../telemetry/snapshot_acquisition.rs"),
-            include_str!("../telemetry/settings.rs"),
-            include_str!("../telemetry/settings/context.rs"),
-            include_str!("../telemetry/settings/mysql.rs"),
-        ],
-    )
-}
-
+/// Only grant built-in admission when this declaration's native statements can be fingerprinted.
 pub fn mysql_read_catalog(
     declarations: &[ReadDeclaration],
     component: culprit_model::ComponentVersion,
-    signature: &str,
+    signature: impl Fn(&ReadDeclaration) -> Result<String>,
 ) -> Vec<crate::telemetry::RecipeDescriptor> {
-    use crate::telemetry::{BuiltinRecipeSafety, RecipeAdmission, RecipeDescriptor, RecipePurpose};
+    use crate::telemetry::{BuiltinRecipeSafety, RecipeAdmission, RecipeDescriptor};
     declarations
         .iter()
         .map(|declaration| {
             let id = declaration.id;
             let version = declaration.version;
-            let purpose = match declaration.purpose {
-                ReadPurpose::Baseline => RecipePurpose::Baseline,
-                ReadPurpose::Investigation => RecipePurpose::Investigation,
-            };
+            let purpose = declaration.purpose;
             let selector = mysql_read_selector(declaration.kind);
             let budget = &declaration.budget;
-            let admission = if declaration.kind.profile(declaration.id) {
+            let admission = if declaration.kind.profile(declaration.id)
+                && let Ok(templates_sha256) = signature(declaration)
+            {
                 RecipeAdmission::BuiltinSafety(Box::new(BuiltinRecipeSafety {
                     id: format!("{id}.mysql84-mariadb118-safety"),
                     version: 1,
@@ -317,7 +264,7 @@ pub fn mysql_read_catalog(
                     purpose,
                     selector: selector.clone(),
                     component: component.clone(),
-                    templates_sha256: signature.into(),
+                    templates_sha256,
                     budget: budget.clone(),
                 }))
             } else {
@@ -339,7 +286,9 @@ pub fn mysql_read_catalog(
 pub fn mysql_profile_selectors(declarations: &[ReadDeclaration]) -> Vec<crate::telemetry::RecipeSelector> {
     declarations
         .iter()
-        .filter(|declaration| declaration.purpose == ReadPurpose::Baseline && declaration.kind.profile(declaration.id))
+        .filter(|declaration| {
+            declaration.purpose == culprit_protocol::RecipePurpose::Baseline && declaration.kind.profile(declaration.id)
+        })
         .map(|declaration| mysql_read_selector(declaration.kind))
         .collect()
 }
@@ -348,11 +297,7 @@ pub fn mysql_catalog_verifies(
     expected: &crate::telemetry::BuiltinRecipeSafety,
     catalog: &[crate::telemetry::RecipeDescriptor],
 ) -> bool {
-    use crate::telemetry::RecipeAdmission;
-    catalog.iter().any(|recipe| {
-        expected.matches_recipe(recipe)
-            && matches!(&recipe.admission, RecipeAdmission::BuiltinSafety(selected) if selected.as_ref() == expected)
-    })
+    catalog.iter().any(|recipe| expected.matches_registered_recipe(recipe))
 }
 
 pub fn prepare_mysql_profile(
@@ -374,13 +319,13 @@ pub fn prepare_mysql_profile(
                 && mysql_read_selector(declaration.kind) == admission.selector()
         })
         .ok_or_else(|| CollectionStop::InvalidPage.error())?;
-    if matches!(declaration.kind, ReadKind::Snapshot(MysqlSnapshotKind::Settings)) {
+    if declaration.kind.is_settings() {
         request.validate()?;
         if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Settings) {
             return Err(CollectionStop::InvalidPage.error());
         }
     }
-    if (declaration.clamp)(&request.budget) != request.budget {
+    if declaration.kind.clamp(&request.budget) != request.budget {
         return Err(CollectionStop::InvalidPage.error());
     }
     let guard = super::SourceProfileGuard::new(request, admission)?;
@@ -402,25 +347,24 @@ pub fn mysql_instance_discovery_budget(
     Ok(&request.budget)
 }
 
+fn mysql_instance_dataset(read: InstanceRead) -> SnapshotDataset {
+    match read {
+        InstanceRead::NativeFailures => SnapshotDataset::NativeFailures,
+        InstanceRead::SessionMemory => SnapshotDataset::Mysql(MysqlDataset::SessionMemory),
+        InstanceRead::GroupReplication => SnapshotDataset::Mysql(MysqlDataset::GroupReplication),
+        InstanceRead::Galera => SnapshotDataset::Mysql(MysqlDataset::Galera),
+        InstanceRead::ThreadPool => SnapshotDataset::Operational,
+    }
+}
+
 pub fn bind_mysql_instance(
     request: &crate::telemetry::ResourceDiscoveryRequest,
     instance: DiscoveredInstance,
 ) -> Result<Vec<crate::telemetry::CollectionResource>> {
     use crate::telemetry::{CollectionResource, TelemetryCollection};
 
-    let collections = instance
-        .reads
-        .into_iter()
-        .map(|read| {
-            TelemetryCollection::Snapshot(match read {
-                InstanceRead::NativeFailures => SnapshotDataset::NativeFailures,
-                InstanceRead::SessionMemory => SnapshotDataset::Mysql(MysqlDataset::SessionMemory),
-                InstanceRead::GroupReplication => SnapshotDataset::Mysql(MysqlDataset::GroupReplication),
-                InstanceRead::Galera => SnapshotDataset::Mysql(MysqlDataset::Galera),
-                InstanceRead::ThreadPool => SnapshotDataset::Operational,
-            })
-        })
-        .collect();
+    let collections =
+        instance.reads.into_iter().map(|read| TelemetryCollection::Snapshot(mysql_instance_dataset(read))).collect();
     let resources =
         vec![CollectionResource { identity: instance.identity, collections, observed_at: instance.observed_at }];
     request.validate_result(&resources)?;

@@ -107,7 +107,15 @@ async fn capture_with_profile<R: NativeRead>(
         .and_then(|profile| profile.builtin_policy())
         .map(super::super::builtin_safety::validated_major)
         .transpose();
-    let read = native_capture::capture(reader, host, port, selection, guard.as_ref(), required_major).await?;
+    let read = native_capture::capture(
+        reader,
+        host,
+        port,
+        selection,
+        guard.as_ref().map(|guard| guard as &dyn culprit_protocol::text_query::ReadBinding),
+        required_major,
+    )
+    .await?;
     culprit_core::read_adapter::bind_postgres_blocking(read, request)
 }
 #[cfg(test)]

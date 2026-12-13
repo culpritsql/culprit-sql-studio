@@ -42,6 +42,7 @@ jobs:
           python3 -B -m unittest discover -s dev -p test_mysql_replication_fixture.py
           python3 -B -m unittest discover -s dev -p test_check_boundaries.py
           python3 -B -m unittest discover -s dev -p test_generated_bindings.py
+          python3 -B -m unittest discover -s dev -p test_browser_builders.py
           python3 -B -m unittest discover -s .github/scripts -p 'test_*.py'
           python3 dev/catalog.py stale --check
           python3 -B dev/catalog.py ownership --check
@@ -410,12 +411,17 @@ jobs:
 
   e2e:
     name: Interface (browser)
+    needs: wasm
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - name: Reuse the standalone editor package tested in Chromium
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: standalone-wasm-prerequisite
       - name: Configure the Ubuntu package mirror
         run: sudo python3 .github/scripts/configure_ubuntu_mirror.py
       - name: UI packages and the browser

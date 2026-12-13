@@ -1,5 +1,7 @@
 //! Actual catalog shape only: two-row indexed view, same reader/SQL/decoder, no wait, benefit or cost claim.
 use super::*;
+use culprit_mssql_knowledge::catalog::indexes::MssqlIndexSnapshot;
+use culprit_mssql_portable::reports::catalog::{MssqlIndexParentKind, MssqlIndexUsage};
 const CONTROL_COMMANDS: usize = 5;
 const INDEXED_VIEW_OPTIONS: &str = "SET ANSI_NULLS ON;SET ANSI_PADDING ON;SET ANSI_WARNINGS ON;SET ARITHABORT ON;SET CONCAT_NULL_YIELDS_NULL ON;SET QUOTED_IDENTIFIER ON;SET NUMERIC_ROUNDABORT OFF;";
 #[tokio::test]

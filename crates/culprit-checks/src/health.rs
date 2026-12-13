@@ -69,14 +69,19 @@ pub fn signal_grade<'a>(
     }
     let (severity, title) =
         findings.fold((None, None), |(max, first), (severity, title)| (max.max(Some(severity)), first.or(Some(title))));
-    let status = match severity {
-        Some(Severity::High) => SignalStatus::Bad,
-        Some(Severity::Medium) => SignalStatus::Watch,
-        _ if value == 0.0 => SignalStatus::Good,
-        _ => SignalStatus::Info,
-    };
+    let baseline = if value == 0.0 { SignalStatus::Good } else { SignalStatus::Info };
+    let status = finding_status(severity, baseline);
     let healthy = title.map(str::to_owned).or_else(|| cleanup.then(|| t!("health.cleanup_holder")));
     Some((status, healthy))
+}
+
+/// Only a material finding upgrades a measured signal to a warning.
+pub(crate) fn finding_status(severity: Option<Severity>, baseline: SignalStatus) -> SignalStatus {
+    match severity {
+        Some(Severity::High) => SignalStatus::Bad,
+        Some(Severity::Medium) => SignalStatus::Watch,
+        _ => baseline,
+    }
 }
 
 /// Normalize counter explanations, measurement scopes, labels, and queue grades on pressure signals
@@ -96,6 +101,7 @@ pub fn normalize_pressure_signals(
     }
     let counted = uptime_hours.is_some_and(|h| h >= RATE_MIN_HOURS);
     for s in signals {
+        s.render_messages();
         let rule = find_rule(&s.key);
         if let Some(label_key) = rule.and_then(|rule| rule.label) {
             let label = Message::catalog(label_key, &[]);

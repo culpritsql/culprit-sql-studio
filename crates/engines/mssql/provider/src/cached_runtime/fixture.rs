@@ -1,6 +1,7 @@
 //! Native result rows shared by the decoder and scripted cache reader.
-use super::{CachedRuntimeMetric, STATISTICS, native_suffix};
+use super::{STATISTICS, native_suffix};
 use crate::value::{Rec, Val};
+use culprit_mssql_knowledge::plan_cache::runtime::CachedRuntimeMetric;
 
 pub(crate) fn row() -> Rec {
     let context = crate::grants::fixture::row();

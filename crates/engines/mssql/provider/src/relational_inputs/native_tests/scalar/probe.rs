@@ -258,6 +258,7 @@ impl Probe {
         }
     }
 
+    #[cfg(feature = "native-test-support")]
     pub(super) fn native_work(&self) -> NativeWork {
         self.native_work.clone()
     }

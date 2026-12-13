@@ -448,6 +448,7 @@ fn snapshot_base_assesses_tables_statistics_foreign_keys_pressure_settings_deadl
             healthy: None,
             status: SignalStatus::Good,
             measurement_scope: None,
+            healthy_message: None,
             label_message: culprit_model::i18n::Message::from("Fixture signal"),
         }],
         files: vec![FileIo {

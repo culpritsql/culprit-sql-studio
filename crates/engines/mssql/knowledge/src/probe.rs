@@ -1,5 +1,6 @@
 //! Interpret SQL Server probe rows and their permission and Query Store evidence.
-use crate::platform::{Deployment, ENGINE_EDITION_AZURE_SQL_DATABASE, supports_current_type_schema};
+pub mod reads;
+use crate::platform::{Deployment, ENGINE_EDITION_AZURE_SQL_DATABASE, PlatformCapabilities};
 use crate::query_store::QueryStoreReadMode;
 use crate::row::NativeRow;
 use culprit_model::{
@@ -105,9 +106,8 @@ pub fn query_store_read_error(error: Error) -> Error {
 #[derive(Clone, Debug)]
 pub struct Probe {
     pub version: String,
-    pub major: u32,
+    pub capabilities: PlatformCapabilities,
     pub edition: String,
-    pub engine_edition: i64,
     pub database: String,
     pub data_bytes: Option<f64>,
     pub can_view_database_state: Option<bool>,
@@ -118,34 +118,33 @@ pub struct Probe {
     pub user: String,
     pub started_at: Option<String>,
     pub query_store: QueryStoreProbe,
-    pub deployment: Deployment,
 }
 
 impl Probe {
     pub fn is_azure_sql_database(&self) -> bool {
-        matches!(self.deployment, Deployment::AzureSqlDatabase | Deployment::AzureHyperscale)
+        matches!(self.capabilities.deployment, Deployment::AzureSqlDatabase | Deployment::AzureHyperscale)
     }
 
     pub fn platform(&self) -> Option<culprit_model::Platform> {
-        self.deployment.display_platform()
+        self.capabilities.deployment.display_platform()
     }
 
     pub fn product(&self) -> String {
         if self.is_azure_sql_database() {
             return "Azure SQL Database".into();
         }
-        if self.deployment == Deployment::ManagedInstance {
+        if self.capabilities.deployment == Deployment::ManagedInstance {
             return "Azure SQL Managed Instance".into();
         }
-        match self.major {
-            17 => "SQL Server 2025".into(),
-            16 => "SQL Server 2022".into(),
-            15 => "SQL Server 2019".into(),
-            14 => "SQL Server 2017".into(),
-            13 => "SQL Server 2016".into(),
-            12 => "SQL Server 2014".into(),
-            0 => "SQL Server".into(),
-            n => t!("provider.mssql.product.version", version = n.to_string()),
+        match self.capabilities.major {
+            Some(17) => "SQL Server 2025".into(),
+            Some(16) => "SQL Server 2022".into(),
+            Some(15) => "SQL Server 2019".into(),
+            Some(14) => "SQL Server 2017".into(),
+            Some(13) => "SQL Server 2016".into(),
+            Some(12) => "SQL Server 2014".into(),
+            None => "SQL Server".into(),
+            Some(n) => t!("provider.mssql.product.version", version = n.to_string()),
         }
     }
 
@@ -165,16 +164,18 @@ impl Probe {
     /// Current table-type projection uses JSON grammar introduced by SQL Server 2016. Managed Azure variants
     /// expose that grammar independently of the boxed product major version. This says nothing about permissions.
     pub fn supports_current_type_schema(&self) -> bool {
-        supports_current_type_schema(self.engine_edition, self.major)
+        self.capabilities.supports_current_type_schema()
     }
 
     /// The exact statement an administrator should run to unlock the monitoring views.
     pub fn grant_hint(&self) -> String {
-        monitoring_grant(self.engine_edition, self.major, &self.login, &self.user)
+        self.monitoring_action()
+            .render(AdviceDisclosure::Granted, PROFILE.dialect(), PROFILE.grammar())
+            .unwrap_or_else(|_| "…".into())
     }
 
     pub fn monitoring_action(&self) -> AdviceSql {
-        monitoring_action(self.engine_edition, self.major, &self.login, &self.user)
+        monitoring_action(self.capabilities.edition.code(), self.capabilities.major, &self.login, &self.user)
     }
 
     pub fn query_store_readable(&self) -> bool {
@@ -187,16 +188,19 @@ pub fn permission_unknown(permission: &'static str) -> Message {
 }
 
 pub fn monitoring_grant(edition: i64, major: u32, login: &str, user: &str) -> String {
-    monitoring_action(edition, major, login, user)
+    monitoring_action(edition, Some(major), login, user)
         .render(AdviceDisclosure::Granted, PROFILE.dialect(), PROFILE.grammar())
         .unwrap_or_else(|_| "…".into())
 }
 
-fn monitoring_action(edition: i64, major: u32, login: &str, user: &str) -> AdviceSql {
+fn monitoring_action(edition: i64, major: Option<u32>, login: &str, user: &str) -> AdviceSql {
     if edition == ENGINE_EDITION_AZURE_SQL_DATABASE {
         return grant(advice::GRANT_VIEW_DATABASE, user);
     }
-    grant(if major >= 16 { advice::GRANT_VIEW_PERFORMANCE } else { advice::GRANT_VIEW_SERVER }, login)
+    grant(
+        if major.is_some_and(|major| major >= 16) { advice::GRANT_VIEW_PERFORMANCE } else { advice::GRANT_VIEW_SERVER },
+        login,
+    )
 }
 
 /// What a login can be expected to read, before collecting anything.
@@ -285,6 +289,10 @@ pub fn server_info(
         capabilities,
         missing,
     }
+}
+
+pub fn permission_hint() -> String {
+    culprit_model::t!("provider.mssql.error.permission.hint")
 }
 
 #[cfg(test)]

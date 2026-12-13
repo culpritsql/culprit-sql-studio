@@ -39,6 +39,39 @@ def mask_tokens(text, *, literals=False):
     return "".join(pieces) + text[pos:]
 
 
+def rust_ascii_string(literal):
+    if literal.startswith("r"):
+        return literal.split('"', 1)[1].rsplit('"', 1)[0]
+
+    # Decode Rust escapes that can spell ASCII key names and skip escaped line endings.
+    def decode(match):
+        if digits := match[1] or match[2]:
+            return chr(int(digits.replace("_", ""), 16))
+        return "" if match[0][1:].startswith(("\n", "\r\n")) else match[0]
+
+    return re.sub(r"\\(?:x([0-9a-fA-F]{2})|u\{([0-9a-fA-F_]+)\}|\r?\n[ \t\r\n]*|.)",
+                  decode, literal[1:-1])
+
+
+def rust_string_literals(code):
+    """Keep strings and Rust literal concatenations with their source locations."""
+    if "concat" in code:
+        syntax = mask_tokens(code, literals=True)
+        ranges = []
+        for call in re.finditer(r"\bconcat\s*!\s*\(", syntax):
+            if ranges and call.start() < ranges[-1][1]:
+                continue
+            end = after_balanced(syntax, call.end(), PARENTHESES, "(")
+            pieces = RUST_TOKENS.finditer(code, call.end(), end)
+            yield call.start(), "".join(rust_ascii_string(piece[0].removeprefix("b")) for piece in pieces)
+            ranges.append((call.start(), end))
+        code = blank_ranges(code, ranges)
+    for token in RUST_TOKENS.finditer(code):
+        spelling = token[0].removeprefix("b")
+        if spelling.startswith(('"', 'r')):
+            yield token.start(), rust_ascii_string(spelling)
+
+
 def comma_separated(body):
     start = depth = 0
     for token in re.finditer(r"->|[,(){}<>\[\]]", body):
@@ -345,6 +378,20 @@ class RustSources:
                 name = parts[:-1] if parts[-1] == "mod" else parts
                 self.modules[path] = modules_in_file(path, name, body, mask_tokens(body, literals=True))
 
+    def library_sources(self, crate):
+        """Follow the declared library, including modules outside its source directory."""
+        if not crate.is_dir():
+            return
+        manifest = crate / "Cargo.toml"
+        spec = tomllib.loads(manifest.read_text()) if manifest.is_file() else {}
+        library = crate / spec.get("lib", {}).get("path", "src/lib.rs")
+        self.load_crate(crate)
+        modules = self.target_modules.get((crate, library), ())
+        if self.strict and not modules:
+            raise RuntimeError(f"no library target in {crate}")
+        for path in sorted({module.path for module in modules}):
+            yield path, self.read(path).code
+
     def under(self, directory):
         crates = self.root / "crates"
         if directory == crates:
@@ -368,7 +415,11 @@ class RustSources:
 def import_paths(tree, prefix=""):
     """Expand use trees into (path, local binding), including grouped self and globs."""
     for _, branch in comma_separated(tree):
-        group, brace, nested = branch.strip().partition("{")
+        branch = branch.strip()
+        if not branch:
+            # Only an explicit self imports the prefix of a group.
+            continue
+        group, brace, nested = branch.partition("{")
         if brace:
             yield from import_paths(nested.rsplit("}", 1)[0], prefix + group)
         else:

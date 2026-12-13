@@ -43,7 +43,7 @@ pub(crate) fn row(wait_capture: bool, capture_policy: bool) -> Rec {
 #[test]
 fn each_complete_dynamic_select_has_real_monitoring_provenance_before_literal_escaping() {
     let statements = std::cell::RefCell::new(Vec::new());
-    let ordinary = options::query("", "", super::super::layout::columns!(), |statement| {
+    let ordinary = options::query("", "", super::super::layout::COLUMNS, |statement| {
         let marked = crate::statement_origin::monitoring_batch(statement);
         statements.borrow_mut().push(marked.clone());
         marked
@@ -57,7 +57,7 @@ fn each_complete_dynamic_select_has_real_monitoring_provenance_before_literal_es
         let provenance = crate::statement_origin::read(&native_flags, Some(&inner));
         assert_eq!(provenance.origin, StatementOrigin::CulpritMonitoring);
         assert!(provenance.template_id.is_some());
-        let comments = culprit_model::sql::lexer::block_comments_for_grammar(&inner, crate::native_owner().grammar())
+        let comments = culprit_model::sql::lexer::block_comments_for_grammar(&inner, crate::DRIVER.owner().grammar())
             .unwrap()
             .unwrap();
         assert!(comments.contains(&crate::statement_origin::MONITORING_QUERY_MARKER));

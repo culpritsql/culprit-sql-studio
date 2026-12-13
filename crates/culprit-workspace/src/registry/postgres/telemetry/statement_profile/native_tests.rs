@@ -213,4 +213,4 @@ async fn owned_counter_caller_five_and_retirement_never_repair_incomplete_native
     assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
 }
 
-use culprit_core::Provider as _;
+use culprit_core::ProviderReads as _;

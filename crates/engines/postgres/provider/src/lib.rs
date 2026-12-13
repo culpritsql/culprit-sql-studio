@@ -1,58 +1,60 @@
 //! Postgres provider for Culprit: read-only snapshots from the statistics views, plans via EXPLAIN, live sessions.
 
 pub mod capture;
-mod catalog;
 mod collect;
 pub(crate) use culprit_pgwire_host::connect;
-mod deadlocks;
 pub(crate) use culprit_pgwire_host::generic;
+use culprit_postgres_knowledge::reads::locks;
+#[cfg(test)]
+mod cleanup;
 mod jobs;
 mod memory;
-mod native;
 use culprit_postgres_knowledge::plan_capture as native_plan;
+use culprit_postgres_knowledge::probe;
+#[cfg(any(test, feature = "native-test-support"))]
+use culprit_postgres_knowledge::reads::catalog;
+use culprit_postgres_knowledge::reads::pressure;
+use culprit_postgres_knowledge::reads::{native, recorded};
 pub use native_plan::PostgresPlan;
-mod operations;
-mod pressure;
-mod probe;
 mod progress;
 mod read;
-mod recorded;
 pub(crate) mod rows {
+    #[cfg(any(test, feature = "native-test-support"))]
     pub(crate) use culprit_pgwire::rows::Row;
     #[cfg(any(test, feature = "native-test-support"))]
     pub(crate) use culprit_pgwire::rows::tagged;
     #[cfg(test)]
-    pub(crate) use culprit_pgwire_host::rows::iso;
-    pub(crate) use culprit_pgwire_host::rows::{query, quote_ident_for};
+    pub(crate) use culprit_pgwire_host::rows::query;
+    #[cfg(any(test, feature = "native-test-support"))]
+    pub(crate) use culprit_postgres_knowledge::family::quote_ident_for;
 
     #[cfg(any(test, feature = "native-test-support"))]
     pub(crate) fn quote_ident(name: &str) -> String {
         quote_ident_for(&culprit_postgres_portable::PROFILE, name).unwrap_or_else(|_| "…".to_owned())
     }
 }
+pub mod safety;
 mod sessions;
-mod signals;
 pub mod sources;
 pub use culprit_postgres_knowledge::native_failures::structured_logs;
-mod tables;
+use culprit_postgres_knowledge::plan_tables as tables;
 mod telemetry;
-mod timescale;
 mod trust;
 mod wire;
 mod workload;
 
 use culprit_model::snapshot_options::SnapshotOptions;
 use culprit_model::{
-    ComponentVersion, Environment, Error, ResolvedEngine, Result, Roster, ServerInfo, SessionAction,
+    ComponentVersion, Environment, Error, ResolvedEngine, Result, ServerInfo, SessionAction,
     interactive::{ExplainMode, ResultSet},
     limits::OBSERVE_TIMEOUT,
     t,
 };
 use culprit_pgwire_host::{COLLECTOR, Connector, INTERACTIVE, SqlExecutor};
 use culprit_postgres_knowledge::backend_activity::LiveSessions;
-use culprit_protocol::{Session, SessionActionOutcome, SessionActionTarget};
+pub use culprit_postgres_knowledge::statements::workload::{leading_keyword, plannable};
+use culprit_protocol::{SessionActionOutcome, SessionActionTarget};
 use culprit_protocol::{SourceShutdown, connection::ConnectionSpec};
-pub use workload::{leading_keyword, plannable};
 
 /// Identity of this crate's collector and native-plan parser, including a build revision when supplied.
 pub fn component_version() -> ComponentVersion {
@@ -63,21 +65,11 @@ pub fn component_version() -> ComponentVersion {
     )
 }
 
-fn native_roster() -> Roster {
-    Roster::new([&culprit_postgres_portable::PROFILE], &[&culprit_postgres_portable::ID])
-        .expect("one native profile has one engine id")
-}
-
-fn native_owner() -> ResolvedEngine {
-    static OWNER: std::sync::OnceLock<ResolvedEngine> = std::sync::OnceLock::new();
-    *OWNER.get_or_init(|| {
-        native_roster().require(&culprit_postgres_portable::ID).expect("the native profile admits its own id")
-    })
-}
+static DRIVER: culprit_read::DriverProfile = culprit_read::DriverProfile::new(&culprit_postgres_portable::PROFILE);
 
 #[cfg(test)]
 fn fixture_owner() -> ResolvedEngine {
-    native_owner()
+    DRIVER.owner()
 }
 
 pub struct PostgresProvider {
@@ -89,12 +81,17 @@ pub struct PostgresProvider {
 
 impl PostgresProvider {
     pub fn new(spec: &ConnectionSpec) -> Result<Self> {
-        Self::new_in(spec, None, None)
+        if spec.engine.is_some() {
+            return Self::new_in(spec, DRIVER.owner(), None);
+        }
+        let mut standalone = spec.copy_with_credentials();
+        standalone.engine = Some(culprit_postgres_portable::ID);
+        Self::new_in(&standalone, DRIVER.owner(), None)
     }
 
     pub fn new_in(
         spec: &ConnectionSpec,
-        owner: Option<ResolvedEngine>,
+        owner: ResolvedEngine,
         observer: Option<std::sync::Arc<dyn culprit_pgwire_host::connect::WireObserver>>,
     ) -> Result<Self> {
         if let Some(engine) = &spec.engine
@@ -102,12 +99,7 @@ impl PostgresProvider {
         {
             return Err(Error::invalid(t!("provider.postgres.error.other_engine", engine = engine.to_string())));
         }
-        let connector = match owner {
-            Some(owner) if owner.id() == culprit_postgres_portable::ID => crate::wire::connector(spec, owner)?,
-            Some(_) => return Err(Error::invalid(t!("collection.invalid_source"))),
-            None => Connector::new_with_owner(spec, native_owner(), &wire::POLICY)?,
-        }
-        .with_observer(observer);
+        let connector = crate::wire::connector(spec, owner)?.with_observer(observer);
         Ok(PostgresProvider {
             freshness: jobs::FreshnessObjectives::from_connection(spec)?,
             executor: SqlExecutor::with_connector(spec, connector.clone()),
@@ -155,7 +147,7 @@ impl PostgresProvider {
         let (mut plan, session) = self.executor.explain(sql, mode, wire::decode_plan).await?;
         if let Some(session) = session {
             let client = session.client();
-            tables::fill(&mut &*client, &mut plan).await;
+            tables::fill(&mut culprit_pgwire_host::BorrowedQuery(client), &mut plan).await;
             return session.finish(Ok(plan)).await;
         }
         Ok(plan)
@@ -166,22 +158,19 @@ impl PostgresProvider {
         target: &SessionActionTarget,
         action: SessionAction,
     ) -> Result<SessionActionOutcome> {
-        if self.environment.is_production() {
-            return Err(SessionActionTarget::production());
-        }
-        sessions::interrupt(&self.connector, target, action).await
+        sessions::interrupt(&self.connector, self.environment, target, action).await
     }
 
     pub async fn lock_waits(&self) -> Result<Vec<culprit_protocol::activity::LockWait<std::convert::Infallible>>> {
         let session = self.connector.connect_settled(INTERACTIVE).await?;
-        let outcome = deadlocks::lock_waits(session.client()).await;
+        let outcome = locks::lock_waits(&mut culprit_pgwire_host::BorrowedQuery(session.client())).await;
         session.finish(outcome).await
     }
 
     pub async fn deadlocks(&self, since_hours: f64) -> Result<culprit_model::plan::DeadlockReport> {
         let scope = read::ApplicationReadScope::until(tokio::time::Instant::now() + OBSERVE_TIMEOUT);
         let mut reader = read::ReadSession::application(self.connector.clone(), INTERACTIVE, scope);
-        let result = deadlocks::recent(&mut reader, since_hours).await;
+        let result = locks::recent(&mut reader, since_hours).await;
         reader.finish(result).await
     }
 
@@ -195,7 +184,8 @@ impl PostgresProvider {
     pub async fn wait_sample(&self, seconds: u32) -> Result<culprit_model::waits::WaitSample> {
         let session = self.connector.connect_settled(INTERACTIVE).await?;
         let client = session.client();
-        let outcome = crate::pressure::sample(&mut &*client, seconds).await;
+        let outcome =
+            crate::pressure::sample(&mut culprit_pgwire_host::BorrowedQuery(client), seconds, tokio::time::sleep).await;
         session.finish(outcome).await
     }
 
@@ -212,7 +202,7 @@ impl PostgresProvider {
                 .executor
                 .virtual_indexes(&session, sql, indexes, &wire::VIRTUAL_INDEXES, wire::decode_plan)
                 .await?;
-            tables::fill(&mut &*client, &mut plan).await;
+            tables::fill(&mut culprit_pgwire_host::BorrowedQuery(client), &mut plan).await;
             Ok(plan)
         }
         .await;
@@ -235,66 +225,7 @@ impl PostgresProvider {
     }
 
     pub async fn live(&self) -> Result<LiveSessions> {
-        let budget = culprit_protocol::CollectionBudget {
-            total_timeout_ms: OBSERVE_TIMEOUT.as_millis() as u32,
-            ..Default::default()
-        };
-        let mut reader = crate::read::ReadSession::new(self.connector.clone(), budget.clone());
-        let result = async {
-            let meta = crate::native::metadata::read(&mut reader, &self.connector.host, self.connector.port).await?;
-            let action_context = if self.environment.is_production() {
-                None
-            } else {
-                sessions::Context::observe(&mut reader, &meta).await?
-            };
-            let mut frame = crate::native::activity::observe(&mut reader, &meta, &budget).await?;
-            crate::native::activity::blockers(
-                &mut reader,
-                &mut frame,
-                crate::native::activity::BlockingReadOptions {
-                    minimum_request_age_ms: 0,
-                    version: meta.version,
-                    database_oid: &meta.database_oid,
-                    max_snapshot_rows: budget.max_snapshot_rows as usize,
-                    lock_projection: crate::native::activity::LockProjection::Labels,
-                },
-            )
-            .await?;
-            let keys = frame.observations().into_iter().map(|row| row.key).collect();
-            let cap = (budget.page_bytes as usize / frame.records.len().max(1))
-                .saturating_sub(1024)
-                .min(budget.max_sql_bytes as usize);
-            crate::native::activity::enrich(
-                &mut reader,
-                &mut frame,
-                &keys,
-                cap,
-                true,
-                self.connector.owner().grammar(),
-            )
-            .await?;
-            let action_context = match action_context {
-                Some(context) => context.recheck(&mut reader, &self.connector.host, self.connector.port).await?,
-                None => None,
-            };
-            let now = frame.at.clone();
-            let sessions: Vec<Session> = frame
-                .records
-                .iter()
-                .map(|record| {
-                    let mut session = crate::native::activity::project(record);
-                    session.action_target =
-                        action_context.as_ref().and_then(|context| sessions::target(context, record));
-                    session
-                })
-                .filter(|row| row.application.as_deref() != Some("culprit"))
-                .collect();
-            let unqualified_owners = crate::native::activity::unqualified_owner_ids(&frame);
-            let session_actions = sessions::offered_actions(&sessions, self.environment, self.connector.owner().spec());
-            Ok(LiveSessions { taken_at: now, sessions, unqualified_owners, locks: frame.locks, session_actions })
-        }
-        .await;
-        reader.finish(result).await
+        sessions::live(&self.connector, self.environment).await
     }
 
     pub async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {

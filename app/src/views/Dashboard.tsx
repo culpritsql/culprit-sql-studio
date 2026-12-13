@@ -1,5 +1,5 @@
 import { GitCompareArrows, Radio } from "lucide-react";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { lazy, Suspense, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { chartEvents } from "../components/ChangeTimeline";
 import { DashboardSkeleton, DEADLOCKS_TILE } from "../components/DashboardSkeleton";
 import { MarkButton } from "../components/MarkButton";
@@ -7,22 +7,23 @@ import { planFlags, Sparkline, trendNote, WorkloadTrend } from "../components/Tr
 import type { QueryStat } from "../lib/report-workload";
 import type { WaitsTab } from "../components/Waits";
 import type { ConnectionInfo } from "../gen/ConnectionInfo";
-import type { Dashboard as DashboardModel } from "../gen/Dashboard";
 import type { Report } from "../gen/Report";
 import type { Tile } from "../gen/Tile";
 import type { TileKey } from "../gen/TileKey";
 import type { TileStatus } from "../gen/TileStatus";
-import { api, errorMessage, type ApiError } from "../lib/api";
+import { api } from "../lib/api";
 import { can, engineFacts, serverName } from "../lib/engines";
 import { useEvents } from "../lib/events";
+import { ResourceFailure } from "../components/ResourceFailure";
 import { isActionable } from "../lib/findings";
 import { ago, duration } from "../lib/format";
 import { useHotkeys } from "../lib/hotkeys";
-import { t } from "../lib/i18n";
+import { t, useLanguage } from "../lib/i18n";
+import { useResource } from "../lib/use-resource";
 import { figures } from "../lib/rates";
 import { changeRequest, setState, useStore } from "../lib/store";
 import { waitColor } from "../lib/waits";
-import { hasNativeTerminationHistory } from "./engine-registry";
+import { hasNativeTerminationHistory } from "./health-evidence";
 import { NowTile, useLiveNow } from "./dashboard/NowTile";
 import {
   DeadlocksTile,
@@ -44,8 +45,6 @@ import { compareSince } from "./Overview";
 
 const WaitsPanel = lazy(() => import("./ReportWaits"));
 
-type Loaded = { status: "loading" } | { status: "ready"; scope: string; selection: [DashboardModel, string | null] } | { status: "error"; scope: string; error: ApiError };
-
 /**
  * One database at a glance: fourteen tiles, each a plain sentence, a small honest picture and a door to the view that
  * explains it. Composed from the latest scan by the same code as `culprit dashboard`; sessions are read live.
@@ -53,23 +52,14 @@ type Loaded = { status: "loading" } | { status: "ready"; scope: string; selectio
 export default function Dashboard({ report, connection }: { report: Report; connection: ConnectionInfo }) {
   const windowMinutes = useStore((s) => s.windowMinutes);
   const scanning = useStore((s) => s.report.status === "ready" && s.report.scanning);
-  const [loaded, setLoaded] = useState<Loaded>({ status: "loading" });
+  const language = useLanguage();
   const [waits, setWaits] = useState<{ tab: WaitsTab; category?: string } | null>(null);
-  const scope = JSON.stringify([connection.name, windowMinutes, report.snapshot.id]);
-  const selected = loaded.status === "ready" && loaded.scope === scope ? loaded.selection : null;
+  const scope = JSON.stringify([connection.name, connection.engine, windowMinutes, report.snapshot.id, language]);
+  const loaded = useResource(scope, async (_, signal) =>
+    (await api(signal)).dashboard(connection.name, windowMinutes, report.snapshot.id));
+  const selected = loaded.status === "ready" ? loaded.value : null;
   const live = useLiveNow(connection.name, can(connection.engine, "sessions"), selected, scope);
   const gridRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    let current = true;
-    api()
-      .then((client) => client.dashboard(connection.name, windowMinutes, report.snapshot.id))
-      .then((selection) => current && setLoaded({ status: "ready", scope, selection }))
-      .catch((e) => current && setLoaded({ status: "error", scope, error: errorMessage(e) }));
-    return () => {
-      current = false;
-    };
-  }, [connection.name, windowMinutes, report.snapshot.id, scope]);
 
   const model = live.dashboard ?? selected?.[0];
 
@@ -81,12 +71,13 @@ export default function Dashboard({ report, connection }: { report: Report; conn
   const periods = can(connection.engine, "periods");
   useHotkeys({ ...(periods ? { v: () => setState({ view: "overview", changes: changeRequest() }) } : {}), j: enter, ArrowDown: enter }, !waits);
 
-  if (loaded.status === "error" && loaded.scope === scope) {
+  if (loaded.status === "error") {
     return (
       <div className="empty">
         <h3>{t("ui.dashboard.failed")}</h3>
         <p>{loaded.error.message}</p>
         {loaded.error.hint && <p className="muted">{loaded.error.hint}</p>}
+        <button type="button" className="btn" onClick={loaded.reload}>{t("ui.common.try_again")}</button>
         <button type="button" className="btn" onClick={() => setState({ view: "overview" })}>
           {t("ui.dashboard.open_findings")}
         </button>
@@ -220,7 +211,7 @@ function DbTimeTile({ tile, report }: { tile: Tile; report: Report }) {
   // The same change lane as Findings' chart: marks, schema and settings changes, restarts, cloud throttling.
   const end = w?.timeline ? Date.parse(w.timeline.end) : Date.now();
   const start = w?.timeline?.starts[0] ? Date.parse(w.timeline.starts[0]) : NaN;
-  const log = useEvents(w?.timeline ? report.snapshot.connection : null, start, end);
+  const { log, error, retry } = useEvents(w?.timeline ? report.snapshot.connection : null, start, end, report.snapshot.id);
   const events = useMemo(
     () =>
       chartEvents(log?.events ?? [], (r) =>
@@ -251,6 +242,7 @@ function DbTimeTile({ tile, report }: { tile: Tile; report: Report }) {
       </div>
       {hasTrend && w.timeline ? (
         <div className="dash-chart" data-own-click>
+          <ResourceFailure error={error} retry={retry} />
           <WorkloadTrend
             timeline={w.timeline}
             windowStart={w.window_start}

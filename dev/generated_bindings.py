@@ -141,6 +141,8 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     ActivityCategory ActivityQuery ActivityReport WaitCategory WaitMechanismSummary WaitQuery WaitsReport
     DatabaseFailure ErrorDiagnostic FailureClass HttpFailure IoFailure StorageCode
     CloudLimitKind CloudPoint CloudSeries CloudSignals CloudUnit ThrottleEpisode ThrottleKind
+    PreparedEditorSql CapturedEditorQuery EditorPreview
+    Summary WorkloadAssessment DailyWorkload StatementAssessment StatementSignal StatementMetric
     ColumnSort SortDirection TablePreview TablePreviewOptions
     CheckAssessment CheckStatus PostureSnapshot
     AnalysisStage AnalysisExtension PipelineProvenance AnalysisOrigin CollectionProvenance AnalysisProvenance
@@ -181,7 +183,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     protocol/CapturedRead protocol/CollectionDescription protocol/Sample protocol/ObservationFrame protocol/Dataset
     protocol/Selection protocol/CollectionRequest protocol/CollectionRead protocol/SourceCompletion
     DeadlockEvent EventHistoryDescription ExportedRecord
-    LocalResourceReadScope NativeSourceReadScope CollectionBudget TelemetryStream TelemetrySemantics RecipeQualificationGap ConnectionTestKind SourceAdmissionRoute
+    LocalResourceReadScope NativeSourceReadScope CollectionBudget TelemetryStream TelemetrySemantics RecipePurpose RecipeQualificationGap ConnectionTestKind SourceAdmissionRoute
     CollectionAdmissionRecord CollectionAdmissionStatus SavedAdmissionTarget ScanRecoveryRoute ScanRecoveryStatus
     CurrentRecoveryTarget RecoveryLabel RecoveryTransport
     CapturedRange CollectedFile CollectorConnectionOutcome DefinitionContentKind

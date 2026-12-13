@@ -12,6 +12,7 @@ use culprit_postgres_knowledge::{
     transaction_metadata::{MAX_TRANSACTION_METADATA_BACKENDS, TransactionMetadataWait},
 };
 use culprit_postgres_provider::native_test_support::inspection;
+use culprit_protocol::RecipePurpose;
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, SourceShutdown, request_work::MAX_CURRENT_REQUEST_WORK_SQL_BYTES,

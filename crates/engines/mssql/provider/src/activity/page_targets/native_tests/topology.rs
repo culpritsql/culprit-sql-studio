@@ -4,16 +4,22 @@ use super::fixture::Fixture;
 use super::fixture::invalid;
 #[cfg(feature = "native-test-support")]
 use crate::activity::{IdentityDetail, ReadOptions};
+#[cfg(feature = "native-test-support")]
 use crate::{
     activity::ActivityReader,
-    read::{Parameter, ReadError, integer, text},
+    read::{Parameter, ReadError},
+};
+use crate::{
+    read::{integer, text},
     value::Rec,
 };
-use culprit_model::{ObservationBounds, Result, time::canonical_time};
+#[cfg(feature = "native-test-support")]
+use culprit_model::ObservationBounds;
+use culprit_model::{Result, time::canonical_time};
 #[cfg(test)]
 use culprit_mssql_knowledge::request_work::page_waits::PageHeaderFacts;
 use culprit_mssql_knowledge::request_work::page_waits::{
-    MappedPageIdentity, MappedPageTarget, PageTargetIdentityBasis, PageWaitTargetKind,
+    MappedPageTarget, PageTargetIdentityBasis, PageWaitTargetKind,
 };
 #[cfg(feature = "native-test-support")]
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
@@ -23,7 +29,10 @@ use std::collections::BTreeMap;
 #[cfg(feature = "native-test-support")]
 use std::{panic::AssertUnwindSafe, time::Duration};
 
-use super::super::{chronological, context, mapped_target, rows::PageAddress};
+use super::super::rows::PageAddress;
+#[cfg(feature = "native-test-support")]
+use super::super::{chronological, context, mapped_target};
+use culprit_mssql_knowledge::request_work::page_waits::MappedPageIdentity;
 
 mod branch;
 pub(crate) mod reuse;
@@ -64,6 +73,7 @@ IF @@ROWCOUNT<>1 THROW 51000,'owned heap key quota incomplete',1;"#;
 
 // Documented PAGE resource_description is file_id:page_id; its optional HoBT must actually match
 // the exact owned partition. No unsupported page_allocations, raw-page decoder or Task pointer is used.
+#[cfg(feature = "native-test-support")]
 const LOCATORS: &str = r#"SELECT TOP(@P1) /* culprit fixture exact owned PAGE locator */
  l.resource_database_id AS database_id,l.resource_description AS file_page,
  l.resource_type,l.request_mode,l.request_status,l.request_session_id,
@@ -184,6 +194,7 @@ fn pages(database: u32, rows: &[Rec]) -> Result<BTreeMap<PageAddress, LocatedPag
     Ok(targets)
 }
 
+#[cfg(feature = "native-test-support")]
 async fn mapping(reader: &mut ActivityReader) -> Result<Vec<MappedPageTarget>> {
     Box::pin(async {
         let initial = Box::pin(context::initial(reader)).await?;
@@ -191,7 +202,7 @@ async fn mapping(reader: &mut ActivityReader) -> Result<Vec<MappedPageTarget>> {
             return Err(invalid("native ordinary page mapping authority unavailable"));
         }
         let rows = reader
-            .io
+            .fixture_session_mut()
             .query(LOCATORS, vec![Parameter::Integer((LOCKED_TARGETS + 1) as i64)], LOCKED_TARGETS + 1)
             .await
             .map_err(ReadError::into_error)?;
@@ -279,7 +290,7 @@ async fn map_fixture(fixture: &mut Fixture) -> Result<TopologyMapping> {
         .await
         .map_err(|_| CollectionStop::CancellationUnconfirmed.error())??;
     Box::pin(fixture.start_holder_gate_with_statement(LOCK_PAGES)).await?;
-    let mut reader = Box::new(ActivityReader::open(
+    let mut reader = Box::new(crate::activity::open(
         fixture.pool.as_ref().ok_or_else(|| invalid("native fixture pool missing"))?.clone(),
         ReadOptions {
             identity: IdentityDetail::Endpoint,
@@ -300,7 +311,7 @@ async fn map_fixture(fixture: &mut Fixture) -> Result<TopologyMapping> {
     let result = AssertUnwindSafe(Box::pin(mapping(&mut reader))).catch_unwind().await;
     let shutdown = Box::pin(reader.close()).await;
     let queries = reader.query_count();
-    let metrics = reader.source_metrics();
+    let metrics = reader.session().source_metrics();
     drop(reader);
     let targets = match result {
         Err(panic) => std::panic::resume_unwind(panic),

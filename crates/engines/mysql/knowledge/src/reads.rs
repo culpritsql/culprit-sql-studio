@@ -13,7 +13,15 @@ use ts_rs::TS;
 
 use crate::{ID, activity, catalog, invalid, jobs, label, operations, workload};
 
+pub mod acquire;
+pub mod capture;
+pub mod native;
+mod safety;
+pub mod session;
 pub mod sources;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod testing;
+pub mod variables;
 
 pub const GROUP_REPLICATION_SOURCE: &str = "mysql-group-replication";
 pub const GALERA_SOURCE: &str = "mariadb-galera";

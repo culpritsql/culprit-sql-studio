@@ -1,5 +1,5 @@
 import { changesSourceNote, namesPlans } from "../lib/timeline-source";
-import { ArrowRight, ChevronDown, ChevronRight, GitCompareArrows, SquarePen, X } from "lucide-react";
+import { ArrowRight, ChevronDown, ChevronRight, GitCompareArrows, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeRequest } from "../gen/ChangeRequest";
 import type { Changes } from "../gen/Changes";
@@ -8,8 +8,8 @@ import type { PeriodStats } from "../gen/PeriodStats";
 import type { QueryChange } from "../gen/QueryChange";
 import type { Report } from "../gen/Report";
 import { api, errorMessage, type ApiError } from "../lib/api";
-import { canOpenQueryInEditor, prepareQueryForEditor, prepareRawQueryTextForEditor } from "../lib/editor-sql";
-import { count, duration, percent } from "../lib/format";
+import { OpenQueryInEditor } from "./OpenQueryInEditor";
+import { count, decimal, duration, percent } from "../lib/format";
 import { useHotkeys } from "../lib/hotkeys";
 import { t, useLanguage } from "../lib/i18n";
 import { samePopulation } from "../lib/report-selection";
@@ -53,13 +53,13 @@ function spanWords(hours: number): string {
 
 /** One run's time with enough precision to compare two: "7.0 ms", not "7 ms". */
 function runTime(ms: number | null): string {
-  return ms != null && ms >= 1 && ms < 10 ? `${ms.toFixed(1)} ms` : duration(ms);
+  return ms != null && ms >= 1 && ms < 10 ? t("ui.format.duration.ms", { value: decimal(ms, 1) }) : duration(ms);
 }
 
 function ratioWords(c: QueryChange): string | null {
   if (c.ratio == null) return null;
   const r = c.status === "improved" ? 1 / c.ratio : c.ratio;
-  return r >= 10 ? `${Math.round(r)}×` : `${r.toFixed(1).replace(/\.0$/, "")}×`;
+  return `${decimal(r, r >= 10 ? 0 : 1, { omitZeroFraction: true })}×`;
 }
 
 /** Query Store names its plans; scan-based sources only know the shapes Culprit captured. */
@@ -384,7 +384,7 @@ export function ChangesSummary({ changes }: { changes: Changes }) {
           {short ? duration(changes.baseline_total.total_ms) : duration(before)}
           <ArrowRight size={13} />
           <b>{short ? duration(changes.recent_total.total_ms) : duration(after)}</b>
-          {ratio != null && Number.isFinite(ratio) && <span className={`wc-ratio ${tone}`}>{t("ui.what_changed.rate", { ratio: String(ratio >= 10 ? Math.round(ratio) : ratio.toFixed(1)) })}</span>}
+          {ratio != null && Number.isFinite(ratio) && <span className={`wc-ratio ${tone}`}>{t("ui.what_changed.rate", { ratio: decimal(ratio, ratio >= 10 ? 0 : 1) })}</span>}
         </span>
         {short && (
           <span className="hint">
@@ -419,7 +419,6 @@ export function ChangesSummary({ changes }: { changes: Changes }) {
 function Detail({ q, changes, report, inReport }: { q: QueryChange; changes: Changes; report: Report; inReport: boolean }) {
   const stat = report.snapshot.workload?.queries.find((x) => x.id === q.query_id);
   const engine = report.snapshot.server.engine;
-  const editorSql = stat ? prepareQueryForEditor(stat, engine) : prepareRawQueryTextForEditor(q.text, engine);
   const row = (label: string, pick: (s: PeriodStats) => string) => (
     <tr>
       <th>{label}</th>
@@ -484,11 +483,7 @@ function Detail({ q, changes, report, inReport }: { q: QueryChange; changes: Cha
             {t("ui.common.open_in_queries")}
           </button>
         )}
-        {canOpenQueryInEditor(q.text, editorSql) && (
-          <button type="button" className="btn small" onClick={() => setState({ view: "editor", editorSql })}>
-            <SquarePen size={12} /> {t("ui.common.open_in_editor")}
-          </button>
-        )}
+        <OpenQueryInEditor engine={engine} query={stat ?? q.text} small />
       </div>
     </div>
   );

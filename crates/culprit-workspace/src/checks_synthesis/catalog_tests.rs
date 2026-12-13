@@ -893,7 +893,7 @@ async fn postgres_archive_index_synthesis_preserves_opclasses_and_isolates_sibli
             definition: None,
             has_definition: false,
         };
-        let def = culprit_core::telemetry::bind_family_catalog(columns, raw, "16384").unwrap();
+        let def = raw.bind(columns, "16384").unwrap();
         TelemetryRecord::ObjectDefinition(
             ObjectDefinitionRecord::new(columns.source().into(), ObjectDefinitionFact::NativeCatalog(Box::new(def)))
                 .unwrap(),

@@ -76,16 +76,18 @@ Reopening a connection shows its saved report while a fresh scan runs in the bac
 <details>
 <summary>Try the interface with demo data</summary>
 
-With [Bun](https://bun.sh) installed:
+The browser demo uses included snapshots and needs no database connection. Install [Bun](https://bun.sh) and the [browser package build tools](packages/culprit-wasm/README.md) to enable the editor.
 
 ```sh
 git clone https://github.com/culpritsql/culprit-sql-studio.git
-cd culprit-sql-studio/app
-bun install --frozen-lockfile
-bun run dev
+cd culprit-sql-studio
+(cd app && bun install --frozen-lockfile)
+python3 dev/licenses.py
+python3 dev/build-wasm.py
+cd app && bun run dev
 ```
 
-The browser demo uses included snapshots and needs no database connection.
+The editor loads the generated package on demand. Rebuild that package after changes to the portable Rust operations.
 
 </details>
 

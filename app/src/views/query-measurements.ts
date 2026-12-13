@@ -1,7 +1,26 @@
 import type { QueryStat } from "../lib/report-workload";
-import { queryExecutionWindow, queryStorageEntries } from "./engine-registry";
+import { type EngineAdapters, firstAvailable } from "../lib/engine-adapters";
+import * as sources from "./query-readers";
 import { bytes, duration } from "../lib/format";
 import { t } from "../lib/i18n";
+
+type QueryCosts = Pick<QueryStat, "costs">;
+type QueryExecutionWindow = { bytes_read: number; memory: number; p95: number | null };
+type QueryReader = {
+  executionWindowMeasurements?: (query: QueryCosts) => QueryExecutionWindow | null;
+  measuredStorageEntries?: (query: QueryCosts) => number | null;
+};
+
+const readers: EngineAdapters<QueryReader> = sources;
+
+// Query measurements follow the recorded costs, regardless of the current connection.
+function queryExecutionWindow(query: QueryCosts): QueryExecutionWindow | null {
+  return firstAvailable(readers, (reader) => reader.executionWindowMeasurements?.(query));
+}
+
+function queryStorageEntries(query: QueryCosts): number | null {
+  return firstAvailable(readers, (reader) => reader.measuredStorageEntries?.(query));
+}
 
 /** Table columns consume observed values. A missing sample sorts after every measured value, including zero. */
 export const RESOURCE_MEASURES = ["cpu", "bytes_read", "memory", "p95"] as const;

@@ -5,7 +5,8 @@ use culprit_model::{plan::DefinitionPayload, valid_digest};
 use culprit_protocol::{DiagnosticEvidenceRef, TelemetryStream};
 
 mod binding;
-pub use binding::{MssqlPageWriteAccess, MssqlPageWritePlanProof, PageWriteOperation};
+pub use binding::MssqlPageWritePlanProof;
+pub use culprit_mssql_portable::plan::{MssqlPageWriteAccess, PageWriteOperation};
 
 pub const WRITER_ENVELOPE_BYTES: usize = 4096;
 pub const MAX_PAGE_WAIT_WRITER_CANDIDATES: usize = 8;

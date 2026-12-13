@@ -1,6 +1,6 @@
-use crate::client::{Client, QueryOutput, invalid_response};
+use crate::client::{Client, QueryOutput};
 use culprit_clickhouse_knowledge::reads::{
-    SERVER_VERSION_SQL, ServerVersionRow, explain_statement, supports_pruning_plan_output,
+    explain_statement, invalid_response, server_version, supports_pruning_plan_output,
 };
 use culprit_clickhouse_portable::plan::{self, ClickHousePlanFacts};
 use culprit_model::plan::ParsedPlan;
@@ -70,12 +70,7 @@ pub async fn explain(client: &Client, statement: &str, mode: ExplainMode) -> Res
     // The plan fits in one JSON cell. Transport and source budgets still bound this read.
     let version = match client.cached_version() {
         Some(v) => v.to_owned(),
-        None => {
-            let versions = client.rows::<ServerVersionRow>(SERVER_VERSION_SQL, vec![]).await?;
-            let [owner] = versions.as_slice() else { return Err(invalid_response()) };
-            client.remember_version(&owner.version);
-            owner.version.clone()
-        }
+        None => server_version(client).await?,
     };
     let output = if supports_pruning_plan_output(&version) { QueryOutput::PruningPlan } else { QueryOutput::Native };
     let result = result_table(client, &explain_statement(statement), output).await?;

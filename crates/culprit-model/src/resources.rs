@@ -55,10 +55,14 @@ impl DataIoAccounting {
     }
 
     pub fn meaning(self) -> String {
+        self.meaning_message().render()
+    }
+
+    pub fn meaning_message(self) -> crate::i18n::Message {
         match self {
-            Self::Unknown => crate::t!("core.resource_io.unknown.meaning"),
-            Self::DataFiles => crate::t!("core.resource_io.data_files.meaning"),
-            Self::ComputeLocalSsd => crate::t!("core.resource_io.compute_local_ssd.meaning"),
+            Self::Unknown => crate::message!("core.resource_io.unknown.meaning"),
+            Self::DataFiles => crate::message!("core.resource_io.data_files.meaning"),
+            Self::ComputeLocalSsd => crate::message!("core.resource_io.compute_local_ssd.meaning"),
         }
     }
 }
@@ -290,6 +294,11 @@ pub struct Signal {
     pub scope: SignalScope,
     /// What healthy looks like, e.g. "under 10% is healthy".
     pub healthy: Option<String>,
+    /// Original source context, retained for replay in the reader's language. Legacy captures
+    /// contain only the rendered healthy text. A later finding may override that display.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub healthy_message: Option<crate::i18n::Message>,
     pub status: SignalStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -313,14 +322,31 @@ impl Signal {
             unit,
             scope,
             healthy: None,
+            healthy_message: None,
             status: SignalStatus::Info,
             measurement_scope: None,
             label_message: message,
         }
     }
 
+    /// Record the source's explanation without grading or rendering it during acquisition.
+    pub fn with_context(mut self, context: crate::i18n::Message) -> Self {
+        self.healthy_message = Some(context);
+        self.healthy = None;
+        self
+    }
+
+    /// Restore the source wording before applying the current report's scope and finding rules.
+    pub fn render_messages(&mut self) {
+        self.label = self.label_message.render();
+        if let Some(message) = &self.healthy_message {
+            self.healthy = Some(message.render());
+        }
+    }
+
     /// State the healthy range and grade the value: `watch`/`bad` are the thresholds, `higher_is_worse` their direction.
     pub fn graded(mut self, healthy: &str, watch: f64, bad: f64, higher_is_worse: bool) -> Signal {
+        self.healthy_message = None;
         self.healthy = Some(healthy.into());
         let worse = |limit: f64| if higher_is_worse { self.value >= limit } else { self.value <= limit };
         self.status = if worse(bad) {

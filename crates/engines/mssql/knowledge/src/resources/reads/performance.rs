@@ -1,0 +1,149 @@
+//! One native performance-counter read supplies exact inputs, pressure and connection-churn projections.
+use crate::row::{invalid_data, text};
+use crate::session::{ReadError, SqlServerSession};
+
+use crate::resources::performance::PerformanceCounterSpec;
+use culprit_model::native_counters::{CounterNature, MAX_NATIVE_COUNTERS, NativeCounterSample};
+use culprit_model::plan::digest;
+use culprit_model::{MeasurementScope, Result};
+use culprit_protocol::CollectionStop;
+use std::collections::{BTreeSet, HashMap};
+pub mod database;
+
+mod ratios;
+pub mod resource_governor;
+pub use crate::resources::performance::PerformanceRead;
+use crate::resources::performance::{
+    CounterRead, MSSQL_COMMON_COUNTER_PROFILE, PERFORMANCE_COUNTER_PROFILE, PROFILE, counter_query, row,
+};
+pub use database::read_current;
+pub use resource_governor::{read as read_for_instance, read_pool as read_for_pool};
+pub const MAX_COUNTERS: usize = MAX_NATIVE_COUNTERS;
+#[derive(Clone, Copy)]
+enum Population<'a> {
+    Shared,
+    InstanceInvestigation,
+    Database(&'a crate::local_source::Context),
+}
+impl Population<'_> {
+    fn scope(self) -> MeasurementScope {
+        match self {
+            Self::Shared | Self::InstanceInvestigation => MeasurementScope::Server,
+            Self::Database(_) => MeasurementScope::Database,
+        }
+    }
+    fn field(self, object: &str, name: &str, instance: Option<&str>) -> Option<&'static PerformanceCounterSpec> {
+        match self {
+            Self::Shared => specs().iter().find(|spec| spec.matches(object, name, instance)),
+            Self::InstanceInvestigation => {
+                specs().iter().find(|spec| spec.matches(object, name, instance)).or_else(|| {
+                    let profile = &PROFILE;
+                    profile
+                        .common_field(object, name, instance)
+                        .or_else(|| profile.detailed_field(object, name, instance))
+                })
+            }
+            Self::Database(owner) => {
+                if instance != Some(owner.activity.database.database.as_str()) {
+                    return None;
+                }
+                PROFILE.database_field(object, name)
+            }
+        }
+    }
+    fn selection(self) -> &'static str {
+        match self {
+            Self::InstanceInvestigation => MSSQL_COMMON_COUNTER_PROFILE,
+            Self::Shared | Self::Database(_) => PERFORMANCE_COUNTER_PROFILE,
+        }
+    }
+}
+
+pub fn specs() -> &'static [PerformanceCounterSpec] {
+    PROFILE.fields
+}
+pub async fn read<R: SqlServerSession>(reader: &mut R, limit: usize) -> Result<PerformanceRead> {
+    if specs().is_empty() {
+        return Err(CollectionStop::SourceUnavailable.error());
+    }
+    let limit = limit.min(MAX_COUNTERS);
+    let rows =
+        reader.query(&counter_query(CounterRead::Shared), vec![], limit + 1).await.map_err(ReadError::into_error)?;
+    decode(&rows, limit, Population::Shared)
+}
+fn decode(rows: &[crate::row::NativeRow], limit: usize, population: Population<'_>) -> Result<PerformanceRead> {
+    if rows.len() > limit {
+        return Err(CollectionStop::RowLimit.error());
+    }
+    if rows.is_empty() {
+        return Err(CollectionStop::SourceUnavailable.error());
+    }
+    let mut identities = BTreeSet::new();
+    let mut counters = Vec::new();
+    let mut rejected = Vec::new();
+    for row in rows {
+        let input = row::CounterInput::decode(row)?;
+        let spec = population.field(input.object(), input.name(), input.instance()).ok_or_else(invalid_data)?;
+        if !identities.insert(input.identity().to_owned()) {
+            return Err(invalid_data());
+        }
+        match input.measurement(spec, population.scope())? {
+            row::CounterMeasurement::Value(counter) => counters.push(counter),
+            row::CounterMeasurement::Rejected(gap) => rejected.push(gap),
+        }
+    }
+    match population {
+        Population::Shared | Population::InstanceInvestigation => {
+            ratios::captured(rows, counters, rejected, population)
+        }
+        Population::Database(owner) => database::captured(rows, counters, owner),
+    }
+}
+pub fn application(rows: &[NativeCounterSample]) -> HashMap<String, f64> {
+    let mut values = HashMap::new();
+    for spec in specs().iter().filter(|spec| spec.application) {
+        if let Some(value) = global(rows, spec).and_then(|row| row.value.integer()) {
+            values.insert(spec.native_name.into(), value as f64);
+        }
+    }
+    values
+}
+pub fn global<'a>(rows: &'a [NativeCounterSample], spec: &PerformanceCounterSpec) -> Option<&'a NativeCounterSample> {
+    let mut matching = rows.iter().filter(|row| {
+        spec.object_family.is_some_and(|family| row.native_object.contains(family))
+            && row.native_name == spec.native_name
+            && row.nature == spec.nature
+            && row.unit == spec.unit
+            && row.native_instance.is_none()
+    });
+    let selected = matching.next()?;
+    matching.next().is_none().then_some(selected)
+}
+pub fn sampled_rates(
+    before: &[NativeCounterSample],
+    after: &[NativeCounterSample],
+    elapsed_seconds: f64,
+) -> HashMap<String, f64> {
+    if !elapsed_seconds.is_finite() || elapsed_seconds <= 0.0 {
+        return HashMap::new();
+    }
+    specs()
+        .iter()
+        .filter(|spec| spec.application && spec.nature == CounterNature::Cumulative)
+        .filter_map(|spec| {
+            let previous = global(before, spec)?;
+            let current = global(after, spec)?;
+            if previous.scope != current.scope
+                || previous.reset != current.reset
+                || previous.native_type != current.native_type
+                || previous.native_object != current.native_object
+            {
+                return None;
+            }
+            let previous = previous.value.integer()?;
+            let current = current.value.integer()?;
+            let delta = current.checked_sub(previous)?;
+            Some((spec.native_name.into(), delta as f64 / elapsed_seconds))
+        })
+        .collect()
+}

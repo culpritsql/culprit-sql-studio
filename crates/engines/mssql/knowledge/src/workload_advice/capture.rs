@@ -186,7 +186,9 @@ mod tests {
         let grammar = culprit_mssql_portable::PROFILE.grammar();
         let canary = "secret_hint_literal_991";
         let raw = format!("OPTION (OPTIMIZE FOR (@p = '{canary}'), MAXDOP 4)");
-        let mut hint = sample_hint(DefinitionPayload::from_redacted_text(raw));
+        let mut hint = sample_hint(DefinitionPayload::for_native_display(raw.clone()));
+        assert!(hint.hint.is_valid());
+        assert!(matches!(&hint.hint, DefinitionPayload::Available { text, .. } if text == &raw));
         hint.redact_for_grammar(grammar);
         assert!(valid_tuning_query_hint(&hint));
         let DefinitionPayload::Available { text, .. } = &hint.hint else {
@@ -205,7 +207,9 @@ mod tests {
         let grammar = culprit_mssql_portable::PROFILE.grammar();
         let canary = "secret_script_literal_774";
         let raw = format!("CREATE NONCLUSTERED INDEX [ix_a] ON [dbo].[t]([c]) WHERE [tag] = '{canary}'");
-        let mut rec = sample_recommendation(DefinitionPayload::from_redacted_text(raw));
+        let mut rec = sample_recommendation(DefinitionPayload::for_native_display(raw.clone()));
+        assert!(rec.script.is_valid());
+        assert!(matches!(&rec.script, DefinitionPayload::Available { text, .. } if text == &raw));
         rec.redact_for_grammar(grammar);
         assert!(valid_tuning_recommendation(&rec));
         let DefinitionPayload::Available { text, .. } = &rec.script else {
@@ -224,7 +228,7 @@ mod tests {
     fn tuning_row_redact_for_grammar_delegates_to_hint_and_recommendation_and_leaves_option_and_forced_plan_intact() {
         let grammar = culprit_mssql_portable::PROFILE.grammar();
         let hint_canary = "row_hint_secret_123";
-        let mut hint_row = TuningRow::Hint(Box::new(sample_hint(DefinitionPayload::from_redacted_text(format!(
+        let mut hint_row = TuningRow::Hint(Box::new(sample_hint(DefinitionPayload::for_native_display(format!(
             "OPTION (OPTIMIZE FOR (@x = '{hint_canary}'))"
         )))));
         hint_row.redact_for_grammar(grammar);
@@ -234,7 +238,7 @@ mod tests {
 
         let rec_canary = "row_rec_secret_456";
         let mut rec_row =
-            TuningRow::Recommendation(Box::new(sample_recommendation(DefinitionPayload::from_redacted_text(format!(
+            TuningRow::Recommendation(Box::new(sample_recommendation(DefinitionPayload::for_native_display(format!(
                 "EXEC sp_query_store_force_plan @query_id = 1, @note = '{rec_canary}'"
             )))));
         rec_row.redact_for_grammar(grammar);

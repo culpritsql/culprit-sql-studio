@@ -79,12 +79,12 @@ async fn parallel_task_waiters_are_preserved_while_their_coordinator_waits_elsew
         assert!(row.request.statement.is_available());
     }
     assert_eq!(native.query_count(), 10);
-    assert_eq!(native.io.calls[SQL_TEXT].limit, 1, "parallel tasks share the exact request SQL payload read");
-    assert_eq!(native.io.calls[HEADER_BEFORE].limit, 1);
+    assert_eq!(native.session().calls[SQL_TEXT].limit, 1, "parallel tasks share the exact request SQL payload read");
+    assert_eq!(native.session().calls[HEADER_BEFORE].limit, 1);
     assert!(!format!("{:?}", capture.snapshot).contains("private-task-canary"));
-    assert!(native.io.calls[1].sql.contains("task.request_id"));
-    assert!(!native.io.calls[1].sql.contains("ORDER BY"));
-    assert!(!native.io.calls[1].sql.contains("dm_exec_sql_text"));
+    assert!(native.session().calls[1].sql.contains("task.request_id"));
+    assert!(!native.session().calls[1].sql.contains("ORDER BY"));
+    assert!(!native.session().calls[1].sql.contains("dm_exec_sql_text"));
     assert_eq!(native.close().await, SourceShutdown::Quiescent);
 }
 
@@ -148,10 +148,10 @@ async fn conflicting_statement_locators_on_one_request_are_not_borrowed_between_
                 "raw waits and independent mapping remain available"
             );
         }
-        assert!(native.io.calls.iter().all(|call| !call.sql.contains("dm_exec_sql_text")));
+        assert!(native.session().calls.iter().all(|call| !call.sql.contains("dm_exec_sql_text")));
         assert_eq!(native.query_count(), 9);
         assert_eq!(native.close().await, SourceShutdown::Quiescent);
-        assert_eq!(native.io.closed, 1);
+        assert_eq!(native.session().closed, 1);
     }
 }
 
@@ -168,10 +168,12 @@ fn conflicting_request_database_locators_invalidate_both_native_statement_repres
     );
     let mut records =
         [first, second].iter().map(|row| crate::activity::rows::record(row).unwrap().unwrap()).collect::<Vec<_>>();
-    assert!(records.iter().all(|record| record.current_locator.is_some() && record.facts.statement_identity.is_some()));
+    assert!(
+        records.iter().all(|record| record.current_locator().is_some() && record.facts.statement_identity.is_some())
+    );
     withhold_conflicting_locators(&mut records);
     for record in records {
-        assert!(record.current_locator.is_none());
+        assert!(record.current_locator().is_none());
         assert!(record.facts.statement_identity.is_none());
         assert!(matches!(record.current_sql, NativeStatement::Unavailable(PayloadUnavailable::Missing)));
     }
@@ -200,7 +202,7 @@ async fn ambiguous_native_task_rows_or_mismatched_request_tuples_stop_before_any
         let error = native.capture_page_wait_targets().await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
         assert_eq!(native.query_count(), 2);
-        assert!(native.io.calls.iter().all(|call| !call.sql.contains("sys.dm_db_page_info(")));
+        assert!(native.session().calls.iter().all(|call| !call.sql.contains("sys.dm_db_page_info(")));
         assert_eq!(native.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -215,10 +217,11 @@ async fn task_cancellation_limits_source_fences_and_unconfirmed_close_never_publ
             Ok(vec![task_row("0000000000000101", 1)]),
             Err(ReadError::Stopped(stop)),
         ]);
-        let (snapshot, coverage) = crate::page_waits::collect_from(&mut native, false).await;
+        let (snapshot, coverage) =
+            culprit_mssql_knowledge::scan::areas::page_waits::collect_from(&mut native, false).await;
         assert!(snapshot.is_none());
         assert_eq!(native.query_count(), 3);
-        assert_eq!(native.io.closed, 1);
+        assert_eq!(native.session().closed, 1);
         assert_eq!(coverage.outcomes()[0].state, SourceState::Unavailable);
     }
     let mut changed = replies(vec![task_row("0000000000000101", 1)]);
@@ -229,9 +232,9 @@ async fn task_cancellation_limits_source_fences_and_unconfirmed_close_never_publ
     let mut io = FakeRead::new(replies(vec![task_row("0000000000000101", 1)]));
     io.shutdown = SourceShutdown::Unconfirmed;
     let mut native = support::reader_with_native(io);
-    let (snapshot, _) = crate::page_waits::collect_from(&mut native, false).await;
+    let (snapshot, _) = culprit_mssql_knowledge::scan::areas::page_waits::collect_from(&mut native, false).await;
     assert!(snapshot.is_none());
-    assert_eq!(native.io.closed, 1);
+    assert_eq!(native.session().closed, 1);
 }
 
 #[tokio::test]
@@ -252,7 +255,7 @@ async fn a_shared_tempdb_task_target_never_uses_the_application_database_header_
         Some(PageWaitAddress { database_id: 2, file_id: 1, page_id: 1 })
     );
     assert_eq!(capture.snapshot.observations[0].request.database.as_deref(), Some("shop"));
-    assert!(native.io.calls.iter().all(|call| !call.sql.contains("sys.dm_db_page_info(")));
+    assert!(native.session().calls.iter().all(|call| !call.sql.contains("sys.dm_db_page_info(")));
     assert_eq!(native.query_count(), 4);
     assert_eq!(native.close().await, SourceShutdown::Quiescent);
 }
@@ -267,8 +270,8 @@ async fn unverified_task_visibility_keeps_readable_coordinators_and_empty_frames
     assert_eq!(captured.snapshot.observations.len(), 1);
     assert!(captured.snapshot.observations[0].task_wait.is_none());
     assert!(captured.snapshot.observations[0].target.is_some());
-    assert!(native.io.calls[1].sql.contains("IF @task_visibility=1"));
-    assert!(!native.io.calls[2].sql.contains("sys.dm_os_waiting_tasks"));
+    assert!(native.session().calls[1].sql.contains("IF @task_visibility=1"));
+    assert!(!native.session().calls[2].sql.contains("sys.dm_os_waiting_tasks"));
     assert_eq!(native.close().await, SourceShutdown::Quiescent);
     for present in [true, false] {
         let replies = if present {
@@ -281,7 +284,8 @@ async fn unverified_task_visibility_keeps_readable_coordinators_and_empty_frames
             vec![Ok(vec![support::context()]), Ok(vec![empty]), Ok(vec![support::context()])]
         };
         let mut native = support::reader(replies);
-        let (snapshot, coverage) = crate::page_waits::collect_from(&mut native, false).await;
+        let (snapshot, coverage) =
+            culprit_mssql_knowledge::scan::areas::page_waits::collect_from(&mut native, false).await;
         assert_eq!(snapshot.unwrap().observations.len(), usize::from(present));
         let outcome = &coverage.outcomes()[0];
         assert_eq!(outcome.state, SourceState::Partial);
@@ -293,7 +297,7 @@ async fn unverified_task_visibility_keeps_readable_coordinators_and_empty_frames
             ]))
         );
         assert_eq!(native.query_count(), if present { 10 } else { 3 });
-        assert_eq!(native.io.closed, 1);
+        assert_eq!(native.session().closed, 1);
     }
 }
 
@@ -317,9 +321,9 @@ async fn task_population_sentinel_preserves_only_the_admitted_point_without_quer
     assert!(capture.limited);
     assert_eq!(capture.snapshot.observations.len(), 1);
     assert_eq!(capture.snapshot.observations[0].task_wait.as_ref().unwrap().execution_context_id, 1);
-    assert_eq!(native.io.calls[1].limit, 2);
-    assert_eq!(native.io.calls[2].limit, 1);
-    assert_eq!(native.io.calls[SQL_TEXT].limit, 1);
+    assert_eq!(native.session().calls[1].limit, 2);
+    assert_eq!(native.session().calls[2].limit, 1);
+    assert_eq!(native.session().calls[SQL_TEXT].limit, 1);
 }
 
 #[tokio::test]
@@ -341,7 +345,7 @@ async fn changing_buffer_diagnostics_preserves_the_exact_task_page_and_original_
     assert!(page.target.is_some());
     assert_eq!(native.query_count(), 10);
     assert_eq!(native.close().await, SourceShutdown::Quiescent);
-    assert_eq!(native.io.closed, 1);
+    assert_eq!(native.session().closed, 1);
 }
 
 #[test]
@@ -383,8 +387,8 @@ async fn one_population_cannot_choose_between_duplicate_task_slots_with_differen
         let error = native.capture_page_wait_targets().await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
         assert_eq!(native.query_count(), 2);
-        assert!(native.io.calls.iter().all(|call| !call.sql.contains("sys.dm_db_page_info(")));
+        assert!(native.session().calls.iter().all(|call| !call.sql.contains("sys.dm_db_page_info(")));
         assert_eq!(native.close().await, SourceShutdown::Quiescent);
-        assert_eq!(native.io.closed, 1);
+        assert_eq!(native.session().closed, 1);
     }
 }

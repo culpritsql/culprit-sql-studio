@@ -1172,7 +1172,7 @@ mod tests {
             .0
         };
         let open = |spec| {
-            culprit_clickhouse_provider::ClickHouseProvider::new(
+            culprit_clickhouse_provider::ClickHouseProvider::new_in(
                 spec,
                 roster.require(&engine_ids::CLICKHOUSE).unwrap(),
                 None,

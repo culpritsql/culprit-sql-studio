@@ -2,12 +2,12 @@
 use super::OwnedSourceFixture;
 use crate::{
     conn::{MsClient, SessionKind, map_error},
-    jobs::unsupported,
     read::{ReadSession, invalid_data},
     test_support::{connect, owned_case::until_cancelled, verify_owned_source},
     value::Rec,
 };
 use culprit_model::{Error, Result, SharedResourceIdentity, plan::digest};
+use culprit_mssql_knowledge::agent_jobs::reads::unsupported;
 use culprit_protocol::{CollectionBudget, CollectionStop};
 use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;
@@ -274,10 +274,8 @@ SELECT /* culprit fixture */ @job AS job_id;"#,
         self.queries += 1;
         let result = tokio::time::timeout(CONTROL_TIMEOUT, async {
             let results = query.query(&mut client).await.map_err(map_error)?.into_results().await.map_err(map_error)?;
-            let rows = results.into_iter().flatten().map(|row| Rec::from_row(&row)).collect::<Vec<_>>();
-            if rows.len() > MAX_CONTROL_ROWS
-                || rows.iter().map(crate::read::value_bytes).sum::<usize>() > MAX_CONTROL_BYTES
-            {
+            let rows = results.into_iter().flatten().map(|row| crate::value::from_tds(&row)).collect::<Vec<_>>();
+            if rows.len() > MAX_CONTROL_ROWS || rows.iter().map(Rec::value_bytes).sum::<usize>() > MAX_CONTROL_BYTES {
                 return Err(invalid_data());
             }
             Ok::<_, Error>(rows)

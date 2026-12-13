@@ -15,8 +15,12 @@ culprit-check-kit.workspace = true
 culprit-plans.workspace = true
 culprit-model = { path = "../../../culprit-model", default-features = false }
 culprit-protocol = { path = "../../../culprit-protocol" }
-culprit-yugabyte-portable = { path = "../portable", default-features = false, features = ["plan-codecs"] }
+culprit-yugabyte-portable = { path = "../portable", default-features = false, features = ["plan-codecs", "native-profile"] }
 serde.workspace = true
 serde_json.workspace = true
 ts-rs.workspace = true
 family-knowledge = { package = "culprit-postgres-family-knowledge", path = "../../postgres-family/knowledge" }
+
+[dev-dependencies]
+async-trait.workspace = true
+tokio.workspace = true

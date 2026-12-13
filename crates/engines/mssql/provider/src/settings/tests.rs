@@ -2,7 +2,12 @@ pub(crate) mod probe_coverage;
 pub(crate) mod query_store;
 use super::*;
 use crate::resources::test_support::{FakeRead, replace};
+use crate::{
+    read::ReadError,
+    value::{Rec, Val},
+};
 use culprit_model::{Coverage, DatabaseIdentity, SourceState};
+use culprit_mssql_knowledge::query_store::options::OptionNature;
 use culprit_protocol::{CollectionTarget, SourceShutdown};
 
 pub(crate) fn database() -> Rec {
@@ -102,10 +107,8 @@ async fn malformed_duplicate_or_oversized_native_results_never_become_complete_s
 async fn application_reuses_probe_options_and_reports_each_failed_source() {
     let mut reader = FakeRead::new(vec![Ok(vec![database()]), Err(ReadError::Stopped(CollectionStop::TimedOut))]);
     let mut coverage = Coverage::default();
-    let probe = QueryStoreProbe::Present(crate::probe::QueryStoreState {
-        actual: "READ_ONLY".into(),
-        options: options().into_native(),
-    });
+    let probe =
+        QueryStoreProbe::Present(crate::probe::QueryStoreState { actual: "READ_ONLY".into(), options: options() });
     let values = collect_with(&mut reader, target(), true, &probe, &mut coverage, "test grant").await;
     assert_eq!(reader.calls.len(), 2, "no Query Store options reread or Azure server configuration read");
     assert_eq!(reader.closed, 1);
@@ -131,6 +134,24 @@ async fn application_reuses_probe_options_and_reports_each_failed_source() {
         SourceState::Partial
     );
 }
+#[tokio::test]
+async fn unconfirmed_close_discards_every_provisional_native_setting_and_its_coverage() {
+    let mut reader = FakeRead::new(vec![Ok(vec![database()]), Ok(vec![scoped()]), Ok(vec![server()])]);
+    reader.shutdown = SourceShutdown::Unconfirmed;
+    let mut coverage = Coverage::default();
+    let values =
+        collect_with(&mut reader, target(), false, &QueryStoreProbe::UnsupportedVersion, &mut coverage, "test grant")
+            .await;
+    assert_eq!(reader.calls.len(), 3);
+    assert_eq!(reader.closed, 1);
+    assert!(values.settings.is_empty());
+    assert!(values.database_properties.as_ref().unwrap().observation.is_none());
+    for kind in [Kind::Database, Kind::Scoped, Kind::Server] {
+        let outcome = coverage.outcomes().into_iter().find(|row| row.source == kind.source().name).unwrap();
+        assert_eq!(outcome.state, SourceState::Unavailable);
+    }
+}
+
 #[tokio::test]
 async fn uncertain_cancellation_blocks_further_native_reads_and_cannot_mark_the_family_complete() {
     let mut reader = FakeRead::new(vec![Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed))]);

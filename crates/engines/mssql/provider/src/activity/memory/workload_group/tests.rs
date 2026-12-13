@@ -1,4 +1,5 @@
 use super::*;
+use crate::{activity::ActivityReader, value::Rec};
 use crate::{resources::test_support::replace, value::Val};
 use culprit_protocol::SourceShutdown;
 
@@ -61,14 +62,14 @@ async fn selected_original_group_keeps_exact_current_peak_rejections_and_stored_
     assert_eq!(group.stored_limits.as_ref().unwrap().fixed_mebibytes.as_deref(), Some("0.5"));
     assert_eq!(group.stored_limits.as_ref().unwrap().percent.as_deref(), Some("10.25"));
     assert_eq!(reader.query_count(), 5);
-    let sql = &reader.io.calls[4].sql;
+    let sql = &reader.session().calls[4].sql;
     assert!(sql.contains("wg.group_id=mg.group_id AND wg.pool_id=mg.pool_id"));
     assert!(sql.contains("wc.group_id=wg.group_id AND wc.pool_id=wg.pool_id"));
     assert!(sql.contains("OPTION(MAXDOP 1, LOOP JOIN)"));
     assert!(!sql.contains("GROUP BY") && !sql.contains("ORDER BY"));
-    assert!(reader.io.calls[3].sql.contains("VIEW ANY DEFINITION"));
-    assert!(reader.io.calls[3].sql.contains("ProductMajorVersion'))>=17"));
-    assert_eq!(reader.io.closed, 1);
+    assert!(reader.session().calls[3].sql.contains("VIEW ANY DEFINITION"));
+    assert!(reader.session().calls[3].sql.contains("ProductMajorVersion'))>=17"));
+    assert_eq!(reader.session().closed, 1);
 }
 
 #[tokio::test]
@@ -91,7 +92,7 @@ async fn sql_server_2022_and_unavailable_optional_group_layout_preserve_existing
         assert!(rows[0].workload_group_tempdb.is_none());
         assert_eq!(rows[0].requested_kibibytes.as_deref(), Some("9007199254740993"));
         assert_eq!(reader.query_count(), 5);
-        assert!(!reader.io.calls[4].sql.contains("JOIN sys.dm_resource_governor_workload_groups"));
+        assert!(!reader.session().calls[4].sql.contains("JOIN sys.dm_resource_governor_workload_groups"));
     }
 }
 

@@ -1,6 +1,7 @@
 //! Supplemental scan signal queries and decoders: digest errors, file I/O latency, unencrypted sessions,
 //! column histograms, table triggers/partitions, and permission hint SQL.
 
+use culprit_model::catalog::options;
 use std::collections::HashMap;
 
 use culprit_model::{
@@ -17,15 +18,8 @@ use crate::{
 
 const PICOS_PER_MS: f64 = 1_000_000_000.0;
 
-pub const PS_GRANT: &str = "GRANT SELECT ON performance_schema.* TO";
-pub const SLOW_LOG_GRANT: &str = "GRANT SELECT ON mysql.slow_log TO";
 pub const PERMISSION_GRANT_HINT: &str =
     "GRANT PROCESS ON *.* TO <user>; GRANT SELECT ON performance_schema.* TO <user>;";
-
-pub fn statement_permission_hint(performance_schema: bool, grant_target: &str) -> String {
-    let grant = if performance_schema { PS_GRANT } else { SLOW_LOG_GRANT };
-    format!("{grant} {grant_target};")
-}
 
 pub const HISTORY_ERROR_TABLES: [&str; 2] = ["events_statements_history", "events_statements_history_long"];
 
@@ -203,7 +197,7 @@ pub fn attach_table_triggers(rows: &[impl ScanRow], tables: &mut [TableStat]) {
         if !name.is_empty()
             && let Some(t) = tables.iter_mut().find(|t| t.name.eq_ignore_ascii_case(&table))
         {
-            t.storage.get_or_insert_with(TableStorage::default).options.push(format!("trigger={name}:{code}"));
+            t.storage.get_or_insert_with(TableStorage::default).options.push(options::trigger(&name, code));
         }
     }
 }
@@ -220,7 +214,7 @@ pub fn attach_table_partitions(rows: &[impl ScanRow], tables: &mut [TableStat]) 
             t.storage
                 .get_or_insert_with(TableStorage::default)
                 .options
-                .push(format!("partition_bound=VALUES LESS THAN ({bound}):{part}"));
+                .push(options::partition_bound(format_args!("VALUES LESS THAN ({bound}):{part}")));
         }
     }
 }

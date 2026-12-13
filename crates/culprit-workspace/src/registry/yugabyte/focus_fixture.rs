@@ -97,11 +97,14 @@ impl culprit_pgwire_host::NoticeRead for Reader {
         self.notices
     }
 }
-#[async_trait::async_trait]
-impl NativeRead for Reader {
+impl culprit_protocol::text_query::MeteredQuery for Reader {
     fn queries(&self) -> u32 {
         self.calls.len() as u32
     }
+}
+
+#[async_trait::async_trait]
+impl NativeRead for Reader {
     fn metrics(&self) -> Option<culprit_read::ClientReadMetrics> {
         None
     }

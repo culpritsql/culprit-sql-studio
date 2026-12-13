@@ -1,500 +1,48 @@
-//! Pressure signals and the "right now" wait sample: performance counters, wait totals, request queues and the oldest open
-//! transaction. Read-only and tagged; a read that fails leaves its signal out.
-
-use std::collections::HashMap;
-use std::time::{Duration, Instant, SystemTime};
-
-use culprit_model::{
-    Coverage, SignalScope, format,
-    resources::{Signal, SignalUnit},
-    t,
-    waits::WaitStat,
-};
-
-use crate::probe::Probe;
-use crate::read::{NativeRead, ReadError, ReadSession};
-use crate::sources;
-use crate::waits::{self, WaitTotals};
+//! Keep native wait sampling on the same connection across the requested delay.
+use crate::read::NativeRead;
 use culprit_model::waits::WaitSample;
-
-async fn counters<R: NativeRead>(reader: &mut R) -> culprit_model::Result<crate::performance::PerformanceRead> {
-    crate::performance::read(reader, crate::performance::MAX_COUNTERS).await
-}
-
-/// What the server's performance counters say. On Azure SQL Database they describe the server process behind the
-/// database, which an elastic pool shares among all its databases: shown for context, labelled as the whole server's,
-/// and never graded, since another database's scans would turn this one red.
-pub(crate) fn counter_signals(c: &HashMap<String, f64>, azure: bool) -> Vec<Signal> {
-    let shared = || Some(t!("provider.mssql.signal.shared"));
-    let whole = if azure { "server" } else { "other" };
-    let mut signals = Vec::new();
-    let batches = c.get("Batch Requests/sec").copied().unwrap_or(0.0);
-    let compilations = c.get("SQL Compilations/sec").copied();
-    // SQL Compilations/sec counts recompiles too; they have other causes (changed statistics or schema, temporary
-    // tables, OPTION (RECOMPILE)) and parameters don't remove them.
-    let recompiles =
-        c.get("SQL Re-Compilations/sec").copied().map(|value| compilations.map_or(value, |total| value.min(total)));
-    let compiles = compilations.zip(recompiles).map(|(total, repeated)| total - repeated);
-    if batches > 0.0 {
-        if let Some(compiles) = compiles {
-            let ratio = Signal::new(
-                culprit_model::resources::signal_id::COMPILES_PER_BATCH,
-                culprit_model::message!(
-                    "provider.mssql.signal.plans_compiled",
-                    whole = culprit_model::i18n::MessageValue::keyword(whole)
-                ),
-                compiles / batches * 100.0,
-                SignalUnit::Percent,
-                SignalScope::Cumulative,
-            );
-            signals.push(if azure {
-                Signal { healthy: shared(), ..ratio }
-            } else {
-                // Counts from this read establish a ratio, but neither its counter lifetime nor sustained load.
-                Signal { healthy: Some(t!("provider.mssql.signal.counter_lifetime_unknown")), ..ratio }
-            });
-        }
-        if let Some(recompiles) = recompiles {
-            let recompiled = Signal::new(
-                culprit_model::resources::signal_id::RECOMPILES_PER_BATCH,
-                culprit_model::message!(
-                    "provider.mssql.signal.plans_recompiled",
-                    whole = culprit_model::i18n::MessageValue::keyword(whole)
-                ),
-                recompiles / batches * 100.0,
-                SignalUnit::Percent,
-                SignalScope::Cumulative,
-            );
-            signals.push(if azure { Signal { healthy: shared(), ..recompiled } } else { recompiled });
-        }
-    }
-    if let Some(ple) = c.get("Page life expectancy") {
-        let life = Signal::new(
-            culprit_model::resources::signal_id::PAGE_LIFE,
-            culprit_model::message!(
-                "provider.mssql.signal.page_life",
-                whole = culprit_model::i18n::MessageValue::keyword(whole)
-            ),
-            *ple,
-            SignalUnit::Seconds,
-            SignalScope::Now,
-        );
-        signals.push(if azure {
-            Signal { healthy: shared(), ..life }
-        } else {
-            life.graded(&t!("provider.mssql.signal.page_life.healthy"), 300.0, 60.0, false)
-        });
-    }
-    signals
-}
-
-/// Azure SQL Database's own figures for this database over the last hour: storage I/O against its tier's limit,
-/// plus memory in use, for context. Individual samples establish pressure; a full cache is normal.
-pub(crate) fn resource_signals(summary: &crate::resources::Summary) -> Vec<Signal> {
-    let mut signals = Vec::new();
-    if let (Some(data_io), Some(peak)) = (summary.data_io, summary.data_io_peak) {
-        signals.push(Signal {
-            healthy: Some(format!(
-                "{} {}",
-                summary.data_io_accounting.meaning(),
-                t!("provider.mssql.signal.data_io.healthy", peak = format::digits(std::format!("{peak:.1}")))
-            )),
-            ..Signal::new(
-                culprit_model::resources::signal_id::DATA_IO,
-                summary.data_io_accounting.label_message(),
-                data_io,
-                SignalUnit::Percent,
-                SignalScope::LastHour,
-            )
-        });
-    }
-    if let Some(memory) = summary.memory {
-        signals.push(Signal {
-            healthy: Some(t!("provider.mssql.signal.memory_use.healthy")),
-            ..Signal::new(
-                culprit_model::resources::signal_id::MEMORY_USE,
-                culprit_model::message!("provider.mssql.signal.memory_use"),
-                memory,
-                SignalUnit::Percent,
-                SignalScope::LastHour,
-            )
-        });
-    }
-    signals
-}
-
-pub(crate) use culprit_mssql_knowledge::resources::scan_pressure::PressureReadings as PressureReading;
-/// Signals, waits and the oldest open transaction. Each read is independent, through `sources::read`: a failure is a
-/// note in the coverage returned.
-pub(crate) struct CollectedPressure {
-    pub pressure: PressureReading,
-    pub waits: Vec<WaitStat>,
-    pub coverage: Coverage,
-    pub cleanup: culprit_mssql_knowledge::cleanup::capture::ScanCleanup,
-    pub compiler_gateways: Option<Vec<culprit_mssql_knowledge::request_work::compiler::GatewaySample>>,
-}
-
-pub(crate) async fn collect(pool: std::sync::Arc<crate::conn::Pool>, probe: &Probe) -> CollectedPressure {
-    let azure = probe.is_azure_sql_database();
-    let history = history(pool.clone(), azure).await;
-    let mut captured = project_history(probe, history);
-    let p = &mut captured.pressure;
-    let coverage = &mut captured.coverage;
-    p.base.signals.extend(crate::queues::application(pool.clone(), probe, coverage).await);
-    if let Some(compilers) = crate::compiler_gateways::collect(pool.clone(), probe, coverage).await {
-        p.base.signals.extend(compilers.signals);
-        captured.compiler_gateways = Some(compilers.samples);
-    }
-    if let Some(topology) = crate::processors::collect(pool.clone(), probe, coverage).await {
-        (p.base.cpus, p.base.numa_nodes) = topology.application();
-        if let Some(cpu) = topology.into_cpu_counters() {
-            p.resource_counters.get_or_insert_with(Vec::new).push(cpu);
-        }
-    }
-    let version_store = crate::version_store::application(pool.clone(), probe, coverage).await;
-    if let Some(bytes) = version_store.tempdb_bytes {
-        p.base.signals.push(version_store_signal(bytes));
-    }
-    p.base.signals.extend(version_store.persistent_signal());
-    let transactions =
-        crate::open_transactions::collect(pool, probe, coverage, version_store.tempdb_cleanup_context()).await;
-    p.base.oldest_transaction = transactions.oldest;
-    if let Some(seconds) = p.base.oldest_transaction.as_ref().map(|transaction| transaction.seconds) {
-        p.base.signals.push(oldest_transaction_signal(seconds));
-    }
-    captured.cleanup = culprit_mssql_knowledge::cleanup::capture::ScanCleanup {
-        persistent_versions: version_store.persistent,
-        transactions: transactions.cleanup,
-    };
-    captured
-}
-
-struct HistoryRead {
-    waits: culprit_model::Result<Vec<culprit_mssql_knowledge::activity::WaitSample>>,
-    counters: culprit_model::Result<crate::performance::PerformanceRead>,
-    wait_context: Option<culprit_protocol::ObservationReadContext>,
-}
-
-fn project_history(probe: &Probe, history: HistoryRead) -> CollectedPressure {
-    let azure = probe.is_azure_sql_database();
-    // Probe uses another pooled owner. Neither it nor these native rows establishes the counter lifetime.
-    let mut pressure = PressureReading::default();
-    let p = &mut pressure;
-    let mut coverage = Coverage::default();
-    let permission = |error: culprit_model::Error| {
-        if error.code == culprit_model::ErrorCode::PermissionDenied {
-            error.with_hint(probe.grant_hint())
-        } else {
-            error
-        }
-    };
-    let native_waits = history.waits.map_err(permission);
-    let native_counters = history.counters.map_err(permission);
-    p.wait_counters = Some(wait_snapshot(native_waits.as_ref(), history.wait_context));
-    if let Some(counters) = coverage.read(&sources::LOGINS, native_counters.clone()) {
-        let values = crate::performance::application(&counters.sample.counters);
-        p.base.signals.extend(crate::signals::connection_reuse_signals(
-            values.get("Logins/sec").copied(),
-            values.get("Connection Reset/sec").copied(),
-            azure,
-        ));
-    }
-    if let Some(counters) = coverage.read(&sources::PERFORMANCE_COUNTERS, native_counters) {
-        coverage.completed(&sources::PERFORMANCE_COUNTERS, counters.native_rows);
-        p.base.signals.extend(counter_signals(&crate::performance::application(&counters.sample.counters), azure));
-        p.resource_counters = Some(vec![counters.sample]);
-    }
-    let categories = if let Some(rows) = coverage.read_rows(&sources::WAITS, native_waits.clone()) {
-        coverage.delivered(culprit_model::Capability::WaitStats);
-        waits::categories(&waits::totals(&rows))
-    } else {
-        Vec::new()
-    };
-    if let Some(rows) = coverage.read_rows(&sources::WAIT_TOTALS, native_waits) {
-        p.base.signals.extend(wait_total_signals(&waits::totals(&rows), azure));
-    }
-    CollectedPressure { pressure, waits: categories, coverage, cleanup: Default::default(), compiler_gateways: None }
-}
-
-fn wait_snapshot(
-    rows: std::result::Result<&Vec<culprit_mssql_knowledge::activity::WaitSample>, &culprit_model::Error>,
-    context: Option<culprit_protocol::ObservationReadContext>,
-) -> culprit_mssql_knowledge::resources::scan_pressure::WaitCounterRead {
-    use culprit_model::StateSourceCoverage;
-    use culprit_protocol::CollectionStop;
-    let (coverage, observations) = match rows {
-        Ok(rows) => (StateSourceCoverage::collected(sources::WAITS.name.into(), rows.len() as u32), rows.clone()),
-        Err(error) => (
-            StateSourceCoverage::unavailable(
-                sources::WAITS.name.into(),
-                error.code,
-                Some(CollectionStop::from_error(error)),
-            ),
-            Vec::new(),
-        ),
-    };
-    culprit_mssql_knowledge::resources::scan_pressure::WaitCounterRead { context, coverage, observations }
-}
-
-/// Every projection uses one native wait snapshot, published only after its owner confirms close.
-async fn history(pool: std::sync::Arc<crate::conn::Pool>, azure: bool) -> HistoryRead {
-    let mut reader = ReadSession::new(pool, culprit_protocol::CollectionBudget::default());
-    history_from(&mut reader, azure).await
-}
-
-async fn history_from<R: NativeRead>(reader: &mut R, azure: bool) -> HistoryRead {
-    let scope = if azure { waits::Scope::Database } else { waits::Scope::Server };
-    let from = SystemTime::now();
-    let waits = waits::read(reader, scope, crate::waits::MAX_WAIT_TYPES).await.map_err(ReadError::into_error);
-    let until = SystemTime::now();
-    // Only acquisition is timed here. No later pooled Probe supplies a native clock, reset or member.
-    let wait_context = culprit_protocol::ObservationReadContext::collector(from, until).ok();
-    let counters = match &waits {
-        Err(error) if crate::read::stops_remaining_reads(error) => Err(error.clone()),
-        _ => counters(reader).await,
-    };
-    if reader.close().await == culprit_protocol::SourceShutdown::Unconfirmed {
-        let error = culprit_protocol::CollectionStop::CancellationUnconfirmed.error();
-        return HistoryRead { waits: Err(error.clone()), counters: Err(error), wait_context };
-    }
-    HistoryRead { waits, counters, wait_context }
-}
-
-/// Queries waiting for a memory grant at the scan's instant.
-pub(crate) fn pending_grants_signal(pending: f64) -> Signal {
-    Signal::new(
-        culprit_model::resources::signal_id::MEMORY_GRANTS_PENDING,
-        culprit_model::message!("provider.mssql.signal.grants_pending"),
-        pending,
-        SignalUnit::Count,
-        SignalScope::Now,
-    )
-    .graded(&t!("provider.mssql.signal.grants_pending.healthy"), 1.0, 5.0, true)
-}
-
-/// Recorded cumulative waits retain their totals and shares, without an unproved counter lifetime or rate.
-/// Waits can be cleared independently of startup: https://learn.microsoft.com/en-us/sql/relational-databases/system-dynamic-management-objects/sys-dm-os-wait-stats-transact-sql
-pub(crate) fn wait_total_signals(totals: &WaitTotals, azure: bool) -> Vec<Signal> {
-    let mut out = Vec::new();
-    let (wait, signal) = totals.values().fold((0.0, 0.0), |(w, s), (tw, ts, _)| (w + tw, s + ts));
-    if wait > 0.0 {
-        out.push(scheduling_share(signal, wait, SignalScope::Cumulative));
-    }
-    let threadpool = totals.get("THREADPOOL").map(|t| t.0).unwrap_or(0.0);
-    // Totals since the start: one bad hour days ago and a steady trickle average to the same rate, so checks
-    // say how much and since when instead of an hourly rate.
-    out.push(Signal::new(
-        culprit_model::resources::signal_id::THREADPOOL_WAIT_MS,
-        culprit_model::message!(
-            "provider.mssql.signal.threadpool_wait_ms",
-            whole = culprit_model::i18n::MessageValue::keyword(if azure { "other" } else { "instance" })
-        ),
-        threadpool,
-        SignalUnit::Milliseconds,
-        SignalScope::Cumulative,
-    ));
-    // Memory grants alone; the Memory category also holds allocation waits (CMEMTHREAD) and compile memory.
-    let grants = totals.get("RESOURCE_SEMAPHORE").map(|t| t.0).unwrap_or(0.0);
-    out.push(Signal::new(
-        culprit_model::resources::signal_id::GRANT_WAIT_MS,
-        culprit_model::message!(
-            "provider.mssql.signal.grant_wait_ms",
-            whole = culprit_model::i18n::MessageValue::keyword(if azure { "other" } else { "instance" })
-        ),
-        grants,
-        SignalUnit::Milliseconds,
-        SignalScope::Cumulative,
-    ));
-    out
-}
-
-/// Requests in this database waiting for a worker at the scan's instant.
-pub(crate) fn threadpool_now_signal(waiting: f64) -> Signal {
-    Signal::new(
-        culprit_model::resources::signal_id::THREADPOOL_WAITING,
-        culprit_model::message!("provider.mssql.signal.threadpool_waiting"),
-        waiting,
-        SignalUnit::Count,
-        SignalScope::Now,
-    )
-    .graded(&t!("provider.mssql.signal.threadpool_waiting.healthy"), 1.0, f64::INFINITY, true)
-}
-
-pub(crate) fn compilation_waiting_signal(waiting: f64, minimum_wait_ms: u32) -> Signal {
-    Signal {
-        measurement_scope: Some(culprit_model::MeasurementScope::Database),
-        ..Signal::new(
-            culprit_model::resources::signal_id::COMPILATION_WAITING,
-            culprit_model::message!(
-                "provider.mssql.signal.compilation_waiting",
-                minimum = format::duration(f64::from(minimum_wait_ms))
-            ),
-            waiting,
-            SignalUnit::Count,
-            SignalScope::Now,
-        )
-        .graded(
-            &t!(
-                "provider.mssql.signal.compilation_waiting.context",
-                minimum = format::duration(f64::from(minimum_wait_ms))
-            ),
-            1.0,
-            f64::INFINITY,
-            true,
-        )
-    }
-}
-
-/// tempdb's version store, which open snapshot transactions keep from shrinking.
-pub(crate) fn version_store_signal(bytes: f64) -> Signal {
-    Signal::new(
-        culprit_model::resources::signal_id::VERSION_STORE,
-        culprit_model::message!("provider.mssql.version_store"),
-        bytes,
-        SignalUnit::Bytes,
-        SignalScope::Now,
-    )
-    .graded(
-        &t!("provider.mssql.signal.version_store.healthy"),
-        1024.0 * 1024.0 * 1024.0,
-        10.0 * 1024.0 * 1024.0 * 1024.0,
-        true,
-    )
-}
-
-/// How long the oldest open transaction has been open.
-pub(crate) fn oldest_transaction_signal(seconds: f64) -> Signal {
-    Signal::new(
-        culprit_model::resources::signal_id::OLDEST_TRANSACTION,
-        culprit_model::message!("provider.mssql.signal.oldest_transaction"),
-        seconds,
-        SignalUnit::Seconds,
-        SignalScope::Now,
-    )
-    .graded(&t!("provider.mssql.signal.oldest_transaction.healthy"), 600.0, 1800.0, true)
-}
+use culprit_mssql_knowledge::activity::WaitScope;
+use culprit_mssql_knowledge::resources::scan_pressure::sample::SampleReading;
+use std::time::{Duration, Instant};
 
 /// Two readings of wait totals and counters `seconds` apart; the difference is what happened in between.
 pub(crate) async fn sample<R: NativeRead>(
     reader: &mut R,
-    azure: bool,
+    scope: WaitScope,
     seconds: u32,
 ) -> culprit_model::Result<WaitSample> {
-    let scope = if azure { waits::Scope::Database } else { waits::Scope::Server };
     let started = Instant::now();
     let taken_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-    let first = waits::read(reader, scope, crate::waits::MAX_WAIT_TYPES).await.map_err(ReadError::into_error)?;
-    let counters_before = crate::performance::read(reader, crate::performance::MAX_COUNTERS).await?;
+    let first = SampleReading::read(reader, scope).await?;
     tokio::time::sleep(Duration::from_secs(u64::from(seconds))).await;
-    let second = waits::read(reader, scope, crate::waits::MAX_WAIT_TYPES).await.map_err(ReadError::into_error)?;
-    let counters_after = crate::performance::read(reader, crate::performance::MAX_COUNTERS).await?;
-    let elapsed = started.elapsed().as_secs_f64().max(1.0);
-
-    let deltas = waits::deltas(&first, &second)?;
-    let (wait_total, signal_total) =
-        deltas.values().fold((0.0, 0.0), |(wait, signal), (ms, signal_ms, _)| (wait + ms, signal + signal_ms));
-    let categories = waits::categories(&deltas);
-
-    let rates =
-        crate::performance::sampled_rates(&counters_before.sample.counters, &counters_after.sample.counters, elapsed);
-    let rate = |name: &str| rates.get(name).copied();
-    let signals = sampled_signals(rate, signal_total, wait_total, azure);
-    let view = if azure { "sys.dm_db_wait_stats" } else { "sys.dm_os_wait_stats" };
-    Ok(WaitSample {
-        engine: culprit_mssql_knowledge::ID,
-        taken_at,
-        seconds: elapsed,
-        method: sample_method(view, seconds),
-        total_ms: wait_total,
-        categories,
-        signals,
-        active_sessions: None,
-        notes: sample_notes(azure),
-    })
-}
-
-/// How a sample was taken: two readings of `view`, `seconds` apart.
-pub(crate) fn sample_method(view: &str, seconds: u32) -> String {
-    t!("provider.mssql.sample.method", view = view, seconds = format::digits(seconds.to_string()))
-}
-
-/// What a sample's reader should know: on SQL Server the wait counters are the whole instance's.
-pub(crate) fn sample_notes(azure: bool) -> Vec<String> {
-    if azure { Vec::new() } else { vec![t!("provider.mssql.sample.instance_wide")] }
-}
-
-/// The counters' rates over a sample (`rate` of a counter, per second), and the scheduling share of its waits.
-pub(crate) fn sampled_signals(
-    rate: impl Fn(&str) -> Option<f64>,
-    signal_total: f64,
-    wait_total: f64,
-    azure: bool,
-) -> Vec<Signal> {
-    let mut signals = Vec::new();
-    if let Some(batches) = rate("Batch Requests/sec") {
-        signals.push(Signal::new(
-            "batch-requests",
-            culprit_model::message!(
-                "provider.mssql.signal.batch_requests",
-                whole = culprit_model::i18n::MessageValue::keyword("other")
-            ),
-            batches,
-            SignalUnit::PerSecond,
-            SignalScope::Sampled,
-        ));
-        // Recompiles are counted in compilations too; plan reuse is about the first compile.
-        if let Some(compiles) = rate("SQL Compilations/sec")
-            .zip(rate("SQL Re-Compilations/sec"))
-            .map(|(total, repeated)| (total - repeated).max(0.0))
-            .filter(|_| batches > 0.0)
-        {
-            signals.push(Signal::new(
-                "compiles-per-batch",
-                culprit_model::message!(
-                    "provider.mssql.signal.plans_compiled",
-                    whole = culprit_model::i18n::MessageValue::keyword("instance")
-                ),
-                compiles / batches * 100.0,
-                SignalUnit::Percent,
-                SignalScope::Sampled,
-            ));
-        }
-    }
-    if let Some(recompiles) = rate("SQL Re-Compilations/sec") {
-        signals.push(Signal::new(
-            "recompiles",
-            culprit_model::message!("provider.mssql.signal.recompiles"),
-            recompiles,
-            SignalUnit::PerSecond,
-            SignalScope::Sampled,
-        ));
-    }
-    if wait_total > 0.0 {
-        signals.push(scheduling_share(signal_total, wait_total, SignalScope::Sampled));
-    }
-    if azure {
-        signals.retain(|s| !matches!(s.key.as_str(), "batch-requests" | "compiles-per-batch" | "recompiles"));
-    }
-    signals
-}
-
-/// A wait composition, never CPU utilization or a CPU-pressure verdict, even in a short live sample.
-fn scheduling_share(signal: f64, wait: f64, scope: SignalScope) -> Signal {
-    Signal {
-        healthy: Some(t!("provider.mssql.signal.scheduling_share.healthy")),
-        ..Signal::new(
-            culprit_model::resources::signal_id::SIGNAL_WAIT,
-            culprit_model::message!("provider.mssql.signal.scheduling_share"),
-            signal / wait * 100.0,
-            SignalUnit::Percent,
-            scope,
-        )
-    }
+    let second = SampleReading::read(reader, scope).await?;
+    first.finish(second, taken_at, seconds, started.elapsed().as_secs_f64().max(1.0))
 }
 
 #[cfg(test)]
+use crate::{probe::Probe, waits};
+#[cfg(test)]
+use culprit_mssql_knowledge::resources::scan_pressure::history::{HistoryRead, project_history};
+#[cfg(test)]
+pub(crate) use culprit_mssql_knowledge::resources::scan_pressure::signals::{
+    oldest_transaction_signal, pending_grants_signal, resource_signals, threadpool_now_signal, version_store_signal,
+};
+#[cfg(test)]
+pub(crate) use culprit_mssql_knowledge::resources::scan_pressure::{
+    sample::{sample_method, sample_notes},
+    signals::{counter_signals, sampled_signals, wait_total_signals},
+};
+#[cfg(test)]
+use culprit_mssql_knowledge::scan::areas::pressure::history_from;
+
+#[cfg(test)]
 mod tests {
-    use culprit_model::resources::SignalStatus;
+    use culprit_model::{
+        SignalScope,
+        resources::{Signal, SignalStatus},
+    };
+    use culprit_mssql_knowledge::resources::scan_pressure::signals::scheduling_share;
+    use std::collections::HashMap;
 
     use super::*;
     mod lifetimes;
@@ -513,16 +61,22 @@ mod tests {
         signals.iter().find(|s| s.key == key).expect(key)
     }
 
-    // On a server of its own, a short page life is this server's, and graded.
     #[test]
-    fn a_short_page_life_is_graded_on_a_server_of_its_own() {
+    fn a_short_page_life_is_recorded_without_a_driver_grade() {
         let signals = counter_signals(&counters(44.0), false);
         let life = signal(&signals, "page-life");
-        assert_eq!((life.label.as_str(), life.status), ("Page life expectancy", SignalStatus::Bad));
-        assert!(life.healthy.as_deref().unwrap().starts_with("how long a page stays in memory once read"));
+        assert_eq!((life.label.as_str(), life.status), ("Page life expectancy", SignalStatus::Info));
+        assert!(
+            life.healthy_message.as_ref().unwrap().render().starts_with("how long a page stays in memory once read")
+        );
         assert_eq!(signal(&signals, "compiles-per-batch").status, SignalStatus::Info);
         assert!(
-            signal(&signals, "compiles-per-batch").healthy.as_ref().unwrap().contains("counter lifetime is unknown")
+            signal(&signals, "compiles-per-batch")
+                .healthy_message
+                .as_ref()
+                .unwrap()
+                .render()
+                .contains("counter lifetime is unknown")
         );
     }
 
@@ -534,7 +88,7 @@ mod tests {
             let s = signal(&signals, key);
             assert_eq!(s.status, SignalStatus::Info, "{key}");
             assert!(s.label.ends_with("(whole server)"), "{}", s.label);
-            assert!(s.healthy.as_deref().unwrap().contains("every database on the server"), "{key}");
+            assert!(s.healthy_message.as_ref().unwrap().render().contains("every database on the server"), "{key}");
         }
     }
 
@@ -568,7 +122,7 @@ mod tests {
             memory: Some(0.4),
         });
         assert_eq!(signal(&calm, "data-io").status, SignalStatus::Info);
-        assert!(signal(&calm, "data-io").healthy.as_deref().unwrap().contains("peak 3.0%"));
+        assert!(signal(&calm, "data-io").healthy_message.as_ref().unwrap().render().contains("peak 3.0%"));
         assert_eq!(signal(&calm, "memory-use").status, SignalStatus::Info);
         assert_eq!(
             signal(
@@ -591,6 +145,22 @@ mod tests {
             assert_eq!(scheduling_share(99.0, 100.0, scope).status, SignalStatus::Info);
         }
     }
+    #[test]
+    fn only_a_readable_scope_can_start_a_wait_sample() {
+        use culprit_mssql_knowledge::resources::scan_pressure::sample::admit;
+        for (edition, scope) in [(3, WaitScope::Server), (5, WaitScope::Database)] {
+            let mut probe = crate::probe::tests::probe(edition, false);
+            let (observed, budget) = admit(&probe, 60).unwrap();
+            assert!(observed == scope);
+            assert_eq!(budget.total_timeout_ms, 120_000);
+            assert_eq!(admit(&probe, u32::MAX).unwrap().1.total_timeout_ms, 900_000);
+            probe.can_view_database_state = None;
+            let denial = admit(&probe, 60).err().unwrap();
+            assert_eq!(denial.code, culprit_model::ErrorCode::PermissionDenied);
+            assert_eq!(denial.hint, Some(probe.grant_hint()));
+        }
+    }
+
     #[tokio::test]
     async fn a_failed_counter_read_stops_sampling_without_waiting_or_sending_more_queries() {
         use crate::{read::ReadError, resources::test_support::FakeRead};
@@ -600,7 +170,9 @@ mod tests {
                 Ok(vec![crate::waits::tests::row("WRITELOG", 10)]),
                 Err(ReadError::Stopped(reason)),
             ]);
-            let result = tokio::time::timeout(Duration::from_millis(50), sample(&mut reader, true, 60)).await.unwrap();
+            let result = tokio::time::timeout(Duration::from_millis(50), sample(&mut reader, WaitScope::Database, 60))
+                .await
+                .unwrap();
             assert_eq!(CollectionStop::from_error(&result.err().unwrap()), reason);
             assert_eq!(reader.calls.len(), 2);
         }
@@ -615,7 +187,7 @@ mod tests {
             Ok(vec![crate::waits::tests::row("WRITELOG", 20)]),
             Err(ReadError::Stopped(CollectionStop::TimedOut)),
         ]);
-        let error = sample(&mut reader, true, 0).await.err().unwrap();
+        let error = sample(&mut reader, WaitScope::Database, 0).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
         assert_eq!(reader.calls.len(), 4);
     }

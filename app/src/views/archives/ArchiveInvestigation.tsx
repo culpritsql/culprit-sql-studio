@@ -1,0 +1,160 @@
+import { useState } from "react";
+import { EngineBoundary } from "../../components/EngineBoundary";
+import { nativeTextPreview } from "../../components/NativeObservationFields";
+import { ObservationReadQualifications } from "../../components/ObservationList";
+import { ArchiveLookupPanels } from "../../components/ProviderEvidencePanels";
+import { ResourceFailure } from "../../components/ResourceFailure";
+import type { PublishedDatabaseResource } from "../../gen/PublishedDatabaseResource";
+import type { WarehouseWindowReport } from "../../gen/WarehouseWindowReport";
+import type { WarehouseWindowView } from "../../gen/WarehouseWindowView";
+import type { ArtifactSelection } from "../../lib/archive-artifacts";
+import {
+  type ArchiveSource, type ArchiveTarget, type BrowsePage, type Investigation, type RangeInputs,
+  archiveBounds, investigate, readArtifacts, readWindow,
+} from "../../lib/archive-reads";
+import { ARCHIVE_WINDOW_PRESETS, archivePresetWindowInputs, archiveUtcInput } from "../../lib/archive-time";
+import { nextWindowPage } from "../../lib/archive-window";
+import { admitEngine } from "../../lib/engines";
+import { t } from "../../lib/i18n";
+import { useResource } from "../../lib/use-resource";
+import { archiveLookupPanels } from "../engine-panels";
+import { ArchiveArtifacts } from "./ArchiveArtifacts";
+import { ArchiveIncident } from "./ArchiveIncident";
+import { ArchiveRange } from "./ArchiveRange";
+import { ArchiveWindow } from "./ArchiveWindow";
+import { ArchiveWindowCompare } from "./ArchiveWindowCompare";
+
+type Scope = { source: ArchiveSource; target: ArchiveTarget; page: BrowsePage };
+
+function OriginalEvidence({ resource }: { resource: PublishedDatabaseResource }) {
+  const { coverage, native_time } = resource;
+  const sources = coverage.kind === "snapshot"
+    ? coverage.sources.map(({ source, state }) => ({ source, state }))
+    : coverage.kind === "activity"
+      ? [{ source: coverage.coverage.source, state: coverage.coverage.state }]
+      : [{ source: resource.source_name, state: null }];
+  return (
+    <>
+      <ObservationReadQualifications sources={sources} />
+      <details>
+        <summary>{t("artifact.ui.evidence")}</summary>
+        <p className="muted">{t("ui.archives.original_scope")}</p>
+        <p>{native_time.kind === "utc"
+          ? t("ui.archives.native_bounds", { from: native_time.from, until: native_time.until })
+          : t("ui.archives.native_clock_unknown")}</p>
+      </details>
+    </>
+  );
+}
+
+/** Pinned windows belong to the selected resource. Editing either clock retires the
+ * active investigation, leaving an explicitly pinned baseline available for comparison. */
+export function ArchiveInvestigation({ source, target, page }: Scope) {
+  const [range, setRange] = useState(target.range);
+  const [around, setAround] = useState(target.around);
+  const [invalid, setInvalid] = useState(false);
+  const [baseline, setBaseline] = useState<WarehouseWindowReport | null>(null);
+  const [request, setRequest] = useState<Investigation | null>(null);
+  const result = useResource(request, (query, signal) => investigate(source, target.selector, query, signal));
+  const answer = result.status === "ready" ? result.value : null;
+  const current = answer?.kind === "window" ? answer.window : null;
+  const busy = result.status === "loading";
+  const at = archiveUtcInput(around);
+
+  function changeRange(next: RangeInputs | null) {
+    setRequest(null);
+    setInvalid(!next);
+    if (next) setRange(next);
+  }
+
+  function browseWindow(view: WarehouseWindowView) {
+    const window = archiveBounds(range);
+    setInvalid(!window);
+    setRequest(window ? { kind: "window", query: {
+      resource: target.selector, window, as_of: new Date().toISOString(), view, page_rows: 1, after: null,
+    } } : null);
+  }
+
+  function nextPage() {
+    const query = current && nextWindowPage(current);
+    if (query) setRequest({ kind: "window", query });
+  }
+
+  return (
+    <>
+      <section className="archive-investigation">
+        <h3>{nativeTextPreview(target.databaseName, 256)}</h3>
+        {target.rawResource && <OriginalEvidence resource={target.rawResource} />}
+        <h4>{t("ui.window.title")}</h4>
+        <p className="muted">{t("ui.window.intro")}</p>
+        <ArchiveRange value={range} onChange={changeRange} />
+        <div className="actions">
+          {ARCHIVE_WINDOW_PRESETS.map((minutes) => {
+            const label = minutes === 60 ? "ui.window_picker.short_1h" : minutes === 1440 ? "ui.window_picker.short_24h" : "ui.window_picker.short_7d";
+            const anchor = archiveUtcInput(range.until) ? range.until : target.anchorUntil;
+            return <button type="button" className="btn" key={minutes}
+              onClick={() => changeRange(archivePresetWindowInputs(anchor, minutes))}>{t(label)}</button>;
+          })}
+          <button type="button" className="btn primary" disabled={busy} onClick={() => browseWindow("published-answers")}>
+            {t("ui.window.answers")}
+          </button>
+          <button type="button" className="btn" disabled={busy} onClick={() => browseWindow("compatible-workload")}>
+            {t("ui.window.workload")}
+          </button>
+          {current && <button type="button" className="btn" onClick={() => setBaseline(current)}>
+            {t("ui.archives.window_compare.pin_baseline")}
+          </button>}
+        </div>
+        <label className="field">
+          {t("ui.archives.around")}
+          <input type="datetime-local" value={around} onChange={(event) => {
+            setAround(event.target.value);
+            setInvalid(false);
+            setRequest(null);
+          }} />
+        </label>
+        <button type="button" className="btn primary" disabled={busy || at == null} onClick={() => {
+          if (!at) return;
+          setInvalid(false);
+          setRequest({ kind: "incident", at });
+        }}>{t("ui.archives.investigate")}</button>
+      </section>
+      {invalid && <p role="alert">{t("ui.archives.time_invalid")}</p>}
+      {busy && <p role="status">{t("ui.archives.reading")}</p>}
+      {result.status === "error" && <ResourceFailure error={result.error} retry={result.reload} />}
+      {baseline && current && current !== baseline &&
+        <ArchiveWindowCompare baseline={baseline} current={current} onClear={() => setBaseline(null)} />}
+      {answer && <ArchiveAnswer source={source} target={target} page={page} answer={answer} onNext={nextPage} />}
+    </>
+  );
+}
+
+type AnswerProps = Scope & { answer: Awaited<ReturnType<typeof investigate>>; onNext: () => void };
+
+/** Artifact identity is scoped to the verified answer. Changing the parent read
+ * unmounts this owner before the next answer can be shown. */
+function ArchiveAnswer({ source, target, page, answer, onNext }: AnswerProps) {
+  const [selection, select] = useState<ArtifactSelection | null>(null);
+  const artifacts = useResource(selection, (request, signal) => readArtifacts(source, target.selector, request, signal));
+  return (
+    <>
+      {answer.kind === "incident"
+        ? <ArchiveIncident value={answer.incident} onArtifacts={select} />
+        : <EngineBoundary>
+            <ArchiveWindow value={answer.window} onArtifacts={select} />
+            <ArchiveLookupPanels
+              panels={archiveLookupPanels()}
+              report={answer.window}
+              fleet={page.mode === "fleet" ? page.fleet.rows.filter((row) => admitEngine(row.engine)) : []}
+              publications={page.mode === "publications" ? page.page.resources.filter((row) => admitEngine(row.engine)) : []}
+              read={(resource, signal) => readWindow(source,
+                { ...answer.window.request, resource, view: "compatible-workload", after: null }, signal)}
+            />
+            {answer.window.next && <button type="button" className="btn" onClick={onNext}>{t("ui.window.next")}</button>}
+          </EngineBoundary>}
+      {artifacts.status === "loading" && <p role="status">{t("ui.archives.reading")}</p>}
+      {artifacts.status === "error" && <ResourceFailure error={artifacts.error} retry={artifacts.reload} />}
+      {artifacts.status === "ready" && <ArchiveArtifacts value={artifacts.value} />}
+    </>
+  );
+}

@@ -1,4 +1,5 @@
 use super::*;
+use crate::read::SqlServerSession;
 use crate::{
     read::ReadError,
     replication::tests::{availability, geo, layout, primary, unavailable},

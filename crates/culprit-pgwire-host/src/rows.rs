@@ -1,5 +1,5 @@
 use culprit_model::{
-    Profile, Result,
+    Result,
     limits::{MAX_RESULT_BYTES, MAX_RESULT_ROWS},
 };
 use culprit_pgwire::rows::{Row, SimpleQuery};
@@ -50,7 +50,7 @@ async fn retain(
 ) -> NativeResult<(Vec<Row>, Option<CollectionStop>)> {
     use futures_util::TryStreamExt;
     tokio::pin!(stream);
-    let mut budget = culprit_read::ReadBudget::new(limit.min(MAX_RESULT_ROWS), MAX_RESULT_BYTES);
+    let mut budget = culprit_protocol::ReadBudget::new(limit.min(MAX_RESULT_ROWS), MAX_RESULT_BYTES);
     let mut rows = Vec::new();
     let mut stopped = None;
     while let Some(message) = stream.try_next().await.map_err(NativeReadFailure::from)? {
@@ -63,7 +63,7 @@ async fn retain(
                 stopped = Some(CollectionStop::from_error(&error));
                 continue;
             }
-            rows.push(Row::from_native(row));
+            rows.push(culprit_pgwire::rows::from_native(row));
         }
     }
     Ok((rows, stopped))
@@ -71,34 +71,4 @@ async fn retain(
 
 pub async fn query_one(client: &impl SimpleQuery, sql: &str) -> Result<Option<Row>> {
     Ok(query(client, sql).await?.into_iter().next())
-}
-
-/// UTC ISO-8601 text for a timestamptz expression, matching the format other providers emit.
-pub fn iso(expression: &str) -> String {
-    format!("to_char(({expression}) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')")
-}
-
-pub fn quote_ident_for(profile: &Profile, name: &str) -> Result<String, culprit_model::dialect::EmptyIdentifier> {
-    if name.is_empty() { profile.grammar().quote_strict(name) } else { profile.dialect().quote(name) }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::quote_ident_for;
-    use crate::fixture as engine_ids;
-
-    #[test]
-    fn identifiers_quote_only_when_needed() {
-        let roster = crate::fixture::roster();
-        let postgres = crate::fixture::roster().require(&engine_ids::POSTGRES).unwrap().spec();
-        let ysql = roster.require(&engine_ids::YUGABYTE).unwrap().spec();
-        assert_eq!(quote_ident_for(postgres, ""), Err(culprit_model::dialect::EmptyIdentifier));
-        assert_eq!(quote_ident_for(ysql, ""), Err(culprit_model::dialect::EmptyIdentifier));
-        assert_eq!(quote_ident_for(postgres, "order").unwrap(), r#""order""#);
-        assert_eq!(quote_ident_for(postgres, "nonconcurrently").unwrap(), "nonconcurrently");
-        assert_eq!(quote_ident_for(ysql, "nonconcurrently").unwrap(), r#""nonconcurrently""#);
-        assert_eq!(quote_ident_for(postgres, "app_user").unwrap(), "app_user");
-        assert_eq!(quote_ident_for(postgres, "AppUser").unwrap(), "\"AppUser\"");
-        assert_eq!(quote_ident_for(postgres, "we\"ird").unwrap(), "\"we\"\"ird\"");
-    }
 }

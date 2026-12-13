@@ -13,6 +13,7 @@ pub mod missing_indexes;
 pub mod objects;
 pub mod partitions;
 pub mod projection;
+pub mod reads;
 pub mod relational_projection;
 pub mod settings;
 pub mod statistics;
@@ -32,11 +33,11 @@ use culprit_protocol::{CollectionStop, EngineTypes};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::row::{NativeRow, integer, invalid_data, text};
+use crate::row::{NativeRow, integer, text};
 
 pub use culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability;
 
-pub const EDITIONS: &[i64] = &[2, 3, 4, 5, 8];
+pub const EDITIONS: &[i64] = crate::platform::CATALOG_EDITIONS;
 
 /// The native database ordinal is valid only inside the separately qualified connection.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
@@ -70,7 +71,7 @@ impl EngineTypes for CatalogIdentityRead {
 }
 
 pub fn object_identity(row: &NativeRow, object: &str, clock: &str) -> Result<MssqlObjectIdentity> {
-    let narrow = |column| u32::try_from(integer(row, column)?).map_err(|_| invalid_data());
+    let narrow = |column| crate::row::narrow::<u32>(integer(row, column)?);
     Ok(MssqlObjectIdentity {
         database_id: narrow("database_id")?,
         object_id: narrow(object)?,

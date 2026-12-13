@@ -156,7 +156,7 @@ pub(crate) async fn assert_no_execution_grant(
 }
 
 /// Optional showplan applies only to source metadata replay. None means unknown, never a zero-grant proof.
-#[cfg(any(test, feature = "native-test-support"))]
+#[cfg(feature = "native-test-support")]
 pub(crate) async fn observe_metadata_execution_grant(
     client: &mut MsClient,
     sql: &str,
@@ -211,5 +211,15 @@ pub fn shutdown_state(shutdown: culprit_protocol::SourceShutdown) -> &'static st
     match shutdown {
         culprit_protocol::SourceShutdown::Quiescent => "quiescent",
         culprit_protocol::SourceShutdown::Unconfirmed => "unconfirmed",
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn scan_provider(pool: std::sync::Arc<crate::conn::Pool>, host: &str, port: u16) -> crate::MssqlProvider {
+    crate::MssqlProvider {
+        pool,
+        endpoint_host: host.into(),
+        endpoint_port: port,
+        environment: culprit_model::Environment::Development,
     }
 }

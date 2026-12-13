@@ -66,12 +66,9 @@ async fn independent_original_families_replay_idempotently_after_current_databas
     saved.identity = None;
     saved.server.database = "later-unrelated-database".into();
     for read in [cdc.clone(), cdc.clone()] {
-        CapturedScanEvidence::change_capture(MssqlChangeCaptureFamily::Cdc, read).unwrap().attach(&mut saved).unwrap();
+        mssql::CDC.admit(owner, read).unwrap().attach(&mut saved).unwrap();
     }
-    CapturedScanEvidence::change_capture(MssqlChangeCaptureFamily::ChangeFeed, feed.clone())
-        .unwrap()
-        .attach(&mut saved)
-        .unwrap();
+    mssql::CHANGE_FEED.admit(owner, feed.clone()).unwrap().attach(&mut saved).unwrap();
     assert_eq!(culprit_core::facts::mssql::change_capture_originals(&saved, MssqlChangeCaptureFamily::Cdc).len(), 1);
     assert_eq!(
         culprit_core::facts::mssql::change_capture_originals(&saved, MssqlChangeCaptureFamily::ChangeFeed).len(),
@@ -110,11 +107,26 @@ async fn independent_original_families_replay_idempotently_after_current_databas
     );
 }
 #[tokio::test]
+async fn registered_original_rejects_another_route_owner_and_another_settled_scan() {
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL, engine_ids::MYSQL]).unwrap();
+    let owner = roster.require(&engine_ids::MSSQL).unwrap();
+    let foreign = roster.require(&engine_ids::MYSQL).unwrap();
+    let read = original(MssqlChangeCaptureFamily::Cdc).await.into_read();
+    assert!(mssql::CDC.admit(foreign, read.clone()).is_err());
+    let evidence = mssql::CDC.admit(owner, read).unwrap();
+    let mut other = snapshot();
+    other.server.engine = foreign.id();
+    let before = serde_json::to_value(&other).unwrap();
+    assert!(evidence.attach(&mut other).is_err());
+    assert_eq!(before, serde_json::to_value(&other).unwrap());
+}
+
+#[tokio::test]
 async fn foreign_family_and_changed_original_receipts_never_keep_a_measured_survivor() {
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let engine = roster.require(&engine_ids::MSSQL).unwrap();
     let read = original(MssqlChangeCaptureFamily::Cdc).await.into_read();
-    assert!(CapturedScanEvidence::change_capture(MssqlChangeCaptureFamily::ChangeFeed, read.clone()).is_err());
+    assert!(mssql::CHANGE_FEED.admit(engine, read.clone()).is_err());
     let mut owner = RecordedChangeCaptureHistories::default();
     assert!(owner.append(MssqlChangeCaptureFamily::ChangeFeed, read.clone()).is_err());
     assert!(owner.originals(MssqlChangeCaptureFamily::Cdc).is_empty());
@@ -123,18 +135,10 @@ async fn foreign_family_and_changed_original_receipts_never_keep_a_measured_surv
     owner.append(MssqlChangeCaptureFamily::Cdc, read.clone()).unwrap();
     assert_eq!(owner.originals(MssqlChangeCaptureFamily::Cdc).len(), 1);
     let mut saved = snapshot();
-    CapturedScanEvidence::change_capture(MssqlChangeCaptureFamily::Cdc, read.clone())
-        .unwrap()
-        .attach(&mut saved)
-        .unwrap();
+    mssql::CDC.admit(engine, read.clone()).unwrap().attach(&mut saved).unwrap();
     let mut changed = read.clone();
     changed.read_complete = false;
-    assert!(
-        CapturedScanEvidence::change_capture(MssqlChangeCaptureFamily::Cdc, changed.clone())
-            .unwrap()
-            .attach(&mut saved)
-            .is_err()
-    );
+    assert!(mssql::CDC.admit(engine, changed.clone()).unwrap().attach(&mut saved).is_err());
     // Imported raw histories remain inspectable even when a file bypasses the append owner.
     let mut imported = serde_json::to_value(&saved).unwrap();
     imported["observations"]
@@ -162,11 +166,10 @@ async fn sharing_withdraws_both_independent_histories_instead_of_masking_or_reis
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let mut saved = snapshot();
-    for family in [MssqlChangeCaptureFamily::Cdc, MssqlChangeCaptureFamily::ChangeFeed] {
-        CapturedScanEvidence::change_capture(family, original(family).await.into_read())
-            .unwrap()
-            .attach(&mut saved)
-            .unwrap();
+    for (family, rule) in
+        [(MssqlChangeCaptureFamily::Cdc, mssql::CDC), (MssqlChangeCaptureFamily::ChangeFeed, mssql::CHANGE_FEED)]
+    {
+        rule.admit(owner, original(family).await.into_read()).unwrap().attach(&mut saved).unwrap();
     }
     let shared =
         culprit_core::redact::redact_snapshot_in(&ResolvedSnapshot::open(&saved, &roster, owner).unwrap()).unwrap();

@@ -6,6 +6,7 @@ use culprit_model::{EngineId, error::ErrorCode};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mysql_knowledge::{capture_dataset::MysqlCaptureDataset as MysqlDataset, source_question::MysqlQuestion};
 use culprit_portable_roster::engine_ids;
+use culprit_protocol::RecipePurpose;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, MAX_BLOCKING_PARTICIPANTS, NativeRecordIdentity, SourcePartition,
     SourceShutdown, connection::ConnectionSpec,
@@ -430,21 +431,29 @@ fn guarded_settings_is_a_baseline_without_enabling_statement_definitions() {
 }
 
 #[test]
-fn mysql_guarded_policies_change_when_the_native_reader_or_host_installer_changes() {
-    use culprit_core::read_adapter::{mysql_host_read_signature, mysql_read_catalog};
-    let policies = |driver, installer| {
-        let signature = mysql_host_read_signature(driver, installer);
-        mysql_read_catalog(&declared_reads(), component_version(), &signature)
-    };
-    let original = policies("reader-a", "installer-a");
-    for changed in [policies("reader-b", "installer-a"), policies("reader-a", "installer-b")] {
-        for (original, changed) in original.iter().zip(changed) {
-            assert_eq!(original.id, changed.id);
-            if matches!(original.admission, RecipeAdmission::BuiltinSafety(_)) {
-                assert_ne!(original.admission, changed.admission);
-            } else {
-                assert_eq!(original.admission, changed.admission);
-            }
+fn each_guarded_recipe_verifies_only_its_own_compiled_statements_and_driver() {
+    use culprit_core::read_adapter::{mysql_catalog_verifies, mysql_read_catalog};
+    let catalog = declarations();
+    let changed = mysql_read_catalog(&declared_reads(), component_version(), |declaration| {
+        if declaration.id == "mysql.activity" {
+            return Ok(culprit_protocol::declared_read_fingerprint(&[("driver", "changed")], &[], ["changed query"]));
+        }
+        compiled_read_signature(declaration)
+    });
+    let missing = mysql_read_catalog(&declared_reads(), component_version(), |_| {
+        Err(culprit_protocol::CollectionStop::InvalidPage.error())
+    });
+    let mut signatures = std::collections::BTreeSet::new();
+    for recipe in &catalog {
+        if let RecipeAdmission::BuiltinSafety(policy) = &recipe.admission {
+            assert!(signatures.insert(&policy.templates_sha256));
+            assert!(mysql_catalog_verifies(policy, &catalog));
+            assert_eq!(mysql_catalog_verifies(policy, &changed), recipe.id != "mysql.activity");
+            assert!(!mysql_catalog_verifies(policy, &missing));
+        } else {
+            assert!(!GUARDED_RECIPES.contains(&recipe.id.as_str()));
         }
     }
+    assert_eq!(signatures.len(), GUARDED_RECIPES.len());
+    assert!(missing.iter().all(|recipe| matches!(recipe.admission, RecipeAdmission::Unqualified)));
 }

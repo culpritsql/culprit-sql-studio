@@ -79,7 +79,7 @@ impl<R> ProgressReader<R> {
             io,
             host: "fixture.invalid".into(),
             port: 9,
-            grammar: crate::native_owner().grammar(),
+            grammar: crate::DRIVER.owner().grammar(),
             mode,
             focus,
             budget,

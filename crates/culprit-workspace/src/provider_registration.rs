@@ -17,10 +17,8 @@ use std::sync::Arc;
 mod profile;
 #[cfg(feature = "collector")]
 use {
-    culprit_core::telemetry::{
-        CollectionRequest, RecipePurpose, RecipeSelector, SourceProfileAdmission, TelemetrySource,
-    },
-    culprit_protocol::DiagnosticEvidenceRef,
+    culprit_core::telemetry::{CollectionRequest, RecipeSelector, SourceProfileAdmission, TelemetrySource},
+    culprit_protocol::{DiagnosticEvidenceRef, RecipePurpose},
 };
 
 #[cfg(feature = "collector")]

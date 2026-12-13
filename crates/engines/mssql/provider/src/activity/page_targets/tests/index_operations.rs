@@ -32,8 +32,8 @@ pub(crate) fn replies(rows: Vec<Rec>) -> Vec<ReadResult<Vec<Rec>>> {
 
 pub(crate) fn paused_point_reader() -> ActivityReader<FakeRead> {
     let mut native = reader(replies(vec![page_wait(42, "PAGELATCH_EX", "7:1:4144")]));
-    native.io = native.io.pause_on_query(POINT + 1);
-    native.io.shutdown = SourceShutdown::Unconfirmed;
+    native = native.map_fixture_session(|session| session.pause_on_query(POINT + 1));
+    native.fixture_session_mut().shutdown = SourceShutdown::Unconfirmed;
     native
 }
 
@@ -63,10 +63,10 @@ async fn same_index_participants_and_pages_share_one_exact_counter_read_and_keep
         assert_eq!(observed_at, "2020-01-01T06:00:00.000000000Z");
         assert_eq!(row.request.wait.as_ref().unwrap().elapsed_ms.as_deref(), Some("1"));
     }
-    let sql = &native.io.calls[POINT].sql;
+    let sql = &native.session().calls[POINT].sql;
     assert_eq!(sql.matches("sys.dm_db_index_operational_stats(").count(), 1);
-    assert_eq!(native.io.calls[POINT].parameters.len(), 5);
-    assert_eq!(native.io.calls[POINT].limit, 2);
+    assert_eq!(native.session().calls[POINT].parameters.len(), 5);
+    assert_eq!(native.session().calls[POINT].limit, 2);
     assert!(sql.contains("(@P1,@P2,@P3,@P4)"));
     assert!(!sql.contains("NULL,NULL") && !sql.contains("ORDER BY") && !sql.contains("GROUP BY"));
     assert_eq!(native.close().await, SourceShutdown::Quiescent);
@@ -158,7 +158,7 @@ async fn unqualified_partition_numbers_or_allocation_pages_never_reach_the_count
         let mut native = reader(supplied);
         let captured = native.capture_page_wait_targets().await.unwrap();
         assert!(captured.snapshot.observations[0].index_operations.is_none());
-        assert!(native.io.calls.iter().all(|call| !call.sql.contains("sys.dm_db_index_operational_stats")));
+        assert!(native.session().calls.iter().all(|call| !call.sql.contains("sys.dm_db_index_operational_stats")));
     }
 }
 
@@ -170,7 +170,7 @@ async fn pressure_cancellation_and_timeouts_stop_all_follow_up_sql_and_owned_clo
     let error = native.capture_page_wait_targets().await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::PressureUnavailable);
     assert_eq!(native.query_count(), SECOND_ADMISSION as u32 + 1);
-    assert!(native.io.calls.iter().all(|call| !call.sql.contains("sys.dm_db_index_operational_stats(")));
+    assert!(native.session().calls.iter().all(|call| !call.sql.contains("sys.dm_db_index_operational_stats(")));
     assert_eq!(native.close().await, SourceShutdown::Quiescent);
 
     for phase in [LAYOUT, POINT] {
@@ -178,10 +178,11 @@ async fn pressure_cancellation_and_timeouts_stop_all_follow_up_sql_and_owned_clo
             let mut supplied = replies(vec![page_wait(42, "PAGELATCH_EX", "7:1:4144")]);
             supplied[phase] = Err(ReadError::Stopped(stop));
             let mut native = reader(supplied);
-            let (snapshot, coverage) = crate::page_waits::collect_from(&mut native, false).await;
+            let (snapshot, coverage) =
+                culprit_mssql_knowledge::scan::areas::page_waits::collect_from(&mut native, false).await;
             assert!(snapshot.is_none());
             assert_eq!(native.query_count(), phase as u32 + 1);
-            assert_eq!(native.io.closed, 1);
+            assert_eq!(native.session().closed, 1);
             assert_eq!(coverage.outcomes()[0].state, SourceState::Unavailable);
         }
     }
@@ -196,7 +197,7 @@ async fn denied_column_visibility_does_not_read_counter_data_or_erase_the_indepe
     let captured = native.capture_page_wait_targets().await.unwrap();
     assert!(captured.snapshot.observations[0].target.is_some());
     assert_eq!(point(&captured.snapshot.observations[0]), &PageIndexOperations::PermissionDenied);
-    assert!(native.io.calls.iter().all(|call| !call.sql.contains("sys.dm_db_index_operational_stats(")));
+    assert!(native.session().calls.iter().all(|call| !call.sql.contains("sys.dm_db_index_operational_stats(")));
 }
 
 #[tokio::test]
@@ -235,9 +236,9 @@ async fn regressed_native_point_clock_and_unconfirmed_close_cannot_publish_count
     assert_eq!(native.close().await, SourceShutdown::Quiescent);
 
     let mut native = reader(replies(vec![page_wait(42, "PAGELATCH_EX", "7:1:4144")]));
-    native.io.shutdown = SourceShutdown::Unconfirmed;
-    let (captured, coverage) = crate::page_waits::collect_from(&mut native, false).await;
+    native.fixture_session_mut().shutdown = SourceShutdown::Unconfirmed;
+    let (captured, coverage) = culprit_mssql_knowledge::scan::areas::page_waits::collect_from(&mut native, false).await;
     assert!(captured.is_none());
-    assert_eq!(native.io.closed, 1);
+    assert_eq!(native.session().closed, 1);
     assert_eq!(coverage.outcomes()[0].state, SourceState::Unavailable);
 }

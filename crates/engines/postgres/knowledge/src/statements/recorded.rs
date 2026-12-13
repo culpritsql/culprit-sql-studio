@@ -3,7 +3,10 @@ use super::scan_identity;
 use crate::family::{QuotedRelation, iso_micros};
 use crate::row_helpers::opt_text;
 use culprit_model::{Error, ErrorCode, NativeQueryIdentity, Profile, Result, message};
-use culprit_protocol::{NativeRow, RecordedStatement};
+use culprit_protocol::{
+    NativeRow, RecordedStatement,
+    text_query::{ArrayParameter, QueryRead, Row, query_one},
+};
 
 const NATIVE_KEYS: &[&str] = &["userid", "dbid", "postmaster_started_at", "toplevel", "stats_since"];
 
@@ -133,4 +136,35 @@ fn native_flag(row: &impl NativeRow, key: &str) -> Result<bool> {
         Some("f" | "false") => Ok(false),
         _ => Err(not_its_own()),
     }
+}
+
+pub fn entry_row(values: Vec<Option<String>>) -> Result<Row> {
+    if values.len() != ENTRY_FIELDS.len() {
+        return Err(not_its_own());
+    }
+    // Omitted native dimensions stay absent; present-but-NULL dimensions fail the expected-identity check.
+    Ok(Row::from_fields(ENTRY_FIELDS.iter().zip(values).filter_map(|(key, value)| {
+        if value.is_none() && matches!(*key, "toplevel" | "stats_since") { None } else { Some(((*key).into(), value)) }
+    })))
+}
+
+pub async fn lookup(
+    reader: &mut impl QueryRead,
+    expected: &ExpectedEntry,
+    elevated: bool,
+    profile: &culprit_model::Profile,
+) -> Result<String> {
+    let catalog = query_one(reader, CATALOG_SQL).await?.ok_or_else(not_its_own)?;
+    let columns = NativeColumns::from_row(&catalog, expected)?;
+    let mut rows =
+        reader.query_array_rows(&columns.query(profile)?, ArrayParameter::Text(expected.parameters()), 2).await?;
+    if rows.len() != 1 {
+        return Err(not_its_own());
+    }
+    let row = rows.pop().ok_or_else(not_its_own)?;
+    let values = ENTRY_FIELDS
+        .iter()
+        .map(|name| row.value(name).ok_or_else(not_its_own).map(|value| value.map(str::to_owned)))
+        .collect::<Result<Vec<_>>>()?;
+    expected.text(&entry_row(values)?, elevated)
 }

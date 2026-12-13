@@ -9,33 +9,53 @@ compile_error!(
 
 mod activity;
 mod actual;
+#[cfg(test)]
 mod advice;
-mod backup_history;
+#[cfg(test)]
+mod backup_history {
+    pub(crate) mod tests;
+}
+#[cfg(test)]
 mod cache_entry_memory;
+#[cfg(test)]
 mod cache_summary;
+#[cfg(any(test, feature = "native-test-support"))]
 mod cached_definitions;
+#[cfg(test)]
 mod cached_payload;
+#[cfg(any(test, feature = "native-test-support"))]
 mod cached_runtime;
+#[cfg(any(test, feature = "native-test-support"))]
 mod cached_statements;
-mod catalog_visibility;
-mod cdc;
-mod change_capture;
-mod change_feed;
+#[cfg(test)]
+mod cdc {
+    pub(crate) mod tests;
+}
+#[cfg(test)]
+mod change_feed {
+    pub(crate) mod tests;
+}
 mod check_constraints;
 mod collect;
 mod columns;
 mod columnstore_rowgroups;
+#[cfg(test)]
 mod compiler_gateways;
 mod conn;
-mod constraints;
+#[cfg(test)]
 mod database_identity;
+#[cfg(test)]
 mod database_properties;
 pub mod deadlocks;
 mod foreign_keys;
 mod full_text_populations;
+#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
 mod grants;
+#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
 mod index_operations;
+#[cfg(any(test, feature = "native-test-support"))]
 mod indexes;
+#[cfg(any(test, feature = "native-test-support"))]
 mod instance;
 mod jobs;
 pub use culprit_mssql_knowledge::query_store::snapshot::QueryPlanPoint;
@@ -47,10 +67,14 @@ pub use telemetry::{
 };
 pub use telemetry::{DeadlockCapture, DeadlockSelection};
 mod live;
+#[cfg(any(test, feature = "native-test-support"))]
 mod local_source;
+#[cfg(test)]
 mod memory_clerks;
+#[cfg(test)]
 mod memory_failures;
 mod missing_indexes;
+#[cfg(any(test, feature = "native-test-support"))]
 mod native_counter_fields;
 mod native_failures;
 mod table_memory;
@@ -58,52 +82,71 @@ pub use culprit_mssql_knowledge::source_read::logical::{LogicalFocus, LogicalRea
 pub use native_failures::ExtendedEventsCapture;
 pub use read::qualification::AdmitQualificationPhase;
 pub use telemetry::{ChangeCapture, LogicalCapture, ReplicationCapture};
+#[cfg(test)]
 mod numa_nodes;
+#[cfg(test)]
 mod oom_events;
+#[cfg(test)]
 mod open_transactions;
+#[cfg(any(test, feature = "native-test-support"))]
 mod operations;
-mod page_waits;
 mod partitions;
+#[cfg(test)]
 mod performance;
+#[cfg(test)]
 mod periods;
 use culprit_mssql_knowledge::plan_capture as mssql;
-#[cfg(all(feature = "native-test-support", debug_assertions))]
+#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
 pub mod native_test_support;
 #[cfg(test)]
 mod plan_tests;
 mod pressure;
 mod probe;
+#[cfg(test)]
 mod processors;
 mod query_store;
+#[cfg(test)]
 mod queues;
 mod read;
 mod read_metrics;
 pub use read_metrics::{ReaderWork, SourceReadMetrics};
-pub mod capture_recipes;
+#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
 mod recorded;
+#[cfg(any(test, feature = "native-test-support"))]
 mod relational_inputs;
+#[cfg(test)]
 mod replica;
+#[cfg(test)]
 mod replication;
+#[cfg(test)]
 mod request_memory;
+#[cfg(test)]
 mod resource_counters;
 mod resources;
+#[cfg(any(test, feature = "native-test-support"))]
 mod retained_definitions;
+pub mod safety;
+#[cfg(any(test, feature = "native-test-support"))]
 mod schedulers;
+#[cfg(test)]
 mod settings;
+#[cfg(test)]
 mod signals;
 pub mod sources;
-mod spread;
-mod sql_time;
+pub(crate) use culprit_mssql_knowledge::sql_time;
 mod statement;
 mod statement_origin;
 mod statistics;
 mod storage_io;
+#[cfg(any(test, feature = "native-test-support"))]
 mod tables;
+#[cfg(test)]
 mod task_space;
 pub use telemetry::budgets as capture_budgets;
 mod telemetry;
 pub use activity::ActivityApproval;
 pub use culprit_mssql_knowledge::{
+    capture_recipes,
     catalog::capture::CatalogRead,
     local_point::LocalPoint,
     plan_capture::cache::{CacheFocus, CacheRead},
@@ -114,16 +157,19 @@ pub use telemetry::{
     GrantCapture, HistorySelection, ManagedInstanceCapture, ManagedInstanceSelection, ResourceHistoryCapture,
     ResourceHistorySelection, TaskSpaceCapture, WorkerCapture, require_retained_cache_budget,
 };
+#[cfg(test)]
 mod tempdb_metadata_memory;
 #[cfg(any(test, feature = "native-test-support"))]
 mod test_support;
-mod timeline;
 mod triggers;
 mod value;
+#[cfg(test)]
 mod version_store;
+#[cfg(test)]
 mod waits;
 #[cfg(test)]
 mod words;
+#[cfg(any(test, feature = "native-test-support"))]
 mod workload;
 
 use culprit_model::{
@@ -145,17 +191,7 @@ pub fn component_version() -> culprit_model::ComponentVersion {
     )
 }
 
-fn native_roster() -> culprit_model::Roster {
-    culprit_model::Roster::new([&culprit_mssql_portable::PROFILE], &[&culprit_mssql_portable::ID])
-        .expect("one native profile has one engine id")
-}
-
-fn native_owner() -> culprit_model::ResolvedEngine {
-    static OWNER: std::sync::OnceLock<culprit_model::ResolvedEngine> = std::sync::OnceLock::new();
-    *OWNER.get_or_init(|| {
-        native_roster().require(&culprit_mssql_portable::ID).expect("the native profile admits its own id")
-    })
-}
+static DRIVER: culprit_read::DriverProfile = culprit_read::DriverProfile::new(&culprit_mssql_portable::PROFILE);
 
 pub struct MssqlProvider {
     endpoint_host: String,
@@ -166,7 +202,7 @@ pub struct MssqlProvider {
 
 impl MssqlProvider {
     pub fn new(spec: &ConnectionSpec) -> Result<Self> {
-        Self::new_in(spec, native_owner(), None)
+        Self::new_in(spec, DRIVER.owner(), None)
     }
 
     pub fn new_in(
@@ -722,13 +758,9 @@ impl MssqlProvider {
     }
 
     pub async fn deadlocks(&self, since_hours: f64) -> Result<culprit_model::plan::deadlock::DeadlockReport> {
-        let budget = culprit_protocol::CollectionBudget { page_bytes: 8 * 1024 * 1024, ..Default::default() };
-        let mut reader = read::ReadSession::new(self.pool.clone(), budget);
+        let mut reader = read::ReadSession::application(self.pool.clone());
         let result = deadlocks::recent(&mut reader, since_hours).await;
-        if reader.close().await == culprit_protocol::SourceShutdown::Unconfirmed {
-            return Err(culprit_protocol::CollectionStop::CancellationUnconfirmed.error());
-        }
-        result
+        reader.finish(result).await
     }
 
     pub async fn recorded_changes(
@@ -739,27 +771,17 @@ impl MssqlProvider {
         self.pool
             .observe(move |c| {
                 let since = since.clone();
-                Box::pin(async move { recorded::changes(c, &since).await })
+                Box::pin(async move { culprit_mssql_knowledge::catalog::reads::changes::changes(c, &since).await })
             })
             .await
     }
 
     pub async fn wait_sample(&self, seconds: u32) -> Result<culprit_model::waits::WaitSample> {
         let probe = self.pool.observe(|c| Box::pin(probe::run(c))).await?;
-        if !probe.can_read_dmvs() {
-            return Err(waits_unreadable(probe.grant_hint()));
-        }
-        let azure = probe.is_azure_sql_database();
-        let budget = culprit_protocol::CollectionBudget {
-            total_timeout_ms: seconds.saturating_mul(1000).saturating_add(60_000).min(900_000),
-            ..Default::default()
-        };
+        let (scope, budget) = culprit_mssql_knowledge::resources::scan_pressure::sample::admit(&probe, seconds)?;
         let mut reader = read::ReadSession::new(self.pool.clone(), budget);
-        let result = pressure::sample(&mut reader, azure, seconds).await;
-        if reader.close().await == culprit_protocol::SourceShutdown::Unconfirmed {
-            return Err(culprit_protocol::CollectionStop::CancellationUnconfirmed.error());
-        }
-        result
+        let result = pressure::sample(&mut reader, scope, seconds).await;
+        reader.finish(result).await
     }
 
     pub async fn interrupt_session(
@@ -779,34 +801,18 @@ impl MssqlProvider {
         recent: &culprit_model::period::Period,
         population: Option<&culprit_model::NativeIdentity>,
     ) -> Result<Option<culprit_model::period::PeriodData>> {
-        let mut reader = query_store::Reader::open(self.pool.clone());
-        reader.select_population(population)?;
-        let result = periods::collect(&mut reader, baseline, recent).await;
-        if reader.close().await == culprit_protocol::SourceShutdown::Unconfirmed {
-            return Err(culprit_protocol::CollectionStop::CancellationUnconfirmed.error());
-        }
-        result
+        culprit_mssql_knowledge::query_store::reads::periods::compare(
+            crate::query_store::reader::open(self.pool.clone()),
+            baseline,
+            recent,
+            population,
+        )
+        .await
     }
 
     pub async fn stored_plan(&self, query_id: &str, plan_id: &str) -> Result<Option<mssql::MssqlPlan>> {
-        let numeric = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
-        if !numeric(query_id) || !numeric(plan_id) {
-            return Err(actual::ids_are_numbers());
-        }
-        let mut reader = query_store::Reader::open(self.pool.clone());
-        let result =
-            reader.definitions(&[plan_id.to_owned()], query_store::definitions::Kind::Plan, 2 * 1024 * 1024).await;
-        if reader.close().await == culprit_protocol::SourceShutdown::Unconfirmed {
-            return Err(culprit_protocol::CollectionStop::CancellationUnconfirmed.error());
-        }
-        let definitions = result?;
-        let Some(definition) = definitions
-            .into_iter()
-            .find(|definition| definition.plan.as_ref().is_some_and(|plan| plan.query.query_id == query_id))
-        else {
-            return Ok(None);
-        };
-        definition.payload.text().map(mssql::parse).transpose()
+        let request = culprit_mssql_knowledge::query_store::reads::definitions::StoredPlan::new(query_id, plan_id)?;
+        request.read(crate::query_store::reader::open(self.pool.clone())).await
     }
 
     pub async fn last_actual_plan(
@@ -885,15 +891,6 @@ impl MssqlProvider {
         result.messages.push(statement::committed());
         Ok(result)
     }
-}
-
-/// Sampling waits without permission to read them; `grant` gives it.
-pub(crate) fn waits_unreadable(grant: String) -> culprit_model::Error {
-    culprit_model::Error::new(
-        culprit_model::ErrorCode::PermissionDenied,
-        culprit_model::t!("provider.mssql.waits.unreadable"),
-    )
-    .with_hint(grant)
 }
 
 /// The task running a table preview ended without an answer.

@@ -1,6 +1,6 @@
 #[cfg(test)]
 use crate::{
-    activity::{ActivityReader, IdentityDetail, ReadOptions, page_targets::PageWaitCapture},
+    activity::{IdentityDetail, ReadOptions, page_targets::PageWaitCapture},
     index_operations,
 };
 use crate::{
@@ -59,6 +59,7 @@ pub(crate) struct Fixture {
     owned_host: bool,
 }
 impl Fixture {
+    #[cfg(feature = "native-test-support")]
     pub(super) fn database_name(&self) -> &str {
         &self.name
     }
@@ -139,13 +140,14 @@ impl Fixture {
     }
     /// The retained owner exists before connection or transaction work can be cancelled. Only this nonce
     /// fixture's seed table is locked; no page latch, task pointer or native holder relationship is imposed.
-    #[cfg(any(test, feature = "native-test-support"))]
+    #[cfg(feature = "native-test-support")]
     pub async fn start_holder_gate(&mut self) -> Result<()> {
         self.start_holder_gate_with_statement(
             "SET LOCK_TIMEOUT 1000; BEGIN TRANSACTION; SELECT TOP(1) id FROM dbo.page_fixture_select WITH(TABLOCKX,HOLDLOCK);",
         ).await
     }
     /// Only native fixture children provide this owned statement; the same retained gate owns every outcome.
+    #[cfg(feature = "native-test-support")]
     pub(super) async fn start_holder_gate_with_statement(&mut self, statement: &str) -> Result<()> {
         if !self.owned_host || self.pool.is_none() || self.holder_gate.is_some() || self.has_workers() {
             return Err(invalid("owned holder gate requires an initialized idle fixture"));
@@ -164,6 +166,7 @@ impl Fixture {
 
     /// Borrow the already-owned admin so the wrong-target UPDATE remains pending without another actor
     /// or additional data work. Its native lock timeout and the workload's clock remain unchanged.
+    #[cfg(feature = "native-test-support")]
     pub(super) async fn start_other_target_gate(&mut self) -> Result<()> {
         self.require_idle_workload()?;
         if self.holder_gate.is_some() {
@@ -245,7 +248,7 @@ impl Fixture {
     }
     #[cfg(test)]
     pub async fn inspect(&self) -> Result<(PageWaitCapture, crate::SourceReadMetrics)> {
-        let mut reader = ActivityReader::open(
+        let mut reader = crate::activity::open(
             self.pool.as_ref().unwrap().clone(),
             ReadOptions {
                 budget: CollectionBudget {
@@ -262,7 +265,7 @@ impl Fixture {
         )?;
         let captured = reader.capture_page_wait_targets().await;
         let shutdown = reader.close().await;
-        let metrics = reader.source_metrics();
+        let metrics = reader.session().source_metrics();
         if captured.is_err() || shutdown != SourceShutdown::Quiescent {
             eprintln!(
                 "owned page capture failure: error={:?},shutdown={shutdown:?},metrics={}",
@@ -461,7 +464,7 @@ impl Drop for Fixture {
 }
 
 fn other_target_gate_statement(database: &str) -> String {
-    let database = crate::native_owner().spec().dialect().quote(database).unwrap();
+    let database = crate::DRIVER.owner().spec().dialect().quote(database).unwrap();
     format!(
         "SET LOCK_TIMEOUT 1000; BEGIN TRANSACTION; SELECT id FROM {database}.dbo.page_fixture_split WITH(UPDLOCK,HOLDLOCK,ROWLOCK) WHERE id=1;"
     )

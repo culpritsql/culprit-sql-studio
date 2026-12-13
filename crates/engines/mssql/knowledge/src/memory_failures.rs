@@ -1,4 +1,5 @@
 //! SQL Server's retained memory-failure buffer. The buffer neither attributes a query nor proves incident counts.
+pub mod reads;
 use crate::{
     ID,
     authority::native_datetime,
@@ -37,7 +38,7 @@ impl Availability {
         match edition {
             ENGINE_EDITION_MANAGED_INSTANCE => Self::ManagedInstance,
             ENGINE_EDITION_AZURE_SQL_DATABASE => Self::AzureDatabase,
-            2..=4 => Self::Boxed,
+            crate::platform::ENGINE_EDITION_STANDARD..=crate::platform::ENGINE_EDITION_EXPRESS => Self::Boxed,
             _ => Self::Unsupported,
         }
     }

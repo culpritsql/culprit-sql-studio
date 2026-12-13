@@ -2,7 +2,7 @@
 use std::collections::BTreeSet;
 
 use culprit_model::{
-    ObservationBounds, Result, UtcInstant,
+    ErrorCode, ObservationBounds, Result, UtcInstant,
     coverage::{SourceState, StateSourceCoverage},
     parse_utc_instant,
 };
@@ -10,9 +10,58 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    CollectionBudget, CollectionStop, ObservationFrame, TelemetryStream, capture::MAX_SNAPSHOT_SOURCES,
-    subject::same_time, valid_key,
+    CollectionBudget, CollectionStop, NativeReadContext, ObservationFrame, TelemetryStream,
+    capture::MAX_SNAPSHOT_SOURCES, subject::same_time, valid_key,
 };
+
+/// Original evidence bound to its source, independent of how the driver streams a page.
+#[derive(Clone)]
+pub struct SnapshotRecord<R> {
+    pub source: String,
+    pub record: R,
+    pub complete_scope: bool,
+}
+/// The source owner qualifies coverage after observing the native rows.
+pub enum SnapshotScope {
+    Available { source: String, complete: bool, error_code: Option<ErrorCode> },
+    NotApplicable { source: String },
+    Unavailable { source: String, error_code: ErrorCode },
+}
+impl SnapshotScope {
+    pub fn complete(source: impl Into<String>) -> Self {
+        Self::Available { source: source.into(), complete: true, error_code: None }
+    }
+    pub fn source(&self) -> &str {
+        match self {
+            Self::Available { source, .. } | Self::NotApplicable { source } | Self::Unavailable { source, .. } => {
+                source
+            }
+        }
+    }
+}
+/// Evidence from the final identity check on the same source.
+pub struct SnapshotRecheck<S> {
+    pub unchanged: bool,
+    pub observed_until: String,
+    /// Final native owner for a declared ordinary acquisition, SourceRead or explicitly supported local catalog.
+    /// It never supplies a global data namespace or a historical executor.
+    pub execution: Option<Box<NativeReadContext>>,
+    pub settings_context: Option<S>,
+    pub scopes: Vec<SnapshotScope>,
+}
+
+impl<S> SnapshotRecheck<S> {
+    /// A changed native owner cannot establish completion or authorize a retained row.
+    pub fn changed() -> Self {
+        Self {
+            unchanged: false,
+            observed_until: String::new(),
+            execution: None,
+            settings_context: None,
+            scopes: vec![],
+        }
+    }
+}
 
 /// The first stream carries the snapshot's counted rows. Additional streams carry supporting evidence.
 pub trait SnapshotStreams {

@@ -1,7 +1,7 @@
 use super::*;
+use crate::rows::Value;
 use crate::{read::test_support::Read, rows::Rec};
 use culprit_model::{Error, ErrorCode};
-use mysql_async::Value;
 use test_support::*;
 
 async fn live(io: &mut Read) -> Result<MysqlProgress> {
@@ -91,13 +91,12 @@ async fn hidden_optional_context_uses_the_same_metadata_acquisition_without_weak
     assert_eq!(io.query_count(), 19);
     assert_eq!(process_reads(&io), 1);
     let mut io = phase_reader(context(BEFORE));
-    let error = capture_from(
+    let error = current_request(
         &mut io,
-        &connector(),
+        connector().as_ref(),
         7,
         Some(original_focus().as_origin()),
         &bounded_budget(&CollectionBudget::default()),
-        PlanRead::None,
     )
     .await
     .err()
@@ -114,8 +113,8 @@ async fn absent_and_hidden_processlist_rows_are_unknown_while_only_observed_slee
         (
             vec![session_point(&[
                 ("command", "Sleep".into()),
-                ("sql_text", Value::NULL),
-                ("sql_text_bytes", Value::NULL),
+                ("sql_text", Value::Null),
+                ("sql_text_bytes", Value::Null),
             ])],
             Some(false),
         ),

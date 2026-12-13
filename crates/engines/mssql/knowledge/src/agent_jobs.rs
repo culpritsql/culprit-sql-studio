@@ -1,5 +1,6 @@
 //! SQL Server Agent's opt-in read and bounded metadata and history projection.
 
+pub mod reads;
 use std::collections::BTreeMap;
 
 use culprit_model::{Digest, Result, SharedResourceIdentity, SharedResourceKind, StateSourceCoverage, UtcInstant};
@@ -85,7 +86,7 @@ pub const MAX_ROWS: u32 = 1024;
 pub const SCAN: ScanPolicy = ScanPolicy::OptIn;
 
 pub const fn available(version: SqlServerVersion, route: ReadRoute) -> bool {
-    SCAN.allows(route) && version.major >= 11 && matches!(version.edition, 2..=5 | 8)
+    SCAN.allows(route) && version.supports_catalog()
 }
 
 pub struct AgentJobs;
@@ -138,12 +139,6 @@ pub struct AgentScope {
     pub metadata: MssqlAgentJobsMetadata,
 }
 
-impl AgentScope {
-    pub fn version(&self) -> SqlServerVersion {
-        SqlServerVersion { edition: self.metadata.engine_edition, major: self.metadata.major_version }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[engine_owners(api = culprit_model, fixed = ID)]
@@ -180,7 +175,7 @@ impl AgentWitness {
         route: ReadRoute,
         subject: Option<&CollectionSubject>,
     ) -> Result<Self> {
-        let version = scope.version();
+        let version = scope.metadata.version()?;
         if !available(version, route)
             || !scope.metadata.is_valid()
             || !scope.authority.matches(version, &context)
@@ -202,9 +197,9 @@ impl AgentWitness {
         version: SqlServerVersion,
         at: &UtcInstant,
     ) -> Result<()> {
-        if version != self.scope.version()
+        if version != self.scope.metadata.version()?
             || authority != &self.scope.authority
-            || !authority.matches(self.scope.version(), context)
+            || !authority.matches(version, context)
             || context.target != self.context.target
             || context.partition != self.context.partition
             || !ordered(&UtcInstant::parse(&self.context.observed_until)?, at)

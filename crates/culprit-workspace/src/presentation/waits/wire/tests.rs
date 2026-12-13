@@ -84,6 +84,7 @@ fn live_sample_compact_json_with_withholds_method_notes_and_untranslatable_signa
             healthy: Some("raw-healthy-canary".into()),
             status: culprit_model::resources::SignalStatus::Good,
             measurement_scope: None,
+            healthy_message: Some(culprit_model::i18n::Message::from("raw-signal-healthy-canary")),
             label_message: culprit_model::i18n::Message::from("raw-signal-label-canary"),
         }],
         active_sessions: Some(2.0),
@@ -104,7 +105,13 @@ fn live_sample_compact_json_with_withholds_method_notes_and_untranslatable_signa
     assert_eq!(granted["signals"][0]["healthy"], "raw-healthy-canary");
 
     let redacted = live.compact_json_with(SqlDisclosure::redacted(owner));
-    for canary in ["raw-method-canary", "raw-note-canary", "raw-signal-label-canary", "raw-healthy-canary"] {
+    for canary in [
+        "raw-method-canary",
+        "raw-note-canary",
+        "raw-signal-label-canary",
+        "raw-healthy-canary",
+        "raw-signal-healthy-canary",
+    ] {
         assert!(!redacted.to_string().contains(canary), "redacted LiveSample leaked `{canary}`: {redacted}");
     }
     assert_eq!(redacted["method"], "…");
@@ -208,6 +215,7 @@ fn saved_waits_report_withholds_untranslatable_signals_and_healthy_on_redacted_p
         healthy: Some("raw-saved-healthy-canary".into()),
         status: culprit_model::resources::SignalStatus::Good,
         measurement_scope: None,
+        healthy_message: Some(culprit_model::i18n::Message::from("raw-saved-signal-healthy-canary")),
         label_message: culprit_model::i18n::Message::from("raw-saved-signal-label-canary"),
     });
     let roster = culprit_portable_roster::builtin_roster();
@@ -233,6 +241,7 @@ fn saved_waits_report_withholds_untranslatable_signals_and_healthy_on_redacted_p
     assert_eq!(redacted_sig["key"], culprit_model::REDACTED_PLACEHOLDER);
     assert!(!redacted.to_string().contains("custom-canary"));
     assert!(!redacted.to_string().contains("raw-saved-signal-label-canary"), "saved waits leaked label: {redacted}");
+    assert!(!redacted.to_string().contains("raw-saved-signal-healthy-canary"));
     assert!(!redacted.to_string().contains("raw-saved-healthy-canary"), "saved waits leaked healthy: {redacted}");
     assert_eq!(redacted_sig["label"], "…");
     assert_eq!(redacted_sig["healthy"], "…");

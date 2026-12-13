@@ -1,4 +1,5 @@
 use super::*;
+use crate::read::{NativeRead, ReadError};
 use crate::{
     activity::database_context::tests::row,
     instance::test_support::{epoch, metadata},
@@ -6,9 +7,12 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_model::{Error, ErrorCode};
+use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::LocalResourceReadScope;
 use culprit_protocol::NativeSourceReadScope;
 use culprit_protocol::SourceShutdown;
+use culprit_protocol::{CollectionStop, SourcePartition};
 
 fn azure_platform() -> Rec {
     replace(&metadata(), &[("edition", Val::Int(5)), ("machine_name", Val::Null), ("process_id", Val::Null)])
@@ -113,7 +117,10 @@ struct GenerationalRead {
     generation: u64,
 }
 #[async_trait::async_trait]
-impl NativeRead for GenerationalRead {
+impl SqlServerSession for GenerationalRead {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
         self.inner.query(sql, parameters, limit).await
     }
@@ -128,11 +135,13 @@ impl NativeRead for GenerationalRead {
     }
 }
 
+impl NativeRead for GenerationalRead {}
+
 #[test]
 fn authority_templates_do_not_acquire_activity_column_metadata() {
     for identity in [IdentityDetail::Endpoint, IdentityDetail::AzureDatabase] {
         let authority = query(identity, Detail::Authority);
-        assert_eq!(authority.matches(crate::database_identity::catalog::BINDING).count(), 1);
+        assert_eq!(authority.matches(culprit_mssql_knowledge::database_identity::catalog::BINDING).count(), 1);
         assert!(authority.contains("@culprit_catalog_current_id AS selected_database_id"));
         assert!(authority.contains("sd.database_id AS catalog_database_id,sd.name AS catalog_database_name"));
         assert!(authority.contains("WHERE sd.name=@culprit_catalog_current_name"));
@@ -287,7 +296,10 @@ struct HeldEpochRead {
     lose_epoch_owner: bool,
 }
 #[async_trait::async_trait]
-impl NativeRead for HeldEpochRead {
+impl SqlServerSession for HeldEpochRead {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
     async fn query(
         &mut self,
         sql: &str,
@@ -313,6 +325,8 @@ impl NativeRead for HeldEpochRead {
         self.inner.close().await
     }
 }
+
+impl NativeRead for HeldEpochRead {}
 #[tokio::test]
 async fn optional_epoch_transport_loss_stops_before_projection_and_preserves_the_original_error() {
     for failure in [false, true] {

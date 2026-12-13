@@ -54,9 +54,9 @@ use output::{Format, Out};
     name = "culprit",
     bin_name = "culprit",
     version,
-    about = "Find what is slowing your database down.",
-    long_about = "Find what is slowing your database down.\n\nCulprit reads statistics views only (safe on production), ranks what it finds by share of database time, and gives each finding a stable id, a fix and a way to verify it. Output is JSON when stdout is not a terminal.",
-    after_help = "Examples:\n  culprit conn add shop-staging --url 'Server=tcp:shop-staging.database.windows.net;Database=shop;Authentication=Active Directory Default' --env staging\n  culprit scan shop-staging\n  culprit show shop-staging 'missing-index:dbo.Orders(CustomerId)'\n  culprit top shop-staging --by cpu -n 10 --format json\n  culprit explain shop-staging --sql 'SELECT * FROM dbo.Orders WHERE CustomerId = 1'\n  claude mcp add culprit -- culprit mcp     # serve Culprit to coding agents"
+    about = t!("cli.about"),
+    long_about = t!("cli.long_about"),
+    after_help = t!("cli.examples")
 )]
 struct Cli {
     /// Output format. Defaults to text in a terminal, JSON otherwise.
@@ -713,6 +713,34 @@ mod tests {
     use clap::Parser;
 
     use super::*;
+
+    #[test]
+    fn root_help_keeps_the_english_description_and_examples() {
+        use clap::CommandFactory;
+
+        let command = Cli::command();
+        assert_eq!(command.get_about().unwrap().to_string(), "Find what is slowing your database down.");
+        assert_eq!(
+            command.get_long_about().unwrap().to_string(),
+            concat!(
+                "Find what is slowing your database down.\n",
+                "\n",
+                "Culprit reads statistics views only (safe on production), ranks what it finds by share of database time, and gives each finding a stable id, a fix and a way to verify it. Output is JSON when stdout is not a terminal.",
+            )
+        );
+        assert_eq!(
+            command.get_after_help().unwrap().to_string(),
+            concat!(
+                "Examples:\n",
+                "  culprit conn add shop-staging --url 'Server=tcp:shop-staging.database.windows.net;Database=shop;Authentication=Active Directory Default' --env staging\n",
+                "  culprit scan shop-staging\n",
+                "  culprit show shop-staging 'missing-index:dbo.Orders(CustomerId)'\n",
+                "  culprit top shop-staging --by cpu -n 10 --format json\n",
+                "  culprit explain shop-staging --sql 'SELECT * FROM dbo.Orders WHERE CustomerId = 1'\n",
+                "  claude mcp add culprit -- culprit mcp     # serve Culprit to coding agents",
+            )
+        );
+    }
 
     #[test]
     fn unrelated_commands_do_not_retain_background_collection_state_on_their_stack() {

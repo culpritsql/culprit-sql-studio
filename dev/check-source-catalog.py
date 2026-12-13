@@ -192,7 +192,7 @@ def catalog_imports(root, text, namespace, catalog):
 
 
 def sql_source_exports(text, owner):
-    for name, modules, original, line in named_owner_exports(text, "culprit_mssql_knowledge"):
+    for name, modules, original, line in named_owner_exports(text, "crate"):
         sources = {key: value for key, value, _ in constant_values(read_module(owner, *modules), SOURCE)}
         if original not in sources:
             raise ValueError(f"re-export {original} has no owner Source declaration")
@@ -232,7 +232,7 @@ def shared_source_values(root, core_coverage, core_ids, descriptors):
             owner = root / "crates/engines/mssql/knowledge/src"
             expression = value.removeprefix("culprit_mssql::")
             if not expression.startswith("read_sources::"):
-                expression = f"culprit_mssql_knowledge::{expression}"
+                expression = f"crate::{expression}"
             values.add(owner_id(expression, "", owner))
             continue
         parts = value.split("::")
@@ -260,11 +260,11 @@ def owner_id(expression, value, owner):
         declared = re.fullmatch(r'source!\s*\(\s*("[^"]+")\s*,.*\)', declarations.get(match[2], ""), re.S)
         if declared:
             return literal_id(declared[1], {})
-    if match := re.fullmatch(r"culprit_mssql_knowledge::((?:\w+::)+)(\w+)", expression):
+    if match := re.fullmatch(r"crate::((?:\w+::)+)(\w+)", expression):
         modules = match[1].removesuffix("::").split("::")
         return literal_id(match[2], string_constants(read_module(owner, *modules)))
     if expression == "source.name":
-        match = re.search(r"\blet source = culprit_mssql_knowledge::(\w+)::READ\.source;", value)
+        match = re.search(r"\blet source = crate::(\w+)::READ\.source;", value)
         if match:
             module = read_module(owner, match[1])
             reads = {name: value for name, value, _ in constant_values(module, r"DeclaredRead\s*<[^>]+>")}
@@ -365,6 +365,11 @@ def check_provider(root, sources_file, core_ids, descriptors, shared_ids):
             yield from check_scan_sources(root, owner, descriptors, shared_ids, {"DocdbRead": owner})
             return
         text = mask_tokens(sources_file.read_text(encoding="utf-8"))
+        if engine == "mssql":
+            if not re.fullmatch(r"\s*pub use culprit_mssql_knowledge::sources::\*\s*;\s*", text):
+                raise ValueError("expected the provider to expose the complete SQL Server source inventory")
+            sources_file = owner / "sources.rs"
+            text = read_module(owner, "sources")
         if engine == "postgres" and "scan_sources" in text:
             if not re.fullmatch(r"\s*pub use culprit_postgres_knowledge::scan_sources::\*\s*;\s*", text):
                 raise ValueError("expected the provider to expose the complete PostgreSQL scan source inventory")
@@ -415,8 +420,6 @@ def check_provider(root, sources_file, core_ids, descriptors, shared_ids):
                         return literal_id(expression, {})
                     if expression.startswith("crate::read_sources::"):
                         expression = expression.removeprefix("crate::")
-                    else:
-                        expression = expression.replace("crate::", "culprit_mssql_knowledge::", 1)
                     resolved = (literal_id(expression, {}) if ID_LITERAL.fullmatch(expression)
                                 else owner_id(expression, value, owner))
                     if resolved not in shared_ids:
@@ -427,10 +430,10 @@ def check_provider(root, sources_file, core_ids, descriptors, shared_ids):
                 elif match := re.fullmatch(r"culprit_model::Source::(\w+)\.name", expression):
                     known = match[1] in descriptors and descriptor_id(descriptors[match[1]], {}) in shared_ids
                 elif (engine == "mssql"
-                      and (expression.startswith(("read_sources::", "culprit_mssql_knowledge::"))
+                      and (expression.startswith(("read_sources::", "crate::"))
                            or expression == "source.name")):
                     if expression.startswith("read_sources::") and not re.search(
-                            r"use\s+culprit_mssql_knowledge::read_sources\s*;", text):
+                            r"use\s+crate::read_sources\s*;", text):
                         raise ValueError("read_sources must be imported from the SQL Server knowledge crate")
                     known = owner_id(expression, value, owner) in shared_ids
                 else:

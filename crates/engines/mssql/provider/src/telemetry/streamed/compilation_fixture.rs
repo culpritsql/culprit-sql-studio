@@ -9,6 +9,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
+use culprit_mssql_knowledge::session::SqlServerSession;
 
 pub(super) const FIRST: &str = "2020-01-01T08:01:00Z";
 pub(super) const LAST: &str = "2020-01-01T08:01:01Z";
@@ -43,7 +44,11 @@ pub(super) struct RecordedStream {
     pub(super) work: SessionWork,
 }
 #[async_trait::async_trait]
-impl NativeRead for RecordedStream {
+impl SqlServerSession for RecordedStream {
+    fn observe_session_work(&mut self, observation: Observation) {
+        self.work.observe(observation);
+    }
+
     fn engine(&self) -> culprit_model::ResolvedEngine {
         self.native.engine()
     }
@@ -56,9 +61,14 @@ impl NativeRead for RecordedStream {
     fn connection_generation(&self) -> Option<u64> {
         Some(1)
     }
-    fn observe_session_work(&mut self, observation: Observation) {
-        self.work.observe(observation);
+    async fn close(&mut self) -> SourceShutdown {
+        let shutdown = self.native.close().await;
+        self.work.close(shutdown, 1);
+        shutdown
     }
+}
+
+impl NativeRead for RecordedStream {
     fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
         Some(crate::SourceReadMetrics::unqualified(
             culprit_read::ClientReadMetrics {
@@ -69,11 +79,6 @@ impl NativeRead for RecordedStream {
             },
             self.work.snapshot(),
         ))
-    }
-    async fn close(&mut self) -> SourceShutdown {
-        let shutdown = self.native.close().await;
-        self.work.close(shutdown, 1);
-        shutdown
     }
 }
 #[async_trait::async_trait]

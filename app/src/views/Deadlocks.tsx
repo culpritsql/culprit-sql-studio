@@ -3,7 +3,7 @@ import { NativeErrorDetail } from "../components/NativeErrorDetail";
 import { evidencePresentation } from "../lib/engines";
 import { ArrowUpRight, CircleCheck, ClipboardPaste, FileWarning } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { DeadlockViewer } from "../../../packages/culprit-plan-viewer/src/DeadlockViewer";
+import { DeadlockViewer } from "@culpritsql/plan-viewer";
 import type { Deadlock } from "../gen/Deadlock";
 import type { DeadlockPattern } from "../gen/DeadlockPattern";
 import type { DeadlockProcess } from "../gen/DeadlockProcess";
@@ -17,7 +17,7 @@ import { currentReport, setState, toast, useStore } from "../lib/store";
 import { keys } from "../lib/keys";
 import { dateLocale, digits } from "../lib/format";
 import { slot, withElements } from "../lib/message-parts";
-import { engineUi } from "./engine-registry";
+import { enginePanels } from "./engine-panels";
 
 function patternLabel(pattern: DeadlockPattern): string {
   switch (pattern) {
@@ -150,7 +150,7 @@ export default function Deadlocks({ connection, engine, takeOpenRequest }: { con
   const findingTitle = (id: string | null) => (id ? report?.findings.find((f) => f.id === id)?.title ?? null : null);
   const databaseScope = load.status === "ready" && databaseDeadlockGraphCount(load.report) !== null;
   const counted = load.status === "ready" && databaseScope ? load.report.counted : null;
-  const CountedDetails = engineUi(engine)?.views.CountedDeadlockDetails;
+  const CountedDetails = enginePanels(engine)?.CountedDeadlockDetails;
 
   return (
     <div

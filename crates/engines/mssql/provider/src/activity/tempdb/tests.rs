@@ -37,7 +37,7 @@ pub(crate) fn reader(replies: Vec<ReadResult<Vec<Rec>>>) -> ActivityReader<FakeR
     ActivityReader::new(
         FakeRead::new(replies),
         ReadOptions {
-            budget: crate::task_space::bounded_budget(&CollectionBudget::default()),
+            budget: culprit_mssql_knowledge::scan::areas::task_space::bounded_budget(&CollectionBudget::default()),
             identity: IdentityDetail::AzureDatabase,
         },
         "fixture.invalid".into(),
@@ -72,18 +72,18 @@ async fn parallel_tasks_share_one_guarded_request_read_without_summing_allocatio
     assert!(rows.iter().all(|row| row.request_context() == TaskRequestContext::CheckedAtBounds));
     assert!(rows.iter().all(|row|matches!(&row.request.as_ref().unwrap().statement,DefinitionPayload::Available{text,..}if!text.contains("42"))));
     assert_eq!(reader.query_count(), 6);
-    assert_eq!(reader.io.calls[2].limit, 1);
-    assert_eq!(reader.io.calls[3].limit, 1);
-    assert_eq!(reader.io.calls[4].limit, 1);
-    assert_eq!(reader.io.calls[1].limit, 201);
-    let sql = &reader.io.calls[1].sql;
+    assert_eq!(reader.session().calls[2].limit, 1);
+    assert_eq!(reader.session().calls[3].limit, 1);
+    assert_eq!(reader.session().calls[4].limit, 1);
+    assert_eq!(reader.session().calls[1].limit, 201);
+    let sql = &reader.session().calls[1].sql;
     for forbidden in
         ["ORDER BY", "GROUP BY", "SUM(", "sys.dm_db_session_space_usage", "sys.dm_exec_query_plan", "sys.dm_os_tasks"]
     {
         assert!(!sql.contains(forbidden), "{forbidden}");
     }
     assert!(sql.contains("su.session_id<>@@SPID"));
-    assert!(reader.io.calls.iter().all(|call| call.sql.contains("LOOP JOIN")));
+    assert!(reader.session().calls.iter().all(|call| call.sql.contains("LOOP JOIN")));
 }
 
 #[tokio::test]
@@ -111,8 +111,8 @@ async fn strict_visibility_denial_precedes_task_sql_and_never_becomes_a_successf
     let mut reader = reader(vec![Ok(vec![replace(&context(), &[("task_space_permission", Val::Int(0))])])]);
     assert_eq!(reader.capture_task_space().await.err().unwrap().code, culprit_model::ErrorCode::PermissionDenied);
     assert_eq!(reader.query_count(), 1);
-    assert!(reader.io.calls.iter().all(|call| !call.sql.contains("FROM sys.dm_db_task_space_usage")));
-    assert!(reader.io.calls[0].sql.contains("'Basic','S0','S1','ElasticPool','System'"));
+    assert!(reader.session().calls.iter().all(|call| !call.sql.contains("FROM sys.dm_db_task_space_usage")));
+    assert!(reader.session().calls[0].sql.contains("'Basic','S0','S1','ElasticPool','System'"));
 }
 
 #[tokio::test]
@@ -135,7 +135,7 @@ async fn task_limit_retains_a_bounded_partial_prefix_and_never_silently_truncate
     assert!(captured.limited);
     assert_eq!(captured.snapshot.observations.len(), MAX_NATIVE_ROWS);
     assert_eq!(reader.query_count(), 6);
-    assert_eq!(reader.io.calls[1].limit, 201);
+    assert_eq!(reader.session().calls[1].limit, 201);
 }
 
 #[tokio::test]

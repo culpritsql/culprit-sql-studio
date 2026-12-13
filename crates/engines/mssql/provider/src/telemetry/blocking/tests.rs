@@ -73,12 +73,10 @@ async fn a_tighter_total_caller_allowance_cannot_skip_the_last_native_authority_
 async fn the_real_blocking_reader_observes_once_and_reuses_its_completed_native_final_bound() {
     let (lookup, _) = lookup_and_context().await;
     let budget = bounded_budget(&CollectionBudget { page_rows: 1, ..Default::default() });
-    let mut capture = BlockingReader {
-        reader: reader(replies(vec![waiter(), owner()], true, true), budget),
-        lookup,
-        original: None,
-        profile: None,
-    };
+    let mut capture = BlockingReader::new(
+        reader(replies(vec![waiter(), owner()], true, true), budget),
+        BlockingRequest { lookup, profile: None },
+    );
     assert_eq!(capture.query_count(), 0);
     let read = capture.observe().await.unwrap();
     let captured_queries = capture.query_count();
@@ -109,17 +107,18 @@ async fn focused_safety_profile_checks_the_selected_source_and_the_original_conn
             "fixture.invalid".into(),
             1433,
         );
-        let mut capture = BlockingReader {
+        let mut capture = BlockingReader::new(
             reader,
-            lookup: BlockingLookup {
-                origin: lookup.origin.clone(),
-                epoch: lookup.epoch.clone(),
-                query_hash: lookup.query_hash.clone(),
-                owner_sessions: lookup.owner_sessions.clone(),
+            BlockingRequest {
+                lookup: BlockingLookup {
+                    origin: lookup.origin.clone(),
+                    epoch: lookup.epoch.clone(),
+                    query_hash: lookup.query_hash.clone(),
+                    owner_sessions: lookup.owner_sessions.clone(),
+                },
+                profile: Some(guard.binding()),
             },
-            original: None,
-            profile: Some(guard),
-        };
+        );
         let result = capture.observe().await;
         if change_connection {
             assert_eq!(CollectionStop::from_error(&result.err().unwrap()), CollectionStop::SourceChanged);
@@ -140,7 +139,7 @@ async fn incomplete_final_native_proof_and_unconfirmed_shutdown_never_publish_a_
     let mut values = replies(vec![waiter(), owner()], true, true);
     values[8] = Err(crate::read::ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
     let mut capture =
-        BlockingReader { reader: unconfirmed_reader(values, budget), lookup, original: None, profile: None };
+        BlockingReader::new(unconfirmed_reader(values, budget), BlockingRequest { lookup, profile: None });
     assert_eq!(
         CollectionStop::from_error(&capture.observe().await.err().unwrap()),
         CollectionStop::CancellationUnconfirmed

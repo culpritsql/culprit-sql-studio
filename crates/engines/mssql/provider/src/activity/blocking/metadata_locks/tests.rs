@@ -203,16 +203,16 @@ async fn selected_schema_wait_pays_two_same_reader_snapshots_and_proves_the_full
     assert_eq!(gatekeeper.requested_mode, Some(MssqlObjectLockMode::SchemaModification));
     assert_eq!(gatekeeper.blockers[0].granted_modes, [MssqlObjectLockMode::Other("IX".into())]);
     assert_eq!(current.query_count(), 11, "eleven actual reader dispatches plus existing session SET");
-    assert_eq!(current.io.calls[4].sql, current.io.calls[6].sql);
-    assert_eq!(current.io.calls[4].limit, 4);
-    let [Parameter::Text(cohort), Parameter::Integer(limit)] = current.io.calls[4].parameters.as_slice() else {
+    assert_eq!(current.session().calls[4].sql, current.session().calls[6].sql);
+    assert_eq!(current.session().calls[4].limit, 4);
+    let [Parameter::Text(cohort), Parameter::Integer(limit)] = current.session().calls[4].parameters.as_slice() else {
         panic!()
     };
     assert!(cohort.contains("session=\"66\"") && cohort.contains("request=\"-1\""));
     assert!(*limit > 0 && *limit <= 512);
     assert!(observed.frame.context.target.database().unwrap().incarnation.is_none());
     assert_eq!(current.close().await, SourceShutdown::Quiescent);
-    assert_eq!(current.io.closed, 1);
+    assert_eq!(current.session().closed, 1);
 }
 
 #[tokio::test]
@@ -317,7 +317,7 @@ async fn every_new_native_error_stops_before_enrichment_or_final_projection_and_
         let mut values = replies(endpoint(entries()), endpoint(entries()));
         values[position] = Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
         let mut current = reader(values, CollectionBudget::default());
-        current.io.shutdown = SourceShutdown::Unconfirmed;
+        current.fixture_session_mut().shutdown = SourceShutdown::Unconfirmed;
         let error = current.capture_focused_blocking_with_profile(&lookup, None).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
         assert_eq!(current.query_count(), position as u32 + 1);

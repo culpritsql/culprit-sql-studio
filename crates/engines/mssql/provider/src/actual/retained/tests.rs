@@ -1,4 +1,5 @@
 use super::*;
+use crate::read::SqlServerSession;
 use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
@@ -200,7 +201,9 @@ async fn full_query_and_plan_identities_survive_the_existing_single_payload_look
     let native = row();
     let query = crate::query_store::decode::prefixed_query_identity(&native, "query_store_").unwrap();
     let plan =
-        crate::query_store::decode::plan_identity_for_query(&native, "query_store_", query.clone()).unwrap().unwrap();
+        culprit_mssql_knowledge::query_store::identity::plan_identity_for_query(&native, "query_store_", query.clone())
+            .unwrap()
+            .unwrap();
     let mut selected = request(Some("9"));
     selected.expected_query = Some(query.clone());
     selected.expected_plan = Some(plan.clone());
@@ -244,7 +247,9 @@ async fn a_reused_plan_number_or_missing_native_identity_does_not_fall_back_to_s
     let native = row();
     let query = crate::query_store::decode::prefixed_query_identity(&native, "query_store_").unwrap();
     let original =
-        crate::query_store::decode::plan_identity_for_query(&native, "query_store_", query).unwrap().unwrap();
+        culprit_mssql_knowledge::query_store::identity::plan_identity_for_query(&native, "query_store_", query)
+            .unwrap()
+            .unwrap();
     for (name, value) in [("initial_compile_at", "2019-01-01T06:00:00.000000000Z"), ("plan_hash", "FFEEDDCCBBAA9988")] {
         let mut selected = request(Some("9"));
         let mut expected = original.clone();
@@ -351,7 +356,8 @@ async fn an_expected_database_mismatch_stops_after_native_metadata_without_readi
     let native = row();
     let query = crate::query_store::decode::prefixed_query_identity(&native, "query_store_").unwrap();
     selected.expected_plan =
-        crate::query_store::decode::plan_identity_for_query(&native, "query_store_", query.clone()).unwrap();
+        culprit_mssql_knowledge::query_store::identity::plan_identity_for_query(&native, "query_store_", query.clone())
+            .unwrap();
     selected.expected_query = Some(query);
     let mut reader = owned_reader(owned_payload(), Ok(vec![crate::activity::database_context::tests::row(5)]));
     let error = super::super::read_retained_plan(&mut reader, "fixture.invalid", 1433, &selected, 2 * 1024 * 1024)

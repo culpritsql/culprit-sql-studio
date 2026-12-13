@@ -1,0 +1,79 @@
+//! Bind the advisor to the same admitted catalog and plan handles as the missing-index check.
+use super::parameterized::{parameterized_filter, remainder_sql, selected_index};
+use super::{MISSING_INDEX_DECLARATION, asking_queries, merge_candidates_in};
+use crate::SnapshotDraft as Snapshot;
+use crate::analysis::indexes::{catalog, write_cost_in};
+use crate::analysis::support::{since_phrase_in, writes_per_day};
+use culprit_checks::views::advisor::advice_query;
+use culprit_model::FindingId;
+use culprit_model::engine_access::{CheckPlans, EngineAccess};
+use culprit_model::reports::advice::IndexCandidate;
+use culprit_mssql::optimizer_index_check::advisor::{Evidence as OptimizerEvidence, Remedy};
+use culprit_mssql::optimizer_index_check::assessment::{Assessment, trim_includes};
+use culprit_mssql::optimizer_requests::Candidate;
+use std::collections::HashSet;
+
+pub(crate) fn candidates(
+    snapshot: &Snapshot,
+    engine: EngineAccess,
+    plans: CheckPlans<'_>,
+    findings: &HashSet<&FindingId>,
+) -> Vec<IndexCandidate> {
+    merge_candidates_in(snapshot, engine.id())
+        .into_iter()
+        .filter_map(|candidate| bind(snapshot, engine, plans, findings, candidate))
+        .collect()
+}
+
+fn bind(
+    snapshot: &Snapshot,
+    engine: EngineAccess,
+    plans: CheckPlans<'_>,
+    findings: &HashSet<&FindingId>,
+    mut candidate: Candidate,
+) -> Option<IndexCandidate> {
+    let linked = asking_queries(snapshot.queries(), &candidate, Some(plans));
+    let assessment = Assessment::measure(
+        &candidate,
+        snapshot.workload.as_ref(),
+        &linked,
+        snapshot.pressure.as_ref().and_then(|pressure| pressure.uptime_hours),
+        snapshot.tuning.as_ref(),
+    );
+    let filter = parameterized_filter(snapshot, &candidate, &linked);
+    let table = snapshot.table(&candidate.schema, &candidate.table);
+    let table_rows = table.and_then(|table| table.rows);
+    if !assessment.permits_advice(table_rows, filter.as_ref()) {
+        return None;
+    }
+    let omissions = trim_includes(
+        &mut candidate,
+        &snapshot.columns,
+        table.and_then(|t| t.lob_bytes),
+        table.and_then(|t| t.overflow_bytes),
+    );
+    let remedy = match filter {
+        Some(filter) => {
+            let remainder = filter.remainder(&candidate.include);
+            let sql = remainder_sql(snapshot, engine, &filter, &remainder)?;
+            Remedy::Filtered { filter, remainder, sql }
+        }
+        None => {
+            let fix = catalog::fix(snapshot, candidate.shape(), &linked, engine);
+            let rebuilt = fix.rebuilt_row.map(|row| selected_index(row, &snapshot.indexes[row]));
+            Remedy::Catalog { fix, rebuilt }
+        }
+    };
+    let evidence = OptimizerEvidence {
+        queries: linked.iter().map(|q| advice_query(snapshot.workload.as_ref(), q)).collect(),
+        since: since_phrase_in(snapshot, engine),
+        table_rows,
+        writes_per_day: writes_per_day(snapshot, &candidate.schema, &candidate.table),
+        write_cost: write_cost_in(snapshot, engine, &candidate.schema, &candidate.table),
+        finding_id: FindingId::new(&MISSING_INDEX_DECLARATION.id, &candidate.subject_key())
+            .ok()
+            .filter(|id| findings.contains(id))
+            .map(FindingId::into_string),
+    };
+    assessment.advice(candidate, omissions, remedy, evidence)
+}

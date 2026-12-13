@@ -163,10 +163,10 @@ fn integer_value(row: &impl NativeRow, name: &str) -> Result<Option<String>> {
     family::integer(row, name).map(|value| value.map(String::from))
 }
 
-fn metrics(meta: &Metadata, layout: &Layout) -> Vec<MetricSpec> {
+fn metrics(block_bytes: u32, layout: &Layout) -> Vec<MetricSpec> {
     use RuntimeMetricKey as Key;
     use RuntimeMetricUnit as Unit;
-    let pages = Unit::Pages { bytes_per_page: meta.block_bytes };
+    let pages = Unit::Pages { bytes_per_page: block_bytes };
     let mut specs = vec![
         MetricSpec { column: "calls", key: Key::Executions, unit: Unit::Count, integer: true },
         MetricSpec { column: "rows", key: Key::Rows, unit: Unit::Count, integer: true },
@@ -230,6 +230,7 @@ pub fn catalog(meta: &Metadata) -> Result<&StatementCatalog> {
 // PG18 extension 1.12's native function contract, including fields not interpreted by this decoder.
 // Old/partial extension installs never inherit a native work bound from a server version or outer LIMIT.
 // https://github.com/postgres/postgres/blob/REL_18_STABLE/contrib/pg_stat_statements/pg_stat_statements--1.11--1.12.sql
+const GUARDED_EXTENSION: &str = "1.12";
 pub const GUARDED_COLUMNS: &[&str] = &[
     "userid",
     "dbid",
@@ -288,7 +289,7 @@ pub const GUARDED_COLUMNS: &[&str] = &[
 pub fn validate_guarded_counters(meta: &Metadata, max_entries: u32) -> Result<()> {
     let catalog = catalog(meta)?;
     if meta.version / 10_000 != 18
-        || catalog.extension_version.as_deref() != Some("1.12")
+        || catalog.extension_version.as_deref() != Some(GUARDED_EXTENSION)
         || !catalog.max_entries.is_some_and(|entries| (1..=max_entries).contains(&entries))
         || !GUARDED_COLUMNS.iter().all(|column| catalog.columns.contains(*column))
     {
@@ -355,39 +356,74 @@ pub fn query(
     profile: &Profile,
 ) -> Result<String> {
     let catalog = catalog(meta)?;
-    let layout = Layout::detect(catalog, meta.version)?;
-    let mut columns = family::entry_columns(true, layout.toplevel);
-    for name in ["stats_since", "minmax_stats_since"] {
-        if catalog.columns.contains(name) {
-            columns.push(family::clock_column(&format!("s.{name}"), name));
-        }
-    }
-    if definitions {
-        columns.extend(family::DefinitionColumn::Query.columns(max_sql_bytes));
-    } else {
-        for spec in metrics(meta, &layout) {
-            if catalog.columns.contains(spec.column) {
-                columns.push(format!("s.{0}::text AS {0}", spec.column));
-            }
-        }
-        for name in [
-            layout.mean,
-            layout.min,
-            layout.max,
-            layout.stddev,
-            "mean_plan_time",
-            "min_plan_time",
-            "max_plan_time",
-            "stddev_plan_time",
-        ] {
+    PointRead { catalog, version: meta.version, database_oid: meta.database_oid, block_bytes: meta.block_bytes }.sql(
+        definitions,
+        limit,
+        max_sql_bytes,
+        profile,
+    )
+}
+
+struct PointRead<'a> {
+    catalog: &'a StatementCatalog,
+    version: u32,
+    database_oid: u32,
+    block_bytes: u32,
+}
+impl PointRead<'_> {
+    fn sql(self, definitions: bool, limit: usize, max_sql_bytes: usize, profile: &Profile) -> Result<String> {
+        let Self { catalog, version, database_oid, block_bytes } = self;
+        let layout = Layout::detect(catalog, version)?;
+        let mut columns = family::entry_columns(true, layout.toplevel);
+        for name in ["stats_since", "minmax_stats_since"] {
             if catalog.columns.contains(name) {
-                columns.push(format!("s.{name}::text AS {name}"));
+                columns.push(family::clock_column(&format!("s.{name}"), name));
             }
         }
+        if definitions {
+            columns.extend(family::DefinitionColumn::Query.columns(max_sql_bytes));
+        } else {
+            for spec in metrics(block_bytes, &layout) {
+                if catalog.columns.contains(spec.column) {
+                    columns.push(format!("s.{0}::text AS {0}", spec.column));
+                }
+            }
+            for name in [
+                layout.mean,
+                layout.min,
+                layout.max,
+                layout.stddev,
+                "mean_plan_time",
+                "min_plan_time",
+                "max_plan_time",
+                "stddev_plan_time",
+            ] {
+                if catalog.columns.contains(name) {
+                    columns.push(format!("s.{name}::text AS {name}"));
+                }
+            }
+        }
+        let function = QuotedRelation::qualified(profile, &catalog.schema, "pg_stat_statements")?;
+        Ok(family::point_sql(&function, database_oid, None, definitions, &columns, limit))
     }
-    let database_oid = meta.database_oid;
-    let function = QuotedRelation::qualified(profile, &catalog.schema, "pg_stat_statements")?;
-    Ok(family::point_sql(&function, database_oid, None, definitions, &columns, limit))
+}
+
+/// Native identifiers vary by installation. Use one canonical schema and database to
+/// fingerprint the projection selected by the guarded extension layout.
+pub(crate) fn guarded_counter_template(version: u32, database_oid: u32, limit: usize) -> Result<String> {
+    let catalog = StatementCatalog {
+        schema: "public".into(),
+        columns: GUARDED_COLUMNS.iter().copied().map(String::from).collect(),
+        info: true,
+        extension_version: Some(GUARDED_EXTENSION.into()),
+        max_entries: None,
+    };
+    PointRead { catalog: &catalog, version, database_oid, block_bytes: 8192 }.sql(
+        false,
+        limit,
+        0,
+        &culprit_postgres_portable::PROFILE,
+    )
 }
 
 pub fn entry_identity(
@@ -426,7 +462,7 @@ fn reset_marker(row: &impl NativeRow, name: &str) -> Result<ResetMarker> {
 pub fn counters(row: &impl NativeRow, meta: &Metadata) -> Result<StatementCounterSample> {
     let layout = Layout::detect(catalog(meta)?, meta.version)?;
     let mut totals = vec![];
-    for spec in metrics(meta, &layout) {
+    for spec in metrics(meta.block_bytes, &layout) {
         if row.value(spec.column).flatten().is_none() {
             continue;
         }

@@ -17,6 +17,7 @@ use culprit_postgres_provider::native_test_support::inspection::local_context::{
 use culprit_postgres_provider::native_test_support::{
     self as owned, MaintenanceFixture, TransactionMetadataRole as Role, case,
 };
+use culprit_protocol::text_query::MeteredQuery as _;
 use culprit_protocol::{CollectionBudget, NativeReadContext, SourceShutdown};
 use culprit_read::cancellation::CollectionCancellation;
 use std::future::Future;

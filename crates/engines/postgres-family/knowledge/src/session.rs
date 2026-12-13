@@ -1,51 +1,85 @@
 //! Driver-neutral execution and EXPLAIN contracts. Session owners supply capabilities and wording.
 
-use std::future::Future;
-
+pub use crate::read_sql::{GenericExplain, NativeRow};
 use culprit_model::Result;
-use culprit_protocol::SettledSession;
+use culprit_protocol::{
+    CollectionStop,
+    text_query::{ArrayParameter, QueryRead, Row},
+};
 
-pub use crate::read_sql::{ExplainCapabilities, ExplainMode, GenericExplain, NativeRow};
-
-/// Supplies data separately from the native SQL template.
-pub enum Parameter<'a> {
-    Text(&'a str),
-    TextArray(&'a [&'a str]),
-    SignedIntegerArray(&'a [i64]),
-}
+pub mod actions;
+pub mod planner;
 
 pub struct ReadRows<Row> {
     pub rows: Vec<Row>,
     pub complete: bool,
 }
 
-/// The transport bounds row retention and drains late failures. A truncated prefix sets complete to false.
-/// Generation, completion and shutdown are owned by the session implementation.
-pub trait ReadSession: SettledSession {
-    type Row: NativeRow + Send;
+/// Without proof of an ordinary role, observation must use the stricter privilege path.
+pub async fn elevated(reader: &mut dyn QueryRead) -> Result<bool> {
+    let sql = format!("SELECT {} AS elevated", crate::elevated_sql());
+    let rows = reader.query(&sql, 2).await?;
+    Ok(!matches!(rows.as_slice(), [row] if row.value("elevated") == Some(Some("f"))))
+}
 
-    fn read<'a>(
-        &'a mut self,
-        sql: &'a str,
-        parameters: &'a [Parameter<'a>],
-        limit: u32,
-    ) -> impl Future<Output = Result<ReadRows<Self::Row>>> + Send + 'a;
+/// Superusers and the current login are trusted. A malformed owner cannot establish an empty set.
+pub async fn foreign_code(reader: &mut dyn QueryRead) -> Result<Vec<String>> {
+    let rows = reader.query("SELECT DISTINCT r.rolname::text AS owner
+           FROM (SELECT p.proowner AS owner, p.oid AS obj, 'pg_catalog.pg_proc'::pg_catalog.regclass AS class
+                   FROM pg_catalog.pg_proc p
+                  WHERE p.prorettype NOT IN ('pg_catalog.trigger'::pg_catalog.regtype, 'pg_catalog.event_trigger'::pg_catalog.regtype)
+                 UNION ALL
+                 SELECT o.oprowner, o.oid, 'pg_catalog.pg_operator'::pg_catalog.regclass FROM pg_catalog.pg_operator o) code
+           JOIN pg_catalog.pg_roles r ON r.oid = code.owner
+          WHERE NOT r.rolsuper AND r.rolname <> session_user
+            AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend d
+                              JOIN pg_catalog.pg_extension e ON e.oid = d.refobjid
+                              JOIN pg_catalog.pg_roles eo ON eo.oid = e.extowner
+                             WHERE d.classid = code.class AND d.objid = code.obj AND d.deptype = 'e'
+                               AND d.refclassid = 'pg_catalog.pg_extension'::pg_catalog.regclass
+                               AND (eo.rolsuper OR eo.rolname = session_user))
+          ORDER BY 1
+          LIMIT 5",5).await?;
+    owners(&rows)
+}
+
+fn owners(rows: &[Row]) -> Result<Vec<String>> {
+    rows.iter()
+        .map(|r| r.text("owner").filter(|name| !name.is_empty()).ok_or_else(|| CollectionStop::InvalidPage.error()))
+        .collect()
+}
+
+/// Only a single matching backend is evidence that an elevated login owns the requested session.
+pub async fn session_is_own(reader: &mut dyn QueryRead, pid: i32) -> Result<bool> {
+    let rows=reader.query_array_rows(
+        "SELECT pg_catalog.pg_get_userbyid(usesysid) = session_user AS own FROM pg_catalog.pg_stat_activity WHERE pid = ($1::bigint[])[1]",
+        ArrayParameter::Signed(vec![i64::from(pid)]),2
+    ).await?;
+    Ok(matches!(rows.as_slice(), [row] if row.value("own")==Some(Some("t"))))
+}
+
+pub fn withheld(owners: &[String]) -> culprit_model::Error {
+    use culprit_model::{Error, ErrorCode, message};
+    Error::new(ErrorCode::PermissionDenied, message!("provider.pgwire.plans.withheld", owners = owners.join(", ")))
+        .with_hint(message!("provider.pgwire.plans.monitoring_login"))
+}
+
+pub fn not_its_own() -> culprit_model::Error {
+    use culprit_model::{Error, ErrorCode, message};
+    Error::new(ErrorCode::PermissionDenied, message!("provider.pgwire.plans.not_its_own"))
+        .with_hint(message!("provider.pgwire.plans.monitoring_login"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
-    fn explain_uses_only_the_supplied_options_and_suffix() {
-        let caps = ExplainCapabilities {
-            actual_option: Some("DETAIL"),
-            generic: GenericExplain::PreparedFallback,
-            statement_suffix: "",
-        };
-        assert_eq!(caps.sql(ExplainMode::Generic, "SELECT 1"), None);
-        let actual = caps.sql(ExplainMode::Actual, "SELECT 1").unwrap();
-        assert!(actual.starts_with("EXPLAIN (ANALYZE, DETAIL, VERBOSE, FORMAT JSON) "));
-        assert!(actual.ends_with("/* culprit */"));
+    fn foreign_owners_are_never_silently_discarded() {
+        let owner = |value: Option<&str>| Row::from_fields([("owner".into(), value.map(str::to_owned))]);
+        assert_eq!(owners(&[owner(Some("analyst"))]).unwrap(), ["analyst"]);
+        assert!(owners(&[]).unwrap().is_empty());
+        for malformed in [Row::from_fields([]), owner(None), owner(Some(""))] {
+            assert!(owners(&[malformed]).is_err());
+        }
     }
 }

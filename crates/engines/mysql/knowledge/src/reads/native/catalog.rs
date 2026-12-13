@@ -1,0 +1,168 @@
+//! Allowlisted catalog projections. Defaults, histogram values and stored program bodies are never metadata.
+use super::*;
+pub use crate::catalog::Kind;
+use crate::catalog::{CatalogRow, RetainedCatalogRow};
+use crate::reads::Flavor;
+use culprit_model::Counter;
+
+pub fn decode_declared(kind: Kind, row: &Rec) -> Result<CatalogRow> {
+    use CatalogRow::*;
+    let text = |name| super::text(row, name);
+    let optional = |name| row.native_text(name);
+    let count = |name| row.unsigned(name).map(|value| value.map(Counter::new));
+    let required = |name| integer(row, name).map(Counter::new);
+    let ordinal = |name| u32::try_from(integer(row, name)?).map_err(|_| invalid());
+    let optional_flag = |name, yes: &str, no: &str| {
+        optional(name)?
+            .map(|value| match value.as_str() {
+                value if value == yes => Ok(true),
+                value if value == no => Ok(false),
+                _ => Err(invalid()),
+            })
+            .transpose()
+    };
+    let decoded = match kind {
+        Kind::Tables => Table {
+            name: text("name")?,
+            engine: optional("engine")?,
+            row_estimate: count("row_estimate")?,
+            data_bytes: count("data_bytes")?,
+            index_bytes: count("index_bytes")?,
+            has_pk: optional_flag("has_pk", "1", "0")?,
+        },
+        Kind::Indexes | Kind::Statistics => IndexColumn {
+            table: text("table_name")?,
+            index: text("index_name")?,
+            ordinal: ordinal("seq")?,
+            column: optional("column_name")?,
+            descending: optional_flag("collation", "D", "A")?,
+            unique: !super::flag(row, "non_unique")?,
+            visible: optional_flag("visible", "YES", "NO")?,
+            prefix_length: count("sub_part")?,
+            cardinality: count("cardinality")?,
+            index_type: text("index_type")?,
+        },
+        Kind::Columns => Column {
+            table: text("table_name")?,
+            name: text("name")?,
+            ordinal: ordinal("ordinal")?,
+            data_type: text("data_type")?,
+            nullable: optional_flag("nullable", "YES", "NO")?.ok_or_else(invalid)?,
+            extra: optional("extra")?,
+            collation: optional("collation_name")?,
+        },
+        Kind::ForeignKeys => ForeignKey {
+            table: text("table_name")?,
+            name: text("name")?,
+            ordinal: ordinal("ordinal")?,
+            column: text("column_name")?,
+            parent_schema: text("ref_schema")?,
+            parent_table: text("ref_table")?,
+            parent_column: text("ref_column")?,
+            delete_rule: optional("delete_rule")?,
+            update_rule: optional("update_rule")?,
+        },
+        Kind::Checks => CheckConstraint { table: text("table_name")?, name: text("name")? },
+        Kind::Objects => Routine {
+            name: text("name")?,
+            routine_type: text("routine_type")?,
+            data_type: optional("data_type")?,
+            security_type: optional("security_type")?,
+            deterministic: optional_flag("is_deterministic", "YES", "NO")?,
+            sql_data_access: optional("sql_data_access")?,
+        },
+        Kind::Triggers => Trigger {
+            table: text("table_name")?,
+            name: text("name")?,
+            event: text("event")?,
+            timing: text("timing")?,
+            order: count("action_order")?.map(|value| u32::try_from(value.get()).map_err(|_| invalid())).transpose()?,
+        },
+        Kind::Partitions => Partition {
+            table: text("table_name")?,
+            name: text("name")?,
+            subpartition: optional("subpartition_name")?,
+            method: optional("method")?,
+            subpartition_method: optional("subpartition_method")?,
+            ordinal: ordinal("ordinal")?,
+            row_estimate: count("row_estimate")?,
+            data_bytes: count("data_bytes")?,
+            index_bytes: count("index_bytes")?,
+        },
+        Kind::Histograms => Histogram {
+            table: text("table_name")?,
+            column: text("column_name")?,
+            histogram_kind: optional("kind")?,
+            buckets: count("buckets")?,
+        },
+        Kind::Sequences => AutoIncrement {
+            table: text("table_name")?,
+            name: text("name")?,
+            column_type: text("column_type")?,
+            next_value: required("next_value")?,
+            step: required("step")?,
+        },
+    };
+    decoded.valid_for(kind).then_some(decoded).ok_or_else(invalid)
+}
+pub fn retained(kind: Kind, row: &Rec, database: &str) -> Result<RetainedCatalogRow> {
+    let declared = decode_declared(kind, row)?;
+    kind.retained_row(database, &declared, |column| row.native_text(column))
+}
+
+pub use crate::catalog::{AUTO_INCREMENT_QUERY, columns_query, foreign_keys_query, tables_query};
+pub fn indexes_query(flavor: Flavor, version: &str, expressions: bool) -> String {
+    crate::catalog::indexes_query(flavor, version, expressions)
+}
+pub fn histogram_query(flavor: Flavor) -> String {
+    crate::catalog::histogram_query(flavor)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::reads::session::Value;
+    use culprit_model::identity::NativeIdentity;
+    use culprit_model::native_counters::MeasurementValue;
+
+    #[test]
+    fn catalog_decoder_keeps_qualified_identity_and_exact_non_null_gauges() {
+        let row = Rec::from_values(vec![
+            ("name", "orders".into()),
+            ("engine", "InnoDB".into()),
+            ("row_estimate", 9_007_199_254_740_993_u64.into()),
+            ("data_bytes", 0_u64.into()),
+            ("index_bytes", Value::Null),
+            ("has_pk", "1".into()),
+            ("table_type", "BASE TABLE".into()),
+        ]);
+        let native = retained(Kind::Tables, &row, "warehouse").unwrap();
+        let identity = NativeIdentity::new(r#"["orders"]"#).qualified("schema", "warehouse");
+        assert_eq!(native.identity, identity);
+        assert_eq!(native.properties.get("has_pk").map(String::as_str), Some("1"));
+        let counters = &native.counters.as_ref().unwrap().counters;
+        assert_eq!(counters.len(), 2);
+        assert_eq!(counters[0].value, MeasurementValue::Integer("9007199254740993".into()));
+        assert_eq!(counters[1].value, MeasurementValue::Integer("0".into()));
+    }
+
+    #[test]
+    fn routine_decoder_keeps_native_namespaces_without_definition_text() {
+        let bind = |routine_type| {
+            let row = Rec::from_values(vec![
+                ("name", "summarize_orders".into()),
+                ("routine_type", Value::from(routine_type)),
+                ("data_type", Value::Null),
+                ("security_type", "INVOKER".into()),
+                ("is_deterministic", "YES".into()),
+                ("sql_data_access", "READS SQL DATA".into()),
+                ("routine_definition", "SELECT 12".into()),
+            ]);
+            let native = retained(Kind::Objects, &row, "warehouse").unwrap();
+            assert!(native.counters.is_none());
+            assert!(!native.properties.contains_key("routine_definition"));
+            native.identity
+        };
+        assert_ne!(bind("PROCEDURE"), bind("FUNCTION"));
+    }
+}

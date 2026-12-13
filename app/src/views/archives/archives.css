@@ -162,3 +162,30 @@
 .archive-formats dd { margin: 0; color: var(--text-2); }
 .archive-landing h3 { margin: 0; font-size: var(--fs-ui); }
 .archive-landing .welcome-actions .btn { display: inline-flex; align-items: center; gap: 6px; }
+
+/* Browser archives can be narrower than the desktop window's minimum size.
+ * Keep navigation reachable while giving evidence the full reading width. */
+@media (max-width: 720px) {
+  .shell:has(.archives) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .shell:has(.archives) .sidebar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: center;
+    max-block-size: 30svh;
+    overflow: auto;
+    border-inline-end: none;
+    border-block-end: 1px solid var(--border);
+    padding-block: 4px;
+  }
+  .shell:has(.archives) .sidebar-drag { display: none; }
+  .shell:has(.archives) :is(.conn-switch, .side-search) { margin: 0; }
+  .shell:has(.archives) :is(.nav, .side-connections, .sidebar-foot) { grid-column: 1 / -1; }
+  .shell:has(.archives) :is(.nav, .sidebar-foot) {
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+}

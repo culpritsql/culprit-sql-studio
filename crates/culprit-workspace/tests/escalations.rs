@@ -61,15 +61,13 @@ fn demo(escalations: u32) -> Snapshot {
 struct Replay(Arc<AtomicU32>);
 
 #[async_trait]
-impl Provider for Replay {
+impl culprit_core::ProviderReads for Replay {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::MSSQL)).unwrap()
     }
-
     async fn probe(&self) -> Result<ServerInfo> {
         Ok(demo(0).server)
     }
-
     async fn acquire(
         &self,
         _connection: &str,
@@ -77,19 +75,19 @@ impl Provider for Replay {
     ) -> Result<culprit_core::SnapshotAcquisition> {
         culprit_core::SnapshotAcquisition::from_snapshot(demo(self.0.load(Ordering::SeqCst)))
     }
+}
 
+#[async_trait]
+impl Provider for Replay {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         Err(Error::invalid("replay has no plans"))
     }
-
     async fn live(&self) -> Result<LiveState> {
         Err(Error::invalid("replay has no live state"))
     }
-
     async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
         Err(Error::invalid("replay runs nothing"))
     }
-
     async fn execute(&self, _: &str, _: usize) -> Result<ResultSet> {
         Err(Error::invalid("replay runs nothing"))
     }

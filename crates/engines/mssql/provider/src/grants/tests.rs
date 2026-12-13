@@ -1,4 +1,5 @@
 use super::*;
+use crate::value::Rec;
 use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
@@ -179,7 +180,9 @@ async fn exact_cache_entries_remain_separate_with_their_native_owner_and_origina
     let mut reader =
         scoped_reader(vec![first, second], authority("2020-01-01T06:02:00Z"), authority("2020-01-01T06:02:01Z"));
     let hashes = vec!["0x0123456789ABCDEF".into()];
-    let read = collect_from(&mut reader, &hashes, "fixture.invalid", 1433).await.unwrap();
+    let read = collect_from(&mut reader, &hashes, "fixture.invalid", 1433, culprit_admission::observation_identity)
+        .await
+        .unwrap();
     assert!(read.context.is_valid());
     assert!(read.context.partition.is_qualified());
     assert_eq!(read.observations.len(), 2, "one hash is not one native cache incarnation");
@@ -205,7 +208,11 @@ async fn equal_native_clocks_do_not_make_independent_reads_the_same_capture() {
     for _ in 0..2 {
         let mut reader =
             scoped_reader(vec![row()], authority("2020-01-01T06:02:00Z"), authority("2020-01-01T06:02:00Z"));
-        captures.push(collect_from(&mut reader, &hashes, "fixture.invalid", 1433).await.unwrap());
+        captures.push(
+            collect_from(&mut reader, &hashes, "fixture.invalid", 1433, culprit_admission::observation_identity)
+                .await
+                .unwrap(),
+        );
     }
     assert_eq!(captures[0].context, captures[1].context);
     assert_eq!(captures[0].coverage, captures[1].coverage);
@@ -217,7 +224,9 @@ async fn equal_native_clocks_do_not_make_independent_reads_the_same_capture() {
 async fn no_selected_cache_entries_remains_partial_without_claiming_an_empty_cache() {
     let mut reader = scoped_reader(vec![], authority("2020-01-01T06:02:00Z"), authority("2020-01-01T06:02:01Z"));
     let hashes = vec!["0x0123456789ABCDEF".into()];
-    let read = collect_from(&mut reader, &hashes, "fixture.invalid", 1433).await.unwrap();
+    let read = collect_from(&mut reader, &hashes, "fixture.invalid", 1433, culprit_admission::observation_identity)
+        .await
+        .unwrap();
     assert!(read.context.is_valid());
     assert!(read.observations.is_empty());
     assert_eq!(read.coverage.state, SourceState::Partial);
@@ -232,7 +241,9 @@ async fn selected_grants_cannot_replace_the_read_budget_to_complete_a_final_owne
     let mut reader = scoped_reader(vec![row()], authority("2020-01-01T06:02:00Z"), authority("2020-01-01T06:02:01Z"))
         .with_query_limit(4);
     let hashes = vec!["0x0123456789ABCDEF".into()];
-    let error = collect_from(&mut reader, &hashes, "fixture.invalid", 1433).await.unwrap_err();
+    let error = collect_from(&mut reader, &hashes, "fixture.invalid", 1433, culprit_admission::observation_identity)
+        .await
+        .unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
     assert_eq!(reader.calls.len(), 4);
     assert_eq!(reader.closed, 1);
@@ -243,7 +254,9 @@ async fn missing_member_keeps_a_partial_raw_point_but_source_change_and_unconfir
     let unknown = replace(&authority("2020-01-01T06:02:00Z"), &[("replica_id", Val::Null)]);
     let mut reader = scoped_reader(vec![row()], unknown.clone(), unknown);
     let hashes = vec!["0x0123456789ABCDEF".into()];
-    let read = collect_from(&mut reader, &hashes, "fixture.invalid", 1433).await.unwrap();
+    let read = collect_from(&mut reader, &hashes, "fixture.invalid", 1433, culprit_admission::observation_identity)
+        .await
+        .unwrap();
     assert!(!read.context.partition.is_qualified());
     assert_eq!(read.observations.len(), 1);
     assert_eq!(read.observations[0].total_grant_kibibytes.as_deref(), Some("20"));
@@ -255,14 +268,19 @@ async fn missing_member_keeps_a_partial_raw_point_but_source_change_and_unconfir
     ] {
         let after = replace(&authority("2020-01-01T06:02:01Z"), &[(name, value)]);
         let mut reader = scoped_reader(vec![row()], authority("2020-01-01T06:02:00Z"), after);
-        let error = collect_from(&mut reader, &hashes, "fixture.invalid", 1433).await.unwrap_err();
+        let error =
+            collect_from(&mut reader, &hashes, "fixture.invalid", 1433, culprit_admission::observation_identity)
+                .await
+                .unwrap_err();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged, "{name}");
         assert_eq!(reader.closed, 1);
         assert_eq!(reader.calls.len(), 5);
     }
     let mut reader = scoped_reader(vec![row()], authority("2020-01-01T06:02:00Z"), authority("2020-01-01T06:02:01Z"));
     reader.shutdown = SourceShutdown::Unconfirmed;
-    let error = collect_from(&mut reader, &hashes, "fixture.invalid", 1433).await.unwrap_err();
+    let error = collect_from(&mut reader, &hashes, "fixture.invalid", 1433, culprit_admission::observation_identity)
+        .await
+        .unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
 }
 
@@ -273,13 +291,19 @@ async fn duplicate_entries_and_terminal_native_stops_do_not_trigger_more_sql() {
     assert!(application(&mut duplicate, &hashes).await.is_err());
     assert_eq!(duplicate.calls.len(), 2);
     let mut stopped = FakeRead::new(vec![Err(crate::read::ReadError::Stopped(CollectionStop::Cancelled))]);
-    let error = collect_from(&mut stopped, &hashes, "fixture.invalid", 1433).await.unwrap_err();
+    let error = collect_from(&mut stopped, &hashes, "fixture.invalid", 1433, culprit_admission::observation_identity)
+        .await
+        .unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::Cancelled);
     assert_eq!(stopped.calls.len(), 1);
     assert_eq!(stopped.closed, 1);
     let mut invalid = FakeRead::new(vec![]);
     let bad = vec!["0x0);DROP TABLE x;--".into()];
-    assert!(collect_from(&mut invalid, &bad, "fixture.invalid", 1433).await.is_err());
+    assert!(
+        collect_from(&mut invalid, &bad, "fixture.invalid", 1433, culprit_admission::observation_identity)
+            .await
+            .is_err()
+    );
     assert!(invalid.calls.is_empty(), "invalid selectors cannot reach owner discovery or data SQL");
     assert_eq!(invalid.closed, 1);
 }
@@ -349,9 +373,8 @@ async fn a_scan_without_workload_selectors_keeps_a_source_gap_without_opening_ca
     };
     let probe = crate::probe::Probe {
         version: "16.0.0.0".into(),
-        major: 16,
+        capabilities: crate::probe::observed(3, Some(16), false),
         edition: "fixture".into(),
-        engine_edition: 3,
         database: "unopened".into(),
         data_bytes: None,
         can_view_database_state: Some(true),
@@ -362,10 +385,9 @@ async fn a_scan_without_workload_selectors_keeps_a_source_gap_without_opening_ca
         user: "fixture".into(),
         started_at: None,
         query_store: crate::probe::QueryStoreProbe::Failed(crate::read::invalid_data()),
-        deployment: culprit_mssql_knowledge::platform::Deployment::Boxed,
     };
     let mut coverage = Coverage::default();
-    assert!(collect_application(&provider, &probe, &mut coverage, &[]).await.is_none());
+    assert!(collect_application(&crate::collect::Scan(&provider), &probe, &mut coverage, &[]).await.is_none());
     let outcomes = coverage.outcomes();
     let [outcome] = outcomes.as_slice() else { panic!("one explicit native-source gap") };
     assert_eq!(outcome.source, crate::sources::GRANTS.name);
@@ -378,7 +400,9 @@ async fn a_scan_without_workload_selectors_keeps_a_source_gap_without_opening_ca
     assert_eq!(provider.pool.source_shutdown(), SourceShutdown::Quiescent);
 
     let mut native = FakeRead::new(vec![]);
-    let error = collect_from(&mut native, &[], "no-database.invalid", 1).await.unwrap_err();
+    let error = collect_from(&mut native, &[], "no-database.invalid", 1, culprit_admission::observation_identity)
+        .await
+        .unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceUnavailable);
     assert!(native.calls.is_empty(), "missing selectors cannot reach source metadata or a cache read");
     assert_eq!(native.closed, 1);

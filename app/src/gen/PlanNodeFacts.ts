@@ -66,4 +66,20 @@ parallel_operator?: boolean, parallel_threads?: number | null, measured_kept_sha
 /**
  * Native parent relation kind, when established by the parser.
  */
-relation_kind?: PlanRelationKind, parent_relationship?: PlanParentRelationship | null, actual_execution_mode?: PlanExecutionMode | null, estimated_execution_mode?: PlanExecutionMode | null, estimated_rows_per_process?: number | null, disk_usage_kb?: number | null, sort_space_kb?: number | null, hash_batches?: number | null, hash_aggregate_batches?: number | null, heap_fetches?: number | null, lossy_heap_blocks?: number | null, exact_heap_blocks?: number | null, rows_removed_by_recheck?: number | null, estimated_rows_without_goal?: number | null, workers_planned?: number | null, workers_launched?: number | null, sort_merge_passes?: number | null, sort_on_disk?: boolean | null, exchange_spill?: boolean | null, storage?: string | null, join_buffer?: string | null, join_buffer_join_type?: string | null, table_alias?: string | null, join_filter?: string | null, subplan_name?: string | null, aggregate_strategy?: string | null, table_missing?: string | null, many_to_many?: boolean | null, anti_join?: boolean | null, dependent?: boolean | null, cacheable?: boolean | null, functions_in_seek_only?: boolean | null, expression_cache: boolean, conditions: Array<string>, conversions: Array<PlanConversion>, user_functions: Array<string>, columns_without_statistics: Array<string>, used_key_parts?: Array<string>, possible_index_names: Array<string>, possible_index_columns?: Array<PlanIndexColumns> | null, table_indexes?: Array<PlanIndexColumns> | null, automatic_index?: PlanAutomaticIndex | null, estimated_row_bytes?: number | null, rows_produced_per_join?: number | null, output_columns?: Array<string> | null, };
+relation_kind?: PlanRelationKind, parent_relationship?: PlanParentRelationship | null, actual_execution_mode?: PlanExecutionMode | null, estimated_execution_mode?: PlanExecutionMode | null, 
+/**
+ * Estimated CPU fraction of the operator's CPU and I/O cost, when both inputs are known.
+ */
+estimated_cpu_share?: number | null, estimated_rows_per_process?: number | null, disk_usage_kb?: number | null, sort_space_kb?: number | null, hash_batches?: number | null, hash_aggregate_batches?: number | null, heap_fetches?: number | null, lossy_heap_blocks?: number | null, exact_heap_blocks?: number | null, rows_removed_by_recheck?: number | null, 
+/**
+ * Rows removed by this node's filter per loop, distinct from index rechecks.
+ */
+rows_removed_by_filter?: number | null, 
+/**
+ * Recorded read and write time at this node. Neither is exclusive operator time.
+ */
+io_read_ms?: number | null, io_write_ms?: number | null, 
+/**
+ * Write-ahead log bytes generated at this node, when reported.
+ */
+wal_bytes?: number | null, estimated_rows_without_goal?: number | null, workers_planned?: number | null, workers_launched?: number | null, sort_merge_passes?: number | null, sort_on_disk?: boolean | null, exchange_spill?: boolean | null, storage?: string | null, join_buffer?: string | null, join_buffer_join_type?: string | null, table_alias?: string | null, join_filter?: string | null, subplan_name?: string | null, aggregate_strategy?: string | null, table_missing?: string | null, many_to_many?: boolean | null, anti_join?: boolean | null, dependent?: boolean | null, cacheable?: boolean | null, functions_in_seek_only?: boolean | null, expression_cache: boolean, conditions: Array<string>, conversions: Array<PlanConversion>, user_functions: Array<string>, columns_without_statistics: Array<string>, used_key_parts?: Array<string>, possible_index_names: Array<string>, possible_index_columns?: Array<PlanIndexColumns> | null, table_indexes?: Array<PlanIndexColumns> | null, automatic_index?: PlanAutomaticIndex | null, estimated_row_bytes?: number | null, rows_produced_per_join?: number | null, output_columns?: Array<string> | null, };

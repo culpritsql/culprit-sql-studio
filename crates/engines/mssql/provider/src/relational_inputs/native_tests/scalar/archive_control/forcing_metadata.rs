@@ -1,9 +1,7 @@
 //! A fixture oracle selects only its exact original Query Store identity; it is not a new source or binder.
 use super::*;
-use crate::{
-    query_store::{catalog_sql, decode},
-    read::Parameter,
-};
+use crate::{query_store::catalog_sql, read::Parameter};
+use culprit_mssql_knowledge::query_store::identity::plan_identity;
 
 const SELECTED_ROWS: usize = 2;
 
@@ -25,11 +23,7 @@ pub(super) async fn read(
          JOIN sys.query_store_query_text qt ON qt.query_text_id=q.query_text_id \
          WHERE q.object_id=OBJECT_ID(N'dbo.scalar_probe') AND q.query_hash=CONVERT(binary(8),@P2,1) \
          AND p.query_plan_hash=CONVERT(binary(8),@P3,1) {selected_id} OPTION(MAXDOP 1)",
-        columns = concat!(
-            catalog_sql::query_identity_columns!("q.query_id"),
-            ",",
-            catalog_sql::plan_identity_columns!("p", "")
-        ),
+        columns = catalog_sql::QUERY_AND_PLAN_IDENTITY_COLUMNS,
     );
     let mut parameters =
         vec![Parameter::Integer(SELECTED_ROWS as i64), Parameter::Text(query_hash.clone()), Parameter::Text(plan_hash)];
@@ -72,7 +66,7 @@ pub(super) async fn read(
         Some(sql.trim()),
         "the selected Query Store body must match the original statement after its native parameter prefix"
     );
-    let identity = decode::plan_identity(row).unwrap().expect("one complete native Query Store identity");
+    let identity = plan_identity(row).unwrap().expect("one complete native Query Store identity");
     assert!(identity.is_valid());
     if let Some(expected) = expected {
         assert_eq!(&identity, expected, "the complete original native Query Store identity must remain unchanged");

@@ -248,22 +248,7 @@ pub fn plannable(text: &str) -> Option<&str> {
         .then_some(statement)
 }
 
-pub fn leading_keyword(text: &str) -> Option<String> {
-    let mut rest = text.trim_start();
-    loop {
-        if let Some(after) = rest.strip_prefix("--") {
-            rest = after.split_once('\n').map(|(_, r)| r).unwrap_or("").trim_start();
-        } else if let Some(after) = rest.strip_prefix("/*") {
-            rest = after.split_once("*/").map(|(_, r)| r).unwrap_or("").trim_start();
-        } else if let Some(after) = rest.strip_prefix('(') {
-            rest = after.trim_start();
-        } else {
-            break;
-        }
-    }
-    let word: String = rest.chars().take_while(|c| c.is_ascii_alphabetic()).collect();
-    (!word.is_empty()).then(|| word.to_ascii_lowercase())
-}
+pub use culprit_model::sql::leading_keyword;
 
 #[cfg(test)]
 mod tests {
