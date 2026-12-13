@@ -4,6 +4,7 @@ use super::{
 };
 use crate::engines::ExistingIndexAdvice as Widening;
 use culprit_model::plan::NodeKind;
+mod filter_proof;
 mod usage_scope;
 
 #[test]
