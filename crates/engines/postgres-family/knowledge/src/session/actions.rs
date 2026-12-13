@@ -1,6 +1,7 @@
 //! Both PostgreSQL-family engines offer actions only on an identified client backend.
-use crate::activity_point::BackendPoint;
+use crate::activity_point::BackendSample;
 use culprit_model::{ActivityScopeBasis, EngineId, Environment, Profile, Result, SessionAction, time::canonical_time};
+use culprit_protocol::activity::ActivityPoint;
 use culprit_protocol::{CollectionBudget, NativeReadContext, Session, SessionActionTarget};
 
 pub fn action_budget(environment: Environment, max_queries: u32) -> Result<CollectionBudget> {
@@ -26,7 +27,10 @@ pub fn validate(target: &SessionActionTarget, action: SessionAction, engine: Eng
     Ok(())
 }
 
-pub fn target(context: &NativeReadContext, original: &BackendPoint) -> Option<SessionActionTarget> {
+pub fn target<Lock>(
+    context: &NativeReadContext,
+    original: &ActivityPoint<BackendSample, Lock>,
+) -> Option<SessionActionTarget> {
     if original.session.database_oid.is_none()
         || original.session.backend_type.as_deref() != Some("client backend")
         || original.client.as_ref().and_then(|client| client.application.as_deref()) == Some("culprit")
