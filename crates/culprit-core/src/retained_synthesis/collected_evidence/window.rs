@@ -2,15 +2,15 @@
 //! Incompatible/unknown generations, overlapping intervals and ambiguous revisions never become one total.
 
 use super::{
-    AnalysisPolicy, DeliveryProblem, EvidenceCapture, JsonSizeError, PreparedPopulation, Result, RetainedAccess,
-    Roster, catalogs, finish_population, invalid, output_size_error, populations, prepare_population, validation,
+    AnalysisPolicy, EvidenceCapture, PreparedPopulation, Result, RetainedAccess, Roster, catalogs, finish_population,
+    invalid, output_size_error, populations, prepare_population, validation,
 };
 use crate::evidence::NativeProjection;
 use crate::{
-    Changes, CollectedQueryWindowAnalysis, CollectedWindowComparison, CollectedWindowSection,
-    MAX_COLLECTED_WINDOW_INPUT_BYTES, MAX_COLLECTED_WINDOW_ROWS, PlanVariant, QueryStat, telemetry::*,
+    Changes, CollectedQueryWindowAnalysis, CollectedWindowComparison, CollectedWindowSection, PlanVariant, QueryStat,
+    telemetry::*,
 };
-use culprit_evidence::original_projection::OriginalProjection;
+use culprit_evidence::original_projection::{OriginalProjection, window::WindowRequest};
 use culprit_model::derived_diagnosis::CollectedQueryPopulation;
 use culprit_model::{
     derived_diagnosis::{DerivedCatalogProvenance, DerivedCatalogTime, DerivedInputRole},
@@ -18,10 +18,7 @@ use culprit_model::{
     time::canonical_time,
 };
 use culprit_model::{locate_error, workload::TimelineSource};
-use culprit_protocol::{
-    CollectedComparisonGap, CollectedWindowGap, CollectedWindowInput, CollectedWindowSupersession,
-    MAX_COLLECTED_WINDOW_INPUTS, PublishedResourceWindow,
-};
+use culprit_protocol::{CollectedComparisonGap, CollectedWindowGap, CollectedWindowInput, PublishedResourceWindow};
 use culprit_protocol::{MAX_DERIVED_OUTPUT_BYTES, TelemetryStream, derived_diagnosis::DerivedInputReference};
 use std::{collections::BTreeMap, sync::Arc};
 mod comparison;
@@ -38,26 +35,13 @@ pub fn analyze_window_with_in(
     roster: &Roster,
     check: &dyn Fn() -> Result<()>,
 ) -> Result<CollectedQueryWindowAnalysis> {
-    check()?;
-    if !window.is_valid() {
-        return Err(DeliveryProblem::InvalidContract.error());
-    }
-    if captures.len() > MAX_COLLECTED_WINDOW_INPUTS
-        || captures
-            .iter()
-            .try_fold(0usize, |count, capture| count.checked_add(capture.records().len()))
-            .is_none_or(|count| count > MAX_COLLECTED_WINDOW_ROWS)
-    {
-        return Err(DeliveryProblem::Capacity.error());
-    }
-    let mut remaining = MAX_COLLECTED_WINDOW_INPUT_BYTES;
+    let request = WindowRequest::admit(
+        window,
+        captures.iter().map(|capture| (capture.source(), capture.records().iter().map(|record| record.row()))),
+        check,
+    )?;
     for capture in captures {
         check()?;
-        admit_input(capture.source(), &mut remaining)?;
-        for row in capture.records() {
-            check()?;
-            admit_input(row.row(), &mut remaining)?;
-        }
         if capture.source().query_history().is_some() {
             validation::warehouse_capture(capture)?;
         }
@@ -65,7 +49,7 @@ pub fn analyze_window_with_in(
     let originals = captures.iter().map(|capture| capture.verified_original()).collect::<Result<Vec<_>>>()?;
     let borrowed =
         originals.iter().map(|original| original as &dyn OriginalProjection<NativeProjection>).collect::<Vec<_>>();
-    analyze_originals(&borrowed, window, pipeline, roster, check)
+    analyze_admitted(&borrowed, request, pipeline, roster, check)
 }
 
 pub fn analyze_originals(
@@ -75,21 +59,37 @@ pub fn analyze_originals(
     roster: &Roster,
     check: &dyn Fn() -> Result<()>,
 ) -> Result<CollectedQueryWindowAnalysis> {
+    let request = WindowRequest::admit(
+        window,
+        originals.iter().map(|original| (original.source(), original.records().iter().map(|record| record.row()))),
+        check,
+    )?;
+    analyze_admitted(originals, request, pipeline, roster, check)
+}
+
+fn analyze_admitted(
+    originals: &[&dyn OriginalProjection<NativeProjection>],
+    request: WindowRequest<'_>,
+    pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
+    roster: &Roster,
+    check: &dyn Fn() -> Result<()>,
+) -> Result<CollectedQueryWindowAnalysis> {
     check()?;
+    let window = request.requested();
+    let selection = request.select(originals, selection::native_interval, check)?;
     let mut output = CollectedQueryWindowAnalysis {
         rules_version: WINDOW_RULES_VERSION.into(),
         requested: window.clone(),
         sections: vec![],
-        superseded: vec![],
-        gaps: vec![],
+        superseded: selection.superseded,
+        gaps: selection.gaps,
     };
-    let selected = selection::originals(originals, window, &mut output)?;
     for original in originals {
         check()?;
         roster.require(&original.source().target.engine())?;
     }
     let mut populations = BTreeMap::<Vec<u8>, Vec<Part<'_>>>::new();
-    for index in selected {
+    for index in selection.selected {
         check()?;
         let original = originals[index];
         let engine = RetainedAccess::resolve(roster, original.source().target.engine())?;
@@ -255,17 +255,5 @@ fn uncovered(
             });
         }
     }
-    Ok(())
-}
-
-#[cfg(test)]
-mod tests;
-
-fn admit_input(value: &impl serde::Serialize, remaining: &mut usize) -> Result<()> {
-    let bytes = culprit_model::plan::json_size(value, *remaining).map_err(|error| match error {
-        JsonSizeError::LimitExceeded => DeliveryProblem::Capacity.error(),
-        JsonSizeError::Serialization => locate_error!(DeliveryProblem::Integrity.error()),
-    })?;
-    *remaining = remaining.checked_sub(bytes).ok_or_else(|| DeliveryProblem::Capacity.error())?;
     Ok(())
 }
