@@ -751,7 +751,17 @@ fn a_named_settings_event_keeps_both_ordered_native_receipts_and_the_recorded_ch
         inputs: receipts.into(),
     };
     assert!(row.fits_description(&header));
-    for case in ["reversed", "unpaired", "omitted", "different-name", "foreign-clock"] {
+    for case in [
+        "reversed",
+        "unpaired",
+        "omitted",
+        "different-name",
+        "foreign-clock",
+        "renamed",
+        "folded",
+        "foreign-event",
+        "different-action",
+    ] {
         let mut changed = row.clone();
         match case {
             "reversed" => changed.inputs.swap(0, 1),
@@ -762,10 +772,38 @@ fn a_named_settings_event_keeps_both_ordered_native_receipts_and_the_recorded_ch
                 *name = "another-setting".into();
             }
             "foreign-clock" => changed.change.at = "2026-11-21T09:00:01.000000001Z".into(),
+            "renamed" => changed.change.object = Some("unrelated".into()),
+            "folded" => {
+                changed.change.object = None;
+                changed.inputs.clear();
+            }
+            "foreign-event" => changed.change.id = "unrelated-setting".into(),
+            "different-action" => changed.change.action = Some(culprit_model::events::EventAction::Dropped),
             _ => unreachable!(),
         }
         assert!(!changed.fits_description(&header), "{case}");
     }
+}
+
+#[test]
+fn a_folded_settings_change_remains_a_capture_level_event() {
+    let header = settings_description();
+    let row = DerivedChange {
+        analysis_id: header.analysis_id.clone(),
+        database: Some(IncidentDatabaseSelector::from_route(&database()).unwrap()),
+        display: header.display.clone(),
+        change: ChangeEvent::new(
+            EventKind::Setting,
+            EventSource::Scans,
+            "many",
+            "2026-11-21T09:00:01Z",
+            culprit_model::message!("engine.history.settings_changed", n = 120, count = "120"),
+        )
+        .action(culprit_model::events::EventAction::Changed)
+        .between("2026-11-21T08:00:00Z"),
+        inputs: Vec::new(),
+    };
+    assert!(row.fits_description(&header));
 }
 
 #[test]
