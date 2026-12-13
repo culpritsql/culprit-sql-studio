@@ -230,7 +230,27 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     ],
     allows_redirect_target: None,
     azure_database_label: "Azure Database for MySQL",
-    azure_resource_type: Some("Microsoft.DBforMySQL/flexibleServers"),
+    #[cfg(feature = "native-profile")]
+    cloud_discovery: Some(&culprit_model::profile::CloudDiscovery {
+        azure: Ok(culprit_model::profile::AzureDiscovery {
+            resource_type: "Microsoft.DBforMySQL/flexibleServers",
+            host_suffix: "mysql.database.azure.com",
+            flexible: Some(culprit_model::profile::FlexibleServerDiscovery {
+                api_version: "2023-12-30",
+                entra: culprit_model::profile::FlexibleEntraSource::Administrators,
+                hidden_databases: &[],
+                skip_default: false,
+            }),
+        }),
+        rds: Ok(&[
+            culprit_model::profile::RdsTag::Exact("mysql"),
+            culprit_model::profile::RdsTag::Exact("mariadb"),
+            culprit_model::profile::RdsTag::Exact("aurora-mysql"),
+            culprit_model::profile::RdsTag::Exact("aurora"),
+        ]),
+    }),
+    #[cfg(not(feature = "native-profile"))]
+    cloud_discovery: None,
     read_safety: &READ_SAFETY,
 };
 

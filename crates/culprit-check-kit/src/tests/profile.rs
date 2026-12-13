@@ -134,7 +134,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     entra_allowed_host_suffixes: &[],
     allows_redirect_target: None,
     azure_database_label: "",
-    azure_resource_type: None,
+    cloud_discovery: None,
     read_safety: &READ_SAFETY,
 };
 

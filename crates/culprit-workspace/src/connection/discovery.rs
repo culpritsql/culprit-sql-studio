@@ -23,44 +23,22 @@ pub(crate) fn resolve_cloud_target_in(
     d: &DiscoveredDatabase,
     profile: &culprit_model::Profile,
 ) -> Result<ResolvedCloudTarget> {
+    if &d.engine != profile.id {
+        return Err(culprit_model::EngineRefusal::InvalidSource.into());
+    }
     let mut options = std::collections::BTreeMap::new();
     let default_port = profile.default_port();
-    let (auth, user) = match d.cloud {
-        discover::Cloud::Azure => match d.engine.as_str() {
-            "mssql" => (AuthKind::ENTRA, None),
-            "postgres" | "mysql" => {
-                let auth = if d.auth == AuthKind::ENTRA
-                    && culprit_model::authentication_endpoint::entra_host_allowed_for_suffixes(
-                        &d.host,
-                        profile.entra_allowed_host_suffixes(),
-                    ) {
-                    AuthKind::ENTRA
-                } else {
-                    AuthKind::PASSWORD
-                };
-                let user = if auth == AuthKind::ENTRA { None } else { d.user.clone() };
-                (auth, user)
-            }
-            "yugabyte" => return Err(Error::invalid(t!("engine.connection.yugabyte_not_azure"))),
-            "clickhouse" => return Err(Error::invalid(t!("provider.clickhouse.auth"))),
-            "sqlite" => return Err(Error::invalid(t!("engine.connstr.sqlite_path"))),
-            _ => return Err(culprit_model::EngineRefusal::unknown(d.engine.as_str()).into()),
-        },
+    let token_enabled = match d.cloud {
+        discover::Cloud::Azure => d.auth == AuthKind::ENTRA,
         discover::Cloud::Aws => {
             if let Some(region) = d.region.as_deref().filter(|r| aws::valid_region(r)) {
                 options.insert("region".into(), region.to_string());
             }
-            let auth = culprit_cloud::discovery::rds_authentication(profile, &d.host, d.auth == AuthKind::AWS_IAM);
-            match d.engine.as_str() {
-                "postgres" | "mysql" | "mssql" => {}
-                "yugabyte" => return Err(Error::invalid(t!("engine.connection.yugabyte_not_rds"))),
-                "clickhouse" => return Err(Error::invalid(t!("provider.clickhouse.auth"))),
-                "sqlite" => return Err(Error::invalid(t!("engine.connstr.sqlite_path"))),
-                _ => return Err(culprit_model::EngineRefusal::unknown(d.engine.as_str()).into()),
-            }
-            (auth, d.user.clone())
+            d.auth == AuthKind::AWS_IAM
         }
     };
+    let auth = culprit_cloud::discovery::authentication(d.cloud, profile, &d.host, token_enabled)?;
+    let user = if auth == AuthKind::ENTRA { None } else { d.user.clone() };
     let security = profile.connection_security().ok_or(culprit_model::EngineRefusal::InvalidSource)?;
     options.insert(security.mode_option, security.default_mode);
     if d.cloud == discover::Cloud::Aws {
@@ -342,7 +320,7 @@ mod preview_tests {
         candidate.host = "orders.database.windows.net".into();
         candidate.auth = AuthKind::ENTRA;
         let owner = roster.require(&candidate.engine).unwrap().spec();
-        let unsupported = roster.require(&culprit_portable_roster::engine_ids::SQLITE).unwrap().spec();
+        let unsupported = roster.require(&culprit_portable_roster::engine_ids::YUGABYTE).unwrap().spec();
         let restricted = culprit_model::Profile { connection: unsupported.connection, ..*owner };
         assert!(resolve_cloud_target_in(&candidate, &restricted).is_err());
     }

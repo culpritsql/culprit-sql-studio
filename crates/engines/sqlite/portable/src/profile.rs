@@ -108,7 +108,13 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     entra_allowed_host_suffixes: &[],
     allows_redirect_target: None,
     azure_database_label: "SQLite",
-    azure_resource_type: None,
+    #[cfg(feature = "native-profile")]
+    cloud_discovery: Some(&culprit_model::profile::CloudDiscovery {
+        azure: Err(culprit_model::catalog_key!("engine.connstr.sqlite_path")),
+        rds: Err(culprit_model::catalog_key!("engine.connstr.sqlite_path")),
+    }),
+    #[cfg(not(feature = "native-profile"))]
+    cloud_discovery: None,
     read_safety: &READ_SAFETY,
 };
 

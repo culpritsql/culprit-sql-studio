@@ -239,7 +239,17 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     entra_allowed_host_suffixes: crate::redirect::CLOUD_HOST_SUFFIXES,
     allows_redirect_target: Some(crate::redirect::allows_redirect_target),
     azure_database_label: "Azure SQL",
-    azure_resource_type: Some("Microsoft.Sql/servers"),
+    #[cfg(feature = "native-profile")]
+    cloud_discovery: Some(&culprit_model::profile::CloudDiscovery {
+        azure: Ok(culprit_model::profile::AzureDiscovery {
+            resource_type: "Microsoft.Sql/servers",
+            host_suffix: "database.windows.net",
+            flexible: None,
+        }),
+        rds: Ok(&[culprit_model::profile::RdsTag::Prefix("sqlserver")]),
+    }),
+    #[cfg(not(feature = "native-profile"))]
+    cloud_discovery: None,
     read_safety: &READ_SAFETY,
 };
 

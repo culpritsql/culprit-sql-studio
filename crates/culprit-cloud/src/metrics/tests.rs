@@ -34,7 +34,7 @@ fn a_fetch_said_in_another_language_is_not_reused() {
 #[test]
 fn the_azure_adapter_knows_every_declared_resource_type() {
     for engine in culprit_portable_roster::builtin_roster().engines() {
-        if let Some(resource_type) = engine.spec().connection.azure_resource_type {
+        if let Some(resource_type) = engine.spec().azure_discovery().map(|azure| azure.resource_type) {
             assert!(
                 super::azure::DatabaseKind::from_resource_type(resource_type).is_some(),
                 "{} declares an unknown Azure resource type: {resource_type}",
