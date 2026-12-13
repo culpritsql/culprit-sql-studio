@@ -3516,17 +3516,15 @@ COLLECTOR_TABLE_REFERENCE = re.compile(
     r"[\s(]+(?:(?:main|temp)\s*\.\s*)?(" + "|".join(sorted(COLLECTOR_CAPTURE_TABLES)) + r")\b",
     re.I,
 )
-# Justified synchronous production exceptions outside crates/culprit-process/src:
-# 1. crates/culprit-cli/src/conn_cmd/password.rs: synchronous TTY `stty` inside Drop
-# 2. app/src-tauri/src/sign_in_page.rs: synchronous desktop browser opener (`open`/`explorer`/`xdg-open`)
-RAW_PROCESS_SPAWN_CEILING = 2
+# Process ownership includes standalone tools, build scripts and every test configuration.
+RAW_PROCESS_SPAWN_CEILING = 0
 LIBC_PROCESS_FNS = (
     "fork", "vfork", "posix_spawn", "posix_spawnp", "execve", "execv", "execvp",
     "execvpe", "execl", "execlp", "execle", "fexecve", "system", "popen",
 )
 LIBC_PROCESS_SET = frozenset(LIBC_PROCESS_FNS)
 RAW_PROCESS_CALL = re.compile(
-    r"\bCommand\s*::\s*new\b|\btokio\s*::\s*process\b|\bprocess_wrap\s*::|\bCommandWrap\s*::"
+    r"\bCommand\s*::\s*new\b|\bstd\s*::\s*process\s*::\s*Command\b|\btokio\s*::\s*process\b|\bprocess_wrap\s*::|\bCommandWrap\s*::"
     r"|\btype\s+[A-Za-z_]\w*[^;]*\b(?:(?:std|tokio)\s*::\s*process\s*::\s*Command|process_wrap\s*::\s*(?:std|tokio)\s*::\s*CommandWrap)\b"
     rf"|\blibc\s*::\s*(?:{'|'.join(LIBC_PROCESS_FNS)})\b"
 )
@@ -3537,10 +3535,6 @@ REQUIRED_CLIPPY_DISALLOWED_TYPES = frozenset({
     "process_wrap::tokio::CommandWrap",
 })
 REQUIRED_CLIPPY_DISALLOWED_METHODS = frozenset(f"libc::{name}" for name in LIBC_PROCESS_FNS)
-ALLOWED_PROCESS_DISALLOW_PATHS = frozenset({
-    "crates/culprit-cli/src/conn_cmd/password.rs",
-    "app/src-tauri/src/sign_in_page.rs",
-})
 DISALLOWED_PROCESS_ALLOW_ATTR = re.compile(r"\bclippy\s*::\s*disallowed_(?:types|methods)\b")
 CORE_CUT_BRIDGE_CEILING = 0
 CORE_CUT_BRIDGE = re.compile(r"\bbridge\s*\(\s*core-cut\s*\)")
@@ -3686,20 +3680,42 @@ def _non_unit_test_workspace_files(root, rust):
     return files
 
 
+def process_boundary_sources(root, rust):
+    """Scan all configurations, including tests and standalone Rust helpers."""
+    cached = getattr(rust, "_process_boundary_sources", None)
+    if cached is not None:
+        return cached
+    root = root.resolve()
+    owner = root / "crates/culprit-process/src"
+    candidates = set(root.glob("*.rs"))
+    for directory in ("crates", "app/src-tauri", "dev", "tests", "examples", "benches"):
+        candidates.update((root / directory).rglob("*.rs"))
+    sources = {}
+    for path in sorted(candidates):
+        if {"target", "node_modules"}.intersection(path.relative_to(root).parts):
+            continue
+        if path.is_relative_to(owner) and path.resolve().is_relative_to(owner):
+            continue
+        code = path.read_text(encoding="utf-8")
+        if not any(term in code for term in ("process", "Command", "libc", "disallowed_")):
+            continue
+        syntax = mask_tokens(code, literals=True)
+        sources[path] = re.sub(r"\br#(?=\w)", "  ", syntax)
+    rust._process_boundary_sources = sources
+    return sources
+
+
 def raw_process_spawn_sites(root, rust):
     root_resolved = root.resolve()
     sites = []
-    for path, code in sorted(_non_unit_test_workspace_files(root, rust).items()):
+    for path, syntax in process_boundary_sources(root, rust).items():
         rel = path.relative_to(root_resolved)
-        if rel.as_posix().startswith("crates/culprit-process/src/"):
-            continue
-        syntax = mask_tokens(code, literals=True)
         seen_lines = set()
         for match in RAW_PROCESS_CALL.finditer(syntax):
-            line = code.count("\n", 0, match.start()) + 1
+            line = syntax.count("\n", 0, match.start()) + 1
             if line not in seen_lines:
                 seen_lines.add(line)
-                sites.append(location(rel, code, match.start(), match[0]))
+                sites.append(location(rel, syntax, match.start(), match[0]))
         for decl in USE.finditer(syntax):
             end = syntax.find(";", decl.end())
             if end < 0:
@@ -3710,15 +3726,36 @@ def raw_process_spawn_sites(root, rust):
                     parts[:2] == ("tokio", "process")
                     or parts[:1] == ("process_wrap",)
                     or (parts == ("std", "process") and (alias != "process" or is_pub))
-                    or (parts == ("std", "process", "Command") and (alias != "Command" or is_pub))
+                    or parts == ("std", "process", "Command")
                     or (parts[:2] == ("std", "process") and parts[-1] == "*")
                     or (parts[:1] == ("libc",) and len(parts) >= 2 and (parts[1] in LIBC_PROCESS_SET or parts[-1] == "*"))
                 ):
-                    line = code.count("\n", 0, decl.start()) + 1
+                    line = syntax.count("\n", 0, decl.start()) + 1
                     if line not in seen_lines:
                         seen_lines.add(line)
-                        sites.append(location(rel, code, decl.start(), f"use {'::'.join(parts)} as {alias}"))
+                        sites.append(location(rel, syntax, decl.start(), f"use {'::'.join(parts)} as {alias}"))
     return sites
+
+
+def verify_process_fixture_features(manifest, relative, inherited):
+    """The test launcher can only be enabled by development dependencies."""
+    workspace = manifest.get("workspace", {}).get("dependencies", {})
+    entries = [(f"workspace.dependencies.{alias}", "workspace", alias, spec) for alias, spec in workspace.items()]
+    entries.extend(dependency_entries(manifest))
+    for site, section, alias, declaration in entries:
+        spec = declaration if isinstance(declaration, dict) else {}
+        shared = inherited.get(alias) if spec.get("workspace") else None
+        name = shared.get("package", alias) if isinstance(shared, dict) else spec.get("package", alias)
+        if name != "culprit-process":
+            continue
+        if relative == "crates/culprit-core/Cargo.toml":
+            raise RuntimeError(f"{relative} [{site}]: culprit-core cannot depend on {name!r}")
+        if section != "dev-dependencies" and "test-support" in spec.get("features", []):
+            raise RuntimeError(f"{relative} [{site}]: process test-support is reserved for dev-dependencies")
+        toggles = {f"{alias}/test-support", f"{alias}?/test-support"}
+        for feature, activation in manifest.get("features", {}).items():
+            if toggles.intersection(activation):
+                raise RuntimeError(f"{relative} [features.{feature}]: process test-support is reserved for dev-dependencies")
 
 
 def verify_process_spawn_boundary(root, rust):
@@ -3735,8 +3772,11 @@ def verify_process_spawn_boundary(root, rust):
         raise RuntimeError("missing workspace clippy.toml enforcing disallowed-types/disallowed-methods")
 
     manifests = []
+    inherited = {}
     if (root / "Cargo.toml").is_file():
         manifests.append(root / "Cargo.toml")
+        workspace = tomllib.loads(manifests[0].read_text(encoding="utf-8"))
+        inherited = workspace.get("workspace", {}).get("dependencies", {})
     if (root / "crates").is_dir():
         manifests.extend(sorted((root / "crates").rglob("Cargo.toml")))
     if (root / "app/src-tauri/Cargo.toml").is_file():
@@ -3746,6 +3786,7 @@ def verify_process_spawn_boundary(root, rust):
             continue
         rel = manifest_path.relative_to(root).as_posix()
         manifest = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
+        verify_process_fixture_features(manifest, rel, inherited)
         for site, _, alias, spec in dependency_entries(manifest):
             pkg = spec.get("package", alias) if isinstance(spec, dict) else alias
             if pkg in PROCESS_HELPER_CRATES:
@@ -3754,8 +3795,6 @@ def verify_process_spawn_boundary(root, rust):
                 raise RuntimeError(f"{rel} [{site}]: renamed tokio dependency {alias!r} cannot bypass process boundary")
             if pkg == "process-wrap" and rel != "crates/culprit-process/Cargo.toml":
                 raise RuntimeError(f"{rel} [{site}]: process-wrap dependency is reserved for culprit-process")
-            if rel == "crates/culprit-core/Cargo.toml" and pkg == "culprit-process":
-                raise RuntimeError(f"{rel} [{site}]: culprit-core cannot depend on {pkg!r}")
         for alias, spec in manifest.get("workspace", {}).get("dependencies", {}).items():
             pkg = spec.get("package", alias) if isinstance(spec, dict) else alias
             if pkg in PROCESS_HELPER_CRATES:
@@ -3763,20 +3802,15 @@ def verify_process_spawn_boundary(root, rust):
             if pkg == "tokio" and alias != "tokio":
                 raise RuntimeError(f"{rel} [workspace.dependencies.{alias}]: renamed tokio dependency {alias!r}")
 
-    root_resolved = root.resolve()
-    for path, code in sorted(_non_unit_test_workspace_files(root, rust).items()):
-        rel = path.relative_to(root_resolved)
-        rel_posix = rel.as_posix()
-        if rel_posix.startswith("crates/culprit-process/src/") or rel_posix in ALLOWED_PROCESS_DISALLOW_PATHS:
-            continue
-        syntax = mask_tokens(code, literals=True)
+    for path, syntax in process_boundary_sources(root, rust).items():
+        rel = path.relative_to(root.resolve())
         for attr in ATTR.finditer(syntax):
             end = after_balanced(syntax, attr.end(), BRACKETS, "[")
             body = syntax[attr.end():end - 1]
-            if re.search(r"\ballow\s*\(", body) and DISALLOWED_PROCESS_ALLOW_ATTR.search(body):
+            if re.search(r"\b(?:allow|expect)\s*\(", body) and DISALLOWED_PROCESS_ALLOW_ATTR.search(body):
                 raise RuntimeError(
-                    location(rel, code, attr.start(),
-                             "production #[allow(clippy::disallowed_types|methods)] is reserved for culprit-process and justified sites")
+                    location(rel, syntax, attr.start(),
+                             "only culprit-process may suppress clippy::disallowed_types or disallowed_methods")
                 )
 
 

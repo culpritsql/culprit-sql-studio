@@ -1786,12 +1786,17 @@ class ArchitectureCeilingTests(unittest.TestCase):
         )
         caller = self.write(
             "crates/culprit-workspace/src/runner.rs",
-            "#[cfg(test)]\nmod tests { fn t() { let _ = std::process::Command::new(\"test-only\"); } }\n"
+            "// std::process::Command::new in a comment\n"
+            '#[cfg(test)]\nmod tests { const EXAMPLE: &str = r#"std::process::Command::new"#; }\n'
             "pub fn pid() -> u32 { std::process::id() }\n",
         )
         self.assertEqual(BOUNDARIES.raw_process_spawn_sites(self.root, BOUNDARIES.RustSources(self.root)), [])
         for bad in (
             "pub fn a() { let _ = std::process::Command::new(\"sh\"); }\n",
+            "#[cfg(test)]\nmod tests { fn t() { let _ = std::process::Command::new(\"test-only\"); } }\n",
+            "use std::{process::{Command, Stdio}};\n",
+            "use std::process::r#Command as Fixture;\n",
+            "fn unowned() -> std::process::Command { todo!() }\n",
             "use std::process as proc;\npub fn b() { let _ = proc::id(); }\n",
             "use std::process::Command as Cmd;\npub fn c() { let _ = Cmd::new(\"sh\"); }\n",
             "use tokio::{io, process};\npub fn d() { let _ = process::Command::new(\"sh\"); }\n",
@@ -1814,10 +1819,43 @@ class ArchitectureCeilingTests(unittest.TestCase):
             "pub fn b() { let _ = std::process::Command::new(\"b\"); }\n"
             "pub fn c() { let _ = std::process::Command::new(\"c\"); }\n"
         )
-        with self.assertRaisesRegex(RuntimeError, r"workspace: 3 raw process spawn \(ratchet ceiling 2\)"):
+        with self.assertRaisesRegex(RuntimeError, r"workspace: 3 raw process spawn \(ratchet ceiling 0\)"):
             BOUNDARIES.verify_ceilings(self.root)
         caller.unlink()
         owner.unlink()
+
+    def test_process_boundary_covers_standalone_build_and_fixture_sources(self):
+        for relative in (
+            "dev/test_workspace_runner.rs",
+            "tests/support/fixture.rs",
+            "crates/culprit-cli/build.rs",
+            "crates/culprit-cli/src/conn_cmd/password.rs",
+            "crates/culprit-cli/tests/all.rs",
+            "crates/culprit-cli/examples/example.rs",
+            "app/src-tauri/src/sign_in_page.rs",
+        ):
+            with self.subTest(path=relative):
+                path = self.write(relative, 'fn run() { let _ = std::process::Command::new("x"); }')
+                sites = BOUNDARIES.raw_process_spawn_sites(self.root, BOUNDARIES.RustSources(self.root))
+                self.assertEqual(len(sites), 1)
+                self.assertIn(relative, sites[0])
+                path.unlink()
+
+    def test_only_dev_dependencies_can_enable_the_process_fixture(self):
+        inherited = {"runner": {"package": "culprit-process"}}
+        for manifest in (
+            {"workspace": {"dependencies": {"culprit-process": {"features": ["test-support"]}}}},
+            {"dependencies": {"runner": {"workspace": True, "features": ["test-support"]}}},
+            {"dependencies": {"runner": {"workspace": True}}, "features": {"launch": ["runner/test-support"]}},
+            {"dependencies": {"runner": {"workspace": True}}, "features": {"launch": ["runner?/test-support"]}},
+        ):
+            with self.subTest(manifest=manifest):
+                with self.assertRaisesRegex(RuntimeError, r"process test-support is reserved"):
+                    BOUNDARIES.verify_process_fixture_features(manifest, "Cargo.toml", inherited)
+        with self.assertRaisesRegex(RuntimeError, r"culprit-core cannot depend on"):
+            BOUNDARIES.verify_process_fixture_features(
+                {"dev-dependencies": {"runner": {"workspace": True}}}, "crates/culprit-core/Cargo.toml", inherited
+            )
 
     def test_process_spawn_compiler_and_manifest_bypasses_fail_closed(self):
         self.assertIn("culprit-process", BOUNDARIES.default_rules()["culprit-core"])
@@ -1880,15 +1918,32 @@ class ArchitectureCeilingTests(unittest.TestCase):
             BOUNDARIES.verify_process_spawn_boundary(self.root, BOUNDARIES.RustSources(self.root))
         core_manifest.unlink()
 
-        # 4. Production and feature-gated allow attributes outside culprit-process and justified sites are forbidden.
+        # 4. The fixture API is unavailable through regular or build dependencies.
+        for section in ("dependencies", "build-dependencies", "target.'cfg(unix)'.dependencies"):
+            with self.subTest(section=section):
+                ws_manifest.write_text(
+                    f'[package]\nname = "culprit-workspace"\n[{section}]\n'
+                    'runner = { package = "culprit-process", features = ["test-support"] }\n'
+                )
+                with self.assertRaisesRegex(RuntimeError, r"process test-support is reserved"):
+                    BOUNDARIES.verify_process_spawn_boundary(self.root, BOUNDARIES.RustSources(self.root))
+        ws_manifest.write_text(
+            '[package]\nname = "culprit-workspace"\n[dev-dependencies]\n'
+            'culprit-process = { workspace = true, features = ["test-support"] }\n'
+        )
+        BOUNDARIES.verify_process_spawn_boundary(self.root, BOUNDARIES.RustSources(self.root))
+
+        # Lint suppressions are forbidden in every configuration outside the owner.
         for bad_allow in (
+            '#[cfg(test)]\nmod tests { #[allow(clippy::disallowed_types)] fn run() {} }\n',
+            '#![cfg_attr(test, expect(clippy::disallowed_methods))]\n',
             '#[allow(clippy::disallowed_types)]\npub fn sneak() {}\n',
             '#[cfg(any(test, feature = "test-support"))]\npub mod t { #[allow(clippy::disallowed_types)] pub fn sneak() {} }\n',
             '#[cfg(feature = "native-test-support")]\npub mod t { #[allow(clippy::disallowed_types)] pub fn sneak() {} }\n',
         ):
             with self.subTest(bad_allow=bad_allow):
                 prod.write_text(bad_allow)
-                with self.assertRaisesRegex(RuntimeError, r"production #\[allow\(clippy::disallowed_types\|methods\)\]"):
+                with self.assertRaisesRegex(RuntimeError, r"only culprit-process may suppress clippy::disallowed_types"):
                     BOUNDARIES.verify_process_spawn_boundary(self.root, BOUNDARIES.RustSources(self.root))
 
         # 4b. process_wrap:: and CommandWrap:: calls/imports outside culprit-process are caught.
@@ -1902,7 +1957,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
                 sites = BOUNDARIES.raw_process_spawn_sites(self.root, BOUNDARIES.RustSources(self.root))
                 self.assertGreaterEqual(len(sites), 1)
 
-        prod.write_text('#[cfg(test)]\nmod tests { #[allow(clippy::disallowed_types)] fn ok() {} }\n')
+        prod.write_text('#[cfg(test)]\nmod tests { fn fixture() { let _ = culprit_process::fixture::command("x"); } }\n')
         BOUNDARIES.verify_process_spawn_boundary(self.root, BOUNDARIES.RustSources(self.root))
 
         # 5. Missing clippy.toml entries fail closed.
