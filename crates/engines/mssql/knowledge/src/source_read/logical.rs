@@ -1,4 +1,6 @@
 //! Rows and authority from streamed SQL Server reads of a logical database.
+#[cfg(feature = "plan-codecs")]
+pub mod capture;
 use crate::{
     dataset::MssqlDataset, query_store::compilation::MssqlQueryCompilation, read_sources,
     resources::hyperscale_log_components::HyperscaleLogComponent, source_read::MssqlQuestion,

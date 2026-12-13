@@ -16,6 +16,21 @@ pub struct StreamQuery {
     pub row_limit: usize,
 }
 
+/// A single bounded stream together with its layout, row decoder and final scope check.
+#[async_trait::async_trait]
+pub trait StreamDeclaration: Send + Sync {
+    type Header: Send + Sync;
+    type Row: Send;
+    async fn describe<S: SqlServerSession>(&mut self, io: &mut S) -> Result<Self::Header>;
+    /// An absent statement is a native not-applicable result, distinct from an empty stream.
+    async fn begin<S: SqlServerSession>(&self, io: &mut S) -> Result<Option<StreamQuery>>;
+    fn decode(&mut self, rows: &[NativeRow]) -> Result<Vec<Self::Row>>;
+    async fn recheck<S: SqlServerSession>(
+        &self,
+        io: &mut S,
+    ) -> Result<culprit_protocol::SnapshotRecheck<std::convert::Infallible>>;
+}
+
 #[derive(Debug)]
 pub enum ReadError {
     Source(Error),

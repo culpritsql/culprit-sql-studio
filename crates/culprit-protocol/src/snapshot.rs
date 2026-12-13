@@ -50,6 +50,19 @@ pub struct SnapshotRecheck<S> {
     pub scopes: Vec<SnapshotScope>,
 }
 
+impl<S> SnapshotRecheck<S> {
+    /// A changed native owner cannot establish completion or authorize a retained row.
+    pub fn changed() -> Self {
+        Self {
+            unchanged: false,
+            observed_until: String::new(),
+            execution: None,
+            settings_context: None,
+            scopes: vec![],
+        }
+    }
+}
+
 /// The first stream carries the snapshot's counted rows. Additional streams carry supporting evidence.
 pub trait SnapshotStreams {
     fn snapshot_streams(&self) -> &'static [TelemetryStream];
