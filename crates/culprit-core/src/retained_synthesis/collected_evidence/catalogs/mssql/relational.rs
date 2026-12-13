@@ -84,7 +84,7 @@ impl CatalogContext {
                 )),
             ) => match project_trigger_option(trigger) {
                 TriggerProjection::PartialCatalog => {
-                    self.issue(Issue::PartialCatalog);
+                    self.coverage.issue(Issue::PartialCatalog);
                     false
                 }
                 TriggerProjection::Complete(option) => {
@@ -102,7 +102,7 @@ impl CatalogContext {
             ) => match project_partition_option(boundary) {
                 PartitionProjection::Skip => true,
                 PartitionProjection::PartialCatalog => {
-                    self.issue(Issue::PartialCatalog);
+                    self.coverage.issue(Issue::PartialCatalog);
                     false
                 }
                 PartitionProjection::Invalid => false,
@@ -132,19 +132,14 @@ impl CatalogContext {
                     .options
                     .push(option.option);
             } else {
-                self.issue(Issue::PartialCatalog);
+                self.coverage.issue(Issue::PartialCatalog);
             }
         }
-        let assessed = self.projected_datasets.contains(&SnapshotDataset::ForeignKeys)
-            && self.projected_datasets.contains(&SnapshotDataset::CheckConstraints);
-        let any = self.sources.iter().any(|source| {
-            matches!(
-                source.source.as_str(),
-                culprit_model::coverage::sources::FOREIGN_KEYS | source_id::CHECK_CONSTRAINTS
-            )
-        });
-        if any {
-            self.sources.push(constraints_source_outcome(assessed, self.constraints.is_empty()));
+        let assessed = self.has_constraint_inputs();
+        if self.coverage.has_native(culprit_model::coverage::sources::FOREIGN_KEYS)
+            || self.coverage.has_native(source_id::CHECK_CONSTRAINTS)
+        {
+            self.coverage.record_combined_native(constraints_source_outcome(assessed, self.constraints.is_empty()));
         }
     }
 }

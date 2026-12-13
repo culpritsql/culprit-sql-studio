@@ -1,6 +1,6 @@
 use super::{
     CatalogContext, ObjectDefinitionFact, ObjectDefinitionRecord, OriginalProjection, Result, SnapshotDataset,
-    SourceState, StateSnapshotDescription, TelemetryRecord, complete, relational, settings,
+    StateSnapshotDescription, TelemetryRecord, relational, settings,
 };
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::collected_evidence::invalid;
@@ -30,7 +30,7 @@ impl CatalogProjection for SettingsOnly {
         _: u16,
         _: &dyn OriginalProjection<NativeProjection>,
     ) -> Result<()> {
-        catalog.issue(Issue::PartialCatalog);
+        catalog.coverage.issue(Issue::PartialCatalog);
         Ok(())
     }
 }
@@ -47,7 +47,7 @@ impl CatalogProjection for relational::Relations {
         for (position, row) in original.records().iter().enumerate() {
             projected &= catalog.project_mssql_record(native.dataset, &row.row().record, input, position, self);
         }
-        catalog.record_coverage(native, input, projected)
+        catalog.coverage.record_native(native, input, projected)
     }
 
     fn finish(self: Box<Self>, catalog: &mut CatalogContext) {
@@ -81,7 +81,7 @@ pub(crate) fn project_sqlite_catalog(
     });
     let Some(projected) = retained_catalog::project(&native.dataset.qualified_name()?, rows)? else { return Ok(false) };
     let complete = context.append_catalog(input, projected);
-    context.record_coverage(native, input, complete)?;
+    context.coverage.record_native(native, input, complete)?;
     Ok(true)
 }
 
@@ -118,10 +118,6 @@ impl CatalogContext {
         projection: &mut dyn CatalogProjection,
     ) -> Result<()> {
         let native = original.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
-        if !complete(original) {
-            self.issue(Issue::PartialCatalog);
-            return Ok(());
-        }
         if native.dataset != SnapshotDataset::Settings {
             if super::super::native_operations::project_declared_catalog(self, native, input, original)? {
                 return Ok(());
@@ -138,40 +134,20 @@ impl CatalogContext {
                 Ok(Some(setting)) => self.settings.push(setting),
                 Ok(None) => {}
                 Err(issue) => {
-                    self.issue(issue);
+                    self.coverage.issue(issue);
                     projected = false;
                 }
             }
         }
-        self.record_coverage(native, input, projected)
-    }
-
-    fn record_coverage(&mut self, native: &StateSnapshotDescription, input: u16, projected: bool) -> Result<()> {
-        if !projected {
-            self.issue(Issue::PartialCatalog);
-        }
-        self.settings_complete = native.dataset == SnapshotDataset::Settings && projected || self.settings_complete;
-        if projected {
-            self.projected_datasets.push(native.dataset);
-        }
-        self.inputs.push(input);
-        for coverage in &native.sources {
-            let mut outcome = culprit_model::coverage::read_outcome(coverage, coverage.records as usize, true)?;
-            if !projected && matches!(outcome.state, SourceState::Collected | SourceState::Empty) {
-                outcome.state = SourceState::Partial;
-                outcome.reason = Some(culprit_model::LocalizedText::new(culprit_model::message!(
-                    "view.synthesis.context.catalog_projection"
-                )));
-            }
-            self.sources.push(outcome);
-        }
-        Ok(())
+        self.coverage.record_native(native, input, projected)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{CatalogContext, SnapshotDataset, SourceState};
+    use super::{CatalogContext, SnapshotDataset};
+    use culprit_model::{SourceId, coverage::SourceState};
+    use culprit_protocol::ProjectedCatalog;
 
     #[test]
     fn only_a_registered_constraint_interpreter_can_publish_complete_issue_coverage() {
@@ -182,11 +158,17 @@ mod tests {
             (culprit_portable_roster::engine_ids::YUGABYTE, true),
         ] {
             let mut catalog = CatalogContext::default();
-            catalog.projected_datasets.extend([SnapshotDataset::ForeignKeys, SnapshotDataset::CheckConstraints]);
-            catalog.set_canonical_source(culprit_model::coverage::sources::FOREIGN_KEYS, true, false);
-            catalog.set_canonical_source(crate::source_id::CHECK_CONSTRAINTS, true, false);
+            let empty = ProjectedCatalog { complete: true, rows: Vec::new() };
+            for (input, dataset, source) in [
+                (0, SnapshotDataset::ForeignKeys, culprit_model::coverage::sources::FOREIGN_KEYS),
+                (1, SnapshotDataset::CheckConstraints, crate::source_id::CHECK_CONSTRAINTS),
+            ] {
+                catalog.coverage.record_declared(dataset, input, Some(SourceId::from_static(source)), &empty);
+            }
             crate::native_spec(roster.require(&engine).unwrap()).retained_catalog().finish(&mut catalog);
-            let coverage = catalog.upsert_sources.iter().find(|row| row.source == crate::source_id::CONSTRAINTS);
+            let mut sources = Vec::new();
+            catalog.coverage.apply_to(&mut sources);
+            let coverage = sources.iter().find(|row| row.source == crate::source_id::CONSTRAINTS);
             assert_eq!(coverage.map(|row| row.state), assesses_issues.then_some(SourceState::Empty), "{engine}");
         }
     }

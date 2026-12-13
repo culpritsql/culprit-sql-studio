@@ -1,11 +1,11 @@
 //! Authenticated catalogs are acquisition-time context. They never reconstruct a historical execution schema.
 
-use super::{DeliveryProblem, OriginalProjection, Result, RetainedAccess, Roster, SourceOutcome, SourceState};
+use super::{DeliveryProblem, OriginalProjection, Result, RetainedAccess, Roster, SourceState};
 use crate::SnapshotDraft as Snapshot;
 use crate::evidence::NativeProjection;
 use crate::{IndexStat, TableStat, telemetry::*};
 use culprit_model::catalog::{ColumnInfo, ConstraintIssue, ForeignKey, Setting, StatisticsInfo};
-use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef};
+use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, synthesis_catalog::coverage::CatalogCoverage};
 mod bindings;
 mod mssql;
 mod projection;
@@ -27,12 +27,7 @@ pub struct CatalogContext {
     foreign_keys: Vec<ForeignKey>,
     constraints: Vec<ConstraintIssue>,
     sequences: Vec<culprit_model::resources::SequenceCapacity>,
-    projected_datasets: Vec<SnapshotDataset>,
-    sources: Vec<SourceOutcome>,
-    upsert_sources: Vec<SourceOutcome>,
-    inputs: Vec<u16>,
-    issues: Vec<culprit_model::derived_diagnosis::DerivedContextIssue>,
-    settings_complete: bool,
+    coverage: CatalogCoverage<SnapshotDataset>,
     provenance: super::CatalogProvenance,
 }
 impl CatalogContext {
@@ -58,8 +53,8 @@ impl CatalogContext {
             validate_rows(*original)?;
         }
         let mut context = Self::project_selection(primary, selection, engine)?;
-        if !context.inputs.is_empty() {
-            context.issue(culprit_model::derived_diagnosis::DerivedContextIssue::AcquisitionCatalogOnly);
+        if !context.inputs().is_empty() {
+            context.coverage.issue(culprit_model::derived_diagnosis::DerivedContextIssue::AcquisitionCatalogOnly);
         }
         Ok(context)
     }
@@ -129,7 +124,7 @@ impl CatalogContext {
         heads.sort_by_key(|&(index, original)| (selection::dataset(original) == Some(SnapshotDataset::Indexes), index));
         let mut context = Self {
             primary: Some((primary.original().clone(), primary.source().target.clone())),
-            issues,
+            coverage: CatalogCoverage::with_issues(issues),
             ..Default::default()
         };
         let owner = engine.id();
@@ -138,7 +133,6 @@ impl CatalogContext {
             context.project(index, original, &owner, projection.as_mut())?;
         }
         projection.finish(&mut context);
-        context.inputs.sort_unstable();
         Ok(context)
     }
     pub(super) fn require_primary(&self, original: &dyn OriginalProjection<NativeProjection>) -> Result<()> {
@@ -153,16 +147,21 @@ impl CatalogContext {
     }
 
     pub fn inputs(&self) -> &[u16] {
-        &self.inputs
+        self.coverage.inputs()
     }
     pub fn projected_datasets(&self) -> &[SnapshotDataset] {
-        &self.projected_datasets
+        self.coverage.datasets()
     }
     pub fn issues(&self) -> &[culprit_model::derived_diagnosis::DerivedContextIssue] {
-        &self.issues
+        self.coverage.issues()
     }
+    fn has_constraint_inputs(&self) -> bool {
+        self.projected_datasets().contains(&SnapshotDataset::ForeignKeys)
+            && self.projected_datasets().contains(&SnapshotDataset::CheckConstraints)
+    }
+
     pub fn settings_complete(&self) -> bool {
-        self.settings_complete
+        self.coverage.datasets().contains(&SnapshotDataset::Settings)
     }
     pub fn provenance(&self) -> &super::CatalogProvenance {
         &self.provenance
@@ -178,26 +177,10 @@ impl CatalogContext {
         if !self.sequences.is_empty() {
             snapshot.set_sequences(self.sequences.clone());
         }
-        for source in &self.sources {
-            if let Some(existing) = snapshot.sources.iter_mut().find(|existing| existing.source == source.source) {
-                *existing = source.clone();
-            }
-        }
-        for source in &self.upsert_sources {
-            if let Some(existing) = snapshot.sources.iter_mut().find(|existing| existing.source == source.source) {
-                *existing = source.clone();
-            } else {
-                snapshot.sources.push(source.clone());
-            }
-        }
+        self.coverage.apply_to(&mut snapshot.sources);
         // These remain acquisition-time points with their independent clocks. Retained object metadata
         // lacks module bodies/UTC DDL times and full current server/schema prerequisites remain absent.
         // No TableStats capability or fresh executable advice is granted by these projections.
-    }
-    pub fn issue(&mut self, issue: culprit_model::derived_diagnosis::DerivedContextIssue) {
-        if !self.issues.contains(&issue) {
-            self.issues.push(issue);
-        }
     }
 }
 

@@ -1,0 +1,183 @@
+//! Retained catalog coverage records measured datasets separately from their supplied inputs.
+//! Only a registered canonical projection can add a source to a check snapshot.
+use super::ProjectedCatalog;
+use crate::StateSnapshotDescription;
+use culprit_model::{
+    LocalizedText, Result, SourceId,
+    coverage::{SourceOutcome, SourceState, read_outcome},
+    derived_diagnosis::DerivedContextIssue as Issue,
+    message,
+};
+
+pub struct CatalogCoverage<D> {
+    inputs: Vec<u16>,
+    complete: Vec<D>,
+    issues: Vec<Issue>,
+    native: Vec<SourceOutcome>,
+    canonical: Vec<SourceOutcome>,
+}
+
+impl<D> Default for CatalogCoverage<D> {
+    fn default() -> Self {
+        Self::with_issues(Vec::new())
+    }
+}
+
+impl<D> CatalogCoverage<D> {
+    pub fn with_issues(issues: Vec<Issue>) -> Self {
+        Self { inputs: Vec::new(), complete: Vec::new(), issues, native: Vec::new(), canonical: Vec::new() }
+    }
+
+    pub fn inputs(&self) -> &[u16] {
+        &self.inputs
+    }
+
+    pub fn datasets(&self) -> &[D] {
+        &self.complete
+    }
+
+    pub fn issues(&self) -> &[Issue] {
+        &self.issues
+    }
+
+    pub fn issue(&mut self, issue: Issue) {
+        if !self.issues.contains(&issue) {
+            self.issues.push(issue);
+        }
+    }
+
+    fn record(&mut self, dataset: D, input: u16, complete: bool) {
+        // Related tables must be projected before indexes. Preserve caller order in the evidence inventory.
+        self.inputs.insert(self.inputs.partition_point(|index| *index < input), input);
+        if complete {
+            self.complete.push(dataset);
+        } else {
+            self.issue(Issue::PartialCatalog);
+        }
+    }
+
+    /// The original declared each native source. A refused projection limits even a successful read.
+    pub fn record_native(&mut self, native: &StateSnapshotDescription<D>, input: u16, projected: bool) -> Result<()>
+    where
+        D: Copy,
+    {
+        let outcomes = native
+            .sources
+            .iter()
+            .map(|source| {
+                let mut outcome = read_outcome(source, source.records as usize, true)?;
+                if !projected && matches!(outcome.state, SourceState::Collected | SourceState::Empty) {
+                    outcome.state = SourceState::Partial;
+                    outcome.reason = Some(projection_limit());
+                }
+                Ok(outcome)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        self.record(native.dataset, input, projected);
+        self.native.extend(outcomes);
+        Ok(())
+    }
+
+    /// A registered owner maps a native read to its canonical check source, if it supplies one.
+    pub fn record_declared(&mut self, dataset: D, input: u16, source: Option<SourceId>, projected: &ProjectedCatalog) {
+        if let Some(source) = source {
+            self.set_canonical(source, projected.rows.is_empty(), projected.complete);
+        }
+        self.record(dataset, input, projected.complete);
+    }
+
+    pub fn record_combined(&mut self, source: SourceId, empty: bool) {
+        self.set_canonical(source, empty, true);
+    }
+
+    fn set_canonical(&mut self, source: SourceId, empty: bool, complete: bool) {
+        let state = if !complete {
+            SourceState::Partial
+        } else if empty {
+            SourceState::Empty
+        } else {
+            SourceState::Collected
+        };
+        let reason = (!complete).then(projection_limit);
+        replace_or_insert(&mut self.canonical, SourceOutcome { source, state, reason });
+    }
+
+    pub fn has_native(&self, source: &str) -> bool {
+        self.native.iter().any(|outcome| outcome.source == source)
+    }
+
+    pub fn record_combined_native(&mut self, outcome: SourceOutcome) {
+        self.native.push(outcome);
+    }
+
+    pub fn apply_to(&self, sources: &mut Vec<SourceOutcome>) {
+        for outcome in &self.native {
+            if let Some(existing) = sources.iter_mut().find(|row| row.source == outcome.source) {
+                *existing = outcome.clone();
+            }
+        }
+        for outcome in &self.canonical {
+            replace_or_insert(sources, outcome.clone());
+        }
+    }
+}
+
+fn projection_limit() -> LocalizedText {
+    LocalizedText::new(message!("view.synthesis.context.catalog_projection"))
+}
+
+fn replace_or_insert(sources: &mut Vec<SourceOutcome>, outcome: SourceOutcome) {
+    if let Some(existing) = sources.iter_mut().find(|row| row.source == outcome.source) {
+        *existing = outcome;
+    } else {
+        sources.push(outcome);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::coverage::StateSourceCoverage;
+
+    #[test]
+    fn native_projection_only_replaces_known_sources_and_never_promotes_a_refusal() {
+        let snapshot = StateSnapshotDescription {
+            dataset: 41,
+            observed_from: "2020-01-01T10:00:00Z".into(),
+            observed_until: "2020-01-01T10:00:01Z".into(),
+            records: 1,
+            sources: vec![
+                StateSourceCoverage::collected("tables".into(), 1),
+                StateSourceCoverage::collected("internal".into(), 0),
+            ],
+        };
+        let mut coverage = CatalogCoverage::default();
+        coverage.record_native(&snapshot, 4, false).unwrap();
+        let mut sources = vec![read_outcome(&snapshot.sources[0], 1, true).unwrap()];
+        coverage.apply_to(&mut sources);
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources[0].state, SourceState::Partial);
+        assert_eq!(sources[0].reason.as_ref().unwrap().source(), projection_limit().source());
+        assert_eq!(coverage.issues(), [Issue::PartialCatalog]);
+        assert!(coverage.datasets().is_empty());
+        assert_eq!(coverage.inputs(), [4]);
+    }
+
+    #[test]
+    fn a_partial_declared_source_keeps_its_input_without_claiming_an_empty_population() {
+        let mut coverage = CatalogCoverage::default();
+        for (dataset, index, complete) in [("tables", 7, true), ("indexes", 2, false), ("columns", 5, false)] {
+            let projection = ProjectedCatalog { rows: vec![], complete };
+            coverage.record_declared(dataset, index, Some(SourceId::from_static(dataset)), &projection);
+        }
+        let mut sources = Vec::new();
+        coverage.apply_to(&mut sources);
+        coverage.apply_to(&mut sources);
+        assert_eq!(sources.len(), 3);
+        assert_eq!(sources[0].state, SourceState::Empty);
+        assert_eq!(sources[1].state, SourceState::Partial);
+        assert_eq!(coverage.inputs(), [2, 5, 7]);
+        assert_eq!(coverage.datasets(), ["tables"]);
+        assert_eq!(coverage.issues(), [Issue::PartialCatalog]);
+    }
+}
