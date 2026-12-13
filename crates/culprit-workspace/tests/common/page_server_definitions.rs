@@ -6,8 +6,8 @@ use culprit_model::{
     runtime_measurement::{NativeDefinitionReference, StatementReferences},
     workload::StatementOrigin,
 };
-use culprit_mssql::query_store::page_server_reads::{PageServerReadAvailability, PageServerReadStatistics};
 use culprit_mssql_portable::reports::compilation::QueryStoreStatementBinding;
+use culprit_mssql_portable::reports::page_reads::{PageServerReadAvailability, PageServerReadStatistics};
 
 pub(crate) struct QueryStoreStatementCase {
     pub name: &'static str,

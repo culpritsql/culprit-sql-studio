@@ -9,7 +9,7 @@ use culprit_evidence::original_projection::window::{
     merge::WindowRuntime,
 };
 use culprit_model::{changes::CompareOptions, locate_error};
-use culprit_mssql::query_store::page_server_reads::PageServerReadStatistics;
+use culprit_mssql_portable::reports::page_reads::PageServerReadStatistics;
 
 pub(super) fn prepare(
     mut parts: Vec<Part<'_>>,

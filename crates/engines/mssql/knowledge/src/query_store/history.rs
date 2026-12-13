@@ -1,9 +1,10 @@
 //! Query Store metadata observed on the held database connection for one closed interval.
 
-use super::{layout::NativeLayout, page_server_reads::PageServerReadAvailability, waits};
+use super::{layout::NativeLayout, waits};
 use crate::query_store::page_server_reads::PageServerProperty;
 use crate::row::{NativeRow, optional_boolean, text};
 use culprit_model::{Result, time::TelemetryInterval};
+use culprit_mssql_portable::reports::page_reads::PageServerReadAvailability;
 use culprit_protocol::{
     NativeReadContext, runtime_population::NativeRuntimePopulationCatalog, wait_semantics::WaitCaptureState,
 };
@@ -116,9 +117,7 @@ impl HistoryRecheck {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::query_store::{
-        QueryStoreReadMode, page_server_reads::PageServerReadAvailability, variants::Availability,
-    };
+    use crate::query_store::{QueryStoreReadMode, variants::Availability};
     use culprit_model::{DatabaseIdentity, NativeIdentity};
     use culprit_protocol::SourcePartition;
 

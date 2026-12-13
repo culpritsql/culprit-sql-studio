@@ -13,7 +13,8 @@ use culprit_evidence::original_projection::{
     },
 };
 use culprit_model::{identity::NativeIdentity, locate_error};
-use culprit_mssql::query_store::page_server_reads::{PageServerReadStatistics, PageServerReadSummary};
+use culprit_mssql::query_store::page_server_reads::retained_summary;
+use culprit_mssql_portable::reports::page_reads::PageServerReadStatistics;
 
 pub(super) fn source(source: &CollectionDescription) -> Result<QuerySource<'_>> {
     let history = source.query_history().ok_or_else(|| locate_error!(invalid()))?;
@@ -63,6 +64,6 @@ pub(super) fn prepare<'a>(
             })
         },
         |text| engine.parse(text),
-        PageServerReadSummary::retained,
+        retained_summary,
     )
 }

@@ -1,8 +1,8 @@
 use super::*;
-use culprit_core::telemetry::RuntimeMeasurementExt;
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::query_store::page_server_reads::PageServerProperty;
-use culprit_mssql::query_store::page_server_reads::PageServerReadAvailability;
+use culprit_mssql::query_store::page_server_reads::matches_declaration;
+use culprit_mssql_portable::reports::page_reads::PageServerReadAvailability;
 use culprit_protocol::{SourceShutdown, TelemetryStream};
 
 fn description(availability: i64) -> Replies {
@@ -51,7 +51,7 @@ async fn same_native_page_retains_all_statistics_and_distinct_original_availabil
         let TelemetryRecord::QueryRuntime(point) = &records[0] else { panic!("runtime") };
         let statistics = point.page_server_reads.as_ref().unwrap();
         assert_eq!(statistics.availability, availability);
-        assert!(point.page_server_reads_match_source(&original));
+        assert!(matches_declaration(point, original.query_history()));
         if code == 1 {
             assert_eq!(statistics.last_pages.as_deref(), Some("9007199254740993"));
             assert_eq!(statistics.minimum_pages.as_deref(), Some("0"));

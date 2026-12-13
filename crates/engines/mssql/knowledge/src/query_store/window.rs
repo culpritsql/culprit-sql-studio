@@ -1,9 +1,5 @@
 //! Query Store membership, bounds and before/after authority from one native read session.
-use super::{
-    WindowVerification,
-    page_server_reads::{self, PageServerReadAvailability},
-    sql::MAX_INTERVALS,
-};
+use super::{WindowVerification, page_server_reads, sql::MAX_INTERVALS};
 use crate::{
     database_identity::{DatabaseAuthority, GovernanceProjection},
     resources::log_rates::ConfiguredLogRateLimits,
@@ -11,6 +7,7 @@ use crate::{
     sql_parameter::SqlParameter,
 };
 use culprit_model::Result;
+use culprit_mssql_portable::reports::page_reads::PageServerReadAvailability;
 use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition, wait_semantics::WaitCaptureState};
 use std::collections::BTreeMap;
 

@@ -20,7 +20,9 @@ pub struct MetricFields {
     deviation: bool,
 }
 pub fn fields() -> [MetricFields; 12] {
-    let pages = Unit::Pages { bytes_per_page: super::page_server_reads::PageServerReadStatistics::BYTES_PER_PAGE };
+    let pages = Unit::Pages {
+        bytes_per_page: culprit_mssql_portable::reports::page_reads::PageServerReadStatistics::BYTES_PER_PAGE,
+    };
     [
         MetricFields {
             name: "duration",

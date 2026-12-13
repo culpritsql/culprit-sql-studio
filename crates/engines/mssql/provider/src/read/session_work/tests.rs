@@ -8,14 +8,12 @@ use crate::{
     value::Val,
 };
 use crate::{local_source::Context, value::Rec};
-use culprit_mssql_knowledge::session::SqlServerSession;
-use culprit_mssql_knowledge::{
-    query_store::page_server_reads::PageServerReadAvailability,
-    resources::session_read::{
-        NativeReadOwnerBinding, NativeReadSettlement, NativeReadWorkIssue, NativeSessionReadSummary, SourceSessionWork,
-        qualification::CapturedRead,
-    },
+use culprit_mssql_knowledge::resources::session_read::{
+    NativeReadOwnerBinding, NativeReadSettlement, NativeReadWorkIssue, NativeSessionReadSummary, SourceSessionWork,
+    qualification::CapturedRead,
 };
+use culprit_mssql_knowledge::session::SqlServerSession;
+use culprit_mssql_portable::reports::page_reads::PageServerReadAvailability;
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use culprit_read::ClientReadMetrics;
 use std::sync::Arc;

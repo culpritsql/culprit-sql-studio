@@ -28,8 +28,9 @@ pub mod waits;
 pub mod window;
 pub use mode::QueryStoreReadMode;
 
-pub type RuntimeMeasurement =
-    culprit_model::runtime_measurement::RuntimeMeasurement<page_server_reads::PageServerReadStatistics>;
+pub type RuntimeMeasurement = culprit_model::runtime_measurement::RuntimeMeasurement<
+    culprit_mssql_portable::reports::page_reads::PageServerReadStatistics,
+>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WaitCapture {
