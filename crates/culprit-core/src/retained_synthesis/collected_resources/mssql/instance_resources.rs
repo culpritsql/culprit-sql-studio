@@ -1,15 +1,17 @@
 use super::super::{
     CapturedState, DeliveryProblem, EvidenceCapture, Result, SnapshotDataset, invalid, mssql_pool_current_authority,
 };
-use crate::collected_resource_analysis::CollectedInstanceResourceAnalysis;
+use crate::collected_resource_analysis::CollectedResourceAnalysis;
 use crate::retained_synthesis::remap_integrity;
 use crate::telemetry::NativeDataset;
 use culprit_model::identity::SharedResourceKind;
 use culprit_model::locate_error;
 use culprit_mssql::resources::instance::INSTANCE_RESOURCES_SOURCE;
+use culprit_mssql::resources::instance::report::InstanceResourceReport;
 use culprit_mssql_portable::capture::MssqlDataset;
 
-pub fn instance_resources(capture: &EvidenceCapture) -> Result<CollectedInstanceResourceAnalysis> {
+/// An independent original shared-instance point. This does not imply pressure on the selected database.
+pub fn instance_resources(capture: &EvidenceCapture) -> Result<CollectedResourceAnalysis<Box<InstanceResourceReport>>> {
     let dataset = capture.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?.dataset;
     let report = match dataset {
         SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu)) => {
@@ -22,16 +24,10 @@ pub fn instance_resources(capture: &EvidenceCapture) -> Result<CollectedInstance
         }
         _ => return Err(DeliveryProblem::UnsupportedSchema.error()),
     };
-    Ok(CollectedInstanceResourceAnalysis {
-        context: culprit_evidence::original_projection::context::from_capture(capture),
-        report: Box::new(report),
-    })
+    Ok(capture.with_report(Box::new(report)))
 }
 
-fn explain_rows(
-    capture: &EvidenceCapture,
-    dataset: SnapshotDataset,
-) -> Result<culprit_mssql::resources::instance::report::InstanceResourceReport> {
+fn explain_rows(capture: &EvidenceCapture, dataset: SnapshotDataset) -> Result<InstanceResourceReport> {
     let inputs = CapturedState::sources(capture, dataset)?;
     let pool = mssql_pool_current_authority(capture.source())?.is_some_and(|authority| authority.native.is_some());
     if !pool {

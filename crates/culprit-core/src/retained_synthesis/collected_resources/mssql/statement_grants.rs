@@ -1,12 +1,13 @@
 //! Explain the exact original cached-entry rows; no workload, current request or live lookup is synthesized.
 use super::super::{CapturedState, EvidenceCapture, Result, SnapshotDataset, StatementGrantSnapshot, invalid};
-use crate::collected_resource_analysis::CollectedStatementGrantAnalysis;
+use crate::collected_resource_analysis::CollectedResourceAnalysis;
 use crate::retained_synthesis::remap_integrity;
 use crate::telemetry::NativeDataset;
 use culprit_model::locate_error;
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::statements::StatementGrantReport;
 
-pub fn statement_grants(capture: &EvidenceCapture) -> Result<CollectedStatementGrantAnalysis> {
+pub fn statement_grants(capture: &EvidenceCapture) -> Result<CollectedResourceAnalysis<StatementGrantReport>> {
     let input =
         CapturedState::new(capture, SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::StatementGrants)))?;
     input.database()?;
@@ -33,8 +34,5 @@ pub fn statement_grants(capture: &EvidenceCapture) -> Result<CollectedStatementG
     let report =
         culprit_core::analysis::statement_grants::explain_read(&[snapshot], &[source], capture.is_read_complete())
             .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
-    Ok(CollectedStatementGrantAnalysis {
-        context: culprit_evidence::original_projection::context::from_capture(capture),
-        report,
-    })
+    Ok(capture.with_report(report))
 }

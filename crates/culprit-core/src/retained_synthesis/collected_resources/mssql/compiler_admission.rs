@@ -2,13 +2,14 @@
 use super::super::{
     CapturedState, DeliveryProblem, EvidenceCapture, Result, SnapshotDataset, SourceObservation, invalid,
 };
-use crate::collected_resource_analysis::CollectedCompilerAdmissionAnalysis;
+use crate::collected_resource_analysis::CollectedResourceAnalysis;
 use crate::retained_synthesis::remap_integrity;
 use crate::telemetry::NativeDataset;
 use culprit_model::locate_error;
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::admission::CompilerAdmissionReport;
 
-pub fn compiler_admission(capture: &EvidenceCapture) -> Result<CollectedCompilerAdmissionAnalysis> {
+pub fn compiler_admission(capture: &EvidenceCapture) -> Result<CollectedResourceAnalysis<CompilerAdmissionReport>> {
     let dataset =
         capture.source().observation.snapshot().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?.dataset;
     if !matches!(
@@ -49,8 +50,5 @@ pub fn compiler_admission(capture: &EvidenceCapture) -> Result<CollectedCompiler
         Some(&source),
     )
     .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
-    Ok(CollectedCompilerAdmissionAnalysis {
-        context: culprit_evidence::original_projection::context::from_capture(capture),
-        report,
-    })
+    Ok(capture.with_report(report))
 }

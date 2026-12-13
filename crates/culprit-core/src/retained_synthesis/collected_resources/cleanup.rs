@@ -5,7 +5,7 @@ use super::{
     CapturedState, DeliveryProblem, EvidenceCapture, EvidenceFamily, Result, SnapshotCaptureHeader, SnapshotDataset,
     SourceObservation, invalid,
 };
-use crate::collected_resource_analysis::CollectedCleanupAnalysis;
+use crate::collected_resource_analysis::CollectedResourceAnalysis;
 use crate::evidence::NativeProjection;
 use crate::facts::CleanupObservation;
 use crate::retained_synthesis::remap_integrity;
@@ -14,7 +14,7 @@ use culprit_model::{cleanup_report::CleanupReport, locate_error};
 use culprit_mssql::operations::reads::cleanup::{CleanupFamily, RetainedCleanup, has_local_cleanup_owner};
 use culprit_protocol::SourcePartition;
 
-pub fn cleanup(capture: &EvidenceCapture) -> Result<CollectedCleanupAnalysis> {
+pub fn cleanup(capture: &EvidenceCapture) -> Result<CollectedResourceAnalysis<CleanupReport>> {
     if !matches!(
         capture.source().observation,
         SourceObservation::Snapshot {
@@ -28,10 +28,7 @@ pub fn cleanup(capture: &EvidenceCapture) -> Result<CollectedCleanupAnalysis> {
     }
     let original = capture.verified_original()?;
     let report = from_original(&original)?;
-    Ok(CollectedCleanupAnalysis {
-        context: culprit_evidence::original_projection::context::from_capture(capture),
-        report,
-    })
+    Ok(capture.with_report(report))
 }
 
 pub fn from_original(original: &dyn OriginalProjection<NativeProjection>) -> Result<CleanupReport> {

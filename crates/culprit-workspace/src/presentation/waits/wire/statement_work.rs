@@ -1,7 +1,7 @@
 //! The shared report owns interpretation; MCP bounds presentation and withholds private native identities.
 use super::reference;
 use culprit_core::{
-    Report, StatementWorkEntry, StatementWorkReport, collected_resource_analysis::CollectedStatementWorkAnalysis,
+    Report, StatementWorkEntry, StatementWorkReport, collected_resource_analysis::CollectedResourceAnalysis,
 };
 use culprit_model::{coverage::StateSourceCoverage, error::Result, error_detail::DeliveryProblem, time::ResetMarker};
 use serde_json::{Value, json};
@@ -22,7 +22,7 @@ pub(super) fn attach(response: &mut Value, report: &Report) -> Result<()> {
     Ok(())
 }
 
-pub fn collected(analysis: &CollectedStatementWorkAnalysis) -> Result<Value> {
+pub fn collected(analysis: &CollectedResourceAnalysis<StatementWorkReport>) -> Result<Value> {
     let context = &analysis.context;
     let coverage = coverage(&context.source)?;
     let report = value(&analysis.report, coverage, context.records.len(), &context.range_id)?;

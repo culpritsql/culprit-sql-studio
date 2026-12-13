@@ -1,11 +1,11 @@
 //! The immutable native result owns its original participant and roster even when warehouse rows are missing.
 use super::{CapturedState, DeliveryProblem, EvidenceCapture, Result, SnapshotDataset, SourceOutcome, invalid};
 use crate::retained_synthesis::remap_integrity;
-use crate::{MaintenanceProgressReport, collected_resource_analysis::CollectedMaintenanceProgressAnalysis};
+use crate::{MaintenanceProgressReport, collected_resource_analysis::CollectedResourceAnalysis};
 use culprit_model::locate_error;
 use culprit_protocol::DiagnosticEvidenceRef;
 
-pub fn maintenance_progress(capture: &EvidenceCapture) -> Result<CollectedMaintenanceProgressAnalysis> {
+pub fn maintenance_progress(capture: &EvidenceCapture) -> Result<CollectedResourceAnalysis<MaintenanceProgressReport>> {
     let evidence = CapturedMaintenance::new(capture)?;
     let mut report = culprit_core::analysis::maintenance_progress::explain_recorded(
         capture.source(),
@@ -14,10 +14,7 @@ pub fn maintenance_progress(capture: &EvidenceCapture) -> Result<CollectedMainte
     )
     .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     evidence.qualify_report(&mut report);
-    Ok(CollectedMaintenanceProgressAnalysis {
-        context: culprit_evidence::original_projection::context::from_capture(capture),
-        report,
-    })
+    Ok(capture.with_report(report))
 }
 
 pub(super) struct CapturedMaintenance<'a> {

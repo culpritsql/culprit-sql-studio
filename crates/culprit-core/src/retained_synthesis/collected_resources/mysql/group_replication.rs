@@ -1,9 +1,10 @@
 //! Reuse the original OperationalSamples read and pure interpreter; never query current catalog metadata.
 use super::super::{CapturedState, EvidenceCapture, Result, SnapshotDataset};
-use crate::collected_resource_analysis::CollectedGroupReplicationAnalysis;
+use crate::collected_resource_analysis::CollectedResourceAnalysis;
 use crate::telemetry::NativeDataset;
 use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
-pub fn group_replication(capture: &EvidenceCapture) -> Result<CollectedGroupReplicationAnalysis> {
+use culprit_mysql_knowledge::replication_reports::group_replication::GroupReplicationReport;
+pub fn group_replication(capture: &EvidenceCapture) -> Result<CollectedResourceAnalysis<Box<GroupReplicationReport>>> {
     let inputs =
         CapturedState::sources(capture, SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::GroupReplication)))?;
     let mut rows = Vec::new();
@@ -17,8 +18,5 @@ pub fn group_replication(capture: &EvidenceCapture) -> Result<CollectedGroupRepl
             read_complete: capture.is_read_complete(),
         },
     )?;
-    Ok(CollectedGroupReplicationAnalysis {
-        context: culprit_evidence::original_projection::context::from_capture(capture),
-        report: Box::new(report),
-    })
+    Ok(capture.with_report(Box::new(report)))
 }

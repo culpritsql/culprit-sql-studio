@@ -7,6 +7,14 @@ use culprit_model::{analysis_provenance::AnalysisProvenance, check_evidence::Che
 use serde::Serialize;
 use ts_rs::TS;
 
+/// A single original acquisition and its typed interpretation. Native rows,
+/// acquisition clocks and any missing evidence remain in the context.
+#[derive(Clone, Debug, Serialize, TS)]
+pub struct CollectedResourceAnalysis<Description, Row, Report> {
+    pub context: CollectedEvidenceContext<Description, Row>,
+    pub report: Report,
+}
+
 /// A partial analysis of the captured application's query observations. It deliberately has no current-server
 /// metadata or database-wide health summary. Native outcomes, exact counters and unmapped metrics remain in context.
 #[derive(Clone, Debug, Serialize, TS)]

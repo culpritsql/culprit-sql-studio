@@ -3,7 +3,7 @@ use crate::capture_fixtures::cleanup::CleanupCase;
 use crate::capture_fixtures::cleanup::assert_cleanup_capture;
 use crate::capture_fixtures::cleanup::cleanup_evidence;
 use crate::capture_fixtures::cleanup::cleanup_evidence_cases;
-use culprit_core::{collected_resource_analysis::CollectedCleanupAnalysis, source_id};
+use culprit_core::{collected_resource_analysis::CollectedResourceAnalysis, source_id};
 use culprit_model::{
     cleanup_report::{CleanupMechanism, CleanupReport},
     coverage::SourceState,
@@ -16,7 +16,7 @@ use culprit_postgres_knowledge::retention::{CleanupHorizon, RetentionCoverage};
 use culprit_protocol::{CollectionTarget, SourcePartition, TelemetryStream};
 use culprit_workspace::collected_resources;
 
-async fn analyze_case(case: CleanupCase) -> CollectedCleanupAnalysis {
+async fn analyze_case(case: CleanupCase) -> CollectedResourceAnalysis<CleanupReport> {
     let (source, records) = cleanup_evidence(case);
     let fixture = Fixture::new(source.clone(), records.clone()).await;
     let capture =
