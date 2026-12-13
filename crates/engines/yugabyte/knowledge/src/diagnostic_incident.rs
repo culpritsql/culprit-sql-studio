@@ -16,7 +16,7 @@ use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
+#[engine_owners(api = culprit_model, fixed = culprit_yugabyte_portable::ID)]
 pub enum YugabyteDiagnosticIncident {
     YsqlStorageWait { request: Box<YsqlStorageRequest> },
     TserverMemoryLimit { node: String },
