@@ -241,6 +241,57 @@ fn exact_query_incarnation_keeps_original_plan_population_and_independent_lifeti
     assert_eq!(serde_json::from_value::<QueryCompilationAnswer>(wire).unwrap(), answer);
 }
 #[test]
+fn detached_compilation_answers_stay_with_their_failed_runtime_population_and_original_query() {
+    use crate::telemetry::{MssqlAnswer, SourceReadAnswer};
+    let values = originals();
+    let answer = values.answer().unwrap();
+    assert!(answer.is_valid());
+    for (field, replacement) in [("plan_id", "8"), ("execution_type", "3"), ("replica_group_id", "7")] {
+        let mut changed = answer.clone();
+        let culprit_protocol::NativeRecordIdentity::Runtime(native) = &mut changed.basis.native_key else { panic!() };
+        native.qualifiers.insert(field.into(), replacement.into());
+        assert!(changed.basis.is_valid());
+        assert!(!changed.is_valid(), "{field}");
+    }
+    let mut changed = answer.clone();
+    changed.cohort.id = "different-population".into();
+    assert!(!changed.is_valid());
+    let mut changed = answer.clone();
+    changed.cohort.qualifiers.insert("plan_id".into(), answer.plan.plan_id.clone());
+    assert!(!changed.is_valid());
+    let mut changed = answer.clone();
+    let QueryCompilationSelection::Observed { observation, .. } = &mut changed.selection else { panic!() };
+    observation.row_ordinal = MAX_QUERY_COMPILATION_OBSERVATIONS as u32;
+    assert!(!changed.is_valid());
+
+    let saved = SourceReadAnswer::Mssql(MssqlAnswer::QueryCompilation(Box::new(answer)));
+    assert!(saved.matches_focus(&values.focus));
+    let mut forged = values.focus;
+    let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedQueryHistoryFailure { query }) =
+        &mut forged.prerequisite
+    else {
+        panic!()
+    };
+    query.qualifiers.insert("context_settings_id".into(), "6".into());
+    assert!(forged.is_valid());
+    assert!(!saved.matches_focus(&forged));
+}
+
+#[test]
+fn native_compilation_selection_bounds_the_complete_roster_before_filtering() {
+    let values = originals();
+    let select = |capture: &DiagnosticCaptureRef, records| {
+        QueryCompilationSelection::from_candidates(&query(), capture, records, std::iter::empty())
+    };
+    let limit = MAX_QUERY_COMPILATION_OBSERVATIONS as u32;
+    assert_eq!(select(&values.capture, limit).unwrap(), QueryCompilationSelection::NotObserved);
+    assert!(select(&values.capture, limit + 1).is_err());
+    let mut invalid = values.capture;
+    invalid.manifest_sha256.clear();
+    assert!(select(&invalid, 0).is_err());
+}
+
+#[test]
 fn reused_query_number_and_changed_context_hash_object_or_initial_compile_never_replace_original() {
     for (qualifier, replacement) in [
         ("initial_compile_at", "2020-01-01T12:00:02.000000000Z"),
