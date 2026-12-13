@@ -83,7 +83,9 @@ pub(crate) fn open(
 }
 fn bounded_budget(read: LogicalRead, budget: &CollectionBudget) -> CollectionBudget {
     match read {
-        LogicalRead::QueryCompilation => super::compilation::bounded_budget(budget),
+        LogicalRead::QueryCompilation => {
+            culprit_mssql_knowledge::query_store::reads::compilation::bounded_budget(budget)
+        }
         LogicalRead::HyperscaleLogComponents => super::hyperscale_log_components::bounded_budget(budget),
     }
 }
