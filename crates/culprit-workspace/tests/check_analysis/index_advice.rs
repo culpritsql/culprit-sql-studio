@@ -590,9 +590,24 @@ fn a_scan_of_a_small_filtered_index_is_not_a_read_of_the_whole_table() {
     };
 
     assert!(!forced_scan(&s), "reading one row of a filtered index is no scan of the table");
+    // The typed access path is an ordinary index even when its display label still names the filtered one.
+    let mut stale_label = s.clone();
+    let query = stale_label.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "9").unwrap();
+    crate::check_analysis::plan_fixture::edit(query.plan.as_mut().unwrap(), |fixture| {
+        let node = node_mut(&mut fixture.root, 1).unwrap();
+        node.names.index = Some(culprit_model::SqlIdent::new("ix_order_items_product_id").unwrap());
+    });
+    assert!(forced_scan(&stale_label), "a stale label cannot decide index coverage");
+
     // The same scan of an index without a filter is taken at the table's size.
     s.indexes.iter_mut().find(|i| i.name == "ix_order_items_pending").unwrap().filter = None;
     assert!(forced_scan(&s), "an unfiltered index scan reads the whole table");
+    let mut duplicate = s.indexes.iter().find(|i| i.name == "ix_order_items_pending").unwrap().clone();
+    duplicate.columns = vec!["another_key".into()];
+    s.indexes.push(duplicate);
+    assert!(!forced_scan(&s), "a disputed index cannot prove a whole-table scan");
+    s.indexes.reverse();
+    assert!(!forced_scan(&s));
 }
 
 // Azure SQL Database recommends creating and dropping indexes too. One the optimizer asks for already has a

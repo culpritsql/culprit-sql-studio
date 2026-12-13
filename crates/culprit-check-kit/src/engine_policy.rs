@@ -238,6 +238,7 @@ mod tests {
     static SEVENTH_DOWNGRADE: [PlanRuleId; 1] = [PlanRuleId::from_static("seventh-downgrade")];
     static SEVENTH_PLAN: PlanAnalysisPolicy = PlanAnalysisPolicy {
         advice_downgrade_rules: &SEVENTH_DOWNGRADE,
+        synthetic_column_prefixes: &["computed_"],
         insight_rules: &[InsightRule::new(
             PlanRuleId::from_static("seventh-missing-index"),
             catalog_key!("insight.missing_index_hint.rule"),
@@ -310,6 +311,7 @@ mod tests {
         assert_eq!(plan.hypertable_chunk_table_kind, Some("time_shard"));
         assert_eq!(plan.preserved_table_kinds, &["time_shard"]);
         assert_eq!(policies.plan_for_policy(admitted.plan_policy()).hypertable_chunk_table_kind, Some("time_shard"));
+        assert_eq!(policies.plan_for_engine(admitted).synthetic_column_prefixes, &["computed_"]);
 
         let (owner_rules, all) = policies.brief_rules_with_owner(admitted);
         assert_eq!(owner_rules.total_wait_metrics, &["seventh.wait.total"]);
@@ -319,6 +321,7 @@ mod tests {
         // Unregistered engines receive neutral defaults cleanly.
         let default_plan = policies.plan_for_engine(base_engine);
         assert!(default_plan.advice_downgrade_rules.is_empty());
+        assert!(default_plan.synthetic_column_prefixes.is_empty());
         assert!(default_plan.insight(&hint).is_none());
         assert_eq!(default_plan.insight(&PortablePlanRule::ScanFilter.id()).unwrap().role, InsightRole::Covered);
         assert!(!default_plan.checks_changed_columns);
