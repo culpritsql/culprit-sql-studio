@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ChangesSummary } from "../components/WhatChanged";
-import type { Changes } from "../gen/Changes";
+import type { Changes } from "./report-events";
 import { partial } from "../test/fixtures";
 import { t } from "./i18n";
 

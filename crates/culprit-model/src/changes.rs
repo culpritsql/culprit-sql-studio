@@ -251,9 +251,12 @@ impl Default for CompareOptions {
     }
 }
 
-/// Engine-independent result of comparing two workload periods, before timeline events are attached.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ComparedWorkload {
+/// One admitted engine's measured periods and their correlated native timeline.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct Changes<Identity> {
+    pub connection: String,
+    pub engine: crate::EngineId,
     pub source: TimelineSource,
     pub population: Option<NativeIdentity>,
     pub baseline: Period,
@@ -262,20 +265,33 @@ pub struct ComparedWorkload {
     pub recent_total: PeriodStats,
     pub baseline_coverage: f64,
     pub min_executions: f64,
+    /// How much slower or faster (×) counts as a change.
     pub threshold: f64,
+    /// One or two sentences about the whole workload.
     pub summary: String,
+    /// Changed, new, stopped and not comparable queries, most important first within each status.
     pub queries: Vec<QueryChange>,
+    /// Queries that ran about the same in both periods (the heaviest few are listed in `queries`).
     pub unchanged: usize,
     pub notes: Vec<String>,
+    /// How the periods follow Culprit's own scans ("Periods follow Culprit's scans: 3 scans between …"), where they
+    /// do: a note for the surfaces that don't show the periods' scans themselves, said before the others.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub periods_from_scans: Option<String>,
+    /// What changed around the two periods (marks, schema, settings, restarts, throttling), oldest first.
+    #[serde(default)]
+    pub events: Vec<crate::events::ChangeEvent<Identity>>,
 }
 
-pub fn compare_queries(
-    profile: &Profile,
+pub fn compare_queries<Identity>(
+    connection: &str,
+    engine: crate::ResolvedEngine,
     terminal_wording: Option<TerminalHistoryWording>,
     data: PeriodData,
     options: &CompareOptions,
-) -> ComparedWorkload {
+) -> Changes<Identity> {
+    let profile = engine.spec();
     let min = options.min_executions.max(1.0);
     let covered = data.baseline_coverage >= 0.5;
     let recent_total_ms = data.recent_total.total_ms;
@@ -319,7 +335,9 @@ pub fn compare_queries(
         Some(why) => [t!("core.changes.unavailable"), why.clone()].join(" "),
         None => summarize(&judged, &data.baseline, &data.recent, &data.baseline_total, &data.recent_total),
     };
-    ComparedWorkload {
+    Changes {
+        connection: connection.into(),
+        engine: engine.id(),
         source: data.source,
         population: data.population,
         baseline: data.baseline,
@@ -334,6 +352,7 @@ pub fn compare_queries(
         unchanged,
         notes,
         periods_from_scans: data.periods_from_scans,
+        events: Vec::new(),
     }
 }
 

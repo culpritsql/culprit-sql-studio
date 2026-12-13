@@ -2,7 +2,7 @@ import { changesSourceNote, namesPlans } from "../lib/timeline-source";
 import { ArrowRight, ChevronDown, ChevronRight, GitCompareArrows, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeRequest } from "../gen/ChangeRequest";
-import type { Changes } from "../gen/Changes";
+import type { Changes } from "../lib/report-events";
 import type { ChangeStatus } from "../gen/ChangeStatus";
 import type { PeriodStats } from "../gen/PeriodStats";
 import type { QueryChange } from "../gen/QueryChange";

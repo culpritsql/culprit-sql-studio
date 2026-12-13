@@ -73,6 +73,16 @@ pub enum CollectedComparisonGap {
     QueryMissingFromPeriod { query_id: String },
     PlanMixUnestablished { query_id: String },
 }
+#[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct CollectedWindowComparison<Identity> {
+    pub rules_version: String,
+    pub baseline_inputs: Vec<DiagnosticCaptureRef>,
+    pub recent_inputs: Vec<DiagnosticCaptureRef>,
+    pub changes: Option<culprit_model::changes::Changes<Identity>>,
+    pub gaps: Vec<CollectedComparisonGap>,
+}
+
 impl CollectedComparisonGap {
     pub fn explanation(&self) -> String {
         match self {
