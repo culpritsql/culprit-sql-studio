@@ -239,32 +239,23 @@ where
         >,
 {
     fn description(&self, header: &MysqlPagedHeader) -> Result<CollectionDescription> {
-        if header.database.engine != culprit_mysql_knowledge::ID {
-            return Err(culprit_read::invalid_source());
-        }
-        let native_source = header.sources().next().ok_or_else(culprit_read::invalid_source)?;
         let snapshot = crate::telemetry::PagedSnapshotDescription {
-            dataset: header.kind.dataset(),
-            observed_from: header.observed_from.clone(),
+            dataset: header.kind().dataset(),
+            observed_from: header.observed_from().to_owned(),
             sources: header.sources().map(String::from).collect(),
         };
-        let partition = header
-            .execution
-            .as_ref()
-            .filter(|_| snapshot.dataset != SnapshotDataset::Settings)
-            .map_or(SourcePartition::Target, |owner| owner.partition.clone());
-        let observation = match &header.execution {
+        let observation = match header.execution() {
             Some(execution) => SourceObservation::paged_acquisition(
                 snapshot,
-                execution.clone(),
-                header.settings.clone().map(Into::into),
+                Box::new(execution.clone()),
+                header.settings().cloned().map(Into::into),
             ),
             None => SourceObservation::paged(snapshot),
         };
         Ok(CollectionDescription {
-            target: header.database.clone().into(),
-            partition,
-            source: culprit_mysql_knowledge::incidents::telemetry_source(native_source),
+            target: header.database().clone().into(),
+            partition: header.partition(),
+            source: header.capture_source()?,
             continuity: SourceContinuity::Unverified,
             observation,
         })

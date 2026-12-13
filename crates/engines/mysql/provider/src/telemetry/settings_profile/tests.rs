@@ -180,11 +180,6 @@ async fn reader(
             },
             connector,
             read: PagedRead::new(MysqlSnapshotKind::Settings, budget),
-            pending: VecDeque::new(),
-            current: None,
-            unavailable: BTreeMap::new(),
-            not_applicable: BTreeSet::new(),
-            generation: None,
         },
         active,
     )
@@ -209,7 +204,10 @@ async fn settings_uses_eighteen_actual_phases_with_native_member_and_no_instrume
                 let (mut reader, _) = reader(&budget, maria, instrumented, writable).await;
                 let before = reader.describe().await.unwrap();
                 assert_eq!(reader.query_count(), 12);
-                assert!(before.database.incarnation.is_none());
+                assert!(before.database().incarnation.is_none());
+                assert_eq!(before.partition(), culprit_protocol::SourcePartition::Target);
+                assert!(before.execution().unwrap().has_qualified_local_owner());
+                assert!(before.settings().is_some());
                 let rows = drain(&mut reader).await.unwrap();
                 assert_eq!(reader.query_count(), 13);
                 assert_eq!(rows.len(), 2);
@@ -219,7 +217,7 @@ async fn settings_uses_eighteen_actual_phases_with_native_member_and_no_instrume
                 let context = complete.execution.unwrap();
                 assert!(context.has_qualified_local_owner());
                 assert_eq!(context.database_writable, Some(writable));
-                assert!(context.completes_read(before.execution.as_deref().unwrap()));
+                assert!(context.completes_read(before.execution().unwrap()));
                 let settings = complete.settings_context.unwrap();
                 assert!(settings.flavor == if maria { crate::Flavor::Mariadb } else { crate::Flavor::Mysql });
                 let MysqlSnapshotRow::Setting(missing) = &rows[1].record else { panic!("native setting") };
@@ -461,4 +459,43 @@ async fn unknown_or_replaced_generation_during_an_active_native_stream_never_bor
         assert_eq!(reader.query_count(), 13);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
+}
+
+#[tokio::test]
+async fn the_same_settings_read_cannot_queue_a_second_show_or_finalize_before_native_eof() {
+    let budget = budget();
+    let (mut reader, _) = reader(&budget, false, true, true).await;
+    reader.describe().await.unwrap();
+    assert!(reader.recheck().await.is_err());
+    assert_eq!(reader.query_count(), 12);
+    reader.begin().await.unwrap();
+    assert!(reader.begin().await.is_err());
+    assert!(reader.recheck().await.is_err());
+    assert_eq!(reader.query_count(), 12);
+    assert!(!reader.next_batch().await.unwrap().complete);
+    assert!(reader.recheck().await.is_err());
+    assert_eq!(reader.query_count(), 13);
+    assert!(reader.next_batch().await.unwrap().complete);
+    assert!(reader.recheck().await.unwrap().unchanged);
+    assert!(reader.recheck().await.is_err());
+    assert!(reader.begin().await.is_err());
+    assert_eq!(reader.query_count(), 18);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn losing_the_original_generation_during_the_final_settings_read_stops_before_another_query() {
+    let budget = budget();
+    let (mut reader, _) = reader(&budget, true, true, true).await;
+    reader.describe().await.unwrap();
+    drain(&mut reader).await.unwrap();
+    let first_final_query = reader.io.native.queries.len() + 1;
+    reader.io.native.change_generation_after = Some(first_final_query);
+    let error = reader.recheck().await.err().expect("the final clock belongs to another connection");
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+    assert_eq!(reader.io.native.queries.len(), first_final_query);
+    assert!(reader.recheck().await.is_err());
+    assert_eq!(reader.io.native.queries.len(), first_final_query);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    assert_eq!(reader.io.native.closed, 1);
 }
