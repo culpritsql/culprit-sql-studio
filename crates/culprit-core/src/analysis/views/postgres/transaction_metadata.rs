@@ -5,9 +5,6 @@ use culprit_postgres_knowledge::transaction_metadata::report::explain_with_slrus
 
 mod comparison;
 pub use comparison::SlruOriginal;
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub use comparison::compare as compare_slru;
 
 pub fn explain(
     answer: &TransactionMetadataAnswer,

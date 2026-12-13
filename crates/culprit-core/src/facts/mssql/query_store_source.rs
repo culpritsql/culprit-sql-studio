@@ -23,11 +23,6 @@ impl<R: NativeHistoryCapture> QueryStoreSource<R> {
             work,
         }
     }
-
-    #[cfg(feature = "test-support")]
-    pub fn native(&self) -> &R {
-        &self.native
-    }
 }
 
 #[async_trait::async_trait]

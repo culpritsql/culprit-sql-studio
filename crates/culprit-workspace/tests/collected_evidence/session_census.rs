@@ -312,7 +312,12 @@ async fn idle_primary_connection_uses_original_receipts_without_becoming_request
             }
         );
         let TelemetryRecord::Activity(original) = &rows[0] else { panic!() };
-        assert!(original.statement_identity.is_none() && original.conditions(&ActivityPolicy::default()).is_empty());
+        assert!(
+            original.statement_identity.is_none()
+                && original
+                    .conditions_for_engine(&ActivityPolicy::default(), &culprit_core::engine_ids::MSSQL)
+                    .is_empty()
+        );
         if matches!(case, SessionCensusCase::IdleConnection) {
             let mut changed = original.as_ref().clone();
             let Some(SessionNativeContext::Mssql(native)) =

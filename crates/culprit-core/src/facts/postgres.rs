@@ -528,7 +528,7 @@ impl PostgresRecords for PostgresFact {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 fn set_singleton(
     snapshot: &mut Snapshot,
     source: &str,
@@ -564,7 +564,7 @@ pub fn settings_read(snapshot: &Snapshot) -> Option<&PostgresSettingsRead> {
     })
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub fn settings_read_mut(snapshot: &mut Snapshot) -> Option<&mut PostgresSettingsRead> {
     snapshot.observations.iter_mut().find_map(|obs| match &mut obs.body {
         ObservationBody::Engine(EngineFact::Postgres(PostgresFact::SettingsRead(v))) => Some(v.as_mut()),
@@ -572,7 +572,7 @@ pub fn settings_read_mut(snapshot: &mut Snapshot) -> Option<&mut PostgresSetting
     })
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub fn set_settings_read(snapshot: &mut Snapshot, value: Option<Box<PostgresSettingsRead>>) {
     set_singleton(
         snapshot,
@@ -590,7 +590,7 @@ pub fn multixacts(snapshot: &Snapshot) -> impl Iterator<Item = &FreezeAge> {
     })
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub fn push_multixact(snapshot: &mut Snapshot, age: FreezeAge) {
     snapshot.observations.push(Observation::database(
         source_id::MULTIXACTS,
@@ -598,7 +598,7 @@ pub fn push_multixact(snapshot: &mut Snapshot, age: FreezeAge) {
     ));
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub fn set_multixacts(snapshot: &mut Snapshot, ages: Vec<FreezeAge>) {
     snapshot.observations.retain(|obs| {
         !matches!(&obs.body, ObservationBody::Engine(EngineFact::Postgres(PostgresFact::MultixactFreezeAge(_))))
@@ -617,7 +617,7 @@ pub fn timescale_jobs(snapshot: &Snapshot) -> Option<(&TimescaleJobsSnapshot, bo
     })
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub fn set_timescale_jobs(snapshot: &mut Snapshot, value: Option<(Box<TimescaleJobsSnapshot>, bool)>) {
     set_singleton(
         snapshot,
@@ -642,7 +642,7 @@ pub fn maintenance_progress_read(snapshot: &Snapshot) -> Option<&MaintenanceProg
     })
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub fn set_maintenance_progress_read(snapshot: &mut Snapshot, value: Option<MaintenanceProgressSnapshot>) {
     let source = value.as_ref().map_or("maintenance_progress", |v| v.source.as_str()).to_owned();
     set_singleton(

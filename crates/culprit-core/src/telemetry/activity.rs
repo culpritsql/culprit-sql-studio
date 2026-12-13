@@ -145,7 +145,7 @@ impl ActivityObservation {
 
     /// Unscoped session-generation authority is test-only and deny-by-default: an absent session context or absent
     /// native details never grants authority. Production consumers must use the engine-scoped checks below.
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub fn has_session_generation_authority(&self) -> bool {
         if !self.key.is_valid() {
             return false;
@@ -261,7 +261,7 @@ impl ActivityObservation {
                 .and_then(|value| value.parse::<u64>().ok())
                 .is_some_and(|age| age >= policy.blocked_after_ms.into())
     }
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub fn conditions(&self, policy: &ActivityPolicy) -> Vec<ActivityCondition> {
         self.conditions_in_frame(policy, false, self.has_session_generation_authority())
     }
@@ -428,7 +428,7 @@ impl ActivityEvidence {
     ) -> BTreeSet<ActivityKey> {
         culprit_protocol::activity::all_observed(&roots.iter().cloned().collect::<Vec<_>>(), frame.index())
     }
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub fn select(rows: &[ActivityObservation], policy: &ActivityPolicy) -> Result<Self> {
         let index = ActivityIndex::with_authority(rows, ActivityObservation::has_session_generation_authority)?;
         Self::select_index(&index, policy, false)

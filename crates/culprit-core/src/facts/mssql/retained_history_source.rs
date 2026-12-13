@@ -33,11 +33,6 @@ impl<R: NativeHistoryCapture + ?Sized> RetainedHistorySource<R> {
             work,
         }
     }
-
-    #[cfg(feature = "test-support")]
-    pub fn native(&self) -> &R {
-        &self.native
-    }
 }
 
 impl<R: NativeHistoryCapture<Header = ResourceHistoryHeader, Row = ResourceHistorySample, Completion = bool> + ?Sized>

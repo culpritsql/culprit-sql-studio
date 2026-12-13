@@ -8,8 +8,12 @@ fn selected_evidence(frame: &ActivityFrame) -> culprit_core::telemetry::Activity
         .into_iter()
         .map(culprit_core::telemetry::family_activity::bind_locked_point)
         .collect::<Vec<_>>();
-    culprit_core::telemetry::ActivityEvidence::select(&rows, &culprit_core::telemetry::ActivityPolicy::default())
-        .unwrap()
+    culprit_core::telemetry::ActivityEvidence::select_for_engine(
+        &rows,
+        &culprit_core::telemetry::ActivityPolicy::default(),
+        &culprit_core::engine_ids::POSTGRES,
+    )
+    .unwrap()
 }
 
 use culprit_postgres_provider::native_test_support::blocking_rows::*;

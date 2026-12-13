@@ -221,7 +221,10 @@ async fn bound_live_projects_current_prior_quiet_page_waits_and_detail_notes() {
     let read = live.activity_census.unwrap();
     assert!(read.is_valid());
     let point = &read.observations[0];
-    assert!(point.idle && point.conditions(&ActivityPolicy::default()).is_empty());
+    assert!(
+        point.idle
+            && point.conditions_for_engine(&ActivityPolicy::default(), &culprit_core::engine_ids::MSSQL).is_empty()
+    );
     let SessionNativeContext::Mssql(native) = point.session_context.as_ref().unwrap().native.as_deref().unwrap() else {
         panic!("MSSQL test context")
     };
@@ -291,7 +294,9 @@ async fn bound_activity_census_preserves_selection_mars_and_idle_connection_evid
     let rows = observations(drain(source.as_mut(), TelemetryStream::ActivityObservations).await);
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    let selected = ActivityEvidence::select(&rows, &ActivityPolicy::default()).unwrap();
+    let selected =
+        ActivityEvidence::select_for_engine(&rows, &ActivityPolicy::default(), &culprit_core::engine_ids::MSSQL)
+            .unwrap();
     assert!(selected.observations.is_empty() && selected.blocking.is_empty());
     assert!(ActivityCensusRead::new(description, rows, true).unwrap().is_valid());
 
@@ -339,7 +344,7 @@ async fn bound_activity_census_preserves_selection_mars_and_idle_connection_evid
     let rows = observations(drain(source.as_mut(), TelemetryStream::ActivityObservations).await);
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    assert!(rows[0].conditions(&ActivityPolicy::default()).is_empty());
+    assert!(rows[0].conditions_for_engine(&ActivityPolicy::default(), &culprit_core::engine_ids::MSSQL).is_empty());
     let SessionNativeContext::Mssql(native) = rows[0].session_context.as_ref().unwrap().native.as_deref().unwrap()
     else {
         panic!("MSSQL test context")
