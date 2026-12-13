@@ -104,6 +104,18 @@ impl NativeRead for culprit_protocol::text_query::scripted::Reader {
     }
 }
 
+/// The same setup statement is sent to the server and bound into a declared read.
+pub fn telemetry_setup(budget: &CollectionBudget) -> String {
+    let mut setup = crate::connect::session_setup(SessionLimits {
+        statement_timeout: Duration::from_millis(budget.statement_timeout_ms.into()),
+        catalog_path: true,
+    });
+    setup.push_str(
+                    "; SET max_parallel_workers_per_gather = 0 /* culprit */; SET work_mem = '4MB' /* culprit */; SET extra_float_digits = 3 /* culprit */",
+                );
+    setup
+}
+
 pub struct ReadSession {
     connector: Connector,
     client: Option<Client>,
@@ -193,16 +205,7 @@ impl ReadSession {
     fn setup_sql(&self) -> String {
         match self.setup {
             SessionSetup::Application(limits) => crate::connect::session_setup(limits),
-            SessionSetup::Telemetry => {
-                let mut setup = crate::connect::session_setup(SessionLimits {
-                    statement_timeout: Duration::from_millis(self.budget.statement_timeout_ms.into()),
-                    catalog_path: true,
-                });
-                setup.push_str(
-                    "; SET max_parallel_workers_per_gather = 0 /* culprit */; SET work_mem = '4MB' /* culprit */; SET extra_float_digits = 3 /* culprit */",
-                );
-                setup
-            }
+            SessionSetup::Telemetry => telemetry_setup(&self.budget),
         }
     }
     pub fn under_scope(mut self, scope: ApplicationReadScope) -> Self {

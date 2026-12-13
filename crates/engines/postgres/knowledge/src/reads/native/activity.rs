@@ -64,6 +64,11 @@ pub async fn observe_limited_array<R: QueryRead>(
     .await
 }
 
+/// The actor selector shared by the focused readers and the declared safety templates.
+pub(crate) fn actor_query(version: u32, pid: u32, extra: &str) -> String {
+    target_query(version >= 140_000, pid, "'client backend'", extra)
+}
+
 pub fn query(version: u32, limit: usize) -> String {
     query_for_version(version, limit)
 }

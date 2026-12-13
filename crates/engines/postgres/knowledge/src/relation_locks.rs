@@ -159,9 +159,7 @@ pub fn focused_locks_query<R: culprit_protocol::NativeRow>(
     by_pid: &std::collections::BTreeMap<u32, usize>,
     visited: &std::collections::BTreeSet<usize>,
 ) -> culprit_model::Result<(String, Vec<String>)> {
-    use culprit_protocol::{
-        CollectionStop, MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS, MAX_FOCUSED_LOCK_SNAPSHOT_ROWS,
-    };
+    use culprit_protocol::{CollectionStop, MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS};
     if by_pid.len() > MAX_BLOCKING_PARTICIPANTS as usize || visited.len() > MAX_BLOCKING_LOOKUPS as usize {
         return Err(CollectionStop::RowLimit.error());
     }
@@ -169,13 +167,18 @@ pub fn focused_locks_query<R: culprit_protocol::NativeRow>(
     for index in by_pid.values() {
         push_focused_lock_target(&frame.records[*index], visited.contains(index), &mut params)?;
     }
+    Ok((focused_locks_sql(), params))
+}
+
+pub(crate) fn focused_locks_sql() -> String {
+    use culprit_protocol::{MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS, MAX_FOCUSED_LOCK_SNAPSHOT_ROWS};
     let limit = MAX_FOCUSED_LOCK_SNAPSHOT_ROWS;
     let lookahead = limit + 1;
     let owners = MAX_BLOCKING_LOOKUPS;
     let actor_limit = MAX_BLOCKING_PARTICIPANTS;
     let actor_lookahead = actor_limit + 1;
     let at = crate::family::iso_micros("stamp.at");
-    let sql = format!(
+    format!(
         "WITH targets(pid,backend_start,query_start,xact_start,active,selected) AS (SELECT (($1::text[])[i])::int4,(($1::text[])[i+1])::timestamptz,NULLIF(($1::text[])[i+2],'')::timestamptz,NULLIF(($1::text[])[i+3],'')::timestamptz,(($1::text[])[i+4])::bool,(($1::text[])[i+5])::bool FROM pg_catalog.generate_series(1,COALESCE(pg_catalog.array_length($1::text[],1),0),6) AS i),
 relevant_activity AS MATERIALIZED (
  SELECT a.pid,a.leader_pid,a.backend_start,a.query_start,a.xact_start,a.state,a.wait_event_type,a.wait_event
@@ -218,8 +221,7 @@ LEFT JOIN pg_catalog.pg_class c ON c.oid=w.relation AND (w.database=0 OR w.datab
 LEFT JOIN pg_catalog.pg_index ix ON ix.indexrelid=c.oid LEFT JOIN pg_catalog.pg_class o ON o.oid=COALESCE(ix.indrelid,c.oid)
 LEFT JOIN pg_catalog.pg_namespace n ON n.oid=o.relnamespace
 WHERE t.selected ORDER BY t.pid"
-    );
-    Ok((sql, params))
+    )
 }
 
 fn push_focused_lock_target<R: culprit_protocol::NativeRow>(

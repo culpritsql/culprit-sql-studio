@@ -93,7 +93,7 @@ pub async fn capture<R: culprit_protocol::text_query::MeteredQuery>(
             }
         }
         let keys = frame.observations().into_iter().map(|row| row.key).collect::<BTreeSet<_>>();
-        let pool = (budget.total_bytes as usize / 8).min(MAX_BLOCKING_SQL_BYTES);
+        let pool = detail_budget(budget);
         let per_statement = (pool / keys.len().max(1)).min(budget.max_sql_bytes as usize);
         native_activity::enrich(reader, &mut frame, &keys, per_statement, false, grammar).await?;
         let end = actor(reader, &before, pid, budget).await?;
@@ -198,7 +198,7 @@ async fn actor<R: QueryRead>(
 ) -> Result<native_activity::ActivityFrame> {
     native_activity::observe_rows(
         reader,
-        &native_activity::target_query(meta.version >= 140_000, pid, "'client backend'", ""),
+        &native_activity::actor_query(meta.version, pid, ""),
         &meta.database_oid_string(),
         budget,
     )
@@ -222,6 +222,10 @@ const MAX_BLOCKING_BYTES: u32 = 1024 * 1024;
 
 const STATEMENT_TIMEOUT_MS: u32 = 1_000;
 const TOTAL_TIMEOUT_MS: u32 = 5_000;
+
+pub(crate) fn detail_budget(budget: &CollectionBudget) -> usize {
+    (budget.total_bytes as usize / 8).min(MAX_BLOCKING_SQL_BYTES)
+}
 
 pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     let mut budget = requested.clone();

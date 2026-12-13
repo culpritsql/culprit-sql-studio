@@ -200,7 +200,7 @@ pub fn detail_target(key: &ActivityKey, query_start: Option<&str>) -> Result<Det
     Ok(DetailTarget { pid, started, query_start })
 }
 
-fn detail_query(max_sql_bytes: usize) -> String {
+pub fn detail_query(max_sql_bytes: usize) -> String {
     format!(
         "WITH {BOUND_TARGETS_CTE} SELECT a.pid::text AS pid,CASE WHEN pg_catalog.octet_length(a.query)<={max_sql_bytes} THEN a.query ELSE NULL END AS query,pg_catalog.octet_length(a.query)::text AS query_bytes FROM targets t JOIN pg_catalog.pg_stat_activity a ON a.pid=t.pid AND a.backend_start=t.backend_start AND a.query_start IS NOT DISTINCT FROM t.query_start",
     )

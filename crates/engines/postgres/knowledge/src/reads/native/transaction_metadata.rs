@@ -40,7 +40,7 @@ async fn actor<R: QueryRead>(
 ) -> Result<native_activity::ActivityFrame> {
     let mut frame = native_activity::observe_rows(
         reader,
-        &native_activity::target_query(true, pid, "'client backend'", ""),
+        &native_activity::actor_query(meta.version, pid, ""),
         &meta.database_oid_string(),
         budget,
     )
@@ -145,7 +145,7 @@ pub async fn observe_point<R: QueryRead>(
         .filter_map(|row| row.facts.as_ref())
         .map(|actor| actor.key.clone())
         .collect::<BTreeSet<_>>();
-    let pool = (budget.total_bytes as usize / 8).min(budget.page_bytes as usize / 4).min(MAX_SQL_POOL);
+    let pool = detail_budget(budget);
     let per_statement = (pool / keys.len().max(1)).min(budget.max_sql_bytes as usize);
     native_activity::enrich(reader, &mut reading.frame, &keys, per_statement, false, grammar).await?;
     native_activity::transaction_metadata::synchronize(&reading.frame, &mut reading.caches)?;
@@ -180,6 +180,10 @@ const MAX_BYTES: u32 = 1024 * 1024;
 
 const STATEMENT_TIMEOUT_MS: u32 = 1000;
 const TOTAL_TIMEOUT_MS: u32 = 5000;
+pub(crate) fn detail_budget(budget: &CollectionBudget) -> usize {
+    (budget.total_bytes as usize / 8).min(budget.page_bytes as usize / 4).min(MAX_SQL_POOL)
+}
+
 pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     let mut budget = requested.clone();
     budget.max_queries = budget.max_queries.min(MAX_QUERIES);
