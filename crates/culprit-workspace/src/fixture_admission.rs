@@ -1,3 +1,4 @@
+//! Test-only admission and plan construction shared by both Workspace test targets.
 use culprit_plans::PlanReadError;
 use std::sync::OnceLock;
 
@@ -6,17 +7,17 @@ use culprit_core::{
     engines::PlanView,
 };
 
-pub(crate) fn fixture_roster() -> &'static Roster {
+pub fn fixture_roster() -> &'static Roster {
     static ROSTER: OnceLock<Roster> = OnceLock::new();
     ROSTER.get_or_init(culprit_portable_roster::builtin_roster)
 }
 
-pub(crate) fn fixture_engine(id: impl std::borrow::Borrow<EngineId>) -> ResolvedEngine {
+pub fn fixture_engine(id: impl std::borrow::Borrow<EngineId>) -> ResolvedEngine {
     fixture_roster().require(id.borrow()).unwrap()
 }
 
 /// Use the same owner-specific private presentation as the front doors when pinning fixture SQL.
-pub(crate) fn granted_advice(engine: &EngineId, sql: Option<&culprit_model::AdviceSql>) -> Option<String> {
+pub fn granted_advice(engine: &EngineId, sql: Option<&culprit_model::AdviceSql>) -> Option<String> {
     let sql = sql?;
     let owner = fixture_engine(engine);
     Some(
@@ -25,7 +26,7 @@ pub(crate) fn granted_advice(engine: &EngineId, sql: Option<&culprit_model::Advi
     )
 }
 
-pub(crate) fn granted_suggested(engine: &EngineId, sql: Option<&culprit_model::SuggestedSql>) -> Option<String> {
+pub fn granted_suggested(engine: &EngineId, sql: Option<&culprit_model::SuggestedSql>) -> Option<String> {
     let sql = sql?;
     let owner = fixture_engine(engine);
     Some(
@@ -39,30 +40,25 @@ pub(crate) fn granted_suggested(engine: &EngineId, sql: Option<&culprit_model::S
     )
 }
 
-pub(crate) fn admit_snapshot(snapshot: &Snapshot) -> ResolvedSnapshot<'_> {
+pub fn admit_snapshot(snapshot: &Snapshot) -> ResolvedSnapshot<'_> {
     ResolvedSnapshot::resolve(snapshot, fixture_roster()).unwrap()
 }
 
-pub(crate) fn admit_report(report: &Report) -> ResolvedReport<'_> {
+pub fn admit_report(report: &Report) -> ResolvedReport<'_> {
     ResolvedReport::resolve(report, fixture_roster()).unwrap()
 }
 
-pub(crate) fn admit_plan(plan: &Plan) -> PlanView<'_> {
+pub fn admit_plan(plan: &Plan) -> PlanView<'_> {
     culprit_core::engines::PlanView::resolve(plan, fixture_roster()).unwrap()
 }
 
-pub(crate) fn analyze_fixture(snapshot: Snapshot) -> Report {
+pub fn analyze_fixture(snapshot: Snapshot) -> Report {
     let roster = fixture_roster();
     let owner = roster.require(&snapshot.server.engine).unwrap();
     culprit_core::analysis::analyze_admitted(snapshot, &[], roster, owner).unwrap()
 }
 
-pub(crate) fn fixture_plan_diff(
-    before: &Plan,
-    before_name: &str,
-    after: &Plan,
-    after_name: &str,
-) -> culprit_plans::PlanDiff {
+pub fn fixture_plan_diff(before: &Plan, before_name: &str, after: &Plan, after_name: &str) -> culprit_plans::PlanDiff {
     crate::plan_io::compare(
         (admit_plan(before).wire(), before_name),
         (admit_plan(after).wire(), after_name),
@@ -72,7 +68,7 @@ pub(crate) fn fixture_plan_diff(
     .unwrap()
 }
 
-pub(crate) fn fixture_plan_file(
+pub fn fixture_plan_file(
     plan: &Plan,
     title: &str,
     format: culprit_core::export::ExportFormat,
@@ -89,7 +85,7 @@ pub(crate) fn fixture_plan_file(
     )
 }
 
-pub(crate) fn fixture_diff_file(
+pub fn fixture_diff_file(
     (before, before_name): (&Plan, &str),
     (after, after_name): (&Plan, &str),
     format: culprit_core::export::ExportFormat,
@@ -107,11 +103,11 @@ pub(crate) fn fixture_diff_file(
     )
 }
 
-pub(crate) fn parse_plan_fixture(text: &str) -> culprit_core::Result<Plan> {
+pub fn parse_plan_fixture(text: &str) -> culprit_core::Result<Plan> {
     crate::plan_io::read(text, fixture_roster()).map_err(PlanReadError::into_error)
 }
 
-pub(crate) fn parse_native_plan_fixture(text: &str, engine: EngineId) -> culprit_core::Result<Plan> {
+pub fn parse_native_plan_fixture(text: &str, engine: EngineId) -> culprit_core::Result<Plan> {
     culprit_plans::read_plan_in(
         text,
         culprit_plans::PlanSource::Retained(&(fixture_engine(engine)).id()),
@@ -123,15 +119,13 @@ pub(crate) fn parse_native_plan_fixture(text: &str, engine: EngineId) -> culprit
 }
 
 /// Rebind a synthetic portable fixture whose fields are valid for either owner.
-#[cfg(test)]
-pub(crate) fn plan_with_owner(plan: &Plan, engine: EngineId) -> Plan {
+pub fn plan_with_owner(plan: &Plan, engine: EngineId) -> Plan {
     let mut portable = plan.portable().clone();
     portable.engine = engine;
     Plan::new(portable).unwrap()
 }
 
-#[cfg(test)]
-pub(crate) fn unary_plan_fields(plan: &Plan, depth: usize) -> culprit_core::PortablePlan {
+pub fn unary_plan_fields(plan: &Plan, depth: usize) -> culprit_core::PortablePlan {
     assert!(depth > 0);
     let mut leaf = plan.root.clone();
     leaf.children.clear();

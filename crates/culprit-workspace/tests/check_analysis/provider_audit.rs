@@ -258,10 +258,12 @@ fn bigint_limits_are_exact_and_cycling_is_not_called_exhaustion() {
 #[test]
 fn multixact_age_is_independent_of_ordinary_xid_age() {
     let mut s = snapshot(culprit_core::engine_ids::POSTGRES);
-    culprit_core::facts::postgres::push_multixact(
-        &mut s,
-        FreezeAge { subject: "public.events".into(), age: 1_500_000_000.0, freeze_max_age: Some(400_000_000.0) },
-    );
+    let age = FreezeAge { subject: "public.events".into(), age: 1_500_000_000.0, freeze_max_age: Some(400_000_000.0) };
+    let fact = culprit_core::facts::PostgresFact::MultixactFreezeAge(age);
+    s.observations.push(culprit_core::Observation::database(
+        culprit_core::source_id::MULTIXACTS,
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(fact)),
+    ));
     let r = {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();

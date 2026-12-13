@@ -1,0 +1,239 @@
+//! Manufacture a sealed range through the same export, domain and recovery contracts as a real source.
+//! A consumer supplies the roster and its native reference accounting. No engine details live here.
+use crate::analytical::evidence::EvidenceDomain;
+use crate::delivery::contract::Contract;
+use crate::delivery::evidence::{BatchManifest, RowReceipt, range_id_for};
+use crate::delivery::range::{RangeDomain, RangeManifest};
+use crate::delivery::recovery::{PayloadObject, RecoveryRead, RecoveryReader};
+use async_trait::async_trait;
+use culprit_model::Result;
+use culprit_model::{
+    CaptureIdentity, CaptureRevision, EngineId, ResolvedEngine, error_detail::DeliveryProblem, plan::digest,
+};
+use culprit_protocol::{CollectionStop, ExportedRecord, ReferenceCoverage, RetainedRecord, batch_id};
+use std::{
+    collections::BTreeMap,
+    pin::Pin,
+    sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    task::{Context, Poll},
+};
+use tokio::io::{AsyncRead, ReadBuf};
+
+#[derive(Clone, Copy)]
+pub enum Fault {
+    None,
+    Corrupt,
+    Truncate,
+    LateError,
+    Stall,
+}
+struct Input {
+    bytes: Vec<u8>,
+    offset: usize,
+    fault: Fault,
+}
+impl AsyncRead for Input {
+    fn poll_read(mut self: Pin<&mut Self>, _: &mut Context<'_>, buffer: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
+        if self.offset == self.bytes.len() {
+            match self.fault {
+                Fault::LateError => {
+                    return Poll::Ready(Err(std::io::Error::other("owned late failure")));
+                }
+                Fault::Stall => return Poll::Pending,
+                _ => (),
+            }
+        }
+        let count = buffer.remaining().min(self.bytes.len() - self.offset);
+        buffer.put_slice(&self.bytes[self.offset..self.offset + count]);
+        self.offset += count;
+        Poll::Ready(Ok(()))
+    }
+}
+// Match the immutable object reader's digest-shaped namespace; every fixture proof uses this one identity.
+const RECOVERY_NAMESPACE_ID: &str = "115b0ffaac2f6cedf03639eddc53fcd7bca966e4bfb23da4b4005722e83353e1";
+
+pub trait FixtureBinding: Send + Sync + 'static {
+    type Domain: EvidenceDomain;
+    fn owner(id: &EngineId) -> ResolvedEngine;
+    fn references(source: &Source<Self>, records: &[Row<Self>]) -> ReferenceCoverage;
+}
+
+pub type Source<F> = <<F as FixtureBinding>::Domain as RangeDomain>::Source;
+pub type Row<F> = <<F as FixtureBinding>::Domain as EvidenceDomain>::Row;
+
+pub struct Recovery<F: FixtureBinding> {
+    pub manifest: RangeManifest<F::Domain>,
+    pub(super) objects: BTreeMap<String, Vec<u8>>,
+    pub fault: Mutex<Fault>,
+    pub object_reads: AtomicUsize,
+}
+impl<F: FixtureBinding> Recovery<F> {
+    pub fn from_objects(manifest: RangeManifest<F::Domain>, objects: BTreeMap<String, Vec<u8>>) -> Self {
+        manifest.validate().unwrap();
+        Self { manifest, objects, fault: Mutex::new(Fault::None), object_reads: AtomicUsize::new(0) }
+    }
+    pub fn clear_batches(&mut self) {
+        self.objects.clear();
+        for batch in &mut self.manifest.batches {
+            batch.bytes = 0;
+            batch.sha256 = digest(b"");
+            batch.object = format!("payloads/{}.ndjson", batch.sha256);
+            batch.rows.clear();
+            self.objects.insert(batch.object.clone(), vec![]);
+        }
+    }
+    pub fn capture(destination: &str, schema: &str, source: Source<F>, records: Vec<Row<F>>, sequence: u64) -> Self {
+        Self::try_capture(destination, schema, source, records, sequence).unwrap()
+    }
+    pub fn try_capture(
+        destination: &str,
+        schema: &str,
+        source: Source<F>,
+        records: Vec<Row<F>>,
+        sequence: u64,
+    ) -> Result<Self> {
+        let owner = F::owner(&Row::<F>::source_owner(&source));
+        Self::try_capture_in(destination, schema, source, records, sequence, owner)
+    }
+
+    pub fn try_capture_in(
+        destination: &str,
+        schema: &str,
+        source: Source<F>,
+        records: Vec<Row<F>>,
+        sequence: u64,
+        owner: culprit_model::ResolvedEngine,
+    ) -> Result<Self> {
+        let streams = F::Domain::streams(&source);
+        if records.iter().any(|record| !streams.contains(&record.stream())) {
+            return Err(culprit_model::locate_error!(
+                CollectionStop::InvalidPage.error(),
+                "telemetry.fixture.stream_matches_capture"
+            ));
+        }
+        culprit_model::OwnerVisitor::walk(&source, &mut |id| *id == owner.id()).map_err(|_| {
+            culprit_model::locate_error!(CollectionStop::InvalidPage.error(), "telemetry.export.owner_matches_capture")
+        })?;
+        Self::seal_capture(destination, schema, source, records, sequence, |source, capture, record| {
+            ExportedRecord::new_in(source, capture, record, owner)
+        })
+    }
+
+    /// Build a wire fixture for a reader's foreign-owner refusal. Require the admitted writer to
+    /// reject this exact input first, then preserve it through the older wire exporter.
+    pub fn capture_for_foreign_owner_refusal(
+        destination: &str,
+        schema: &str,
+        source: Source<F>,
+        records: Vec<Row<F>>,
+        sequence: u64,
+    ) -> Self {
+        let refusal = Self::try_capture(destination, schema, source.clone(), records.clone(), sequence)
+            .err()
+            .expect("foreign-owner fixture must fail admitted export");
+        assert_eq!(
+            refusal.diagnostic().and_then(|diagnostic| diagnostic.locator()),
+            Some("telemetry.export.owner_matches_capture"),
+        );
+        Self::seal_capture(destination, schema, source, records, sequence, ExportedRecord::new).unwrap()
+    }
+
+    fn seal_capture(
+        destination: &str,
+        schema: &str,
+        source: Source<F>,
+        records: Vec<Row<F>>,
+        sequence: u64,
+        export: impl Fn(&Source<F>, &CaptureIdentity, Row<F>) -> Result<ExportedRecord<Row<F>>>,
+    ) -> Result<Self> {
+        let capture = CaptureIdentity {
+            observation_id: format!("native-observation-{sequence}"),
+            revision: Some(CaptureRevision {
+                outbox_id: "outbox".into(),
+                owner_epoch: "1".into(),
+                sequence: sequence.to_string(),
+            }),
+        };
+        let contract = Contract::new("pipeline".into(), "shard-0".into(), destination.into(), schema.into())?;
+        // Real manifest bytes are exercised by the collector's sealed-manifest fixtures.
+        let mut manifest = RangeManifest::<F::Domain> {
+            capture_manifest_sha256: digest(b"fixture-manifest"),
+            investigation: None,
+            range_id: range_id_for(&contract, &capture)?,
+            contract,
+            capture,
+            reference_coverage: F::references(&source, &records),
+            source,
+            collected_from: "2020-01-01T12:00:00Z".into(),
+            collected_until: "2020-01-01T12:00:01Z".into(),
+            source_queries: 0,
+            read_metrics: None,
+            batches: Vec::new(),
+            advances: Vec::new(),
+        };
+        let streams = F::Domain::streams(&manifest.source);
+        let mut objects = BTreeMap::new();
+        manifest.batches = streams
+            .iter()
+            .map(|stream| -> Result<BatchManifest> {
+                let mut bytes = Vec::new();
+                let mut rows = Vec::new();
+                for record in records.iter().filter(|record| record.stream() == *stream) {
+                    let exported = export(&manifest.source, &manifest.capture, record.clone())?;
+                    rows.push(RowReceipt::from_export(&exported, u32::try_from(rows.len() + 1).unwrap())?);
+                    serde_json::to_writer(&mut bytes, &exported).map_err(|_| DeliveryProblem::Integrity.error())?;
+                    bytes.push(b'\n');
+                }
+                let sha256 = digest(&bytes);
+                let object = format!("payloads/{sha256}.ndjson");
+                let batch = BatchManifest {
+                    batch_id: batch_id(&manifest.capture.observation_id, *stream).unwrap(),
+                    stream: *stream,
+                    object: object.clone(),
+                    sha256,
+                    bytes: bytes.len() as u64,
+                    rows,
+                    delivery_required: stream.delivery_required(),
+                };
+                objects.insert(object, bytes);
+                Ok(batch)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        manifest.validate()?;
+        Ok(Self { manifest, objects, fault: Mutex::new(Fault::None), object_reads: AtomicUsize::new(0) })
+    }
+}
+#[async_trait]
+impl<F: FixtureBinding> RecoveryRead<F::Domain> for Recovery<F> {
+    fn id(&self) -> &str {
+        RECOVERY_NAMESPACE_ID
+    }
+    async fn capture_manifest(&self, capture: &CaptureIdentity) -> Result<RangeManifest<F::Domain>> {
+        if &self.manifest.capture != capture {
+            return Err(DeliveryProblem::NotReady.error());
+        }
+        Ok(self.manifest.clone())
+    }
+    async fn load(&self, id: &str) -> Result<RangeManifest<F::Domain>> {
+        assert_eq!(id, self.manifest.range_id);
+        Ok(self.manifest.clone())
+    }
+    async fn open_object(&self, batch: &PayloadObject) -> Result<RecoveryReader> {
+        self.object_reads.fetch_add(1, Ordering::SeqCst);
+        let fault = *self.fault.lock().unwrap();
+        let mut bytes = self.objects.get(&batch.object).unwrap().clone();
+        match fault {
+            Fault::Corrupt => {
+                *bytes.last_mut().unwrap() = b' ';
+            }
+            Fault::Truncate => {
+                bytes.truncate(bytes.len() - 4);
+            }
+            _ => (),
+        }
+        Ok(Box::pin(Input { bytes, offset: 0, fault }))
+    }
+}

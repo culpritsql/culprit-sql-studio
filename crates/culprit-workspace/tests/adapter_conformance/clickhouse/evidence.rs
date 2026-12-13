@@ -17,13 +17,13 @@ mod statement_work;
 mod suspect_pages;
 use async_trait::async_trait;
 use culprit_core::evidence::test_support;
-use culprit_core::evidence::test_support::Blobs;
-use culprit_core::evidence::test_support::Fault;
 use culprit_core::evidence::test_support::Recovery;
 use culprit_core::{Result, telemetry::*};
 use culprit_evidence::analytical::evidence::*;
 use culprit_evidence::analytical::projection::ScalarType;
 use culprit_evidence::analytical::publication;
+use culprit_evidence::analytical::test_support::Blobs;
+use culprit_evidence::analytical::test_support::retained::Fault;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_store_clickhouse::{
     catalog::SchemaCatalog,

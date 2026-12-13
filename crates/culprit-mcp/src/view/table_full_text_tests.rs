@@ -1,5 +1,6 @@
 use super::*;
 use culprit_core::telemetry::*;
+use culprit_workspace::reports::fixtures::ReportFixture;
 
 #[test]
 fn single_table_schema_projects_original_native_catalog_values_and_never_a_stale_derived_summary() {
@@ -27,8 +28,18 @@ fn single_table_schema_projects_original_native_catalog_values_and_never_a_stale
     )
     .unwrap()
     .unwrap();
-    report.set_table_full_text(Some(Box::new(expected.clone())));
-    report.sections.table_full_text_mut().unwrap().entries[0].summary = "STALE_FULL_TEXT_MUST_NOT_RENDER".into();
+    report.put_native_fixture(culprit_core::NativeDetail::TableFullText(Box::new(expected.clone())));
+    report.edit_fixture(
+        |s| match s {
+            culprit_core::ReportSection::Native {
+                detail: culprit_core::NativeDetail::TableFullText(value), ..
+            } => Some(value),
+            _ => None,
+        },
+        |detail| {
+            detail.entries[0].summary = "STALE_FULL_TEXT_MUST_NOT_RENDER".into();
+        },
+    );
     let output = super::table(&report, &name).unwrap();
     assert_eq!(output["full_text"]["summary"], expected.entries[0].summary);
     assert_eq!(output["full_text"]["qualification"], expected.entries[0].qualification);

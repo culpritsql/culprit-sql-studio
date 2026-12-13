@@ -1,4 +1,5 @@
 use super::*;
+use crate::reports::fixtures::ReportFixture;
 use culprit_core::ResolvedSnapshot;
 use culprit_core::{DatabaseIdentity, JobEntryRow, Metric, Report, SourceOutcome, SourceState, telemetry::*};
 use culprit_model::presentation::section::public_jobs;
@@ -154,15 +155,19 @@ fn report() -> Box<Report> {
         reason: None,
     });
     let snapshot = resolved(&report);
-    report.set_job_history(
-        culprit_core::analysis::jobs::explain_snapshot(
-            snapshot.wire(),
-            culprit_core::EngineAccess::admitted(snapshot.engine()),
-            snapshot.roster(),
-        )
-        .unwrap()
-        .map(Box::new),
-    );
+    if let Some(value) = culprit_core::analysis::jobs::explain_snapshot(
+        snapshot.wire(),
+        culprit_core::EngineAccess::admitted(snapshot.engine()),
+        snapshot.roster(),
+    )
+    .unwrap()
+    {
+        report.put_shared_fixture(culprit_core::SharedDetail::JobHistory(Box::new(value)))
+    } else {
+        report.sections.retain_mut(|s| {
+            !matches!(s, culprit_core::ReportSection::Shared { detail: culprit_core::SharedDetail::JobHistory(_), .. })
+        })
+    };
     report
 }
 #[test]
@@ -204,11 +209,13 @@ fn stale_or_missing_derived_reports_never_replace_the_original_native_jobs() {
     stale.summary = "STALE-PRIVATE-SUMMARY".into();
     stale.native_rows = 999;
     stale.entries[0].row.metrics.push(Metric::said_text("view.jobs.metric.total_runs", "STALE-PRIVATE-COUNT"));
-    report.set_job_history(Some(Box::new(stale)));
+    report.put_shared_fixture(culprit_core::SharedDetail::JobHistory(Box::new(stale)));
     let mut actual = json!({});
     publish(&mut actual, &report).unwrap();
     assert_eq!(actual, expected);
-    report.set_job_history(None);
+    report.sections.retain_mut(|s| {
+        !matches!(s, culprit_core::ReportSection::Shared { detail: culprit_core::SharedDetail::JobHistory(_), .. })
+    });
     let mut actual = json!({});
     publish(&mut actual, &report).unwrap();
     assert_eq!(actual, expected);
@@ -412,7 +419,17 @@ fn agent_projection_identifies_original_jobs_and_steps_without_borrowing_current
     report.snapshot.set_jobs_fact(Some(culprit_core::facts::EngineFact::Mssql(
         culprit_core::facts::MssqlFact::AgentJobs { snapshot: Box::new(read), read_complete: true },
     )));
-    report.sections.job_history_mut().unwrap().summary = "PRIVATE-AGENT-CACHED-PROSE".into();
+    report.edit_fixture(
+        |s| match s {
+            culprit_core::ReportSection::Shared { detail: culprit_core::SharedDetail::JobHistory(value), .. } => {
+                Some(value)
+            }
+            _ => None,
+        },
+        |detail| {
+            detail.summary = "PRIVATE-AGENT-CACHED-PROSE".into();
+        },
+    );
     let mut output = json!({});
     publish(&mut output, &report).unwrap();
     assert_eq!(output["job_section"]["header"]["observed_rows"], 3);

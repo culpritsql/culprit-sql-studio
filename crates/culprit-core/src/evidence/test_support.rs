@@ -231,7 +231,6 @@ pub use runtime_distributions::runtime_distribution_evidence_cases;
 mod task_space;
 pub use task_space::{assert_task_space_capture, task_space_evidence_cases};
 mod object_definitions;
-pub use culprit_evidence::analytical::test_support::JsonProjection;
 pub use object_definitions::{
     MemoryFeedbackCase, PageServerIoCase, ParameterEvidenceCase, TvpLoopCase, assert_object_definition_capture,
     memory_feedback_evidence, memory_feedback_evidence_cases, object_definition_bound_join_evidence,
@@ -506,233 +505,22 @@ pub fn pool_history() -> (CollectionDescription, TelemetryRecord) {
     (source, record)
 }
 
-use async_trait::async_trait;
-use culprit_evidence::delivery::recovery::*;
-use culprit_model::Result;
-use std::{
-    collections::BTreeMap,
-    pin::Pin,
-    sync::{
-        Mutex,
-        atomic::{AtomicUsize, Ordering},
-    },
-    task::{Context, Poll},
-};
-use tokio::io::{AsyncRead, ReadBuf};
+pub struct NativeCases;
 
-#[derive(Clone, Copy)]
-pub enum Fault {
-    None,
-    Corrupt,
-    Truncate,
-    LateError,
-    Stall,
-}
-struct Input {
-    bytes: Vec<u8>,
-    offset: usize,
-    fault: Fault,
-}
-impl AsyncRead for Input {
-    fn poll_read(mut self: Pin<&mut Self>, _: &mut Context<'_>, buffer: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
-        if self.offset == self.bytes.len() {
-            match self.fault {
-                Fault::LateError => {
-                    return Poll::Ready(Err(std::io::Error::other("owned late failure")));
-                }
-                Fault::Stall => return Poll::Pending,
-                _ => (),
-            }
-        }
-        let count = buffer.remaining().min(self.bytes.len() - self.offset);
-        buffer.put_slice(&self.bytes[self.offset..self.offset + count]);
-        self.offset += count;
-        Poll::Ready(Ok(()))
-    }
-}
-// Match the immutable object reader's digest-shaped namespace; every fixture proof uses this one identity.
-const RECOVERY_NAMESPACE_ID: &str = "115b0ffaac2f6cedf03639eddc53fcd7bca966e4bfb23da4b4005722e83353e1";
+impl culprit_evidence::analytical::test_support::retained::FixtureBinding for NativeCases {
+    type Domain = NativeRange;
 
-pub struct Recovery {
-    pub manifest: RangeManifest,
-    objects: BTreeMap<String, Vec<u8>>,
-    pub fault: Mutex<Fault>,
-    pub object_reads: AtomicUsize,
-}
-impl Recovery {
-    pub fn from_objects(manifest: RangeManifest, objects: BTreeMap<String, Vec<u8>>) -> Self {
-        manifest.validate().unwrap();
-        Self { manifest, objects, fault: Mutex::new(Fault::None), object_reads: AtomicUsize::new(0) }
-    }
-    pub fn make_empty(&mut self) {
-        self.objects.clear();
-        for batch in &mut self.manifest.batches {
-            batch.bytes = 0;
-            batch.sha256 = digest(b"");
-            batch.object = format!("payloads/{}.ndjson", batch.sha256);
-            batch.rows.clear();
-            self.objects.insert(batch.object.clone(), vec![]);
-        }
-        if let SourceObservation::SampleHistory { header: SampleHistoryHeader::Retained(history), .. } =
-            &mut self.manifest.source.observation
-        {
-            history.expected_samples = 0;
-        }
-    }
-    pub fn new(destination: &str, schema: &str) -> Self {
-        let (manifest, row) = fixture();
-        Self::capture(destination, schema, manifest.source, vec![row.record], 2)
-    }
-    pub fn capture(
-        destination: &str,
-        schema: &str,
-        source: CollectionDescription,
-        records: Vec<TelemetryRecord>,
-        sequence: u64,
-    ) -> Self {
-        Self::try_capture(destination, schema, source, records, sequence).unwrap()
-    }
-    pub fn try_capture(
-        destination: &str,
-        schema: &str,
-        source: CollectionDescription,
-        records: Vec<TelemetryRecord>,
-        sequence: u64,
-    ) -> Result<Self> {
-        let id = source.target.engine();
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
-        let owner = roster.require(&id).unwrap();
-        Self::try_capture_in(destination, schema, source, records, sequence, owner)
+    fn owner(id: &culprit_model::EngineId) -> culprit_model::ResolvedEngine {
+        culprit_portable_roster::builtin_subset(std::slice::from_ref(id)).unwrap().require(id).unwrap()
     }
 
-    pub fn try_capture_in(
-        destination: &str,
-        schema: &str,
-        source: CollectionDescription,
-        records: Vec<TelemetryRecord>,
-        sequence: u64,
-        owner: culprit_model::ResolvedEngine,
-    ) -> Result<Self> {
-        let streams = source.observation.collection().streams();
-        if records.iter().any(|record| !streams.contains(&record.stream())) {
-            return Err(culprit_model::locate_error!(
-                CollectionStop::InvalidPage.error(),
-                "telemetry.fixture.stream_matches_capture"
-            ));
-        }
-        culprit_model::OwnerVisitor::walk(&source, &mut |id| *id == owner.id()).map_err(|_| {
-            culprit_model::locate_error!(CollectionStop::InvalidPage.error(), "telemetry.export.owner_matches_capture")
-        })?;
-        Self::seal_capture(destination, schema, source, records, sequence, |source, capture, record| {
-            ExportedRecord::new_in(source, capture, record, owner)
-        })
-    }
-
-    /// Build a wire fixture for a reader's foreign-owner refusal. Require the admitted writer to
-    /// reject this exact input first, then preserve it through the older wire exporter.
-    pub fn capture_for_foreign_owner_refusal(
-        destination: &str,
-        schema: &str,
-        source: CollectionDescription,
-        records: Vec<TelemetryRecord>,
-        sequence: u64,
-    ) -> Self {
-        let refusal = Self::try_capture(destination, schema, source.clone(), records.clone(), sequence)
-            .err()
-            .expect("foreign-owner fixture must fail admitted export");
-        assert_eq!(
-            refusal.diagnostic().and_then(|diagnostic| diagnostic.locator()),
-            Some("telemetry.export.owner_matches_capture"),
-        );
-        Self::seal_capture(destination, schema, source, records, sequence, ExportedRecord::new).unwrap()
-    }
-
-    fn seal_capture(
-        destination: &str,
-        schema: &str,
-        source: CollectionDescription,
-        records: Vec<TelemetryRecord>,
-        sequence: u64,
-        export: impl Fn(&CollectionDescription, &CaptureIdentity, TelemetryRecord) -> Result<ExportedRecord>,
-    ) -> Result<Self> {
-        let streams = source.observation.collection().streams();
-        // The seed digest identifies synthetic provenance. Real manifest bytes are exercised by
-        // the collector's sealed-manifest fixtures.
-        let (mut manifest, _) = fixture();
-        manifest.source = source;
-        manifest.capture.observation_id = format!("native-observation-{sequence}");
-        manifest.capture.revision.as_mut().unwrap().sequence = sequence.to_string();
-        manifest.contract = Contract::new("pipeline".into(), "shard-0".into(), destination.into(), schema.into())?;
-        manifest.range_id = digest(&serde_json::to_vec(&(&manifest.contract, &manifest.capture)).unwrap());
-        let mut references = ObservationReferences::default();
-        for record in &records {
-            references.record(record);
-        }
-        manifest.reference_coverage = references.coverage(true, Some(&manifest.source));
-        let mut objects = BTreeMap::new();
-        manifest.batches = streams
-            .iter()
-            .map(|stream| -> Result<BatchManifest> {
-                let mut bytes = Vec::new();
-                let mut rows = Vec::new();
-                for record in records.iter().filter(|record| record.stream() == *stream) {
-                    let exported = export(&manifest.source, &manifest.capture, record.clone())?;
-                    rows.push(RowReceipt::from_export(&exported, u32::try_from(rows.len() + 1).unwrap())?);
-                    serde_json::to_writer(&mut bytes, &exported).map_err(|_| DeliveryProblem::Integrity.error())?;
-                    bytes.push(b'\n');
-                }
-                let sha256 = digest(&bytes);
-                let object = format!("payloads/{sha256}.ndjson");
-                let batch = BatchManifest {
-                    batch_id: batch_id(&manifest.capture.observation_id, *stream).unwrap(),
-                    stream: *stream,
-                    object: object.clone(),
-                    sha256,
-                    bytes: bytes.len() as u64,
-                    rows,
-                    delivery_required: stream.delivery_required(),
-                };
-                objects.insert(object, bytes);
-                Ok(batch)
-            })
-            .collect::<Result<Vec<_>>>()?;
-        manifest.validate()?;
-        Ok(Self { manifest, objects, fault: Mutex::new(Fault::None), object_reads: AtomicUsize::new(0) })
-    }
-}
-#[async_trait]
-impl RecoveryRead<NativeRange> for Recovery {
-    fn id(&self) -> &str {
-        RECOVERY_NAMESPACE_ID
-    }
-    async fn capture_manifest(&self, capture: &CaptureIdentity) -> Result<RangeManifest> {
-        if &self.manifest.capture != capture {
-            return Err(DeliveryProblem::NotReady.error());
-        }
-        Ok(self.manifest.clone())
-    }
-    async fn load(&self, id: &str) -> Result<RangeManifest> {
-        assert_eq!(id, self.manifest.range_id);
-        Ok(self.manifest.clone())
-    }
-    async fn open_object(&self, batch: &PayloadObject) -> Result<RecoveryReader> {
-        self.object_reads.fetch_add(1, Ordering::SeqCst);
-        let fault = *self.fault.lock().unwrap();
-        let mut bytes = self.objects.get(&batch.object).unwrap().clone();
-        match fault {
-            Fault::Corrupt => {
-                *bytes.last_mut().unwrap() = b' ';
-            }
-            Fault::Truncate => {
-                bytes.truncate(bytes.len() - 4);
-            }
-            _ => (),
-        }
-        Ok(Box::pin(Input { bytes, offset: 0, fault }))
+    fn references(source: &CollectionDescription, records: &[TelemetryRecord]) -> ReferenceCoverage {
+        records.iter().collect::<ObservationReferences>().coverage(true, Some(source))
     }
 }
 
-pub use culprit_evidence::analytical::test_support::Blobs;
+pub type ReadOnlyFixture = culprit_evidence::analytical::test_support::read_only::ReadOnlyFixture<NativeCases>;
+pub type Recovery = culprit_evidence::analytical::test_support::retained::Recovery<NativeCases>;
 
 pub fn interval_queries(destination: &str, schema: &str) -> Recovery {
     let source = queries::source();
@@ -1201,9 +989,6 @@ pub use derived_diagnoses::{
     derived_diagnosis_output, empty_derived_diagnosis_output, first_observation_evidence,
     unresolved_derived_diagnosis_output,
 };
-
-mod read_only;
-pub use read_only::{ReadOnlyFixture, ReadOnlyStore};
 
 mod mssql_schema_catalogs;
 pub use mssql_schema_catalogs::{MssqlSchemaCatalogCase, mssql_schema_catalog_evidence};

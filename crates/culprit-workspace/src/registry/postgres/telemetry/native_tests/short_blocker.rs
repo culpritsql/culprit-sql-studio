@@ -82,7 +82,12 @@ async fn sample_while_blocked(
         })
         .expect("one native wait under the default diagnostic policy");
     assert_eq!(focus.original.waiting_on_lock, Some(true));
-    assert!(!focus.original.conditions(&ActivityPolicy::default()).contains(&ActivityCondition::Blocked));
+    assert!(
+        !focus
+            .original
+            .conditions_for_engine(&ActivityPolicy::default(), &culprit_core::engine_ids::POSTGRES)
+            .contains(&ActivityCondition::Blocked)
+    );
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::focused_blocking(*focus),

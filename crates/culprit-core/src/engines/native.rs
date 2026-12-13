@@ -460,8 +460,7 @@ pub fn native_spec(engine: Engine) -> &'static dyn NativeEngineSpec {
 
 /// Dispatch source-native facts for a typed wire owner without reading its portable policy.
 pub(crate) fn native_spec_for_id(id: &crate::EngineId) -> &'static dyn NativeEngineSpec {
-    #[cfg(any(test, feature = "test-support"))]
-    super::lookup_observer::native();
+    culprit_model::record_native_lookup();
     use super::ids::*;
     if *id == MSSQL {
         &super::mssql::Mssql

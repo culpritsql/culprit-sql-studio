@@ -1,11 +1,11 @@
 //! Functional query/mapping correctness only. The Kusto emulator is never used for capacity or performance tests.
 pub(crate) mod query_helpers;
-use super::test_support;
-use super::test_support::Blobs;
-use super::test_support::Recovery;
 use async_trait::async_trait;
 use culprit_core::evidence::CommittedRange;
+use culprit_core::evidence::test_support;
+use culprit_core::evidence::test_support::Recovery;
 use culprit_core::{Result, telemetry::*};
+use culprit_evidence::analytical::test_support::Blobs;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_store_adx::catalog::SchemaCatalog;
 use culprit_store_adx::client;
@@ -211,7 +211,9 @@ async fn functional_contract_and_canonical_sets() {
     query_helpers::run(&emulator, &catalog).await;
     provider_incident_readback(&emulator, &catalog).await;
     shared_resource_scopes(&emulator, &catalog).await;
-    let first = Scenario::new(Recovery::new("adx:test", catalog.digest()), emulator.clone()).await;
+    let first =
+        Scenario::new(crate::adapter_conformance::sample_recovery("adx:test", catalog.digest()), emulator.clone())
+            .await;
     first.dispatch(&emulator).await;
     assert_eq!(emulator.count("CulpritResourceSamplesV2Rows", &first.range, false).await, 0);
     first.publish(&emulator).await;

@@ -1,4 +1,5 @@
 use super::*;
+use crate::reports::fixtures::ReportFixture;
 use culprit_core::{CounterRatioEntry, CounterRatioReport, MeasurementScope, Metric, SourceState, telemetry::*};
 
 fn report() -> Report {
@@ -7,7 +8,7 @@ fn report() -> Report {
         "/../../fixtures/mssql-demo.report.json"
     )))
     .unwrap();
-    report.set_counter_ratios(Some(Box::new(CounterRatioReport {
+    report.put_shared_fixture(culprit_core::SharedDetail::CounterRatios(Box::new(CounterRatioReport {
         source_state: Some(SourceState::Partial),
         source_reason: Some("private-native-failure-transcript".into()),
         read_complete: false,

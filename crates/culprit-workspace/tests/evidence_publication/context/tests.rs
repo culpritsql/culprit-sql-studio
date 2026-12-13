@@ -102,7 +102,7 @@ fn focused_source() -> CollectionDescription {
 
 #[tokio::test]
 async fn public_focus_context_keeps_exact_work_identity_without_private_target_or_original_payload() {
-    let catalog = PhysicalCatalog::<test_support::JsonProjection>::new().unwrap();
+    let catalog = PhysicalCatalog::<culprit_evidence::analytical::test_support::JsonProjection>::new().unwrap();
     let source = focused_source();
     let recovery = test_support::Recovery::capture("fixture:test", catalog.digest(), source.clone(), vec![], 240_000);
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
@@ -260,7 +260,7 @@ fn automatic_lineage_preserves_approval_identity_without_its_private_scope_or_sq
 
 #[tokio::test]
 async fn native_source_work_publication_and_capture_context_never_embed_private_reader_authority() {
-    let catalog = PhysicalCatalog::<test_support::JsonProjection>::new().unwrap();
+    let catalog = PhysicalCatalog::<culprit_evidence::analytical::test_support::JsonProjection>::new().unwrap();
     let (source, rows) = test_support::memory_failure_evidence();
     let mut recovery = test_support::Recovery::capture("fixture:test", catalog.digest(), source, rows, 240_001);
     let metrics = test_support::native_source_overhead_read_metrics();

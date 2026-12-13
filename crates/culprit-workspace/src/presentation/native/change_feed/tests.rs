@@ -1,4 +1,5 @@
 use super::*;
+use crate::reports::fixtures::ReportFixture;
 use culprit_core::evidence::test_support::ChangeFeedCase;
 use culprit_core::evidence::test_support::change_feed_evidence;
 use culprit_core::{t, telemetry::*};
@@ -49,7 +50,7 @@ fn change_feed_native_fields_are_escaped_and_fixed_entry_field_and_text_budgets_
         "/../../fixtures/mssql-demo.report.json"
     )))
     .unwrap();
-    scan.set_change_feed(Some(vec![r]));
+    scan.put_native_fixture(culprit_core::NativeDetail::ChangeFeed(vec![r]));
     assert!(crate::presentation::native::scan_markdown(&scan.sections).contains(&text));
 }
 

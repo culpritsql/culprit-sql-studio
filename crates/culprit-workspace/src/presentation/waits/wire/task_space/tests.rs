@@ -1,4 +1,5 @@
 use super::*;
+use crate::reports::fixtures::ReportFixture;
 use culprit_core::{SourceState, TaskAllocationActivity, TaskSpaceReport, telemetry::*};
 
 fn current(statement: DefinitionPayload) -> TaskSpaceCurrentRequest {
@@ -120,7 +121,7 @@ fn regular_waits_uses_the_same_projection_and_its_existing_entry_limit() {
         "/../../fixtures/mssql-demo.report.json"
     )))
     .unwrap();
-    report.set_task_space(Some(TaskSpaceReport {
+    report.put_native_fixture(culprit_core::NativeDetail::TaskSpace(Box::new(TaskSpaceReport {
         source_state: Some(SourceState::Partial),
         source_reason: None,
         title: "Native tasks".into(),
@@ -137,7 +138,7 @@ fn regular_waits_uses_the_same_projection_and_its_existing_entry_limit() {
                 ))))
             })
             .collect(),
-    }));
+    })));
     let value = crate::presentation::waits::wire::render_granted_fixture_report(&report).unwrap()["task_space"].clone();
     assert_eq!(value["entries_retained"], super::super::PARTICIPANT_ENTRIES + 1);
     assert_eq!(value["entries"].as_array().unwrap().len(), super::super::PARTICIPANT_ENTRIES);

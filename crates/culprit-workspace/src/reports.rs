@@ -24,6 +24,9 @@ mod storage;
 pub use history::SavedHistory;
 
 mod display;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub mod fixtures;
 pub use display::{DisplayReport, display};
 
 /// Check the actual client wire, including tag selection and the absence of stale flat fields.

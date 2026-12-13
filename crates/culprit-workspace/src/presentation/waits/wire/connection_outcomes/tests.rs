@@ -1,4 +1,5 @@
 use super::*;
+use crate::reports::fixtures::ReportFixture;
 use culprit_core::{
     ConnectionOutcomeObservation, ConnectionOutcomeSnapshot, DatabaseIdentity, MeasurementScope, telemetry::*,
 };
@@ -65,7 +66,7 @@ fn compact_output_rewords_current_raw_facts_and_keeps_exact_counts_coverage_and_
     let mut stale = culprit_core::analysis::connection_outcomes::explain_snapshot(&data.snapshot).unwrap().unwrap();
     stale.title = "stale-language-canary".into();
     stale.entries[0].metrics[0].display_value = Some("wrong-rounded-value".into());
-    data.set_connection_outcomes(Some(Box::new(stale)));
+    data.put_shared_fixture(culprit_core::SharedDetail::ConnectionOutcomes(Box::new(stale)));
     let mut response = json!({});
     attach(&mut response, &data).unwrap();
     let explained = &response["connection_outcomes"];
@@ -175,7 +176,7 @@ fn sharing_and_file_reanalysis_preserve_a_withheld_carrier_as_an_explicit_mcp_ga
         Some(culprit_core::t!("view.connection_outcomes.invalid"))
     );
     // A stale prepared view cannot replace the explicit gap in the current shared input.
-    reanalyzed.set_connection_outcomes(Some(Box::new(stale)));
+    reanalyzed.put_shared_fixture(culprit_core::SharedDetail::ConnectionOutcomes(Box::new(stale)));
     let response = crate::presentation::waits::wire::render_redacted_fixture_report(&reanalyzed).unwrap();
     assert_eq!(response["connection_outcomes_unavailable"], culprit_core::t!("view.connection_outcomes.invalid"));
     assert!(response.get("connection_outcomes").is_none());

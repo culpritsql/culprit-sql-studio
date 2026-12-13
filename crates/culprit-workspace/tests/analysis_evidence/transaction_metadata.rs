@@ -1,4 +1,4 @@
-use culprit_core::analysis::transaction_metadata::{SlruOriginal, compare_slru as compare};
+use culprit_core::analysis::transaction_metadata::{SlruOriginal, explain};
 use culprit_core::evidence::test_support;
 use culprit_core::evidence::test_support::TransactionMetadataSlruCase as Case;
 use culprit_core::{MeasurementScope, SourceState, telemetry::*};
@@ -60,6 +60,24 @@ fn inputs<'a>(before: &'a Original, after: &'a Original) -> [SlruOriginal<'a>; 2
         },
     ]
 }
+fn compare(
+    answer: &TransactionMetadataAnswer,
+    current: &Original,
+    originals: &[SlruOriginal<'_>],
+) -> culprit_model::Result<Vec<PostgresSlruChange>> {
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                culprit_core::facts::PostgresFact::PostgresTransactionMetadata(point),
+            )),
+        ..
+    }) = &current.row.record
+    else {
+        panic!("expected transaction metadata")
+    };
+    Ok(explain(answer, Some(point), originals)?.slru_changes)
+}
+
 fn field<'a>(change: &'a PostgresSlruChange, name: &str) -> &'a PostgresSlruCounterChange {
     let PostgresSlruChange::Observed { counters, .. } = change else { panic!("known interval") };
     counters.iter().find(|counter| counter.native_name == name).unwrap()
@@ -68,7 +86,7 @@ fn field<'a>(change: &'a PostgresSlruChange, name: &str) -> &'a PostgresSlruCoun
 fn same_reset_native_bigints_keep_three_shared_families_exact_clocks_zero_and_partial_source_separate() {
     for case in [Case::Continued, Case::Partial, Case::Zero, Case::LatePoint] {
         let (answer, before, after) = pair(case);
-        let report = compare(&answer, &inputs(&before, &after)).unwrap();
+        let report = compare(&answer, &after, &inputs(&before, &after)).unwrap();
         assert_eq!(report.len(), 3);
         for row in &report {
             let PostgresSlruChange::Observed {
@@ -114,7 +132,7 @@ fn unknown_changed_submicrosecond_and_future_resets_never_borrow_other_slru_fami
         (Case::ResetAfterPoint, PostgresSlruChangeGap::ResetClock),
     ] {
         let (answer, before, after) = pair(case);
-        let changes = compare(&answer, &inputs(&before, &after)).unwrap();
+        let changes = compare(&answer, &after, &inputs(&before, &after)).unwrap();
         assert_eq!(changes[0], PostgresSlruChange::Unavailable { kind: PostgresSlruKind::Subtransaction, reason: gap });
         assert!(matches!(changes[1], PostgresSlruChange::Observed { kind: PostgresSlruKind::MultiXactMember, .. }));
         assert!(matches!(changes[2], PostgresSlruChange::Observed { kind: PostgresSlruKind::MultiXactOffset, .. }));
@@ -124,7 +142,7 @@ fn unknown_changed_submicrosecond_and_future_resets_never_borrow_other_slru_fami
 fn missing_or_decreased_counter_is_not_zero_or_an_inferred_reset_and_other_fields_stay_observed() {
     for case in [Case::MissingCounter, Case::Decreased] {
         let (answer, before, after) = pair(case);
-        let changes = compare(&answer, &inputs(&before, &after)).unwrap();
+        let changes = compare(&answer, &after, &inputs(&before, &after)).unwrap();
         assert_eq!(field(&changes[0], "blks_read").change, None);
         assert_eq!(field(&changes[0], "blks_hit").change.as_deref(), Some("7"));
         assert_eq!(field(&changes[1], "blks_read").change.as_deref(), Some("2"));
@@ -139,7 +157,7 @@ fn foreign_member_restart_role_and_overlapping_clocks_withhold_comparison_withou
         (Case::Overlapping, PostgresSlruChangeGap::UnorderedClocks),
     ] {
         let (answer, before, after) = pair(case);
-        let changes = compare(&answer, &inputs(&before, &after)).unwrap();
+        let changes = compare(&answer, &after, &inputs(&before, &after)).unwrap();
         assert!(
             changes.iter().all(|change| matches!(change,PostgresSlruChange::Unavailable{reason,..} if *reason==gap))
         );
@@ -149,12 +167,12 @@ fn foreign_member_restart_role_and_overlapping_clocks_withhold_comparison_withou
 fn one_point_ambiguous_clock_and_unread_body_do_not_invent_an_interval_or_choose_a_convenient_reset() {
     let (answer, before, after) = pair(Case::Continued);
     let mut selected = inputs(&before, &after);
-    assert!(compare(&answer, &selected[1..]).unwrap().iter().all(|change| matches!(
+    assert!(compare(&answer, &after, &selected[1..]).unwrap().iter().all(|change| matches!(
         change,
         PostgresSlruChange::Unavailable { reason: PostgresSlruChangeGap::MissingPoint, .. }
     )));
     selected[0].read_complete = false;
-    assert!(compare(&answer, &selected).unwrap().iter().all(|change| matches!(
+    assert!(compare(&answer, &after, &selected).unwrap().iter().all(|change| matches!(
         change,
         PostgresSlruChange::Unavailable { reason: PostgresSlruChangeGap::UnreadBody, .. }
     )));
@@ -166,7 +184,7 @@ fn one_point_ambiguous_clock_and_unread_body_do_not_invent_an_interval_or_choose
         record: &clone.row.record,
         read_complete: true,
     });
-    assert!(compare(&answer, &selected).unwrap().iter().all(|change| matches!(
+    assert!(compare(&answer, &after, &selected).unwrap().iter().all(|change| matches!(
         change,
         PostgresSlruChange::Unavailable { reason: PostgresSlruChangeGap::AmbiguousPoint, .. }
     )));
@@ -185,7 +203,7 @@ fn edited_row_or_source_cannot_borrow_a_canonical_endpoint_reference() {
         panic!()
     };
     point.slrus[0].blocks_read = Some("39".into());
-    assert!(compare(&answer, &inputs(&before, &after)).is_err());
+    assert!(compare(&answer, &after, &inputs(&before, &after)).is_err());
 }
 
 #[test]
@@ -196,5 +214,5 @@ fn serialized_answer_cannot_relabel_its_actual_native_result_context() {
         *epoch = Some("forged-native-process".into());
     }
     assert!(answer.is_valid(), "structural summary alone is not actual original evidence");
-    assert!(compare(&answer, &inputs(&before, &after)).is_err());
+    assert!(compare(&answer, &after, &inputs(&before, &after)).is_err());
 }

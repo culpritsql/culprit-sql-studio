@@ -1,7 +1,8 @@
 use crate::{
     Error, Report, ReportEvidence, ResolvedSnapshot, SnapshotDraft as Snapshot,
-    engines::{EngineRefusal, ResolvedReport, ValueAdmissionError, lookup_observer::observe},
+    engines::{EngineRefusal, ResolvedReport, ValueAdmissionError},
 };
+use culprit_model::lookup_observer::observe;
 
 fn sqlite() -> Snapshot {
     serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap()
@@ -90,24 +91,27 @@ fn report_admission_applies_identity_rule_to_each_snapshot_root() {
 fn report_admission_checks_snapshot_and_section_identity_before_policy() {
     let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
     let mut report = sqlite_report_with_evidence();
-    report.set_generic(vec![culprit_model::GenericSection {
-        header: culprit_model::SectionHeader {
-            id: culprit_mssql::suspect_pages::SOURCE.into(),
-            title: crate::LocalizedText::raw(""),
-            provenance: culprit_model::SectionProvenance {
-                engine: crate::engine_ids::MSSQL,
-                scan_id: Some(report.snapshot.id.clone()),
-                database: None,
-                taken_at: crate::UtcInstant::parse(&report.snapshot.taken_at).unwrap(),
+    report
+        .sections
+        .contribute(culprit_model::GenericSection {
+            header: culprit_model::SectionHeader {
+                id: culprit_mssql::suspect_pages::SOURCE.into(),
+                title: crate::LocalizedText::raw(""),
+                provenance: culprit_model::SectionProvenance {
+                    engine: crate::engine_ids::MSSQL,
+                    scan_id: Some(report.snapshot.id.clone()),
+                    database: None,
+                    taken_at: crate::UtcInstant::parse(&report.snapshot.taken_at).unwrap(),
+                },
+                status: culprit_model::SectionStatus::Unavailable,
+                sources: Vec::new(),
+                observed_rows: None,
+                unavailable_reasons: Vec::new(),
+                limitations: Vec::new(),
             },
-            status: culprit_model::SectionStatus::Unavailable,
-            sources: Vec::new(),
-            observed_rows: None,
-            unavailable_reasons: Vec::new(),
-            limitations: Vec::new(),
-        },
-        body: Default::default(),
-    }]);
+            body: Default::default(),
+        })
+        .unwrap();
     assert_eq!(roster.admit_value(&report), Err(ValueAdmissionError::InvalidValue));
     assert_eq!(ResolvedReport::resolve(&report, &roster).err(), Some(EngineRefusal::InvalidSource));
 

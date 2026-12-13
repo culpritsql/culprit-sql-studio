@@ -183,7 +183,10 @@ async fn a_real_sealed_qualified_parent_defers_cost_then_a_single_explicit_closu
         "the metadata baseline does not measure wait duration"
     );
     assert!(
-        focus.original.conditions(&ActivityPolicy::default()).is_empty(),
+        focus
+            .original
+            .conditions_for_engine(&ActivityPolicy::default(), &culprit_core::engine_ids::POSTGRES)
+            .is_empty(),
         "a request age is not a measured lock-wait age"
     );
     let original_evidence = harness.outbox.diagnostic_evidence(&focus.parent).await.unwrap();

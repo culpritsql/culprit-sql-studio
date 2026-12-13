@@ -1,6 +1,8 @@
 //! Engine-free transport and analytical projection doubles.
 mod capture;
 mod projection;
+pub mod read_only;
+pub mod retained;
 pub use capture::{FixtureDomain, FixtureRecovery, FixtureRow, FixtureSource};
 pub use projection::JsonProjection;
 

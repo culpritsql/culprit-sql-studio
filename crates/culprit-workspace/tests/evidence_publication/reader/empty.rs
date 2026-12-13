@@ -109,7 +109,7 @@ async fn empty_capture(
     assert_eq!(range.manifest().batches.len(), 1);
     assert!(range.manifest().batches[0].rows.is_empty());
     assert!(range.manifest().batches[0].delivery_required);
-    *recovery.fault.lock().unwrap() = test_support::Fault::Stall;
+    *recovery.fault.lock().unwrap() = culprit_evidence::analytical::test_support::retained::Fault::Stall;
     let publication = if published {
         vec![catalog.publication().project(&publication::input(catalog.as_ref(), &range).unwrap()).unwrap()]
     } else {
@@ -117,7 +117,7 @@ async fn empty_capture(
     };
     let reader = EvidenceReader::new(
         Arc::new(EmptyStore { catalog, publication }),
-        Arc::new(ProjectionIndexes::new(Arc::new(test_support::Blobs::default()))),
+        Arc::new(ProjectionIndexes::new(Arc::new(culprit_evidence::analytical::test_support::Blobs::default()))),
     );
     let result = reader.read_capture(&range, families, EvidenceReadBudget::default(), None).await.unwrap();
     assert_eq!(result.source(), &source);

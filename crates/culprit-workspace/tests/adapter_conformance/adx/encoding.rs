@@ -1,4 +1,7 @@
-use super::test_support::{Blobs, Fault, Queries, Recovery};
+use super::test_support::Queries;
+use culprit_core::evidence::test_support::Recovery;
+use culprit_evidence::analytical::test_support::Blobs;
+use culprit_evidence::analytical::test_support::retained::Fault;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_store_adx::catalog::SchemaCatalog;
 use culprit_workspace::collector::analytical::encoding::{BatchEncoder, TEMP_PREFIX};
@@ -47,7 +50,7 @@ impl culprit_evidence::delivery::object_store::transport::ObjectTransport for He
 #[tokio::test]
 async fn cancelling_ready_dispatch_retains_the_projection_until_the_transport_finishes() {
     let catalog = Arc::new(SchemaCatalog::new().unwrap());
-    let recovery = Arc::new(Recovery::new("adx:test", catalog.digest()));
+    let recovery = Arc::new(crate::adapter_conformance::sample_recovery("adx:test", catalog.digest()));
     let range = reopen(recovery.as_ref(), &recovery.manifest.range_id).await.unwrap();
     let scratch = tempfile::tempdir().unwrap();
     let encoder = BatchEncoder::new(
@@ -105,7 +108,7 @@ fn scratch_files(directory: &Path) -> usize {
 async fn only_complete_verified_recovery_can_create_indexes_and_ready_objects_and_redrive_emits_fresh_names() {
     let temp = tempfile::tempdir().unwrap();
     let catalog = Arc::new(SchemaCatalog::new().unwrap());
-    let recovery = Arc::new(Recovery::new("adx:test", catalog.digest()));
+    let recovery = Arc::new(crate::adapter_conformance::sample_recovery("adx:test", catalog.digest()));
     let range = reopen(recovery.as_ref(), &recovery.manifest.range_id).await.unwrap();
     let blobs = Arc::new(Blobs::default());
     let dispatcher = crate::adapter_conformance::adx::test_support::event_grid_sink(
@@ -162,7 +165,7 @@ async fn scratch_ownership_survives_encoder_drop_until_the_encoded_batch_is_rele
  {
     let temp = tempfile::tempdir().unwrap();
     let catalog = Arc::new(SchemaCatalog::new().unwrap());
-    let recovery = Arc::new(Recovery::new("adx:test", catalog.digest()));
+    let recovery = Arc::new(crate::adapter_conformance::sample_recovery("adx:test", catalog.digest()));
     let range = reopen(recovery.as_ref(), &recovery.manifest.range_id).await.unwrap();
     std::fs::write(temp.path().join(format!("{TEMP_PREFIX}abandoned")), b"abandoned").unwrap();
     let encoder = BatchEncoder::new(
@@ -191,8 +194,8 @@ async fn scratch_ownership_survives_encoder_drop_until_the_encoded_batch_is_rele
 async fn provider_neutral_query_contracts_encode_through_verified_recovery_without_sql_server_fields() {
     let catalog = Arc::new(SchemaCatalog::new().unwrap());
     for recovery in [
-        crate::adapter_conformance::adx::test_support::interval_queries("adx:test", catalog.digest()),
-        crate::adapter_conformance::adx::test_support::cumulative_queries("adx:test", catalog.digest()),
+        culprit_core::evidence::test_support::interval_queries("adx:test", catalog.digest()),
+        culprit_core::evidence::test_support::cumulative_queries("adx:test", catalog.digest()),
     ] {
         let temp = tempfile::tempdir().unwrap();
         let recovery = Arc::new(recovery);

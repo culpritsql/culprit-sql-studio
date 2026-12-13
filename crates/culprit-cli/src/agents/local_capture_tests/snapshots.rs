@@ -7,6 +7,7 @@ use culprit_core::evidence::test_support::performance_counter_evidence;
 use culprit_model::SensitiveKind;
 use culprit_workspace::LocalCaptureAnalysisKind;
 use culprit_workspace::collector::analytical::test_support::local_snapshot_evidence_cases;
+use culprit_workspace::reports::fixtures::ReportFixture;
 use culprit_workspace::{
     AuthorizedLocalCaptureRequest, AuthorizedLocalCaptureScope, LocalCaptureIdsTask, LocalCaptureReader,
     LocalCaptureRequest, LocalCaptureTask,

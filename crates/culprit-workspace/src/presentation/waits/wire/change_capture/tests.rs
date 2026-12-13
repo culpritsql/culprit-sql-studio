@@ -1,4 +1,5 @@
 use super::*;
+use crate::reports::fixtures::ReportFixture;
 use culprit_core::evidence::test_support::{CdcCase, cdc_evidence};
 use culprit_core::{
     Report, SourceState,
@@ -14,7 +15,7 @@ fn scan() -> Report {
 #[test]
 fn withdrawn_history_retains_unknown_scope_without_fabricated_bounds_or_references() {
     let mut scan = scan();
-    scan.set_change_feed(Some(vec![ChangeFeedReport {
+    scan.put_native_fixture(culprit_core::NativeDetail::ChangeFeed(vec![ChangeFeedReport {
         title: "History".into(),
         summary: "Unavailable".into(),
         source_state: SourceState::Unavailable,
@@ -48,7 +49,7 @@ fn compact_fields_remain_nullable_bounded_and_independent_of_private_observation
     };
     let (source, _) = cdc_evidence(CdcCase::ErrorAndProgress);
     let mut scan = scan();
-    scan.set_cdc(Some(vec![CdcReport {
+    scan.put_native_fixture(culprit_core::NativeDetail::Cdc(vec![CdcReport {
         title: "History".into(),
         summary: "Recorded".into(),
         source_state: SourceState::Partial,
@@ -96,8 +97,10 @@ fn the_explicit_family_group_preserves_absent_and_empty_children_without_legacy_
     let roster = culprit_portable_roster::builtin_roster();
     let engine = roster.require(&snapshot.server.engine).unwrap();
     let mut report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, engine).unwrap();
-    report.set_cdc(Some(vec![]));
-    report.set_change_feed(None);
+    report.put_native_fixture(culprit_core::NativeDetail::Cdc(vec![]));
+    report.sections.retain_mut(|s| {
+        !matches!(s, culprit_core::ReportSection::Native { detail: culprit_core::NativeDetail::ChangeFeed(_), .. })
+    });
     let mut response = json!({});
     let engine = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
     super::super::write_prepared(&mut response, &report.sections, SqlDisclosure::redacted(engine));
@@ -124,7 +127,7 @@ fn redacted_change_capture_masks_identities_and_withholds_free_text_while_keepin
     };
     let (source, _) = cdc_evidence(CdcCase::ErrorAndProgress);
     let mut scan = scan();
-    scan.set_cdc(Some(vec![CdcReport {
+    scan.put_native_fixture(culprit_core::NativeDetail::Cdc(vec![CdcReport {
         title: "History".into(),
         summary: "Recorded".into(),
         source_state: SourceState::Partial,

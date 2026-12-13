@@ -1,4 +1,5 @@
 use super::*;
+use crate::reports::fixtures::ReportFixture;
 use culprit_core::{
     CompilerAdmissionReport, CompilerGatewayExplanation, CompilerWaiterExplanation, SourceState, t, telemetry::*,
 };
@@ -52,7 +53,7 @@ fn data() -> Report {
             )],
         }),
     );
-    data.set_compiler_admission(Some(CompilerAdmissionReport {
+    data.put_native_fixture(culprit_core::NativeDetail::CompilerAdmission(Box::new(CompilerAdmissionReport {
         source_state: Some(SourceState::Partial),
         source_reason: Some("Synthetic partial native gateway read.".into()),
         title: t!("view.compiler_admission.title"),
@@ -77,7 +78,7 @@ fn data() -> Report {
                 explanation: "Active: 1; configured limit: 4; waiting: 9007199254740993.".into(),
             })
             .collect(),
-    }));
+    })));
     data
 }
 
@@ -117,7 +118,7 @@ fn empty_partial_and_unavailable_compiler_reads_keep_their_original_coverage_in_
         original.source_state = Some(state);
         original.waiters.clear();
         original.gateways.clear();
-        data.set_compiler_admission(Some(original));
+        data.put_native_fixture(culprit_core::NativeDetail::CompilerAdmission(Box::new(original)));
         let value = render_redacted_fixture_report(&data).unwrap();
         assert_eq!(value["compiler_admission"]["source_state"], serde_json::to_value(state).unwrap());
         assert_eq!(value["compiler_admission"]["waiters_retained"], 0);

@@ -1,4 +1,5 @@
 use super::*;
+use crate::reports::fixtures::ReportFixture;
 use culprit_core::{
     MeasurementScope, Metric, PerformanceCounterAvailability, PerformanceCounterEntry, PerformanceCounterReport,
     ResetMarker, SourceState, telemetry::*,
@@ -10,7 +11,7 @@ fn saved_report() -> Report {
         "/../../fixtures/mssql-demo.report.json"
     )))
     .unwrap();
-    report.set_performance_counters(vec![PerformanceCounterReport {
+    report.put_native_fixture(culprit_core::NativeDetail::PerformanceCounters(vec![PerformanceCounterReport {
         population: culprit_core::PerformanceCounterPopulation::SharedServer,
         native_database_id: None,
         database: None,
@@ -54,7 +55,7 @@ fn saved_report() -> Report {
                 explanation: "not pressure".into(),
             })
             .collect(),
-    }]);
+    }]));
     report
 }
 
@@ -74,7 +75,7 @@ fn compact_output_keeps_counts_and_exact_display_text_without_native_labels_or_r
     assert!(text.contains("9007199254740993 KiB"));
     assert!(!text.contains("private-native"));
     assert!(!text.contains("native_type"));
-    report.set_performance_counters(Vec::new());
+    report.put_native_fixture(culprit_core::NativeDetail::PerformanceCounters(Vec::new()));
     report.snapshot.record_unavailable_evidence(
         culprit_core::source_id::PERFORMANCE_COUNTERS,
         culprit_core::message!("view.performance_counters.invalid"),
@@ -101,7 +102,7 @@ fn saved_counter_collection_keeps_independent_qualifications_and_withdrawn_selec
     selected.entries.clear();
     let mut both = report.sections.performance_counters().unwrap_or_default().to_vec();
     both.push(selected);
-    report.set_performance_counters(both);
+    report.put_native_fixture(culprit_core::NativeDetail::PerformanceCounters(both));
     let mut response = json!({});
     attach(&mut response, &report);
     let populations = response["performance_counters"].as_array().unwrap();
@@ -120,8 +121,7 @@ fn saved_counter_collection_keeps_independent_qualifications_and_withdrawn_selec
 
 #[test]
 fn selected_report_read_bounds_survive_compact_projection_without_native_owner_proof() {
-    let mut report = saved_report();
-    let counters = &mut report.sections.performance_counters_mut().unwrap()[0];
+    let mut counters = saved_report().sections.performance_counters().unwrap()[0].clone();
     counters.population = culprit_core::PerformanceCounterPopulation::SelectedDatabase;
     counters.database = Some("original-database".into());
     counters.native_database_id = Some("7".into());
@@ -141,7 +141,7 @@ fn selected_report_read_bounds_survive_compact_projection_without_native_owner_p
             database_writable: Some(true),
         }),
     });
-    let value = value(counters);
+    let value = value(&counters);
     assert_eq!(value["population"], "selected-database");
     assert_eq!(value["database"], "original-database");
     assert_eq!(value["read_bounds"]["observed_from"], "2020-01-01T12:00:00Z");

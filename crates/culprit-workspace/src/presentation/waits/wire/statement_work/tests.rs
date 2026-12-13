@@ -1,4 +1,5 @@
 use super::*;
+use crate::reports::fixtures::ReportFixture;
 use culprit_core::telemetry::StatementCounterEvidence as _;
 use culprit_core::{
     DatabaseIdentity, ErrorCode, MeasurementScope, Metric, SourceState, StatementWorkReport, telemetry::*,
@@ -101,7 +102,7 @@ fn install(data: &mut Report, native: StatementCounterSnapshot) {
             }
         })
         .collect();
-    data.set_statement_work(Some(Box::new(StatementWorkReport {
+    data.put_shared_fixture(culprit_core::SharedDetail::StatementWork(Box::new(StatementWorkReport {
         source: native.source.clone(),
         context: native.context.clone(),
         source_state: Some(native.coverage.state),
@@ -219,16 +220,29 @@ fn a_withheld_or_mismatched_view_is_explicitly_unavailable_and_never_dumps_nativ
     for change in ["withheld", "source", "clock"] {
         let mut data = data(1);
         match change {
-            "withheld" => data.set_statement_work(None),
+            "withheld" => data.sections.retain_mut(|s| {
+                !matches!(
+                    s,
+                    culprit_core::ReportSection::Shared { detail: culprit_core::SharedDetail::StatementWork(_), .. }
+                )
+            }),
             "source" => {
                 let mut unrelated = data.sections.statement_work().unwrap().clone();
                 unrelated.source = "unrelated-native-source".into();
-                data.set_statement_work(Some(Box::new(unrelated)));
+                data.put_shared_fixture(culprit_core::SharedDetail::StatementWork(Box::new(unrelated)));
             }
-            _ => {
-                data.sections.statement_work_mut().unwrap().context.as_mut().unwrap().observed_until =
-                    "2020-01-01T12:00:02Z".into()
-            }
+            _ => data.edit_fixture(
+                |s| match s {
+                    culprit_core::ReportSection::Shared {
+                        detail: culprit_core::SharedDetail::StatementWork(value),
+                        ..
+                    } => Some(value),
+                    _ => None,
+                },
+                |detail| {
+                    detail.context.as_mut().unwrap().observed_until = "2020-01-01T12:00:02Z".into();
+                },
+            ),
         }
         let value = super::super::render_granted_fixture_report(&data).unwrap();
         assert!(value.get("statement_work").is_none());

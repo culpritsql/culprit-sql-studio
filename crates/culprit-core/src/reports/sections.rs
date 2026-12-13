@@ -6,8 +6,6 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod coverage;
-#[cfg(any(test, feature = "test-support"))]
-mod fixtures;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, TS, crate::EngineOwners)]
 #[ts(export)]
@@ -62,7 +60,8 @@ impl ReportSection {
 }
 
 impl SnapshotDraft {
-    pub(crate) fn section_origin(&self) -> Result<SectionProvenance> {
+    /// Common provenance for sections contributed to this scan.
+    pub fn section_origin(&self) -> Result<SectionProvenance> {
         Ok(SectionProvenance {
             engine: self.server.engine.clone(),
             scan_id: Some(self.id.clone()),
@@ -119,7 +118,8 @@ impl SectionSet {
         self.insert(ReportSection::Generic(Box::new(value)))
     }
 
-    pub(crate) fn insert(&mut self, section: ReportSection) -> Result<()> {
+    /// Admit a contribution only if its declaration, coverage and identifier agree.
+    pub fn insert(&mut self, section: ReportSection) -> Result<()> {
         if !section.matches_declaration() || self.iter().any(|existing| existing.declared_id() == section.declared_id())
         {
             return Err(culprit_model::EngineRefusal::InvalidSource.into());

@@ -6,6 +6,7 @@ use culprit_core::{MeasurementScope, SourceState, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_workspace::collected_resources;
+use culprit_workspace::reports::fixtures::ReportFixture;
 
 #[tokio::test]
 async fn original_governor_counters_keep_native_group_pool_ids_without_database_ownership_or_cooked_rates() {
@@ -248,7 +249,7 @@ async fn public_report_display_keeps_a_counter_collection_and_present_exact_text
     };
     let missing = serde_json::to_value(culprit_workspace::reports::display(&report)).unwrap();
     assert!(culprit_workspace::reports::displayed_detail(&missing, "native", "performance_counters").is_none());
-    report.set_performance_counters(Vec::new());
+    report.put_native_fixture(culprit_core::NativeDetail::PerformanceCounters(Vec::new()));
     let empty = serde_json::to_value(culprit_workspace::reports::display(&report)).unwrap();
     assert_eq!(
         culprit_workspace::reports::displayed_detail(&empty, "native", "performance_counters"),
@@ -257,11 +258,11 @@ async fn public_report_display_keeps_a_counter_collection_and_present_exact_text
     let (source, records) = test_support::performance_counter_evidence(PerformanceCounterCase::Exact);
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-    report.set_performance_counters(vec![
+    report.put_native_fixture(culprit_core::NativeDetail::PerformanceCounters(vec![
         *collected_resources::performance_counters_in(&capture, &culprit_portable_roster::builtin_roster())
             .unwrap()
             .report,
-    ]);
+    ]));
     let display = serde_json::to_value(culprit_workspace::reports::display(&report)).unwrap();
     assert_eq!(
         culprit_workspace::reports::displayed_detail(&display, "native", "performance_counters").unwrap()[0]["entries"]

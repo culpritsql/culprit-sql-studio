@@ -11,7 +11,7 @@ async fn compiler_publication_preserves_coverage_and_safe_approval_without_origi
         );
     assert!(fixture.intent.is_valid());
     let (source, records) = test_support::compiler_admission_evidence();
-    let catalog = PhysicalCatalog::<test_support::JsonProjection>::new().unwrap();
+    let catalog = PhysicalCatalog::<culprit_evidence::analytical::test_support::JsonProjection>::new().unwrap();
     let mut recovery =
         test_support::Recovery::capture("fixture:test", catalog.digest(), source.clone(), records, 240_001);
     recovery.manifest.investigation = Some(DiagnosticInvestigationLineage::from_intent(&fixture.intent).unwrap());
@@ -73,7 +73,7 @@ async fn compiler_publication_preserves_coverage_and_safe_approval_without_origi
 async fn another_valid_compiler_question_cannot_reuse_the_sealed_investigation_owner() {
     let fixture = test_support::compiler_admission_investigation_fixture();
     let (source, records) = test_support::compiler_admission_evidence();
-    let catalog = PhysicalCatalog::<test_support::JsonProjection>::new().unwrap();
+    let catalog = PhysicalCatalog::<culprit_evidence::analytical::test_support::JsonProjection>::new().unwrap();
     let mut recovery = test_support::Recovery::capture("fixture:test", catalog.digest(), source, records, 240_001);
     recovery.manifest.investigation = Some(DiagnosticInvestigationLineage::from_intent(&fixture.intent).unwrap());
     let SourceObservation::Snapshot {

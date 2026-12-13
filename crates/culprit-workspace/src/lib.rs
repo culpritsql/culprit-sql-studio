@@ -1146,9 +1146,9 @@ pub fn apply_sql_fixes_in(snapshot: &culprit_core::ResolvedSnapshot<'_>, sql: &s
     culprit_core::analysis::apply_sql_fixes_in(snapshot.wire(), sql, engine, plans)
 }
 
-#[cfg(test)]
-#[path = "../tests/support/admission.rs"]
-mod fixture_admission;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub mod fixture_admission;
 
 #[cfg(all(test, feature = "evidence"))]
 pub(crate) fn capture_fixture_roster() -> std::sync::Arc<culprit_core::Roster> {

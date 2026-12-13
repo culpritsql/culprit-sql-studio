@@ -1,7 +1,7 @@
 use culprit_core::evidence::test_support;
-use culprit_core::evidence::test_support::Fault;
 use culprit_core::evidence::test_support::Recovery;
 use culprit_core::telemetry::*;
+use culprit_evidence::analytical::test_support::retained::Fault;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_model::ErrorDetail;
 use std::sync::atomic::Ordering;
@@ -12,7 +12,7 @@ fn foreign_population_binding(empty: bool) -> Recovery {
     let mut recovery =
         Recovery::capture("header-admission-fixture", fixture.contract.schema_digest(), source, records, 42);
     if empty {
-        recovery.make_empty();
+        recovery.clear_batches();
     }
     recovery.manifest.validate().unwrap();
     assert_eq!(recovery.manifest.batches.iter().all(|batch| batch.rows.is_empty()), empty);

@@ -195,7 +195,10 @@ async fn a_native_lock_point_at_forty_seconds_needs_neither_an_owner_walk_nor_an
     assert!(row.wait.as_ref().unwrap().elapsed_ms.is_none());
     assert!(row.wait.as_ref().unwrap().owners.is_empty());
     assert_eq!(row.blocking_status, ActivityBlockingStatus::Unknown);
-    assert!(!row.conditions(&ActivityPolicy::default()).contains(&ActivityCondition::Blocked));
+    assert!(
+        !row.conditions_for_engine(&ActivityPolicy::default(), &culprit_core::engine_ids::POSTGRES)
+            .contains(&ActivityCondition::Blocked)
+    );
     assert_eq!(reader.calls.len(), 5);
     assert!(reader.calls.iter().all(|(sql, _)| !sql.contains("pg_blocking_pids")
         && !sql.contains("pg_locks")

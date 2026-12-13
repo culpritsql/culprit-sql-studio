@@ -151,7 +151,8 @@ fn observe(
 
 #[test]
 fn client_output_episode_uses_the_producer_source_owner() {
-    use crate::engines::{ValueAdmissionError, lookup_observer::observe_policy as observe_lookups};
+    use crate::engines::ValueAdmissionError;
+    use culprit_model::lookup_observer::observe_policy as observe_lookups;
 
     for (engine, port, native_wait) in [
         (crate::engine_ids::POSTGRES, 5432, "Client: ClientWrite"),
@@ -187,7 +188,8 @@ fn client_output_episode(engine: EngineId, port: u16, native_wait: &str) -> Diag
 
 #[test]
 fn client_output_malformed_revision_never_resolves_or_selects_native_policy() {
-    use crate::engines::{ValueAdmissionError, lookup_observer::observe_policy as observe_lookups};
+    use crate::engines::ValueAdmissionError;
+    use culprit_model::lookup_observer::observe_policy as observe_lookups;
 
     let mut episode = client_output_episode(crate::engine_ids::POSTGRES, 5432, "Client: ClientWrite");
     episode.revision = "0".into();
@@ -206,7 +208,8 @@ fn client_output_malformed_revision_never_resolves_or_selects_native_policy() {
 
 #[test]
 fn client_output_requires_the_activity_population_and_its_receipt_scope() {
-    use crate::engines::{ValueAdmissionError, lookup_observer::observe_policy as observe_lookups};
+    use crate::engines::ValueAdmissionError;
+    use culprit_model::lookup_observer::observe_policy as observe_lookups;
 
     let original = client_output_episode(crate::engine_ids::MSSQL, 1433, "ASYNC_NETWORK_IO");
     let mut cleanup = original.clone();
@@ -234,7 +237,8 @@ fn client_output_requires_the_activity_population_and_its_receipt_scope() {
 
 #[test]
 fn client_output_requires_a_producer_even_for_a_well_formed_activity_envelope() {
-    use crate::engines::{ValueAdmissionError, lookup_observer::observe_policy as observe_lookups};
+    use crate::engines::ValueAdmissionError;
+    use culprit_model::lookup_observer::observe_policy as observe_lookups;
 
     let mut episode = client_output_episode(crate::engine_ids::POSTGRES, 5432, "Client: ClientWrite");
     episode.scope.target = DatabaseIdentity::file(crate::engine_ids::SQLITE, "app", "/sample/app.db".into()).into();

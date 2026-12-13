@@ -1,9 +1,11 @@
-use super::test_support::{Blobs, Queries, Recovery, Reply};
+use super::test_support::{Queries, Reply};
 use async_trait::async_trait;
 use culprit_core::evidence::CommittedRange;
 use culprit_core::evidence::NativeRange;
+use culprit_core::evidence::test_support::Recovery;
 use culprit_evidence::analytical::indexes::ProjectionIndexes;
 use culprit_evidence::analytical::receipts::ReceiptReader;
+use culprit_evidence::analytical::test_support::Blobs;
 use culprit_evidence::delivery::receipts::ReceiptPage;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_model::Result;
@@ -24,7 +26,7 @@ struct Fixture {
 impl Fixture {
     async fn new() -> Self {
         let catalog = SchemaCatalog::new().unwrap();
-        Self::from_recovery(Recovery::new("adx:test", catalog.digest())).await
+        Self::from_recovery(crate::adapter_conformance::sample_recovery("adx:test", catalog.digest())).await
     }
     async fn from_recovery(recovery: Recovery) -> Self {
         let temp = tempfile::tempdir().unwrap();
