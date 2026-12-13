@@ -11,7 +11,7 @@ use culprit_model::{
     workload::{QueryStat, StatementOrigin, StatementWorkBaseline},
 };
 use culprit_protocol::{
-    DiagnosticEvidenceRef, NativeReadContext, StatementCounterRow, StatementCounterSample, StatementQueryMetrics,
+    NativeReadContext, StatementCounterRow, StatementCounterSample, StatementQueryMetrics,
     query_definitions::QueryDefinition,
 };
 use std::collections::BTreeMap;
@@ -73,7 +73,7 @@ pub struct DeltaWindow {
     pub(super) from: String,
     pub(super) until: String,
     pub(super) hours: f64,
-    pub(super) samples: BTreeMap<EntryKey, (StatementCounterSample, Option<DiagnosticEvidenceRef>)>,
+    pub(super) samples: BTreeMap<EntryKey, (StatementCounterSample, Option<usize>)>,
 }
 
 const MAX_COST_COMPARISON_HOURS: f64 = 1.0;
@@ -119,12 +119,7 @@ impl<'a> CounterPoint<'a> {
         Some(Self { owner, context, rows })
     }
 
-    pub fn interval_until(
-        self,
-        later: CounterPoint<'_>,
-        definitions: &Definitions<'_>,
-        reference: impl Fn(usize) -> Result<DiagnosticEvidenceRef>,
-    ) -> Result<Option<DeltaWindow>> {
+    pub fn interval_until(self, later: CounterPoint<'_>, definitions: &Definitions<'_>) -> Result<Option<DeltaWindow>> {
         let earlier_ctx = self.context;
         let primary_ctx = later.context;
         let primary_rows = later.rows;
@@ -171,7 +166,7 @@ impl<'a> CounterPoint<'a> {
                 let Some(differenced) = difference_sample(before, row.sample) else {
                     return Ok(None);
                 };
-                samples.insert(key, (differenced, Some(reference(earlier_pos)?)));
+                samples.insert(key, (differenced, Some(earlier_pos)));
             } else {
                 let Some(since) = row.sample.identity.qualifiers.get("stats_since") else { return Ok(None) };
                 if parse_utc_instant(since)? < earlier_from {
@@ -192,12 +187,8 @@ impl<'a> CounterPoint<'a> {
 }
 
 impl DeltaWindow {
-    pub(super) fn attach_baseline(
-        &self,
-        key: &EntryKey,
-        query: &mut QueryStat,
-    ) -> Result<Option<DiagnosticEvidenceRef>> {
-        let Some((prior, Some(reference))) = self.samples.get(key) else { return Ok(None) };
+    pub(super) fn attach_baseline(&self, key: &EntryKey, query: &mut QueryStat) -> Result<Option<usize>> {
+        let Some((prior, Some(position))) = self.samples.get(key) else { return Ok(None) };
         let Some(metrics) = StatementQueryMetrics::from_sample(prior)? else { return Ok(None) };
         let temporary_work = prior.temporary_work(SOURCE)?.into_iter().next();
         let parallel_workers = crate::statements::parallel_workers(&prior.totals);
@@ -212,6 +203,6 @@ impl DeltaWindow {
             temporary_work,
             parallel_workers,
         }));
-        Ok(Some(reference.clone()))
+        Ok(Some(*position))
     }
 }

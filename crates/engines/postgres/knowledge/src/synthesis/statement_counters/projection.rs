@@ -45,11 +45,11 @@ pub fn project_population(
         if joined.is_some_and(|def| def.origin.excludes_application_work()) {
             continue;
         }
-        let (effective_sample, earlier_ref) = match &windows.current {
+        let (effective_sample, earlier) = match &windows.current {
             Some(window) => {
-                let (sample, earlier_ref) =
+                let (sample, earlier) =
                     window.samples.get(&key).ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
-                (sample, earlier_ref.clone())
+                (sample, *earlier)
             }
             None => (row.sample, None),
         };
@@ -84,18 +84,12 @@ pub fn project_population(
         }
         let id = scoped_id(&effective_sample.identity)?;
         let mut query = build_query_stat(id.clone(), text.to_owned(), metrics, effective_sample)?;
-        let baseline_ref = if earlier_ref.is_some() {
+        let baseline = if earlier.is_some() {
             windows.previous.as_ref().map(|window| window.attach_baseline(&key, &mut query)).transpose()?.flatten()
         } else {
             None
         };
-        evidence.push(StatementContribution {
-            id,
-            counter: row.position,
-            definition: def.position,
-            earlier: earlier_ref,
-            baseline: baseline_ref,
-        });
+        evidence.push(StatementContribution { id, counter: row.position, definition: def.position, earlier, baseline });
         queries.push(query);
     }
 

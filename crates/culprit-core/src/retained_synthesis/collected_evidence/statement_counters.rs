@@ -10,7 +10,7 @@ use culprit_evidence::original_projection::{
     OriginalProjection, OriginalProjectionRecord,
     analysis::report_limitations,
     finding::StatementEvidence,
-    statements::{CounterRoster, StatementRecord},
+    statements::{CounterRoster, SelectedDefinitions, StatementRecord},
 };
 use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation};
 use culprit_model::locate_error;
@@ -81,7 +81,7 @@ pub fn analyze_statement_counters_in<'a>(
         return Ok(StatementCounterOutcome::CounterOnly { limitations: counter_only });
     };
     let definitions = Definitions::from_entries(selected.entries())?;
-    let windows = select_windows(&counters, point, &definitions, originals)?;
+    let windows = select_windows(&selected, point, &definitions)?;
     let Population { workload, limitations: observations, partial, evidence } =
         project_population(point, &definitions, windows, |identity| counters.entry_id(identity))?;
     let query_evidence = selected.bind(evidence)?;
@@ -107,28 +107,21 @@ fn guarded_point<'a>(counters: &'a CounterRoster<'_, TelemetryRecord>) -> Option
     CounterPoint::guarded(counters.qualified_acquisition()?, counters.rows())
 }
 
-fn select_windows<'a>(
-    primary: &CounterRoster<'a, TelemetryRecord>,
+fn select_windows(
+    selected: &SelectedDefinitions<'_, '_, TelemetryRecord>,
     point: CounterPoint<'_>,
     definitions: &Definitions<'_>,
-    originals: &[&'a dyn OriginalProjection<NativeProjection>],
 ) -> Result<StatementWindows> {
-    let Some(middle) = primary.preceding::<NativeRange>(originals)? else {
+    let Some(middle) = selected.earlier().and_then(guarded_point) else {
         return Ok(StatementWindows::default());
     };
-    let Some(middle_point) = guarded_point(&middle) else {
-        return Ok(StatementWindows::default());
-    };
-    let Some(current) = middle_point.interval_until(point, definitions, |position| middle.reference(position))? else {
+    let Some(current) = middle.interval_until(point, definitions)? else {
         return Ok(StatementWindows::default());
     };
     StatementWindows::from_current(current, || {
-        let Some(earlier) = middle.preceding::<NativeRange>(originals)? else {
+        let Some(before) = selected.open_baseline::<NativeRange>()?.and_then(guarded_point) else {
             return Ok(None);
         };
-        let Some(earlier_point) = guarded_point(&earlier) else {
-            return Ok(None);
-        };
-        earlier_point.interval_until(middle_point, definitions, |position| earlier.reference(position))
+        before.interval_until(middle, definitions)
     })
 }
