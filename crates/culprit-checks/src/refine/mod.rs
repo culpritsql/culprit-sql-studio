@@ -1101,7 +1101,7 @@ pub(crate) fn try_table_gone_indexed<P: RefinePlan, C, V, W, Tb: RefineTable>(
         return Ok(false);
     };
     let exists = table_index.find_parts(&parts, grammar).is_some();
-    Ok(!table_index.qualified.is_empty()
+    Ok(!table_index.is_empty()
         && !exists
         && !statements.is_empty()
         && statements.iter().all(|q| query_is_history(snapshot.workload, q, snapshot.workload_complete)))

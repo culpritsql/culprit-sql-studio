@@ -34,6 +34,10 @@ impl TableCatalogIndex {
         Self { qualified, leaf }
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        self.qualified.is_empty()
+    }
+
     pub(crate) fn lookup(&self, schema: Option<String>, name: String) -> Option<TableMatch> {
         match schema {
             Some(schema) => self.qualified.get(&(schema, name)),
