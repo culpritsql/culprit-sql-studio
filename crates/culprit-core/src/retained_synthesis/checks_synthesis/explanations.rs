@@ -83,7 +83,7 @@ impl Explanation {
 fn append_paragraph(existing: &mut Option<Message>, additional: Option<Message>) {
     let Some(additional) = additional else { return };
     *existing = Some(match existing.take() {
-        Some(current) => Message::sequence(vec![current, additional], "\n\n"),
+        Some(current) => Message::append_section(current, additional),
         None => additional,
     });
 }

@@ -31,7 +31,7 @@ impl ReportText {
 
     /// Extend a displayed recommendation without losing the source of either paragraph.
     pub fn append_paragraph(&mut self, paragraph: Message) {
-        *self = Message::sequence(vec![self.message(), paragraph], "\n\n").into();
+        *self = Message::append_section(self.message(), paragraph).into();
     }
 
     pub fn into_message(self) -> Message {
