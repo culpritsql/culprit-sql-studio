@@ -54,13 +54,23 @@ impl DiagnosticEpisode {
             return true;
         }
         if self.source_reads.is_empty() && !self.signal.has_primary_question() {
-            let question = self.signal.unenrolled_wait_question();
-            return self.analysis.needs_work()
-                && !(self.lifecycle == DiagnosticLifecycle::Resolved
-                    && question.is_some_and(SourceReadQuestion::requires_live_episode));
+            return self.analysis.needs_work() && self.owes_unenrolled_question();
         }
         self.source_reads.iter().any(|stage| self.owes_source_read(stage))
     }
+    fn owes_unenrolled_question(&self) -> bool {
+        let eligible = |question: SourceReadQuestion| {
+            self.lifecycle != DiagnosticLifecycle::Resolved || !question.requires_live_episode()
+        };
+        match &self.signal {
+            DiagnosticSignal::ClientResultOutput { .. } => self.output_grant_question().is_some_and(eligible),
+            DiagnosticSignal::Mssql(signal) => {
+                signal.unenrolled_wait_question().map(SourceReadQuestion::Mssql).is_none_or(eligible)
+            }
+            _ => true,
+        }
+    }
+
     pub(super) fn owes_source_read(&self, stage: &SourceReadStage) -> bool {
         stage.needs_work()
             && self.source_read_context_reuse(&stage.focus).is_none()
@@ -247,17 +257,6 @@ impl DiagnosticEpisode {
 }
 
 impl DiagnosticSignal {
-    fn unenrolled_wait_question(&self) -> Option<SourceReadQuestion> {
-        use culprit_model::waits::{WaitClass, WaitMechanism};
-
-        let (class, mechanism) = match self {
-            Self::Mssql(signal) => return signal.unenrolled_wait_question().map(SourceReadQuestion::Mssql),
-            Self::ClientResultOutput { .. } => (WaitClass::Network, Some(WaitMechanism::ClientResultOutput)),
-            _ => return None,
-        };
-        culprit_mssql::source_read::from_observed_wait(class, mechanism).map(SourceReadQuestion::Mssql)
-    }
-
     /// Native follow-ups for these original signals interpret the episode's primary report.
     /// Other signals own only their explicit child questions, even while their aggregate status is pending.
     fn has_primary_question(&self) -> bool {

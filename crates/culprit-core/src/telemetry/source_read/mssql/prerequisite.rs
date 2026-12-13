@@ -76,6 +76,7 @@ impl DiagnosticEpisode {
                 Some(DiagnosticReport::OriginalObservation { .. }),
             ) => ReadTrigger::from_original(condition),
             (DiagnosticSignal::ClientResultOutput { key, statement_identity: Some(statement) }, None) => {
+                self.output_grant_question()?;
                 Some(ReadTrigger::ClientOutput { key, statement })
             }
             (
