@@ -915,6 +915,49 @@ async fn borrowed_query_analysis_requires_the_original_scope_runtime_receipts_an
 }
 
 #[tokio::test]
+async fn borrowed_catalogs_require_the_issued_scope_and_payload_in_both_roles() {
+    let (source, rows) = captures::orders_history();
+    let catalog = column_catalog(source.target.clone(), "order_id", 464).await;
+    let query =
+        ReadOnlyFixture::capture_selected(source, rows, 465, "2020-01-01T12:00:00Z", &[EvidenceFamily::QueryRuntime])
+            .await;
+    let query = query.verified_original().unwrap();
+    let catalog = catalog.verified_original().unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
+    let analyze = |input: &BorrowedProjection<'_>| {
+        [
+            catalogs::CatalogContext::from_catalog_primary_in(input, &[input], &roster),
+            catalogs::CatalogContext::from_originals_in(&query, &[input], &roster),
+        ]
+    };
+    let mut input = BorrowedProjection::from_proof(&catalog);
+    for result in analyze(&input) {
+        assert_eq!(result.unwrap().inputs(), [0]);
+    }
+
+    let mut accepted = Vec::new();
+    let mut check = |case, input: &BorrowedProjection<'_>| {
+        for (role, result) in ["primary", "companion"].into_iter().zip(analyze(input)) {
+            match result {
+                Ok(_) => accepted.push((role, case)),
+                Err(error) => assert_eq!(
+                    error.detail,
+                    Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity))
+                ),
+            }
+        }
+    };
+    input.receipt.source_scope_id = digest(b"another database");
+    check("foreign scope", &input);
+    input.receipt = catalog.original().clone();
+    let row = &catalog.records()[0];
+    input.rows.as_mut().unwrap()[0] =
+        crate::evidence::OriginalProjectionRecord::new(row.row(), row.row_ordinal(), digest(b"another column"));
+    check("wrong payload", &input);
+    assert!(accepted.is_empty(), "accepted invalid catalog receipts: {accepted:?}");
+}
+
+#[tokio::test]
 async fn standalone_catalog_checks_the_dataset_and_ignores_non_catalog_context_before_admission() {
     let (activity, rows) = captures::activity();
     assert_eq!(activity.target.engine(), culprit_portable_roster::engine_ids::MSSQL);
