@@ -3,9 +3,7 @@
 use culprit_protocol::connection_control::CollectorConnectionObservation;
 use culprit_protocol::settings::SettingObservation;
 #[cfg(test)]
-export_bindings!(CollectionRequest, TelemetryRecord,);
-
-use culprit_mssql::dataset::DatasetRules;
+export_bindings!(TelemetryRecord,);
 
 use culprit_protocol::NativeRecordIdentity;
 pub type CollectionManifest = culprit_protocol::CollectionManifest<
@@ -16,7 +14,7 @@ pub type CollectionManifest = culprit_protocol::CollectionManifest<
 >;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use chrono::DateTime;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -24,12 +22,8 @@ pub use crate::derived_diagnosis::{
     DerivedCaller, DerivedChange, DerivedDiagnosis, DerivedFinding, DerivedIncident, DerivedIncidentQuery,
     DerivedQueryIdentity,
 };
-// Concrete legacy read types remain below their existing names in this module.
 pub use crate::observation::{Observation, ObservationBody};
-use culprit_model::{
-    error::{Error, Result},
-    t,
-};
+use culprit_model::error::{Error, Result};
 use culprit_protocol::{
     CollectionBudget, CollectionReadFields, SourceCompletionFields, SourceShutdown, TelemetryStream,
 };
@@ -38,7 +32,7 @@ use culprit_protocol::{
 pub mod publication;
 
 mod primitives;
-use culprit_model::{error_detail::CollectionStop, valid_digest};
+use culprit_model::error_detail::CollectionStop;
 pub use primitives::{ConfiguredConnectionIdentityExt, DatabaseIdentityExt};
 pub(crate) use primitives::{exact_counter, valid_key, valid_utc_instant};
 
@@ -206,10 +200,8 @@ pub use counter_history::{
     counter_history_series_key, counter_history_source,
 };
 pub use counters::{cpu_profile_header_is_valid, numa_node_header_is_valid};
-use culprit_model::identity::SharedResourceKind;
 use culprit_model::runtime_measurement::{NativeMeasurementKey, WaitMeasurement};
 use culprit_mssql::resources::managed_instance::MssqlManagedInstanceResourceSample;
-use culprit_mssql::resources::pool::settings::MSSQL_POOL_SETTINGS_SOURCE;
 use culprit_protocol::CollectionSubject;
 use culprit_protocol::DeadlockEvent;
 use culprit_protocol::QueryHistoryDescription;
@@ -364,124 +356,27 @@ impl<'a> FocusedSnapshot<'a> {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct CollectionRequest {
-    pub subject: CollectionSubject,
-    pub selection: CollectionSelection,
-    pub budget: CollectionBudget,
-}
+pub type CollectionRequest = culprit_protocol::CollectionRequestFields<CollectionSelection>;
 
-impl CollectionRequest {
-    pub fn focus(&self) -> Option<&ActivityRequestFocus> {
-        self.selection.focus()
-    }
-    pub fn collection(&self) -> TelemetryCollection {
-        self.selection.collection()
-    }
-    pub fn bounds(&self) -> Result<(DateTime<Utc>, DateTime<Utc>)> {
-        let (from, until) = match &self.selection {
-            CollectionSelection::QueryHistory { from, until }
-            | CollectionSelection::ResourceHistory { from, until }
-            | CollectionSelection::DeadlockHistory { from, until } => (from, until),
-            _ => return Err(Error::invalid(t!("collection.invalid_interval"))),
-        };
-        culprit_protocol::history_bounds(from, until)
+impl culprit_protocol::collection_selection::SnapshotAdmission<ActivityObservation> for NativeDataset {
+    fn permits_settings_source(source: &str, subject: &CollectionSubject) -> bool {
+        culprit_mssql::resources::pool::settings::permits_pool_source(source, subject)
     }
 
-    pub fn validate(&self) -> Result<()> {
-        let binding = match self.selection {
-            CollectionSelection::CollectorConnection { .. } => culprit_protocol::RequestBinding::ConnectionAttempt,
-            _ => culprit_protocol::RequestBinding::Evidence,
-        };
-        binding.validate(&self.subject, &self.budget)?;
-        match &self.selection {
-            CollectionSelection::CollectorConnection { attempt } => {
-                if !attempt.is_valid() {
-                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-                }
-            }
-            CollectionSelection::SourceRead { focus, execution } => {
-                if self.subject != execution.subject()
-                    || !focus.is_valid()
-                    || !execution.accepts_question(focus.question)
-                    || !execution.matches_target(&focus.target)
-                {
-                    return Err(culprit_model::locate_error!(
-                        CollectionStop::InvalidPage.error(),
-                        "telemetry.request.source_read_binding"
-                    ));
-                }
-            }
-            CollectionSelection::Activity { focus: None } => {}
-            CollectionSelection::Activity { focus: Some(focus) } => {
-                self.subject.require_database()?;
-                if !focus.is_blocking_focus() {
-                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-                }
-            }
-            CollectionSelection::Snapshot { dataset, input } => match input {
-                None => match dataset {
-                    SnapshotDataset::Native(NativeDataset::Mssql(dataset)) => {
-                        dataset.validate_plain_subject(&self.subject)?
-                    }
-                    SnapshotDataset::Native(NativeDataset::Mysql(dataset)) => {
-                        dataset.validate_plain_subject(&self.subject)?
-                    }
-                    SnapshotDataset::Jobs => {
-                        if matches!(&self.subject, CollectionSubject::Shared { resource } if resource.kind != SharedResourceKind::Instance)
-                        {
-                            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-                        }
-                    }
-                    SnapshotDataset::MaintenanceProgress | SnapshotDataset::CurrentRequestWork => {
-                        return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-                    }
-                    _ => {}
-                },
-
-                Some(SnapshotInput::Source(source)) => {
-                    if !valid_key(source)
-                        || *dataset != SnapshotDataset::Settings
-                        || source != MSSQL_POOL_SETTINGS_SOURCE
-                        || !culprit_mssql::resources::pool::settings::permits_settings_subject(&self.subject)
-                    {
-                        return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-                    }
-                }
-                Some(SnapshotInput::Focused { focus, partition }) => {
-                    FocusedSnapshot::bind(*dataset, focus, partition.as_ref())
-                        .ok_or_else(|| {
-                            culprit_model::locate_error!(
-                                CollectionStop::InvalidPage.error(),
-                                "telemetry.request.snapshot_selection_shape"
-                            )
-                        })?
-                        .validate(&self.subject)?;
-                }
-                Some(SnapshotInput::Target(target)) => {
-                    if !target.is_valid_snapshot_selection(&self.subject, *dataset) {
-                        return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-                    }
-                }
-            },
-            CollectionSelection::Diagnostics { parent, controller_version, step_id } => {
-                if !parent.is_valid() || *controller_version == 0 || !valid_digest(step_id) {
-                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-                }
-            }
-            CollectionSelection::DerivedDiagnosis { analysis_id } => {
-                if !valid_digest(analysis_id) {
-                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-                }
-            }
-            CollectionSelection::QueryHistory { .. }
-            | CollectionSelection::ResourceHistory { .. }
-            | CollectionSelection::DeadlockHistory { .. } => {
-                self.bounds()?;
-            }
-        }
-        Ok(())
+    fn validate_focus(
+        dataset: SnapshotDataset,
+        focus: &SnapshotSelectionFocus,
+        partition: Option<&culprit_protocol::SourcePartition>,
+        subject: &CollectionSubject,
+    ) -> Result<()> {
+        FocusedSnapshot::bind(dataset, focus, partition)
+            .ok_or_else(|| {
+                culprit_model::locate_error!(
+                    CollectionStop::InvalidPage.error(),
+                    "telemetry.request.snapshot_selection_shape"
+                )
+            })?
+            .validate(subject)
     }
 }
 

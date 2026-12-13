@@ -37,7 +37,7 @@ CollectedStorageAnalysis.ts CollectedSuspectPageHistoryAnalysis.ts CollectedTabl
 CollectedTableMemoryAnalysis.ts CollectedTableTemporalAnalysis.ts CollectedTaskSpaceAnalysis.ts
 CollectedTempdbMetadataMemoryAnalysis.ts CollectedTuningAnalysis.ts CollectedWaitCounterAnalysis.ts
 CollectedWindowSection.ts
-CollectionDescription.ts CollectionRequest.ts
+CollectionDescription.ts
 CollectionResource.ts CollectionStatus.ts
 CommitPipelineFact.ts
 Confidence.ts

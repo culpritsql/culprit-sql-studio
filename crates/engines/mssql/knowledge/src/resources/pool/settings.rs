@@ -41,6 +41,10 @@ pub fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
 }
 
 /// Pool configuration can be read through the selected database or its original SQL Server pool.
+pub fn permits_pool_source(source: &str, subject: &culprit_protocol::CollectionSubject) -> bool {
+    source == MSSQL_POOL_SETTINGS_SOURCE && permits_settings_subject(subject)
+}
+
 pub fn permits_settings_subject(subject: &culprit_protocol::CollectionSubject) -> bool {
     use culprit_protocol::CollectionSubject;
     matches!(subject, CollectionSubject::Database)

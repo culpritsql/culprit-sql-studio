@@ -109,18 +109,19 @@ pub struct CollectionRequestFields<S> {
 }
 
 impl<S> CollectionRequestFields<S> {
-    fn validate_frame(&self) -> Result<()> {
-        RequestBinding::Evidence.validate(&self.subject, &self.budget)
+    pub(crate) fn validate_frame(&self, binding: RequestBinding) -> Result<()> {
+        binding.validate(&self.subject, &self.budget)
     }
 
     fn check_structure(&self, visitor: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {
-        visitor.check_integrity(self.validate_frame().is_ok())
+        // An engine owner walk admits only evidence requests. Connection attempts never attach to an engine.
+        visitor.check_integrity(self.validate_frame(RequestBinding::Evidence).is_ok())
     }
 }
 
 impl<T, D> CollectionRequestFields<SelectionFields<T, D>> {
     pub fn validate(&self) -> Result<()> {
-        self.validate_frame()?;
+        self.validate_frame(RequestBinding::Evidence)?;
         self.selection.validate()
     }
 }

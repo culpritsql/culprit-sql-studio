@@ -22,11 +22,20 @@ pub enum SnapshotInput<Row, Target> {
 }
 
 pub trait SelectionTarget<Row> {
+    type Dataset;
+    fn is_valid_snapshot_selection(
+        &self,
+        subject: &crate::CollectionSubject,
+        dataset: DatasetFields<Self::Dataset>,
+    ) -> bool;
     fn selection_activity_focus(&self) -> Option<&ActivityRequestFocus<Row>>;
     fn selection_requires_authenticated_parent(&self) -> bool;
 }
 
+/// Bind an observed source question to the authority that can execute it.
 pub trait SelectedRead<D> {
+    type Execution;
+    fn matches_execution(&self, subject: &crate::CollectionSubject, execution: &Self::Execution) -> bool;
     fn collection(&self) -> TelemetryCollection<DatasetFields<D>>;
 }
 
@@ -181,6 +190,9 @@ impl<D, Row, Target, Focus, Execution> CollectionSelection<D, Row, Target, Focus
             || self.snapshot_target().is_some_and(SelectionTarget::selection_requires_authenticated_parent)
     }
 }
+
+mod admission;
+pub use admission::SnapshotAdmission;
 
 #[cfg(test)]
 mod tests {

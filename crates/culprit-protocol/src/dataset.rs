@@ -86,6 +86,7 @@ impl<D> DatasetFields<DeclaredDataset<D>> {
 
 /// The owner supplies only the rules for the datasets it adds.
 pub trait NativeDatasetRules: Copy {
+    fn validate_plain_subject(self, subject: &crate::CollectionSubject) -> Result<()>;
     fn streams(self) -> &'static [TelemetryStream];
     fn permits_plain_capture(self) -> bool;
     fn retained_point_family(self) -> Option<RetainedPointFamily>;

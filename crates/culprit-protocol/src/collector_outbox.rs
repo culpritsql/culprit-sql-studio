@@ -5,10 +5,6 @@ use crate::{
 use async_trait::async_trait;
 use culprit_model::{CaptureIdentity, Result};
 
-pub trait CapturePrerequisites {
-    fn visit_capture_prerequisites(&self, visit: &mut dyn FnMut(&CaptureIdentity));
-}
-
 /// Bounded cross-record references tracked in a single capture.
 pub trait RecordReferences<Row> {
     fn accepts(&self, row: &Row) -> bool;
@@ -36,6 +32,7 @@ pub trait CaptureReadDomain:
     type Intent: Sync;
     type References: CaptureReferences<Self::Row> + Send + 'static;
 
+    fn visit_capture_prerequisites(request: &Self::Request, visit: &mut dyn FnMut(&CaptureIdentity));
     fn investigation(intent: &Self::Intent, request: &Self::Request) -> Result<Self::Investigation>;
     fn has_unconfirmed_work(metrics: &Self::ReadMetrics) -> bool;
     fn source_streams(request: &Self::Request) -> &'static [TelemetryStream];
