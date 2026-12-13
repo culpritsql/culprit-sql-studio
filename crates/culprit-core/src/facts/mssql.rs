@@ -5,12 +5,7 @@ use culprit_mssql::{
     catalog::database_properties::DATABASE_PROPERTIES_SOURCE,
     operations::{cdc::MSSQL_CDC_STATUS_SOURCE, transactions::MssqlCleanupHorizon},
     plan_capture::cache::CACHED_RUNTIME_READ_SOURCE,
-    request_work::{
-        execution_profile::{MssqlExecutionOperators, MssqlExecutionProfiles},
-        original::MssqlCurrentRequestPlan,
-        page_waits::capture::ActivityRequestSelector,
-        task_space::TaskRequestContext,
-    },
+    request_work::{page_waits::capture::ActivityRequestSelector, task_space::TaskRequestContext},
     resources::{
         files::MssqlDatabaseFile, hyperscale_log_components::HYPERSCALE_LOG_COMPONENTS_SOURCE,
         pool::settings::MSSQL_POOL_SETTINGS_SOURCE,
@@ -25,7 +20,7 @@ use culprit_model::{
     error_detail::CollectionStop,
     identity::{FocusedRequestMembership, NativeIdentity},
 };
-use culprit_protocol::{DefinitionContentKind, DefinitionReference, NativeReadContext};
+use culprit_protocol::NativeReadContext;
 
 mod logical_capture;
 pub(super) mod sharing;
@@ -220,7 +215,6 @@ pub(crate) trait MssqlHostFact {
     fn is_valid_sample(&self) -> bool;
     fn matches_sample_key(&self, key: &str) -> bool;
     fn matches_sample_source(&self, source: &str) -> bool;
-    fn definition_fields(&self, prefix: &str) -> Vec<DefinitionReference<'_>>;
     fn jobs_from_source(
         &self,
         source: &CollectionDescription,
@@ -280,194 +274,6 @@ impl MssqlHostFact for MssqlFact {
         match self {
             Self::ReadableSecondaryRecovery(_) => source == culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE,
             _ => self.matches_native_sample_source(source),
-        }
-    }
-
-    fn definition_fields(&self, prefix: &str) -> Vec<DefinitionReference<'_>> {
-        let reference = |kind, suffix: String, payload| DefinitionReference {
-            kind,
-            pointer: format!("{prefix}/{suffix}").into(),
-            payload,
-        };
-        match self {
-            Self::MssqlCacheEntryMemory(value) => value
-                .statements
-                .iter()
-                .enumerate()
-                .map(|(index, statement)| {
-                    reference(DefinitionContentKind::Sql, format!("statements/{index}/statement"), &statement.statement)
-                })
-                .collect(),
-            Self::MssqlIndex(value) => value
-                .filter
-                .as_ref()
-                .map(|v| reference(DefinitionContentKind::Expression, "filter/payload".into(), &v.payload))
-                .into_iter()
-                .collect(),
-            Self::TaskSpace(value) => value
-                .request
-                .as_ref()
-                .map(|r| reference(DefinitionContentKind::Sql, "request/statement".into(), &r.statement))
-                .into_iter()
-                .collect(),
-            Self::PageWait(value) => {
-                vec![reference(DefinitionContentKind::Sql, "request/statement".into(), &value.request.statement)]
-            }
-            Self::PageTaskHolders(value) => {
-                let mut fields = Vec::new();
-                if let Some(page) = &value.page {
-                    fields.push(reference(
-                        DefinitionContentKind::Sql,
-                        "page/request/statement".into(),
-                        &page.request.statement,
-                    ));
-                }
-                for (bound, point) in [("before", &value.before), ("after", &value.after)] {
-                    if let Some(request) = &point.holder.request {
-                        fields.push(reference(
-                            DefinitionContentKind::Sql,
-                            format!("{bound}/holder/request/statement"),
-                            &request.statement,
-                        ));
-                    }
-                }
-                fields
-            }
-            Self::PageWaitWriters(value) => {
-                let mut fields = Vec::new();
-                if let Some(page) = &value.page {
-                    fields.push(reference(
-                        DefinitionContentKind::Sql,
-                        "page/request/statement".into(),
-                        &page.request.statement,
-                    ));
-                }
-                for (index, candidate) in value.candidates.iter().enumerate() {
-                    fields.push(reference(
-                        DefinitionContentKind::Plan,
-                        format!("candidates/{index}/plan"),
-                        &candidate.plan,
-                    ));
-                    if let Some(request) = &candidate.request {
-                        fields.push(reference(
-                            DefinitionContentKind::Sql,
-                            format!("candidates/{index}/request/statement"),
-                            &request.statement,
-                        ));
-                    }
-                }
-                fields
-            }
-            Self::MssqlCurrentExecutionProfile(value) => {
-                let mut fields = vec![reference(DefinitionContentKind::Sql, "statement".into(), &value.statement)];
-                if let Some(work) = &value.work
-                    && let MssqlCurrentRequestPlan::Observed { plan, .. } = &work.current_plan
-                {
-                    fields.push(reference(DefinitionContentKind::Plan, "work/current_plan/plan".into(), plan));
-                }
-                if let MssqlExecutionProfiles::Observed {
-                    operators: MssqlExecutionOperators::Observed { nodes, .. },
-                    ..
-                } = &value.profiles
-                {
-                    for (index, node) in nodes.iter().enumerate() {
-                        fields.push(reference(
-                            DefinitionContentKind::Expression,
-                            format!("profiles/operators/nodes/{index}/predicate"),
-                            &node.predicate,
-                        ));
-                        fields.push(reference(
-                            DefinitionContentKind::Expression,
-                            format!("profiles/operators/nodes/{index}/seek_predicate"),
-                            &node.seek_predicate,
-                        ));
-                    }
-                }
-                fields
-            }
-            Self::MssqlWorkerStarvation(value) => value
-                .requests
-                .iter()
-                .enumerate()
-                .map(|(index, request)| {
-                    reference(
-                        DefinitionContentKind::Sql,
-                        format!("requests/{index}/observation/statement"),
-                        &request.observation.statement,
-                    )
-                })
-                .collect(),
-            Self::CompilerWaiter(value) => {
-                vec![reference(DefinitionContentKind::Sql, "request/statement".into(), &value.request.statement)]
-            }
-            Self::MssqlExtendedEvent(value) => {
-                vec![reference(DefinitionContentKind::Sql, "statement".into(), &value.statement)]
-            }
-            Self::MssqlStatementGrants(value) => {
-                vec![reference(DefinitionContentKind::Sql, "statement".into(), &value.statement)]
-            }
-            Self::MssqlQueryCompilation(value) => {
-                vec![reference(DefinitionContentKind::Sql, "statement".into(), &value.statement)]
-            }
-            Self::MssqlColumn(column) => [
-                column
-                    .default
-                    .as_ref()
-                    .map(|v| reference(DefinitionContentKind::Expression, "default/payload".into(), &v.payload)),
-                column
-                    .computed
-                    .as_ref()
-                    .map(|v| reference(DefinitionContentKind::Expression, "computed/payload".into(), &v.payload)),
-            ]
-            .into_iter()
-            .flatten()
-            .collect(),
-            Self::MssqlCheckConstraint(value) => {
-                vec![reference(
-                    DefinitionContentKind::Expression,
-                    "definition/payload".into(),
-                    &value.definition.payload,
-                )]
-            }
-            Self::MssqlPartitionBoundary(value) => value
-                .display_value
-                .as_ref()
-                .map(|v| reference(DefinitionContentKind::Expression, "display_value/payload".into(), &v.payload))
-                .into_iter()
-                .collect(),
-            Self::MssqlCachedDefinition(value) => vec![
-                reference(DefinitionContentKind::Sql, "statement/payload".into(), &value.statement.payload),
-                reference(DefinitionContentKind::Plan, "estimated_plan/payload".into(), &value.estimated_plan.payload),
-            ],
-            Self::MssqlRetainedPlan(value) => vec![
-                reference(DefinitionContentKind::Sql, "statement/payload".into(), &value.statement.payload),
-                reference(DefinitionContentKind::Plan, "batch_plan/payload".into(), &value.batch_plan.payload),
-            ],
-            Self::ExecutionGrant(value) => value
-                .request
-                .as_ref()
-                .map(|r| reference(DefinitionContentKind::Sql, "request/statement".into(), &r.statement))
-                .into_iter()
-                .collect(),
-            Self::ReadableSecondaryRecovery(value) => vec![reference(
-                DefinitionContentKind::Sql,
-                "focus/original/statement".into(),
-                &value.focus.original.statement,
-            )],
-            Self::CurrentRequestWork(value) => {
-                let mut fields = vec![reference(DefinitionContentKind::Sql, "statement".into(), &value.statement)];
-                if let MssqlCurrentRequestPlan::Observed { plan, .. } = &value.work.current_plan {
-                    fields.push(reference(DefinitionContentKind::Plan, "work/current_plan/plan".into(), plan));
-                }
-                fields
-            }
-            Self::MssqlTuningRecommendation(value) => {
-                vec![reference(DefinitionContentKind::Script, "script".into(), &value.script)]
-            }
-            Self::MssqlTuningQueryHint(value) => {
-                vec![reference(DefinitionContentKind::Hint, "hint".into(), &value.hint)]
-            }
-            _ => Vec::new(),
         }
     }
 

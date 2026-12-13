@@ -56,6 +56,27 @@ pub enum PostgresFact<Setting, Row, Focus, Actor, Original, Conflicts, Replay> {
 impl<Setting, Row, Focus, Actor, Original, Conflicts, Replay>
     PostgresFact<Setting, Row, Focus, Actor, Original, Conflicts, Replay>
 {
+    pub fn record_definitions<'a>(&'a self, fields: &mut culprit_protocol::DefinitionFields<'a, '_>)
+    where
+        Actor: culprit_protocol::RecordedStatement,
+        Original: culprit_protocol::RecordedStatement,
+    {
+        use culprit_protocol::DefinitionContentKind::Sql;
+        match self {
+            Self::PostgresTransactionMetadata(value) => {
+                for (index, cache) in value.caches.iter().enumerate() {
+                    fields.add(Sql, format_args!("caches/{index}/actor/statement"), cache.actor.recorded_statement());
+                }
+            }
+            Self::PostgresLog(value) => fields.add(Sql, "statement", &value.statement),
+            Self::ReadableSecondaryRecovery(value) => {
+                fields.add(Sql, "focus/original/statement", value.focus.recorded_statement())
+            }
+            Self::CurrentRequestWork(value) => fields.add(Sql, "statement", &value.statement),
+            _ => {}
+        }
+    }
+
     pub fn as_multixact(&self) -> Option<&FreezeAge> {
         match self {
             Self::MultixactFreezeAge(age) => Some(age),
