@@ -562,6 +562,17 @@ export function exact(value: number | null): string {
   return digits(value.toLocaleString("en-US", { maximumFractionDigits: 2 }));
 }
 
+/** Comparison cards keep more precision than operator labels at small costs. */
+export function comparisonCost(value: number): string {
+  if (value >= 10_000) return count(value);
+  return digits(fixed(value, value < 10 ? 3 : value < 100 ? 1 : 0));
+}
+
+export function comparisonRatio(value: number): string {
+  if (value >= 1_000) return `${count(value)}×`;
+  return `${digits(fixed(value, value >= 10 ? 0 : 1))}×`;
+}
+
 export function cost(value: number): string {
   if (value === 0) return "0";
   if (Math.abs(value) >= 1000) return count(value);

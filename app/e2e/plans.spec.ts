@@ -54,3 +54,49 @@ test("An unsupported comparison offers the same sample labels in product order",
     "SQL Server", "PostgreSQL", "TimescaleDB", "YugabyteDB", "MySQL", "MariaDB", "SQLite", "ClickHouse",
   ]);
 });
+
+test("comparison retires a slow result on swap, retries the selected pair and keeps keyboard control", async ({ page }) => {
+  await openConnection(page, "pg-demo");
+  await page.evaluate(async () => {
+    const apiModule = "/src/lib/api.ts";
+    const { api } = await import(apiModule);
+    const client = await api();
+    const compare = client.diffPlans;
+    let attempts = 0;
+    client.diffPlans = async (...args: Parameters<typeof compare>) => {
+      attempts += 1;
+      if (attempts === 1) {
+        document.body.dataset.comparison = "started";
+        await new Promise<void>((resolve) => window.addEventListener("release-comparison", () => resolve(), { once: true }));
+        document.body.dataset.comparison = "retired";
+        throw { code: "internal", message: "Stale comparison", hint: null };
+      }
+      if (attempts === 2) throw { code: "internal", message: "Comparison paused", hint: "Check the selected pair" };
+      return compare(...args);
+    };
+  });
+
+  await page.keyboard.press("7");
+  await page.getByRole("button", { name: "PostgreSQL PostgreSQL", exact: true }).click();
+  await expect(page.locator("body")).toHaveAttribute("data-comparison", "started");
+  await page.keyboard.press("x");
+  const comparison = page.locator(".plans-compare");
+  await expect(comparison.getByRole("alert")).toContainText("Comparison paused");
+  await expect(comparison.getByRole("alert")).toContainText("Check the selected pair");
+  await page.evaluate(() => window.dispatchEvent(new Event("release-comparison")));
+  await expect(page.locator("body")).toHaveAttribute("data-comparison", "retired");
+  await expect(comparison.getByRole("alert")).toContainText("Comparison paused");
+  await comparison.getByRole("alert").getByRole("button").click();
+  const tabs = comparison.locator(".cmp-tabs").getByRole("tab");
+  await expect(tabs).toHaveCount(3);
+  await tabs.nth(0).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(tabs.nth(1)).toBeFocused();
+  await expect(tabs.nth(1)).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("p");
+  await expect(tabs.nth(2)).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("c");
+  await page.keyboard.press("j");
+  await expect(comparison.locator(".cmp-change.on")).toHaveCount(1);
+  await expect(comparison.getByRole("alert")).toHaveCount(0);
+});
