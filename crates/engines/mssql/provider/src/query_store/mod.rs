@@ -13,10 +13,10 @@ pub(crate) mod replicas;
 pub(crate) mod runtime;
 #[cfg(test)]
 mod runtime_fields;
-pub(crate) use reader::Reader;
-pub(crate) mod definitions;
+pub(crate) use culprit_mssql_knowledge::query_store::reads::definitions;
 pub(crate) use culprit_mssql_knowledge::query_store::reads::payload;
 pub(crate) use culprit_mssql_knowledge::query_store::reads::period_sql;
+pub(crate) use reader::Reader;
 pub(crate) mod plan_transport;
 pub(crate) use culprit_mssql_knowledge::query_store::reads::series_sql;
 pub(crate) use culprit_mssql_knowledge::query_store::reads::variants_sql;

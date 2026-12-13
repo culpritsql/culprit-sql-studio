@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     conn::{Pool, SessionKind},
-    query_store::{Reader, catalog_sql, decode, definitions},
+    query_store::{catalog_sql, decode, definitions},
     read::{NativeRead, Parameter, SqlServerSession},
     test_support::{batch, config, session_id},
 };
@@ -133,7 +133,7 @@ async fn native_query_store_wait_ids_semantics_and_scan_totals_agree_without_his
         batch(&mut setup,"SELECT SUM(payload) AS culprit_unselected_native_proof FROM dbo.wait_semantics_fixture").await;
         batch(&mut setup,"EXEC sys.sp_query_store_flush_db").await;
 
-        let mut reader = Reader::open(pool.clone());
+        let mut reader = crate::query_store::reader::open(pool.clone());
         let summary = reader.summary(60).await.unwrap();
         let ids = summary.iter().map(|row|row.identity.query_id.clone()).collect::<Vec<_>>();
         let definitions = reader.definitions(&ids,definitions::Kind::Query,256*1024).await.unwrap();
@@ -182,7 +182,7 @@ async fn native_query_store_wait_ids_semantics_and_scan_totals_agree_without_his
         batch(&mut setup,&format!("ALTER DATABASE [{database}] SET QUERY_STORE(WAIT_STATS_CAPTURE_MODE=OFF)")).await;
         assert_eq!(reader.verify_window().await.unwrap(),super::super::window_sql::WindowVerification::WaitCaptureChanged,"mode changes cannot verify the frozen description");
         assert_eq!(reader.close().await,SourceShutdown::Quiescent);
-        let mut disabled = Reader::open(pool.clone());
+        let mut disabled = crate::query_store::reader::open(pool.clone());
         let scan = crate::workload::from_query_store(&mut disabled,&SnapshotOptions { plans:0,..Default::default() }.with_window_minutes(60).unwrap()).await.unwrap();
         assert_eq!(disabled.window(60).await.unwrap().capture,WaitCaptureState::Disabled);
         let scan_query = scan.workload.queries.iter().find(|row|row.id==query.id).unwrap();

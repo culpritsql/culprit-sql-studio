@@ -29,18 +29,18 @@ pub(super) async fn close_and_save(
     started: Instant,
     error: culprit_model::Error,
 ) -> culprit_model::Error {
-    let scope = reader.io.scope().clone();
-    let accounting = reader.io.report();
+    let scope = reader.session().scope().clone();
+    let accounting = reader.session().report();
     let metadata = metadata_stages(reader.source_metrics().map(|work| work.client).as_ref());
-    let cached_layout = reader.native_layout.map(|layout| {
+    let cached_layout = reader.observed_native_layout().ok().map(|layout| {
         json!({
             "edition":layout.edition,"replica_group_column_present":layout.partitioned,
             "tempdb_column_present":layout.tempdb,"log_bytes_column_present":layout.log_bytes,
             "waits_supported":layout.waits,"query_store_mode":format!("{:?}",layout.mode),
         })
     });
-    let replica_catalog_cached = reader.replica_catalog.is_some();
-    let population_catalog_cached = reader.population_catalog.is_some();
+    let replica_catalog_cached = reader.has_replica_catalog();
+    let population_catalog_cached = reader.population_catalog().is_some();
     // Retain and close the same native owner before writing. Closing keeps its existing settlement work;
     // diagnostics add no independent quiet check, catalog discovery, retry or source query.
     let shutdown = reader.close().await;
@@ -52,7 +52,7 @@ pub(super) async fn close_and_save(
             "stage":"native-profile","error":error.code,"error_detail":error.detail,
             "returned_error":returned.code,"returned_error_detail":returned.detail,
             "scope":scope,"source_queries":reader.queries(),
-            "accounting_before_close":accounting,"accounting_after_close":reader.io.report(),
+            "accounting_before_close":accounting,"accounting_after_close":reader.session().report(),
             "metadata_stages":metadata,"cached_layout":cached_layout,
             "replica_catalog_cached":replica_catalog_cached,"population_catalog_cached":population_catalog_cached,
             "shutdown":shutdown_state(shutdown),

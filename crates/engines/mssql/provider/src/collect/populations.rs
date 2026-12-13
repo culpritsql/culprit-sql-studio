@@ -179,13 +179,13 @@ pub(super) async fn collect(
 ) -> Result<Workloads> {
     if !automatic || options.workload_population.is_some() || !probe.query_store_readable() {
         let (part, compilation) =
-            collect_workload(provider, probe, options, || crate::query_store::Reader::open(provider.pool.clone()))
+            collect_workload(provider, probe, options, || crate::query_store::reader::open(provider.pool.clone()))
                 .await?;
         let mut workloads = Workloads::single(part);
         workloads.compilation = compilation;
         return Ok(workloads);
     }
-    let mut reader = crate::query_store::Reader::open(provider.pool.clone());
+    let mut reader = crate::query_store::reader::open(provider.pool.clone());
     if probe.is_azure_sql_database() {
         reader.request_configured_log_rates()?;
     }

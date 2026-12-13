@@ -1,0 +1,157 @@
+use super::*;
+/// Workload from the plan cache, for databases without Query Store. Covers only what is still cached.
+pub async fn from_plan_cache(
+    client: &mut impl SqlServerSession,
+    options: &SnapshotOptions,
+    current_types: bool,
+    budget: &culprit_protocol::CollectionBudget,
+) -> culprit_model::Result<WorkloadResult> {
+    let rows = crate::plan_cache::reads::cached_runtime::summary(client).await?;
+    let mut coverage = Coverage::default();
+    if rows.iter().any(|summary| summary.counts.is_none()) {
+        coverage.partial(
+            &crate::sources::PLAN_CACHE,
+            culprit_model::message!("provider.mssql.plan_cache.partial_statistics"),
+        );
+    }
+    let rows: Vec<_> =
+        rows.iter().filter_map(|summary| summary.counts.as_ref().map(|counts| (summary, counts))).collect();
+    let all: Vec<QueryAgg> = rows
+        .iter()
+        .map(|(summary, counts)| QueryAgg {
+            query_id: summary.query_hash.clone(),
+            identity: None,
+            plans: vec![PlanAgg::from_cache_summary(summary, counts)],
+        })
+        .collect();
+    let window_hours =
+        rows.iter().map(|(summary, _)| summary.oldest_entry_age_seconds as f64 / 3600.0).fold(0.0, f64::max);
+    let total_time_ms: f64 = all.iter().map(QueryAgg::total_ms).sum();
+    let total_cpu_ms: f64 = all.iter().map(|q| q.sum(|p| p.cpu_ms)).sum();
+    let total_executions: f64 = all.iter().map(QueryAgg::executions).sum();
+    let plan_counts: HashMap<String, f64> =
+        rows.iter().map(|(summary, counts)| (summary.query_hash.clone(), f64::from(counts.plans))).collect();
+
+    let selected = select_top(&all, options.top_queries as usize);
+    let hashes: Vec<String> = selected.iter().map(|q| q.query_id.clone()).collect();
+    let details = crate::plan_cache::reads::cached_statements::details(
+        client,
+        &hashes,
+        options.plans as usize,
+        budget,
+        current_types,
+    )
+    .await?;
+
+    if hashes.iter().enumerate().any(|(rank, hash)| {
+        details.get(hash).is_none_or(|detail| {
+            detail.statement.text().is_none() || (rank < options.plans as usize && detail.plan.text().is_none())
+        })
+    }) {
+        coverage.partial(
+            &crate::sources::PLAN_CACHE,
+            culprit_model::message!("provider.mssql.plan_cache.partial_payloads"),
+        );
+    }
+    let grammar = client.engine().grammar();
+    let mut plans_parsed = 0;
+    let mut plan_errors = 0;
+    let queries = selected
+        .iter()
+        .enumerate()
+        .map(|(rank, q)| {
+            let detail = details.get(&q.query_id);
+            let plan = if rank < options.plans as usize {
+                detail.and_then(|d| d.plan.text().map(|xml| (d, xml))).and_then(|(detail, xml)| {
+                    match mssql::parse_cached_statement(
+                        xml,
+                        mssql::CachedInputContext {
+                            statement: &detail.context,
+                            module_parameters: detail.module_parameters.as_ref(),
+                            text: detail.statement.text(),
+                            origin: mssql::PlanInputOrigin::OriginalNative { read: None },
+                        },
+                    ) {
+                        Ok(mut p) => {
+                            if mssql::set_current_type_schema(&mut p, detail.current_type_schema.clone().map(Box::new))
+                                .is_err()
+                            {
+                                plan_errors += 1;
+                                return None;
+                            }
+                            plans_parsed += 1;
+                            Some(p)
+                        }
+                        Err(_) if mssql::is_empty(xml) => None,
+                        Err(_) => {
+                            plan_errors += 1;
+                            None
+                        }
+                    }
+                })
+            } else {
+                None
+            };
+            let mut stat = to_query_stat(q, None, plan, Vec::new(), grammar);
+            let raw = detail.and_then(|d| d.statement.text());
+            let (parameters, sql) = split_parameters(raw.unwrap_or_default());
+            stat.query_hash = Some(q.query_id.clone());
+            stat.parameters = parameters;
+            stat.text = sql;
+            stat.recompile_on_execution =
+                raw.and_then(|raw| culprit_model::plan::DefinitionPayload::detect_recompile_on_execution(raw, grammar));
+            stat.object_name = detail.and_then(|d| d.object_name.clone());
+            stat.stddev_time_ms = None;
+            stat.temporary_work = None;
+            if plan_counts.get(&q.query_id).copied().unwrap_or(1.0) <= 1.0 {
+                stat.plans.clear();
+            }
+            stat
+        })
+        .collect();
+
+    // Each plan counts from its own compile: the time an hour of every entry's life, to weigh shares by (`share_of`).
+    let window_end = rows.iter().map(|(summary, _)| summary.last_seen_utc_estimate.clone()).max();
+    let end = window_end.as_deref().and_then(culprit_model::format::epoch_seconds);
+    let hourly_time_ms: f64 = rows
+        .iter()
+        .filter_map(|(summary, counts)| {
+            let first = culprit_model::format::epoch_seconds(&summary.first_seen_utc_estimate)?;
+            let hours = ((end? - first) / 3600.0).max(1.0 / 60.0);
+            Some(counts.duration_us as f64 / 1000.0 / hours)
+        })
+        .sum();
+    let workload = Workload {
+        population: None,
+        population_catalog: None,
+        source_label: None,
+        counter_set: None,
+        history_inputs: Vec::new(),
+        source: "Plan cache".into(),
+        kind: Some(culprit_model::WorkloadKind::PlanCache),
+        windowed: false,
+        window_start: rows.iter().map(|(summary, _)| summary.first_seen_utc_estimate.clone()).min(),
+        window_end,
+        window_hours: rows.first().map(|_| window_hours),
+        total_time_ms,
+        total_cpu_ms: Some(total_cpu_ms),
+        total_executions,
+        query_count: all.len() as f64,
+        queries,
+        timeline: None,
+        untracked_time_ms: None,
+        hourly_time_ms: (hourly_time_ms > 0.0).then_some(hourly_time_ms),
+        min_logged_ms: None,
+        log: None,
+    };
+    Ok(WorkloadResult {
+        database: None,
+        workload,
+        query_identities: HashMap::new(),
+        compilation_statements: HashMap::new(),
+        waits: Vec::new(),
+        plans_parsed,
+        plan_errors,
+        coverage,
+    })
+}

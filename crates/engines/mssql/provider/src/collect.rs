@@ -496,7 +496,7 @@ async fn collect_misc(
         // The index advisor and tuning checks: each adds detail, and a failure is a note.
         let out = &mut part.outcome;
         let query_store = probe.query_store_readable();
-        let mut reader = crate::query_store::Reader::open(provider.pool.clone());
+        let mut reader = crate::query_store::reader::open(provider.pool.clone());
         let families =
             advice::query_families(client, options.window_in_minutes(), query_store.then_some(&mut reader)).await;
         if let Some(read) = out.read(&sources::QUERY_FAMILIES, families) {

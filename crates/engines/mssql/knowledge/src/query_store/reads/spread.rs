@@ -1,20 +1,20 @@
 //! Parameter compilation context and native variant relationships retain their original query/plan lifetimes.
-use culprit_mssql_knowledge::{plan_capture as mssql, scan_workload::QueryStat};
+use crate::plan_capture as mssql;
+use crate::scan_workload::QueryStat;
 use std::collections::HashMap;
 
 use culprit_model::{Coverage, NativePlanIdentity, Result};
 
-use crate::{
-    query_store::{Reader, definitions::Definition},
-    read::NativeRead,
-};
+use crate::query_store::reads::definitions::Definition;
+use crate::query_store::reads::reader::Reader;
+use crate::session::SqlServerSession;
 
 /// Supplementary plans are bounded independently of the number of runtime rows in the selected workload.
 const MAX_QUERIES: usize = 20;
 const MAX_PLANS: usize = 60;
 const MAX_PLAN_BYTES: usize = 2 * 1024 * 1024;
 
-pub(crate) async fn attach<R: NativeRead>(
+pub async fn attach<R: SqlServerSession>(
     reader: &mut Reader<R>,
     queries: &mut [QueryStat],
     plan_identities: &HashMap<String, NativePlanIdentity>,
@@ -33,7 +33,7 @@ fn attach_primary_parameters(queries: &mut [QueryStat]) {
     }
 }
 
-async fn attach_other_parameters<R: NativeRead>(
+async fn attach_other_parameters<R: SqlServerSession>(
     reader: &mut Reader<R>,
     queries: &mut [QueryStat],
     identities: &HashMap<String, NativePlanIdentity>,
@@ -57,7 +57,7 @@ async fn attach_other_parameters<R: NativeRead>(
     }
     let definitions = match reader.plan_definitions(&wanted, identities, MAX_PLAN_BYTES).await {
         Ok(definitions) => definitions,
-        Err(error) if crate::read::stops_remaining_reads(&error) => return Err(error),
+        Err(error) if crate::session::stops_remaining_reads(&error) => return Err(error),
         Err(error) => {
             coverage.partial(&crate::sources::QUERY_STORE, error.message_source());
             return Ok(());

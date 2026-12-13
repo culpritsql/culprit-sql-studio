@@ -1,10 +1,11 @@
 //! One fully drained native summary owns its observed groups and every selected workload derived from them.
 use super::*;
-use crate::query_store::replicas::Population;
-use culprit_model::{Error, ErrorCode, workload::RuntimePopulationMembership};
+use crate::query_store::reads::replicas::Population;
+use culprit_model::workload::RuntimePopulationMembership;
+use culprit_model::{Error, ErrorCode};
 use std::collections::{BTreeSet, HashMap};
 
-impl<R: NativeRead> Reader<R> {
+impl<R: SqlServerSession> Reader<R> {
     pub(super) async fn load_summaries(&mut self, minutes: u32) -> Result<()> {
         self.admit()?;
         if let Some(result) = &self.summaries {

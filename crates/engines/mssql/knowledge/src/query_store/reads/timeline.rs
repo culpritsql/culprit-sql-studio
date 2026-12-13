@@ -4,14 +4,14 @@ use std::collections::HashMap;
 
 use culprit_model::workload::{QueryTrend, Timeline, TimelineSource};
 
-use crate::read::optional_nonnegative_number;
+use crate::row::optional_nonnegative_number;
 
 /// Enough points for a readable chart and a small report: a day in 15-minute buckets, a week in 2-hour ones.
 const MAX_BUCKETS: f64 = 120.0;
 const BUCKET_MINUTES: [u32; 10] = [15, 30, 60, 120, 180, 240, 360, 480, 720, 1440];
 
 /// The smallest bucket that is at least one Query Store interval wide and keeps the window under [`MAX_BUCKETS`].
-pub(crate) fn bucket_minutes(history_hours: f64, interval_minutes: u32) -> u32 {
+pub fn bucket_minutes(history_hours: f64, interval_minutes: u32) -> u32 {
     let minutes = history_hours.max(0.0) * 60.0;
     BUCKET_MINUTES
         .into_iter()
@@ -20,8 +20,8 @@ pub(crate) fn bucket_minutes(history_hours: f64, interval_minutes: u32) -> u32 {
 }
 
 /// The workload timeline plus a trend for each of `query_ids`, aligned to the same buckets.
-pub(crate) async fn collect<R: crate::read::NativeRead>(
-    reader: &mut crate::query_store::Reader<R>,
+pub async fn collect<R: crate::session::SqlServerSession>(
+    reader: &mut crate::query_store::reads::reader::Reader<R>,
     window_minutes: u32,
     history_hours: f64,
     window_end: Option<&str>,
@@ -29,7 +29,7 @@ pub(crate) async fn collect<R: crate::read::NativeRead>(
 ) -> culprit_model::Result<Option<(Timeline, HashMap<String, QueryTrend>)>> {
     let interval = match reader.series_interval().await {
         Ok(minutes) => minutes,
-        Err(error) if crate::read::stops_remaining_reads(&error) => return Err(error),
+        Err(error) if crate::session::stops_remaining_reads(&error) => return Err(error),
         Err(_) => 60,
     };
     let minutes = bucket_minutes(history_hours.min(f64::from(window_minutes) / 60.0), interval);

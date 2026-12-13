@@ -140,7 +140,7 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     let monitoring_sql = "SELECT N'collector-diagnostic-canary' AS label, SUM(v.n) AS n FROM (VALUES(1),(2),(3)) v(n)";
     batch(&mut application, &crate::statement_origin::monitoring_batch(monitoring_sql)).await;
     batch(&mut application, "EXEC sys.sp_query_store_flush_db").await;
-    let mut reader = Reader::open(pool.clone());
+    let mut reader = crate::query_store::reader::open(pool.clone());
     let summary = reader.summary(60).await.unwrap();
     assert!(!summary.is_empty());
     let ids = summary.iter().map(|row| row.identity.query_id.clone()).collect::<Vec<_>>();

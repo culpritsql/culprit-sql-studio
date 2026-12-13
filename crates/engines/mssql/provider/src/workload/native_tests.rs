@@ -69,7 +69,7 @@ impl SqlServerSession for ResetBeforeDefinitions {
             batch(&mut self.application, "EXEC sys.sp_query_store_flush_db").await;
             // Independent fixture observation establishes what the source now contains. It is never returned to
             // the production reader in place of its already-retained sufficient statistics.
-            let mut observer = Reader::open(self.pool.clone());
+            let mut observer = crate::query_store::reader::open(self.pool.clone());
             let rows = observer.summary(60).await.unwrap();
             let reset = rows.into_iter().find(|row| row.identity.query_id == self.query_id).unwrap();
             let window = observer.window(60).await.unwrap();
@@ -127,7 +127,7 @@ async fn native_reset_between_summary_and_definitions_preserves_original_failure
         execute(&mut application,true).await;
         for _ in 0..3 {execute(&mut application,false).await;}
         batch(&mut application,"EXEC sys.sp_query_store_flush_db").await;
-        let mut preflight = Reader::open(pool.clone());
+        let mut preflight = crate::query_store::reader::open(pool.clone());
         let rows = preflight.summary(60).await.unwrap();
         let candidates = rows.iter().filter(|row|row.identity.qualifiers.get("object_id")==Some(&object_id)).collect::<Vec<_>>();
         assert_eq!(candidates.len(),1,"the unique owned procedure must contribute exactly one native query/plan");
