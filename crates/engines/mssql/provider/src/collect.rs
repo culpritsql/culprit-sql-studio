@@ -1,40 +1,24 @@
-//! Snapshot orchestration: collect independent sources concurrently and account for their coverage once.
-use culprit_mssql_knowledge::plan_cache::reads::advice;
+//! The host schedules independent reads on separate pooled sessions.
+//! The pool must still confirm shutdown before the readings can leave the driver.
+use crate::{MssqlProvider, probe, read::ReadSession};
+use culprit_model::{Result, snapshot_options::SnapshotOptions};
+use culprit_mssql_knowledge::scan::{MssqlAcquisition, acquisition::ScanRequest};
 
-use std::future::Future;
-use std::time::Instant;
-
-use culprit_model::{Capability, Coverage, Result, UtcInstant, catalog::Setting, snapshot_options::SnapshotOptions};
-
-use crate::{
-    MssqlProvider, operations, pressure,
-    probe::{self, Probe},
-    read::{NativeRead, ReadSession},
-    resources, signals, sources, workload,
-};
-pub(crate) mod populations;
-use culprit_mssql_knowledge::catalog::{
-    database_properties::DatabasePropertiesRead, reads::database_properties::collect_posture,
-};
 #[cfg(test)]
-pub(crate) use culprit_mssql_knowledge::scan::coverage::index_usage_unreadable;
+mod populations;
+#[cfg(test)]
 pub(crate) use culprit_mssql_knowledge::scan::coverage::{
-    plan_cache_unreadable, query_store_account, server_state_unreadable, unparsed_plans,
+    index_usage_unreadable, plan_cache_unreadable, query_store_account, server_state_unreadable, unparsed_plans,
 };
-use culprit_mssql_knowledge::scan::{
-    MssqlAcquisition, ScanSessions,
-    catalog::collect_schema,
-    resources::{ResourcePart, resource_part},
-};
-use culprit_mssql_knowledge::scan_workload::Workload;
 #[cfg(test)]
 use culprit_mssql_knowledge::{
-    catalog::reads::indexes::lifetime::usage_counted_since,
-    scan::catalog::{collect_index_usage_lifetime, restrict_catalog_scope},
+    catalog::reads::{database_properties::collect_posture, indexes::lifetime::usage_counted_since},
+    scan::{
+        catalog::{collect_index_usage_lifetime, restrict_catalog_scope},
+        fixtures::{WorkloadPart, collect_workload},
+        resources::resource_part,
+    },
 };
-
-/// What a part of the scan's sources could read: the shared account every provider keeps (`culprit_model::Coverage`).
-type Outcome = Coverage;
 
 pub(crate) struct Scan<'a>(pub(crate) &'a MssqlProvider);
 
@@ -51,439 +35,22 @@ impl culprit_mssql_knowledge::scan::ScanSessions for Scan<'_> {
     }
 }
 
-#[derive(Clone, Default)]
-pub(crate) struct WorkloadPart {
-    database: Option<culprit_mssql_knowledge::database_identity::DatabaseAuthority>,
-    pub(crate) workload: Option<Workload>,
-    query_identities: std::collections::HashMap<String, culprit_model::NativeQueryIdentity>,
-    compilation_statements: std::collections::HashMap<String, crate::query_store::costs::CompilationStatement>,
-    waits: Vec<culprit_model::waits::WaitStat>,
-    outcome: Outcome,
-    catalog: Option<culprit_model::workload::RuntimePopulationCatalog>,
-    configured_log_rates: Option<Result<Box<culprit_mssql_knowledge::resources::log_rates::ConfiguredLogRateRead>>>,
-}
-
-impl WorkloadPart {
-    fn accept(&mut self, source: &culprit_model::Source, capability: Capability, result: workload::WorkloadResult) {
-        self.outcome.merge(result.coverage);
-        self.outcome.completed(source, result.workload.queries.len());
-        self.outcome.delivered(capability);
-        if result.plans_parsed > 0 {
-            self.outcome.delivered(Capability::QueryPlans);
-        }
-        if result.plan_errors > 0 {
-            self.outcome.note("plans", unparsed_plans(result.plan_errors));
-        }
-        if !result.waits.is_empty() {
-            self.outcome.delivered(Capability::WaitStats);
-        }
-        self.database = result.database;
-        self.waits = result.waits;
-        self.query_identities = result.query_identities;
-        self.compilation_statements = result.compilation_statements;
-        self.workload = Some(result.workload);
-    }
-}
-
-#[derive(Default)]
-struct MiscPart {
-    pressure: Option<pressure::PressureReading>,
-    cleanup: culprit_mssql_knowledge::cleanup::capture::ScanCleanup,
-    compiler_gateways: Option<Vec<culprit_mssql_knowledge::request_work::compiler::GatewaySample>>,
-    query_families: Vec<culprit_model::workload::QueryFamily>,
-    plan_cache: Option<culprit_mssql_knowledge::plan_cache::PlanCacheUse>,
-    tuning: Option<culprit_mssql_knowledge::workload_advice::TuningAdvice>,
-    waits: Vec<culprit_model::waits::WaitStat>,
-    settings: Vec<Setting>,
-    database_properties: Option<Box<DatabasePropertiesRead>>,
-    outcome: Outcome,
-}
-
-async fn collect_resources(provider: &MssqlProvider, probe: &Probe) -> ResourcePart {
-    if !probe.is_azure_sql_database() {
-        return ResourcePart::default();
-    }
-    resource_part(resources::snapshot(provider.pool.clone()).await, probe.can_read_dmvs(), &probe.grant_hint())
-}
-
-async fn collect_workload<R: NativeRead>(
-    provider: &MssqlProvider,
-    probe: &Probe,
-    options: &SnapshotOptions,
-    open_query_store: impl FnOnce() -> crate::query_store::Reader<R>,
-) -> Result<(WorkloadPart, signals::CompilationRead)> {
-    let mut part = WorkloadPart::default();
-    query_store_account(&mut part.outcome, probe);
-
-    if probe.query_store_readable() {
-        let grant = || probe.grant_hint();
-        let mut reader = open_query_store();
-        if probe.is_azure_sql_database() {
-            reader.request_configured_log_rates()?;
-        }
-        let result = workload::read_query_store(&mut reader, options).await;
-        part.catalog = reader.population_catalog().cloned();
-        let mut stop_followup = result.as_ref().err().is_some_and(crate::read::stops_remaining_reads);
-        let mut pending = None;
-        let mut failed_compilation = signals::CompilationRead::default();
-        if let Some(result) = part.outcome.read(
-            &sources::QUERY_STORE,
-            result.map_err(|error| {
-                if error.code == culprit_model::ErrorCode::PermissionDenied { error.with_hint(grant()) } else { error }
-            }),
-        ) {
-            part.accept(&sources::QUERY_STORE, Capability::IntervalHistory, result);
-            let participants = part.participants();
-            if !participants.is_empty() {
-                pending = Some(signals::read_compilations(&mut reader, &participants).await);
-            }
-            drop(participants);
-            match workload::finish_query_store(&mut reader, &mut part.outcome, options.window_in_minutes()).await {
-                Ok(window) => part.finish_window(
-                    &window,
-                    crate::query_store::window_sql::WindowVerification::Unchanged,
-                    reader.population_catalog(),
-                ),
-                Err(error) => {
-                    stop_followup = true;
-                    part = populations::failed_part(&error, part.catalog.clone());
-                    failed_compilation = signals::CompilationRead::failed(&error);
-                    pending = None;
-                }
-            }
-        }
-        let shutdown = reader.close().await;
-        if shutdown == culprit_protocol::SourceShutdown::Unconfirmed {
-            return Err(culprit_protocol::CollectionStop::CancellationUnconfirmed.error());
-        }
-        part.configured_log_rates = reader
-            .configured_log_rates(shutdown, &provider.endpoint_host, provider.endpoint_port)
-            .map(|read| read.map(Box::new))
-            .transpose();
-        if let Some(pending) = pending {
-            let compilation = pending.finish(
-                options.window_in_minutes(),
-                &mut part.participants(),
-                culprit_protocol::SourceShutdown::Quiescent,
-                reader.compilation_context(&provider.endpoint_host, provider.endpoint_port),
-            );
-            return Ok((part, compilation));
-        }
-        if stop_followup || part.workload.is_some() {
-            return Ok((part, failed_compilation));
-        }
-    }
-    if options.workload_population.is_some() {
-        return Ok((part, Default::default()));
-    }
-    collect_plan_cache(provider, probe, options, part).await.map(|part| (part, Default::default()))
-}
-
-async fn collect_plan_cache(
-    provider: &MssqlProvider,
-    probe: &Probe,
-    options: &SnapshotOptions,
-    mut part: WorkloadPart,
-) -> Result<WorkloadPart> {
-    let dmv = probe.can_read_dmvs();
-    if !dmv {
-        plan_cache_unreadable(&mut part.outcome, probe);
-        return Ok(part);
-    }
-    let mut client = ReadSession::application(provider.pool.clone());
-    let plan_cache = workload::from_plan_cache(&mut client, options, probe.supports_current_type_schema()).await;
-    let plan_cache = client.finish(plan_cache).await;
-    if plan_cache.as_ref().err().is_some_and(|error| {
-        culprit_protocol::CollectionStop::from_error(error) == culprit_protocol::CollectionStop::CancellationUnconfirmed
-    }) {
-        return Err(culprit_protocol::CollectionStop::CancellationUnconfirmed.error());
-    }
-    if let Some(result) = part.outcome.read(
-        &sources::PLAN_CACHE,
-        plan_cache.map_err(|error| {
-            if error.code == culprit_model::ErrorCode::PermissionDenied {
-                error.with_hint(probe.grant_hint())
-            } else {
-                error
-            }
-        }),
-    ) {
-        part.accept(&sources::PLAN_CACHE, Capability::PlanCache, result);
-    }
-    Ok(part)
-}
-
-async fn collect_misc(
-    client: &mut impl NativeRead,
-    provider: &MssqlProvider,
-    probe: &Probe,
-    options: &SnapshotOptions,
-) -> MiscPart {
-    let mut part = MiscPart::default();
-    let dmv = probe.can_read_dmvs();
-    let grant = || probe.grant_hint();
-    if dmv {
-        let collected = pressure::collect(provider.pool.clone(), probe).await;
-        part.outcome.merge(collected.coverage);
-        part.waits = collected.waits;
-        part.pressure = Some(collected.pressure);
-        part.cleanup = collected.cleanup;
-        part.compiler_gateways = collected.compiler_gateways;
-    } else {
-        server_state_unreadable(&mut part.outcome, probe);
-    }
-    let shared =
-        crate::resource_counters::collect(provider.pool.clone(), probe, options.collect_shared_resources).await;
-    part.outcome.merge(shared.coverage);
-    if let Some(read) = shared.instance_resources {
-        part.pressure.get_or_insert_with(Default::default).instance_resources = Some(read);
-    }
-    if let Some(counters) = shared.counters {
-        part.pressure
-            .get_or_insert_with(Default::default)
-            .resource_counters
-            .get_or_insert_with(Vec::new)
-            .extend(counters);
-    }
-    let (request_memory, request_coverage) = crate::request_memory::collect(
-        provider.pool.clone(),
-        options.collect_request_memory,
-        provider.endpoint_host.clone(),
-        provider.endpoint_port,
-    )
-    .await;
-    part.outcome.merge(request_coverage);
-    if let Some(grants) = request_memory {
-        part.pressure.get_or_insert_with(Default::default).request_memory = Some(grants);
-    }
-    if dmv {
-        // The index advisor and tuning checks: each adds detail, and a failure is a note.
-        let out = &mut part.outcome;
-        let query_store = probe.query_store_readable();
-        let mut reader = crate::query_store::reader::open(provider.pool.clone());
-        let families =
-            advice::query_families(client, options.window_in_minutes(), query_store.then_some(&mut reader)).await;
-        if let Some(read) = out.read(&sources::QUERY_FAMILIES, families) {
-            out.completed(&sources::QUERY_FAMILIES, read.families.len());
-            if let Some(error) = read.cache_failure {
-                out.partial(&sources::QUERY_FAMILIES, error.message_source());
-            }
-            part.query_families = read.families;
-        }
-        part.plan_cache = crate::cache_summary::collect(provider.pool.clone(), probe, out).await;
-        let tuning = crate::query_store::tuning::read(&mut reader).await;
-        let shutdown = reader.close().await;
-        part.tuning = tuning.finish(out, &probe.grant_hint(), shutdown, query_store);
-    }
-    let settings = crate::settings::collect(
-        provider.pool.clone(),
-        culprit_model::DatabaseIdentity::server(
-            culprit_mssql_knowledge::ID,
-            &probe.database,
-            &provider.endpoint_host,
-            provider.endpoint_port,
-            None,
-        )
-        .into(),
-        probe.is_azure_sql_database(),
-        &probe.query_store,
-        &mut part.outcome,
-        &grant(),
-    )
-    .await;
-    part.settings = settings.settings;
-    part.database_properties = settings.database_properties;
-    part
-}
-
-impl MssqlProvider {
-    /// Runs `f` on its own pooled session so collector groups proceed concurrently.
-    async fn on_session<T, F, Fut>(&self, f: F) -> Result<T>
-    where
-        F: FnOnce(ReadSession) -> Fut,
-        Fut: Future<Output = (T, ReadSession)>,
-    {
-        let (value, mut reader) = f(Scan(self).application()).await;
-        reader.finish(Ok(value)).await
-    }
-}
-
-/// Independent source failures become coverage; unconfirmed native shutdown fails the scan.
 pub(super) async fn acquire(
     provider: &MssqlProvider,
     connection: &str,
     options: &SnapshotOptions,
     automatic: bool,
 ) -> Result<MssqlAcquisition> {
-    // Selector syntax is source-owned and must fail before the probe opens any native session.
-    if let Some(population) = &options.workload_population {
-        crate::query_store::replicas::requested_group(population)?;
-    }
-    let started = Instant::now();
-    let taken_at = chrono::Utc::now();
+    let request = ScanRequest::start(connection, provider.environment, provider.pool.engine(), options, automatic)?;
     let probe = provider.pool.observe(|c| Box::pin(probe::run(c))).await?;
-    let probe_ref = &probe;
-
-    let (workloads, schema_part, misc_part, resource_part) = tokio::join!(
-        populations::collect(provider, probe_ref, options, automatic),
-        provider.on_session(move |mut c| async move {
-            let part = collect_schema(&mut c, probe_ref).await;
-            (part, c)
-        }),
-        provider.on_session(move |mut c| async move {
-            let part = collect_misc(&mut c, provider, probe_ref, options).await;
-            (part, c)
-        }),
-        collect_resources(provider, probe_ref),
-    );
-    let mut workloads = workloads?;
-    let mut schema_part = schema_part?;
-    let mut misc_part = misc_part?;
+    let sessions = Scan(provider);
+    let scan = request.bind(&sessions, probe);
+    let (workloads, schema, server, resources) =
+        tokio::join!(scan.workloads(), scan.schema(), scan.server(), scan.resources(),);
     provider.pool.ensure_available()?;
-
-    let mut outcome = Outcome::default();
-    let (expected_have, expected_missing) = probe::expected_capabilities(&probe);
-    for capability in [Capability::EstimatedPlans, Capability::Sessions] {
-        if expected_have.contains(&capability) {
-            outcome.delivered(capability);
-        }
-    }
-    for m in expected_missing {
-        if matches!(m.capability, Capability::EstimatedPlans | Capability::Sessions) {
-            outcome.missing_capability(m);
-        }
-    }
-    outcome.merge(schema_part.outcome);
-    outcome.merge(misc_part.outcome);
-    outcome.merge(resource_part.outcome);
-    if probe.is_azure_sql_database() {
-        match workloads.take_configured_log_rates() {
-            Some(Ok(read)) => {
-                outcome.completed(&sources::CONFIGURED_LOG_RATES, 1);
-                misc_part.pressure.get_or_insert_with(Default::default).configured_log_rates = Some(read);
-            }
-            Some(Err(error)) => outcome.source_failed(&sources::CONFIGURED_LOG_RATES, &error),
-            None => outcome.recorded(
-                &sources::CONFIGURED_LOG_RATES,
-                culprit_model::SourceState::Unavailable,
-                culprit_model::message!("view.configured_log_rates.unavailable"),
-            ),
-        }
-    }
-    if !resource_part.signals.is_empty() {
-        misc_part.pressure.get_or_insert_with(Default::default).base.signals.extend(resource_part.signals);
-    }
-    let sources = outcome.outcomes();
-    let (have, missing, notes) = outcome.finish();
-
-    let mut base = culprit_mssql_knowledge::scan::database_fields(
-        taken_at.format("%Y%m%dT%H%M%SZ").to_string(),
-        connection.to_owned(),
-        provider.environment,
-        UtcInstant::parse(&taken_at.format("%Y-%m-%dT%H:%M:%SZ").to_string())?,
-        started.elapsed().as_secs_f64() * 1_000.0,
-        probe::server_info(&probe, have, missing, provider.pool.engine()),
-    );
-    base.notes = notes;
-    base.sources = sources;
-    let mut client = ReadSession::application(provider.pool.clone());
-    let compilation = workloads.take_compilation();
-    let mut participants = workloads.participants();
-    let signals = signals::collect(
-        &mut client,
-        provider,
-        &probe,
-        &mut participants,
-        compilation,
-        signals::SignalInputs {
-            tables: &mut schema_part.rows.tables,
-            indexes: &mut schema_part.rows.indexes,
-            settings: &mut misc_part.settings,
-            pressure: &mut misc_part.pressure,
-        },
-    )
-    .await;
-    drop(participants);
-    let posture = collect_posture(&mut client, &probe, misc_part.database_properties.as_deref()).await;
-    if client.close().await == culprit_protocol::SourceShutdown::Unconfirmed {
-        return Err(culprit_protocol::CollectionStop::CancellationUnconfirmed.error());
-    }
-    base.waits = misc_part.waits;
-    base.settings = misc_part.settings;
-    base.query_families = misc_part.query_families;
-    for coverage in signals.coverage {
-        coverage.apply_to(&mut base.server, &mut base.notes, &mut base.sources);
-    }
-    let operations = operations::collect(
-        provider.pool.clone(),
-        &probe,
-        culprit_model::DatabaseIdentity::server(
-            culprit_mssql_knowledge::ID,
-            &probe.database,
-            &provider.endpoint_host,
-            provider.endpoint_port,
-            None,
-        )
-        .into(),
-        &base.server,
-        base.identity.as_ref(),
-    )
-    .await;
-    let (memory_failures, memory_coverage) =
-        crate::memory_failures::collect(provider.pool.clone(), options.collect_memory_failures, probe.engine_edition)
-            .await;
-    let (page_waits, page_coverage) = crate::page_waits::collect(
-        provider.pool.clone(),
-        options.collect_page_wait_targets,
-        options.collect_shared_resources,
-        provider.endpoint_host.clone(),
-        provider.endpoint_port,
-    )
-    .await;
-    let (task_space, task_coverage) = crate::task_space::collect(
-        provider.pool.clone(),
-        options.collect_task_space,
-        provider.endpoint_host.clone(),
-        provider.endpoint_port,
-    )
-    .await;
-    let mut followup_coverage = vec![memory_coverage, page_coverage, task_coverage];
-    let (jobs, extended_events) = if options.collect_native_failures {
-        let (jobs, coverage) =
-            crate::jobs::collect(provider.pool.clone(), &provider.endpoint_host, provider.endpoint_port).await;
-        followup_coverage.push(coverage);
-        let (events, coverage) =
-            crate::native_failures::collect(provider.pool.clone(), &provider.endpoint_host, provider.endpoint_port)
-                .await;
-        followup_coverage.push(coverage);
-        (jobs, events)
-    } else {
-        (None, None)
-    };
-    let originals = culprit_mssql_knowledge::scan::MssqlScanOriginals {
-        cleanup: misc_part.cleanup,
-        page_waits,
-        jobs,
-        compiler_gateways: misc_part.compiler_gateways,
-        compilation: signals.compilation,
-        task_space,
-        pressure: misc_part.pressure,
-        catalog: schema_part.rows,
-        resources: resource_part.samples,
-        posture,
-        indexed_views: schema_part.indexed_views,
-        database_properties: misc_part.database_properties,
-        storage: operations,
-        memory_failures,
-        extended_events,
-        plan_cache: misc_part.plan_cache,
-        tuning: misc_part.tuning,
-    };
+    let result = scan.finish(workloads?, schema?, server?, resources?).await;
     provider.pool.ensure_available()?;
-    base.identity =
-        Some(workloads.database_identity(&base.server.database, &provider.endpoint_host, provider.endpoint_port)?);
-    base.duration_ms = started.elapsed().as_secs_f64() * 1_000.0;
-    Ok(MssqlAcquisition { base, originals, followup_coverage, workloads: workloads.into_readings() })
+    result
 }
 
 #[cfg(test)]
@@ -532,8 +99,9 @@ mod tests {
             )),
         };
         let options = SnapshotOptions::default().with_window_minutes(60).unwrap();
-        let (part, _) =
-            super::collect_workload(&provider, &probe, &options, || Reader::new(&mut native)).await.unwrap();
+        let (part, _) = super::collect_workload(&super::Scan(&provider), &probe, &options, || Reader::new(&mut native))
+            .await
+            .unwrap();
         assert_eq!(native.closed, 1);
         coverage.merge(part.outcome);
         assert_outcome(&coverage, &sources::QUERY_STORE, SourceState::Empty, None);

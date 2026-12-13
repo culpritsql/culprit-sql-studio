@@ -1,0 +1,251 @@
+//! SQL Server scan phases. The host chooses how to schedule the independent reads.
+//! Source order, shutdown, evidence and coverage stay with the native readers.
+use super::{
+    MssqlAcquisition, MssqlScanOriginals, ScanSessions,
+    areas::{jobs, memory_failures, native_failures, operations, page_waits, task_space},
+    catalog::{self, SchemaPart},
+    populations::{self, Workloads},
+    resources::{self, ResourcePart},
+    server::{self, ServerRead},
+    signals,
+};
+use crate::{
+    catalog::reads::database_properties::collect_posture,
+    probe::{self, Probe},
+    session, sources,
+};
+use culprit_model::{
+    Capability, Coverage, Environment, ResolvedEngine, Result, SnapshotBaseFields, UtcInstant,
+    snapshot_options::SnapshotOptions,
+};
+use std::time::Instant;
+
+pub struct ScanRequest<'a> {
+    connection: &'a str,
+    environment: Environment,
+    engine: ResolvedEngine,
+    options: &'a SnapshotOptions,
+    automatic: bool,
+    started: Instant,
+    taken_at: chrono::DateTime<chrono::Utc>,
+}
+
+impl<'a> ScanRequest<'a> {
+    /// Validate the requested population before the transport opens even a probe session.
+    pub fn start(
+        connection: &'a str,
+        environment: Environment,
+        engine: ResolvedEngine,
+        options: &'a SnapshotOptions,
+        automatic: bool,
+    ) -> Result<Self> {
+        if let Some(population) = &options.workload_population {
+            crate::query_store::replicas::requested_group(population)?;
+        }
+        Ok(Self {
+            connection,
+            environment,
+            engine,
+            options,
+            automatic,
+            started: Instant::now(),
+            taken_at: chrono::Utc::now(),
+        })
+    }
+
+    pub fn bind<'s, S: ScanSessions>(self, sessions: &'s S, probe: Probe) -> SnapshotRead<'s, 'a, S> {
+        SnapshotRead { sessions, request: self, probe }
+    }
+
+    fn elapsed_ms(&self) -> f64 {
+        self.started.elapsed().as_secs_f64() * 1_000.0
+    }
+}
+
+pub struct SnapshotRead<'s, 'a, S: ScanSessions> {
+    sessions: &'s S,
+    request: ScanRequest<'a>,
+    probe: Probe,
+}
+
+impl<S: ScanSessions> SnapshotRead<'_, '_, S> {
+    pub async fn workloads(&self) -> Result<Workloads> {
+        populations::collect(self.sessions, &self.probe, self.request.options, self.request.automatic).await
+    }
+
+    pub async fn schema(&self) -> Result<SchemaPart> {
+        let mut client = self.sessions.application();
+        let schema = catalog::collect_schema(&mut client, &self.probe).await;
+        session::finish(&mut client, Ok(schema)).await
+    }
+
+    pub async fn server(&self) -> Result<ServerRead> {
+        let mut client = self.sessions.application();
+        let server = server::collect(&mut client, self.sessions, &self.probe, self.request.options).await;
+        session::finish(&mut client, Ok(server)).await
+    }
+
+    pub async fn resources(&self) -> Result<ResourcePart> {
+        resources::collect(self.sessions, &self.probe).await
+    }
+
+    pub async fn finish(
+        self,
+        mut workloads: Workloads,
+        mut schema: SchemaPart,
+        mut server: ServerRead,
+        resources: ResourcePart,
+    ) -> Result<MssqlAcquisition> {
+        let mut base = self.base(&mut workloads, schema.outcome, &mut server, resources.outcome, resources.signals)?;
+        let mut client = self.sessions.application();
+        let compilation = workloads.take_compilation();
+        let signals = signals::collect(
+            &mut client,
+            self.sessions,
+            &self.probe,
+            &mut workloads.participants(),
+            compilation,
+            signals::SignalInputs {
+                tables: &mut schema.rows.tables,
+                indexes: &mut schema.rows.indexes,
+                settings: &mut server.settings,
+                pressure: &mut server.pressure,
+            },
+        )
+        .await;
+        let posture = collect_posture(&mut client, &self.probe, server.database_properties.as_deref()).await;
+        session::finish(&mut client, Ok(())).await?;
+        base.waits = server.waits;
+        base.settings = server.settings;
+        base.query_families = server.query_families;
+        for coverage in signals.coverage {
+            coverage.apply_to(&mut base.server, &mut base.notes, &mut base.sources);
+        }
+        let storage = operations::collect(
+            self.sessions,
+            &self.probe,
+            super::target(self.sessions, &self.probe),
+            &base.server,
+            base.identity.as_ref(),
+        )
+        .await;
+        let extra = self.followups().await;
+        let originals = MssqlScanOriginals {
+            cleanup: server.cleanup,
+            page_waits: extra.page_waits,
+            jobs: extra.jobs,
+            compiler_gateways: server.compiler_gateways,
+            compilation: signals.compilation,
+            task_space: extra.task_space,
+            pressure: server.pressure,
+            catalog: schema.rows,
+            resources: resources.samples,
+            posture,
+            indexed_views: schema.indexed_views,
+            database_properties: server.database_properties,
+            storage,
+            memory_failures: extra.memory_failures,
+            extended_events: extra.extended_events,
+            plan_cache: server.plan_cache,
+            tuning: server.tuning,
+        };
+        let (host, port) = self.sessions.endpoint();
+        base.identity = Some(workloads.database_identity(&base.server.database, host, port)?);
+        base.duration_ms = self.request.elapsed_ms();
+        Ok(MssqlAcquisition {
+            base,
+            originals,
+            followup_coverage: extra.coverage,
+            workloads: workloads.into_readings(),
+        })
+    }
+
+    fn base(
+        &self,
+        workloads: &mut Workloads,
+        schema: Coverage,
+        server: &mut ServerRead,
+        resources: Coverage,
+        resource_signals: Vec<culprit_model::resources::Signal>,
+    ) -> Result<SnapshotBaseFields> {
+        let probe = &self.probe;
+        let taken_at = self.request.taken_at;
+        let mut outcome = Coverage::default();
+        let (expected_have, expected_missing) = probe::expected_capabilities(probe);
+        for capability in [Capability::EstimatedPlans, Capability::Sessions] {
+            if expected_have.contains(&capability) {
+                outcome.delivered(capability);
+            }
+        }
+        for m in expected_missing {
+            if matches!(m.capability, Capability::EstimatedPlans | Capability::Sessions) {
+                outcome.missing_capability(m);
+            }
+        }
+        outcome.merge(schema);
+        outcome.merge(std::mem::take(&mut server.outcome));
+        outcome.merge(resources);
+        if probe.is_azure_sql_database() {
+            match workloads.take_configured_log_rates() {
+                Some(Ok(read)) => {
+                    outcome.completed(&sources::CONFIGURED_LOG_RATES, 1);
+                    server.pressure.get_or_insert_with(Default::default).configured_log_rates = Some(read);
+                }
+                Some(Err(error)) => outcome.source_failed(&sources::CONFIGURED_LOG_RATES, &error),
+                None => outcome.recorded(
+                    &sources::CONFIGURED_LOG_RATES,
+                    culprit_model::SourceState::Unavailable,
+                    culprit_model::message!("view.configured_log_rates.unavailable"),
+                ),
+            }
+        }
+        if !resource_signals.is_empty() {
+            server.pressure.get_or_insert_with(Default::default).base.signals.extend(resource_signals);
+        }
+        let sources = outcome.outcomes();
+        let (have, missing, notes) = outcome.finish();
+
+        let mut base = super::database_fields(
+            taken_at.format("%Y%m%dT%H%M%SZ").to_string(),
+            connection.to_owned(),
+            self.request.environment,
+            UtcInstant::parse(&taken_at.format("%Y-%m-%dT%H:%M:%SZ").to_string())?,
+            self.request.elapsed_ms(),
+            probe::server_info(probe, have, missing, self.request.engine.clone()),
+        );
+        base.notes = notes;
+        base.sources = sources;
+
+        Ok(base)
+    }
+
+    async fn followups(&self) -> Followups {
+        let options = self.request.options;
+        let (memory_failures, memory_coverage) =
+            memory_failures::collect(self.sessions, options.collect_memory_failures, self.probe.engine_edition).await;
+        let (page_waits, page_coverage) =
+            page_waits::collect(self.sessions, options.collect_page_wait_targets, options.collect_shared_resources)
+                .await;
+        let (task_space, task_coverage) = task_space::collect(self.sessions, options.collect_task_space).await;
+        let mut coverage = vec![memory_coverage, page_coverage, task_coverage];
+        let (jobs, extended_events) = if options.collect_native_failures {
+            let (jobs, job_coverage) = jobs::collect(self.sessions).await;
+            coverage.push(job_coverage);
+            let (events, event_coverage) = native_failures::collect(self.sessions).await;
+            coverage.push(event_coverage);
+            (jobs, events)
+        } else {
+            (None, None)
+        };
+        Followups { memory_failures, page_waits, task_space, jobs, extended_events, coverage }
+    }
+}
+
+struct Followups {
+    memory_failures: Option<crate::memory_failures::MemoryFailureSnapshot>,
+    page_waits: Option<crate::request_work::page_waits::NativePageWaitSnapshot>,
+    task_space: Option<crate::request_work::task_space::NativeTaskSpaceSnapshot>,
+    jobs: Option<crate::agent_jobs::capture::AgentInventory>,
+    extended_events: Option<crate::native_failures::extended_events::MssqlExtendedEventsSnapshot>,
+    coverage: Vec<Coverage>,
+}

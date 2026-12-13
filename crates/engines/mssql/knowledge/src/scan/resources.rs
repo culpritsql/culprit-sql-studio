@@ -1,4 +1,10 @@
 //! Optional Azure resource samples contribute both resource history and pressure coverage.
+use super::ScanSessions;
+use crate::{
+    probe::Probe,
+    resources::reads::history::{MAX_RETAINED_SAMPLES, retained},
+    session::{ReadError, SqlServerSession},
+};
 use crate::{
     resources::{
         reads::history::{Sample, Summary},
@@ -7,6 +13,7 @@ use crate::{
     sources,
 };
 use culprit_model::{Capability, Coverage, Result};
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 
 #[derive(Default)]
 pub struct ResourcePart {
@@ -31,4 +38,33 @@ pub fn resource_part(result: Result<Vec<Sample>>, include_pressure: bool, grant:
         part.samples = samples;
     }
     part
+}
+
+const SNAPSHOT_RESOURCE_TIMEOUT_MS: u32 = 10_000;
+
+/// The snapshot owns this read until confirmed completion; successful connections return to the statistics pool.
+pub(super) async fn collect(sessions: &impl ScanSessions, probe: &Probe) -> Result<ResourcePart> {
+    if !probe.is_azure_sql_database() {
+        return Ok(ResourcePart::default());
+    }
+    let budget = CollectionBudget {
+        max_queries: 1,
+        max_snapshot_rows: MAX_RETAINED_SAMPLES,
+        total_timeout_ms: SNAPSHOT_RESOURCE_TIMEOUT_MS,
+        ..CollectionBudget::default()
+    };
+    let mut io = sessions.open(budget);
+    let result = snapshot_from(&mut io).await;
+    if result.as_ref().is_err_and(|error| CollectionStop::from_error(error) == CollectionStop::CancellationUnconfirmed)
+    {
+        return Err(CollectionStop::CancellationUnconfirmed.error());
+    }
+    Ok(resource_part(result, probe.can_read_dmvs(), &probe.grant_hint()))
+}
+pub async fn snapshot_from<R: SqlServerSession>(io: &mut R) -> Result<Vec<Sample>> {
+    let result = retained(io).await.map_err(ReadError::into_error);
+    if io.close().await == SourceShutdown::Unconfirmed {
+        return Err(CollectionStop::CancellationUnconfirmed.error());
+    }
+    result
 }
