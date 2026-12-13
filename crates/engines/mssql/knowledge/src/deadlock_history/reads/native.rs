@@ -37,19 +37,6 @@ impl From<culprit_model::Error> for ReadFailure {
 
 pub type EventRead<T> = std::result::Result<T, ReadFailure>;
 
-#[cfg(test)]
-pub async fn read<R: SqlServerSession>(
-    io: &mut R,
-    origin: Origin,
-    database: &str,
-    from: &str,
-    until: &str,
-    limit: usize,
-    newest_first: bool,
-) -> Result<Vec<Event>> {
-    read_with_parser(io, origin, database, from, until, limit, newest_first).await.map_err(|failure| failure.error)
-}
-
 pub async fn read_with_parser<R: SqlServerSession>(
     io: &mut R,
     origin: Origin,
