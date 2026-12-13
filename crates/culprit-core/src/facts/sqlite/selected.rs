@@ -323,6 +323,27 @@ mod tests {
     }
 
     #[test]
+    fn retained_file_settings_reject_values_and_provenance_the_file_never_supplied() {
+        let baseline = setting_row("journal_mode", "wal", SettingNature::Configuration);
+        for case in ["effective", "secondary", "unit", "origin", "restart", "default"] {
+            let mut changed = baseline.clone();
+            match case {
+                "effective" => changed.value_in_use = Some("delete".into()),
+                "secondary" => changed.value_for_secondary = Some("delete".into()),
+                "unit" => changed.unit = Some("ms".into()),
+                "origin" => changed.native_source = Some("configuration".into()),
+                "restart" => changed.pending_restart = Some(false),
+                _ => changed.native_is_default = Some(false),
+            }
+            assert!(changed.is_valid(), "{case}");
+            for for_checks in [true, false] {
+                let error = project_setting(&changed, for_checks).unwrap_err();
+                assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage, "{case}");
+            }
+        }
+    }
+
+    #[test]
     fn project_setting_rejects_state_and_unknown_natures_for_configuration_and_measurement_pragmas() {
         for for_checks in [true, false] {
             let projected =

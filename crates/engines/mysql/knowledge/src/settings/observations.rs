@@ -41,6 +41,7 @@ fn missing_values_and_foreign_scope_units_nature_or_default_claims_never_become_
         "provenance",
         "restart",
         "configured-value",
+        "native-source",
     ] {
         let mut changed = original.clone();
         match case {
@@ -54,6 +55,7 @@ fn missing_values_and_foreign_scope_units_nature_or_default_claims_never_become_
             "provenance" => changed.default_source = SettingDefaultSource::NativeValue,
             "restart" => changed.pending_restart = Some(false),
             "configured-value" => changed.value = changed.value_in_use.clone(),
+            "native-source" => changed.native_source = Some("unobserved".into()),
             _ => unreachable!(),
         }
         assert!(super::project(flavor, &changed).is_none(), "{case}");
