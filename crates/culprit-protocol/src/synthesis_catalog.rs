@@ -145,17 +145,9 @@ impl ProjectedCatalogRow {
     /// The projected name is authoritative for provenance, including reconstructed multi-row keys.
     pub fn object_reference(&self) -> CatalogObjectRef {
         match self {
-            Self::Table(table) => CatalogObjectRef::Table { schema: table.schema.clone(), table: table.name.clone() },
-            Self::Index(index) => CatalogObjectRef::Index {
-                schema: index.schema.clone(),
-                table: index.table.clone(),
-                index: index.name.clone(),
-            },
-            Self::Column(column) => CatalogObjectRef::Column {
-                schema: column.schema.clone(),
-                table: column.table.clone(),
-                column: column.name.clone(),
-            },
+            Self::Table(table) => table.as_ref().into(),
+            Self::Index(index) => index.as_ref().into(),
+            Self::Column(column) => column.into(),
             Self::ForeignKey(key) => CatalogObjectRef::ForeignKey {
                 schema: key.schema.clone(),
                 table: key.table.clone(),

@@ -421,6 +421,24 @@ pub enum CatalogObjectRef {
     Sequence { name: String },
 }
 
+impl From<&crate::catalog::TableStat> for CatalogObjectRef {
+    fn from(table: &crate::catalog::TableStat) -> Self {
+        Self::Table { schema: table.schema.clone(), table: table.name.clone() }
+    }
+}
+
+impl From<&crate::catalog::IndexStat> for CatalogObjectRef {
+    fn from(index: &crate::catalog::IndexStat) -> Self {
+        Self::Index { schema: index.schema.clone(), table: index.table.clone(), index: index.name.clone() }
+    }
+}
+
+impl From<&crate::catalog::ColumnInfo> for CatalogObjectRef {
+    fn from(column: &crate::catalog::ColumnInfo) -> Self {
+        Self::Column { schema: column.schema.clone(), table: column.table.clone(), column: column.name.clone() }
+    }
+}
+
 /// Observed runtime shape, independent of translated explanations, suspected causes or proposed plan changes.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case")]

@@ -2,7 +2,7 @@
 
 use culprit_model::{
     Severity,
-    catalog::{ColumnInfo, TableStat},
+    catalog::TableStat,
     finding::{Actionability, Confidence},
     format, t,
 };
@@ -394,38 +394,6 @@ pub fn stale_table(rows: Option<f64>, modifications: Option<f64>, trigger: Optio
             && rows >= 10_000.0
             && modifications >= (rows * 0.2).max(10_000.0).max(trigger.map_or(0.0, |value| value * margin))
     })
-}
-
-pub fn json_columns<'a>(table: &TableStat, rows: Option<f64>, columns: &'a [ColumnInfo]) -> Vec<&'a str> {
-    if table.partition_of.is_some() || !rows.is_some_and(|rows| rows.is_finite() && rows >= 100_000.0) {
-        return vec![];
-    }
-    columns
-        .iter()
-        .filter(|column| {
-            column.schema.eq_ignore_ascii_case(&table.schema)
-                && column.table.eq_ignore_ascii_case(&table.name)
-                && column.data_type.trim().eq_ignore_ascii_case("json")
-        })
-        .map(|column| column.name.as_str())
-        .collect()
-}
-
-pub fn json_words(table: &TableStat, rows: f64, columns: &[&str]) -> Words {
-    Words {
-        title: t!(
-            "check.large_rows.json.title",
-            table = &table.name,
-            columns = columns.join(", "),
-            rows = format::count(rows)
-        ),
-        summary: t!(
-            "check.large_rows.json.summary",
-            table = table.qualified(),
-            rows = format::count(rows),
-            columns = columns.join("`, `")
-        ),
-    }
 }
 
 #[cfg(test)]

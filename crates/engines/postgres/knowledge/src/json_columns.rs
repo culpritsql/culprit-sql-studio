@@ -12,23 +12,23 @@ use culprit_model::{
     format, key, t,
 };
 
-fn assess(table: &TableStat, rows: f64, catalog: &[ColumnInfo]) -> Option<TableAdvice> {
-    if rows < 100_000.0 || rows.is_nan() {
+fn assess<'s>(table: &'s TableStat, rows: f64, catalog: &'s [ColumnInfo]) -> Option<TableAdvice<'s>> {
+    if !rows.is_finite() || rows < 100_000.0 {
         return None;
     }
     let columns: Vec<_> = catalog
         .iter()
         .filter(|column| {
-            column.schema.eq_ignore_ascii_case(&table.schema)
-                && column.table.eq_ignore_ascii_case(&table.name)
+            column.schema == table.schema
+                && column.table == table.name
                 && column.data_type.trim().eq_ignore_ascii_case("json")
         })
-        .map(|column| column.name.clone())
         .collect();
-    let first = columns.first()?;
+    let first = &columns.first()?.name;
+    let names = columns.iter().map(|column| column.name.as_str()).collect::<Vec<_>>();
     let qualified = table.qualified();
     Some(TableAdvice {
-        subject_key: format!("json-column:{qualified}.{}", columns.join(",")),
+        subject_key: format!("json-column:{qualified}.{}", names.join(",")),
         subject: Subject { kind: SubjectKind::Table, name: qualified },
         evidence: Evidence {
             metrics: vec![
@@ -42,8 +42,7 @@ fn assess(table: &TableStat, rows: f64, catalog: &[ColumnInfo]) -> Option<TableA
             ],
             ..Default::default()
         },
-        schema: table.schema.clone(),
-        table: table.name.clone(),
+        table,
         columns,
         rows,
     })
@@ -51,13 +50,13 @@ fn assess(table: &TableStat, rows: f64, catalog: &[ColumnInfo]) -> Option<TableA
 
 pub static ADVICE: NativeTableAdvice = NativeTableAdvice { decide: assess, word };
 
-fn word(_: &Wording<'_>, case: &TableAdvice) -> Words {
+fn word(_: &Wording<'_>, case: &TableAdvice<'_>) -> Words {
     let rows = case.rows;
     let qual = &case.subject.name;
-    let table = &case.table;
-    let schema = &case.schema;
-    let columns = &case.columns;
-    let first = &columns[0];
+    let table = &case.table.name;
+    let schema = &case.table.schema;
+    let columns = case.columns.iter().map(|column| column.name.as_str()).collect::<Vec<_>>();
+    let first = columns[0];
     let display = columns.join("`, `");
     Words {
         impact_label: t!("check.large_rows.json.impact"),
@@ -104,6 +103,13 @@ mod tests {
         assert!(assess(&table, 100_000.0, &catalog).is_none());
         catalog.push(column("Public", "Orders", "payload"));
         let advice = assess(&table, 100_000.0, &catalog).unwrap();
-        assert_eq!(advice.columns, ["payload"]);
+        assert_eq!(advice.columns.iter().map(|column| column.name.as_str()).collect::<Vec<_>>(), ["payload"]);
+        assert_eq!(
+            advice.catalog_refs(),
+            vec![
+                culprit_model::finding::CatalogObjectRef::from(&table),
+                culprit_model::finding::CatalogObjectRef::from(&catalog[2]),
+            ]
+        );
     }
 }
