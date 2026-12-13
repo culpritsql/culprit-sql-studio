@@ -1,52 +1,16 @@
-//! Source-owned interpretation of an authenticated diagnostic input. Storage retains the commit witness.
+//! The same diagnostic update crosses the analysis boundary and the durable commit journal.
+use crate::{DiagnosticCaptureRef, DiagnosticCheckpoint, diagnostic_revision::DiagnosticRevision};
+use serde::{Deserialize, Serialize};
 
-use crate::DiagnosticCaptureRef;
-use culprit_model::Result;
-
-pub trait DiagnosticDomain: Sized {
-    type CounterPredecessor;
-    type ReplicationPredecessor;
-    type Source;
-    type Intent;
-    type State;
-    type History;
-    type Episode;
-    type Revision;
-    type Policy;
-
-    fn is_source_read_result(source: &Self::Source) -> bool;
-    fn retained_route(source: &Self::Source) -> Option<RetainedRoute<'_>>;
-}
-
-pub trait DiagnosticAnalysis<'a>: DiagnosticDomain {
-    type Original: 'a;
-
-    fn analyze(
-        input: DiagnosticAnalysisInput<'a, Self, Self::Original>,
-        policy: &Self::Policy,
-        analyzed_at: &str,
-    ) -> Result<DiagnosticUpdate<Self>>;
-}
-
-pub struct DiagnosticAnalysisInput<'a, Domain: DiagnosticDomain, Original> {
-    pub source: &'a Domain::Source,
-    pub parent: &'a DiagnosticCaptureRef,
-    pub controller_version: u32,
-    pub investigation: Option<&'a Domain::Intent>,
-    pub rows: &'a [Original],
-    pub checkpoint: Option<&'a Domain::State>,
-    pub original_history: Option<&'a Domain::History>,
-    pub historical_episodes: &'a [Domain::Episode],
-    pub counter_predecessors: &'a [Domain::CounterPredecessor],
-    pub replication_predecessors: &'a [Domain::ReplicationPredecessor],
-}
-
-pub struct DiagnosticUpdate<Domain: DiagnosticDomain> {
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DiagnosticUpdate<Episode, Event> {
     pub step_id: String,
     pub analyzed_at: String,
-    pub revisions: Vec<Domain::Revision>,
-    pub historical_episodes: Vec<Domain::Episode>,
-    pub checkpoint: Domain::State,
+    pub revisions: Vec<DiagnosticRevision<Episode, Event>>,
+    /// Transaction replay data, authenticated against original revision bodies before proposal.
+    pub historical_episodes: Vec<Episode>,
+    pub checkpoint: DiagnosticCheckpoint<Episode>,
 }
 
 /// Work selected by an authenticated native observation. The queue opens no database connection.

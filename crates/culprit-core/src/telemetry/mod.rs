@@ -209,8 +209,8 @@ pub use diagnostic_focus::{
 };
 pub use diagnostic_observation::{
     DiagnosticActivityRow, DiagnosticObservationUpdate, DiagnosticOriginalEvidence, DiagnosticOriginalRow,
-    ReplicationHistoryFrame, ReplicationPressureFrame, RequestWaitObservation, RetainedDiagnosticRoute,
-    observe_diagnostic_activity, observe_diagnostic_original, observe_diagnostic_page_task,
+    ReplicationHistoryFrame, ReplicationPressureFrame, RequestWaitObservation, observe_diagnostic_activity,
+    observe_diagnostic_original, observe_diagnostic_page_task,
 };
 pub use diagnostics::{
     DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticCheckpoint, DiagnosticCheckpointPart,
