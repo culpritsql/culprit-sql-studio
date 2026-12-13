@@ -5,9 +5,7 @@ use std::collections::BTreeMap;
 use culprit_model::{
     Error, Metric, Result, SourceOutcome, SourceState, StateSourceCoverage,
     error_detail::DeliveryProblem,
-    format,
-    i18n::LocalizedText,
-    key, locate_error,
+    format, key, locate_error, message,
     plan::{DefinitionPayload, PayloadUnavailable},
     t,
     workload::StatementOrigin,
@@ -222,7 +220,7 @@ pub fn native_source_outcomes(
                 } else {
                     source.state
                 },
-                reason: (missing.then(|| t!("view.completed_spills.limit.partial"))).map(LocalizedText::raw),
+                reason: missing.then(|| message!("view.completed_spills.limit.partial").into()),
             })
         })
         .collect()
@@ -318,6 +316,16 @@ mod tests {
             observed_until: "2026-01-01T00:00:01Z".into(),
             database_writable: Some(true),
         }
+    }
+
+    #[test]
+    fn incomplete_native_counts_keep_their_coverage_message() {
+        let sources = [StateSourceCoverage::collected("cached-runtime".into(), 1)];
+        let outcomes = native_source_outcomes(&sources, &BTreeMap::new(), true).unwrap();
+        let reason = outcomes[0].reason.as_ref().unwrap();
+        assert_eq!(outcomes[0].state, SourceState::Partial);
+        assert_eq!(reason.source(), Some(&message!("view.completed_spills.limit.partial")));
+        assert_eq!(reason.text(), t!("view.completed_spills.limit.partial"));
     }
 
     #[test]

@@ -129,9 +129,9 @@ fn assert_family_populations(
         assert_eq!(child.executions, native.iter().map(|row| row.moments.executions).sum::<u64>() as f64);
         same_duration(child.total_time_ms, native.iter().map(|row| row.moments.duration_us).sum());
         assert_eq!(child.plans.len(), 1);
-        assert_eq!(child.plans[0].runtime.native_identity.as_ref(), Some(&native[0].plan_identity));
-        assert_eq!(child.plans[0].runtime.executions, child.executions);
-        same_duration(child.plans[0].runtime.total_time_ms, native[0].moments.duration_us);
+        assert_eq!(child.plans[0].native_identity.as_ref(), Some(&native[0].plan_identity));
+        assert_eq!(child.plans[0].executions, child.executions);
+        same_duration(child.plans[0].total_time_ms, native[0].moments.duration_us);
         runs += child.executions;
         dispatchers.insert(serde_json::to_string(&family.dispatcher).unwrap());
     }
