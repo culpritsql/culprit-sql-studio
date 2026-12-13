@@ -1,6 +1,6 @@
 use super::{
     ActivityCensusRead, ActivityEvidence, CounterLifetime, MAX_CENSUS_PRESENTED_ROWS, SessionCensusEntry,
-    SessionNativeContext, SourceObservation, SourceState, counter_fields, explain, t,
+    SessionNativeContext, SourceObservation, SourceState, append_counter_fields, explain, t,
 };
 use culprit_model::{
     ActivityScopeBasis, NativeActivityIdentity, coverage::StateSourceCoverage, error_detail::CollectionStop,
@@ -154,21 +154,19 @@ fn native_row_limit_and_presentation_limit_do_not_replace_the_original_populatio
 #[test]
 fn optional_request_page_server_counts_remain_exact_and_never_turn_session_context_into_request_work() {
     let counters = ActivityCounters { page_server_reads: Some("9007199254740993".into()), ..Default::default() };
-    let fields = counter_fields(&counters, CounterLifetime::CurrentRequest);
+    let mut fields = Vec::new();
+    append_counter_fields(&mut fields, &counters, CounterLifetime::CurrentRequest);
     assert_eq!(
         fields.iter().find(|field| field.key == "request_page_server_reads").unwrap().value.as_deref(),
         Some("9007199254740993")
     );
-    assert!(
-        !counter_fields(&counters, CounterLifetime::Session)
-            .iter()
-            .any(|field| field.key == "request_page_server_reads")
-    );
-    assert!(
-        !counter_fields(&ActivityCounters::default(), CounterLifetime::CurrentRequest)
-            .iter()
-            .any(|field| field.key == "request_page_server_reads")
-    );
+    fields.clear();
+    append_counter_fields(&mut fields, &counters, CounterLifetime::Session);
+    assert!(!fields.iter().any(|field| field.key == "request_page_server_reads"));
+    let session_fields = fields.clone();
+    append_counter_fields(&mut fields, &ActivityCounters::default(), CounterLifetime::CurrentRequest);
+    assert!(fields.starts_with(&session_fields));
+    assert!(!fields.iter().any(|field| field.key == "request_page_server_reads"));
 }
 
 #[test]

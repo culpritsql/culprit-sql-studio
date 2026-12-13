@@ -3,6 +3,8 @@ use super::{MssqlIdleSessionConnection, MssqlSessionContext};
 use culprit_model::t;
 use culprit_protocol::reports::session_census_report::{SessionCensusField as Field, SessionClientDatabase};
 
+pub mod recent;
+
 impl MssqlSessionContext {
     /// A reported zero remains visible on the original row but cannot identify a database for aggregation.
     pub fn client_database(&self) -> Option<SessionClientDatabase> {
