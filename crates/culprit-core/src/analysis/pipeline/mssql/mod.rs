@@ -75,7 +75,7 @@ pub(super) fn explained_task_space(
     let source = snapshot.sources.iter().find(|source| *source.source == *captured.source);
     let result = if captured.is_valid_for_database(&snapshot.server.database) {
         let rows: Vec<_> = captured.observations.iter().collect();
-        crate::analysis::task_space::explain(&rows, source, access)
+        culprit_mssql::request_work::task_space::report::explain(&rows, source, access.grammar())
     } else {
         Err(culprit_model::error::Error::invalid(culprit_model::t!("view.task_space.invalid_capture")))
     };
