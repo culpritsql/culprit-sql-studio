@@ -173,6 +173,12 @@ impl SettingRow {
     }
 }
 
+/// Only an unambiguous reading in database scope can justify advice to enable an option.
+pub(crate) fn database_option_is_off(settings: &[Setting], name: &str) -> bool {
+    let mut matched = settings.iter().filter(|row| row.name.eq_ignore_ascii_case(name));
+    matched.next().is_some_and(|row| row.scope == "database" && row.is_off()) && matched.next().is_none()
+}
+
 /// A database-scoped read can return new settings on a newer server. Publish
 /// only declared measurement keys, never a server-supplied key or endpoint.
 pub fn recognizes_public_setting(scope: &str, name: &str) -> bool {

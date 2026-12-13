@@ -3,7 +3,6 @@
 use crate::Finding;
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::source_id;
-use culprit_check_kit::Contributed;
 use culprit_check_kit::Scan;
 use culprit_check_kit::evidence::requirements::Observation;
 use culprit_model::SnapshotBase;
@@ -34,20 +33,9 @@ check!(
 );
 
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> SyncStatsRefreshDiagnosis {
-    let snapshot = source.wire();
-    let access = culprit_model::engine_access::EngineAccess::admitted(source.engine());
-    let (wait_hours, _) = crate::analysis::checks::pressure::waits_window(snapshot, access);
-    let async_off = base
-        .setting("is_auto_update_stats_async_on")
-        .is_some_and(|setting| !crate::analysis::config::is_on(&setting.value));
-    let input = culprit_mssql::pressure_checks::sync_stats_refresh::RefreshInput {
-        query_positions: crate::analysis::portable::application_query_positions(source),
-        wait_hours,
-        async_off,
-    };
     SyncStatsRefreshDiagnosis::bind(
         CheckId::parse(ID).expect("declared check ID"),
-        Contributed::new(crate::analysis::portable::scan_origin(source, base), input),
+        crate::analysis::portable::scan_origin(source, base),
     )
 }
 
@@ -117,6 +105,9 @@ mod tests {
         for value in cases {
             no_change(&mssql_snapshot(120_000.0, value, Some(1.5)));
         }
+        let mut server = mssql_snapshot(120_000.0, Some("0"), Some(1.5));
+        server.settings.last_mut().unwrap().scope = "server".into();
+        no_change(&server);
         let mut disputed = mssql_snapshot(120_000.0, Some("0"), Some(1.5));
         let mut conflict = disputed.settings.last().unwrap().clone();
         conflict.value = "1".into();
