@@ -342,8 +342,8 @@ async fn a_workspace_keeps_scan_replay_and_agent_tokens_scoped_to_the_saved_conn
     let prod = ws.agent_read("shop").unwrap();
     assert_eq!(prod.access(), AgentAccess::Stats);
     let staging = ws.agent_read("staging").unwrap();
-    let left = prod.identity_masker();
-    let right = staging.identity_masker();
+    let left = prod.identity_masker().unwrap();
+    let right = staging.identity_masker().unwrap();
     assert!(left.is_keyed() && right.is_keyed());
     for &kind in SensitiveKind::ALL {
         assert_ne!(left.mask(kind, "same-label"), right.mask(kind, "same-label"), "{kind:?}");
@@ -368,7 +368,7 @@ async fn a_workspace_keeps_scan_replay_and_agent_tokens_scoped_to_the_saved_conn
     assert_eq!(file_token(&replayed.snapshot), right.mask(SensitiveKind::FilePath, &file));
     assert_ne!(file_token(&replayed.snapshot), original);
     ws.connections().rename("shop", "renamed").unwrap();
-    let renamed = ws.agent_read("renamed").unwrap().identity_masker();
+    let renamed = ws.agent_read("renamed").unwrap().identity_masker().unwrap();
     assert_eq!(renamed.mask(SensitiveKind::FilePath, &file), original);
 }
 
@@ -667,7 +667,7 @@ async fn finding_exports_reuse_the_published_route_token_and_require_a_current_q
     let finding = scan.findings.iter().find(|f| f.check == "missing-index").unwrap();
     let stats = ws.agent_read("shop").unwrap();
     assert_eq!(stats.access(), AgentAccess::Stats);
-    let public_id = mask_finding_id_for_redaction(finding, &stats.identity_masker());
+    let public_id = mask_finding_id_for_redaction(finding, &stats.identity_masker().unwrap());
     assert!(public_id.starts_with("missing-index:redacted-"));
     let raw = ExportOptions { redact: false, ..Default::default() };
     let masked = ExportOptions::default();
@@ -807,21 +807,29 @@ async fn owned_selection_and_route_replay_preserve_stamps_only_with_provenance_a
         assert!(report.snapshot.pressure.as_ref().unwrap().files[0].name_token.is_none());
     }
 
-    // 4. Restoring `_culprit_owner` but deleting the workspace redaction key also detaches stamps
-    //    across route replay and saved selection.
+    // 4. An owned replay must fail before selection when the secret has been removed.
     std::fs::write(&report_path, &original_bytes).unwrap();
     let canonical = dir.canonicalize().unwrap();
     let account =
         format!("workspace-redaction:{}", culprit_model::plan::digest(canonical.as_os_str().as_encoded_bytes()));
     store.delete(&account).unwrap();
 
-    for report in [
-        local.report().unwrap().unwrap(),
-        local.select(|_| Ok(())).unwrap().unwrap().0,
-        ws.reports().select_from_latest("shop", Default::default(), |_| Ok(())).unwrap().unwrap().0,
-        ws.reports().select_at("shop", &report_id, |_| Ok(())).unwrap().0,
+    let never_select = |_: culprit_workspace::ReportSelection<'_>| -> culprit_model::Result<()> {
+        panic!("selection must not see an owned report without its key")
+    };
+    for error in [
+        local.report().err().unwrap(),
+        local.select(never_select).err().unwrap(),
+        ws.reports().select_from_latest("shop", Default::default(), never_select).err().unwrap(),
+        ws.reports().select_at("shop", &report_id, never_select).err().unwrap(),
+        ws.reports().at("shop", &report_id).err().unwrap(),
+        ws.agent_read("shop").unwrap().identity_masker().err().unwrap(),
     ] {
-        assert!(report.snapshot.redaction_stamps.is_none(), "missing workspace key must detach stamps");
-        assert!(report.snapshot.pressure.as_ref().unwrap().files[0].name_token.is_none());
+        assert_eq!(error.code, ErrorCode::PermissionDenied);
+        assert_eq!(error.message, culprit_model::t!("engine.secrets.redaction_key_unavailable"));
     }
+    assert!(store.get(&account).unwrap().is_none());
+    let (detached, ()) = ws.reports().select_from_file(&report_path, |_| Ok(())).unwrap();
+    assert!(detached.snapshot.redaction_stamps.is_none());
+    assert!(detached.snapshot.pressure.as_ref().unwrap().files[0].name_token.is_none());
 }

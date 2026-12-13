@@ -53,7 +53,7 @@ impl CulpritMcp {
         let source = self.start_agent_read(connections, &args.connection)?;
         let policy = self.publication_sql(&source, &args.connection)?;
         culprit_workspace::presentation::local_capture::check_analysis_grant(args.analysis, policy)?;
-        let masker = source.identity_masker();
+        let masker = source.identity_masker()?;
         let resolved_observation_id = if policy.allows_original() {
             args.observation_id.clone()
         } else {
@@ -107,7 +107,7 @@ impl CulpritMcp {
         check_operation(&operation)?;
         let policy = self.publication_sql(&source, &args.connection)?;
         culprit_workspace::presentation::local_capture::check_analysis_grant(args.analysis, policy)?;
-        let masker = source.identity_masker();
+        let masker = source.identity_masker()?;
         let value = culprit_workspace::presentation::local_capture::public_json_with(analysis, policy, &masker)?;
         let value = super::response::bounded(value)?;
         check_operation(&operation)?;

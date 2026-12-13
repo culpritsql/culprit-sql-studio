@@ -155,12 +155,13 @@ impl<'a> IdentityMasker<'a> {
 }
 
 impl crate::Workspace {
-    /// Only admitted saved routes can select a key. An unavailable key withholds all identities.
-    pub(crate) fn identity_masker_for_route(&self, route: &crate::connection::SavedRoute) -> IdentityMasker<'static> {
-        match RedactionIngress::for_connection(&self.paths.config, self.secrets.as_ref(), &route.stored) {
-            Ok(ingress) => IdentityMasker::keyed(ingress),
-            Err(_) => IdentityMasker::unstamped(),
-        }
+    /// Only admitted saved routes can select a key. Losing it invalidates identity publication.
+    pub(crate) fn identity_masker_for_route(
+        &self,
+        route: &crate::connection::SavedRoute,
+    ) -> culprit_model::Result<IdentityMasker<'static>> {
+        let ingress = RedactionIngress::for_connection(&self.paths.config, self.secrets.as_ref(), &route.stored)?;
+        Ok(IdentityMasker::keyed(ingress))
     }
 }
 

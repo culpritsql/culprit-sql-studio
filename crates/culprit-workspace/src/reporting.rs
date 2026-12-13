@@ -231,13 +231,22 @@ impl Reports<'_> {
         Ok(self.paths.reports_dir(name))
     }
 
-    /// Derive fresh stamps for this saved route, including reports written before stamps were
-    /// connection-scoped. Detached evidence and a missing workspace key grant no token authority.
-    fn bind_saved_input(&self, input: &mut analysis::Input, owner: Option<&crate::store::StoredConnection>) {
-        let ingress = owner
-            .zip(self.secrets.map(Arc::as_ref))
-            .and_then(|(row, store)| RedactionIngress::for_connection(&self.paths.config, store, row).ok());
+    /// Reissue stamps only for a verified owner. A missing key on an owned report
+    /// is an error, never a request to reinterpret the report as a detached file.
+    fn bind_saved_input(
+        &self,
+        input: &mut analysis::Input,
+        owner: Option<&crate::store::StoredConnection>,
+    ) -> Result<()> {
+        let ingress = match owner {
+            Some(row) => {
+                let store = self.secrets.ok_or(crate::redaction_ingress::RedactionKeyUnavailable)?;
+                Some(RedactionIngress::for_connection(&self.paths.config, store.as_ref(), row)?)
+            }
+            None => None,
+        };
         input.bind_saved_owner(ingress);
+        Ok(())
     }
 
     fn analyze_saved_file(
@@ -247,7 +256,7 @@ impl Reports<'_> {
     ) -> Result<Report> {
         let (mut input, owned) = reports::load_saved_input_in(path, row, Some(self.roster))?;
         input.validate_retained_binding()?;
-        self.bind_saved_input(&mut input, row.filter(|_| owned));
+        self.bind_saved_input(&mut input, row.filter(|_| owned))?;
         self.replay_route_input(path, input)
     }
 
@@ -330,7 +339,7 @@ impl Reports<'_> {
         };
         let path = report_path_at(&directory, &route.name, selected, Some(route))?;
         let (mut input, collected, owned) = reports::load_route_input(&path, selected, route, self.roster, purpose)?;
-        self.bind_saved_input(&mut input, owned.then_some(&route.stored));
+        self.bind_saved_input(&mut input, owned.then_some(&route.stored))?;
         if report_id.is_none()
             && (window.is_some_and(|window| {
                 input.snapshot.options.as_ref().map(|options| options.window_in_minutes()) != Some(window)
@@ -386,7 +395,7 @@ impl Reports<'_> {
         select: impl FnOnce(ReportSelection<'_>) -> Result<T>,
     ) -> Result<(Report, T)> {
         let (mut input, owned) = reports::load_saved_selection_input(path, row, self.roster)?;
-        self.bind_saved_input(&mut input, row.filter(|_| owned));
+        self.bind_saved_input(&mut input, row.filter(|_| owned))?;
         self.select_from_input(path, input, select)
     }
 
