@@ -91,11 +91,11 @@ async fn independent_original_families_replay_idempotently_after_current_databas
     assert!(displayed["snapshot"].get("operations").is_none());
     assert_eq!(
         *crate::reports::displayed_detail(&displayed, "native", "cdc").unwrap(),
-        serde_json::to_value(&report.sections.cdc()).unwrap()
+        serde_json::to_value(report.sections.cdc()).unwrap()
     );
     assert_eq!(
         *crate::reports::displayed_detail(&displayed, "native", "change_feed").unwrap(),
-        serde_json::to_value(&report.sections.change_feed()).unwrap()
+        serde_json::to_value(report.sections.change_feed()).unwrap()
     );
     assert_eq!(
         culprit_core::facts::mssql::change_capture_originals(&report.snapshot, MssqlChangeCaptureFamily::Cdc)[0],
