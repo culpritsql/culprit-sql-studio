@@ -4,6 +4,7 @@ use culprit_model::{
     i18n::{Message, MessageValue},
     message,
 };
+use culprit_protocol::activity::{ActivityLock, NativeSessionDetails, RequestPoint};
 use std::collections::BTreeSet;
 
 use culprit_model::{
@@ -17,6 +18,7 @@ use super::{
 };
 use crate::catalog::index_operations::MssqlIndexCounter;
 
+pub mod activity;
 pub mod holders;
 pub mod incident;
 pub mod insert_hotspot;
@@ -156,22 +158,24 @@ enum IndexPoint<'a> {
     Unavailable,
 }
 
-/// Validate page-wait observations and render explanations, delegating only original Activity lookups to the caller.
-pub fn explain_observations<Request: PageWaitRequest, State>(
-    observations: &[&PageWaitObservation<Request>],
+/// Use only the admitted original Activity frame. A page scan without one cannot reconstruct
+/// SQL, owner context or a recorded incident from the later sample.
+pub fn explain_observations<N: NativeSessionDetails, L: ActivityLock>(
+    observations: &[&PageWaitObservation<RequestPoint<N, L>>],
     source: Option<&SourceOutcome>,
-    resolve_incident: impl FnOnce() -> Result<(Option<PageWaitRecordedIncident>, State)>,
-    mut resolve_entry: impl FnMut(
-        &PageWaitObservation<Request>,
-        &State,
-    ) -> Result<(PageWaitBlockingParticipation, Option<PageWaitRecordedRequest>)>,
+    activity: Option<activity::PageActivity<'_, RequestPoint<N, L>>>,
 ) -> Result<PageWaitReport> {
     let cases = validate(observations, source)?;
-    let (recorded_incident, state) = resolve_incident()?;
+    let recorded_incident = activity.as_ref().and_then(activity::PageActivity::recorded_incident);
+    let refused =
+        activity.as_ref().map(|original| original.task_refusals(observations)).transpose()?.unwrap_or_default();
     let entries = cases
         .into_iter()
         .map(|case| {
-            let (blocking, recorded_request) = resolve_entry(case.observation, &state)?;
+            let (blocking, recorded_request) = match &activity {
+                Some(original) => original.entry(case.observation, &refused)?,
+                None => (PageWaitBlockingParticipation::unavailable(), None),
+            };
             Ok(render(case, blocking, recorded_request))
         })
         .collect::<Result<Vec<_>>>()?;
@@ -606,13 +610,7 @@ mod tests {
                 target: None,
             };
             assert!(row.is_valid());
-            let report = explain_observations(
-                &[&row],
-                Some(&source),
-                || Ok((None, ())),
-                |_, _| Ok((PageWaitBlockingParticipation::unavailable(), None)),
-            )
-            .unwrap();
+            let report = explain_observations(&[&row], Some(&source), None).unwrap();
             assert_eq!(report.entries[0].observation_key, row.key().unwrap());
             assert_eq!(report.entries[0].request_key, row.request.key);
             assert!(
