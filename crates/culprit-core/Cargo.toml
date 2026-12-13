@@ -42,7 +42,6 @@ ts-rs.workspace = true
 tokio = { workspace = true, features = ["io-util"] }
 
 [dev-dependencies]
-culprit-process = { workspace = true, features = ["test-support"] }
 culprit-mssql = { workspace = true, features = ["plan-codecs"] }
 culprit-evidence = { workspace = true, features = ["test-support"] }
 culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["plan-codecs"] }

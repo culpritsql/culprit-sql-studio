@@ -125,3 +125,68 @@ fn direct_mysql(text: &str) -> Result<PortablePlan> {
     let policy = crate::fixture_admission::fixture_engine(ids::MYSQL).plan_policy();
     culprit_mysql_portable::plan::parse_json_in(text, PlanKind::Estimated, None, None, policy)
 }
+
+#[test]
+fn saved_plan_walk_is_bounded_on_a_small_worker() {
+    use culprit_core::{Report, ResolvedSnapshot};
+    use culprit_model::{EngineRefusal, ValueAdmissionError};
+
+    fn set_plan_depth(plan: &mut culprit_portable_roster::BuiltinPlan, depth: usize) {
+        let fields = crate::fixture_admission::unary_plan_fields(plan, depth);
+        plan.replace_tree(fields.root, &Default::default()).unwrap();
+        assert_eq!(plan.depth(), depth);
+    }
+
+    const CHILD: &str = "CULPRIT_OWNER_DEPTH_TEST_CHILD";
+    const TEST: &str = "plan_boundary::depth::saved_plan_walk_is_bounded_on_a_small_worker";
+    if std::env::var_os(CHILD).is_none() {
+        let output = culprit_process::fixture::Fixture::test(TEST).env(CHILD, "1").output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        return;
+    }
+
+    let mut report: Report =
+        serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.report.json")).unwrap();
+    let mut at_limit = report.snapshot.queries().iter().find_map(|query| query.plan.clone()).unwrap();
+    set_plan_depth(&mut at_limit, culprit_model::plan::MAX_PLAN_DEPTH);
+    let mut too_deep = at_limit.clone();
+    set_plan_depth(&mut too_deep, usize::from(culprit_model::engine_owners::MAX_OWNER_DEPTH) + 32);
+    let mut input = report.snapshot.clone();
+    input.workload.as_mut().unwrap().queries[0].plan = Some(at_limit.clone());
+    report.evidence = Some(culprit_core::ReportEvidence {
+        input: Box::new(input.clone()),
+        collected: Some(Box::new(input)),
+        recorded_changes: Vec::new(),
+    });
+
+    let roster = culprit_portable_roster::builtin_subset(&[ids::SQLITE]).unwrap();
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn_scoped(scope, || {
+                assert_eq!(roster.admit_value(&at_limit), Ok(()));
+                assert_eq!(roster.admit_value(&report), Ok(()));
+                assert_eq!(roster.admit_value(&too_deep), Err(ValueAdmissionError::DepthLimit));
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    });
+
+    report.snapshot.workload.as_mut().unwrap().queries[0].plan = Some(too_deep);
+    assert_eq!(roster.admit_value(&report), Err(ValueAdmissionError::DepthLimit));
+    assert_eq!(ResolvedSnapshot::resolve(&report.snapshot, &roster).err(), Some(EngineRefusal::DepthLimit));
+    assert_eq!(culprit_core::ResolvedReport::resolve(&report, &roster).err(), Some(EngineRefusal::DepthLimit));
+    let open_error =
+        ResolvedSnapshot::open(&report.snapshot, &roster, roster.require(&ids::SQLITE).unwrap()).err().unwrap();
+    assert_eq!(
+        serde_json::to_value(open_error).unwrap(),
+        serde_json::to_value(culprit_model::error::Error::from(EngineRefusal::InvalidSource)).unwrap()
+    );
+
+    report.snapshot.server.engine = ids::MYSQL;
+    report.snapshot.identity.as_mut().unwrap().engine = ids::MYSQL;
+    assert_eq!(ResolvedSnapshot::resolve(&report.snapshot, &roster).err(), Some(EngineRefusal::DepthLimit));
+    assert_eq!(culprit_core::ResolvedReport::resolve(&report, &roster).err(), Some(EngineRefusal::DepthLimit));
+}
