@@ -6,4 +6,8 @@ export type MssqlPlanFacts = {
 /**
  * Type metadata from the current catalog at its own clock, independent of plan compilation.
  */
-current_type_schema?: MssqlCurrentTypeSchema, page_server_io?: { [key in string]: PlanPageServerIo }, };
+current_type_schema?: MssqlCurrentTypeSchema, page_server_io?: { [key in string]: PlanPageServerIo }, 
+/**
+ * Nested-loop operator to its exact, directly prefetched inner lookup.
+ */
+prefetched_lookups?: { [key in string]: number }, };

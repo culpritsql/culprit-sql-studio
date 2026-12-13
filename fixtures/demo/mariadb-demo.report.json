@@ -5335,6 +5335,89 @@
       ],
       "separator": " "
     },
-    "top_share": 0.9521354362362536
+    "top_share": 0.9521354362362536,
+    "workload_assessment": {
+      "per_day": null,
+      "statements": [
+        {
+          "lead": null,
+          "runs_per_day": null,
+          "share": 0.8855883790586936,
+          "share_band": "high",
+          "signals": []
+        },
+        {
+          "lead": null,
+          "runs_per_day": null,
+          "share": 0.05613893923861639,
+          "share_band": "medium",
+          "signals": [
+            {
+              "detail": {
+                "kind": "lock",
+                "per_run_ms": 0.0105165,
+                "share": 0.006640675184601654
+              },
+              "status": "info"
+            }
+          ]
+        },
+        {
+          "lead": null,
+          "runs_per_day": null,
+          "share": 0.03995229630841756,
+          "share_band": "medium",
+          "signals": []
+        },
+        {
+          "lead": null,
+          "runs_per_day": null,
+          "share": 0.010408117938943744,
+          "share_band": "low",
+          "signals": [
+            {
+              "detail": {
+                "kind": "lock",
+                "per_run_ms": 0.005915333333333333,
+                "share": 0.30220628417379225
+              },
+              "status": "info"
+            }
+          ]
+        },
+        {
+          "lead": null,
+          "runs_per_day": null,
+          "share": 0.00414086304695475,
+          "share_band": "low",
+          "signals": [
+            {
+              "detail": {
+                "kind": "lock",
+                "per_run_ms": 0.011075749999999999,
+                "share": 0.18963455948357966
+              },
+              "status": "info"
+            }
+          ]
+        },
+        {
+          "lead": null,
+          "runs_per_day": null,
+          "share": 0.0037714044083739665,
+          "share_band": "low",
+          "signals": [
+            {
+              "detail": {
+                "kind": "lock",
+                "per_run_ms": 0.0131915,
+                "share": 0.2479854996675652
+              },
+              "status": "info"
+            }
+          ]
+        }
+      ]
+    }
   }
 }

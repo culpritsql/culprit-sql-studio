@@ -8853,6 +8853,46 @@
       ],
       "separator": " "
     },
-    "top_share": 0.8832246696651375
+    "top_share": 0.8832246696651375,
+    "workload_assessment": {
+      "per_day": null,
+      "statements": [
+        {
+          "lead": null,
+          "runs_per_day": null,
+          "share": 0.4713046123353097,
+          "share_band": "high",
+          "signals": []
+        },
+        {
+          "lead": null,
+          "runs_per_day": null,
+          "share": 0.21223372725547016,
+          "share_band": "high",
+          "signals": []
+        },
+        {
+          "lead": null,
+          "runs_per_day": null,
+          "share": 0.19968633007435768,
+          "share_band": "high",
+          "signals": []
+        },
+        {
+          "lead": null,
+          "runs_per_day": null,
+          "share": 0.0965762311226704,
+          "share_band": "medium",
+          "signals": []
+        },
+        {
+          "lead": null,
+          "runs_per_day": null,
+          "share": 0.02019909921219201,
+          "share_band": "low",
+          "signals": []
+        }
+      ]
+    }
   }
 }

@@ -1614,6 +1614,24 @@ separately by the [final architecture gate](#native-service-graph).
 | New store | The in-memory adapter experiment at `b37848eb6` adds one production Rust registration to `crates/culprit-workspace/store-registry`, feature and dependency wiring in two existing manifests, the adapter crate and its lockfile entry. Workspace wrote a publication and reopened it through an independent reader. The archive viewer resolved the same adapter with its read feature alone, accepted a valid configuration and rejected an unknown option. The CLI returned `{"backend":"memory"}` from `culprit --format json collect schema --store memory`. Both host probes use the ordinary host entry points. |
 | One-line knowledge edit | On `355517d83`, a second unchanged `cargo check --locked --workspace --exclude culprit-app --lib --bins` rebuilt zero packages. Changing only SQLite Knowledge’s metadata timeout from 250 to 249 rebuilt 16 workspace packages: SQLite Knowledge, all six providers, Core, the collector and pgwire hosts, Cloud, Query Log, Workspace, CLI, MCP and Archive Web. The experiment used default features with incremental compilation and debug information disabled. Model, Protocol, Check Kit, Checks, Plans, WASM and the other knowledge packages remained fresh. At the time of that measurement, sibling providers still reached SQLite Knowledge through Core; all six providers have since dropped their production Core dependency. |
 
+### Combined architecture measurements
+
+The merged tree at `f9e3baf62` has 61 workspace packages and 305 direct normal or build dependency
+pairs, including 33 pairs available only through optional features. With all features enabled, Cargo
+resolved 690 packages and 2,641 normal or build dependency pairs. See the [dependency guide](DEPENDENCIES.md)
+and [measurement commands](../dev/architecture-metrics.md).
+
+| Measurement | Result on the merged tree |
+|---|---|
+| Engine names | The same production walk found zero occurrences in CLI, MCP, desktop, Archive Web and Plans. It counted 8,702 in 627 Core files, 1,467 in 122 Workspace files and 13 in two Model files. This inventory includes catalog keys and names used in registration. A match needs an ownership review before it can establish a misplaced decision. |
+| Core size | 94,547 nonblank production code lines in 939 reachable files after excluding tests, comments, documentation and literal contents. The design calls for a thin composition layer of about 10,000 lines. Substantial work remains in telemetry, report views, analysis and retained synthesis. |
+| One-line SQLite edit | The unchanged check reused all 403 compiler artifacts. The metadata timeout edit rebuilt seven packages in the ordinary development profile. SQLite Knowledge, its provider, Core, Workspace, CLI, MCP and Archive Web rebuilt. The five other providers, Cloud and Query Log stayed fresh. The experiment restored the source immediately. |
+
+The most useful next measure is whether an engine change stays local. Review the typed inputs at each
+remaining boundary before moving a rule. The owner should make the decision once, and the consumer
+should receive the evidence or wording it needs. Keep native interpretation with the engine, shared
+evidence rules with Evidence, and assembly of the selected implementations in Core.
+
 ## Why this shape
 
 Tools in this category take one of a few shapes. What decides between them here is what Culprit promises: it is run

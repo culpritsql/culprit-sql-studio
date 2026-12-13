@@ -8629,6 +8629,269 @@
       ],
       "separator": " "
     },
-    "top_share": 0.8436961809545049
+    "top_share": 0.8436961809545049,
+    "workload_assessment": {
+      "per_day": null,
+      "statements": [
+        {
+          "lead": null,
+          "runs_per_day": null,
+          "share": 0.11989445082158064,
+          "share_band": "medium",
+          "signals": [
+            {
+              "detail": {
+                "all": false,
+                "kind": "unfinished",
+                "share": 0.0,
+                "timeout": false
+              },
+              "status": "info"
+            },
+            {
+              "detail": {
+                "kind": "lock",
+                "per_run_ms": 0.00095,
+                "share": 5.510183836808856e-07
+              },
+              "status": "info"
+            }
+          ]
+        },
+        {
+          "lead": null,
+          "runs_per_day": null,
+          "share": 0.014800847333966714,
+          "share_band": "low",
+          "signals": [
+            {
+              "detail": {
+                "all": false,
+                "kind": "unfinished",
+                "share": 0.0,
+                "timeout": false
+              },
+              "status": "info"
+            },
+            {
+              "detail": {
+                "kind": "lock",
+                "per_run_ms": 0.0004,
+                "share": 5.6381448991976905e-06
+              },
+              "status": "info"
+            }
+          ]
+        },
+        {
+          "lead": null,
+          "runs_per_day": null,
+          "share": 0.014306781207798948,
+          "share_band": "low",
+          "signals": [
+            {
+              "detail": {
+                "all": false,
+                "kind": "unfinished",
+                "share": 0.0,
+                "timeout": false
+              },
+              "status": "info"
+            },
+            {
+              "detail": {
+                "kind": "lock",
+                "per_run_ms": 0.00032,
+                "share": 0.0001555426911434475
+              },
+              "status": "info"
+            }
+          ]
+        },
+        {
+          "lead": null,
+          "runs_per_day": null,
+          "share": 0.003693135616982355,
+          "share_band": "low",
+          "signals": [
+            {
+              "detail": {
+                "all": false,
+                "kind": "unfinished",
+                "share": 0.0,
+                "timeout": false
+              },
+              "status": "info"
+            },
+            {
+              "detail": {
+                "kind": "lock",
+                "per_run_ms": 0.0002641,
+                "share": 0.007459435625785141
+              },
+              "status": "info"
+            }
+          ]
+        },
+        {
+          "lead": null,
+          "runs_per_day": null,
+          "share": 0.0016894885281796388,
+          "share_band": "low",
+          "signals": [
+            {
+              "detail": {
+                "all": false,
+                "kind": "unfinished",
+                "share": 0.0,
+                "timeout": false
+              },
+              "status": "info"
+            },
+            {
+              "detail": {
+                "kind": "lock",
+                "per_run_ms": 0.000363,
+                "share": 0.002988291361988804
+              },
+              "status": "info"
+            }
+          ]
+        },
+        {
+          "lead": null,
+          "runs_per_day": null,
+          "share": 0.0016354956833905072,
+          "share_band": "low",
+          "signals": [
+            {
+              "detail": {
+                "all": false,
+                "kind": "unfinished",
+                "share": 0.0,
+                "timeout": false
+              },
+              "status": "info"
+            },
+            {
+              "detail": {
+                "kind": "lock",
+                "per_run_ms": 0.0003935,
+                "share": 0.0033463155850402765
+              },
+              "status": "info"
+            }
+          ]
+        },
+        {
+          "lead": null,
+          "runs_per_day": null,
+          "share": 0.40090612964473693,
+          "share_band": "high",
+          "signals": [
+            {
+              "detail": {
+                "all": false,
+                "kind": "unfinished",
+                "share": 0.0,
+                "timeout": false
+              },
+              "status": "info"
+            },
+            {
+              "detail": {
+                "kind": "lock",
+                "per_run_ms": 28824.70475,
+                "share": 0.9999855691410966
+              },
+              "status": "info"
+            }
+          ]
+        },
+        {
+          "lead": 0,
+          "runs_per_day": null,
+          "share": 0.0418843969784605,
+          "share_band": "medium",
+          "signals": [
+            {
+              "detail": {
+                "all": false,
+                "kind": "unfinished",
+                "share": 0.27906976744186046,
+                "timeout": false
+              },
+              "status": "bad"
+            },
+            {
+              "detail": {
+                "kind": "lock",
+                "per_run_ms": 279.8762325581395,
+                "share": 0.9990650763686179
+              },
+              "status": "info"
+            }
+          ]
+        },
+        {
+          "lead": null,
+          "runs_per_day": null,
+          "share": 0.0002836198535960676,
+          "share_band": "low",
+          "signals": [
+            {
+              "detail": {
+                "all": false,
+                "kind": "unfinished",
+                "share": 0.0,
+                "timeout": false
+              },
+              "status": "info"
+            },
+            {
+              "detail": {
+                "kind": "lock",
+                "per_run_ms": 0.00048,
+                "share": 0.00014711473975065402
+              },
+              "status": "info"
+            },
+            {
+              "detail": {
+                "bytes_per_run": null,
+                "kind": "result",
+                "rows_per_run": 20000.0
+              },
+              "status": "info"
+            }
+          ]
+        },
+        {
+          "lead": null,
+          "runs_per_day": null,
+          "share": 0.4009056543313076,
+          "share_band": "high",
+          "signals": [
+            {
+              "detail": {
+                "all": false,
+                "kind": "unfinished",
+                "share": 0.125,
+                "timeout": false
+              },
+              "status": "info"
+            },
+            {
+              "detail": {
+                "kind": "lock",
+                "per_run_ms": 14412.085875,
+                "share": 0.9999682638853996
+              },
+              "status": "info"
+            }
+          ]
+        }
+      ]
+    }
   }
 }

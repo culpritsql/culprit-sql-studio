@@ -10485,6 +10485,204 @@
       ],
       "separator": " "
     },
-    "top_share": 0.6739716209849599
+    "top_share": 0.6739716209849599,
+    "workload_assessment": {
+      "per_day": null,
+      "statements": [
+        {
+          "lead": 0,
+          "runs_per_day": null,
+          "share": 0.44029066258942773,
+          "share_band": "high",
+          "signals": [
+            {
+              "detail": {
+                "bytes_per_run": 18247134.392523363,
+                "kind": "result",
+                "rows_per_run": 246582.89719626168
+              },
+              "status": "watch"
+            }
+          ]
+        },
+        {
+          "lead": null,
+          "runs_per_day": null,
+          "share": 0.23358130099961572,
+          "share_band": "high",
+          "signals": []
+        },
+        {
+          "lead": null,
+          "runs_per_day": null,
+          "share": 0.12411350992902503,
+          "share_band": "medium",
+          "signals": []
+        },
+        {
+          "lead": null,
+          "runs_per_day": null,
+          "share": 0.1175241790094473,
+          "share_band": "medium",
+          "signals": [
+            {
+              "detail": {
+                "bytes_per_row": 2923.0,
+                "bytes_per_run": 2923.0,
+                "kind": "log",
+                "row_takeaway": false
+              },
+              "status": "info"
+            }
+          ]
+        },
+        {
+          "lead": null,
+          "runs_per_day": null,
+          "share": 0.042080061020187354,
+          "share_band": "medium",
+          "signals": []
+        },
+        {
+          "lead": null,
+          "runs_per_day": null,
+          "share": 0.014733976173058787,
+          "share_band": "low",
+          "signals": []
+        },
+        {
+          "lead": null,
+          "runs_per_day": null,
+          "share": 0.0008050310297120781,
+          "share_band": "low",
+          "signals": []
+        },
+        {
+          "lead": null,
+          "runs_per_day": null,
+          "share": 0.0008000892165181061,
+          "share_band": "low",
+          "signals": []
+        },
+        {
+          "lead": null,
+          "runs_per_day": null,
+          "share": 0.00030137400593142194,
+          "share_band": "low",
+          "signals": [
+            {
+              "detail": {
+                "bytes_per_row": null,
+                "bytes_per_run": 4443788.0,
+                "kind": "log",
+                "row_takeaway": false
+              },
+              "status": "info"
+            }
+          ]
+        },
+        {
+          "lead": null,
+          "runs_per_day": null,
+          "share": 1.9315867279920845e-06,
+          "share_band": "low",
+          "signals": []
+        },
+        {
+          "lead": null,
+          "runs_per_day": null,
+          "share": 4.1483425601873774e-07,
+          "share_band": "low",
+          "signals": []
+        },
+        {
+          "lead": null,
+          "runs_per_day": null,
+          "share": 3.4147140429828616e-07,
+          "share_band": "low",
+          "signals": []
+        },
+        {
+          "lead": null,
+          "runs_per_day": null,
+          "share": 1.3070043965035344e-07,
+          "share_band": "low",
+          "signals": []
+        },
+        {
+          "lead": null,
+          "runs_per_day": null,
+          "share": 5.8379075093078694e-08,
+          "share_band": "low",
+          "signals": []
+        },
+        {
+          "lead": null,
+          "runs_per_day": null,
+          "share": 1.3433944539312047e-08,
+          "share_band": "low",
+          "signals": []
+        },
+        {
+          "lead": null,
+          "runs_per_day": null,
+          "share": 1.2398656704487353e-08,
+          "share_band": "low",
+          "signals": []
+        },
+        {
+          "lead": null,
+          "runs_per_day": null,
+          "share": 0.0020258282914707294,
+          "share_band": "low",
+          "signals": [
+            {
+              "detail": {
+                "bytes_per_row": 8497.72591935785,
+                "bytes_per_run": 182089271.0,
+                "kind": "log",
+                "row_takeaway": true
+              },
+              "status": "info"
+            }
+          ]
+        },
+        {
+          "lead": 0,
+          "runs_per_day": null,
+          "share": 9.965739591641849e-05,
+          "share_band": "low",
+          "signals": [
+            {
+              "detail": {
+                "average_ms": 89.91034895333338,
+                "each": true,
+                "kind": "planning",
+                "runs_per_plan": 1.0,
+                "share": 0.9994043718675306
+              },
+              "status": "watch"
+            }
+          ]
+        },
+        {
+          "lead": null,
+          "runs_per_day": null,
+          "share": 0.02364142753518516,
+          "share_band": "low",
+          "signals": [
+            {
+              "detail": {
+                "dominates": true,
+                "kind": "jit",
+                "per_run_ms": 31.06060338333334,
+                "share": 0.9773769146834362
+              },
+              "status": "info"
+            }
+          ]
+        }
+      ]
+    }
   }
 }

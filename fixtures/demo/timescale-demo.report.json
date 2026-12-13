@@ -7337,6 +7337,80 @@
       ],
       "separator": " "
     },
-    "top_share": 0.9867093326578282
+    "top_share": 0.9867093326578282,
+    "workload_assessment": {
+      "per_day": null,
+      "statements": [
+        {
+          "lead": null,
+          "runs_per_day": null,
+          "share": 0.9867093326578282,
+          "share_band": "high",
+          "signals": [
+            {
+              "detail": {
+                "kind": "planning-disabled"
+              },
+              "status": "info"
+            },
+            {
+              "detail": {
+                "dominates": false,
+                "kind": "jit",
+                "per_run_ms": 0.0,
+                "share": 0.0
+              },
+              "status": "info"
+            }
+          ]
+        },
+        {
+          "lead": null,
+          "runs_per_day": null,
+          "share": 0.012563979598532086,
+          "share_band": "low",
+          "signals": [
+            {
+              "detail": {
+                "kind": "planning-disabled"
+              },
+              "status": "info"
+            },
+            {
+              "detail": {
+                "dominates": false,
+                "kind": "jit",
+                "per_run_ms": 0.0,
+                "share": 0.0
+              },
+              "status": "info"
+            }
+          ]
+        },
+        {
+          "lead": null,
+          "runs_per_day": null,
+          "share": 0.0007266877436396819,
+          "share_band": "low",
+          "signals": [
+            {
+              "detail": {
+                "kind": "planning-disabled"
+              },
+              "status": "info"
+            },
+            {
+              "detail": {
+                "dominates": false,
+                "kind": "jit",
+                "per_run_ms": 0.0,
+                "share": 0.0
+              },
+              "status": "info"
+            }
+          ]
+        }
+      ]
+    }
   }
 }
