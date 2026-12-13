@@ -141,7 +141,6 @@
             "max_time_ms": null,
             "stddev_time_ms": null,
             "compiled": null,
-            "variant_query": null,
             "cpu_time_ms": null,
             "logical_reads": null
           }
@@ -497,7 +496,6 @@
             "max_time_ms": null,
             "stddev_time_ms": null,
             "compiled": null,
-            "variant_query": null,
             "cpu_time_ms": null,
             "logical_reads": null
           }
@@ -807,7 +805,6 @@
             "max_time_ms": null,
             "stddev_time_ms": null,
             "compiled": null,
-            "variant_query": null,
             "cpu_time_ms": null,
             "logical_reads": null
           }
@@ -1160,7 +1157,6 @@
             "max_time_ms": null,
             "stddev_time_ms": null,
             "compiled": null,
-            "variant_query": null,
             "cpu_time_ms": null,
             "logical_reads": null
           },
@@ -1176,7 +1172,6 @@
             "max_time_ms": null,
             "stddev_time_ms": null,
             "compiled": null,
-            "variant_query": null,
             "cpu_time_ms": null,
             "logical_reads": null
           }
@@ -1486,7 +1481,6 @@
             "max_time_ms": null,
             "stddev_time_ms": null,
             "compiled": null,
-            "variant_query": null,
             "cpu_time_ms": null,
             "logical_reads": null
           }
@@ -1704,7 +1698,6 @@
             "max_time_ms": null,
             "stddev_time_ms": null,
             "compiled": null,
-            "variant_query": null,
             "cpu_time_ms": null,
             "logical_reads": null
           }
@@ -2108,7 +2101,6 @@
             "max_time_ms": null,
             "stddev_time_ms": null,
             "compiled": null,
-            "variant_query": null,
             "cpu_time_ms": null,
             "logical_reads": null
           }
