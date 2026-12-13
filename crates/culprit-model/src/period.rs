@@ -126,6 +126,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_period_one_nanosecond_short_of_an_hour_cannot_support_an_hourly_rate() {
+        let hours = |start: &str, end: &str| Period { start: start.into(), end: end.into() }.hours();
+        assert!(hours("2020-01-01T06:00:00.000000001Z", "2020-01-01T07:00:00Z") < crate::time::RATE_MIN_HOURS);
+        assert!(hours("2020-01-01T06:00:00Z", "2020-01-01T06:59:59.999999999Z") < crate::time::RATE_MIN_HOURS);
+        assert_eq!(hours("2020-01-01T07:00:00.000000001+01:00", "2020-01-01T07:00:00.000000001Z"), 1.0);
+        assert!(hours("2020-01-01T06:00:00Z", "2020-01-01T07:00:00.000000001Z") > crate::time::RATE_MIN_HOURS);
+        assert_eq!(hours("2020-01-01 06:00:00 UTC", "2020-01-01 07:00:00 UTC"), 1.0);
+        assert_eq!(hours("2020-01-01T07:00:00Z", "2020-01-01T06:00:00Z"), 0.0);
+        assert_eq!(hours("invalid", "2020-01-01T06:00:00Z"), 0.0);
+    }
+
+    #[test]
     fn a_mean_needs_a_known_positive_count_and_a_known_total() {
         for (executions, total, mean) in [
             (None, Some(0.0), None),
