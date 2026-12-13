@@ -48,7 +48,12 @@ impl Snapshot {
             record(BaselinePurpose::Contention, &b.taken_at, &b.reference, None);
         }
         if let Some(b) = &self.evictions_before {
-            record(BaselinePurpose::Evictions, &b.taken_at, &b.reference, b.measurement.clone());
+            record(
+                BaselinePurpose::Evictions,
+                &b.reference.taken_at,
+                &Some(b.reference.clone()),
+                Some(b.measurement.clone()),
+            );
         }
         if let Some(b) = &self.sizes_before {
             record(BaselinePurpose::TableGrowth, &b.taken_at, &b.reference, None);

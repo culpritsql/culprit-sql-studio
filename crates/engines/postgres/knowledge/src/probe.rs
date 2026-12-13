@@ -66,8 +66,26 @@ pub struct Probe {
     pub elevated: bool,
 }
 
+/// One extension observation keeps the cumulative count with the reset that owns it.
+pub struct StatementInfo {
+    pub reset_at: culprit_model::UtcInstant,
+    pub eviction_rounds: Option<culprit_model::Counter>,
+}
+
+impl StatementInfo {
+    fn decode(row: &impl NativeRow) -> Option<Self> {
+        let reset_at = culprit_model::UtcInstant::parse(row.value("reset")??).ok()?;
+        let eviction_rounds = row
+            .value("dealloc")
+            .flatten()
+            .and_then(culprit_model::Counter::parse_i64)
+            .and_then(culprit_model::Counter::from_i64);
+        Some(Self { reset_at, eviction_rounds })
+    }
+}
+
 pub enum StatementsAccess {
-    Usable { relation: QuotedRelation, info_relation: QuotedRelation, info: Option<String>, parallel_workers: bool },
+    Usable { relation: QuotedRelation, info: Option<StatementInfo>, parallel_workers: bool },
     NotInstalled,
     NotLoaded(String),
     Failed(String),
@@ -311,9 +329,13 @@ pub fn statements_access_sql(relation: &QuotedRelation) -> String {
     format!("SELECT 1 FROM {relation} LIMIT 1")
 }
 
-pub fn statements_info_reset_sql(info_relation: &QuotedRelation, version_num: u32) -> Option<String> {
-    (version_num >= MIN_STATEMENTS_INFO_VERSION)
-        .then(|| format!("SELECT {} AS reset FROM {info_relation}", iso_seconds("stats_reset")))
+pub fn statements_info_sql(info_relation: &QuotedRelation, version_num: u32) -> Option<String> {
+    (version_num >= MIN_STATEMENTS_INFO_VERSION).then(|| {
+        format!(
+            "SELECT {} AS reset, dealloc::text AS dealloc FROM {info_relation}",
+            crate::family::iso_micros("stats_reset")
+        )
+    })
 }
 
 pub async fn probe(
@@ -355,12 +377,12 @@ async fn statements_access(
         return classify_statement_access_failure(e);
     }
     let mut info = None;
-    if let Some(sql) = statements_info_reset_sql(&info_relation, version_num)
+    if let Some(sql) = statements_info_sql(&info_relation, version_num)
         && let Ok(Some(row)) = culprit_protocol::text_query::query_one(client, &sql).await
     {
-        info = row.text("reset").and_then(|value| crate::statements::workload::validated_reset(&value).ok());
+        info = StatementInfo::decode(&row);
     }
-    StatementsAccess::Usable { relation, info_relation, info, parallel_workers }
+    StatementsAccess::Usable { relation, info, parallel_workers }
 }
 
 fn classify_statement_access_failure(error: culprit_model::Error) -> StatementsAccess {
@@ -430,6 +452,43 @@ pub fn detect_platform(settings: &str, aurora: bool, host: &str) -> Option<Platf
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn statement_info_keeps_exact_rounds_only_with_the_observed_reset() {
+        let decode = |reset: &str, count: Option<&str>| {
+            StatementInfo::decode(&culprit_protocol::text_query::Row::from_fields([
+                ("reset".into(), Some(reset.into())),
+                ("dealloc".into(), count.map(str::to_owned)),
+            ]))
+        };
+        let reset = "2026-03-01T10:00:00.123456Z";
+        for count in ["0", "9007199254740993", "9223372036854775807"] {
+            let info = decode(reset, Some(count)).unwrap();
+            assert_eq!(info.reset_at.as_str(), reset);
+            assert_eq!(info.eviction_rounds.unwrap().to_string(), count);
+        }
+        for count in [None, Some("-1"), Some("1.5"), Some("NaN"), Some("9223372036854775808")] {
+            assert!(decode(reset, count).unwrap().eviction_rounds.is_none());
+        }
+        assert!(decode("invalid", Some("1")).is_none());
+    }
+
+    #[test]
+    fn statement_info_reads_reset_and_deallocation_together_in_the_quoted_schema() {
+        let profile = &culprit_postgres_portable::PROFILE;
+        for (schema, expected) in [("my schema", r#""my schema""#), (r#"ops "one""#, r#""ops ""one""""#)] {
+            let relation = statements_info_relation(schema, profile).unwrap();
+            assert!(statements_info_sql(&relation, MIN_STATEMENTS_INFO_VERSION - 1).is_none());
+            let sql = statements_info_sql(&relation, MIN_STATEMENTS_INFO_VERSION).unwrap();
+            assert!(sql.contains("stats_reset"));
+            assert!(
+                sql.ends_with(&format!(
+                    r#" AS reset, dealloc::text AS dealloc FROM {expected}."pg_stat_statements_info""#
+                )),
+                "{sql}"
+            );
+        }
+    }
 
     fn fixture_owner() -> ResolvedEngine {
         static OWNER: std::sync::OnceLock<ResolvedEngine> = std::sync::OnceLock::new();
@@ -608,7 +667,6 @@ mod tests {
         );
         let mut old = probe(StatementsAccess::Usable {
             relation: statements_relation("public", &culprit_postgres_portable::PROFILE).unwrap(),
-            info_relation: statements_info_relation("public", &culprit_postgres_portable::PROFILE).unwrap(),
             info: None,
             parallel_workers: false,
         });

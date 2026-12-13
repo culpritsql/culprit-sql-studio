@@ -108,9 +108,8 @@ pub struct Counters {
     pub queries: BTreeMap<String, [f64; 2]>,
     /// What "What changed" needs to name a query and notice a new plan without re-reading the report.
     pub meta: BTreeMap<String, QueryMeta>,
-    /// Eviction rounds since the source's counters started (pg_stat_statements_info.dealloc, 14+; each round evicts
-    /// about 5% of the entries): when it grew between two scans, entries left and took their totals with them.
-    pub evictions: Option<f64>,
+    /// When this count grows between scans, entries have left and taken their totals with them.
+    pub evictions: Option<culprit_model::Counter>,
     /// What the totals measured, for a scan that knows its database; `None` for one that doesn't, which joins no series.
     /// A counters file always states it, `null` included.
     #[serde(deserialize_with = "Option::deserialize")]
@@ -230,7 +229,6 @@ impl Counters {
         reference: culprit_model::ScanReference,
         database: &str,
         measurement: Option<MeasurementContext>,
-        evictions: Option<f64>,
     ) -> Counters {
         Counters {
             taken_at: reference.taken_at.clone(),
@@ -241,7 +239,7 @@ impl Counters {
             total_executions: workload.total_executions,
             queries: workload.queries.iter().map(|q| (q.id.clone(), [q.total_time_ms, q.executions])).collect(),
             meta: BTreeMap::new(),
-            evictions,
+            evictions: workload.eviction_rounds,
         }
     }
 
@@ -279,12 +277,11 @@ fn evictions_baseline(points: &[(f64, &Counters)], current: &Counters, at: f64) 
     let now = current.evictions?;
     let measured = current.measurement.as_ref()?;
     points.iter().take_while(|(t, _)| *t <= at - PER_DAY_MIN_HOURS * 3600.0).find_map(|(_, c)| {
-        let mut baseline =
-            CountBaseline::in_context(&c.taken_at, c.evictions?, now, c.measurement.as_ref()?, measured)?;
+        let baseline =
+            CountBaseline::in_context(c.scan_reference(), c.evictions?, now, c.measurement.as_ref()?, measured)?;
         if baseline.restarted {
             return None;
         }
-        baseline.reference = Some(c.scan_reference());
         Some(baseline)
     })
 }

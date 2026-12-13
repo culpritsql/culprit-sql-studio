@@ -139,6 +139,7 @@ pub async fn collect_workload(
             population_catalog: None,
             source_label: None,
             counter_set: None,
+            eviction_rounds: None,
             history_inputs: Vec::new(),
             source: "performance_schema".into(),
             kind: Some(culprit_model::WorkloadKind::PerformanceSchema),

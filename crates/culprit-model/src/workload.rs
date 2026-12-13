@@ -96,6 +96,11 @@ pub struct Workload<P = PortablePlan, C = QueryCosts, V = PlanVariant, W = WaitS
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub counter_set: Option<CounterSet>,
+    /// Cumulative rounds in which the source discarded statement entries since this workload's reset.
+    /// Missing means that the source did not establish an eviction count for this period.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub eviction_rounds: Option<crate::Counter>,
     // Presentation fields follow the optional facts; `source` remains the series identity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

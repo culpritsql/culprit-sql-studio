@@ -15,7 +15,7 @@ pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnaly
         modify_existing_index: culprit_yugabyte_knowledge::index_advice::modify_existing_index,
         plan: &culprit_check_kit::engine_policy::PlanAnalysisPolicy::DEFAULT,
         brief_rules: &portable::BRIEF_RULES,
-        non_config_settings: &["datfrozenxid_age", culprit_postgres_knowledge::statements::EVICTIONS_SETTING],
+        non_config_settings: &[],
         short_plan_rule_labels: culprit_yugabyte_knowledge::family::plan_labels::SHORT_PLAN_RULE_LABELS,
         connection_detail_signals: &[
             culprit_model::resources::signal_id::SESSION_LENGTH,
@@ -24,10 +24,6 @@ pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnaly
     };
 
 impl NativeEngineSpec for Yugabyte {
-    fn statement_evictions_setting(&self) -> Option<&'static str> {
-        Some(culprit_postgres_knowledge::statements::EVICTIONS_SETTING)
-    }
-
     fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
         &culprit_yugabyte_knowledge::sql_lint::CONTRIBUTION
     }

@@ -3,6 +3,17 @@ use super::MAX_PAGE_WAIT_OBSERVATIONS;
 use culprit_protocol::CollectionBudget;
 const MAX_QUERIES: u32 = 18; // Local identity guards, observed pages/SQL and at most two targeted-index reads.
 
+const WRITER_ENVELOPE_BYTES: usize = 4096;
+
+/// The native reader and the final bound observation use the same wire ceiling.
+pub fn record_limit(budget: &CollectionBudget) -> usize {
+    budget.page_bytes.min(budget.total_bytes) as usize
+}
+
+pub fn writer_record_limit(budget: &CollectionBudget) -> usize {
+    record_limit(budget).saturating_sub(WRITER_ENVELOPE_BYTES)
+}
+
 pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     CollectionBudget {
         max_snapshot_rows: requested.max_snapshot_rows.min(MAX_PAGE_WAIT_OBSERVATIONS as u32 + 1),
@@ -29,5 +40,22 @@ pub fn writer_budget(requested: &CollectionBudget) -> CollectionBudget {
         max_queries: requested.max_queries.min(MAX_WRITER_QUERIES),
         max_plan_bytes: requested.max_plan_bytes.min(64 * 1024),
         ..focused_budget(requested)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn writer_record_budget_reserves_the_envelope_inside_both_ceilings() {
+        let bytes = WRITER_ENVELOPE_BYTES as u32;
+        for (page_bytes, total_bytes) in [(bytes + 5, bytes + 9), (bytes + 9, bytes + 5)] {
+            let budget = CollectionBudget { page_bytes, total_bytes, ..CollectionBudget::default() };
+            assert_eq!(record_limit(&budget), bytes as usize + 5);
+            assert_eq!(writer_record_limit(&budget), 5);
+        }
+        let tiny = CollectionBudget { total_bytes: bytes - 1, ..CollectionBudget::default() };
+        assert_eq!(writer_record_limit(&tiny), 0);
     }
 }

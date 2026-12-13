@@ -6,8 +6,8 @@ use crate::{
     statements::{statements_base, statements_base_legacy},
 };
 use culprit_model::{
-    Error, ErrorCode, Result, WorkloadKind, catalog::Setting, i18n::Message, plan::PlanKind,
-    snapshot_options::SnapshotOptions, workload::QueryFamily,
+    Error, ErrorCode, Result, WorkloadKind, i18n::Message, plan::PlanKind, snapshot_options::SnapshotOptions,
+    workload::QueryFamily,
 };
 use culprit_protocol::{
     CollectionStop,
@@ -24,8 +24,6 @@ pub struct CollectedWorkload {
     /// Why no statement was planned, when the login may not plan here.
     pub plans_withheld: Option<Error>,
     pub families: Vec<QueryFamily>,
-    /// pg_stat_statements' own counters (entries evicted since reset), surfaced as status settings.
-    pub status: Vec<Setting>,
     /// Disk read/write time across all statements (zero unless track_io_timing is on).
     pub io_ms: f64,
 }
@@ -36,23 +34,14 @@ pub async fn collect_workload(
     probe: &Probe,
     options: &SnapshotOptions,
 ) -> Result<Option<CollectedWorkload>> {
-    let StatementsAccess::Usable { relation, info_relation, info, parallel_workers } = &probe.statements else {
+    let StatementsAccess::Usable { relation, info, parallel_workers } = &probe.statements else {
         return Ok(None);
     };
     let base = statements_base(relation, probe.version_num, *parallel_workers);
-    match collect_with_base(planner, client, probe, options, &base, info_relation, info.as_deref()).await {
+    match collect_with_base(planner, client, probe, options, &base, info.as_ref()).await {
         // An extension left on its pre-13 column names after pg_upgrade.
         Err(e) if e.code == ErrorCode::InvalidInput && probe.version_num >= 130_000 => {
-            collect_with_base(
-                planner,
-                client,
-                probe,
-                options,
-                &statements_base_legacy(relation),
-                info_relation,
-                info.as_deref(),
-            )
-            .await
+            collect_with_base(planner, client, probe, options, &statements_base_legacy(relation), info.as_ref()).await
         }
         other => other,
     }
@@ -64,13 +53,12 @@ async fn collect_with_base(
     probe: &Probe,
     options: &SnapshotOptions,
     base: &crate::statements::StatementsBase,
-    info_relation: &crate::family::QuotedRelation,
-    reset: Option<&str>,
+    info: Option<&crate::probe::StatementInfo>,
 ) -> Result<Option<CollectedWorkload>> {
     let totals = query_one(client, &knowledge::totals_sql(base)).await?;
     let (total_ms, total_calls, count, io_ms) = knowledge::decode_totals(totals.as_ref());
 
-    let (window_start, window_end, window_hours) = window(client, reset).await?;
+    let (window_start, window_end, window_hours) = window(client, info.map(|sample| sample.reset_at.as_str())).await?;
 
     let session = &mut *client;
     let rows = crate::statements::acquire_ranked(base, options.top_queries, |sql, limit| async move {
@@ -91,22 +79,14 @@ async fn collect_with_base(
     } else {
         (None, None)
     };
-    // Families and eviction counts are extras: a failure leaves them out, never the workload.
     let families = query_families(client, base).await.unwrap_or_default();
-    let mut status = Vec::new();
-    if reset.is_some()
-        && let Ok(Some(row)) = query_one(client, &knowledge::dealloc_sql(info_relation)).await
-        && let Some(setting) = knowledge::decode_dealloc_setting(&row)
-    {
-        status.push(setting);
-    }
-
     Ok(Some(CollectedWorkload {
         workload: Workload {
             population: None,
             population_catalog: None,
             source_label: None,
             counter_set: None,
+            eviction_rounds: info.and_then(|sample| sample.eviction_rounds),
             history_inputs: Vec::new(),
             source: "pg_stat_statements".into(),
             kind: Some(WorkloadKind::StatementStats),
@@ -128,7 +108,6 @@ async fn collect_with_base(
         plan_note,
         plans_withheld,
         families,
-        status,
         io_ms,
     }))
 }

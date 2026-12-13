@@ -12,26 +12,12 @@ use crate::{
     telemetry::*,
 };
 use culprit_model::error::Result;
-use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop, time::SourceContinuity};
+use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::request_work::page_waits::holders::{HolderLookup, HolderRead, NativeHolderObservation};
 use culprit_protocol::CollectionBudget;
 
 fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
-}
-
-pub fn holder_lookup(focus: &PageTaskHolderFocus) -> Result<HolderLookup> {
-    Ok(HolderLookup {
-        origin: focus.participant.request_origin().into_owned(),
-        epoch: focus.participant.epoch.clone(),
-        query_hash: focus.participant.original.query_hash.clone(),
-        participant_wait_type: focus.participant.original.wait.as_ref().and_then(|wait| wait.native_type.clone()),
-        key: focus.key()?,
-        address: focus.address,
-        task: focus.task.clone(),
-        target: focus.target.clone(),
-        original_observed_until: focus.original_observed_until.clone(),
-    })
 }
 
 fn holder_selection(request: &CollectionRequest) -> Result<&PageTaskHolderFocus> {
@@ -51,7 +37,7 @@ fn holder_selection(request: &CollectionRequest) -> Result<&PageTaskHolderFocus>
 pub fn holder_request(request: &CollectionRequest) -> Result<HolderLookup> {
     request.validate()?;
     request.subject.require_database()?;
-    holder_lookup(holder_selection(request)?)
+    holder_selection(request)?.lookup()
 }
 
 /// A provisional holder observation has the same encoded fields as a retained holder observation.
@@ -60,7 +46,7 @@ pub fn holder_wire_size(row: &NativeHolderObservation, limit: usize) -> Result<u
     culprit_model::serialization::json_size(&observation, limit).map_err(|_| CollectionStop::ByteLimit.error())
 }
 
-pub fn bind_holder_observation(
+fn bind_holder_observation(
     row: NativeHolderObservation,
     context: &culprit_protocol::NativeReadContext,
     focus: &PageTaskHolderFocus,
@@ -70,44 +56,27 @@ pub fn bind_holder_observation(
     if !focus.accepts_observation(context, &observation) {
         return Err(invalid());
     }
-    let limit = budget.page_bytes.min(budget.total_bytes) as usize;
+    let limit = culprit_mssql::request_work::page_waits::budget::record_limit(budget);
     culprit_model::serialization::json_size(&observation, limit).map_err(|_| CollectionStop::ByteLimit.error())?;
     Ok(observation)
 }
 
 fn bind_holder_read(read: HolderRead, request: &CollectionRequest) -> Result<FrozenObservation> {
     let focus = holder_selection(request)?;
-    let source = crate::source_id::PAGE_WAIT_TARGETS;
-    let HolderRead { context, observation, task_visibility_unavailable, optional_sql_error } = read;
+    let coverage = read.coverage();
+    let HolderRead { context, observation, .. } = read;
     let observation = bind_holder_observation(observation, &context, focus, &request.budget)?;
     let record = TelemetryRecord::Operational(Observation::engine_sample(
-        source,
+        crate::source_id::PAGE_WAIT_TARGETS,
         observation.key()?,
         MssqlFact::PageTaskHolders(Box::new(observation)).into(),
     ));
-    let mut coverage = StateSourceCoverage::observed(source.into(), 1, false);
-    coverage.error_code = optional_sql_error;
-    coverage.stopped =
-        HolderRead::stopped(task_visibility_unavailable, record.definition_payloads().map(|field| field.payload));
-    let description = CollectionDescription {
-        target: context.target,
-        partition: context.partition,
-        source: source.into(),
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::engine_snapshot(
-            StateSnapshotDescription {
-                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageTaskHolders)),
-                observed_from: context.observed_from,
-                observed_until: context.observed_until,
-                records: 1,
-                sources: vec![coverage],
-            },
-            MssqlFact::PageTaskHoldersScope {
-                focus: Box::new(focus.clone()),
-                database_writable: context.database_writable,
-            },
-        ),
+    let scope = MssqlFact::PageTaskHoldersScope {
+        focus: Box::new(focus.clone()),
+        database_writable: context.database_writable,
     };
+    let description =
+        super::operational_capture::scoped_snapshot(context, MssqlDataset::PageTaskHolders, coverage, scope);
     Ok(FrozenObservation { description, records: vec![record] })
 }
 

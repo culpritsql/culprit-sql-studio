@@ -34,6 +34,45 @@ fn one_finding(snapshot: &Snapshot) -> Finding {
 }
 
 #[test]
+fn counter_advice_requires_the_incremented_column_in_the_native_return_expression() {
+    let mut snapshot = counter();
+    let statement = |snapshot: &mut Snapshot, sql: &str| {
+        let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
+        query.text = sql.into();
+        query.plan = None;
+        one_finding(snapshot)
+    };
+    for text in [
+        "UPDATE dbo.counters SET n = n + 1 OUTPUT inserted.status WHERE id = @P1",
+        "UPDATE dbo.counters SET n = n + 1 OUTPUT deleted.n WHERE id = @P1",
+        "UPDATE dbo.counters SET n = n + 1 OUTPUT inserted.n + 1 WHERE id = @P1",
+        "UPDATE dbo.counters SET n = n + 1 /* OUTPUT inserted.n */ WHERE id = @P1",
+        "UPDATE dbo.counters SET n = n + 1 WHERE label = 'OUTPUT inserted.n'",
+        "UPDATE dbo.counters SET n = n + 1 WHERE id = @P1 RETURNING n",
+        "UPDATE dbo.counters SET n = LAST_INSERT_ID(n + 1) WHERE id = @P1",
+        "UPDATE dbo.counters SET n = other.n + 1 OUTPUT inserted.n FROM dbo.other AS other",
+        "UPDATE dbo.counters SET n = n + 1 OUTPUT inserted.n INTO dbo.history WHERE id = @P1",
+        "UPDATE dbo.counters SET n = n + 1 OUTPUT inserted.n; DELETE FROM dbo.notes",
+    ] {
+        let finding = statement(&mut snapshot, text);
+        assert!(finding.summary.contains("small updates"), "{text}: {}", finding.summary);
+        assert!(!finding.summary.contains("returns the new value"), "{text}");
+    }
+
+    for text in [
+        "UPDATE dbo.counters SET n += 1 OUTPUT inserted.n WHERE id = @P1",
+        "UPDATE dbo.counters SET n = dbo.counters.n /* add */ + 1 OUTPUT inserted.n WHERE id = @P1",
+    ] {
+        let finding = statement(&mut snapshot, text);
+        assert!(
+            finding.summary.contains("adds to n in one row of counters and returns the new value"),
+            "{text}: {}",
+            finding.summary
+        );
+    }
+}
+
+#[test]
 fn a_sparse_other_class_never_adds_zero_lock_time_to_a_counter_finding() {
     let mut snapshot = counter();
     snapshot.workload.as_mut().unwrap().queries[0].waits = vec![wait(WaitClass::Io, 1000.0)];

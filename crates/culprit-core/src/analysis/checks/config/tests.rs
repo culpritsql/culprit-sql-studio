@@ -502,12 +502,38 @@ fn a_configuration_value_cannot_stand_in_for_eviction_evidence() {
     assert!(crate::analysis::history::counters(&snapshot).unwrap().evictions.is_none());
 }
 
+#[test]
+fn one_eviction_above_the_exact_float_range_stays_visible_only_on_its_own_clock() {
+    use culprit_model::Counter;
+    let reading = |at: &str, count| {
+        let mut snapshot = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
+        snapshot.taken_at = at.into();
+        let workload = snapshot.workload.as_mut().unwrap();
+        workload.window_start = Some("2023-04-17T10:00:21Z".into());
+        workload.eviction_rounds = Some(Counter::new(count));
+        set(&mut snapshot, "pg_stat_statements.max", "5000");
+        snapshot
+    };
+    let before = reading("2026-10-09T11:54:21Z", 9_007_199_254_740_992);
+    let mut now = reading("2026-10-11T11:54:21Z", 9_007_199_254_740_993);
+    now.evictions_before = crate::analysis::history::eviction_comparison(&before, &now);
+    let diagnosis = |snapshot| found(&postgres::check(snapshot), "config:pg_stat_statements.max").cloned().unwrap();
+    let finding = diagnosis(&now);
+    assert_eq!(finding.metrics[1].value, 1.0);
+    assert!(finding.verify.iter().any(|step| step.contains("9007199254740993")));
+    now.evictions_before.as_mut().unwrap().reference.database = None;
+    let lifetime = diagnosis(&now);
+    assert_eq!(lifetime.metrics.len() + 1, finding.metrics.len());
+    now.workload.as_mut().unwrap().windowed = true;
+    assert!(found(&postgres::check(&now), "config:pg_stat_statements.max").is_none());
+}
+
 // C7: ALTER SYSTEM is refused on managed PostgreSQL; never propose a smaller pg_stat_statements.max.
 #[test]
 fn postgres_settings_are_worded_where_they_run() {
     let mut s = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     set(&mut s, "autovacuum", "off");
-    set(&mut s, "pg_stat_statements.dealloc", "40");
+    s.workload.as_mut().unwrap().eviction_rounds = Some(culprit_model::Counter::new(40));
     set(&mut s, "pg_stat_statements.max", "50000");
     record_settings_acquisition(&mut s, true);
     let out = postgres::check(&s);

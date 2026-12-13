@@ -854,7 +854,7 @@ verify: Re-scan after the server has restarted with the change: this finding is 
 
 fn evicting(dealloc: &str, max: Option<(&str, Option<&str>)>, statements: f64) -> Snapshot {
     let mut s = fixture("postgres-demo.json");
-    set(&mut s, "pg_stat_statements.dealloc", dealloc);
+    s.workload.as_mut().unwrap().eviction_rounds = Some(culprit_model::Counter::parse(dealloc).unwrap());
     s.settings.retain(|x| x.name != "pg_stat_statements.max");
     if let Some((value, default)) = max {
         s.settings.push(culprit_model::catalog::Setting {
@@ -1024,9 +1024,9 @@ fn pg_stat_statements_evictions_since_the_previous_scan() {
     let with_before = |s: &Snapshot, taken_at: &str, dealloc: &str| {
         let mut before = s.clone();
         before.taken_at = taken_at.into();
-        set(&mut before, "pg_stat_statements.dealloc", dealloc);
+        before.workload.as_mut().unwrap().eviction_rounds = Some(culprit_model::Counter::parse(dealloc).unwrap());
         let mut s = s.clone();
-        s.evictions_before = culprit_core::signals::setting_baseline(&before, &s, "pg_stat_statements.dealloc");
+        s.evictions_before = culprit_core::analysis::history::eviction_comparison(&before, &s);
         s
     };
     // Twenty rounds in the two days since the previous scan; and in the five hours since one.

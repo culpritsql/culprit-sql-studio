@@ -1,5 +1,6 @@
 use super::super::writers::{
     MAX_PAGE_WAIT_WRITER_CANDIDATES, PageWaitWriterObservation, PageWaitWriterRequest, PageWriterTargetState,
+    WriterLookup,
 };
 use super::*;
 use culprit_protocol::ActivityWaitOwner;
@@ -185,6 +186,19 @@ impl<N: RequestSession, L: ActivityLock> PageWaitWriterFocus<RequestPoint<N, L>>
 
     pub fn is_valid(&self) -> bool {
         self.native_selection().is_some()
+    }
+
+    pub fn lookup(&self) -> Result<WriterLookup>
+    where
+        Self: Serialize,
+    {
+        Ok(WriterLookup {
+            waiter: super::super::capture::PageWaitLookup::for_wait(&self.waiter)?,
+            key: self.key()?,
+            address: self.address,
+            target: self.target.clone(),
+            candidates: self.candidates.clone(),
+        })
     }
 
     pub fn key(&self) -> Result<String>

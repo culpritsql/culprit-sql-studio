@@ -27,8 +27,7 @@ mod agent_capture;
 pub use agent_capture::{bind_agent_capture, bind_agent_inventory, require_agent_selection};
 mod page_capture;
 pub use page_capture::{
-    bind_page_population_capture, bind_page_wait, bind_page_wait_check, bind_page_wait_snapshot,
-    page_population_request, page_wait_lookup,
+    bind_page_population_capture, bind_page_wait, bind_page_wait_snapshot, page_population_request,
 };
 mod task_capture;
 pub use task_capture::{bind_task_space_capture, bind_task_space_snapshot, task_space_request};
@@ -42,13 +41,9 @@ pub use execution_capture::{bind_execution_capture, execution_profile_request};
 pub use recovery_capture::{bind_recovery_capture, bind_recovery_point, recovery_origin, recovery_request};
 mod grant_capture;
 mod holder_capture;
-pub use holder_capture::{
-    bind_holder_capture, bind_holder_observation, holder_lookup, holder_request, holder_wire_size,
-};
+pub use holder_capture::{bind_holder_capture, holder_request, holder_wire_size};
 mod writer_capture;
-pub use writer_capture::{
-    bind_writer_capture, bind_writer_observation, writer_lookup, writer_request, writer_wire_size,
-};
+pub use writer_capture::{bind_writer_capture, writer_request, writer_wire_size};
 mod worker_capture;
 pub use grant_capture::{bind_grant_capture, grant_request};
 pub use worker_capture::{bind_worker_capture, worker_request};

@@ -702,6 +702,7 @@ mod tests {
             min_logged_ms: None,
             history_inputs: Vec::new(),
             counter_set: None,
+            eviction_rounds: None,
             source_label: None,
         };
         assert_eq!(day_over_day(&w).unwrap().last_ms, 0.0);

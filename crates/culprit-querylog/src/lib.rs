@@ -373,6 +373,7 @@ impl Aggregator {
             population_catalog: None,
             source_label: None,
             counter_set: None,
+            eviction_rounds: None,
             history_inputs: Vec::new(),
             source: format!("{format} log"),
             kind: Some(culprit_model::WorkloadKind::QueryLog),

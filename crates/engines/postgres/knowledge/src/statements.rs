@@ -15,8 +15,6 @@ use culprit_model::{
 };
 use culprit_protocol::{CollectionStop, NativeRow, StatementCounterSample, StatementDistribution};
 
-pub const EVICTIONS_SETTING: &str = "pg_stat_statements.dealloc";
-
 pub const PG_WORKERS_REQUESTED: &str = "postgres.parallel-workers-requested";
 pub const PG_WORKERS_LAUNCHED: &str = "postgres.parallel-workers-launched";
 
@@ -906,17 +904,12 @@ mod tests {
             "families_sql must take &StatementsBase"
         );
         assert!(
-            workload.contains("pub fn dealloc_sql(info_relation: &crate::family::QuotedRelation)")
-                || workload.contains("pub fn dealloc_sql(info_relation: &QuotedRelation)"),
-            "dealloc_sql must take &QuotedRelation"
-        );
-        assert!(
             probe.contains("pub fn statements_access_sql(relation: &QuotedRelation)"),
             "statements_access_sql must take &QuotedRelation"
         );
         assert!(
-            probe.contains("pub fn statements_info_reset_sql(info_relation: &QuotedRelation,"),
-            "statements_info_reset_sql must take &QuotedRelation"
+            probe.contains("pub fn statements_info_sql(info_relation: &QuotedRelation,"),
+            "statements_info_sql must take &QuotedRelation"
         );
         assert!(
             recorded.contains("QuotedRelation::qualified(") && !recorded.contains("FROM {schema}.pg_stat_statements"),

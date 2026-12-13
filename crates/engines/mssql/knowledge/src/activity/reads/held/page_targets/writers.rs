@@ -15,7 +15,7 @@ use crate::request_work::page_waits::writers::{
 use crate::row::integer;
 use culprit_model::plan::digest;
 
-use crate::request_work::page_waits::writers::WRITER_ENVELOPE_BYTES;
+use crate::request_work::page_waits::budget::{record_limit, writer_record_limit};
 const PROOF_BYTES_PER_CANDIDATE: usize = 4096;
 const JSON_BYTES_PER_UTF16_BYTE: usize = 3;
 
@@ -346,11 +346,9 @@ pub fn payload_allowance(
     budget: &CollectionBudget,
     wire_size: WriterWireSize,
 ) -> Result<PayloadAllowance> {
-    let ceiling = (budget.page_bytes as usize).min(budget.total_bytes as usize);
-    let metadata = wire_size(observation, ceiling)?;
-    let remaining = ceiling
+    let metadata = wire_size(observation, record_limit(budget))?;
+    let remaining = writer_record_limit(budget)
         .saturating_sub(metadata)
-        .saturating_sub(WRITER_ENVELOPE_BYTES)
         .saturating_sub(observation.candidates.len() * PROOF_BYTES_PER_CANDIDATE);
     let shared = remaining / (observation.candidates.len() * 2 * JSON_BYTES_PER_UTF16_BYTE);
     Ok(PayloadAllowance {
