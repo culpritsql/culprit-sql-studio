@@ -7,7 +7,7 @@ use culprit_model::{
 use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_check_kit::sections::memory_source_limitation;
-use culprit_model::{ActivityKey, NativeIdentity, SourceOutcome, SourceState, key, t};
+use culprit_model::{ActivityKey, NativeIdentity, SourceOutcome, SourceState, key};
 use culprit_protocol::NativeReadContext;
 
 use super::{
@@ -569,7 +569,7 @@ fn explain_workload_group_tempdb<Request>(participant: &Participant<'_, Request>
 mod tests {
     use super::*;
     use crate::request_work::memory::{ExecutionGrantQueue, participants::qualified_participants};
-    use culprit_model::{DatabaseIdentity, SharedResourceIdentity, SharedResourceKind, SourceId};
+    use culprit_model::{DatabaseIdentity, SharedResourceIdentity, SharedResourceKind, SourceId, t};
     use culprit_protocol::SourcePartition;
 
     fn context() -> NativeReadContext {
