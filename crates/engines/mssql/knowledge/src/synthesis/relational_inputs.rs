@@ -113,7 +113,43 @@ fn parameter_wording(
 
 #[cfg(test)]
 mod tests {
-    use super::is_competing_relational_rule;
+    use super::*;
+    use culprit_model::{
+        Severity,
+        plan::{InsightArea, PortablePlanRule},
+    };
+
+    #[test]
+    fn only_a_recomputed_plan_can_supply_retained_recommendations() {
+        let detail = message!("view.relational_input_question.retained_context");
+        let fix = message!("insight.parameter_context.access_fix");
+        let insight = PlanInsight {
+            rule: PortablePlanRule::ScanFilter.id(),
+            area: InsightArea::Index,
+            severity: Severity::Medium,
+            impact: 0.5,
+            fixed_weight: false,
+            nodes: vec![7],
+            title: detail.render(),
+            detail: detail.into(),
+            fix: fix.clone().into(),
+            fix_sql: None,
+            verify: message!("view.relational_input_question.verify").into(),
+            index_hint: None,
+            scan_context: None,
+        };
+        let matching = BTreeSet::from([7]);
+        let insights = [insight.clone(), insight];
+        let words = explain_relational_and_parameter_insights(&insights, &matching, None).unwrap();
+        assert!(words.mechanism.unwrap().is_catalog_message());
+        assert_eq!(
+            words.action,
+            Some(Message::sequence(vec![message!("view.relational_input_question.action"), fix], "\n\n"))
+        );
+        let imported: Vec<PlanInsight> = serde_json::from_slice(&serde_json::to_vec(&insights).unwrap()).unwrap();
+        assert_eq!(imported, insights);
+        assert!(explain_relational_and_parameter_insights(&imported, &matching, None).is_none());
+    }
 
     #[test]
     fn recognizes_competing_mssql_relational_plan_rules() {
