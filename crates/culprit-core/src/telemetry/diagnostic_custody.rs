@@ -33,11 +33,6 @@ pub fn eligible_source(
             source.observation.covers_request()
                 && intent.as_ref().is_some_and(|intent| matches!(intent.focus, DiagnosticFocus::SourceRead { .. }))
         }
-        (_, CollectionTarget::Database(_))
-            if source.page_wait_targets().and_then(|capture| capture.original_activity).is_some() =>
-        {
-            true
-        }
         (_, target) => source.focused_analysis().is_some_and(|analysis| analysis.admits(target, intent.as_ref())),
     })
 }

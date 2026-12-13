@@ -15,7 +15,7 @@ pub(super) async fn follow_up(route: RetainedRoute<'_>, context: FollowUpContext
                 Ok(FollowUp::WaitingForParent)
             };
         }
-        RetainedRoute::AnalyzeTasks(activity) => activity,
+        RetainedRoute::PairedActivity(activity) => activity,
         RetainedRoute::AttachContext(owner) => {
             parent = owner.capture_ref();
             &parent

@@ -184,7 +184,7 @@ impl EngineFact {
         }
     }
 
-    pub(crate) fn focused_analysis(&self) -> Option<crate::telemetry::FocusedAnalysis> {
+    pub(crate) fn focused_analysis(&self) -> Option<crate::telemetry::FocusedAnalysis<'_>> {
         match self {
             Self::Mssql(fact) => fact.focused_analysis(),
             Self::Mysql(_) | Self::Postgres(_) | Self::Sqlite(_) | Self::Clickhouse(_) | Self::Yugabyte(_) => None,
