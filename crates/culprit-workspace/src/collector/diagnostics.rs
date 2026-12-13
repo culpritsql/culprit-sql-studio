@@ -22,13 +22,13 @@ use culprit_core::collector_diagnostics::DiagnosticAnalysisInput;
 // Concrete receipt and policy types supplied by the existing Outbox and fleet.
 use culprit_core::telemetry::{
     ActivityFrameEvidence, ActivityRequestFocus, CollectionDescription, CollectionRequest,
-    DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticExecutionBinding,
-    DiagnosticFocus, DiagnosticFocusPlan, DiagnosticInvestigationEvent, DiagnosticInvestigationIntent,
-    DiagnosticInvestigationOutcome, DiagnosticOriginalEvidence, DiagnosticOriginalRow, DiagnosticReport,
-    DiagnosticRevision, DiagnosticSignal, DiagnosticSourceKind, ExportedRecord, FleetInventory, FocusedRecipeKind,
-    MAX_DIAGNOSTIC_INPUTS, RecipeAdmission, RecipeDescriptor, RecipeSelector, RecordedExecutionFocus,
-    ScheduledCollection, SourceObservation, SourceReadFocus, SourceReadQuestion, SourceReadStage, SourceReadStageState,
-    TelemetryRecord, diagnostic_original_source_kind, plan_page_task_holder_focus,
+    DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticEpisode, DiagnosticExecutionBinding, DiagnosticFocus, DiagnosticFocusPlan,
+    DiagnosticInvestigationEvent, DiagnosticInvestigationIntent, DiagnosticInvestigationOutcome,
+    DiagnosticOriginalEvidence, DiagnosticOriginalRow, DiagnosticReport, DiagnosticRevision, DiagnosticSignal,
+    DiagnosticSourceKind, ExportedRecord, FleetInventory, FocusedRecipeKind, MAX_DIAGNOSTIC_INPUTS, RecipeAdmission,
+    RecipeDescriptor, RecipeSelector, RecordedExecutionFocus, ScheduledCollection, SourceObservation, SourceReadFocus,
+    SourceReadQuestion, SourceReadStage, SourceReadStageState, TelemetryRecord, diagnostic_original_source_kind,
+    plan_page_task_holder_focus,
 };
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem, OutboxProblem};
 use culprit_model::locate_error;
