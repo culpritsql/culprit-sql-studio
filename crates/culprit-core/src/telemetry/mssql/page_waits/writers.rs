@@ -6,7 +6,7 @@ use culprit_protocol::CollectionStop;
 use serde::Serialize;
 
 mod focus;
-pub use focus::{PageWaitWriterFocus, PageWaitWriterRequest};
+pub use focus::PageWaitWriterFocus;
 pub type PageWaitWriterCandidate =
     culprit_mssql::request_work::page_waits::writers::PageWaitWriterCandidate<ActivityObservation>;
 pub type PageWaitWriterObservation =

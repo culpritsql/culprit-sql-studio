@@ -1,13 +1,13 @@
 //! Bind portable catalog decisions to the scan's exact rows and admitted SQL writer.
-use super::{IndexStat, QueryStat, Snapshot, Widening};
-use crate::analysis::support::index_filter_evidence;
-use culprit_check_kit::index_remedy::{self, CatalogIndex, IndexFix, IndexShape};
+use super::{NewIndexAdvice, Snapshot, Widening};
+use culprit_check_kit::index_remedy::{self, CatalogIndex, FilterEvidence, IndexFix, IndexShape};
 use culprit_model::engine_access::EngineAccess;
+use culprit_model::workload::{QueryStat, Workload};
 
 fn catalog<'a>(
     snapshot: &'a Snapshot,
     shape: IndexShape<'_>,
-    linked: &[&QueryStat],
+    linked: &[(&str, &str)],
     access: EngineAccess,
 ) -> Vec<CatalogIndex<'a>> {
     snapshot
@@ -22,7 +22,13 @@ fn catalog<'a>(
             name: &index.name,
             keys: index.key_names(),
             include: &index.include,
-            filter: index_filter_evidence(access.grammar(), index, linked),
+            filter: FilterEvidence::from_queries(
+                access.grammar(),
+                &index.table,
+                index.filter.as_deref(),
+                index.filter_facts.as_ref(),
+                linked,
+            ),
             equality_usable: index.can_seek(shape.equality),
             is_disabled: index.is_disabled,
             is_clustered: index.is_clustered,
@@ -32,17 +38,36 @@ fn catalog<'a>(
         .collect()
 }
 
-pub(crate) fn serving_index<'a>(
-    snapshot: &'a Snapshot,
+pub(crate) fn serving_index(
+    snapshot: &Snapshot,
     shape: IndexShape<'_>,
     access: EngineAccess,
-) -> Option<(&'a IndexStat, Vec<String>)> {
-    let (row, keys) = index_remedy::serving_index(&catalog(snapshot, shape, &[], access), shape)?;
-    Some((&snapshot.indexes[row], keys))
+) -> Option<(usize, Vec<String>)> {
+    index_remedy::serving_index(&catalog(snapshot, shape, &[], access), shape)
 }
 
-pub(crate) fn fix(snapshot: &Snapshot, shape: IndexShape<'_>, linked: &[&QueryStat], access: EngineAccess) -> IndexFix {
-    let indexes = catalog(snapshot, shape, linked, access);
+pub(crate) fn table_gone<P, C, V, W>(
+    snapshot: &Snapshot,
+    table: &str,
+    workload: Option<&Workload<P, C, V, W>>,
+    statements: &[&QueryStat<P, C, V, W>],
+) -> bool {
+    culprit_checks::indexes::table_gone(table, snapshot.tables.iter().map(|t| t.name.as_str()), || {
+        let missing = snapshot.workload_absence_problem().is_some();
+        !statements.is_empty()
+            && statements.iter().all(|q| culprit_checks::refine::query_is_history(workload, missing, q))
+    })
+}
+
+pub(crate) fn fix<P, C, V, W>(
+    snapshot: &Snapshot,
+    shape: IndexShape<'_>,
+    workload: Option<&Workload<P, C, V, W>>,
+    linked: &[&QueryStat<P, C, V, W>],
+    access: EngineAccess,
+) -> IndexFix {
+    let statements: Vec<_> = linked.iter().map(|q| (q.id.as_str(), q.text.as_str())).collect();
+    let indexes = catalog(snapshot, shape, &statements, access);
     index_remedy::choose_fix(
         &indexes,
         shape,
@@ -52,7 +77,9 @@ pub(crate) fn fix(snapshot: &Snapshot, shape: IndexShape<'_>, linked: &[&QuerySt
         },
         |row, include| super::widen_fix_in(snapshot, access, &snapshot.indexes[row], include),
         |keys, include, summary| {
-            super::new_index_fix_in(snapshot, access, (shape.schema, shape.table), keys, include, linked, summary)
+            let gone = table_gone(snapshot, shape.table, workload, linked);
+            NewIndexAdvice::for_catalog(snapshot, access, shape.schema, shape.table, gone)
+                .word(None, keys, include, summary)
         },
     )
 }

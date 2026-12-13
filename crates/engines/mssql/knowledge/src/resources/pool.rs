@@ -126,6 +126,14 @@ pub struct MssqlPoolCurrentAuthority {
     pub native: Option<Box<MssqlPoolNativeAuthority>>,
 }
 impl MssqlPoolCurrentAuthority {
+    pub fn snapshot_dataset<D: From<crate::dataset::MssqlDataset>>(&self) -> culprit_protocol::DatasetFields<D> {
+        if self.native.is_some() {
+            culprit_protocol::DatasetFields::Operational
+        } else {
+            culprit_protocol::DatasetFields::Native(D::from(crate::dataset::MssqlDataset::WaitCounters))
+        }
+    }
+
     pub fn wait_limitations(&self) -> [culprit_model::i18n::Message; 2] {
         use culprit_model::{message, t};
         let tier = self

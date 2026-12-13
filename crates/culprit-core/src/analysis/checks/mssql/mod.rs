@@ -13,7 +13,6 @@ pub(crate) mod log_reuse_blocked;
 pub(crate) mod memory_grant;
 pub(crate) mod memory_queue;
 pub(crate) mod missing_index;
-pub(crate) mod parent;
 pub(crate) mod plan_regression;
 pub(crate) mod storage_capacity;
 pub(crate) mod sync_stats_refresh;

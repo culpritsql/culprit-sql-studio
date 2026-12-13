@@ -32,6 +32,13 @@ use overlap::OverlappingIndex;
 
 use culprit_check_kit::counter_period::CounterPeriod;
 
+/// A plan can omit the schema. Any table with this name keeps the target plausible.
+/// Missing catalog data and current activity both preclude a disappearance verdict.
+pub fn table_gone<'a>(table: &str, names: impl Iterator<Item = &'a str>, all_history: impl FnOnce() -> bool) -> bool {
+    let mut names = names.peekable();
+    names.peek().is_some() && !names.any(|name| name.eq_ignore_ascii_case(table)) && all_history()
+}
+
 #[derive(Clone, Copy, EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub struct CounterReading {

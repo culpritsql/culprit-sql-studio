@@ -333,6 +333,66 @@ impl<
         ActivityRequestSelector,
     >
 {
+    pub fn retained_catalog_dataset<D>(&self) -> Option<culprit_protocol::DatasetFields<D>> {
+        match self {
+            Self::MssqlColumn(_) => Some(culprit_protocol::DatasetFields::Columns),
+            Self::MssqlForeignKey(_) => Some(culprit_protocol::DatasetFields::ForeignKeys),
+            Self::MssqlCheckConstraint(_) => Some(culprit_protocol::DatasetFields::CheckConstraints),
+            Self::MssqlDmlTrigger(_) => Some(culprit_protocol::DatasetFields::Triggers),
+            Self::MssqlPartitionBoundary(_) => Some(culprit_protocol::DatasetFields::Partitions),
+            Self::MssqlObject(_) => Some(culprit_protocol::DatasetFields::Objects),
+            _ => None,
+        }
+    }
+
+    /// The scope supplies the authoritative dataset even when a restored header claims another one.
+    pub fn snapshot_dataset<D: From<crate::dataset::MssqlDataset>>(
+        &self,
+    ) -> Option<culprit_protocol::DatasetFields<D>> {
+        use crate::dataset::MssqlDataset;
+        use culprit_protocol::DatasetFields;
+        let native = |dataset| DatasetFields::Native(D::from(dataset));
+        Some(match self {
+            Self::FocusedRequestMemoryScope { .. } => native(MssqlDataset::CurrentRequestMemory),
+            Self::CacheEntryMemoryScope { .. } => native(MssqlDataset::CacheEntryMemory),
+            Self::BackupHistoryScope { .. } => native(MssqlDataset::BackupHistory),
+            Self::SuspectPagesScope { .. } => native(MssqlDataset::SuspectPages),
+            Self::TableMemoryScope { .. } => native(MssqlDataset::TableMemory),
+            Self::MssqlPoolCurrentScope { authority } => authority.snapshot_dataset(),
+            Self::MssqlPoolSettingsScope { .. } => DatasetFields::Settings,
+            Self::MssqlReplicationScope { .. } => DatasetFields::Replication,
+            Self::ColumnstoreRowgroupsScope { .. } => native(MssqlDataset::ColumnstoreRowgroups),
+            Self::FullTextPopulationsScope { .. } => native(MssqlDataset::FullTextPopulations),
+            Self::MssqlAgentJobsScope { .. } => DatasetFields::Jobs,
+            Self::DatabasePerformanceCountersScope { .. } => native(MssqlDataset::DatabasePerformanceCounters),
+            Self::PageWaitTargetsScope { .. } | Self::FocusedPageWaitScope { .. } => {
+                native(MssqlDataset::PageWaitTargets)
+            }
+            Self::PageWaitWritersScope { .. } => native(MssqlDataset::PageWaitWriters),
+            Self::PageTaskHoldersScope { .. } => native(MssqlDataset::PageTaskHolders),
+            Self::FocusedCompilationAdmissionScope { .. } => native(MssqlDataset::CompilerAdmission),
+            _ => return None,
+        })
+    }
+
+    pub fn scope_database_writable(&self) -> Option<bool> {
+        match self {
+            Self::MssqlPoolCurrentScope { authority } => Some(authority.before.database_writable),
+            Self::MssqlPoolSettingsScope { membership } => Some(membership.database_writable),
+            Self::MssqlReplicationScope { database_writable, .. }
+            | Self::SuspectPagesScope { database_writable, .. }
+            | Self::DatabasePerformanceCountersScope { database_writable, .. }
+            | Self::BackupHistoryScope { database_writable, .. }
+            | Self::ColumnstoreRowgroupsScope { database_writable, .. }
+            | Self::FullTextPopulationsScope { database_writable, .. }
+            | Self::TableMemoryScope { database_writable, .. } => Some(*database_writable),
+            Self::PageWaitTargetsScope { database_writable, .. }
+            | Self::PageWaitWritersScope { database_writable, .. }
+            | Self::PageTaskHoldersScope { database_writable, .. } => *database_writable,
+            _ => None,
+        }
+    }
+
     pub fn singleton_envelope(&self) -> Option<(&str, culprit_model::MeasurementScope)> {
         use crate::read_sources::{activity, query_store, resources};
         use crate::{

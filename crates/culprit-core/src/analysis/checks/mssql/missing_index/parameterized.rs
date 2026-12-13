@@ -1,7 +1,7 @@
 //! Bind the owner-selected remainder to the same native catalog row that proved it.
 
-use super::{Candidate, EngineAccess, IndexStat, QueryStat, Snapshot, create_filtered_index_sql_in, widen_fix_in};
-use culprit_model::SuggestedSql;
+use super::{Candidate, EngineAccess, IndexStat, Snapshot, create_filtered_index_sql_in, widen_fix_in};
+use culprit_model::{SuggestedSql, workload::QueryStat};
 use culprit_mssql::optimizer_index_check::{FilteredIndex, Remainder, SelectedIndex};
 
 pub(crate) fn selected_index(row: usize, index: &IndexStat) -> SelectedIndex<'_> {
@@ -16,10 +16,10 @@ pub(crate) fn selected_index(row: usize, index: &IndexStat) -> SelectedIndex<'_>
     }
 }
 
-pub(crate) fn parameterized_filter<'a>(
+pub(crate) fn parameterized_filter<'a, P, C, V, W>(
     snapshot: &'a Snapshot,
     candidate: &Candidate,
-    linked: &[&QueryStat],
+    linked: &[&QueryStat<P, C, V, W>],
 ) -> Option<FilteredIndex<'a>> {
     snapshot
         .indexes

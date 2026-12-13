@@ -43,13 +43,10 @@ impl From<culprit_mssql::query_store::fragment::QueryStoreFragment> for Telemetr
 }
 
 pub(crate) trait MssqlCaptureFact {
-    fn retained_catalog_dataset(&self) -> Option<SnapshotDataset>;
-    fn snapshot_collection(&self, snapshot: &StateSnapshotDescription) -> TelemetryCollection;
     fn scope_activity_focus(&self) -> Option<&ActivityRequestFocus>;
     fn scope_diagnostic_focus(&self) -> Option<DiagnosticFocus>;
     fn scope_focus_key(&self) -> culprit_model::error::Result<Option<String>>;
     fn snapshot_scope_covers_request(&self, snapshot: &StateSnapshotDescription) -> bool;
-    fn scope_database_writable(&self) -> Option<bool>;
     fn investigation_database_writable(&self, is_shared_target: bool) -> Option<Option<bool>>;
     fn scope_partition_is_consistent(
         &self,
@@ -90,60 +87,6 @@ pub(crate) trait MssqlCaptureFact {
 }
 
 impl MssqlCaptureFact for MssqlFact {
-    fn retained_catalog_dataset(&self) -> Option<SnapshotDataset> {
-        match self {
-            Self::MssqlColumn(_) => Some(SnapshotDataset::Columns),
-            Self::MssqlForeignKey(_) => Some(SnapshotDataset::ForeignKeys),
-            Self::MssqlCheckConstraint(_) => Some(SnapshotDataset::CheckConstraints),
-            Self::MssqlDmlTrigger(_) => Some(SnapshotDataset::Triggers),
-            Self::MssqlPartitionBoundary(_) => Some(SnapshotDataset::Partitions),
-            Self::MssqlObject(_) => Some(SnapshotDataset::Objects),
-            _ => None,
-        }
-    }
-
-    fn snapshot_collection(&self, snapshot: &StateSnapshotDescription) -> TelemetryCollection {
-        let dataset = match self {
-            Self::FocusedRequestMemoryScope { .. } => {
-                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory))
-            }
-            Self::CacheEntryMemoryScope { .. } => {
-                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CacheEntryMemory))
-            }
-            Self::BackupHistoryScope { .. } => {
-                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::BackupHistory))
-            }
-            Self::SuspectPagesScope { .. } => SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::SuspectPages)),
-            Self::TableMemoryScope { .. } => SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TableMemory)),
-            Self::MssqlPoolSettingsScope { .. } => SnapshotDataset::Settings,
-            Self::MssqlReplicationScope { .. } => SnapshotDataset::Replication,
-            Self::ColumnstoreRowgroupsScope { .. } => {
-                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ColumnstoreRowgroups))
-            }
-            Self::FullTextPopulationsScope { .. } => {
-                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::FullTextPopulations))
-            }
-            Self::MssqlAgentJobsScope { .. } => SnapshotDataset::Jobs,
-            Self::DatabasePerformanceCountersScope { .. } => {
-                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::DatabasePerformanceCounters))
-            }
-            Self::PageWaitTargetsScope { .. } | Self::FocusedPageWaitScope { .. } => {
-                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets))
-            }
-            Self::PageWaitWritersScope { .. } => {
-                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitWriters))
-            }
-            Self::PageTaskHoldersScope { .. } => {
-                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageTaskHolders))
-            }
-            Self::FocusedCompilationAdmissionScope { .. } => {
-                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CompilerAdmission))
-            }
-            _ => snapshot.dataset,
-        };
-        TelemetryCollection::Snapshot(dataset)
-    }
-
     fn scope_activity_focus(&self) -> Option<&ActivityRequestFocus> {
         match self {
             Self::FocusedRequestMemoryScope { result } => Some(&result.focus),
@@ -197,12 +140,12 @@ impl MssqlCaptureFact for MssqlFact {
     }
 
     fn snapshot_scope_covers_request(&self, snapshot: &StateSnapshotDescription) -> bool {
+        if self.snapshot_dataset() != Some(snapshot.dataset) || !snapshot.is_valid() {
+            return false;
+        }
         match self {
             Self::FocusedRequestMemoryScope { result } => {
-                snapshot.is_valid()
-                    && result.is_valid()
-                    && snapshot.dataset
-                        == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory))
+                result.is_valid()
                     && snapshot.records as usize
                         == result.peers.len() + usize::from(result.membership == RequestMemoryMembership::Observed)
                     && snapshot.observed_from == result.observed_from
@@ -215,11 +158,7 @@ impl MssqlCaptureFact for MssqlFact {
             Self::MssqlAgentJobsScope { metadata } => agent_metadata_matches_snapshot(metadata, snapshot),
             Self::MssqlPoolCurrentScope { authority } => pool_authority_matches_snapshot(authority, snapshot),
             Self::MssqlPoolSettingsScope { membership } => pool_settings_match_snapshot(membership, snapshot),
-            Self::MssqlReplicationScope { scope, .. } => {
-                snapshot.is_valid()
-                    && snapshot.dataset == SnapshotDataset::Replication
-                    && scope.validates_coverage(&snapshot.sources)
-            }
+            Self::MssqlReplicationScope { scope, .. } => scope.validates_coverage(&snapshot.sources),
             Self::TableMemoryScope { target, metadata, .. } => {
                 table_memory_header_is_valid(snapshot) && target.is_valid() && metadata.is_valid()
             }
@@ -231,26 +170,25 @@ impl MssqlCaptureFact for MssqlFact {
             Self::FullTextPopulationsScope { target, metadata, .. } => {
                 full_text_population_header_is_valid(snapshot, metadata) && target.is_valid()
             }
-            Self::CacheEntryMemoryScope { focus } => {
-                snapshot.is_valid()
-                    && focus.is_valid()
-                    && snapshot.dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CacheEntryMemory))
-            }
+            Self::CacheEntryMemoryScope { focus } => focus.is_valid(),
             Self::DatabasePerformanceCountersScope { native_database, .. } => {
                 database_performance_header_is_valid(snapshot)
                     && validate_database_performance_identity(native_database)
             }
             Self::PageWaitTargetsScope { original_activity, .. } => {
                 original_activity.as_ref().is_none_or(DiagnosticCaptureRef::is_valid)
-                    && snapshot.is_valid()
-                    && snapshot.dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets))
                     && culprit_mssql::request_work::page_waits::validates_target_coverage(&snapshot.sources)
             }
-            Self::FocusedPageWaitScope { result } => snapshot.is_valid() && result.is_valid(),
+            Self::FocusedPageWaitScope { result } => {
+                result.is_valid()
+                    && culprit_mssql::request_work::page_waits::capture::matches_focused_snapshot(
+                        snapshot,
+                        &result.observed_from,
+                        &result.observed_until,
+                    )
+            }
             Self::PageTaskHoldersScope { focus, database_writable } => {
-                snapshot.is_valid()
-                    && snapshot.dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageTaskHolders))
-                    && focus.is_valid()
+                focus.is_valid()
                     && culprit_mssql::request_work::page_waits::holders::validates_scope_header(
                         snapshot.records,
                         &snapshot.sources,
@@ -261,9 +199,7 @@ impl MssqlCaptureFact for MssqlFact {
                     )
             }
             Self::PageWaitWritersScope { focus, database_writable } => {
-                snapshot.is_valid()
-                    && snapshot.dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitWriters))
-                    && focus.is_valid()
+                focus.is_valid()
                     && culprit_mssql::request_work::page_waits::writers::validates_scope_header(
                         snapshot.records,
                         *database_writable,
@@ -271,10 +207,7 @@ impl MssqlCaptureFact for MssqlFact {
                     )
             }
             Self::FocusedCompilationAdmissionScope { result } => {
-                snapshot.is_valid()
-                    && result.is_valid()
-                    && snapshot.dataset
-                        == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CompilerAdmission))
+                result.is_valid()
                     && culprit_mssql::request_work::compiler::validates_focused_admission_header(
                         snapshot.records,
                         result.gateways.len(),
@@ -286,24 +219,6 @@ impl MssqlCaptureFact for MssqlFact {
                     )
             }
             _ => false,
-        }
-    }
-
-    fn scope_database_writable(&self) -> Option<bool> {
-        match self {
-            Self::MssqlPoolCurrentScope { authority } => Some(authority.before.database_writable),
-            Self::MssqlPoolSettingsScope { membership } => Some(membership.database_writable),
-            Self::MssqlReplicationScope { database_writable, .. }
-            | Self::SuspectPagesScope { database_writable, .. }
-            | Self::DatabasePerformanceCountersScope { database_writable, .. }
-            | Self::BackupHistoryScope { database_writable, .. }
-            | Self::ColumnstoreRowgroupsScope { database_writable, .. }
-            | Self::FullTextPopulationsScope { database_writable, .. }
-            | Self::TableMemoryScope { database_writable, .. } => Some(*database_writable),
-            Self::PageWaitTargetsScope { database_writable, .. }
-            | Self::PageWaitWritersScope { database_writable, .. }
-            | Self::PageTaskHoldersScope { database_writable, .. } => *database_writable,
-            _ => None,
         }
     }
 
@@ -401,8 +316,7 @@ impl MssqlCaptureFact for MssqlFact {
                     && source.is_partition_qualified()
             }
             Self::FocusedPageWaitScope { .. } => {
-                snapshot.dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets))
-                    && source.is_partition_qualified()
+                self.snapshot_scope_covers_request(snapshot) && source.is_partition_qualified()
             }
             Self::FocusedCompilationAdmissionScope { .. } => {
                 snapshot.dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CompilerAdmission))
@@ -446,16 +360,12 @@ impl MssqlCaptureFact for MssqlFact {
                 else {
                     return false;
                 };
-                snapshot.is_valid()
-                    && result.is_valid()
+                self.snapshot_scope_covers_request(snapshot)
                     && &result.focus == focus.as_ref()
                     && focus.is_valid_for(&request.subject)
                     && focus.matches_capture_scope(source)
                     && requested_partition.as_ref().is_none_or(|partition| source.partition == *partition)
-                    && snapshot.dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets))
                     && snapshot.records <= request.budget.max_snapshot_rows
-                    && snapshot.observed_from == result.observed_from
-                    && snapshot.observed_until == result.observed_until
             }
             Self::FocusedCompilationAdmissionScope { result } => {
                 let (

@@ -545,7 +545,9 @@ impl EngineFact {
         snapshot: &crate::telemetry::StateSnapshotDescription,
     ) -> crate::telemetry::TelemetryCollection {
         match self {
-            Self::Mssql(fact) => fact.snapshot_collection(snapshot),
+            Self::Mssql(fact) => {
+                crate::telemetry::TelemetryCollection::Snapshot(fact.snapshot_dataset().unwrap_or(snapshot.dataset))
+            }
             Self::Postgres(fact) => fact.snapshot_collection(snapshot),
             Self::Mysql(fact) => fact.snapshot_collection(snapshot),
             Self::Yugabyte(_) => crate::telemetry::TelemetryCollection::Snapshot(snapshot.dataset),

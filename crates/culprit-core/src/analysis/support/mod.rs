@@ -141,40 +141,13 @@ pub fn apply_query_impact(f: &mut Finding, impact: &QueryImpact) {
     f.impact.set_keyed_label(key!("support.impact.share"), format::database_time_share(impact.share));
 }
 
-/// Coverage established before redaction stays attached to the statement that supplied it.
-/// Carry predicate proof and display text separately. Retained equalities always take precedence.
-pub(crate) fn index_filter_evidence(
-    grammar: &culprit_model::GrammarProfile,
-    index: &IndexStat,
-    asking: &[&QueryStat],
-) -> culprit_check_kit::index_remedy::FilterEvidence {
-    use culprit_check_kit::index_filter::{captured_equalities, readable_filter};
-    use culprit_check_kit::index_remedy::{FilterEvidence, FilterPredicate};
-
-    let fixed_columns = captured_equalities(index.filter_facts.as_ref(), index.filter.as_deref())
-        .unwrap_or_default()
-        .into_iter()
-        .map(|(column, _)| column)
-        .collect();
-    let predicate = index.filter.as_deref().map(|filter| FilterPredicate {
-        applies: fits_index_filter(grammar, index, asking),
-        description: readable_filter(filter),
-    });
-    FilterEvidence { predicate, fixed_columns }
-}
-
-pub(crate) fn fits_index_filter(
-    grammar: &culprit_model::GrammarProfile,
-    index: &IndexStat,
-    asking: &[&QueryStat],
-) -> bool {
-    let queries: Vec<(&str, &str)> = asking.iter().map(|q| (q.id.as_str(), q.text.as_str())).collect();
+pub(crate) fn fits_index_filter(grammar: &culprit_model::GrammarProfile, index: &IndexStat, query: &QueryStat) -> bool {
     culprit_check_kit::index_filter::fits_index_filter_parts(
         grammar,
         &index.table,
         index.filter.as_deref(),
         index.filter_facts.as_ref(),
-        &queries,
+        &[(query.id.as_str(), query.text.as_str())],
     )
 }
 

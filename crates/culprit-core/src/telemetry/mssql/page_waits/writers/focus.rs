@@ -3,28 +3,17 @@ use crate::telemetry::{ActivityFrameEvidence, ActivityWaitFocus};
 use crate::telemetry::{CollectionDescription, PageWaitObservation};
 use culprit_model::error::Result;
 use culprit_model::wait_resources::WaitResourceKind;
-use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity, ObservationBounds};
+use culprit_model::{ActivityScopeBasis, ObservationBounds};
 use culprit_mssql::request_work::page_waits::MappedPageIdentity;
 use culprit_mssql::request_work::page_waits::MappedPageTarget;
-use culprit_mssql::request_work::page_waits::writers::{MAX_PAGE_WAIT_WRITER_CANDIDATES, PageWriterTargetState};
+use culprit_mssql::request_work::page_waits::writers::{PageWaitWriterRequest, PageWriterTargetState};
 use culprit_mssql::request_work::page_waits::{
     PageWaitAddress, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
 };
 use culprit_protocol::NativeReadContext;
 use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity, SourcePartition, TelemetryStream};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
 use ts_rs::TS;
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct PageWaitWriterRequest {
-    pub parent: DiagnosticEvidenceRef,
-    pub key: ActivityKey,
-    pub statement_identity: NativeIdentity,
-}
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -53,23 +42,12 @@ impl PageWaitWriterFocus {
 
     pub fn is_valid(&self) -> bool {
         let waiter = self.waiter.participant();
-        let mut keys = BTreeSet::new();
         Self::accepts_waiter(&self.waiter)
             && self.page.is_valid()
             && self.page.stream == TelemetryStream::OperationalSamples
             && matches!(self.page.native_key, NativeRecordIdentity::Operational { .. })
             && self.address.matches_focused_target(&self.waiter.resource, &self.target)
-            && (1..=MAX_PAGE_WAIT_WRITER_CANDIDATES).contains(&self.candidates.len())
-            && self.candidates.iter().all(|candidate| {
-                candidate.parent.is_valid()
-                    && candidate.parent.capture_ref() == waiter.parent.capture_ref()
-                    && candidate.parent.stream == TelemetryStream::ActivityObservations
-                    && matches!(&candidate.parent.native_key, NativeRecordIdentity::Activity(key) if key == &candidate.key)
-                    && candidate.key.is_valid()
-                    && candidate.key.request.is_some()
-                    && candidate.statement_identity.is_valid()
-                    && keys.insert(&candidate.key)
-            })
+            && PageWaitWriterRequest::valid_roster(&waiter.parent, waiter.request_origin(), &self.candidates)
     }
 
     pub fn key(&self) -> Result<String> {

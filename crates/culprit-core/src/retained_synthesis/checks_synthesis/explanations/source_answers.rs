@@ -66,7 +66,7 @@ pub fn append(
         match answer {
             SourceReadAnswer::Mssql(value) => value.append_retained(originals, roster, &mut followup),
             SourceReadAnswer::Mysql(value) => {
-                followup.append_metadata_lock_context(selected.result, value.metadata_lock(), roster)
+                metadata_locks::append_context(&mut followup, selected.result, value.metadata_lock(), roster)
             }
             SourceReadAnswer::Postgres(value) => value.append_retained(originals, episode, &mut followup),
             SourceReadAnswer::ReadableSecondaryRecovery(value) => {

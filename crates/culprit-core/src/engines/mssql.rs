@@ -305,12 +305,7 @@ impl NativeEngineSpec for Mssql {
     }
 
     fn permits_table_index_advice(&self, snapshot: &crate::SnapshotDraft, schema: &str, table: &str) -> bool {
-        crate::analysis::indexes::permits_table_index_advice_in(
-            snapshot,
-            culprit_portable_roster::engine_ids::MSSQL,
-            schema,
-            table,
-        )
+        crate::analysis::checks::mssql::missing_index::candidates::permits_table_advice(snapshot, schema, table)
     }
 
     fn check_contributions(

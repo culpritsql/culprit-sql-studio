@@ -57,6 +57,12 @@ pub(super) fn local_resource_read(snapshot: &StateSnapshotDescription) -> Option
     }
 }
 
+impl From<MssqlDataset> for NativeDataset {
+    fn from(dataset: MssqlDataset) -> Self {
+        Self::Mssql(dataset)
+    }
+}
+
 impl NativeDataset {
     pub fn mssql(self) -> Option<MssqlDataset> {
         match self {

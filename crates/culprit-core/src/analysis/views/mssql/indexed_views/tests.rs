@@ -186,17 +186,22 @@ fn current_and_original_keep_view_identity_usage_unknown_reset_and_local_clock_w
 }
 #[test]
 fn current_table_candidate_admission_is_exact_schema_and_never_uses_saved_originals_or_an_unknown_subject() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let permits = |snapshot: &Snapshot, schema: &str, table: &str| {
+        let engine = roster.require(&snapshot.server.engine).unwrap();
+        crate::native_spec(engine).permits_table_index_advice(snapshot, schema, table)
+    };
     let mut snapshot = current();
     let table = snapshot.tables[0].clone();
     snapshot.tables = vec![table];
     snapshot.tables[0].schema = "dbo".into();
     snapshot.tables[0].name = "Revenue".into();
-    assert!(crate::analysis::indexes::permits_table_index_advice(&snapshot, "dbo", "Revenue"));
-    assert!(!crate::analysis::indexes::permits_table_index_advice(&snapshot, "reporting", "Revenue"));
-    assert!(!crate::analysis::indexes::permits_table_index_advice(&snapshot, "missing", "Revenue"));
+    assert!(permits(&snapshot, "dbo", "Revenue"));
+    assert!(!permits(&snapshot, "reporting", "Revenue"));
+    assert!(!permits(&snapshot, "missing", "Revenue"));
     snapshot.tables[0].schema = "reporting".into();
     assert!(
-        !crate::analysis::indexes::permits_table_index_advice(&snapshot, "reporting", "Revenue"),
+        !permits(&snapshot, "reporting", "Revenue"),
         "a contradictory current table label cannot override the native view"
     );
     snapshot.tables[0].schema = "dbo".into();
@@ -207,15 +212,12 @@ fn current_table_candidate_admission_is_exact_schema_and_never_uses_saved_origin
             reason: culprit_model::message!("view.indexed_views.sharing_withheld"),
         }],
     );
-    assert!(crate::analysis::indexes::permits_table_index_advice(&snapshot, "dbo", "Revenue"));
+    assert!(permits(&snapshot, "dbo", "Revenue"));
     let duplicate = snapshot.tables[0].clone();
     snapshot.tables.push(duplicate);
-    assert!(!crate::analysis::indexes::permits_table_index_advice(&snapshot, "dbo", "Revenue"));
+    assert!(!permits(&snapshot, "dbo", "Revenue"));
     snapshot.server.engine = culprit_portable_roster::engine_ids::POSTGRES;
-    assert!(
-        crate::analysis::indexes::permits_table_index_advice(&snapshot, "missing", "Revenue"),
-        "other-provider policy is unchanged"
-    );
+    assert!(permits(&snapshot, "missing", "Revenue"), "other-provider policy is unchanged");
 }
 #[test]
 fn partial_hidden_empty_and_unavailable_do_not_imply_a_healthy_global_view_inventory() {
@@ -315,6 +317,7 @@ fn original_mixed_population_refuses_duplicate_foreign_generation_key_and_wrong_
 
 #[test]
 fn missing_index_candidates_share_current_parent_admission_with_the_advisor() {
+    use crate::analysis::checks::mssql::missing_index::candidates::merge_candidates;
     let mut snapshot = current();
     let mut request = snapshot.missing_indexes.first().expect("native fixture request").clone();
     request.schema = "reporting".into();
@@ -322,15 +325,15 @@ fn missing_index_candidates_share_current_parent_admission_with_the_advisor() {
     request.seeks = 100.0;
     request.avg_impact_pct = 90.0;
     snapshot.missing_indexes = vec![request];
-    assert!(crate::analysis::indexes::merge_candidates(&snapshot).is_empty());
+    assert!(merge_candidates(&snapshot).is_empty());
     let mut table = snapshot.tables[0].clone();
     table.schema = "dbo".into();
     table.name = "Revenue".into();
     snapshot.tables = vec![table];
     snapshot.missing_indexes[0].schema = "dbo".into();
-    assert_eq!(crate::analysis::indexes::merge_candidates(&snapshot).len(), 1);
+    assert_eq!(merge_candidates(&snapshot).len(), 1);
     snapshot.missing_indexes[0].schema = "missing".into();
-    assert!(crate::analysis::indexes::merge_candidates(&snapshot).is_empty());
+    assert!(merge_candidates(&snapshot).is_empty());
     // A retained original is not current catalog admission, even if its names match a removed subject.
     crate::facts::mssql::INDEXED_VIEW_ORIGINALS.replace_for_test(
         &mut snapshot,
@@ -338,7 +341,7 @@ fn missing_index_candidates_share_current_parent_admission_with_the_advisor() {
             reason: culprit_model::message!("view.indexed_views.sharing_withheld"),
         }],
     );
-    assert!(crate::analysis::indexes::merge_candidates(&snapshot).is_empty());
+    assert!(merge_candidates(&snapshot).is_empty());
 }
 
 #[test]
