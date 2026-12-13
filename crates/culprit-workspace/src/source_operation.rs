@@ -163,7 +163,7 @@ impl crate::Workspace {
         })
         .await
     }
-    #[cfg(test)]
+    #[cfg(all(test, feature = "collector"))]
     pub(crate) fn source_gate_for(&self, name: &str) -> Arc<SourceGate> {
         self.source_gates.get(SourceAdmissionScope::saved(&self.store.get(name).unwrap().id))
     }
