@@ -1,7 +1,7 @@
 //! Structural validation of a retained record. The selected reader authenticates
 //! exact row bodies; this layer checks identity, membership and wire bounds.
 use super::{DerivedCause, DerivedQuery, MAX_DERIVED_RECORD_BYTES, MAX_DERIVED_REFERENCES, MAX_DERIVED_SQL_BYTES};
-use crate::{DiagnosticEvidenceRef, IncidentDatabaseSelector, NativeRecordIdentity};
+use crate::{DiagnosticEvidenceRef, NativeRecordIdentity};
 use culprit_model::{
     derived_diagnosis::DerivedDisplayContext,
     plan::{DefinitionPayload, PayloadUnavailable},
@@ -16,12 +16,8 @@ pub fn valid_receipts(receipts: &[DiagnosticEvidenceRef]) -> bool {
     receipts.len() <= MAX_DERIVED_REFERENCES && DiagnosticEvidenceRef::are_distinct(receipts)
 }
 
-pub fn valid_context(
-    analysis_id: &str,
-    database: Option<&IncidentDatabaseSelector>,
-    display: &DerivedDisplayContext,
-) -> bool {
-    valid_digest(analysis_id) && database.is_none_or(IncidentDatabaseSelector::is_valid) && display.is_valid()
+pub fn valid_context(analysis_id: &str, display: &DerivedDisplayContext) -> bool {
+    valid_digest(analysis_id) && display.is_valid()
 }
 
 pub fn within_record_limit(row: &impl Serialize) -> bool {

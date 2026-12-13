@@ -1,13 +1,14 @@
 //! Numeric object generations and exact local ticks establish agreement; display names never repair it.
 use super::super::{
     CatalogContext, ObjectDefinitionFact, ObjectDefinitionRecord, OriginalProjection, SnapshotDataset, TelemetryRecord,
-    selection,
 };
 use crate::evidence::NativeProjection;
 use culprit_mssql::synthesis::catalog_subjects::MssqlCatalogSubjects;
 
 fn has(originals: &[(u16, &dyn OriginalProjection<NativeProjection>)], dataset: SnapshotDataset) -> bool {
-    originals.iter().any(|(_, original)| selection::dataset(*original) == Some(dataset))
+    originals
+        .iter()
+        .any(|(_, original)| original.source().observation.snapshot().is_some_and(|header| header.dataset == dataset))
 }
 
 fn observe<'a>(subjects: &mut MssqlCatalogSubjects<'a>, record: &'a TelemetryRecord) -> bool {

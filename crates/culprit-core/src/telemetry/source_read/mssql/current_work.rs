@@ -10,7 +10,8 @@ use culprit_model::Result;
 use culprit_mssql::source_read::current_work::CurrentWorkSelection;
 use culprit_mssql::source_read::prerequisite::selection::ReadTrigger;
 use culprit_mssql_portable::capture::MssqlQuestion;
-use culprit_protocol::{DiagnosticEvidenceRef, DiagnosticLifecycle};
+use culprit_protocol::DiagnosticEvidenceRef;
+use culprit_protocol::source_read::ReadQuestion;
 
 fn selected_work<'a>(
     question: MssqlQuestion,
@@ -58,7 +59,7 @@ impl SourceReadFocus {
             return Err(culprit_model::locate_error!(invalid()));
         }
         let selected = SourceReadQuestion::Mssql(question);
-        if episode.lifecycle == DiagnosticLifecycle::Resolved && selected.requires_live_episode()
+        if !selected.can_start_during(episode.lifecycle)
             || episode.source_reads.get(selected).is_some()
             || !matches!(episode.mssql_read_trigger(), Some(ReadTrigger::CurrentWork(observation)) if observation == reference)
         {

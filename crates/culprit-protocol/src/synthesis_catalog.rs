@@ -72,6 +72,7 @@ impl<'a, Original: ?Sized, Dataset: Eq + Copy> CatalogHeads<'a, Original, Datase
         Ok(heads)
     }
 
+    /// Return whether the input qualified for this ranking, including tied or superseded candidates.
     pub fn consider(
         &mut self,
         original: &'a Original,
@@ -79,23 +80,23 @@ impl<'a, Original: ?Sized, Dataset: Eq + Copy> CatalogHeads<'a, Original, Datase
         input: usize,
         until: &str,
         same_scope: bool,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         if !same_scope {
             self.issue(Issue::UnqualifiedCatalogScope);
-            return Ok(());
+            return Ok(false);
         }
         let until = match self.as_of.admit(until, CatalogRole::Companion) {
             Ok(until) => until,
             Err(issue) => {
                 self.issue(issue);
-                return Ok(());
+                return Ok(false);
             }
         };
         if self.primary != Some(dataset) {
             let input = input.try_into().map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
             self.offer(CatalogCandidate { original, dataset, input, until });
         }
-        Ok(())
+        Ok(true)
     }
 
     fn issue(&mut self, issue: Issue) {

@@ -2,8 +2,8 @@
 //! must prove that every required prior observation already exists.
 use std::marker::PhantomData;
 
-use super::{ReadFocus, SourceReadStage, SourceReadStageState};
-use crate::invalid_page;
+use super::{ReadFocus, ReadQuestion, SourceReadStage, SourceReadStageState};
+use crate::{DiagnosticLifecycle, invalid_page};
 use culprit_model::Result;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -70,15 +70,20 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStages<Focus, Answer> {
         self.0.iter()
     }
 
+    pub fn needs_admission(&self, focus: &Focus, lifecycle: DiagnosticLifecycle) -> bool {
+        focus.question().can_start_during(lifecycle)
+            && self.get_focus(focus).is_none_or(SourceReadStage::needs_admission)
+    }
+
     /// Enrollment cannot supply its own answer or install a continuation without its first read.
-    pub fn enroll(&mut self, stage: SourceReadStage<Focus, Answer>) -> Result<()> {
+    pub fn enroll(&mut self, stage: SourceReadStage<Focus, Answer>, lifecycle: DiagnosticLifecycle) -> Result<()> {
         if !matches!(stage.state, SourceReadStageState::Pending) {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
         if self.get_focus(&stage.focus).is_some() {
             return Ok(());
         }
-        if !stage.focus.follows(self) {
+        if !stage.focus.question().can_start_during(lifecycle) || !stage.focus.follows(self) {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
         self.insert(stage)
@@ -106,33 +111,54 @@ fn same_observation<Focus: ReadFocus<Answer>, Answer>(
 }
 
 impl<Focus: ReadFocus<Answer>, Answer: PartialEq> SourceReadStages<Focus, Answer> {
-    pub fn transition(&mut self, focus: &Focus, state: SourceReadStageState<Answer>) -> Result<()>
-    where
-        Answer: Clone,
-    {
+    pub fn transition(
+        &mut self,
+        focus: &Focus,
+        state: SourceReadStageState<Answer>,
+        lifecycle: DiagnosticLifecycle,
+    ) -> Result<()> {
         let stage = self
             .0
             .iter_mut()
             .find(|stage| stage.focus == *focus)
             .ok_or_else(|| culprit_model::locate_error!(invalid_page()))?;
-        *stage = stage.transition(state)?;
+        stage.check_transition(&state, lifecycle)?;
+        stage.state = state;
         Ok(())
     }
 
-    pub fn accepts_transition(&self, next: &Self) -> bool {
+    /// Only pending live stages retire. Keep collecting and historical siblings intact.
+    pub fn recover_pending(&mut self, lifecycle: DiagnosticLifecycle) -> Result<()> {
+        if lifecycle != DiagnosticLifecycle::Resolved {
+            return Err(culprit_model::locate_error!(invalid_page()));
+        }
+        // Reject the whole change before mutating any sibling.
+        for stage in self.iter().filter(|stage| stage.awaits_recovery(lifecycle)) {
+            stage.check_transition(&SourceReadStageState::Recovered, lifecycle)?;
+        }
+        for stage in self.0.iter_mut().filter(|stage| stage.awaits_recovery(lifecycle)) {
+            stage.state = SourceReadStageState::Recovered;
+        }
+        Ok(())
+    }
+
+    pub fn accepts_transition(&self, next: &Self, lifecycle: DiagnosticLifecycle) -> bool {
         self.is_valid()
             && next.is_valid()
-            && self
-                .iter()
-                .all(|before| next.get_focus(&before.focus).is_some_and(|after| before.state.permits(&after.state)))
+            && self.iter().all(|before| {
+                next.get_focus(&before.focus).is_some_and(|after| before.permits(&after.state, lifecycle))
+            })
             && next.iter().all(|after| {
-                self.get_focus(&after.focus).is_some() || after.needs_admission() && after.focus.follows(self)
+                self.get_focus(&after.focus).is_some()
+                    || after.needs_admission()
+                        && after.focus.question().can_start_during(lifecycle)
+                        && after.focus.follows(self)
             })
     }
 
     /// A catalog refresh can defer a question, but cannot replace its owner or completed answer.
-    pub fn accepts_admission_refresh(&self, next: &Self) -> bool {
-        self.accepts_transition(next)
+    pub fn accepts_admission_refresh(&self, next: &Self, lifecycle: DiagnosticLifecycle) -> bool {
+        self.accepts_transition(next, lifecycle)
             && self.iter().all(|before| {
                 next.get_focus(&before.focus).is_some_and(|after| {
                     before == after

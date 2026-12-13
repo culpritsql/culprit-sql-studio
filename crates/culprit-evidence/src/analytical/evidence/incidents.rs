@@ -28,9 +28,6 @@ impl IncidentCandidateSelection {
         }
     }
     pub fn validate(&self) -> Result<()> {
-        if !self.database().is_valid() {
-            return Err(locate_error!(invalid()));
-        }
         match self {
             Self::Around { from, until, .. } => {
                 if !utc(from) || !utc(until) {

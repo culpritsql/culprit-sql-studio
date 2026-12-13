@@ -86,9 +86,8 @@ impl PublishedResourceQuery {
     pub fn validate(&self, contract: &Contract) -> Result<()> {
         contract.validate()?;
         self.selection.validate()?;
-        if self.database.as_ref().is_some_and(|database| !database.is_valid())
-            || self.clock == PublishedResourceClock::NativeWindowCandidates
-                && (self.database.is_none() || self.selection.window.is_none())
+        if self.clock == PublishedResourceClock::NativeWindowCandidates
+            && (self.database.is_none() || self.selection.window.is_none())
             || !valid_digest(&self.recovery_store_id)
             || self
                 .selection

@@ -2,7 +2,6 @@
 #[cfg(test)]
 export_bindings!(DiagnosticInvestigationOutcome, DiagnosticInvestigationEvent,);
 
-use super::diagnostics::digest_value;
 use super::{Deserialize, DiagnosticEpisode, DiagnosticInvestigationIntent, Result, Serialize, TS};
 use culprit_model::error_detail::CollectionStop;
 use culprit_protocol::{DiagnosticCaptureRef, SourceWorkState, collector_fleet::DiagnosticAnalysisIssue};
@@ -59,7 +58,7 @@ impl DiagnosticInvestigationEvent {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
-        digest_value(&("diagnostic-investigation-event-v1", self))
+        culprit_protocol::capture_digest(&("diagnostic-investigation-event-v1", self))
     }
 
     /// A newer revision can still owe an earlier question, including after native symptom recovery.

@@ -20,7 +20,7 @@ impl DerivedFinding {
         self.finding.id.to_string()
     }
     pub fn is_valid(&self) -> bool {
-        valid_context(&self.analysis_id, self.database.as_ref(), &self.display)
+        valid_context(&self.analysis_id, &self.display)
             && label(&self.finding.id)
             && label(&self.finding.check)
             && valid_receipts(&self.inputs)

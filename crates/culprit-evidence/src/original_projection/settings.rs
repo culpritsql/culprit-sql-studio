@@ -50,7 +50,10 @@ impl<'a, D: OriginalProjectionTypes> Selection<'a, D> {
         let mut selected = Self { pair: None, issues: Vec::new() };
         let mut candidates = Vec::new();
         for (input, &original) in originals.all().iter().enumerate() {
-            let Some(header) = original.source().snapshot().filter(|header| header.dataset == D::Source::SETTINGS)
+            let Some(header) = original
+                .source()
+                .snapshot()
+                .filter(|header| header.dataset == culprit_protocol::DatasetFields::Settings)
             else {
                 continue;
             };

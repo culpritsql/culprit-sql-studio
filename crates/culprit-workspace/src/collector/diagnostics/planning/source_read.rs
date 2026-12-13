@@ -4,7 +4,8 @@ use super::*;
 use culprit_model::locate_error;
 use culprit_model::{error_detail::CollectionStop, plan::digest};
 use culprit_protocol::RecipePurpose;
-use culprit_protocol::{DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue};
+use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;
+use culprit_protocol::source_read::ReadQuestion;
 
 pub(in crate::collector::diagnostics) fn qualify(
     input: &DiagnosticInput,
@@ -29,15 +30,12 @@ fn qualify_question(
     episode: &mut DiagnosticEpisode,
     question: SourceReadQuestion,
 ) -> Result<()> {
-    if episode.lifecycle == DiagnosticLifecycle::Resolved && question.requires_live_episode() {
+    if !question.can_start_during(episode.lifecycle) {
         return Ok(());
     }
     let Some(focus) = nominated_focus(input, episode, question)? else { return Ok(()) };
     let existing = episode.source_reads.get_focus(&focus);
-    if existing.is_some_and(|stage| !stage.needs_admission()) || !continuation_due(episode, &focus) {
-        return Ok(());
-    }
-    if episode.source_read_context_reuse(&focus).is_some() {
+    if !episode.source_read_needs_admission(&focus)? || !continuation_due(episode, &focus) {
         return Ok(());
     }
     if existing.is_none() && !input_justifies_enrollment(input, episode, &focus) {

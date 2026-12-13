@@ -1,5 +1,9 @@
 //! Project native relationships/options only after the original complete-scope and generation checks.
-use super::super::{CatalogContext, ObjectDefinitionFact, SnapshotDataset};
+use super::super::{
+    CatalogContext, CatalogProjection, CatalogSelection, ObjectDefinitionFact, OriginalProjection, Result,
+    SnapshotDataset, StateSnapshotDescription, TelemetryRecord,
+};
+use crate::evidence::NativeProjection;
 use crate::source_id;
 use culprit_model::derived_diagnosis::DerivedContextIssue as Issue;
 use culprit_mssql::synthesis::catalog_projection::{
@@ -11,6 +15,33 @@ use culprit_mssql::synthesis::catalog_projection::{
 pub(crate) struct Relations {
     pub(super) table_positions: std::collections::BTreeMap<(u32, u32), usize>,
     table_options: Vec<MssqlTableOption>,
+}
+
+impl CatalogProjection for Relations {
+    fn qualify(&self, selection: &mut CatalogSelection<'_, TelemetryRecord>) {
+        selection.require_complete_partitions(CatalogContext::partition_scope_is_complete);
+        if !CatalogContext::relational_subjects_are_coherent(selection.originals()) {
+            selection.withhold_changed_relations();
+        }
+    }
+
+    fn project(
+        &mut self,
+        catalog: &mut CatalogContext,
+        native: &StateSnapshotDescription,
+        input: u16,
+        original: &dyn OriginalProjection<NativeProjection>,
+    ) -> Result<()> {
+        let mut projected = true;
+        for (position, row) in original.records().iter().enumerate() {
+            projected &= catalog.project_mssql_record(native.dataset, &row.row().record, input, position, self);
+        }
+        catalog.coverage.record_native(native, input, projected)
+    }
+
+    fn finish(self: Box<Self>, catalog: &mut CatalogContext) {
+        catalog.finish_relational_projection(*self);
+    }
 }
 
 impl CatalogContext {

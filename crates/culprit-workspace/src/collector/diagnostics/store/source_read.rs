@@ -2,7 +2,8 @@
 
 use super::*;
 use culprit_model::locate_error;
-use culprit_protocol::{DiagnosticCaptureRef, DiagnosticLifecycle};
+use culprit_protocol::DiagnosticCaptureRef;
+use culprit_protocol::source_read::ReadQuestion;
 
 impl CaptureStore {
     /// Exact saved-lineage lookup only. The caller still authenticates canonical result bytes and consumption
@@ -94,9 +95,7 @@ impl CaptureStore {
                 }
             }
             SourceReadStageState::Recovered => {
-                if revision.episode.lifecycle != DiagnosticLifecycle::Resolved
-                    || !stage.focus.question.requires_live_episode()
-                {
+                if stage.focus.question.can_start_during(revision.episode.lifecycle) {
                     return Err(locate_error!(integrity()));
                 }
             }

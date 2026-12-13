@@ -69,3 +69,26 @@ fn missing_native_scope_cannot_enter_resource_identity_or_trusted_collection() {
     resource.native = NativeIdentity::new("");
     assert!(!CollectionTarget::Shared(resource).is_valid());
 }
+
+#[test]
+fn incident_selectors_validate_sha256_on_decode_and_match_only_the_original_route() {
+    use crate::IncidentDatabaseSelector;
+    let database = DatabaseIdentity::server(ENGINE, "example", "host", 9042, None);
+    let route = IncidentDatabaseSelector::from_route(&database).unwrap();
+    let wire = serde_json::to_value(&route).unwrap();
+    assert_eq!(wire.as_str(), Some(route.key()));
+    assert_eq!(serde_json::from_value::<IncidentDatabaseSelector>(wire).unwrap(), route);
+    for invalid in ["short".to_string(), "F".repeat(64), "z".repeat(64)] {
+        assert!(IncidentDatabaseSelector::from_key(&invalid).is_err());
+        assert!(serde_json::from_value::<IncidentDatabaseSelector>(invalid.into()).is_err());
+    }
+    let mut renamed = database.clone();
+    renamed.database = "other".into();
+    let mut recreated = database;
+    recreated.incarnation = Some("new-source".into());
+    let selector = Some(route);
+    let matches = |target| IncidentDatabaseSelector::matches_target(&selector, &target);
+    assert!(matches(CollectionTarget::Database(recreated)));
+    assert!(!matches(CollectionTarget::Database(renamed)));
+    assert!(!matches(CollectionTarget::Shared(resource(SharedResourceKind::Pool, "one"))));
+}

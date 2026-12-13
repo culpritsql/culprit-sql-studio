@@ -11,11 +11,8 @@ impl DiagnosticEpisode {
     /// The recorded sibling state stays intact. Only unadmitted identical retained-input work can be reused.
     /// The returned original reference is evidence to authenticate, never native admission or a retained result.
     pub fn source_read_context_reuse(&self, focus: &SourceReadFocus) -> Option<SourceReadContextReuse<'_>> {
-        if !self.is_valid() {
-            return None;
-        }
         let retained = self.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext))?;
-        if retained.focus != *focus || !retained.needs_admission() {
+        if retained.focus != *focus || !retained.needs_admission() || !self.is_valid() {
             return None;
         }
         let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentRequestPlan {
