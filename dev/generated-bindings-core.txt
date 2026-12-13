@@ -57,7 +57,6 @@ Confidence.ts
 ConnectionOutcomeSnapshot.ts
 ConnectionSecurity.ts ConnectionSecurityInfo.ts ContentionBaseline.ts
 CurrentExecutionPrerequisite.ts
-CurrentExecutionProfileReport.ts
 CurrentRequestWorkProfile.ts
 CurrentRequestWorkSnapshot.ts DashboardLive.ts DataIoAccounting.ts
 DeclaredSample.ts
@@ -123,8 +122,7 @@ ObservedScanAttempt.ts OpenTransaction.ts
 NativeDetail.ts ReportSection.ts SectionSet.ts SharedDetail.ts OriginalObservationVerdict.ts
 OutboxEntry.ts OutboxStatus.ts OutputBlockingCase.ts
 OutputBlockingDependency.ts OutputBlockingEvidence.ts
-OutputBlockingReport.ts OutputGrantRetentionReport.ts
-OutputGrantRetentionStatus.ts
+OutputBlockingReport.ts
 PageServerReadEntry.ts PageServerReadEntryIdentity.ts
 PageServerReadReport.ts
 PageTaskHolderFocus.ts

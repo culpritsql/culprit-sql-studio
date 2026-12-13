@@ -42,6 +42,7 @@ NATIVE_PLAN = {
         PageWaitActivityReference PageWaitBlockingBasis PageWaitBlockingContext PageWaitBlockingIssue
         PageWaitBlockingParticipation PageWaitExplanation PageWaitObject PageWaitRecordedIncident
         PageWaitRecordedRequest PageWaitReport PageWaitTargetKind PageWaitTaskReference
+        OutputGrantRetentionStatus OutputGrantRetentionReport
         BackupHistoryEntry BackupHistoryReport MssqlAzureSqlBackup MssqlBackupFlags MssqlBackupHistoryProfile
         MssqlBackupHistoryScope MssqlBackupLsns MssqlBackupRecord MssqlBackupSoftware MssqlBackupType
         MssqlMsdbBackup
@@ -388,7 +389,7 @@ def binding_owners():
             MssqlColumnstoreRowgroup
             MemoryFailureJsonDocument MemoryFailureJsonQualification MemoryFailureSnapshot MssqlOutOfMemoryObservation
             SharedResourceReadScope
-            CurrentExecutionProfileAnswer OutputGrantRetentionAnswer WorkerStarvationAnswer
+            CurrentExecutionProfileAnswer CurrentExecutionProfileReport OutputGrantRetentionAnswer WorkerStarvationAnswer
             RelationalInputAnswer RelationalInputGap RelationalInputSelection
             QueryCompilationAnswer QueryCompilationGap QueryCompilationSelection
             TemporaryResourceAnswer TemporaryResourceContribution TemporaryResourceMechanism
