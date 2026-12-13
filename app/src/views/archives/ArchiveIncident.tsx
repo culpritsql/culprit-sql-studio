@@ -1,10 +1,10 @@
 import type { InspectArtifacts } from "../../lib/archive-artifacts";
 import type { WarehouseIncidentView } from "../../gen/WarehouseIncidentView";
-import type { DerivedIncident } from "../../gen/DerivedIncident";
 import { IncidentHistory } from "../../components/IncidentHistory";
 import { ObservationList } from "../../components/ObservationList";
 import { NativeValue, nativeTextPreview } from "../../components/NativeObservationFields";
 import { t } from "../../lib/i18n";
+type DerivedIncident = WarehouseIncidentView["report"]["incidents"][number];
 type DerivedIncidentQuery = DerivedIncident["affected_queries"][number];
 type DerivedCaller = NonNullable<DerivedIncident["caller"]>;
 const text = (value: string) => nativeTextPreview(value, 2000);

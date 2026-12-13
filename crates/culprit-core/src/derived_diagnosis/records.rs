@@ -1,85 +1,9 @@
-use super::{
-    DerivedCaller, DerivedChange, DerivedIncidentQuery, Deserialize, Finding, IncidentHistoryEntry, Result, Serialize,
-    TS, TelemetryRecord, invalid,
-};
-use culprit_model::{
-    derived_diagnosis::{DerivedAttributionStatus, DerivedDisplayContext, DerivedGuidance},
-    time::TelemetryInterval,
-};
-use culprit_protocol::derived_diagnosis::messages::DerivedIncidentMessages;
+use super::{DerivedChange, DerivedIncident, Deserialize, Finding, Result, Serialize, TS, TelemetryRecord, invalid};
+use culprit_model::derived_diagnosis::{DerivedDisplayContext, DerivedGuidance};
 use culprit_protocol::{
     DiagnosticEvidenceRef, IncidentDatabaseSelector,
     derived_diagnosis::{DerivedCause, DerivedDiagnosisDescription, DerivedQuery},
 };
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields, try_from = "DerivedIncidentWire")]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct DerivedIncident {
-    pub analysis_id: String,
-    pub database: Option<IncidentDatabaseSelector>,
-    pub display: DerivedDisplayContext,
-    pub entry: IncidentHistoryEntry,
-    pub original_interval: Option<TelemetryInterval>,
-    pub revision_reference: DiagnosticEvidenceRef,
-    pub victim_summary: String,
-    pub affected_queries: Vec<DerivedIncidentQuery>,
-    pub culprit_queries: Vec<DerivedIncidentQuery>,
-    pub candidate_queries: Vec<DerivedIncidentQuery>,
-    pub attribution_status: DerivedAttributionStatus,
-    pub mechanism: Option<String>,
-    pub developer_action: String,
-    pub verification: String,
-    pub caller: Option<DerivedCaller>,
-    /// Every saved sentence is the rendering of a typed recipe, checked before replay.
-    pub messages: DerivedIncidentMessages,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DerivedIncidentWire {
-    analysis_id: String,
-    database: Option<IncidentDatabaseSelector>,
-    display: DerivedDisplayContext,
-    entry: IncidentHistoryEntry,
-    original_interval: Option<TelemetryInterval>,
-    revision_reference: DiagnosticEvidenceRef,
-    victim_summary: String,
-    affected_queries: Vec<DerivedIncidentQuery>,
-    culprit_queries: Vec<DerivedIncidentQuery>,
-    candidate_queries: Vec<DerivedIncidentQuery>,
-    attribution_status: DerivedAttributionStatus,
-    mechanism: Option<String>,
-    developer_action: String,
-    verification: String,
-    caller: Option<DerivedCaller>,
-    messages: DerivedIncidentMessages,
-}
-
-impl TryFrom<DerivedIncidentWire> for DerivedIncident {
-    type Error = culprit_model::error::Error;
-    fn try_from(wire: DerivedIncidentWire) -> Result<Self> {
-        let row = Self {
-            analysis_id: wire.analysis_id,
-            database: wire.database,
-            display: wire.display,
-            entry: wire.entry,
-            original_interval: wire.original_interval,
-            revision_reference: wire.revision_reference,
-            victim_summary: wire.victim_summary,
-            affected_queries: wire.affected_queries,
-            culprit_queries: wire.culprit_queries,
-            candidate_queries: wire.candidate_queries,
-            attribution_status: wire.attribution_status,
-            mechanism: wire.mechanism,
-            developer_action: wire.developer_action,
-            verification: wire.verification,
-            caller: wire.caller,
-            messages: wire.messages,
-        };
-        row.is_valid().then_some(row).ok_or_else(invalid)
-    }
-}
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields, try_from = "DerivedFindingWire")]

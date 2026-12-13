@@ -1,54 +1,13 @@
-use super::{
-    BTreeSet, DIAGNOSTICS_SOURCE, DerivedCaller, DerivedDiagnosis, DerivedFinding, DerivedIncident, Result, invalid,
-    label, utc,
-};
-use culprit_model::{derived_diagnosis::DerivedDiagnosisCounts, time::ObservationBounds};
-use culprit_protocol::synthesis_output_budget::incident_queries::{attribution, valid_saved_details};
+use super::{BTreeSet, DerivedDiagnosis, DerivedFinding, Result, invalid, label};
+use culprit_model::derived_diagnosis::DerivedDiagnosisCounts;
 use culprit_protocol::{
     DiagnosticEvidenceRef,
     derived_diagnosis::{
         DerivedCause, DerivedDiagnosisDescription, DerivedQuery,
-        validation::{valid_context, valid_prose, valid_receipts, within_record_limit},
+        validation::{valid_context, valid_receipts, within_record_limit},
     },
 };
 
-impl DerivedIncident {
-    pub fn key(&self) -> String {
-        self.entry.revision_id.clone()
-    }
-    pub fn is_valid(&self) -> bool {
-        valid_context(&self.analysis_id, self.database.as_ref(), &self.display)
-            && self.entry.matches_revision(&self.revision_reference, DIAGNOSTICS_SOURCE)
-            && valid_prose(&self.victim_summary)
-            && valid_prose(&self.developer_action)
-            && valid_prose(&self.verification)
-            && self.mechanism.as_deref().is_none_or(valid_prose)
-            && self.has_recorded_wording()
-            && valid_saved_details(&self.affected_queries, &self.culprit_queries, &self.candidate_queries)
-            && self.attribution_status == attribution(&self.culprit_queries, &self.candidate_queries)
-            && self.caller.as_ref().is_none_or(DerivedCaller::is_valid)
-            && self.original_interval.as_ref().is_none_or(|interval| {
-                label(&interval.native_id)
-                    && utc(&interval.from)
-                    && utc(&interval.until)
-                    && ObservationBounds::new(&interval.from, &interval.until).is_some()
-            })
-            && within_record_limit(self)
-    }
-    pub fn fits_description(&self, description: &DerivedDiagnosisDescription) -> bool {
-        self.is_valid()
-            && self.analysis_id == description.analysis_id
-            && self.display == description.display
-            && description.contains_capture_for(&self.revision_reference)
-            && self
-                .affected_queries
-                .iter()
-                .chain(&self.culprit_queries)
-                .chain(&self.candidate_queries)
-                .all(|query| query.fits_description(description))
-            && self.caller.as_ref().is_none_or(|caller| description.contains_capture_for(&caller.evidence))
-    }
-}
 impl DerivedFinding {
     /// The one structural roster; each consumer still authenticates the exact original row independently.
     pub fn referenced_evidence(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {

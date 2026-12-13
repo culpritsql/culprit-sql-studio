@@ -13,6 +13,8 @@ mod changes;
 mod description;
 mod evaluation;
 pub mod explanation;
+mod incidents;
+pub use incidents::DerivedIncident;
 pub mod messages;
 mod queries;
 pub use queries::{CachedStatementEvidence, DerivedCaller, DerivedIncidentQuery, DerivedQueryIdentity};

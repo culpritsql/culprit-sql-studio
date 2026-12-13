@@ -1,9 +1,6 @@
 //! A saved incident binds each query and caller to native evidence. Engine-specific
 //! cache identity and session metadata are supplied only by the registered host.
-use super::{
-    DerivedDiagnosisDescription,
-    validation::{valid_history_statement, valid_prose, valid_receipts, valid_sql_payload},
-};
+use super::validation::{valid_history_statement, valid_prose, valid_receipts, valid_sql_payload};
 use crate::{
     ActivityWaitOwner, DiagnosticEvidenceRef, NativeRecordIdentity,
     activity::{ActivityLock, ActivitySessionContext, NativeSessionDetails, RequestPoint},
@@ -236,10 +233,5 @@ impl<Session, Cached: CachedStatementEvidence> DerivedIncidentQuery<Session, Cac
             ) => !self.sql.is_available() && actor.request.is_some(),
             _ => false,
         }
-    }
-
-    pub fn fits_description(&self, description: &DerivedDiagnosisDescription) -> bool {
-        self.evidence.iter().all(|reference| description.contains_capture_for(reference))
-            && self.caller.as_ref().is_none_or(|caller| description.contains_capture_for(&caller.evidence))
     }
 }
