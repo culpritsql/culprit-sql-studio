@@ -18,8 +18,8 @@ use crate::query_store::{
     },
 };
 
-pub const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> =
-    culprit_model::catalog_key!("view.runtime_fragments.title");
+pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
+    culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.runtime_fragments.title"));
 
 pub const MAX_QUERY_RUNTIME_DETAIL_ENTRIES: usize = 256;
 
@@ -95,7 +95,7 @@ pub fn render_entries<Ref: Clone>(
             SourceState::Collected
         },
         source_reason: None,
-        title: culprit_model::i18n::ReportText::title(REPORT_TITLE),
+        title: REPORT_TITLE.display(),
         summary: t!(
             "view.runtime_fragments.summary",
             observed = format::digits(observed.to_string()),
@@ -112,7 +112,7 @@ pub fn unavailable_presentation<Ref>(reason: &Message) -> RuntimeFragmentsPresen
     RuntimeFragmentsPresentation {
         source_state: SourceState::Unavailable,
         source_reason: Some(reason.clone().into()),
-        title: culprit_model::i18n::ReportText::title(REPORT_TITLE),
+        title: REPORT_TITLE.display(),
         summary: t!("view.runtime_fragments.unavailable"),
         limitations: vec![rendered],
         presentation_limited: false,

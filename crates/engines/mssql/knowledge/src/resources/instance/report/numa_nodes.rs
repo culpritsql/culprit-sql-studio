@@ -18,7 +18,8 @@ use crate::resources::{
     numa_nodes::{MssqlNumaNodeKind, MssqlNumaNodePoint},
 };
 
-pub const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> = culprit_model::catalog_key!("view.numa_nodes.title");
+pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
+    culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.numa_nodes.title"));
 
 const DISPLAY_NODES: usize = 256;
 
@@ -81,7 +82,7 @@ pub fn explain_populations(
         return Err(locate_error!(invalid()));
     }
     let mut report = super::unavailable();
-    report.title = culprit_model::i18n::ReportText::title(REPORT_TITLE);
+    report.title = REPORT_TITLE.display();
     report.summary = t!("view.numa_nodes.summary");
     report.limitations = limits();
     report.read_complete = Some(complete);
@@ -159,7 +160,7 @@ fn limits() -> Vec<String> {
 
 pub fn unavailable(reason: &Message) -> InstanceResourceReport {
     let mut report = super::unavailable();
-    report.title = culprit_model::i18n::ReportText::title(REPORT_TITLE);
+    report.title = REPORT_TITLE.display();
     report.summary = reason.render();
     report.limitations = limits();
     report.numa_nodes = Some(Box::new(NumaNodeReport {

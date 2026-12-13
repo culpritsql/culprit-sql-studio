@@ -11,6 +11,35 @@ use culprit_model::{i18n::ReportText, message};
 
 pub const JOBS_SECTION_ID: &str = "jobs";
 
+/// The declaration owns the same fixed, argument-free heading for production and replay.
+#[derive(Clone, Copy)]
+pub struct SectionTitle(CatalogKey<'static>);
+
+impl SectionTitle {
+    pub const fn new(key: CatalogKey<'static>) -> Self {
+        Self(key)
+    }
+
+    fn message(self) -> Message {
+        Message::catalog(self.0, &[])
+    }
+
+    pub fn display(self) -> ReportText {
+        self.message().into()
+    }
+
+    /// The producer or the saved header must prove which section supplied the text.
+    pub fn checked<'a>(self, body: &'a ReportText, saved: Option<&'a LocalizedText>) -> Option<&'a LocalizedText> {
+        let header = saved.unwrap_or(body.localized());
+        let declared = self.message();
+        (header.text() == body.as_str()
+            && body.source().is_none_or(|source| Some(source) == header.source())
+            && header.source() == Some(&declared)
+            && declared.matches_rendering(header.text()))
+        .then_some(header)
+    }
+}
+
 pub fn unclassified_failure_texts() -> (ReportText, ReportText, ReportText) {
     (
         ReportText::from(message!("view.native_failures.cause.unknown.title")),
@@ -58,8 +87,8 @@ pub fn job_source_outcome(source: &StateSourceCoverage, rows: usize, read_comple
 pub struct JobsDecl {
     owner: EngineId,
     sources: &'static [&'static str],
-    title: CatalogKey<'static>,
-    observed_title: Option<(&'static str, CatalogKey<'static>)>,
+    title: SectionTitle,
+    observed_title: Option<(&'static str, SectionTitle)>,
     public_fields: &'static [&'static str],
     source_fields: SourceFields<'static>,
 }
@@ -75,17 +104,17 @@ impl JobsDecl {
     pub const fn new(
         owner: EngineId,
         sources: &'static [&'static str],
-        title: CatalogKey<'static>,
+        title: SectionTitle,
         public_fields: &'static [&'static str],
     ) -> Self {
         Self { owner, sources, title, observed_title: None, public_fields, source_fields: &[] }
     }
 
-    pub const fn title(&self) -> CatalogKey<'static> {
+    pub const fn title(&self) -> SectionTitle {
         self.title
     }
 
-    pub const fn with_observed_title(mut self, source: &'static str, title: CatalogKey<'static>) -> Self {
+    pub const fn with_observed_title(mut self, source: &'static str, title: SectionTitle) -> Self {
         self.observed_title = Some((source, title));
         self
     }
@@ -103,13 +132,13 @@ impl JobsDecl {
         if let Some((source, alternate)) = self.observed_title {
             let state = source_state(source);
             if rows.any(|row| row.as_str() == source) || (limited && state == Some(SourceState::Collected)) {
-                return title.checked_title(alternate, saved);
+                return alternate.checked(title, saved);
             }
             if limited && state == Some(SourceState::Partial) {
-                return title.checked_title(alternate, saved).or_else(|| title.checked_title(self.title, saved));
+                return alternate.checked(title, saved).or_else(|| self.title.checked(title, saved));
             }
         }
-        title.checked_title(self.title, saved)
+        self.title.checked(title, saved)
     }
 
     pub const fn with_source_fields(mut self, fields: SourceFields<'static>) -> Self {
@@ -152,7 +181,7 @@ impl JobsDecl {
                 // Keep the original outcome even when there is no qualified row projection.
                 let known: Vec<_> =
                     outcomes.iter().filter(|outcome| sources.contains(&outcome.source)).cloned().collect();
-                let title = Message::catalog(self.title, &[]).into();
+                let title = self.title.message().into();
                 let mut input = declaration.header_from_outcomes(title, origin, &known, None, vec![]);
                 if known.iter().any(|outcome| matches!(outcome.state, SourceState::Collected | SourceState::Partial)) {
                     // The recorded source outcome stands. Without qualified content the section establishes no rows.

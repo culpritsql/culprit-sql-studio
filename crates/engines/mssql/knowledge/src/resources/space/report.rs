@@ -15,7 +15,8 @@ use super::{
 };
 use crate::resources::files::{MssqlDatabaseFile, StorageFileSizeBasis};
 
-pub const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> = culprit_model::catalog_key!("view.storage.title");
+pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
+    culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.storage.title"));
 
 pub const MAX_STORAGE_ENTRIES: usize = 256;
 
@@ -94,7 +95,7 @@ pub fn render(
         presented_rows: entries.len() as u32,
         entries_limited,
         file_summary,
-        title: culprit_model::i18n::ReportText::title(REPORT_TITLE),
+        title: REPORT_TITLE.display(),
         summary: if observed_rows == 0 {
             t!("view.storage.summary.unavailable")
         } else {
