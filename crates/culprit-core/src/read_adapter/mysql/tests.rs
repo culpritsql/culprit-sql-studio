@@ -95,3 +95,38 @@ fn empty_session_memory_keeps_its_source_owner_and_partial_coverage() {
     .unwrap();
     assert!(bind_mysql_frozen(capture(foreign, coverage), &request(read)).is_err());
 }
+
+#[test]
+fn thread_pool_admission_preserves_partial_groups_and_refuses_a_false_complete_census() {
+    use culprit_mysql_knowledge::{
+        frozen_capture::InstanceCapture,
+        thread_pool::{MARIADB_THREAD_POOL_GROUPS, MariadbThreadGroup},
+    };
+    let member = culprit_mysql_knowledge::instance::resource(
+        culprit_mysql_knowledge::reads::Flavor::Mariadb,
+        "q83hHHfky00d9QAi5bwmy+JVlfE=",
+    )
+    .unwrap();
+    let mut request = request(InstanceRead::ThreadPool);
+    request.subject = CollectionSubject::Shared { resource: member.clone() };
+    let bind = |groups: Vec<MariadbThreadGroup>, complete: bool| {
+        let owner = InstanceCapture {
+            member: member.clone(),
+            process_epoch: "observed-process".into(),
+            observed_from: "2020-01-01T00:00:00Z".into(),
+            observed_until: "2020-01-01T00:00:01Z".into(),
+        };
+        let coverage = StateSourceCoverage::observed(MARIADB_THREAD_POOL_GROUPS.into(), groups.len() as u32, complete);
+        bind_mysql_frozen(FrozenCapture::ThreadPool { owner, groups, coverage }, &request)
+    };
+    let first = MariadbThreadGroup { group: 0, group_count: 2, active: 3, standby: 1, queued: 0, stalled: false };
+    let second = MariadbThreadGroup { group: 1, ..first };
+    let partial = bind(vec![first], false).unwrap();
+    let SourceObservation::Snapshot { snapshot, .. } = partial.description.observation else { panic!() };
+    assert_eq!(snapshot.coverage_state().unwrap(), SourceState::Partial);
+    assert_eq!(partial.records.len(), 1);
+    assert_eq!(bind(vec![second, first], true).unwrap().records.len(), 2);
+    assert!(bind(vec![first], true).is_err());
+    assert!(bind(vec![first, first], true).is_err());
+    assert!(bind(vec![first, MariadbThreadGroup { group_count: 3, ..second }], false).is_err());
+}
