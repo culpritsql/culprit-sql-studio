@@ -12,18 +12,21 @@ use culprit_mssql::query_store::page_server_reads::matches_declaration;
 use culprit_protocol::{IncidentDatabaseSelector, TelemetryStream};
 
 impl TelemetryRecord {
-    pub(super) fn for_export(&self, source: &CollectionDescription, profile: &culprit_model::Profile) -> Result<Self> {
+    pub(super) fn into_export(
+        mut self,
+        source: &CollectionDescription,
+        profile: &culprit_model::Profile,
+    ) -> Result<Self> {
         require_rule(source.observation.collection().streams().contains(&self.stream()), || {
             locate_error!(invalid_page(), "telemetry.export.stream_allowed")
         })?;
         require_rule(self.definition_payloads().all(|field| field.payload.is_valid()), || {
             locate_error!(invalid_page(), "telemetry.export.definition_payloads_valid")
         })?;
-        crate::retained_synthesis::collected_evidence::native_operations::check_declared_row(source, self)?;
-        let mut record = self.clone();
-        record.normalize_for_source(source, profile)?;
-        require_rule(record.is_valid(), || locate_error!(invalid_page(), "telemetry.export.normalized_record_valid"))?;
-        Ok(record)
+        crate::retained_synthesis::collected_evidence::native_operations::check_declared_row(source, &self)?;
+        self.normalize_for_source(source, profile)?;
+        require_rule(self.is_valid(), || locate_error!(invalid_page(), "telemetry.export.normalized_record_valid"))?;
+        Ok(self)
     }
 
     fn normalize_for_source(&mut self, source: &CollectionDescription, profile: &culprit_model::Profile) -> Result<()> {

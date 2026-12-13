@@ -12,7 +12,7 @@ use culprit_model::{
     finding::{Actionability, Category, Confidence, Subject, SubjectKind},
 };
 use culprit_model::{derived_diagnosis::DerivedGuidance, identity::DatabaseIdentity};
-use culprit_protocol::{RetainedRecord, SourcePartition};
+use culprit_protocol::{CaptureExport, SourcePartition};
 
 #[test]
 fn normalization_defenses_require_the_source_for_activity_checkpoint_and_derived_rows() {
@@ -105,7 +105,8 @@ fn normalization_defenses_require_the_source_for_activity_checkpoint_and_derived
         ),
     ] {
         let outer = record
-            .for_export(&source, crate::test_support::engine(&roster, &source.target.engine()).spec())
+            .clone()
+            .into_export(&source, crate::test_support::engine(&roster, &source.target.engine()).spec())
             .err()
             .unwrap();
         assert_eq!(outer.diagnostic().unwrap().locator(), Some("telemetry.export.stream_allowed"));
@@ -146,8 +147,7 @@ fn retained_typed_fixes_require_the_collection_owner_on_export_and_replay() {
         row.project_links(owner.spec());
         let capture = row.inputs[0].capture.clone();
         let exported =
-            TelemetryRecord::reconstruct_export(&source, &capture, TelemetryRecord::DerivedFinding(Box::new(row)))
-                .unwrap();
+            TelemetryRecord::export(&source, &capture, TelemetryRecord::DerivedFinding(Box::new(row))).unwrap();
         let bytes = serde_json::to_vec(&exported).unwrap();
         assert!(!String::from_utf8_lossy(&bytes).contains("private-value"));
         let replay = crate::telemetry::ExportedRecord::decode_current(&bytes).unwrap();
@@ -168,6 +168,6 @@ fn retained_typed_fixes_require_the_collection_owner_on_export_and_replay() {
         foreign_row.advice_engine = Some(foreign.id());
         let foreign_record = TelemetryRecord::DerivedFinding(Box::new(foreign_row));
         assert!(foreign_record.validate_retained_native_row(&source).is_err());
-        assert!(TelemetryRecord::reconstruct_export(&source, &capture, foreign_record).is_err());
+        assert!(TelemetryRecord::export(&source, &capture, foreign_record).is_err());
     }
 }

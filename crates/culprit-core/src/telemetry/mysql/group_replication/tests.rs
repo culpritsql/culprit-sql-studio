@@ -218,7 +218,7 @@ fn raw_export_refuses_foreign_group_scope_member_epoch_clock_layout_and_native_f
         let specimen = row(point());
         if change == "engine" {
             let owner = roster.require(&source.target.engine()).unwrap();
-            let native = specimen.for_export(&source, owner.spec()).expect_err(change);
+            let native = specimen.clone().into_export(&source, owner.spec()).expect_err(change);
             assert_eq!(native.diagnostic().unwrap().locator(), Some("telemetry.export.scoped_operational_row_matches"));
         }
         let error = ExportedRecord::new_in(

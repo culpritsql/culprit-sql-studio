@@ -88,13 +88,6 @@ impl CaptureExport for FixtureRow {
 }
 
 impl RetainedRecord for FixtureRow {
-    fn reconstruct_export(
-        source: &FixtureSource,
-        capture: &CaptureIdentity,
-        record: Self,
-    ) -> Result<ExportedRecord<Self>> {
-        Self::export(source, capture, record)
-    }
     fn receipt_scope_id(source: &FixtureSource) -> Result<String> {
         Ok(source.scope_id.clone())
     }

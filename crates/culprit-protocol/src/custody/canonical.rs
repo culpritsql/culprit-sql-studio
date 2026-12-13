@@ -22,7 +22,7 @@ impl<Row: RetainedRecord> CanonicalRecord<Row> {
         if !record.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        let row = Row::reconstruct_export(source, capture, record.clone())?;
+        let row = Row::export(source, capture, record.clone())?;
         if row.capture != *capture || row.record != *record {
             return Err(culprit_model::locate_error!(invalid()));
         }

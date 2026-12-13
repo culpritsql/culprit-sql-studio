@@ -235,11 +235,14 @@ fn settings_rows_stay_in_the_same_declared_stream_and_scope() {
         default_source: SettingDefaultSource::Unknown,
     });
     assert!(
-        record.for_export(&original, crate::test_support::engine(&roster, &original.target.engine()).spec()).is_ok()
+        record
+            .clone()
+            .into_export(&original, crate::test_support::engine(&roster, &original.target.engine()).spec())
+            .is_ok()
     );
     assert!(
         record
-            .for_export(&final_source, crate::test_support::engine(&roster, &final_source.target.engine()).spec())
+            .into_export(&final_source, crate::test_support::engine(&roster, &final_source.target.engine()).spec())
             .is_ok()
     );
     assert!(!final_source.observation.accepts_snapshot_record(TelemetryStream::OperationalSamples, "pg_settings"));

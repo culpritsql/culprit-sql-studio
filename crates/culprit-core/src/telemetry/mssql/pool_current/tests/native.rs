@@ -271,7 +271,7 @@ fn operational_rows_require_the_exact_current_header_with_canonical_utc_bounds()
     let mut generic = original.clone();
     generic.observation = SourceObservation::engine_snapshot(snapshot.clone(), foreign_scope);
     let error = TelemetryRecord::Operational(row)
-        .for_export(&generic, crate::test_support::engine(&roster, &generic.target.engine()).spec())
+        .into_export(&generic, crate::test_support::engine(&roster, &generic.target.engine()).spec())
         .err()
         .unwrap();
     assert_eq!(

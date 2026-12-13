@@ -79,7 +79,8 @@ impl culprit_protocol::CaptureExport for TelemetryRecord {
     type Source = CollectionDescription;
 
     fn export(source: &CollectionDescription, capture: &CaptureIdentity, record: Self) -> Result<ExportedRecord> {
-        Self::export_record(source, capture, record)
+        Self::check_source_shape(source, &record)?;
+        Self::new_for_profile(source, capture, record, Self::original_profile(source)?)
     }
 
     fn export_in(
@@ -88,22 +89,15 @@ impl culprit_protocol::CaptureExport for TelemetryRecord {
         record: Self,
         owner: culprit_model::ResolvedEngine,
     ) -> Result<ExportedRecord> {
-        Self::export_record_in(source, capture, record, owner)
+        Self::check_source_shape(source, &record)?;
+        if source.target.engine() != owner.id() {
+            return Err(culprit_model::locate_error!(culprit_model::error_detail::CollectionStop::InvalidPage.error()));
+        }
+        Self::new_for_profile(source, capture, record, owner.spec())
     }
 }
 
 impl culprit_protocol::RetainedRecord for TelemetryRecord {
-    fn reconstruct_export(
-        source: &CollectionDescription,
-        capture: &CaptureIdentity,
-        record: TelemetryRecord,
-    ) -> Result<ExportedRecord> {
-        Self::check_source_shape(source, &record)?;
-        let profile = Self::original_profile(source)?;
-        Self::check_record_owner(source, &record, profile.id)?;
-        Self::new_for_profile(source, capture, record, profile)
-    }
-
     fn receipt_scope_id(source: &CollectionDescription) -> Result<String> {
         Ok(source.captured_range()?.scope_id)
     }
@@ -167,36 +161,12 @@ impl ScopedRecord<'_> {
 }
 
 impl TelemetryRecord {
-    fn export_record(
-        source: &CollectionDescription,
-        capture: &CaptureIdentity,
-        record: TelemetryRecord,
-    ) -> Result<ExportedRecord> {
-        Self::check_source_shape(source, &record)?;
-        Self::new_for_profile(source, capture, record, Self::original_profile(source)?)
-    }
-
     // Canonical record reconstruction is a native operation and never issues an admitted handle.
     fn original_profile(source: &CollectionDescription) -> Result<&'static culprit_model::Profile> {
         let id = source.target.engine();
         crate::engines::native_spec_for_id(&id)
             .record_profile()
             .ok_or_else(|| culprit_model::EngineRefusal::unknown(id.as_str()).into())
-    }
-
-    /// Export under the admitted owner of the source.
-    fn export_record_in(
-        source: &CollectionDescription,
-        capture: &CaptureIdentity,
-        record: TelemetryRecord,
-        engine: culprit_model::ResolvedEngine,
-    ) -> Result<ExportedRecord> {
-        Self::check_source_shape(source, &record)?;
-        if source.target.engine() != engine.id() {
-            return Err(culprit_model::locate_error!(culprit_model::error_detail::CollectionStop::InvalidPage.error()));
-        }
-        Self::check_record_owner(source, &record, &engine.id())?;
-        Self::new_for_profile(source, capture, record, engine.spec())
     }
 
     fn check_record_owner(
@@ -247,10 +217,11 @@ impl TelemetryRecord {
         record: TelemetryRecord,
         profile: &culprit_model::Profile,
     ) -> Result<ExportedRecord> {
+        Self::check_record_owner(source, &record, profile.id)?;
         if !source.partition_is_consistent() {
             return Err(Self::invalid_source_partition());
         }
-        let record = record.for_export(source, profile)?;
+        let record = record.into_export(source, profile)?;
         let interval = source
             .query_history()
             .map(|history| {
