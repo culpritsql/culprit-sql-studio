@@ -1,0 +1,81 @@
+{
+  "settings_context": {
+    "format": "postgres-settings",
+    "version": "180006"
+  },
+  "observations": [
+    {
+      "source": "pg_settings",
+      "namespace": "pg_catalog.pg_settings",
+      "name": "autovacuum",
+      "scope": "server",
+      "nature": "configuration",
+      "value": null,
+      "value_in_use": "on",
+      "value_for_secondary": null,
+      "unit": null,
+      "native_context": "sighup",
+      "native_source": "configuration file",
+      "pending_restart": false,
+      "native_is_default": null,
+      "default_value": null,
+      "default_source": "unknown"
+    },
+    {
+      "source": "pg_settings",
+      "namespace": "pg_catalog.pg_settings",
+      "name": "autovacuum_vacuum_scale_factor",
+      "scope": "server",
+      "nature": "configuration",
+      "value": null,
+      "value_in_use": "0.2",
+      "value_for_secondary": null,
+      "unit": null,
+      "native_context": "sighup",
+      "native_source": "configuration file",
+      "pending_restart": false,
+      "native_is_default": null,
+      "default_value": null,
+      "default_source": "unknown"
+    }
+  ],
+  "population_complete": true,
+  "acquisition": {
+    "state": "completed",
+    "context": {
+      "target": {
+        "scope": "database",
+        "identity": {
+          "engine": "postgres",
+          "database": "demo",
+          "location": {
+            "kind": "server",
+            "host": "settings-fixture.invalid",
+            "port": 5432,
+            "instance": null
+          },
+          "incarnation": null
+        }
+      },
+      "partition": {
+        "kind": "instance-local",
+        "member": {
+          "engine": "postgres",
+          "kind": "instance",
+          "namespace": {
+            "id": "config-settings-system",
+            "qualifiers": {}
+          },
+          "native": {
+            "id": "config-settings-member",
+            "qualifiers": {}
+          }
+        },
+        "epoch": "config-settings-db-process"
+      },
+      "observed_from": "2026-11-23T10:00:00Z",
+      "observed_until": "2026-11-23T10:00:01Z",
+      "database_writable": true
+    }
+  }
+}

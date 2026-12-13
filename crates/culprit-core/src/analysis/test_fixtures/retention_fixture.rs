@@ -1,4 +1,4 @@
-//! Explicit native retention fixtures shared by unit and integration tests.
+//! Native retention controls for the analysis unit tests.
 use crate::{CleanupHolder, OpenTransaction, SnapshotDraft as Snapshot, SourceState, telemetry::*};
 use culprit_model::MeasurementScope;
 

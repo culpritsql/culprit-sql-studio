@@ -13,6 +13,9 @@ pub mod deadlock;
 mod definition;
 pub mod export;
 pub mod facts;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub mod fixture;
 mod insight;
 mod native_log;
 mod node_map;

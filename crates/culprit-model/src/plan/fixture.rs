@@ -1,19 +1,19 @@
-use crate::Plan;
-use culprit_model::plan::PortablePlan;
+//! Edit a test tree with the same wire validation for every native companion.
+use super::{NativePlanFacts, PlanNode, PlanWire, PortablePlan};
 
 /// Build a new checked pair when a synthetic fixture changes its owner or tree.
-pub(crate) fn edit<R>(plan: &mut Plan, edit: impl FnOnce(&mut PortablePlan) -> R) -> R {
+pub fn edit<F: NativePlanFacts, R>(plan: &mut PlanWire<F>, edit: impl FnOnce(&mut PortablePlan) -> R) -> R {
     let mut portable = plan.portable().clone();
     let result = edit(&mut portable);
     let originals = plan.nodes().into_iter().map(|node| (node.id, node)).collect();
     fixture_names(&mut portable.root, &originals);
-    *plan = Plan::from_parts(portable, plan.native().cloned()).expect("coherent test fixture");
+    *plan = PlanWire::from_parts(portable, plan.native().cloned()).expect("coherent test fixture");
     result
 }
 
 /// Reuse a tree's portable measurements and identifiers in a synthetic owner fixture.
-pub(crate) fn for_owner(plan: &Plan, owner: culprit_core::EngineId) -> Plan {
-    fn clear_native_node_facts(node: &mut culprit_core::PlanNode) {
+pub fn for_owner<F: NativePlanFacts>(plan: &PlanWire<F>, owner: crate::EngineId) -> PlanWire<F> {
+    fn clear_native_node_facts(node: &mut PlanNode) {
         node.facts = Default::default();
         node.props.clear();
         node.runtime = None;
@@ -31,11 +31,11 @@ pub(crate) fn for_owner(plan: &Plan, owner: culprit_core::EngineId) -> Plan {
     portable.insights = None;
     portable.view = None;
     clear_native_node_facts(&mut portable.root);
-    Plan::new(portable).expect("portable test fixture under its selected owner")
+    PlanWire::new(portable).expect("portable test fixture under its selected owner")
 }
 
 /// Decode names explicitly supplied by these synthetic test cases.
-pub(crate) fn relation(fixture_name: &str) -> Option<crate::PlanRelationName> {
+pub fn relation(fixture_name: &str) -> Option<crate::PlanRelationName> {
     let parts = crate::sql::identifier_parts(fixture_name)?;
     let identifier = |value: &String| crate::SqlIdent::new(value.as_str()).ok();
     let (catalog, schema, relation) = match parts.as_slice() {
@@ -48,7 +48,7 @@ pub(crate) fn relation(fixture_name: &str) -> Option<crate::PlanRelationName> {
 }
 
 /// Keep deliberately edited synthetic labels and their typed fixture names in step.
-fn fixture_names(node: &mut crate::PlanNode, original: &std::collections::BTreeMap<u32, &crate::PlanNode>) {
+fn fixture_names(node: &mut PlanNode, original: &std::collections::BTreeMap<u32, &PlanNode>) {
     let old = original.get(&node.id);
     if old.is_none_or(|old| node.object != old.object && node.names.relation == old.names.relation) {
         node.names.relation = node.object.as_deref().and_then(relation);
