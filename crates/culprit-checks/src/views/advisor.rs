@@ -16,8 +16,7 @@ use culprit_plans::insights::EngineBuiltIndex;
 use crate::refine::without_database;
 
 use culprit_model::reports::advice::{
-    AdviceQuery, CandidateSource, CleanupKind, IndexAdvice, IndexCandidate, IndexCleanup, MergedRequest, TableAdvice,
-    TableAdviceKind,
+    AdviceQuery, CandidateSource, CleanupKind, IndexAdvice, IndexCandidate, IndexCleanup, TableAdvice, TableAdviceKind,
 };
 
 /// An index the engine builds for itself (`culprit_plans::insights::engine_built_indexes`), with the statements whose
