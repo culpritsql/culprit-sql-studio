@@ -273,6 +273,8 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     CapturedSnapshotPosition BlockingReport MaintenanceBlockingReport
     StatementWorkReport StatementWorkEntry TemporaryWorkExplanation
     CapturedSnapshotRead
+    QueryHistoryFragment CapturedQueryHistoryRow CapturedQueryHistoryRead DiagnosticInputQualification
+    RetainedFailureReport
     HeadKind
 """.split())
 
