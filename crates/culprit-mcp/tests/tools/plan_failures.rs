@@ -580,7 +580,7 @@ async fn mysql_query_progress_withholds_the_unstructured_parser_note_from_stats(
 
 mod mysql_progress_peer {
     use super::*;
-    use mysql_wire::{EOF, OK, column_definition, login, packet, reply, result};
+    use mysql_wire::{EOF, OK, SERVER_VERSION, column_definition, login, packet, reply, result};
 
     pub(super) async fn serve(listener: TcpListener) {
         // First connection serves `live()` session-token resolution on Stats; second serves `query_progress()`.
@@ -656,14 +656,14 @@ mod mysql_progress_peer {
                 ("server_id", Some("1")),
                 ("server_name", Some("fixture")),
                 ("connection_id", Some("1")),
-                ("version", Some("8.0.40")),
+                ("version", Some(SERVER_VERSION)),
                 ("login", Some("fixture@localhost")),
                 ("performance_schema", Some("1")),
                 ("read_only", Some("0")),
                 ("observed_at", Some("2020-01-01T06:00:00Z")),
             ]
         } else if sql.contains("SELECT VERSION()") {
-            &[("version", Some("8.0.40"))]
+            &[("version", Some(SERVER_VERSION))]
         } else if sql.contains("AS server_uuid") {
             &[("server_uuid", Some("f54a461c-0001-4000-8000-000000000001"))]
         } else if sql.contains("AS observed_second") {
