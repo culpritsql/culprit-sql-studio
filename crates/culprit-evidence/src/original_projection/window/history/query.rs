@@ -4,7 +4,7 @@ use super::{
     Limit, Limitation, NativeGroup, NativePlanFacts, Plan, PlanVariant, PlanWire, QueryStat, RemoteSummary, Result,
     RuntimePageStatistics, RuntimeRow, TelemetryInterval, invalid, locate_error,
 };
-use crate::original_projection::window::Query;
+use crate::original_projection::window::NativeQuery;
 use culprit_model::{
     derived_diagnosis::runtime::{RuntimeSummary, runtime_temporary_space},
     plan::DefinitionPayload,
@@ -37,7 +37,7 @@ pub(super) fn project<Row, Pages: RuntimePageStatistics, F: NativePlanFacts, C, 
     parse: impl Fn(&str) -> Result<Option<PlanWire<F>>>,
     remote: RemoteSummary<Row, Pages, R>,
     limitations: &mut Vec<Limitation>,
-) -> Result<Option<Query<PlanWire<F>, C, R, W>>> {
+) -> Result<Option<NativeQuery<F, C, R, W>>> {
     let Some(first) = groups.first() else { return Err(locate_error!(invalid())) };
     let fragments = groups.iter().flat_map(|group| group.rows.iter().copied()).collect::<Vec<_>>();
     let Some(total) = aggregate(interval, id, &fragments, limitations)? else { return Ok(None) };

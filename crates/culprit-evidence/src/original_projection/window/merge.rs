@@ -1,7 +1,7 @@
 //! One window is a series of admitted populations. Retain the full measured denominator
 //! even when the query projection could not disclose every contributing statement.
 use super::{
-    Population, PreparedPopulation, Query,
+    NativeQuery, Population, PreparedPopulation, Query,
     history::{self, Plan},
     hours, invalid,
     scope::QuerySource,
@@ -229,10 +229,10 @@ impl<'a, Pages: RuntimePageStatistics> WindowRuntime<'a, Pages> {
     fn query<F: NativePlanFacts, C: Clone, R: Clone, W: Clone>(
         &self,
         id: &str,
-        parts: &[Query<PlanWire<F>, C, R, W>],
+        parts: &[NativeQuery<F, C, R, W>],
         parse: impl Fn(&str) -> Result<Option<PlanWire<F>>>,
         limitations: &mut Vec<Limitation>,
-    ) -> Result<Option<Query<PlanWire<F>, C, R, W>>> {
+    ) -> Result<Option<NativeQuery<F, C, R, W>>> {
         let Some(window) = combine_disjoint(id, parts, limitations)? else { return Ok(None) };
         let mut query = parts.first().ok_or_else(|| locate_error!(invalid()))?.clone();
         query.id = id.into();
