@@ -149,8 +149,18 @@ pub struct IndexStat {
 impl IndexStat {
     pub fn same_filter(&self, other: &Self) -> bool {
         match (&self.filter_facts, &other.filter_facts) {
-            (Some(a), Some(b)) => a.fingerprint == b.fingerprint,
-            (None, None) => self.filter == other.filter,
+            (Some(a), Some(b)) => {
+                !a.fingerprint.trim().is_empty()
+                    && a.fingerprint != crate::REDACTED_PLACEHOLDER
+                    && a.fingerprint == b.fingerprint
+            }
+            (None, None) => {
+                self.filter == other.filter
+                    && self
+                        .filter
+                        .as_deref()
+                        .is_none_or(|value| !value.trim().is_empty() && value != crate::REDACTED_PLACEHOLDER)
+            }
             _ => false,
         }
     }

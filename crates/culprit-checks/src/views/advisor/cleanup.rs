@@ -16,9 +16,11 @@ pub fn index_cleanups<'a>(
 ) -> Vec<IndexCleanup> {
     let profile = catalog.profile;
     let Ok(server) = profile.server_policy(server) else { return Vec::new() };
-    let reversible =
-        |row: &SearchIndex<'_>| row.reversible_cleanup(profile, server, table_kind(row.schema, row.table)).sql;
-    let drop_sql = |row: &SearchIndex<'_>| row.drop_sql(profile, table_kind(row.schema, row.table));
+    let reversible = |row: &SearchIndex<'_>| {
+        row.reversible_cleanup(profile, server, table_kind(row.index.schema.as_str(), row.index.table.as_str())).sql
+    };
+    let drop_sql =
+        |row: &SearchIndex<'_>| row.drop_sql(profile, table_kind(row.index.schema.as_str(), row.index.table.as_str()));
     let mut cleanups = Vec::new();
     let mut listed = HashSet::new();
     for &(position, keeper) in catalog.covered() {
@@ -29,9 +31,9 @@ pub fn index_cleanups<'a>(
         // the read history of a younger index or one without measured counters.
         let keeper_unused = catalog.usage.proves_unused(other, catalog.taken_at);
         let both_unused = keeper_unused && catalog.usage.proves_unused(row, catalog.taken_at);
-        let (kind, reason) = covered_reason(exact, both_unused, since, other.name);
+        let (kind, reason) = covered_reason(exact, both_unused, since, other.index.name.as_str());
         let caveats = if kind == CleanupKind::Prefix {
-            vec![t!("view.advisor.cleanup.prefix_caveat", index = row.name)]
+            vec![t!("view.advisor.cleanup.prefix_caveat", index = row.index.name.as_str())]
         } else {
             Vec::new()
         };
@@ -51,9 +53,9 @@ pub fn index_cleanups<'a>(
         let other = &catalog.rows[keeper];
         let reason = t!(
             "view.advisor.cleanup.overlap",
-            reads = format::count(row.reads.unwrap_or(0.0)),
-            other = other.name,
-            other_reads = format::count(other.reads.unwrap_or(0.0)),
+            reads = format::count(row.index.reads.unwrap_or(0.0)),
+            other = other.index.name.as_str(),
+            other_reads = format::count(other.index.reads.unwrap_or(0.0)),
             key = row.keys().next().unwrap_or_default()
         );
         cleanups.push(cleanup(
@@ -62,7 +64,7 @@ pub fn index_cleanups<'a>(
             Some(other),
             reason,
             reversible(row),
-            vec![t!("view.advisor.cleanup.overlap_caveat", index = row.name)],
+            vec![t!("view.advisor.cleanup.overlap_caveat", index = row.index.name.as_str())],
             link(position, IndexFinding::Overlapping),
         ));
         listed.insert(row.identity());
@@ -72,8 +74,8 @@ pub fn index_cleanups<'a>(
         if listed.contains(&row.identity()) {
             continue;
         }
-        let table_name = format!("{}.{}", row.schema, row.table);
-        let reason = match row.writes.filter(|writes| *writes > 0.0) {
+        let table_name = format!("{}.{}", row.index.schema.as_str(), row.index.table.as_str());
+        let reason = match row.index.writes.filter(|writes| *writes > 0.0) {
             Some(writes) => t!(
                 "view.advisor.cleanup.unused_maintained",
                 since = since,
@@ -98,16 +100,16 @@ pub fn index_cleanups<'a>(
     }
     if catalog.usage.covers_week() && profile.inactive_index_state(server) == IndexState::Invalid {
         for (position, row) in catalog.rows.iter().enumerate() {
-            if !row.disabled
-                || row.primary
-                || row.partition
+            if !row.index.is_disabled
+                || row.index.is_primary_key
+                || row.index.partition_of.is_some()
                 || listed.contains(&row.identity())
                 || being_widened(row, candidates)
             {
                 continue;
             }
-            let reason = if row.maintained != Some(false) {
-                let table_name = format!("{}.{}", row.schema, row.table);
+            let reason = if row.index.maintained != Some(false) {
+                let table_name = format!("{}.{}", row.index.schema.as_str(), row.index.table.as_str());
                 t!("view.advisor.cleanup.invalid_maintained", table = &table_name)
             } else {
                 t!("view.advisor.cleanup.invalid")
@@ -140,8 +142,8 @@ fn covered_reason(exact: bool, both_unused: bool, since: &str, other: &str) -> (
 
 fn being_widened(row: &SearchIndex<'_>, candidates: &[IndexCandidate]) -> bool {
     candidates.iter().any(|candidate| {
-        same_table(&candidate.schema, &candidate.table, row.schema, row.table)
-            && candidate.widens.as_deref().is_some_and(|name| name.eq_ignore_ascii_case(row.name))
+        same_table(&candidate.schema, &candidate.table, row.index.schema.as_str(), row.index.table.as_str())
+            && candidate.widens.as_deref().is_some_and(|name| name.eq_ignore_ascii_case(row.index.name.as_str()))
     })
 }
 
@@ -156,15 +158,15 @@ fn cleanup(
 ) -> IndexCleanup {
     IndexCleanup {
         kind,
-        schema: row.schema.to_owned(),
-        table: row.table.to_owned(),
-        index: row.name.to_owned(),
-        keys: row.columns.to_vec(),
-        other: keeper.map(|kept| kept.name.to_owned()),
-        other_keys: keeper.map(|kept| kept.columns.to_vec()).unwrap_or_default(),
-        size_bytes: row.size,
-        reads: row.reads,
-        writes: row.writes,
+        schema: row.index.schema.clone(),
+        table: row.index.table.clone(),
+        index: row.index.name.clone(),
+        keys: row.index.columns.clone(),
+        other: keeper.map(|kept| kept.index.name.clone()),
+        other_keys: keeper.map(|kept| kept.index.columns.clone()).unwrap_or_default(),
+        size_bytes: row.index.size_bytes,
+        reads: row.index.reads,
+        writes: row.index.writes,
         reason,
         sql: sql.map(Into::into),
         caveats,
