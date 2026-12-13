@@ -1,5 +1,5 @@
 import { ArchiveTelemetryPanels } from "../../components/ProviderEvidencePanels";
-import { archivePanels } from "../engine-registry";
+import { archivePanels } from "../engine-panels";
 import type { InspectArtifacts } from "../../lib/archive-artifacts";
 import { PlanView } from "../../components/PlanView";
 import type { WarehouseWindowReport } from "../../gen/WarehouseWindowReport";

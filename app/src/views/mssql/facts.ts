@@ -6,8 +6,6 @@ import type { CompilerAdmissionSnapshot } from "../../gen/CompilerAdmissionSnaps
 import type { DatabasePropertiesRead } from "../../gen/DatabasePropertiesRead";
 import type { EngineFact } from "../../gen/EngineFact";
 import type { MemoryFailureSnapshot } from "../../gen/MemoryFailureSnapshot";
-import type { MssqlAgentJobsSnapshot } from "../../gen/MssqlAgentJobsSnapshot";
-import type { MssqlExtendedEventsSnapshot } from "../../gen/MssqlExtendedEventsSnapshot";
 import type { MssqlIndexedViewCatalog } from "../../gen/MssqlIndexedViewCatalog";
 import type { RecordedChangeCaptureHistories } from "../../gen/RecordedChangeCaptureHistories";
 import type { RecordedManagedInstanceResourceRead } from "../../gen/RecordedManagedInstanceResourceRead";
@@ -63,5 +61,3 @@ export const cleanupReads = (snapshot: HasObservations): CleanupSnapshot[] => al
 export const storageRead = (snapshot: HasObservations): StorageRead | null => firstMssqlOf(snapshot, "storage");
 export const databasePropertiesRead = (snapshot: HasObservations): DatabasePropertiesRead | null => firstMssqlOf(snapshot, "database-properties-read");
 export const databasePerformanceCounters = (snapshot: HasObservations): RecordedPerformanceCounters | null => firstMssqlOf(snapshot, "database-performance-counters");
-export const agentJobs = (snapshot: HasObservations): { snapshot: MssqlAgentJobsSnapshot; read_complete: boolean } | null => firstMssqlOf(snapshot, "agent-jobs");
-export const extendedEvents = (snapshot: HasObservations): MssqlExtendedEventsSnapshot | null => firstMssqlOf(snapshot, "extended-events");

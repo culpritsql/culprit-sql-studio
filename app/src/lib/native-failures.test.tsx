@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
+import { extractNativeFailures } from "../views/failure-evidence";
+import { extractNativeJobs } from "../views/job-evidence";
+import { partial } from "../test/fixtures";
+import { jobsEvidence, mysqlEventEvidence } from "../test/jobs";
+import { ENGINES } from "./engines";
+import type { Observation } from "../gen/Observation";
 import { RetainedNativeFailures } from "../views/report-evidence";
 import { NativeFailureSourceIssue, nativeFailureReadIssue } from "../components/RetainedNativeFailures";
 import type { EngineFact } from "../gen/EngineFact";
@@ -59,6 +65,27 @@ function mysqlRow(snapshot: EngineFact, index = 0) {
   if (!row) throw new Error("Expected native MySQL fixture row");
   return row;
 }
+
+test("job and failure readers keep engine priority and their first matching original", () => {
+  const firstFailure = evidence([0]);
+  const event = mysqlEventEvidence().fact;
+  const job = jobsEvidence().fact;
+  const snapshot = {
+    observations: [event, firstFailure, job, evidence([1])].map((data) =>
+      partial<Observation>({ body: { kind: "engine", data } })),
+  };
+  const roster = ENGINES.splice(0, ENGINES.length, "postgres", "mysql");
+  try {
+    expect(extractNativeJobs(snapshot)?.fact).toEqual(job);
+    expect(extractNativeFailures(snapshot)?.fact).toEqual(firstFailure);
+    ENGINES.reverse();
+    expect(extractNativeJobs(snapshot)?.fact).toEqual(event);
+    ENGINES.shift();
+    expect(extractNativeFailures(snapshot)).toBeNull();
+  } finally {
+    ENGINES.splice(0, ENGINES.length, ...roster);
+  }
+});
 
 test("native diagnostic explanations come from the backend and never expose omitted messages or invent query ownership", () => {
   const html = show();

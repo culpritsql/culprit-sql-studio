@@ -17,7 +17,7 @@ import { currentReport, setState, toast, useStore } from "../lib/store";
 import { keys } from "../lib/keys";
 import { dateLocale, digits } from "../lib/format";
 import { slot, withElements } from "../lib/message-parts";
-import { engineViews } from "./engine-registry";
+import { enginePanels } from "./engine-panels";
 
 function patternLabel(pattern: DeadlockPattern): string {
   switch (pattern) {
@@ -150,7 +150,7 @@ export default function Deadlocks({ connection, engine, takeOpenRequest }: { con
   const findingTitle = (id: string | null) => (id ? report?.findings.find((f) => f.id === id)?.title ?? null : null);
   const databaseScope = load.status === "ready" && databaseDeadlockGraphCount(load.report) !== null;
   const counted = load.status === "ready" && databaseScope ? load.report.counted : null;
-  const CountedDetails = engineViews(engine)?.CountedDeadlockDetails;
+  const CountedDetails = enginePanels(engine)?.CountedDeadlockDetails;
 
   return (
     <div

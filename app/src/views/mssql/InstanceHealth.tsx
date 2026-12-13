@@ -3,11 +3,12 @@ import { CounterRatios } from "../../components/CounterRatios";
 import { ObservationExplanationIssue, ObservationSourceIssue, observationReadIssue } from "../../components/ObservationList";
 import { SOURCE_IDS } from "../../lib/health-sources";
 import { t } from "../../lib/i18n";
-import type { HealthEvidenceSection, InstanceHealthProps } from "../engine-registry";
+import type { HealthSection } from "../../components/Health";
+import type { InstanceHealthProps } from "../health-evidence";
 import { InstanceResources } from "./InstanceResources";
 import { PerformanceCounters } from "./PerformanceCounters";
 
-export function instanceHealth({ report, pressure, hasResourceOriginals }: InstanceHealthProps): HealthEvidenceSection {
+export function instanceHealth({ report, pressure, hasResourceOriginals }: InstanceHealthProps): HealthSection {
   const sources = report.snapshot.sources ?? [];
   const performanceCounters = sectionBody(report, "native", "performance_counters") ?? [];
   const hasSharedPerformanceCounters = performanceCounters.some((counters) => counters.population === "shared-server");

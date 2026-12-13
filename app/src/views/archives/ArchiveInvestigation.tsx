@@ -17,7 +17,7 @@ import { nextWindowPage } from "../../lib/archive-window";
 import { admitEngine } from "../../lib/engines";
 import { t } from "../../lib/i18n";
 import { useResource } from "../../lib/use-resource";
-import { archiveLookupPanels } from "../engine-registry";
+import { archiveLookupPanels } from "../engine-panels";
 import { ArchiveArtifacts } from "./ArchiveArtifacts";
 import { ArchiveIncident } from "./ArchiveIncident";
 import { ArchiveRange } from "./ArchiveRange";
