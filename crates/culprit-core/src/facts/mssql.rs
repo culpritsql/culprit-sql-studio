@@ -374,3 +374,9 @@ pub fn bind_activity_point(point: culprit_mssql::activity::MssqlActivityPoint) -
         },
     )
 }
+
+impl From<crate::telemetry::MssqlReadableSecondaryRecoveryPoint> for EngineFact {
+    fn from(point: crate::telemetry::MssqlReadableSecondaryRecoveryPoint) -> Self {
+        MssqlFact::ReadableSecondaryRecovery(Box::new(point)).into()
+    }
+}

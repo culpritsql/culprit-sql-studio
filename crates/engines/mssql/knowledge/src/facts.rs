@@ -1171,6 +1171,20 @@ impl<
         }
     }
 
+    pub fn recovery_window(
+        &self,
+    ) -> Option<
+        culprit_protocol::secondary_recovery::RecoveryWindow<
+            '_,
+            ActivityRequestFocus<RequestPoint<NativeSession, Lock>>,
+        >,
+    > {
+        match self {
+            Self::ReadableSecondaryRecovery(point) => point.verified_window(),
+            _ => None,
+        }
+    }
+
     pub fn is_valid_jobs_read(&self) -> bool
     where
         Row: AgentObservation,
