@@ -4,7 +4,6 @@
 //! `PROPTEST_CASES=20000 cargo test --locked -p culprit-workspace --test all fuzz::`.
 //! A failing case is shrunk to a minimal input and saved under proptest-regressions/ to be replayed first.
 
-use culprit_model::reports::verification::{Verification, VerifiedFinding, VerifyStatus};
 use culprit_model::sql::{fingerprint::fingerprint_for_grammar, redact_sql_for_grammar};
 use culprit_portable_roster::engine_ids;
 use std::path::Path;
@@ -459,6 +458,7 @@ mod leak {
     use culprit_core::{ChangeEvent, QueryProgress, SnapshotDraft};
     use culprit_model::disclosure::SqlDisclosure;
     use culprit_model::plan::export::ExportOptions;
+    use culprit_model::reports::verification::{Verification, VerifiedFinding, VerifyStatus};
     use culprit_model::sql::redact_sql_for_grammar;
     use culprit_model::{
         EngineId, LocalizedText, MeasurementScope,
