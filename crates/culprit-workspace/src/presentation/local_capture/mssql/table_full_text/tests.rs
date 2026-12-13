@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::{Report, telemetry::*};
+use culprit_core::Report;
 use culprit_mssql::catalog::tables::{MssqlFullTextIndex, MssqlTableFullText};
 use culprit_mssql_portable::reports::catalog::{MssqlCatalogAvailability, TableFullTextReport};
 fn report(state: MssqlTableFullText) -> TableFullTextReport {
