@@ -1,4 +1,7 @@
 use super::*;
+use crate::session_memory;
+type Reader<R> = InstanceReader<R, SessionMemory>;
+
 use crate::{
     native::{error_log::context::tests as instance_rows, session_memory::tests as native_rows},
     read::test_support::Read,
@@ -35,7 +38,7 @@ async fn constructing_a_session_memory_capture_does_not_connect_or_run_setup() {
         })
         .unwrap(),
     );
-    let mut source = super::source(connector, instance_rows::resource(), &budget());
+    let mut source = source(connector, instance_rows::resource(), InstanceRead::SessionMemory, &budget()).unwrap();
     assert_eq!(source.query_count(), 0);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(source.query_count(), 0);

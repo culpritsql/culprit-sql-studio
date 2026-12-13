@@ -4,7 +4,7 @@ mod blocking;
 #[cfg(feature = "native-test-support")]
 pub use blocking::acquire_blocking_fixture;
 mod events;
-pub(crate) mod native_failures;
+mod instance;
 #[cfg(test)]
 mod native_tests;
 use culprit_mysql_knowledge::reads::capture::{
@@ -13,10 +13,8 @@ use culprit_mysql_knowledge::reads::capture::{
 };
 mod resources;
 mod runtime_distributions;
-mod session_memory;
 mod settings_profile;
 mod snapshot_io;
-mod thread_pool;
 use crate::{
     connect::{Connector, Scope},
     native::{
@@ -63,7 +61,7 @@ pub(crate) fn open_capture(
     selection: culprit_mysql_knowledge::read_request::CaptureSelection,
     budget: &CollectionBudget,
 ) -> Result<MysqlNativeSource> {
-    use culprit_mysql_knowledge::{read_request::CaptureSelection, resource_discovery::InstanceRead};
+    use culprit_mysql_knowledge::read_request::CaptureSelection;
 
     let reader = match selection {
         CaptureSelection::Activity => activity::native_source(connector, budget),
@@ -72,13 +70,7 @@ pub(crate) fn open_capture(
         CaptureSelection::CurrentRequestWork(request) => crate::progress::native_source(connector, *request, budget),
         CaptureSelection::RuntimeDistributions => runtime_distributions::source(connector, budget),
         CaptureSelection::Jobs => crate::jobs::source(connector, budget),
-        CaptureSelection::Instance { identity, read } => match read {
-            InstanceRead::NativeFailures => native_failures::source(connector, identity, budget),
-            InstanceRead::SessionMemory => session_memory::source(connector, identity, budget),
-            InstanceRead::GroupReplication => crate::group_replication::source(connector, identity, budget),
-            InstanceRead::Galera => crate::galera::source(connector, identity, budget),
-            InstanceRead::ThreadPool => thread_pool::source(connector, identity, budget)?,
-        },
+        CaptureSelection::Instance { identity, read } => instance::source(connector, identity, read, budget)?,
         CaptureSelection::Paged(kind) => {
             return Ok(MysqlNativeSource::Paged(paged_native_source(connector, kind, budget)));
         }

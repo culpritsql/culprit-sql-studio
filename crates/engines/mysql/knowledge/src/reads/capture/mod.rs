@@ -4,6 +4,7 @@ pub mod blocking;
 pub mod events;
 pub mod galera;
 pub mod group_replication;
+pub mod instance;
 pub mod paged;
 pub mod progress;
 pub mod recipes;

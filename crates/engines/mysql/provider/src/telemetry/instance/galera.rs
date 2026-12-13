@@ -1,4 +1,9 @@
 use super::*;
+use culprit_model::{ErrorCode, SourceState};
+use culprit_mysql_knowledge::reads::capture::galera::budget;
+use culprit_protocol::CollectionStop;
+type Reader<R> = InstanceReader<R, Galera>;
+
 use crate::rows::Value;
 use crate::{native::galera::tests as rows, read::test_support::Read};
 use culprit_protocol::{
@@ -10,7 +15,7 @@ use culprit_read::FrozenStream;
 fn reader() -> Reader<Read> {
     let mut replies = rows::frame();
     replies.extend(rows::context_rows("2026-11-13T10:00:00.123459Z"));
-    Reader { io: Read::with(replies), context: None, until: None, expected: rows::resource() }
+    Reader { io: Read::with(replies), context: None, limit: 1, expected: rows::resource() }
 }
 #[tokio::test]
 async fn explicit_native_factory_never_collects_during_construction() {
@@ -23,7 +28,7 @@ async fn explicit_native_factory_never_collects_during_construction() {
         ..Default::default()
     })
     .unwrap();
-    let mut reader = source(provider.connector.clone(), rows::resource(), &budget());
+    let mut reader = source(provider.connector.clone(), rows::resource(), InstanceRead::Galera, &budget()).unwrap();
     assert_eq!(reader.query_count(), 0);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }

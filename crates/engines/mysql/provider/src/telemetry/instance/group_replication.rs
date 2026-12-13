@@ -1,4 +1,9 @@
 use super::*;
+use culprit_mysql_knowledge::group_replication::MYSQL_GROUP_MAX_MEMBERS;
+use culprit_mysql_knowledge::reads::capture::group_replication::budget;
+use culprit_protocol::CollectionStop;
+type Reader<R> = InstanceReader<R, GroupReplication>;
+
 use crate::{
     native::{error_log::context::tests as instances, group_replication::tests as rows},
     read::test_support::Read,
@@ -10,13 +15,7 @@ use culprit_read::FrozenStream;
 fn source_reader() -> Reader<Read> {
     let mut replies = rows::frame();
     replies.extend(rows::context_rows("2026-11-13T10:00:00.123459Z"));
-    Reader {
-        io: Read::with(replies),
-        context: None,
-        until: None,
-        expected: instances::resource(),
-        limit: MYSQL_GROUP_MAX_MEMBERS,
-    }
+    Reader { io: Read::with(replies), context: None, expected: instances::resource(), limit: MYSQL_GROUP_MAX_MEMBERS }
 }
 #[tokio::test]
 async fn native_factory_construction_is_idle() {
@@ -29,7 +28,8 @@ async fn native_factory_construction_is_idle() {
         ..Default::default()
     })
     .unwrap();
-    let mut reader = source(provider.connector.clone(), instances::resource(), &budget());
+    let mut reader =
+        source(provider.connector.clone(), instances::resource(), InstanceRead::GroupReplication, &budget()).unwrap();
     assert_eq!(reader.query_count(), 0);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
