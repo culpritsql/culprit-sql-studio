@@ -12,6 +12,7 @@ pub mod pressure;
 pub mod progress;
 pub mod recorded;
 pub mod safety;
+pub mod sessions;
 pub mod settings_profile;
 pub mod signals;
 pub mod snapshot;

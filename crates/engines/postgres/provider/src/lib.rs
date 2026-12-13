@@ -52,7 +52,7 @@ use culprit_model::{
 use culprit_pgwire_host::{COLLECTOR, Connector, INTERACTIVE, SqlExecutor};
 use culprit_postgres_knowledge::backend_activity::LiveSessions;
 pub use culprit_postgres_knowledge::statements::workload::{leading_keyword, plannable};
-use culprit_protocol::{Session, SessionActionOutcome, SessionActionTarget};
+use culprit_protocol::{SessionActionOutcome, SessionActionTarget};
 use culprit_protocol::{SourceShutdown, connection::ConnectionSpec};
 
 /// Identity of this crate's collector and native-plan parser, including a build revision when supplied.
@@ -167,10 +167,7 @@ impl PostgresProvider {
         target: &SessionActionTarget,
         action: SessionAction,
     ) -> Result<SessionActionOutcome> {
-        if self.environment.is_production() {
-            return Err(SessionActionTarget::production());
-        }
-        sessions::interrupt(&self.connector, target, action).await
+        sessions::interrupt(&self.connector, self.environment, target, action).await
     }
 
     pub async fn lock_waits(&self) -> Result<Vec<culprit_protocol::activity::LockWait<std::convert::Infallible>>> {
@@ -237,66 +234,7 @@ impl PostgresProvider {
     }
 
     pub async fn live(&self) -> Result<LiveSessions> {
-        let budget = culprit_protocol::CollectionBudget {
-            total_timeout_ms: OBSERVE_TIMEOUT.as_millis() as u32,
-            ..Default::default()
-        };
-        let mut reader = crate::read::ReadSession::new(self.connector.clone(), budget.clone());
-        let result = async {
-            let meta = crate::native::metadata::read(&mut reader, &self.connector.host, self.connector.port).await?;
-            let action_context = if self.environment.is_production() {
-                None
-            } else {
-                sessions::Context::observe(&mut reader, &meta).await?
-            };
-            let mut frame = crate::native::activity::observe(&mut reader, &meta, &budget).await?;
-            crate::native::activity::blockers(
-                &mut reader,
-                &mut frame,
-                crate::native::activity::BlockingReadOptions {
-                    minimum_request_age_ms: 0,
-                    version: meta.version,
-                    database_oid: &meta.database_oid,
-                    max_snapshot_rows: budget.max_snapshot_rows as usize,
-                    lock_projection: crate::native::activity::LockProjection::Labels,
-                },
-            )
-            .await?;
-            let keys = frame.observations().into_iter().map(|row| row.key).collect();
-            let cap = (budget.page_bytes as usize / frame.records.len().max(1))
-                .saturating_sub(1024)
-                .min(budget.max_sql_bytes as usize);
-            crate::native::activity::enrich(
-                &mut reader,
-                &mut frame,
-                &keys,
-                cap,
-                true,
-                self.connector.owner().grammar(),
-            )
-            .await?;
-            let action_context = match action_context {
-                Some(context) => context.recheck(&mut reader, &self.connector.host, self.connector.port).await?,
-                None => None,
-            };
-            let now = frame.at.clone();
-            let sessions: Vec<Session> = frame
-                .records
-                .iter()
-                .map(|record| {
-                    let mut session = crate::native::activity::project(record);
-                    session.action_target =
-                        action_context.as_ref().and_then(|context| sessions::target(context, record));
-                    session
-                })
-                .filter(|row| row.application.as_deref() != Some("culprit"))
-                .collect();
-            let unqualified_owners = crate::native::activity::unqualified_owner_ids(&frame);
-            let session_actions = sessions::offered_actions(&sessions, self.environment, self.connector.owner().spec());
-            Ok(LiveSessions { taken_at: now, sessions, unqualified_owners, locks: frame.locks, session_actions })
-        }
-        .await;
-        reader.finish(result).await
+        sessions::live(&self.connector, self.environment).await
     }
 
     pub async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {

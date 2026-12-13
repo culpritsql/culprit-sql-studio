@@ -7,6 +7,7 @@ use culprit_protocol::{
     text_query::{ArrayParameter, QueryRead, Row},
 };
 
+pub mod actions;
 pub mod planner;
 
 pub struct ReadRows<Row> {

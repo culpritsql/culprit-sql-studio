@@ -1,132 +1,25 @@
-//! Actions retain observed backend/request generations. Native PID signalling still has a check-to-signal race.
-pub(crate) use crate::native::local_context::Context;
-#[cfg(test)]
-mod tests;
+//! The driver owns the PostgreSQL session through generation checks and settlement.
+use culprit_model::{Environment, Result, SessionAction};
+use culprit_pgwire_host::{Connector, ReadSession};
+use culprit_postgres_knowledge::{backend_activity::LiveSessions, family::session::actions, reads::sessions};
+use culprit_protocol::{SessionActionOutcome, SessionActionTarget};
 
-use crate::{
-    connect::Connector,
-    native,
-    read::{NativeRead, QueryRead, ReadSession},
-};
-use culprit_model::{ActivityScopeBasis, time::canonical_time};
-use culprit_model::{Error, Result, SessionAction, session_number, t};
-use culprit_pgwire_host::read::ArrayParameter;
-use culprit_protocol::{
-    CollectionBudget, CollectionStop, NativeReadContext, SessionActionOutcome, SessionActionTarget, SourceShutdown,
-};
-
-const ACTION_QUERIES: u32 = 7; // Owned setup, two metadata/member bounds, one backend point and one signal.
+pub(crate) async fn live(connector: &Connector, environment: Environment) -> Result<LiveSessions> {
+    let budget = sessions::live_budget();
+    let mut reader = ReadSession::new(connector.clone(), budget.clone());
+    let result =
+        sessions::live(&mut reader, &connector.host, connector.port, connector.owner(), environment, &budget).await;
+    reader.finish(result).await
+}
 
 pub(crate) async fn interrupt(
     connector: &Connector,
+    environment: Environment,
     target: &SessionActionTarget,
     action: SessionAction,
 ) -> Result<SessionActionOutcome> {
-    let budget = CollectionBudget {
-        max_queries: ACTION_QUERIES,
-        total_timeout_ms: culprit_model::limits::OBSERVE_TIMEOUT.as_millis() as u32,
-        ..Default::default()
-    };
+    let budget = actions::action_budget(environment, sessions::ACTION_QUERIES)?;
     let mut reader = ReadSession::new(connector.clone(), budget.clone());
-    let result = interrupt_from(&mut reader, connector, target, action, &budget).await;
-    if reader.close().await == SourceShutdown::Unconfirmed {
-        return Err(CollectionStop::CancellationUnconfirmed.error());
-    }
-    result
-}
-
-async fn interrupt_from<R: QueryRead>(
-    reader: &mut R,
-    connector: &Connector,
-    target: &SessionActionTarget,
-    action: SessionAction,
-    budget: &CollectionBudget,
-) -> Result<SessionActionOutcome> {
-    if !target.is_valid_for(action) || target.context.target.engine() != culprit_postgres_knowledge::ID {
-        return Err(SessionActionTarget::unavailable());
-    }
-    canonical_time(&target.activity.session.generation).map_err(|_| SessionActionTarget::changed())?;
-    if action == SessionAction::Cancel {
-        canonical_time(&target.activity.request.as_ref().ok_or_else(SessionActionTarget::changed)?.generation)
-            .map_err(|_| SessionActionTarget::changed())?;
-    }
-    let pid = u32::try_from(session_number(&target.activity.session.id)?)
-        .ok()
-        .filter(|pid| *pid > 0 && *pid <= i32::MAX as u32)
-        .ok_or_else(|| {
-            Error::invalid(t!("provider.postgres.error.not_a_pid", session = &target.activity.session.id))
-        })?;
-    let metadata = native::metadata::activity(reader, &connector.host, connector.port).await?;
-    let before = Context::observe(reader, &metadata).await?.ok_or_else(SessionActionTarget::unavailable)?;
-    let frame = native::activity::observe_rows(
-        reader,
-        &native::activity::target_query(metadata.version >= 140_000, pid, "'client backend'", ""),
-        &metadata.database_oid_string(),
-        budget,
-    )
-    .await?;
-    let original = frame.observations().into_iter().next().ok_or_else(SessionActionTarget::changed)?;
-    if original.client.as_ref().and_then(|client| client.application.as_deref()) == Some("culprit") {
-        return Err(Error::invalid(t!("provider.postgres.session.own", pid = pid.to_string())));
-    }
-    let context =
-        before.recheck(reader, &connector.host, connector.port).await?.ok_or_else(SessionActionTarget::changed)?;
-    let current = SessionActionTarget { context, activity: original.key, statement: original.statement_identity };
-    target.require_current(&current, action)?;
-    signal(reader, pid, target, action).await
-}
-
-async fn signal<R: QueryRead>(
-    reader: &mut R,
-    pid: u32,
-    target: &SessionActionTarget,
-    action: SessionAction,
-) -> Result<SessionActionOutcome> {
-    let sql = culprit_postgres_knowledge::interactive::signal_backend_sql(action);
-    let params = culprit_postgres_knowledge::interactive::signal_backend_parameters(pid, target, action)?;
-    let rows = reader.query_array_rows(sql, ArrayParameter::Text(params), 1).await?;
-    if rows.len() != 1 {
-        return Err(SessionActionTarget::changed());
-    }
-    if !matches!(rows[0].text("signalled").as_deref(), Some("t" | "true")) {
-        return Err(SessionActionTarget::signal_failed());
-    }
-    Ok(SessionActionOutcome::SignalSent)
-}
-
-pub(crate) fn target(
-    context: &NativeReadContext,
-    record: &native::activity::ActivityRecord,
-) -> Option<SessionActionTarget> {
-    let facts = record.facts.as_ref()?;
-    if facts.scope != ActivityScopeBasis::SessionDatabase
-        || facts.client.as_ref().and_then(|client| client.application.as_deref()) == Some("culprit")
-    {
-        return None;
-    }
-    let target = SessionActionTarget {
-        context: context.clone(),
-        activity: facts.key.clone(),
-        statement: facts.statement_identity.clone(),
-    };
-    target.is_valid_for(SessionAction::Terminate).then_some(target)
-}
-
-pub(crate) fn offered_actions(
-    sessions: &[culprit_protocol::Session],
-    environment: culprit_model::Environment,
-    profile: &culprit_model::Profile,
-) -> Vec<SessionAction> {
-    if environment.is_production() {
-        return vec![];
-    }
-    profile
-        .session_actions()
-        .into_iter()
-        .filter(|action| {
-            sessions
-                .iter()
-                .any(|session| session.action_target.as_ref().is_some_and(|target| target.is_valid_for(*action)))
-        })
-        .collect()
+    let result = sessions::interrupt_from(&mut reader, &connector.host, connector.port, target, action, &budget).await;
+    reader.finish(result).await
 }

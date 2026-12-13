@@ -231,10 +231,7 @@ impl YugabyteProvider {
         target: &culprit_protocol::SessionActionTarget,
         action: culprit_model::SessionAction,
     ) -> Result<culprit_protocol::SessionActionOutcome> {
-        if self.environment.is_production() {
-            return Err(culprit_protocol::SessionActionTarget::production());
-        }
-        sessions::interrupt(&self.connector, target, action).await
+        sessions::interrupt(&self.connector, self.environment, target, action).await
     }
 }
 
