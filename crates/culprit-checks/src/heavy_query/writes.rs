@@ -25,7 +25,7 @@ impl WriteFacts {
             repeats_insert_key: proof.verb == Some("insert"),
             ..Default::default()
         };
-        let catalog = cx.catalog.get_or_init(|| TableCatalogIndex::build(&snapshot.tables, grammar));
+        let catalog = cx.tables.get_or_init(|| TableCatalogIndex::build(&snapshot.tables, grammar));
         let plan = admitted_plan(query, proof).map(PlanInput::wire);
         let Ok(Some(target)) = catalog.write_target(query, plan, &snapshot.server.database, grammar) else {
             return facts;
@@ -35,7 +35,7 @@ impl WriteFacts {
             && facts.insert.as_ref().is_none_or(|input| input.key(target.indexes(snapshot)).can_repeat());
         facts.unused_indexes = target
             .indexes(snapshot)
-            .filter(|index| cx.usage.proves_unused(index, snapshot.taken_at.as_str()))
+            .filter(|index| cx.catalog.usage().proves_unused(index, snapshot.taken_at.as_str()))
             .map(|index| index.name.clone())
             .collect();
         facts.triggers = target_table_triggers(table, target.verb);

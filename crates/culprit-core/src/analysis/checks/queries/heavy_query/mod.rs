@@ -2,8 +2,8 @@
 
 use super::{
     Category, CheckInfo, Finding, LockHolder, QueryStat, check_query_plan, find_lock_holder_in, first_verb,
-    heavy_share, index_work_is_material, is_monitoring_query_for_check, is_monitoring_query_in, main_statement,
-    query_handle, query_handle_of, since_phrase_in, squeeze, t,
+    heavy_share, is_monitoring_query_for_check, is_monitoring_query_in, main_statement, query_handle, query_handle_of,
+    squeeze, t,
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::{
@@ -13,6 +13,7 @@ use crate::{
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::heavy_query::{self as portable, HeavyDiagnosis, Observations, QueryProof, RewriteCatalog};
+use culprit_checks::indexes::AdmittedCatalog;
 use culprit_model::{
     ReadUnit,
     engine_access::{CheckPlans, EngineAccess},
@@ -45,7 +46,7 @@ pub(crate) fn heavy_query(snapshot: &Snapshot) -> Vec<Finding> {
     super::super::test_kit_run(&HeavyQueryCheck, snapshot)
 }
 
-pub(crate) fn bind<'a>(source: ResolvedSnapshot<'a>, base: &culprit_model::SnapshotBase) -> HeavyDiagnosis<'a> {
+pub(crate) fn bind<'a>(source: ResolvedSnapshot<'a>, catalog: AdmittedCatalog<'a>) -> HeavyDiagnosis<'a> {
     let plans = crate::CheckEngines::Admitted(source.roster()).plans();
     let snapshot = source.wire();
     let positions = snapshot
@@ -58,8 +59,8 @@ pub(crate) fn bind<'a>(source: ResolvedSnapshot<'a>, base: &culprit_model::Snaps
         .collect();
     HeavyDiagnosis::bind(
         culprit_model::CheckId::parse(portable::ID).expect("declared check ID"),
-        Contributed::new(crate::analysis::portable::scan_origin(source, base), positions),
-        crate::analysis::indexes::diagnosis::usage(snapshot, source.engine().spec()),
+        Contributed::new(crate::analysis::portable::scan_origin(source, catalog.base()), positions),
+        catalog,
         Box::new(Readings {
             snapshot,
             access: EngineAccess::admitted(source.engine()),
@@ -73,7 +74,8 @@ pub(crate) fn bind<'a>(source: ResolvedSnapshot<'a>, base: &culprit_model::Snaps
 }
 
 fn run(source: ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    super::super::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
+    let catalog = crate::analysis::indexes::diagnosis::admitted_catalog(source, scan)?;
+    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, catalog))
 }
 
 struct Readings<'a> {
@@ -110,7 +112,6 @@ impl Readings<'_> {
                 crate::analysis::indexes::indexable_scans_for(snapshot, engine, position, query, input);
             proof.key_lookups =
                 crate::analysis::plan_advice::working_lookup(snapshot, query, input, engine, self.policies);
-            proof.material_index_work = index_work_is_material(snapshot, &[query]);
         }
         proof
     }
@@ -122,12 +123,6 @@ impl Observations for Readings<'_> {
     }
     fn lock_holder(&self, position: usize) -> LockHolder {
         find_lock_holder_in(self.snapshot, &self.snapshot.queries()[position], None, self.access.profile())
-    }
-    fn index_epoch(&self) -> String {
-        since_phrase_in(self.snapshot, self.access)
-    }
-    fn catalog_has_index_evidence(&self) -> bool {
-        crate::analysis::evidence::index_catalog_in(self.snapshot, self.access).is_none()
     }
 }
 
