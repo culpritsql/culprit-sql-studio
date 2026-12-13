@@ -187,10 +187,10 @@ fn diagnostic_analysis_time_remains_typed_context_and_never_becomes_a_native_obs
     assert_eq!(public["data"], expected);
     // Context projection is pure; no native records or committed range are manufactured for this test.
     let context = capture_context(&manifest, &digest(b"recovery manifest")).unwrap();
-    assert_eq!(context["range_kind"], "focused");
-    assert_eq!(context["diagnostic"], expected);
+    assert_eq!(context.range_kind, "focused");
+    assert_eq!(context.optional.diagnostic, expected);
     for field in ["observed_at", "observed_from", "observed_until", "interval_from", "interval_until"] {
-        assert!(context.get(field).is_none(), "{field}");
+        assert!(serde_json::to_value(&context).unwrap().get(field).is_none(), "{field}");
     }
 }
 
@@ -230,7 +230,7 @@ fn automatic_lineage_preserves_approval_identity_without_its_private_scope_or_sq
     manifest.source = source.clone();
     manifest.investigation = Some(owner);
     let public = capture_context(&manifest, &digest(b"owner recovery manifest")).unwrap();
-    let lineage = &public["investigation"];
+    let lineage = &public.optional.investigation;
     assert_eq!(lineage["intent_key"], intent.key().unwrap());
     assert_eq!(lineage["recipe_id"], intent.recipe_id);
     assert_eq!(lineage["admission"]["qualification_key"], intent.qualification.key().unwrap());
@@ -315,6 +315,6 @@ fn managed_instance_history_publication_keeps_native_availability_without_curren
     }
     let recovery = crate::capture_fixtures::Recovery::capture("fixture:mi", &digest(b"mi schema"), source, rows, 2);
     let context = capture_context(&recovery.manifest, &digest(b"mi original manifest")).unwrap();
-    assert_eq!(context["observed_at"], "2020-01-01T06:10:00Z");
-    assert_eq!(context["interval_from"], "2020-01-01T06:00:00.000000000Z");
+    assert_eq!(context.optional.observed_at, "2020-01-01T06:10:00Z");
+    assert_eq!(context.optional.interval_from, "2020-01-01T06:00:00.000000000Z");
 }

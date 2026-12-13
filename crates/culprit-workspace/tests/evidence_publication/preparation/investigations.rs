@@ -153,7 +153,7 @@ fn shared_execution_publishes_exact_owner_receipt_without_native_resource_or_que
     let intent = fixture.investigation.intent;
     let recovery = focused_capture(&intent);
     let public = capture_context(&recovery.manifest, &digest(b"shared-recovery-manifest")).unwrap();
-    let lineage = &public["investigation"];
+    let lineage = &public.optional.investigation;
     let DiagnosticExecutionBinding::Shared { owner } = &intent.execution else { panic!() };
     assert_eq!(lineage["execution"]["kind"], "shared");
     assert_eq!(lineage["execution"]["owner"], serde_json::to_value(owner).unwrap());
@@ -247,12 +247,12 @@ async fn capture_envelope_keeps_admitted_lineage_without_private_scope_original_
     assert!(batch.rows.is_empty(), "a missing requester must not gain a fabricated page row");
     Envelope::new(manifest, &batch.batch_id).unwrap();
     let context = capture_context(manifest, &manifest.digest().unwrap()).unwrap();
-    assert_eq!(context["investigation"], expected_lineage(&intent));
-    assert_eq!(context["focus_key"], intent.focus.page_wait().unwrap().key().unwrap());
-    assert_eq!(context["range_kind"], "focused");
-    assert_eq!(context["observed_from"], "2020-01-01T12:00:01Z");
-    assert_eq!(context["observed_until"], "2020-01-01T12:00:02Z");
-    assert_eq!(context["resource_id"], intent.focus.target().telemetry_id().unwrap());
+    assert_eq!(context.optional.investigation, expected_lineage(&intent));
+    assert_eq!(context.optional.focus_key, intent.focus.page_wait().unwrap().key().unwrap());
+    assert_eq!(context.range_kind, "focused");
+    assert_eq!(context.optional.observed_from, "2020-01-01T12:00:01Z");
+    assert_eq!(context.optional.observed_until, "2020-01-01T12:00:02Z");
+    assert_eq!(context.resource_id, intent.focus.target().telemetry_id().unwrap());
     assert_private_values_absent(&context);
     assert_eq!(serde_json::to_vec(manifest).unwrap(), original, "public projection cannot change the native manifest");
     let restored = manifest.investigation.as_ref().unwrap().reconstruct(&intent.focus).unwrap();

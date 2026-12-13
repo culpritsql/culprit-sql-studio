@@ -26,10 +26,10 @@ fn shared_capture_context_keeps_resource_identity_and_kind_without_exporting_pri
             native: NativeIdentity::new("private-resource-canary"),
         });
         let context = capture_context(&manifest, &"a".repeat(64)).unwrap();
-        assert_eq!(context["resource_id"], manifest.source.target.telemetry_id().unwrap());
-        assert_eq!(context["resource_kind"], expected);
-        assert_eq!(context["engine"], "postgres");
-        assert!(context.get("database_id").is_none());
+        assert_eq!(context.resource_id, manifest.source.target.telemetry_id().unwrap());
+        assert_eq!(context.resource_kind, expected);
+        assert_eq!(context.engine, "postgres");
+        assert!(serde_json::to_value(&context).unwrap().get("database_id").is_none());
         let wire = serde_json::to_string(&context).unwrap();
         assert!(!wire.contains("private-namespace-canary"));
         assert!(!wire.contains("private-resource-canary"));
@@ -54,7 +54,7 @@ fn envelope_keeps_collection_measurement_and_native_observation_times_distinct()
     assert!(wire.get("HasIntervalId").is_none());
     assert_eq!(wire["OwnerEpoch"], 1);
     assert_eq!(wire["CaptureSequence"], 2);
-    assert_eq!(input["record"]["data"]["sample"]["at"], "2020-01-01T06:00:15.000000000Z");
+    assert_eq!(input.get("SampleAt").unwrap(), "2020-01-01T06:00:15.000000000Z");
 }
 #[test]
 fn unexpected_rows_wrong_ordinals_and_native_payload_changes_are_rejected() {
@@ -146,13 +146,13 @@ fn suspect_page_envelope_uses_original_current_clock_scope_without_private_histo
         );
         let context = capture_context(&recovery.manifest, &"a".repeat(64)).unwrap();
         let snapshot = source.observation.snapshot().unwrap();
-        assert_eq!(context["dataset"], "mssql.suspect-pages");
-        assert_eq!(context["range_kind"], "current");
-        assert_eq!(context["observed_from"], snapshot.observed_from);
-        assert_eq!(context["observed_until"], snapshot.observed_until);
-        assert_eq!(context["source_id"], source.captured_range().unwrap().scope_id);
+        assert_eq!(context.optional.dataset, "mssql.suspect-pages");
+        assert_eq!(context.range_kind, "current");
+        assert_eq!(context.optional.observed_from, snapshot.observed_from);
+        assert_eq!(context.optional.observed_until, snapshot.observed_until);
+        assert_eq!(context.source_id, source.captured_range().unwrap().scope_id);
         for absent in ["native_database", "database_guid", "recovery_fork_guid", "last_reported_time_without_offset"] {
-            assert!(context.get(absent).is_none(), "{absent}");
+            assert!(serde_json::to_value(&context).unwrap().get(absent).is_none(), "{absent}");
         }
         if let Some(record) = rows.first() {
             let original = ExportedRecord::new_in(
