@@ -6,6 +6,7 @@ use culprit_model::coverage::consistent_source;
 use culprit_model::i18n::ReportText;
 use culprit_model::identity::{native_properties_valid, valid_activity_label};
 use culprit_model::ids::valid_evidence_key;
+use culprit_model::reports::memory_participants::{MemoryParticipantExplanation, MemoryParticipantsReport};
 use culprit_model::time::{ObservationBounds, canonical_time};
 use culprit_model::{
     Counter, Error, ErrorCode, NativeActivityIdentity, NativeIdentity, Result, SharedResourceIdentity,
@@ -19,6 +20,9 @@ use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use ts_rs::TS;
+
+pub const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> =
+    culprit_model::catalog_key!("view.session_memory.title");
 
 pub const MAX_SESSION_MEMORY_OBSERVATIONS: usize = 4096;
 pub const MAX_ROWS: usize = 128;
@@ -355,26 +359,10 @@ impl SessionMemorySnapshot {
 }
 
 /// Presentation of MySQL's observed allocation population, independent of execution grants.
-pub struct SessionMemoryPresentation {
-    pub title: ReportText,
-    pub summary: String,
-    pub limitations: Vec<ReportText>,
-    pub entries: Vec<SessionMemoryParticipant>,
-}
-
-pub struct SessionMemoryParticipant {
-    pub observation_key: String,
-    pub observation_identity: NativeIdentity,
-    pub title: ReportText,
-    pub explanation: ReportText,
-    pub investigation: ReportText,
-    pub verify: ReportText,
-}
-
 pub fn explain(
     observations: &[&SessionMemoryObservation],
     source: Option<&SourceOutcome>,
-) -> Result<SessionMemoryPresentation> {
+) -> Result<MemoryParticipantsReport> {
     let mut cases = validate(observations, source)?;
     cases.sort_by(|left, right| left.key.cmp(&right.key));
     let mut limitations = vec![
@@ -388,8 +376,10 @@ pub fn explain(
         limitations.push(ReportText::from(message!("view.session_memory.limit.disabled")));
     }
     limitations.extend(memory_source_limitation(source));
-    Ok(SessionMemoryPresentation {
-        title: culprit_model::message!("view.session_memory.title").into(),
+    Ok(MemoryParticipantsReport {
+        source_state: source.map(|source| source.state),
+        source_reason: source.and_then(SourceOutcome::report_reason),
+        title: ReportText::title(REPORT_TITLE),
         summary: if observations.is_empty() {
             t!("view.session_memory.summary.empty")
         } else {
@@ -401,6 +391,7 @@ pub fn explain(
         },
         limitations,
         entries: cases.into_iter().map(render).collect(),
+        admission_resources: vec![],
     })
 }
 
@@ -434,7 +425,7 @@ fn validate<'a>(
         .collect()
 }
 
-fn render(participant: Participant<'_>) -> SessionMemoryParticipant {
+fn render(participant: Participant<'_>) -> MemoryParticipantExplanation {
     let row = participant.observation;
     let (title, explanation) = if !row.tracking_enabled {
         (message!("view.session_memory.disabled.title"), message!("view.session_memory.disabled.explanation"))
@@ -462,9 +453,12 @@ fn render(participant: Participant<'_>) -> SessionMemoryParticipant {
             details.push(Message::catalog(message, &[("n", MessageValue::Digits(value.clone()))]));
         }
     }
-    SessionMemoryParticipant {
+    MemoryParticipantExplanation {
         observation_key: participant.key,
         observation_identity: row.identity.clone(),
+        mechanism: None,
+        qualified_request: None,
+        grant_admission: None,
         title: title.into(),
         explanation: Message::paragraph(details).into(),
         investigation: message!("view.session_memory.investigation").into(),
@@ -475,3 +469,6 @@ fn render(participant: Participant<'_>) -> SessionMemoryParticipant {
 fn invalid() -> Error {
     Error::invalid(t!("view.session_memory.invalid_capture"))
 }
+
+#[cfg(test)]
+mod tests;

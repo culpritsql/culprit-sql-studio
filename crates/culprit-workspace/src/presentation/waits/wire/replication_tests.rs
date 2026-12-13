@@ -77,7 +77,14 @@ fn native_replication_is_bounded_after_all_states_are_examined_and_keeps_exact_r
     rows.push(stopped);
     let mut data = data(rows);
     let mut stale = culprit_core::analysis::replication::explain_bounded(native(&mut data), true, 256).unwrap();
-    stale.title = culprit_model::i18n::ReportText::display_only("stale-derived-report-canary");
+    let mut forged = stale.clone();
+    forged.title = culprit_model::i18n::ReportText::display_only("stale-derived-report-canary");
+    assert!(
+        culprit_core::SharedDetail::Replication(Box::new(forged))
+            .bind(data.snapshot.section_origin().unwrap())
+            .is_err()
+    );
+    stale.summary = "stale-derived-report-canary".into();
     data.put_shared_fixture(culprit_core::SharedDetail::Replication(Box::new(stale)));
     let before = serde_json::to_value(&data.snapshot.pressure.as_ref().unwrap().native.replication).unwrap();
     let value = render_granted_fixture_report(&data).unwrap();

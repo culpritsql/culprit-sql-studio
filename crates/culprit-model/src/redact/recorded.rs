@@ -1,7 +1,27 @@
 //! Recorded catalog message validation shared by native and browser presentation.
 
-use crate::REDACTED_PLACEHOLDER;
 use crate::i18n::{Message, MessageValue};
+use crate::{REDACTED_PLACEHOLDER, SensitiveKind};
+
+/// Identity roles shared by catalog arguments and section columns. Roles belong to the
+/// declared key, independent of how a saved value is represented or rendered.
+pub fn identity_kind_for_key(key: &str) -> Option<SensitiveKind> {
+    match key.to_ascii_lowercase().as_str() {
+        "database" | "database_name" | "db" | "member_database" => Some(SensitiveKind::DatabaseName),
+        "file" | "path" | "file_path" | "source_log_file" | "relay_log_file" => Some(SensitiveKind::FilePath),
+        "host" | "server" | "logical_server" | "endpoint" | "address" => Some(SensitiveKind::HostEndpoint),
+        "login" | "user" | "username" | "owner" | "role" => Some(SensitiveKind::LoginName),
+        "replica" | "member" | "channel" => Some(SensitiveKind::Replica),
+        "slot" | "replication_slot" => Some(SensitiveKind::ReplicationSlot),
+        "node" | "node_id" => Some(SensitiveKind::Node),
+        "session" | "session_id" | "gate" | "pid" => Some(SensitiveKind::SessionId),
+        "session_generation" | "request_generation" => Some(SensitiveKind::SessionGeneration),
+        "table" | "schema" | "index" | "parent" | "parent_name" | "parent_schema" | "index_name" | "object"
+        | "relation" | "resource" | "job" | "job_id" | "pool" | "holder" | "application" | "program" | "procedure"
+        | "native_database_id" | "name" | "request" | "task" | "xid" => Some(SensitiveKind::NativeIdentity),
+        _ => None,
+    }
+}
 
 /// Closed allow-list of separators permitted on `Message::Sequence` across redaction boundaries.
 pub fn is_allowed_sequence_separator(separator: &str) -> bool {
@@ -128,6 +148,7 @@ pub fn is_valid_timestamp(raw: &str) -> bool {
 /// - `MessageValue::EngineError` is withheld to [`REDACTED_PLACEHOLDER`].
 /// - `MessageValue::Digits` and `MessageValue::DateSpan` are strictly validated and replaced with
 ///   [`REDACTED_PLACEHOLDER`] when invalid.
+/// - Measurements in identity roles are withheld, including those wrapped in another catalog message.
 /// - Non-empty `MessageValue::Text` arguments are masked through `mask_arg(arg_name, text)`.
 pub fn redact_message_with(message: &mut Message, mask_arg: &mut dyn FnMut(&str, &str) -> String) {
     use crate::i18n::MessageLeafMut;
@@ -197,6 +218,33 @@ mod tests {
     use crate::message;
 
     #[test]
+    fn public_plan_operators_keep_their_ordinal_and_reject_the_obsolete_node_argument() {
+        let operator_id = "731204";
+        let current = message!(
+            "insight.parameter_context.access",
+            operator_id = MessageValue::Digits(operator_id.into()),
+            parameter = "@tenant"
+        );
+        let sentence = current.render();
+        assert!(current.matches_rendering(&sentence));
+        assert!(sentence.contains(operator_id));
+        let mut public = current.clone();
+        redact_recorded_message(&mut public, &|_| REDACTED_PLACEHOLDER.into());
+        assert!(public.matches_rendering(&public.render()));
+        assert!(public.render().contains(operator_id));
+        assert!(!public.render().contains("@tenant"));
+
+        let mut obsolete = current;
+        let (_, arguments) = obsolete.as_catalog_mut().unwrap();
+        let ordinal = arguments.remove("operator_id").unwrap();
+        arguments.insert("node".into(), ordinal);
+        assert!(!obsolete.is_catalog_message());
+        assert!(!obsolete.matches_rendering(&sentence));
+        redact_recorded_message(&mut obsolete, &|_| REDACTED_PLACEHOLDER.into());
+        assert!(!serde_json::to_string(&obsolete).unwrap().contains(operator_id));
+    }
+
+    #[test]
     fn identity_arguments_cannot_borrow_measurement_types_or_nested_recipes() {
         let session = "731204";
         let time = "2026-11-03T08:03:37Z";
@@ -210,10 +258,25 @@ mod tests {
             (time, MessageValue::Timestamp(time.into())),
             (time, MessageValue::DateSpan { from: time.into(), to: "2026-11-04T08:03:37Z".into() }),
             (session, message!("view.tuning.summary.rows", count = MessageValue::Digits(session.into())).into()),
+            (
+                session,
+                Message::sequence(
+                    vec![
+                        message!("engine.plans.empty"),
+                        message!("engine.query_log.statements", n = 731204, count = MessageValue::Count(731204.0)),
+                    ],
+                    " ",
+                )
+                .into(),
+            ),
         ];
         for (private, value) in cases {
             let identity = message!("view.session_census.entry.session", session = value.clone());
             let measurement = message!("view.tuning.summary.rows", count = value);
+            assert!(identity.is_catalog_message());
+            let mut edited = identity.clone();
+            edited.replace_text("absent", "ignored");
+            assert_eq!(edited, identity);
             for scoped in [false, true] {
                 let mut masked = identity.clone();
                 let mut public = measurement.clone();
@@ -225,6 +288,8 @@ mod tests {
                     }
                 }
                 assert_eq!(public, measurement);
+                assert!(masked.matches_rendering(&masked.render()));
+                assert_eq!(masked, message!("view.session_census.entry.session", session = REDACTED_PLACEHOLDER));
                 let wire = serde_json::to_string(&masked).unwrap();
                 assert!(!wire.contains(private), "identity survived in {wire}");
                 assert!(!masked.render().contains(private));

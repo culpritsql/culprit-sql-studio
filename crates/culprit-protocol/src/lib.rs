@@ -7,6 +7,7 @@ pub use sample_history::{SampleHistoryDescription, SampleHistoryHeader};
 
 pub mod activity;
 mod local_resource_scope;
+pub mod maintenance;
 pub mod runtime_population;
 pub mod wait_semantics;
 pub use activity::{

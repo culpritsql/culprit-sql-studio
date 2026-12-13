@@ -98,11 +98,7 @@ JobExecutionIdentity.ts
 JobExecutionProjection.ts JobExecutionReference.ts
 JobExecutionTime.ts JobsReport.ts LiveState.ts LocalCaptureAnalysisKind.ts
 LogRateGovernanceReason.ts LoggedFailure.ts MaintenanceBlockingReport.ts
-MaintenanceClassification.ts MaintenanceClassificationIssue.ts MaintenanceDirection.ts
-MaintenanceParticipation.ts MaintenanceProgressEntry.ts MaintenanceProgressReport.ts
-MaintenanceReference.ts MaintenanceRelationIssue.ts MaintenanceReport.ts
-MemoryGrantAdmission.ts MemoryParticipantExplanation.ts
-MemoryParticipantMechanism.ts MemoryParticipantReference.ts MemoryParticipantsReport.ts
+MaintenanceProgressEntry.ts MaintenanceProgressReport.ts
 MetadataQueueCandidate.ts MetadataQueueCascade.ts
 MetadataQueueEvidence.ts
 MetadataQueueReport.ts MetadataQueueResource.ts
@@ -211,8 +207,8 @@ TimescaleMaterializationObjective.ts TimescaleRelationLabel.ts TimescaleReported
 TimescaleReportedJobState.ts TransactionActivity.ts
 TransactionMetadataContinuation.ts
 TuningAdvice.ts TuningFact.ts TuningObservation.ts
-TuningRecommendation.ts Verification.ts
-VerificationBasis.ts VerifiedFinding.ts VerifyStatus.ts WaitClass.ts
+TuningRecommendation.ts
+VerificationBasis.ts WaitClass.ts
 WaitCounterSnapshot.ts
 WaitMechanism.ts WaitSample.ts WaitStat.ts
 WarehouseAnalysisLimitations.ts WarehouseAwsProfile.ts WarehouseAzureProfile.ts WarehouseConnectionInfo.ts

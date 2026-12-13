@@ -10,6 +10,9 @@ pub use culprit_mssql_portable::reports::admission::{
     CompilerAdmissionReport, CompilerGatewayExplanation, CompilerWaiterExplanation,
 };
 
+pub const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> =
+    culprit_model::catalog_key!("view.compiler_admission.title");
+
 pub enum CompilerAdmissionRow<'a> {
     Waiter { key: &'a str, activity: &'a ActivityKey },
     Gateway { key: &'a str, facts: CompilerGatewayFacts<'a> },
@@ -77,7 +80,7 @@ pub fn explain_rows(
     Ok(CompilerAdmissionReport {
         source_state: source.map(|source| source.state),
         source_reason: source.and_then(SourceOutcome::report_reason),
-        title: culprit_model::message!("view.compiler_admission.title").into(),
+        title: ReportText::title(REPORT_TITLE),
         summary: if rows.is_empty() {
             t!("view.compiler_admission.summary.empty")
         } else if waiters.is_empty() {

@@ -113,6 +113,38 @@ fn repeated_historical_sources_keep_their_own_title_and_message_positions() {
 }
 
 #[test]
+fn copied_coverage_reasons_reject_identical_stale_words_and_hidden_arguments() {
+    let source = SourceOutcome {
+        source: SourceId::parse("native-retainer-source").unwrap(),
+        state: SourceState::Partial,
+        reason: Some(message!("view.cleanup.limit.source_partial").into()),
+    };
+    let report = culprit_model::cleanup_report::CleanupReport {
+        sources: vec![source],
+        title: culprit_model::i18n::ReportText::title(culprit_checks::views::cleanup::REPORT_TITLE),
+        summary: String::new(),
+        limitations: vec![],
+        boundaries: vec![],
+        entries: vec![],
+    };
+    let section = SharedDetail::Cleanup(Box::new(report)).bind(origin()).unwrap();
+    let saved = serde_json::to_value(section).unwrap();
+    assert!(reload(saved.clone()).is_ok());
+    for stale in [false, true] {
+        let mut wire = saved.clone();
+        let mut reason = wire["header"]["limitations"][0].clone();
+        if stale {
+            reason["text"] = json!("foreign words");
+        } else {
+            reason["source"]["arguments"]["unexpected"] = json!({"kind": "text", "value": "hidden-argument"});
+        }
+        wire["header"]["limitations"][0] = reason.clone();
+        wire["detail"]["body"]["sources"][0]["reason"] = reason;
+        assert!(reload(wire).is_err());
+    }
+}
+
+#[test]
 fn recorded_source_reasons_survive_display_only_detail_replay() {
     let reason = message!("view.performance_counters.summary.unavailable");
     for state in [SourceState::Partial, SourceState::Unavailable] {

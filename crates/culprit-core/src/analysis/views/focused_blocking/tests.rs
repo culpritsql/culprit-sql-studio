@@ -3,7 +3,6 @@ use super::{
     BlockingReport, CollectionDescription, EngineAccess, SourceObservation, SourceState, explain_in, explain_in_roster,
     explain_with, t,
 };
-use crate::MaintenanceDirection;
 use crate::analysis::views::maintenance::tests as native;
 use culprit_model::MeasurementScope;
 use culprit_model::{
@@ -16,6 +15,7 @@ use culprit_model::{
     },
     plan::digest,
 };
+use culprit_protocol::maintenance::MaintenanceDirection;
 use culprit_protocol::{
     ActivityPopulation, ActivitySnapshotDescription, ActivityWaitOwner, DiagnosticEvidenceRef, MAX_BLOCKING_LOOKUPS,
     MAX_BLOCKING_PARTICIPANTS, SourcePartition, TransactionWaitOwner,

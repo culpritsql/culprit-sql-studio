@@ -16,8 +16,8 @@ use crate::collector::{
     },
     outbox::CompletedSnapshot,
 };
-use culprit_core::{MemoryParticipantMechanism, MemoryParticipantsReport};
 use culprit_model::coverage::SourceOutcome;
+use culprit_model::reports::memory_participants::{MemoryParticipantMechanism, MemoryParticipantsReport};
 use culprit_model::{
     NativeActivityIdentity, error::Result, error_detail::CollectionStop, limits::OperationGuard,
     plan::facts::PlanParameterComparison, time::ObservationBounds,

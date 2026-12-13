@@ -275,7 +275,7 @@ fn verify_plan(
     if let Some(insight) = insight {
         let access = culprit_model::t!(
             "insight.parameter_context.access",
-            node = "7",
+            operator_id = "7",
             parameter = culprit_model::t!(
                 "insight.parameter_context.named_type",
                 parameter = "@customer",
@@ -363,10 +363,10 @@ async fn original_grant_queue_and_completed_scalar_work_recover_independently_wi
     let memory = collected_resources::request_memory_in(&captured, &culprit_portable_roster::builtin_roster()).unwrap();
     assert_eq!(memory.report.admission_resources.len(), 1);
     assert_eq!(memory.report.admission_resources[0].participants.len(), 2);
-    assert!(
-        memory.report.entries.iter().any(|entry| entry.mechanism
-            == Some(culprit_core::MemoryParticipantMechanism::ReservationDuringClientOutputWait))
-    );
+    assert!(memory.report.entries.iter().any(|entry| entry.mechanism
+        == Some(
+            culprit_model::reports::memory_participants::MemoryParticipantMechanism::ReservationDuringClientOutputWait
+        )));
     for message in [
         culprit_model::t!("view.request_memory.limit.ownership"),
         culprit_model::t!("view.request_memory.limit.clock"),

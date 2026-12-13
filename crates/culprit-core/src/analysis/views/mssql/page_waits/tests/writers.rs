@@ -301,7 +301,10 @@ fn unavailable_plan_or_contemporary_maintenance_does_not_become_a_proven_writer(
     )
     .unwrap();
     assert_eq!(report.entries[0].relation, PageWriterRelation::Unavailable);
-    assert!(matches!(report.entries[0].maintenance, crate::MaintenanceClassification::Maintenance { .. }));
+    assert!(matches!(
+        report.entries[0].maintenance,
+        culprit_protocol::maintenance::MaintenanceClassification::Maintenance { .. }
+    ));
     assert!(report.entries[0].explanation.contains(&t!("view.page_writers.maintenance")));
     assert_eq!(report.entries[0].investigation, t!("view.page_writers.investigate.unavailable"));
 }

@@ -3,4 +3,3 @@
 pub(crate) mod event_jobs;
 pub mod galera;
 pub mod group_replication;
-pub mod session_memory;

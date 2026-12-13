@@ -8,10 +8,10 @@ use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 
 use super::*;
 use culprit_core::{
-    MemoryParticipantMechanism,
     analysis::request_memory::{RequestMemoryEvidence, explain_in},
     facts::{EngineFact, MssqlFact},
 };
+use culprit_model::reports::memory_participants::MemoryParticipantMechanism;
 use culprit_model::{SourceId, coverage::SourceOutcome};
 use culprit_model::{coverage::SourceState, engine_access::EngineAccess, error_detail::CollectionStop};
 use culprit_portable_roster::engine_ids;

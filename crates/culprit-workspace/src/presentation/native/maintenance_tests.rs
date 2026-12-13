@@ -1,6 +1,7 @@
 use super::*;
 use crate::capture_fixtures::maintenance_blocking::maintenance_activity_evidence;
-use culprit_core::{MaintenanceDirection, MaintenanceReport, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_protocol::maintenance::{MaintenanceDirection, MaintenanceReport};
 
 fn report(direction: MaintenanceDirection) -> MaintenanceReport {
     let (source, rows) = maintenance_activity_evidence(direction);

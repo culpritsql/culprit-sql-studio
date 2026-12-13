@@ -3,8 +3,9 @@ use super::localization::AppLang;
 use super::operation_error::{DesktopAttempt, DesktopError, DesktopResult};
 use super::presentation;
 use super::workspace::{Ws, blocking_workspace};
-use culprit_core::{Report, Verification};
+use culprit_core::Report;
 use culprit_model::PresentedJson;
+use culprit_model::reports::verification::Verification;
 use culprit_model::{
     Roster,
     error::{Error, Result},

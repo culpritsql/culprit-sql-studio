@@ -1,58 +1,9 @@
 //! Did the fix work? Compare the report from before a change with a fresh one, finding by finding: fixed, still there,
 //! can't tell (the check couldn't run), and what's new. Pure, so the CLI, the app and agents read the same answer.
 
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
-
 use crate::finding::{Finding, Report};
+use culprit_model::reports::verification::{Verification, VerifiedFinding, VerifyStatus, summary};
 use culprit_model::{format, t};
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub enum VerifyStatus {
-    /// In the earlier scan, gone from the new one, and the check ran.
-    Fixed,
-    /// Still reported by the new scan.
-    StillPresent,
-    /// The check couldn't run in the new scan, or the id is in neither scan.
-    Unknown,
-    /// Only the new scan reports it.
-    New,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct VerifiedFinding {
-    pub id: String,
-    pub title: String,
-    pub status: VerifyStatus,
-    /// Impact in the earlier scan ("31% of DB time"), when it was there.
-    pub before: Option<String>,
-    /// Impact in the new scan, when it is still there.
-    pub after: Option<String>,
-    /// What to make of it: why a fixed query can still show up, what couldn't be checked.
-    pub note: Option<String>,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct Verification {
-    pub connection: String,
-    /// Exact saved inputs, when they have report IDs. Clients must not substitute a newer cache entry.
-    pub before_report_id: Option<String>,
-    pub after_report_id: Option<String>,
-    pub before_taken_at: String,
-    pub after_taken_at: String,
-    /// One sentence: "2 of 3 fixed; 1 still present. 1 new finding."
-    pub summary: String,
-    pub findings: Vec<VerifiedFinding>,
-    /// Findings only the new scan has (a new index that isn't used yet, a regression the change caused).
-    pub new_findings: Vec<VerifiedFinding>,
-}
 
 /// Compare `after` (a fresh scan) with `before`. `ids` picks the findings to check; empty means every finding `before`
 /// had.
@@ -223,25 +174,6 @@ fn still_present_note(was: &Finding, now: &Finding, after: &Report) -> Option<St
     }
     let (b, a) = (was.impact.score, now.impact.score);
     (b > 0.0 && a < b * 0.5).then(|| t!("model.verify.smaller", before = &was.impact.label, now = &now.impact.label))
-}
-
-pub fn summary(findings: &[VerifiedFinding], new: usize) -> String {
-    let n = |s: VerifyStatus| findings.iter().filter(|f| f.status == s).count();
-    let (fixed, still, unknown) = (n(VerifyStatus::Fixed), n(VerifyStatus::StillPresent), n(VerifyStatus::Unknown));
-    let mut out = if findings.len() == 1 {
-        match findings[0].status {
-            VerifyStatus::Fixed => t!("model.verify.one_fixed"),
-            VerifyStatus::StillPresent => t!("model.verify.one_still_present"),
-            _ => t!("model.verify.one_unknown"),
-        }
-    } else {
-        t!("model.verify.several", fixed = fixed, total = findings.len().to_string(), still = still, unknown = unknown)
-    };
-    if new > 0 {
-        out.push(' ');
-        out.push_str(&t!("model.verify.new_findings", n = new, count = new.to_string()));
-    }
-    out
 }
 
 #[cfg(test)]

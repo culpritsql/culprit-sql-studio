@@ -427,7 +427,7 @@ pub fn present(
         limitations.push(message!("view.jobs.limit.presentation"));
     }
     Ok(EventsPresentation {
-        title: message!("view.mysql_events.title").into(),
+        title: ReportText::title(JOBS_SECTION.title()),
         summary: message!(
             "view.mysql_events.summary",
             setting = setting_label(scope.scheduler_setting),

@@ -286,7 +286,7 @@ pub enum OutputGrantRetentionStatus {
 pub struct OutputGrantRetentionReport {
     pub status: OutputGrantRetentionStatus,
     pub subject_key: Option<String>,
-    pub memory: crate::MemoryParticipantsReport,
+    pub memory: culprit_model::reports::memory_participants::MemoryParticipantsReport,
     pub summary: ReportText,
     pub investigation: ReportText,
     pub verify: ReportText,

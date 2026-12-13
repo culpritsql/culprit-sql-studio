@@ -91,7 +91,7 @@ fn lightweight_output_stays_cumulative_and_keeps_native_type_unknown_kind_and_ex
         ));
         assert!(report.mechanisms.contains(&t!(
             "view.execution_profile.input.output_so_far",
-            node = "0",
+            operator_id = "0",
             rows = "512",
             estimate = "1"
         )));

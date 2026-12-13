@@ -29,6 +29,9 @@ use culprit_model::coverage::consistent_source;
 
 mod elapsed_work;
 
+pub const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> =
+    culprit_model::catalog_key!("view.compilation.title");
+
 pub type CompilationReport =
     culprit_mssql_portable::reports::compilation::CompilationReport<culprit_protocol::DiagnosticEvidenceRef>;
 
@@ -189,7 +192,7 @@ pub fn explain_cases(
     CompilationReport {
         source_state: source.map(|source| source.state),
         source_reason: source.and_then(SourceOutcome::report_reason),
-        title: culprit_model::message!("view.compilation.title").into(),
+        title: ReportText::title(REPORT_TITLE),
         summary: if count == 0 {
             t!("view.compilation.summary.empty")
         } else {

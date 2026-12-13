@@ -7,7 +7,7 @@ use culprit_model::{
 use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_check_kit::sections::memory_source_limitation;
-use culprit_model::{ActivityKey, NativeIdentity, SourceOutcome, SourceState, key, t};
+use culprit_model::{ActivityKey, NativeIdentity, SourceOutcome, SourceState, key};
 use culprit_protocol::NativeReadContext;
 
 use super::{
@@ -16,37 +16,13 @@ use super::{
 };
 use crate::request_work::participant::RequestObservation;
 
-pub struct RequestMemoryPresentation {
-    pub source_state: Option<SourceState>,
-    pub source_reason: Option<ReportText>,
-    pub title: ReportText,
-    pub summary: String,
-    pub limitations: Vec<ReportText>,
-    pub entries: Vec<RequestMemoryEntry>,
-    pub admission_resources: Vec<RequestMemoryAdmission>,
-}
+use culprit_model::reports::memory_participants::{
+    MemoryGrantAdmission, MemoryParticipantExplanation, MemoryParticipantMechanism, MemoryParticipantReference,
+    MemoryParticipantsReport,
+};
 
-pub struct RequestMemoryEntry {
-    pub observation_key: String,
-    pub observation_identity: NativeIdentity,
-    pub mechanism: Option<ReservationMechanism>,
-    pub qualified_request: Option<ActivityKey>,
-    pub title: ReportText,
-    pub explanation: ReportText,
-    pub investigation: ReportText,
-    pub verify: ReportText,
-    pub grant_admission: Option<NativeIdentity>,
-}
-
-pub struct RequestMemoryAdmission {
-    pub resource: NativeIdentity,
-    pub participants: Vec<RequestMemoryParticipantRef>,
-}
-
-pub struct RequestMemoryParticipantRef {
-    pub observation_key: String,
-    pub observation_identity: NativeIdentity,
-}
+pub const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> =
+    culprit_model::catalog_key!("view.request_memory.title");
 
 pub fn render_participants<Request: RequestObservation>(
     context: &NativeReadContext,
@@ -54,7 +30,7 @@ pub fn render_participants<Request: RequestObservation>(
     mut cases: Vec<Participant<'_, Request>>,
     source: Option<&SourceOutcome>,
     is_index_rebuild: impl Fn(&Request) -> bool,
-) -> RequestMemoryPresentation {
+) -> MemoryParticipantsReport {
     cases.sort_by(|left, right| {
         order(left.observation().state).cmp(&order(right.observation().state)).then_with(|| left.key().cmp(right.key()))
     });
@@ -64,10 +40,10 @@ pub fn render_participants<Request: RequestObservation>(
     if resources.iter().any(|resource| resource.demand.is_some()) {
         limitations.push(message!("view.request_memory.demand.limit").into());
     }
-    RequestMemoryPresentation {
+    MemoryParticipantsReport {
         source_state: source.map(|source| source.state),
         source_reason: source.and_then(SourceOutcome::report_reason),
-        title: culprit_model::message!("view.request_memory.title").into(),
+        title: ReportText::title(REPORT_TITLE),
         summary: crate::request_work::participant_summary(observations.len(), waiting),
         limitations,
         entries: cases.into_iter().map(|participant| render(participant, &resources, &is_index_rebuild)).collect(),
@@ -76,7 +52,7 @@ pub fn render_participants<Request: RequestObservation>(
 }
 
 struct AdmissionResource {
-    admission: RequestMemoryAdmission,
+    admission: MemoryGrantAdmission,
     demand: Option<ReservationDemand>,
     rebuild_reservations: RebuildReservations,
 }
@@ -101,11 +77,11 @@ fn admission_resources<Request: RequestObservation>(
         .map(|(resource, members)| AdmissionResource {
             demand: ReservationDemand::from_participants(&members, source),
             rebuild_reservations: RebuildReservations::from_participants(&members, is_index_rebuild),
-            admission: RequestMemoryAdmission {
+            admission: MemoryGrantAdmission {
                 resource,
                 participants: members
                     .into_iter()
-                    .map(|participant| RequestMemoryParticipantRef {
+                    .map(|participant| MemoryParticipantReference {
                         observation_key: participant.key().to_owned(),
                         observation_identity: participant.observation().identity.clone(),
                     })
@@ -242,7 +218,7 @@ fn render<Request: RequestObservation>(
     participant: Participant<'_, Request>,
     resources: &[AdmissionResource],
     is_index_rebuild: &impl Fn(&Request) -> bool,
-) -> RequestMemoryEntry {
+) -> MemoryParticipantExplanation {
     let observation = participant.observation();
     let admission = participant.resource().and_then(|identity| {
         resources.binary_search_by(|group| group.admission.resource.cmp(identity)).ok().map(|index| &resources[index])
@@ -280,10 +256,12 @@ fn render<Request: RequestObservation>(
             details.push(Message::catalog(metric_key, &[("n", MessageValue::Digits(value.clone()))]));
         }
     }
-    RequestMemoryEntry {
+    MemoryParticipantExplanation {
         observation_key: participant.key().to_owned(),
         observation_identity: observation.identity.clone(),
-        mechanism: participant.mechanism(),
+        mechanism: participant.mechanism().map(|ReservationMechanism::DuringClientOutputWait| {
+            MemoryParticipantMechanism::ReservationDuringClientOutputWait
+        }),
         qualified_request: participant.qualified_request().cloned(),
         title: words.title.into(),
         explanation: Message::paragraph(details).into(),
@@ -566,7 +544,7 @@ fn explain_workload_group_tempdb<Request>(participant: &Participant<'_, Request>
 mod tests {
     use super::*;
     use crate::request_work::memory::{ExecutionGrantQueue, participants::qualified_participants};
-    use culprit_model::{DatabaseIdentity, SharedResourceIdentity, SharedResourceKind, SourceId};
+    use culprit_model::{DatabaseIdentity, SharedResourceIdentity, SharedResourceKind, SourceId, t};
     use culprit_protocol::SourcePartition;
 
     fn context() -> NativeReadContext {

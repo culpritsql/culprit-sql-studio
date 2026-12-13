@@ -3969,8 +3969,8 @@ fn frequent_empty_results_do_not_establish_a_timer_or_multiple_pollers() {
 
 #[test]
 fn a_single_recovered_plan_verifies_against_the_retained_baseline() {
-    use culprit_core::VerifyStatus;
     use culprit_model::coverage::SourceState;
+    use culprit_model::reports::verification::VerifyStatus;
     let before = {
         let snapshot = with_plans(vec![
             plan("8", 200.0, 9.0, "2026-10-11T07:44:00Z", "2026-10-11T10:44:00Z"),

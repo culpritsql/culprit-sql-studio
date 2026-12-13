@@ -4,6 +4,7 @@ use crate::{
     presentation::{mask::IdentityMasker, waits::wire},
 };
 use culprit_model::disclosure::SqlDisclosure;
+use culprit_model::reports::memory_participants::{MemoryParticipantExplanation, MemoryParticipantsReport};
 use culprit_model::{error::Result, error_detail::DeliveryProblem};
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use serde_json::{Value, json};
@@ -206,7 +207,7 @@ fn statement(statement: &crate::reports::mssql::QueryStoreStatementExplanation) 
     })
 }
 
-fn request_memory(analysis: &LocalSnapshotAnalysis, report: &culprit_core::MemoryParticipantsReport) -> Result<Value> {
+fn request_memory(analysis: &LocalSnapshotAnalysis, report: &MemoryParticipantsReport) -> Result<Value> {
     let entries = report.entries.iter().take(ENTRY_LIMIT).map(|entry| {
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
             culprit_core::facts::MssqlFact::ExecutionGrant(grant),
@@ -335,7 +336,7 @@ fn completed_spills(
 }
 
 fn qualified_grant_request<'a>(
-    entry: &culprit_core::MemoryParticipantExplanation,
+    entry: &MemoryParticipantExplanation,
     grant: &'a culprit_core::telemetry::ExecutionGrantObservation,
 ) -> Result<Option<&'a culprit_core::telemetry::ActivityObservation>> {
     if entry.observation_identity != grant.identity {

@@ -42,7 +42,7 @@ pub fn explain_recorded(
         {
             mechanism_messages.push(culprit_model::message!(
                 "view.execution_profile.uneven",
-                node = digits(node.node_id),
+                operator_id = digits(node.node_id),
                 threads = node.rows_returned.observed,
                 minimum = digits(minimum),
                 maximum = digits(maximum)
@@ -53,7 +53,7 @@ pub fn explain_recorded(
         {
             mechanism_messages.push(culprit_model::message!(
                 "view.execution_profile.operator",
-                node = digits(node.node_id),
+                operator_id = digits(node.node_id),
                 operator = culprit_model::format::escaped_preview(&operator.native_operator, 256).text,
                 object = culprit_model::format::escaped_preview(object, 512).text
             ));
@@ -67,7 +67,7 @@ pub fn explain_recorded(
         for wait in waits {
             mechanism_messages.push(culprit_model::message!(
                 "view.execution_profile.endpoint_wait",
-                node = digits(node.node_id),
+                operator_id = digits(node.node_id),
                 wait = culprit_model::format::escaped_preview(wait, 60).text
             ));
         }

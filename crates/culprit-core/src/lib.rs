@@ -97,7 +97,6 @@ pub mod finding_facts;
 mod incident_read;
 pub mod local_capture_analysis;
 pub mod maintenance;
-pub mod memory_participants;
 pub mod observation;
 pub mod operations;
 pub mod provider;
@@ -142,15 +141,7 @@ pub use crate::facts::EngineFact;
 pub use crate::finding_facts::{FindingFacts, StatementGrantReference};
 pub use crate::incident_read::{IncidentAnalysisContext, IncidentEvidenceRelationship, IncidentReadReport};
 pub use crate::local_capture_analysis::{LocalCaptureAnalysisKind, LocalCaptureReadPlan, LocalSnapshotReport};
-pub use crate::maintenance::{
-    MAX_MAINTENANCE_ENTRIES, MAX_MAINTENANCE_OBSERVATIONS, MAX_MAINTENANCE_REFERENCES_PER_ENTRY,
-    MaintenanceClassification, MaintenanceClassificationIssue, MaintenanceDirection, MaintenanceParticipation,
-    MaintenanceReference, MaintenanceRelationIssue, MaintenanceReport, classify_maintenance_for_grammar,
-};
-pub use crate::memory_participants::{
-    MemoryGrantAdmission, MemoryParticipantExplanation, MemoryParticipantMechanism, MemoryParticipantReference,
-    MemoryParticipantsReport,
-};
+pub use crate::maintenance::classify_maintenance_for_grammar;
 pub use crate::observation::{Observation, ObservationBody};
 pub use crate::provider::{Provider, ServerStatement, SnapshotOptIn, TelemetryProvider, TelemetryRequest};
 pub use crate::provider_observation::{
@@ -200,7 +191,7 @@ pub use crate::source_acquisition::{
     CapturedSourceAcquisition, HistoricalSourceOverhead, MAX_RECORDED_SOURCE_ACQUISITIONS, RecordedSourceAcquisition,
     SourceAcquisitionSeal, append_source_acquisition, source_acquisition_positions,
 };
-pub use crate::verification::{Verification, VerifiedFinding, VerifyStatus, compare_reports};
+pub use crate::verification::compare_reports;
 pub use crate::waits::{Pressure, WaitSample};
 pub use crate::warehouse_artifact::{WarehouseArtifactRecord, WarehouseArtifactReport, WarehouseDefinitionArtifact};
 pub use crate::warehouse_connection::{
