@@ -15,7 +15,7 @@ use culprit_protocol::{
 
 pub(crate) fn boxed_query_history_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut case = culprit_workspace::capture_fixtures::page_server_reads::page_server_read_evidence_cases()
+    let mut case = crate::capture_fixtures::page_server_reads::page_server_read_evidence_cases()
         .into_iter()
         .find(|case| case.name == "single_fragment_with_definitions")
         .unwrap();

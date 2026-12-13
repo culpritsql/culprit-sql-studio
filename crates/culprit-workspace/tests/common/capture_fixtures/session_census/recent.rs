@@ -10,47 +10,8 @@ use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop}
 use culprit_protocol::ActivityPopulation;
 use culprit_protocol::SourcePartition;
 
-#[derive(Clone, Copy, Debug)]
-pub enum RecentClientCase {
-    IdlePool,
-    Mars,
-    Boundary,
-    ExcludedAndUnknown,
-    Subset,
-    Partial,
-    ConflictingMars,
-    UnknownCounters,
-    Empty,
-    EmptySubset,
-}
-impl RecentClientCase {
-    pub const ALL: [Self; 10] = [
-        Self::IdlePool,
-        Self::Mars,
-        Self::Boundary,
-        Self::ExcludedAndUnknown,
-        Self::Subset,
-        Self::Partial,
-        Self::ConflictingMars,
-        Self::UnknownCounters,
-        Self::Empty,
-        Self::EmptySubset,
-    ];
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::IdlePool => "recent-idle",
-            Self::Mars => "recent-mars",
-            Self::Boundary => "recent-boundary",
-            Self::ExcludedAndUnknown => "recent-excluded-unknown",
-            Self::Subset => "recent-subset",
-            Self::Partial => "recent-partial",
-            Self::ConflictingMars => "recent-conflict",
-            Self::UnknownCounters => "recent-unknown-totals",
-            Self::Empty => "recent-empty",
-            Self::EmptySubset => "recent-empty-subset",
-        }
-    }
-}
+pub use crate::fixture_admission::cases::RecentClientCase;
+
 pub fn recent_client_evidence(case: RecentClientCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, rows) = session_census_evidence(SessionCensusCase::IdleConnection);
     let epoch = digest(b"controlled-recent-client-native-process-and-database-epoch");

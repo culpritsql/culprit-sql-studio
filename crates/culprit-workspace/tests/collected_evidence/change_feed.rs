@@ -1,10 +1,10 @@
 use super::*;
+use crate::capture_fixtures::assert_operational_capture;
+use crate::capture_fixtures::change_feed::ChangeFeedCase;
+use crate::capture_fixtures::change_feed::change_feed_evidence;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_model::CaptureIdentity;
 use culprit_protocol::{CollectionTarget, SourcePartition, TelemetryStream};
-use culprit_workspace::capture_fixtures::assert_operational_capture;
-use culprit_workspace::capture_fixtures::change_feed::ChangeFeedCase;
-use culprit_workspace::capture_fixtures::change_feed::change_feed_evidence;
 #[tokio::test]
 async fn original_change_feed_progress_errors_gaps_and_native_unknowns_replay_without_recovery_or_source_calls() {
     for case in ChangeFeedCase::ALL {

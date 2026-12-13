@@ -10,7 +10,7 @@ use culprit_protocol::TelemetryStream;
 use culprit_core::evidence::{CommittedRange, EvidenceCapture};
 use culprit_store_clickhouse::catalog::SchemaCatalog;
 
-pub(super) use culprit_workspace::capture_fixtures::suspect_pages::SuspectPageHistoryCase as Case;
+pub(super) use crate::capture_fixtures::suspect_pages::SuspectPageHistoryCase as Case;
 pub(super) const STREAM: TelemetryStream = TelemetryStream::OperationalSamples;
 pub(super) const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 pub(super) const ACQUIRED_AT: &str = "2020-01-01T12:00:00.500000001Z";
@@ -21,7 +21,7 @@ pub(super) fn budget() -> EvidenceReadBudget {
 }
 
 pub(super) fn evidence(case: Case) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let (source, mut records) = culprit_workspace::capture_fixtures::suspect_pages::suspect_page_history_evidence(case);
+    let (source, mut records) = crate::capture_fixtures::suspect_pages::suspect_page_history_evidence(case);
     if case == Case::Active {
         let [TelemetryRecord::Operational(row)] = records.as_mut_slice() else {
             panic!("expected one retained history point");
@@ -42,7 +42,7 @@ pub(super) fn assert_readback(
     range: &CommittedRange,
     catalog: &SchemaCatalog,
 ) {
-    culprit_workspace::capture_fixtures::suspect_pages::assert_suspect_page_history_capture(capture, source, records);
+    crate::capture_fixtures::suspect_pages::assert_suspect_page_history_capture(capture, source, records);
     let manifest = range.manifest();
     let schema = catalog.get(STREAM).unwrap();
     let batch = manifest.batches.iter().find(|batch| batch.stream == STREAM).unwrap();

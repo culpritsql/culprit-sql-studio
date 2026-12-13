@@ -1,5 +1,7 @@
 //! Every comparison starts from the existing canonical proof/EOF owner, never a fabricated Workload or capture.
 use super::{analyze_window, capture, case, standard, window};
+use crate::capture_fixtures::query_cohorts::QueryCohortCase;
+use crate::capture_fixtures::window::{move_interval, rebind};
 use culprit_core::telemetry::{CollectionDescription, SourceObservation, TelemetryRecord};
 use culprit_core::{CollectedComparisonGap, CollectedQueryWindowAnalysis, CollectedWindowComparison};
 use culprit_model::derived_diagnosis::{CollectedQueryPopulation, CollectedRuntimeTimeTotal};
@@ -9,8 +11,6 @@ use culprit_model::{
     time::canonical_time,
 };
 use culprit_protocol::{CollectionTarget, QueryHistoryPopulationBinding};
-use culprit_workspace::capture_fixtures::query_cohorts::QueryCohortCase;
-use culprit_workspace::capture_fixtures::window::{move_interval, rebind};
 
 fn scale_duration(rows: &mut [TelemetryRecord], factor: f64) {
     for row in rows {
@@ -87,7 +87,7 @@ async fn higher_execution_volume_is_not_a_per_execution_regression_or_a_running_
 
 fn context_case(hour: u32) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, mut rows) =
-        culprit_workspace::capture_fixtures::query_cohorts::query_cohort_evidence(QueryCohortCase::OtherContext);
+        crate::capture_fixtures::query_cohorts::query_cohort_evidence(QueryCohortCase::OtherContext);
     let CollectionTarget::Database(database) = &mut source.target else { panic!() };
     database.incarnation = Some("controlled-native-database-epoch".into());
     move_interval(&mut source, &mut rows, hour, hour + 1);

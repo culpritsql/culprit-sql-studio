@@ -4,6 +4,7 @@ use super::{
     PERFORMANCE_COUNTER_ROWS_PROPERTY, ResetMarker, SnapshotDataset, SourceObservation, StateSnapshotDescription,
     TelemetryRecord,
 };
+pub use crate::fixture_admission::cases::DatabasePerformanceCounterCase;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::{DATABASE_PERFORMANCE_COUNTER_PROFILE, DATABASE_PERFORMANCE_NAME_PROPERTY};
 use culprit_model::{
@@ -15,16 +16,7 @@ use culprit_model::{
     time::SourceContinuity,
 };
 use culprit_protocol::SourcePartition;
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DatabasePerformanceCounterCase {
-    Exact,
-    UnknownNativeType,
-    Partial,
-    Denied,
-}
-impl DatabasePerformanceCounterCase {
-    pub const ALL: [Self; 4] = [Self::Exact, Self::UnknownNativeType, Self::Partial, Self::Denied];
-}
+
 pub fn database_performance_counter_evidence(
     case: DatabasePerformanceCounterCase,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {

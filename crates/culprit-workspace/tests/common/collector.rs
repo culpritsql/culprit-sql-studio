@@ -1,5 +1,6 @@
 //! Sealed interval and population controls for collector readback.
 
+use crate::capture_fixtures::{Recovery, fixture, queries, query_compilation_evidence};
 use culprit_core::telemetry::*;
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -13,7 +14,6 @@ use culprit_model::{
     workload::StatementOrigin,
 };
 use culprit_protocol::{CollectionTarget, SampleHistoryHeader, StatementCounter, StatementCounterSample};
-use culprit_workspace::capture_fixtures::{Recovery, fixture, queries, query_compilation_evidence};
 
 /// A real export/recovery fixture for each shared scope; no database identity is invented for it.
 pub(crate) fn shared_resource(kind: SharedResourceKind, namespace: &str) -> (CollectionDescription, TelemetryRecord) {

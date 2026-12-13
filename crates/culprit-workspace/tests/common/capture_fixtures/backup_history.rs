@@ -18,35 +18,8 @@ use culprit_model::{
 };
 use culprit_protocol::{NativeReadContext, SourcePartition};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BackupHistoryCase {
-    AzureNative,
-    MsdbNative,
-    ManagedInstance,
-    NullableNative,
-    DamagedNative,
-    MultipleRecords,
-    Empty,
-    PermissionDenied,
-    Hyperscale,
-    UnknownDeployment,
-    RowLimited,
-}
-impl BackupHistoryCase {
-    pub const ALL: [Self; 11] = [
-        Self::AzureNative,
-        Self::MsdbNative,
-        Self::ManagedInstance,
-        Self::NullableNative,
-        Self::DamagedNative,
-        Self::MultipleRecords,
-        Self::Empty,
-        Self::PermissionDenied,
-        Self::Hyperscale,
-        Self::UnknownDeployment,
-        Self::RowLimited,
-    ];
-}
+pub use crate::fixture_admission::cases::BackupHistoryCase;
+
 const DATABASE_GUID: &str = "10000000-0000-0000-0000-000000000001";
 const BACKUP_UUID: &str = "20000000-0000-0000-0000-000000000002";
 const RECOVERY_FORK: &str = "30000000-0000-0000-0000-000000000003";

@@ -1,10 +1,10 @@
+use crate::capture_fixtures::diagnostic_originals::{DiagnosticOriginalCase, diagnostic_original_evidence};
 use culprit_core::telemetry::{
     DiagnosticOriginalCondition, DiagnosticSourceKind, ProviderIncident, TelemetryRecord,
     diagnostic_original_source_kind,
 };
 use culprit_model::plan::digest;
 use culprit_protocol::CollectionTarget;
-use culprit_workspace::capture_fixtures::diagnostic_originals::{DiagnosticOriginalCase, diagnostic_original_evidence};
 
 #[test]
 fn task_space_incidents_require_observed_positive_pages_in_the_checked_request() {
@@ -29,9 +29,7 @@ fn task_space_incidents_require_observed_positive_pages_in_the_checked_request()
 
 #[test]
 fn agent_history_reports_only_failed_run_summaries_with_the_original_key() {
-    use culprit_workspace::capture_fixtures::mssql_agent_jobs::{
-        MssqlAgentJobsCase as Case, mssql_agent_jobs_evidence,
-    };
+    use crate::capture_fixtures::mssql_agent_jobs::{MssqlAgentJobsCase as Case, mssql_agent_jobs_evidence};
 
     for (case, expected) in
         [(Case::Failed, true), (Case::Retry, false), (Case::InProgress, false), (Case::Denied, false)]
@@ -70,7 +68,7 @@ fn agent_history_reports_only_failed_run_summaries_with_the_original_key() {
 
 #[test]
 fn columnar_incident_requires_the_exact_native_point_and_its_original_scope() {
-    let (source, row) = culprit_workspace::capture_fixtures::clickhouse::clickhouse_failure();
+    let (source, row) = crate::capture_fixtures::clickhouse::clickhouse_failure();
     let expected = DiagnosticOriginalCondition::from_record(&source, &row).unwrap();
     assert!(matches!(expected, DiagnosticOriginalCondition::ClickHouse(_)));
     let mut retained = serde_json::from_slice::<TelemetryRecord>(&serde_json::to_vec(&row).unwrap()).unwrap();

@@ -1,9 +1,9 @@
 use super::*;
 use culprit_workspace::OutboxCaptureReader;
-use culprit_workspace::capture_fixtures::managed_instance_resources::ManagedInstanceResourceCase;
-use culprit_workspace::capture_fixtures::managed_instance_resources::managed_instance_resource_case;
 use culprit_workspace::collector::analytical::test_support::LocalCaptureFixture;
 use culprit_workspace::collector::outbox::CompletedCaptureBudget;
+use culprit_workspace::fixture_admission::cases::ManagedInstanceResourceCase;
+use culprit_workspace::fixture_admission::recorded::managed_instance_resource_case;
 #[tokio::test]
 async fn selected_local_history_uses_canonical_values_and_preserves_all_three_clock_scopes() {
     for case in ManagedInstanceResourceCase::ALL {

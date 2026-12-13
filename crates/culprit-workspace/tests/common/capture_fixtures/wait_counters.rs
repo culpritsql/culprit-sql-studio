@@ -10,17 +10,7 @@ use crate::capture_fixtures::{
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
 use culprit_protocol::{CollectionTarget, SourcePartition, wait_semantics::WaitCounterObservation};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WaitCounterCase {
-    Exact,
-    InconsistentSignal,
-    NativePartial,
-    Empty,
-    Denied,
-}
-impl WaitCounterCase {
-    pub const ALL: [Self; 5] = [Self::Exact, Self::InconsistentSignal, Self::NativePartial, Self::Empty, Self::Denied];
-}
+pub use crate::fixture_admission::cases::WaitCounterCase;
 
 pub fn wait_counter_evidence(case: WaitCounterCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, mut rows) = rbio_wait_evidence();
@@ -63,29 +53,8 @@ pub fn wait_counter_evidence(case: WaitCounterCase) -> (CollectionDescription, V
 }
 
 /// Controlled native-shaped source coverage, never a live Azure qualification or source-cost receipt.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PoolWaitCounterCase {
-    GeneralPurpose,
-    BusinessCritical,
-    Hyperscale,
-    UnknownTier,
-    VisibilityUnknown,
-    Denied,
-    NativePartial,
-    Empty,
-}
-impl PoolWaitCounterCase {
-    pub const ALL: [Self; 8] = [
-        Self::GeneralPurpose,
-        Self::BusinessCritical,
-        Self::Hyperscale,
-        Self::UnknownTier,
-        Self::VisibilityUnknown,
-        Self::Denied,
-        Self::NativePartial,
-        Self::Empty,
-    ];
-}
+pub use crate::fixture_admission::cases::PoolWaitCounterCase;
+
 pub fn pool_wait_counter_evidence(case: PoolWaitCounterCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (settings, _) = pool_settings_evidence(PoolSettingsCase::Exact);
     let membership = mssql_pool_settings_membership(&settings).unwrap().unwrap();

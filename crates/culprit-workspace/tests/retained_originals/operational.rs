@@ -1,3 +1,4 @@
+use crate::capture_fixtures::ReadOnlyFixture;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
 use culprit_core::{source_id, telemetry::*};
@@ -6,7 +7,6 @@ use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::{EngineId, Roster, coverage::SourceState};
 use culprit_model::{coverage::StateSourceCoverage, error_detail::DeliveryProblem};
 use culprit_protocol::{CollectionTarget, SourcePartition};
-use culprit_workspace::capture_fixtures::ReadOnlyFixture;
 
 fn assert_owner_refusal(error: culprit_model::error::Error, roster: &Roster, engine: EngineId) {
     let expected = roster.require(&engine).unwrap_err();
@@ -15,7 +15,7 @@ fn assert_owner_refusal(error: culprit_model::error::Error, roster: &Roster, eng
 
 #[tokio::test]
 async fn the_cache_archive_reports_the_recorded_child_source() {
-    let (source, rows) = culprit_workspace::capture_fixtures::completed_spills::completed_spill_evidence_cases()
+    let (source, rows) = crate::capture_fixtures::completed_spills::completed_spill_evidence_cases()
         .into_iter()
         .find(|case| case.name == "recorded_spills")
         .unwrap()
@@ -40,8 +40,8 @@ async fn the_cache_archive_reports_the_recorded_child_source() {
 
 #[tokio::test]
 async fn captured_property_reports_keep_their_words_and_require_the_original_owner() {
-    let (source, rows) = culprit_workspace::capture_fixtures::database_properties::database_properties_evidence(
-        culprit_workspace::capture_fixtures::database_properties::DatabasePropertiesCase::Exact,
+    let (source, rows) = crate::capture_fixtures::database_properties::database_properties_evidence(
+        crate::capture_fixtures::database_properties::DatabasePropertiesCase::Exact,
     );
     let archive = ReadOnlyFixture::capture_selected(
         source,
@@ -72,12 +72,12 @@ async fn captured_property_reports_keep_their_words_and_require_the_original_own
 #[tokio::test]
 async fn original_observation_checks_native_dataset_and_siblings_before_admission() {
     use culprit_core::retained_synthesis::checks_synthesis::explanations::original_observation_in;
-    let (cleanup, cleanup_rows) = culprit_workspace::capture_fixtures::cleanup::cleanup_evidence(
-        culprit_workspace::capture_fixtures::cleanup::CleanupCase::LocalSnapshotProtector,
+    let (cleanup, cleanup_rows) = crate::capture_fixtures::cleanup::cleanup_evidence(
+        crate::capture_fixtures::cleanup::CleanupCase::LocalSnapshotProtector,
     );
     assert_eq!(cleanup.observation.snapshot().unwrap().dataset, SnapshotDataset::Cleanup);
-    let (_, memory_rows) = culprit_workspace::capture_fixtures::observations::memory_failure_evidence();
-    let failures = culprit_workspace::capture_fixtures::native_failures::native_failure_evidence_cases();
+    let (_, memory_rows) = crate::capture_fixtures::observations::memory_failure_evidence();
+    let failures = crate::capture_fixtures::native_failures::native_failure_evidence_cases();
     let (mysql, mysql_rows) = failures
         .iter()
         .find(|(source, _)| source.target.engine() == culprit_portable_roster::engine_ids::MYSQL)
@@ -163,11 +163,11 @@ async fn request_and_task_replay_match_across_the_original_and_operational_views
         explain_operational_in, request_memory_in, task_space_in,
     };
     let roster = culprit_portable_roster::builtin_roster();
-    let cases = culprit_workspace::capture_fixtures::task_space::task_space_evidence_cases()
+    let cases = crate::capture_fixtures::task_space::task_space_evidence_cases()
         .into_iter()
         .map(|point| (Kind::TaskSpace, point))
         .chain(
-            culprit_workspace::capture_fixtures::request_memory::request_memory_evidence_cases()
+            crate::capture_fixtures::request_memory::request_memory_evidence_cases()
                 .into_iter()
                 .map(|point| (Kind::RequestMemory, point)),
         );
@@ -212,7 +212,7 @@ async fn standalone_empty_failure_and_memory_reports_are_bound_to_the_original_s
 
     let full = culprit_portable_roster::builtin_roster();
     let excluding = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
-    let (source, rows) = culprit_workspace::capture_fixtures::request_memory::request_memory_evidence_cases()
+    let (source, rows) = crate::capture_fixtures::request_memory::request_memory_evidence_cases()
         .into_iter()
         .find(|(source, rows)| {
             rows.is_empty() && source.observation.snapshot().unwrap().sources[0].state == SourceState::Empty
@@ -285,8 +285,8 @@ async fn standalone_empty_failure_and_memory_reports_are_bound_to_the_original_s
         DeliveryProblem::Integrity.error().detail,
     );
 
-    let (memory, _) = culprit_workspace::capture_fixtures::observations::memory_failure_evidence();
-    let (failure, _) = culprit_workspace::capture_fixtures::native_failures::native_failure_evidence_cases()
+    let (memory, _) = crate::capture_fixtures::observations::memory_failure_evidence();
+    let (failure, _) = crate::capture_fixtures::native_failures::native_failure_evidence_cases()
         .into_iter()
         .find(|(source, _)| source.target.engine() == culprit_portable_roster::engine_ids::MSSQL)
         .unwrap();
@@ -314,9 +314,8 @@ async fn standalone_empty_failure_and_memory_reports_are_bound_to_the_original_s
 
 #[tokio::test]
 async fn scoped_blocking_and_cached_plans_bind_the_original_before_interpretation() {
-    let (source, rows) = culprit_workspace::capture_fixtures::blocking::blocking_evidence(
-        culprit_workspace::capture_fixtures::blocking::BlockingCase::Matched,
-    );
+    let (source, rows) =
+        crate::capture_fixtures::blocking::blocking_evidence(crate::capture_fixtures::blocking::BlockingCase::Matched);
     let activity = ReadOnlyFixture::capture_selected(
         source,
         rows,
@@ -325,8 +324,7 @@ async fn scoped_blocking_and_cached_plans_bind_the_original_before_interpretatio
         &[EvidenceFamily::ActivityObservations],
     )
     .await;
-    let (source, rows) =
-        culprit_workspace::capture_fixtures::object_definitions::object_definition_retained_input_evidence();
+    let (source, rows) = crate::capture_fixtures::object_definitions::object_definition_retained_input_evidence();
     let cached = ReadOnlyFixture::capture_selected_with_budget(
         source,
         rows,
@@ -357,8 +355,7 @@ async fn scoped_blocking_and_cached_plans_bind_the_original_before_interpretatio
 
 #[tokio::test]
 async fn empty_excluded_cached_plan_capture_does_not_return_an_empty_typed_report() {
-    let (mut source, _) =
-        culprit_workspace::capture_fixtures::object_definitions::object_definition_retained_input_evidence();
+    let (mut source, _) = crate::capture_fixtures::object_definitions::object_definition_retained_input_evidence();
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
     snapshot.records = 0;
     snapshot.sources = vec![StateSourceCoverage::observed(source.source.clone(), 0, true)];
@@ -390,8 +387,8 @@ async fn standalone_incident_qualifies_execution_profile_even_without_a_report_o
     use culprit_core::retained_synthesis::checks_synthesis::explanations::{
         IncidentExplanations, original_observation_in,
     };
-    let fixture = culprit_workspace::capture_fixtures::current_execution_profile::current_execution_profile_fixture(
-        culprit_workspace::capture_fixtures::current_execution_profile::ExecutionProfileCase::Observed,
+    let fixture = crate::capture_fixtures::current_execution_profile::current_execution_profile_fixture(
+        crate::capture_fixtures::current_execution_profile::ExecutionProfileCase::Observed,
     );
     let profile = ReadOnlyFixture::capture_selected_with_budget(
         fixture.source,
@@ -446,9 +443,9 @@ async fn standalone_incident_qualifies_execution_profile_even_without_a_report_o
 
 #[tokio::test]
 async fn selected_suspect_pages_keep_their_original_context_and_read_coverage() {
-    use culprit_workspace::capture_fixtures::suspect_pages::SuspectPageHistoryCase;
+    use crate::capture_fixtures::suspect_pages::SuspectPageHistoryCase;
     for (index, case) in SuspectPageHistoryCase::ALL.into_iter().enumerate() {
-        let (source, rows) = culprit_workspace::capture_fixtures::suspect_pages::suspect_page_history_evidence(case);
+        let (source, rows) = crate::capture_fixtures::suspect_pages::suspect_page_history_evidence(case);
         let archive = ReadOnlyFixture::capture_selected(
             source.clone(),
             rows.clone(),
@@ -457,9 +454,7 @@ async fn selected_suspect_pages_keep_their_original_context_and_read_coverage() 
             &[EvidenceFamily::OperationalSamples],
         )
         .await;
-        culprit_workspace::capture_fixtures::suspect_pages::assert_suspect_page_history_capture(
-            &archive, &source, &rows,
-        );
+        crate::capture_fixtures::suspect_pages::assert_suspect_page_history_capture(&archive, &source, &rows);
         assert!(matches!(&source.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) }));
         let selected = culprit_core::retained_synthesis::collected_resources::suspect_pages(&archive).unwrap();
         let kind = culprit_core::LocalCaptureAnalysisKind::Mssql(

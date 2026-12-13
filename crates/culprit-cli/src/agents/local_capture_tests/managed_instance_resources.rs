@@ -1,8 +1,8 @@
 use super::*;
 use culprit_protocol::SourceShutdown;
 use culprit_workspace::LocalCaptureAnalysisKind;
-use culprit_workspace::capture_fixtures::managed_instance_resources::ManagedInstanceResourceCase;
-use culprit_workspace::capture_fixtures::managed_instance_resources::managed_instance_resource_case;
+use culprit_workspace::fixture_admission::cases::ManagedInstanceResourceCase;
+use culprit_workspace::fixture_admission::recorded::managed_instance_resource_case;
 #[tokio::test]
 async fn actual_local_cli_history_analysis_reuses_original_source_without_native_factory_or_file_mutation() {
     for case in ManagedInstanceResourceCase::ALL {

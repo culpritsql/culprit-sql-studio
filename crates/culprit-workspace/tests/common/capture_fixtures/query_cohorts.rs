@@ -16,22 +16,7 @@ use culprit_model::{
 };
 use culprit_protocol::wait_semantics::WaitCaptureState;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum QueryCohortCase {
-    PlanVariation,
-    ConvergedPlans,
-    UnknownCohort,
-    OtherContext,
-    OtherObject,
-    OtherLifetime,
-    OtherOutcome,
-    FutureOutcome,
-    OtherReplica,
-    OtherNativeDimension,
-    MissingPlan,
-    RestrictedStatement,
-    HealthyVariantFamily,
-}
+pub use crate::fixture_admission::cases::QueryCohortCase;
 
 pub fn query_cohort_evidence_cases() -> Vec<(QueryCohortCase, CollectionDescription, Vec<TelemetryRecord>)> {
     use QueryCohortCase::*;

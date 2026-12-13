@@ -1,11 +1,11 @@
 use super::fixture::Fixture;
+use crate::capture_fixtures::page_server_reads::assert_page_server_read_capture;
+use crate::capture_fixtures::page_server_reads::page_server_read_evidence_cases;
 use culprit_core::{page_server_read_report::PageServerReadEntryIdentity, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::coverage::SourceState;
 use culprit_model::identity::NativeIdentity;
 use culprit_protocol::TelemetryStream;
-use culprit_workspace::capture_fixtures::page_server_reads::assert_page_server_read_capture;
-use culprit_workspace::capture_fixtures::page_server_reads::page_server_read_evidence_cases;
 use culprit_workspace::collected_resources;
 
 #[tokio::test]

@@ -465,7 +465,7 @@ fn waits_file_json_keeps_both_sessions_and_existing_native_source_gaps_without_f
 #[test]
 fn saved_waits_file_keeps_measured_waits_and_unavailable_jobs() {
     let h = home("waits-unavailable-jobs");
-    let report = culprit_workspace::capture_fixtures::jobs::saved_waits_with_unavailable_jobs();
+    let report = culprit_workspace::fixture_admission::recorded::saved_waits_with_unavailable_jobs();
     let path = h.0.join("saved-waits.report.json");
     std::fs::write(&path, serde_json::to_vec(&report).unwrap()).unwrap();
 
@@ -488,7 +488,7 @@ async fn cli_and_mcp_publish_the_same_saved_sections_from_the_original() {
     use culprit_core::telemetry::TelemetryRecord;
     use culprit_model::AuthKind;
     use culprit_portable_roster::engine_ids;
-    use culprit_workspace::capture_fixtures::mssql_agent_jobs::{MssqlAgentJobsCase, mssql_agent_jobs_evidence};
+    use culprit_workspace::fixture_admission::{cases::MssqlAgentJobsCase, recorded::mssql_agent_jobs_evidence};
     use culprit_workspace::{AgentAccess, NewConnection, Workspace, reports};
     use serde_json::{Value, json};
     use std::sync::Arc;
@@ -777,7 +777,7 @@ async fn cli_and_mcp_publish_the_same_native_statement_counters_and_denied_sourc
     use culprit_core::telemetry::{StatementCounterSnapshot, TelemetryRecord};
     use culprit_model::{AuthKind, error::ErrorCode};
     use culprit_portable_roster::engine_ids;
-    use culprit_workspace::capture_fixtures::statement_work::statement_outcome_evidence_cases;
+    use culprit_workspace::fixture_admission::recorded::statement_outcome_original;
     use culprit_workspace::{AgentAccess, NewConnection, Workspace, reports};
     use serde_json::{Value, json};
     use std::sync::Arc;
@@ -799,7 +799,7 @@ async fn cli_and_mcp_publish_the_same_native_statement_counters_and_denied_sourc
     snapshot.server.database = "app".into();
     snapshot.workload = None;
     snapshot.observations.clear();
-    let (source, records) = statement_outcome_evidence_cases().into_iter().next().unwrap();
+    let (source, records) = statement_outcome_original();
     let rows = records
         .into_iter()
         .map(|record| {
@@ -855,7 +855,9 @@ async fn cli_and_mcp_publish_query_fragments_with_original_windows_and_no_native
     use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest};
     use culprit_portable_roster::engine_ids;
     use culprit_protocol::{ReferenceCoverage, TelemetryStream};
-    use culprit_workspace::capture_fixtures::queries::{query_runtime_fragment_evidence, query_wait_fragment_evidence};
+    use culprit_workspace::fixture_admission::recorded::{
+        query_wait_fragment_evidence, runtime_fragment_with_missing_mean,
+    };
     use culprit_workspace::{AgentAccess, NewConnection, Workspace, reports};
     use serde_json::{Value, json};
     use std::sync::Arc;
@@ -920,7 +922,7 @@ async fn cli_and_mcp_publish_query_fragments_with_original_windows_and_no_native
     ws.set_agent_access(name, AgentAccess::Stats).unwrap();
     let mut snapshot: SnapshotDraft = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.identity = None;
-    let (source, rows) = query_runtime_fragment_evidence(true);
+    let (source, rows) = runtime_fragment_with_missing_mean();
     let runtime_window = source.query_history().unwrap().interval.clone();
     let runtime = read(source, rows, TelemetryStream::QueryRuntime);
     culprit_core::facts::mssql::set_runtime_fragments(

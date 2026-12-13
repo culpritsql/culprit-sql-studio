@@ -25,14 +25,9 @@ mod tuning;
 async fn query_reconstruction_keeps_native_closure_outcomes_units_and_redacted_payloads_exact() {
     let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
-    let (source, records) = culprit_workspace::capture_fixtures::queries::query_evidence();
-    let recovery = culprit_workspace::capture_fixtures::Recovery::capture(
-        "fixture:test",
-        catalog.digest(),
-        source,
-        records.clone(),
-        90_000,
-    );
+    let (source, records) = crate::capture_fixtures::queries::query_evidence();
+    let recovery =
+        crate::capture_fixtures::Recovery::capture("fixture:test", catalog.digest(), source, records.clone(), 90_000);
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     for batch in &range.manifest().batches {
         let schema = catalog.get(batch.stream).unwrap();
@@ -72,20 +67,15 @@ fn supported_families_declare_distinct_native_streams() {
 async fn inline_grant_payloads_follow_the_typed_inventory_and_conflicting_copied_references_are_rejected() {
     let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
-    let (source, records) = culprit_workspace::capture_fixtures::observations::request_memory_evidence(
+    let (source, records) = crate::capture_fixtures::observations::request_memory_evidence(
         DefinitionPayload::sql_with_grammar(
             "SELECT payload FROM dbo.orders WHERE customer_id=9264",
             roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
         ),
         true,
     );
-    let recovery = culprit_workspace::capture_fixtures::Recovery::capture(
-        "fixture:test",
-        catalog.digest(),
-        source,
-        records.clone(),
-        120_000,
-    );
+    let recovery =
+        crate::capture_fixtures::Recovery::capture("fixture:test", catalog.digest(), source, records.clone(), 120_000);
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     let batch = &range.manifest().batches[0];
     let schema = catalog.get(batch.stream).unwrap();

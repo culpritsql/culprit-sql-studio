@@ -6,73 +6,7 @@ use super::{
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
 use culprit_protocol::SourcePartition;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DatabasePropertiesCase {
-    Exact,
-    AzureCatalogNamespace,
-    CatalogCreatedUnknown,
-    NotInAvailabilityGroup,
-    LocalPrimary,
-    LocalSecondary,
-    NativeLocalRoleNull,
-    LocalRolePermissionDenied,
-    LocalRoleUnsupported,
-    Encrypted,
-    LedgerEnabled,
-    ChangeFeedEnabled,
-    Published,
-    Subscribed,
-    MergePublished,
-    Distributor,
-    AcceleratedRecoveryEnabled,
-    PartiallyContained,
-    AutoShrinkEnabled,
-    BrokerEnabled,
-    Standby,
-    DelayedDurabilityAllowed,
-    DelayedDurabilityForced,
-    ReadOnlyConnection,
-    UnknownValues,
-    NoRecordedCheckDb,
-    UnknownCodes,
-    NativePartial,
-    Denied,
-    NotApplicable,
-}
-impl DatabasePropertiesCase {
-    pub const ALL: [Self; 30] = [
-        Self::Exact,
-        Self::AzureCatalogNamespace,
-        Self::CatalogCreatedUnknown,
-        Self::NotInAvailabilityGroup,
-        Self::LocalPrimary,
-        Self::LocalSecondary,
-        Self::NativeLocalRoleNull,
-        Self::LocalRolePermissionDenied,
-        Self::LocalRoleUnsupported,
-        Self::Encrypted,
-        Self::LedgerEnabled,
-        Self::ChangeFeedEnabled,
-        Self::Published,
-        Self::Subscribed,
-        Self::MergePublished,
-        Self::Distributor,
-        Self::AcceleratedRecoveryEnabled,
-        Self::PartiallyContained,
-        Self::AutoShrinkEnabled,
-        Self::BrokerEnabled,
-        Self::Standby,
-        Self::DelayedDurabilityAllowed,
-        Self::DelayedDurabilityForced,
-        Self::ReadOnlyConnection,
-        Self::UnknownValues,
-        Self::NoRecordedCheckDb,
-        Self::UnknownCodes,
-        Self::NativePartial,
-        Self::Denied,
-        Self::NotApplicable,
-    ];
-}
+pub use crate::fixture_admission::cases::DatabasePropertiesCase;
 
 /// Controlled native-shaped facts share one genuine collection/seal/readback harness; no live support is claimed.
 pub fn database_properties_evidence(case: DatabasePropertiesCase) -> (CollectionDescription, Vec<TelemetryRecord>) {

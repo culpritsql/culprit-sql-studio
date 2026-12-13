@@ -113,7 +113,7 @@ fn selected_window_text_words_only_qualified_jobs_and_original_read_bounds() {
     use culprit_protocol::{
         PublishedResourceSelector, PublishedResourceWindow, WarehouseWindowQuery, WarehouseWindowView,
     };
-    use culprit_workspace::capture_fixtures::jobs::{JobsCase, jobs_evidence};
+    use culprit_workspace::fixture_admission::{cases::JobsCase, recorded::jobs_evidence};
 
     let (source, records) = jobs_evidence(JobsCase::Failed);
     let observed = source.observation.snapshot().unwrap();

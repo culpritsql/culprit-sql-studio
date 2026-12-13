@@ -9,7 +9,7 @@ const FAMILIES: &[EvidenceFamily] = &[EvidenceFamily::QueryWaits];
 
 #[tokio::test]
 async fn authenticated_wait_metadata_preserves_empty_unknown_ignored_and_unavailable_native_evidence() {
-    for (source, records) in culprit_workspace::capture_fixtures::queries::query_wait_evidence_cases() {
+    for (source, records) in crate::capture_fixtures::queries::query_wait_evidence_cases() {
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         fixture.reply_families(FAMILIES, 250);
         let result = fixture.reader().read_capture(&fixture.range, FAMILIES, budget(), None).await.unwrap();
@@ -36,9 +36,9 @@ async fn authenticated_wait_metadata_preserves_empty_unknown_ignored_and_unavail
 
 #[tokio::test]
 async fn a_missing_wait_row_is_a_read_gap_even_with_an_authenticated_enabled_dictionary() {
-    let (mut source, records) = culprit_workspace::capture_fixtures::queries::query_evidence();
+    let (mut source, records) = crate::capture_fixtures::queries::query_evidence();
     let SourceObservation::QueryHistory(history) = &mut source.observation else { panic!() };
-    history.waits = Some(culprit_workspace::capture_fixtures::queries::wait_semantics(WaitCaptureState::Enabled));
+    history.waits = Some(crate::capture_fixtures::queries::wait_semantics(WaitCaptureState::Enabled));
     let fixture = Fixture::new(source.clone(), records).await;
     fixture.replies(vec![vec![]]);
     let result = fixture.reader().read_capture(&fixture.range, FAMILIES, budget(), None).await.unwrap();
@@ -52,9 +52,9 @@ async fn a_missing_wait_row_is_a_read_gap_even_with_an_authenticated_enabled_dic
 
 #[tokio::test]
 async fn a_changed_published_dictionary_cannot_supply_another_meaning_for_the_committed_capture() {
-    let (mut source, records) = culprit_workspace::capture_fixtures::queries::query_evidence();
+    let (mut source, records) = crate::capture_fixtures::queries::query_evidence();
     let SourceObservation::QueryHistory(history) = &mut source.observation else { panic!() };
-    history.waits = Some(culprit_workspace::capture_fixtures::queries::wait_semantics(WaitCaptureState::Enabled));
+    history.waits = Some(crate::capture_fixtures::queries::wait_semantics(WaitCaptureState::Enabled));
     history.waits.as_mut().unwrap().coverage = WaitCaptureCoverage::Unverified;
     for changes_coverage in [false, true] {
         let mut fixture = Fixture::new(source.clone(), records.clone()).await;

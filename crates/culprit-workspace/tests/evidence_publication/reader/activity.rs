@@ -7,8 +7,8 @@ use serde_json::{Map, Value, json};
 async fn original_activity_metadata_reconstructs_exactly_with_independent_coverage_and_payload_references() {
     let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
-    for (source, records) in culprit_workspace::capture_fixtures::activity::activity_evidence_cases() {
-        let recovery = culprit_workspace::capture_fixtures::Recovery::capture(
+    for (source, records) in crate::capture_fixtures::activity::activity_evidence_cases() {
+        let recovery = crate::capture_fixtures::Recovery::capture(
             "fixture:test",
             catalog.digest(),
             source.clone(),
@@ -52,8 +52,8 @@ async fn original_activity_metadata_reconstructs_exactly_with_independent_covera
 async fn activity_payload_inventory_rejects_duplicate_mislocated_and_conflicting_references() {
     let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
-    let (source, records) = culprit_workspace::capture_fixtures::activity::activity_evidence_cases().remove(0);
-    let recovery = culprit_workspace::capture_fixtures::Recovery::capture(
+    let (source, records) = crate::capture_fixtures::activity::activity_evidence_cases().remove(0);
+    let recovery = crate::capture_fixtures::Recovery::capture(
         "fixture:test",
         catalog.digest(),
         source.clone(),
@@ -100,10 +100,10 @@ async fn activity_payload_inventory_rejects_duplicate_mislocated_and_conflicting
 async fn a_truncated_activity_statement_stays_recovery_required_instead_of_becoming_a_complete_original() {
     let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
-    let (mut source, mut records) = culprit_workspace::capture_fixtures::activity::activity_evidence_cases().remove(0);
+    let (mut source, mut records) = crate::capture_fixtures::activity::activity_evidence_cases().remove(0);
     let TelemetryRecord::Activity(row) = &mut records[0] else { panic!() };
     row.statement = DefinitionPayload::sql_with_grammar(
-        &culprit_workspace::capture_fixtures::compilation_definitions::short_unicode_select(),
+        &crate::capture_fixtures::compilation_definitions::short_unicode_select(),
         roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
     );
     records.truncate(1);
@@ -111,7 +111,7 @@ async fn a_truncated_activity_statement_stays_recovery_required_instead_of_becom
     snapshot.native_rows = 1;
     snapshot.observations = 1;
     snapshot.coverage.records = 1;
-    let recovery = culprit_workspace::capture_fixtures::Recovery::capture(
+    let recovery = crate::capture_fixtures::Recovery::capture(
         "fixture:test",
         catalog.digest(),
         source.clone(),

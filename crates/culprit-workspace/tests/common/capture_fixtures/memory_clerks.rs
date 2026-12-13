@@ -10,27 +10,7 @@ use culprit_model::{
 };
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MemoryClerkCase {
-    SharedInstance,
-    Exact,
-    MeasuredZero,
-    Unreported,
-    NativePartial,
-    UnqualifiedMember,
-    Denied,
-}
-impl MemoryClerkCase {
-    pub const ALL: [Self; 7] = [
-        Self::SharedInstance,
-        Self::Exact,
-        Self::MeasuredZero,
-        Self::Unreported,
-        Self::NativePartial,
-        Self::UnqualifiedMember,
-        Self::Denied,
-    ];
-}
+pub use crate::fixture_admission::cases::MemoryClerkCase;
 
 /// SharedInstance matches the current native acquisition route. Database-target cases are controlled model
 /// conformance inputs; they do not claim an ordinary database scan or acquisition supports clerk collection.

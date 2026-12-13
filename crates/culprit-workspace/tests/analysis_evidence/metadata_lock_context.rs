@@ -1,3 +1,5 @@
+use crate::capture_fixtures::mysql_metadata_context::MetadataLockContextCase as Case;
+use crate::capture_fixtures::mysql_metadata_context::metadata_lock_context_evidence;
 use culprit_core::analysis::focused_blocking::*;
 use culprit_core::{reports::blocking_report::BlockingReport, telemetry::*};
 use culprit_model::{
@@ -6,8 +8,6 @@ use culprit_model::{
     plan::digest,
 };
 use culprit_protocol::SourcePartition;
-use culprit_workspace::capture_fixtures::mysql_metadata_context::MetadataLockContextCase as Case;
-use culprit_workspace::capture_fixtures::mysql_metadata_context::metadata_lock_context_evidence;
 fn inspect(case: Case, complete: bool) -> BlockingReport {
     let (source, records) = metadata_lock_context_evidence(case);
     let rows = records

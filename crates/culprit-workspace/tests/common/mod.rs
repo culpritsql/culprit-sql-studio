@@ -1,5 +1,7 @@
 //! Controlled originals used only by the Workspace integration binary.
 
+pub mod capture_fixtures;
+use crate::capture_fixtures::{Recovery, fixture};
 use culprit_core::telemetry::*;
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -7,7 +9,6 @@ use culprit_model::{
     native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
 };
 use culprit_protocol::{CollectionTarget, wait_semantics::WaitCounterObservation};
-use culprit_workspace::capture_fixtures::{Recovery, fixture};
 #[cfg(feature = "adapter-conformance")]
 pub(crate) mod adapter;
 #[cfg(feature = "collector")]

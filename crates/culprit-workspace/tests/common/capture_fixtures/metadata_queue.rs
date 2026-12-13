@@ -13,25 +13,8 @@ use culprit_model::{
 use culprit_postgres_knowledge::relation_locks::{PostgresLockBlocker, PostgresLockPoint};
 use culprit_protocol::ActivityWaitOwner;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MetadataQueueCase {
-    Observed,
-    MissingSql,
-    IdleHolder,
-    DifferentRelation,
-    DifferentPoint,
-    UnknownMode,
-    MixedMode,
-    ParallelGroup,
-    LockPrefix,
-    OwnerPrefix,
-    ReusedOwner,
-    RequestChanged,
-    PermissionLimited,
-    UnverifiedOriginal,
-    PreparedOwner,
-    NoNativeDetails,
-}
+pub use crate::fixture_admission::cases::MetadataQueueCase;
+
 pub fn metadata_queue_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
     use MetadataQueueCase::*;
     [

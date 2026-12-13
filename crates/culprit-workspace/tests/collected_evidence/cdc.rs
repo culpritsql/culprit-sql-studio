@@ -1,9 +1,9 @@
 use super::*;
+use crate::capture_fixtures::assert_operational_capture;
+use crate::capture_fixtures::cdc::CdcCase;
+use crate::capture_fixtures::cdc::cdc_evidence;
 use culprit_model::CaptureIdentity;
 use culprit_protocol::{CollectionTarget, SourcePartition};
-use culprit_workspace::capture_fixtures::assert_operational_capture;
-use culprit_workspace::capture_fixtures::cdc::CdcCase;
-use culprit_workspace::capture_fixtures::cdc::cdc_evidence;
 use culprit_workspace::collected_resources;
 #[tokio::test]
 async fn cdc_originals_keep_all_native_outcomes_and_one_canonical_explanation_without_recovery() {

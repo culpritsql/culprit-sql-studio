@@ -1,6 +1,8 @@
 //! The actual shared Operational acquisition shape reaches a normal saved report through the existing owners.
 
 use super::*;
+use crate::capture_fixtures::memory_clerks::MemoryClerkCase;
+use crate::capture_fixtures::memory_clerks::memory_clerk_evidence;
 use culprit_core::Report;
 use culprit_model::{
     coverage::{SourceState, StateSourceCoverage},
@@ -11,8 +13,6 @@ use culprit_model::{
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{CollectionTarget, ObservationReadContext, SourcePartition, SourceShutdown};
 use culprit_workspace::LocalMemoryClerks;
-use culprit_workspace::capture_fixtures::memory_clerks::MemoryClerkCase;
-use culprit_workspace::capture_fixtures::memory_clerks::memory_clerk_evidence;
 
 async fn capture(partial: bool) -> Captured {
     let (mut source, rows) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);

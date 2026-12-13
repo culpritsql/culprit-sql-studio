@@ -8,72 +8,16 @@ use super::{
     TimescaleJobViewState, TimescaleJobsMetadata, TimescaleMaterialization, TimescaleMaterializationObjective,
     TimescaleRelationLabel, TimescaleReportedJobProcedure, TimescaleReportedJobState,
 };
+pub use crate::fixture_admission::cases::JobsCase;
 use culprit_model::{DatabaseIdentity, ErrorCode};
 use culprit_model::{
     coverage::StateSourceCoverage, error_detail::CollectionStop, identity::NativeIdentity, plan::digest,
     time::SourceContinuity,
 };
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition};
-#[derive(Clone, Copy, Debug)]
-pub enum JobsCase {
-    Failed,
-    Running,
-    Unfinished,
-    ErrorsOnly,
-    DuplicateState,
-    OwnerFilteredEmpty,
-    Empty,
-    Unavailable,
-    ExtensionMissing,
-    Limited,
-    AggregateConfiguration,
-    AggregateNameMatchesCurrentJob,
-    MaterializationDeadline,
-}
-impl JobsCase {
-    pub const ALL: &[Self] = &[
-        Self::Failed,
-        Self::Running,
-        Self::Unfinished,
-        Self::ErrorsOnly,
-        Self::DuplicateState,
-        Self::OwnerFilteredEmpty,
-        Self::Empty,
-        Self::Unavailable,
-        Self::ExtensionMissing,
-        Self::Limited,
-        Self::AggregateConfiguration,
-        Self::AggregateNameMatchesCurrentJob,
-        Self::MaterializationDeadline,
-    ];
-}
+
 pub fn jobs_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
     JobsCase::ALL.iter().copied().map(jobs_evidence).collect()
-}
-
-/// A checked scan retains the same-owner original as evidence while marking its Jobs interpretation unavailable.
-pub fn saved_waits_with_unavailable_jobs() -> culprit_core::Report {
-    let recorded: culprit_core::Report =
-        serde_json::from_str(include_str!("../../../../../fixtures/pg-demo.report.json")).unwrap();
-    let mut snapshot = recorded.snapshot;
-    let (source, records) = jobs_evidence(JobsCase::Failed);
-    let observations = records
-        .into_iter()
-        .map(|record| {
-            let TelemetryRecord::Operational(row) = record else { panic!("native Jobs observation") };
-            row
-        })
-        .collect();
-    let read = culprit_core::facts::EngineFact::jobs_from_source(&source, observations, true).unwrap();
-    assert!(read.is_valid_jobs_read());
-    snapshot.set_jobs_fact(Some(read));
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
-    let owner = roster.require(&snapshot.server.engine).unwrap();
-    let report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
-    assert!(report.sections.job_history().is_none());
-    assert_eq!(report.sections.jobs().unwrap().header.status, culprit_model::SectionStatus::Unavailable);
-    assert!(report.snapshot.waits.iter().any(|wait| wait.wait_ms.is_some_and(|ms| ms > 0.0)));
-    report
 }
 
 pub fn jobs_evidence(case: JobsCase) -> (CollectionDescription, Vec<TelemetryRecord>) {

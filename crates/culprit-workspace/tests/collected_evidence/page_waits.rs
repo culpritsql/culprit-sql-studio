@@ -1,4 +1,6 @@
 use super::fixture::Fixture;
+use crate::capture_fixtures::page_waits::page_wait_evidence_cases;
+use crate::capture_fixtures::page_waits::shared_page_wait_evidence_cases;
 use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
@@ -12,8 +14,6 @@ use culprit_model::{
 };
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{ActivityWaitOwner, CollectionTarget, SourcePartition, TelemetryStream};
-use culprit_workspace::capture_fixtures::page_waits::page_wait_evidence_cases;
-use culprit_workspace::capture_fixtures::page_waits::shared_page_wait_evidence_cases;
 use culprit_workspace::collected_resources;
 
 mod participation;

@@ -1,11 +1,11 @@
 use super::*;
+use crate::capture_fixtures::table_memory::TableMemoryCase;
+use crate::capture_fixtures::table_memory::table_memory_evidence;
 use culprit_core::Report;
 use culprit_core::reports::mssql::TableMemoryReport;
 use culprit_model::{coverage::SourceState, identity::DatabaseLocation};
 use culprit_protocol::{CollectionTarget, SourcePartition, SourceShutdown};
 use culprit_workspace::LocalSnapshotAnalysis;
-use culprit_workspace::capture_fixtures::table_memory::TableMemoryCase;
-use culprit_workspace::capture_fixtures::table_memory::table_memory_evidence;
 async fn analyze(captured: &Captured) -> LocalSnapshotAnalysis {
     let result = captured
         .analyze(LocalCaptureAnalysisKind::Mssql(

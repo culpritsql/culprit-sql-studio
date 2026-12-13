@@ -80,7 +80,7 @@ async fn s3_recovery_clickhouse_delivery_and_restart() {
         .unwrap(),
     );
     let client = ingestion.query_transport();
-    let (mut manifest, row) = culprit_workspace::capture_fixtures::fixture();
+    let (mut manifest, row) = crate::capture_fixtures::fixture();
     manifest.contract = culprit_evidence::delivery::contract::Contract::new(
         "s3-clickhouse".into(),
         "shard-0".into(),

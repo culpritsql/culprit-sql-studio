@@ -5,6 +5,7 @@ pub(crate) mod query_helpers;
 use async_trait::async_trait;
 use culprit_core::evidence::CommittedRange;
 
+use crate::capture_fixtures::Recovery;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::test_support::Blobs;
 use culprit_evidence::delivery::recovery::reopen;
@@ -16,7 +17,6 @@ use culprit_store_adx::client::QueryTransport;
 use culprit_store_adx::deployment::DeploymentAssets;
 use culprit_store_adx::response::Column;
 use culprit_store_adx::response::QueryTable;
-use culprit_workspace::capture_fixtures::Recovery;
 use culprit_workspace::collector::delivery::sink::*;
 use serde_json::{Value, json};
 use std::{
@@ -228,7 +228,7 @@ async fn functional_contract_and_canonical_sets() {
         emulator.ingest("CulpritResourceSamplesV2", bytes);
     }
     assert_eq!(emulator.count("CulpritResourceSamplesV2Rows", &first.range, false).await, 1);
-    let (manifest, mut row) = culprit_workspace::capture_fixtures::fixture();
+    let (manifest, mut row) = crate::capture_fixtures::fixture();
     let TelemetryRecord::ResourceSample(culprit_core::telemetry::ResourceSampleRecord::Portable(sample)) =
         &mut row.record
     else {
@@ -250,7 +250,7 @@ async fn functional_contract_and_canonical_sets() {
     let [(source, records), partial, (mut empty_source, empty_records), unavailable]: [(
         CollectionDescription,
         Vec<TelemetryRecord>,
-    ); 4] = culprit_workspace::capture_fixtures::activity::activity_evidence_cases().try_into().unwrap();
+    ); 4] = crate::capture_fixtures::activity::activity_evidence_cases().try_into().unwrap();
     let expected_active = records.len() as u64;
     let active =
         Scenario::new(Recovery::capture("adx:test", catalog.digest(), source, records, 4), emulator.clone()).await;
@@ -360,32 +360,26 @@ async fn provider_incident_readback(emulator: &Arc<Emulator>, catalog: &SchemaCa
     use culprit_evidence::analytical::indexes::ProjectionIndexes;
 
     let cases = [
-        culprit_workspace::capture_fixtures::clickhouse::clickhouse_archive_capture(),
-        culprit_workspace::capture_fixtures::galera::galera_evidence(
-            culprit_workspace::capture_fixtures::galera::GaleraCase::NonPrimary,
+        crate::capture_fixtures::clickhouse::clickhouse_archive_capture(),
+        crate::capture_fixtures::galera::galera_evidence(crate::capture_fixtures::galera::GaleraCase::NonPrimary),
+        crate::capture_fixtures::galera::galera_evidence(crate::capture_fixtures::galera::GaleraCase::Disconnected),
+        crate::capture_fixtures::diagnostic_originals::ysql_storage_wait_evidence(),
+        crate::capture_fixtures::jobs::jobs_evidence(crate::capture_fixtures::jobs::JobsCase::MaterializationDeadline),
+        crate::capture_fixtures::group_replication::group_replication_evidence(
+            crate::capture_fixtures::group_replication::GroupReplicationCase::MemberError,
         ),
-        culprit_workspace::capture_fixtures::galera::galera_evidence(
-            culprit_workspace::capture_fixtures::galera::GaleraCase::Disconnected,
-        ),
-        culprit_workspace::capture_fixtures::diagnostic_originals::ysql_storage_wait_evidence(),
-        culprit_workspace::capture_fixtures::jobs::jobs_evidence(
-            culprit_workspace::capture_fixtures::jobs::JobsCase::MaterializationDeadline,
-        ),
-        culprit_workspace::capture_fixtures::group_replication::group_replication_evidence(
-            culprit_workspace::capture_fixtures::group_replication::GroupReplicationCase::MemberError,
-        ),
-        culprit_workspace::capture_fixtures::group_replication::group_replication_evidence(
-            culprit_workspace::capture_fixtures::group_replication::GroupReplicationCase::Unreachable,
+        crate::capture_fixtures::group_replication::group_replication_evidence(
+            crate::capture_fixtures::group_replication::GroupReplicationCase::Unreachable,
         ),
     ];
     let samples = cases
         .into_iter()
-        .chain(culprit_workspace::capture_fixtures::mysql_digest::mysql_digest_windows())
+        .chain(crate::capture_fixtures::mysql_digest::mysql_digest_windows())
         .map(|case| (EvidenceFamily::OperationalSamples, case))
         .chain([(
             EvidenceFamily::ReplicationSamples,
-            culprit_workspace::capture_fixtures::replication::replication_evidence(
-                culprit_workspace::capture_fixtures::replication::ReplicationCase::MySqlPurgedGtids,
+            crate::capture_fixtures::replication::replication_evidence(
+                crate::capture_fixtures::replication::ReplicationCase::MySqlPurgedGtids,
             ),
         )]);
     for (index, (family, (source, records))) in samples.enumerate() {
@@ -402,9 +396,9 @@ async fn provider_incident_readback(emulator: &Arc<Emulator>, catalog: &SchemaCa
         let capture =
             reader.read_capture(&scenario.range, &[family], EvidenceReadBudget::default(), None).await.unwrap();
         if family == EvidenceFamily::ReplicationSamples {
-            culprit_workspace::capture_fixtures::replication::assert_replication_capture(&capture, &source, &records);
+            crate::capture_fixtures::replication::assert_replication_capture(&capture, &source, &records);
         } else {
-            culprit_workspace::capture_fixtures::assert_operational_capture(&capture, &source, &records);
+            crate::capture_fixtures::assert_operational_capture(&capture, &source, &records);
         }
     }
 }

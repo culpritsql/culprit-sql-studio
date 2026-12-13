@@ -1,6 +1,6 @@
 use super::*;
 use culprit_model::error_detail::CollectionStop;
-use culprit_workspace::capture_fixtures::hyperscale_log_components::hyperscale_log_component_evidence_cases;
+use culprit_workspace::fixture_admission::recorded::hyperscale_log_component_evidence_cases;
 
 #[test]
 fn component_attachment_requires_exactly_one_explicit_original_and_a_local_outbox() {

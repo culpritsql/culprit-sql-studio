@@ -1,10 +1,10 @@
+use crate::capture_fixtures::managed_instance_resources::ManagedInstanceResourceCase;
+use crate::capture_fixtures::managed_instance_resources::managed_instance_resource_case;
 use culprit_core::analysis::managed_instance_resources::{ManagedInstanceResourceEvidence, explain};
 use culprit_core::telemetry::*;
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::{coverage::SourceState, t};
 use culprit_protocol::{CollectionTarget, SampleHistoryHeader};
-use culprit_workspace::capture_fixtures::managed_instance_resources::ManagedInstanceResourceCase;
-use culprit_workspace::capture_fixtures::managed_instance_resources::managed_instance_resource_case;
 fn rows(records: Vec<TelemetryRecord>) -> Vec<MssqlManagedInstanceResourceSample> {
     records
         .into_iter()

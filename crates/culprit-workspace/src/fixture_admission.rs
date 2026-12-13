@@ -1,10 +1,31 @@
 //! Test-only admission and plan construction shared by both Workspace test targets.
+pub mod cases;
+pub mod recorded;
+use culprit_core::telemetry::{CollectionDescription, NativeRange, ObservationReferences, TelemetryRecord};
 use culprit_plans::PlanReadError;
+use culprit_protocol::ReferenceCoverage;
 use std::sync::OnceLock;
 
 use culprit_core::{Report, ResolvedReport, ResolvedSnapshot, SnapshotDraft as Snapshot, engines::PlanView};
 use culprit_model::{EngineId, ResolvedEngine, Roster};
 use culprit_portable_roster::BuiltinPlan as Plan;
+
+pub struct NativeCases;
+
+impl culprit_evidence::analytical::test_support::retained::FixtureBinding for NativeCases {
+    type Domain = NativeRange;
+
+    fn owner(id: &culprit_model::EngineId) -> culprit_model::ResolvedEngine {
+        culprit_portable_roster::builtin_subset(std::slice::from_ref(id)).unwrap().require(id).unwrap()
+    }
+
+    fn references(source: &CollectionDescription, records: &[TelemetryRecord]) -> ReferenceCoverage {
+        records.iter().collect::<ObservationReferences>().coverage(true, Some(source))
+    }
+}
+
+pub type ReadOnlyFixture = culprit_evidence::analytical::test_support::read_only::ReadOnlyFixture<NativeCases>;
+pub type Recovery = culprit_evidence::analytical::test_support::retained::Recovery<NativeCases>;
 
 pub fn fixture_roster() -> &'static Roster {
     static ROSTER: OnceLock<Roster> = OnceLock::new();

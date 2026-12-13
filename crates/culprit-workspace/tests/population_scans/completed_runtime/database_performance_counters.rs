@@ -1,6 +1,10 @@
 //! Original database counter populations attach after the one native scan owner settles; no counter query is added.
 
 use super::*;
+use crate::capture_fixtures::performance_counters::PerformanceCounterCase;
+use crate::capture_fixtures::performance_counters::database::DatabasePerformanceCounterCase as Case;
+use crate::capture_fixtures::performance_counters::database::database_performance_counter_evidence;
+use crate::capture_fixtures::performance_counters::performance_counter_evidence;
 use culprit_core::{PerformanceCounterPopulation as Population, PerformanceCounterReport, Report};
 use culprit_model::{
     coverage::SourceState,
@@ -10,10 +14,6 @@ use culprit_model::{
 };
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{CollectionTarget, SourcePartition, SourceShutdown};
-use culprit_workspace::capture_fixtures::performance_counters::PerformanceCounterCase;
-use culprit_workspace::capture_fixtures::performance_counters::database::DatabasePerformanceCounterCase as Case;
-use culprit_workspace::capture_fixtures::performance_counters::database::database_performance_counter_evidence;
-use culprit_workspace::capture_fixtures::performance_counters::performance_counter_evidence;
 
 fn with_shared_counters() -> PopulationSnapshots {
     let mut batch = snapshots();
@@ -350,8 +350,8 @@ async fn cancelled_local_verification_or_foreign_capture_receipt_cannot_open_the
 
 #[tokio::test]
 async fn saved_common_inputs_replay_independently_of_selected_database_counters_and_withdraw_on_sharing() {
-    use culprit_workspace::capture_fixtures::performance_counters::common::CommonPerformanceCounterCase;
-    use culprit_workspace::capture_fixtures::performance_counters::common::common_performance_counter_evidence;
+    use crate::capture_fixtures::performance_counters::common::CommonPerformanceCounterCase;
+    use crate::capture_fixtures::performance_counters::common::common_performance_counter_evidence;
     let (source, rows) = database_performance_counter_evidence(Case::Exact);
     let captured = Captured::from_source("shop", source, rows).await;
     let mut batch = with_shared_counters();

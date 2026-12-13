@@ -8,10 +8,10 @@ use culprit_protocol::TelemetryStream;
 #[tokio::test]
 async fn gold_typed_details_developer_columns_and_partial_shared_originals_use_the_existing_proof_projection() {
     let catalog = culprit_store_adx::catalog::SchemaCatalog::new().unwrap();
-    let cases = culprit_workspace::capture_fixtures::derived_diagnoses::derived_diagnosis_evidence_cases();
+    let cases = crate::capture_fixtures::derived_diagnoses::derived_diagnosis_evidence_cases();
     assert_eq!(cases.len(), 3);
     for (source, records) in cases {
-        let recovery = culprit_workspace::capture_fixtures::Recovery::capture(
+        let recovery = crate::capture_fixtures::Recovery::capture(
             "adx:gold-test",
             catalog.digest(),
             source.clone(),
@@ -30,7 +30,7 @@ async fn gold_typed_details_developer_columns_and_partial_shared_originals_use_t
             let returned = schema.columns().iter().map(|column| wire[&column.name].clone()).collect::<Vec<_>>();
             assert_eq!(schema.returned_digest(&returned).unwrap(), projection::digest(&values).unwrap());
             let logical = schema.logical_values(&returned).unwrap();
-            culprit_workspace::capture_fixtures::derived_diagnoses::assert_derived_projection(&logical, &row.record);
+            crate::capture_fixtures::derived_diagnoses::assert_derived_projection(&logical, &row.record);
             let column = schema.columns().iter().position(|column| column.name == "Details").unwrap();
             let mut altered = returned.clone();
             altered[column] = json!("{}");

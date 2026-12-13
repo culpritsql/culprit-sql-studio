@@ -438,13 +438,13 @@ async fn analyze_capture_on_stats_redacts_blocking_sql_and_identities_and_refuse
     use culprit_model::plan::{ActivityClient, DefinitionPayload};
     use culprit_protocol::SourceShutdown;
     use culprit_workspace::OutboxCaptureReader;
-    use culprit_workspace::capture_fixtures::{
-        blocking::blocking_evidence_with_backend_context,
-        session_census::{SessionCensusCase, session_census_evidence},
-    };
     use culprit_workspace::collector::{
         analytical::test_support::LocalCaptureFixture,
         outbox::{CaptureRoute, CompletedCaptureBudget},
+    };
+    use culprit_workspace::fixture_admission::{
+        cases::SessionCensusCase,
+        recorded::{blocking_evidence_with_backend_context, session_census_evidence},
     };
 
     // 1. Blocking capture carrying raw SQL, client PII, database, and actor keys MUST be masked on Stats.
@@ -599,13 +599,13 @@ async fn analyze_capture_on_stats_redacts_blocking_sql_and_identities_and_refuse
 async fn analyze_capture_checks_grant_before_lookup_requires_token_on_stats_and_masks_blocking_prose_and_refs() {
     use culprit_protocol::SourceShutdown;
     use culprit_workspace::OutboxCaptureReader;
-    use culprit_workspace::capture_fixtures::{
-        jobs::{JobsCase, jobs_evidence},
-        metadata_queue::{MetadataQueueCase, metadata_queue_evidence},
-    };
     use culprit_workspace::collector::{
         analytical::test_support::LocalCaptureFixture,
         outbox::{CaptureRoute, CompletedCaptureBudget},
+    };
+    use culprit_workspace::fixture_admission::{
+        cases::{JobsCase, MetadataQueueCase},
+        recorded::{jobs_evidence, metadata_queue_evidence},
     };
 
     struct CountingOutboxReader {

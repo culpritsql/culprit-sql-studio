@@ -2,9 +2,9 @@ use culprit_core::analysis::transaction_metadata::{SlruOriginal, explain};
 use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest, time::ObservationBounds};
 use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition};
 
+use crate::capture_fixtures::transaction_metadata::TransactionMetadataSlruCase as Case;
 use culprit_core::telemetry::*;
 use culprit_model::{MeasurementScope, coverage::SourceState};
-use culprit_workspace::capture_fixtures::transaction_metadata::TransactionMetadataSlruCase as Case;
 struct Original {
     source: CollectionDescription,
     row: ExportedRecord,
@@ -30,11 +30,11 @@ fn original(source: CollectionDescription, records: Vec<TelemetryRecord>, id: &s
     Original { source, row, reference }
 }
 fn pair(case: Case) -> (TransactionMetadataAnswer, Original, Original) {
-    let input = culprit_workspace::capture_fixtures::transaction_metadata::transaction_metadata_original(
+    let input = crate::capture_fixtures::transaction_metadata::transaction_metadata_original(
         TransactionMetadataWait::Subtransaction,
     );
     let [(source, rows), (after_source, after_rows)] =
-        culprit_workspace::capture_fixtures::transaction_metadata::transaction_metadata_slru_pair(
+        crate::capture_fixtures::transaction_metadata::transaction_metadata_slru_pair(
             &input.focus,
             &input.execution,
             case,

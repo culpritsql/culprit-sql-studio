@@ -1,7 +1,7 @@
 use super::*;
 use culprit_workspace::LocalCaptureAnalysisKind;
-use culprit_workspace::capture_fixtures::cdc::CdcCase;
-use culprit_workspace::capture_fixtures::cdc::cdc_evidence;
+use culprit_workspace::fixture_admission::cases::CdcCase;
+use culprit_workspace::fixture_admission::recorded::cdc_evidence;
 #[tokio::test]
 async fn cdc_local_mcp_action_reuses_original_native_outcomes_without_source_calls_or_private_payloads() {
     for case in CdcCase::ALL {

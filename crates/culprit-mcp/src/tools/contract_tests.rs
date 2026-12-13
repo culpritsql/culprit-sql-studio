@@ -424,7 +424,7 @@ fn save_postgres_waits(host: &Host, report: &Report) -> (CulpritMcp, JsonObject)
 #[tokio::test]
 async fn saved_waits_publishes_measured_waits_with_unavailable_jobs() {
     let host = Host::new();
-    let mut report = culprit_workspace::capture_fixtures::jobs::saved_waits_with_unavailable_jobs();
+    let mut report = culprit_workspace::fixture_admission::recorded::saved_waits_with_unavailable_jobs();
     let (server, args) = save_postgres_waits(&host, &report);
     let reply = server.handle("contract", "waits", args.clone()).await;
     let available_waits = body(&reply);
@@ -456,7 +456,7 @@ async fn saved_waits_rechecks_grant_and_route_after_projection() {
 
     for revoke_grant in [true, false] {
         let host = Host::new();
-        let report = culprit_workspace::capture_fixtures::jobs::saved_waits_with_unavailable_jobs();
+        let report = culprit_workspace::fixture_admission::recorded::saved_waits_with_unavailable_jobs();
         let (mut server, args) = save_postgres_waits(&host, &report);
         let connection = args["connection"].as_str().unwrap();
         let visible = server.handle("contract", "waits", args.clone()).await;

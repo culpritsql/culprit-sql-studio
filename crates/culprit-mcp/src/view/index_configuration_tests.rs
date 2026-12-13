@@ -1,8 +1,8 @@
 use super::*;
 use culprit_core::telemetry::*;
 use culprit_model::coverage::SourceState;
-use culprit_workspace::capture_fixtures::index_configuration::IndexConfigurationCase;
-use culprit_workspace::capture_fixtures::index_configuration::index_configuration_evidence;
+use culprit_workspace::fixture_admission::cases::IndexConfigurationCase;
+use culprit_workspace::fixture_admission::recorded::index_configuration_evidence;
 use culprit_workspace::reports::fixtures::ReportFixture;
 fn scan(case: IndexConfigurationCase) -> Report {
     let mut report: Report = serde_json::from_str(include_str!(concat!(

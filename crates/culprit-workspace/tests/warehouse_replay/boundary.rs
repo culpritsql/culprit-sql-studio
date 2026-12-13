@@ -2,6 +2,8 @@ use super::*;
 use culprit_auth::{BearerTokenProvider, CredentialResolver, DatabaseTokenProvider, PasswordCredential};
 use culprit_model::error::Result;
 
+use crate::capture_fixtures::ReadOnlyFixture;
+use crate::capture_fixtures::instance_resources::InstanceResourceCase;
 use culprit_evidence::analytical::ProjectionCatalog;
 use culprit_evidence::analytical::read_store::AnalyticalReadPage;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
@@ -10,8 +12,6 @@ use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_warehouse::recovery_config::{RecoveryConfig, RecoveryOptions};
-use culprit_workspace::capture_fixtures::ReadOnlyFixture;
-use culprit_workspace::capture_fixtures::instance_resources::InstanceResourceCase;
 use std::{
     collections::BTreeMap,
     sync::{
@@ -108,9 +108,8 @@ fn configured_read_service(
 
 #[tokio::test]
 async fn independent_read_runtime_uses_named_credentials_without_a_collector_or_source_factory() {
-    let (source, rows) = culprit_workspace::capture_fixtures::instance_resources::instance_resource_evidence(
-        InstanceResourceCase::Exact,
-    );
+    let (source, rows) =
+        crate::capture_fixtures::instance_resources::instance_resource_evidence(InstanceResourceCase::Exact);
     let fixture = ReadOnlyFixture::capture(source.clone(), rows).await;
     let (service, credentials) = configured_read_service(&fixture, fixture.store.clone());
     assert_eq!(*credentials.0.lock().unwrap(), ["archive-identity", "warehouse-identity"]);
@@ -213,9 +212,8 @@ impl AnalyticalReadStore for CancelFinalRows {
     }
 }
 async fn cancel_completed_rows(fail_after_response: bool) -> culprit_model::error::Error {
-    let (source, rows) = culprit_workspace::capture_fixtures::instance_resources::instance_resource_evidence(
-        InstanceResourceCase::Exact,
-    );
+    let (source, rows) =
+        crate::capture_fixtures::instance_resources::instance_resource_evidence(InstanceResourceCase::Exact);
     let fixture = ReadOnlyFixture::capture(source, rows).await;
     let batch = fixture
         .manifest

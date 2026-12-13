@@ -19,60 +19,7 @@ use culprit_model::{
 };
 use culprit_protocol::{NativeReadContext, SourcePartition};
 
-#[derive(Clone, Copy, Debug)]
-pub enum ReplicationCase {
-    PostgresSender,
-    PostgresStandbyPaused,
-    PostgresStandbyRequested,
-    PostgresSlots,
-    PostgresLegacySlot,
-    MySqlChannel,
-    MySqlPurgedGtids,
-    MariaDbChannel,
-    MssqlAvailabilityGroup,
-    MssqlGeoLink,
-    MssqlHyperscale,
-    MssqlHyperscaleNulls,
-    MssqlHyperscalePartial,
-    MssqlHyperscaleUnavailable,
-    MssqlAzureLocalState,
-    MssqlAzureLocalNulls,
-    MssqlAzureLocalUnavailable,
-    MssqlAzureLocalAndTopology,
-    Partial,
-    Empty,
-    Unavailable,
-    NotApplicable,
-    UnqualifiedOwner,
-}
-
-impl ReplicationCase {
-    pub const ALL: &[Self] = &[
-        Self::PostgresSender,
-        Self::PostgresStandbyPaused,
-        Self::PostgresStandbyRequested,
-        Self::PostgresSlots,
-        Self::PostgresLegacySlot,
-        Self::MySqlChannel,
-        Self::MySqlPurgedGtids,
-        Self::MariaDbChannel,
-        Self::MssqlAvailabilityGroup,
-        Self::MssqlGeoLink,
-        Self::MssqlHyperscale,
-        Self::MssqlHyperscaleNulls,
-        Self::MssqlHyperscalePartial,
-        Self::MssqlHyperscaleUnavailable,
-        Self::MssqlAzureLocalState,
-        Self::MssqlAzureLocalNulls,
-        Self::MssqlAzureLocalUnavailable,
-        Self::MssqlAzureLocalAndTopology,
-        Self::Partial,
-        Self::Empty,
-        Self::Unavailable,
-        Self::NotApplicable,
-        Self::UnqualifiedOwner,
-    ];
-}
+pub use crate::fixture_admission::cases::ReplicationCase;
 
 pub fn replication_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
     ReplicationCase::ALL.iter().copied().map(replication_evidence).collect()

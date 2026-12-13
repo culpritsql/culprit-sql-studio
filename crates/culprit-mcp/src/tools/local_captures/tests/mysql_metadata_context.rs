@@ -1,8 +1,8 @@
 use super::*;
 use culprit_workspace::OutboxCaptureReader;
-use culprit_workspace::capture_fixtures::mysql_metadata_context::MetadataLockContextCase;
-use culprit_workspace::capture_fixtures::mysql_metadata_context::metadata_lock_context_evidence;
 use culprit_workspace::collector::{analytical::test_support::LocalCaptureFixture, outbox::CompletedCaptureBudget};
+use culprit_workspace::fixture_admission::cases::MetadataLockContextCase;
+use culprit_workspace::fixture_admission::recorded::metadata_lock_context_evidence;
 #[tokio::test]
 async fn authenticated_ticket_context_uses_the_existing_local_tool_and_preserves_candidate_only_roles() {
     for case in [MetadataLockContextCase::Mysql, MetadataLockContextCase::Mariadb, MetadataLockContextCase::Prefix] {

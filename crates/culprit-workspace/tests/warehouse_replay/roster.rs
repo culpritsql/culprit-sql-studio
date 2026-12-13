@@ -1,4 +1,5 @@
 use super::*;
+use crate::capture_fixtures::ReadOnlyFixture;
 use culprit_core::evidence::ObjectRecoveryReader;
 use culprit_core::evidence::RangeManifest;
 use culprit_core::{telemetry::*, *};
@@ -25,7 +26,6 @@ use culprit_protocol::{
     DiagnosticCaptureRef, PublishedResourceRequest, PublishedResourceWindow, TelemetryStream, WarehouseArtifactQuery,
     WarehouseArtifactText, WarehouseArtifactTextRead, WarehouseWindowQuery, WarehouseWindowView, WindowNativeClock,
 };
-use culprit_workspace::capture_fixtures::ReadOnlyFixture;
 use serde_json::{Map, Value};
 
 const SHOWPLAN: &str = r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT id FROM orders"><QueryPlan><RelOp NodeId="0" PhysicalOp="Table Scan" EstimateRows="10" EstimatedTotalSubtreeCost="1"><TableScan><Object Schema="[dbo]" Table="[orders]" /></TableScan></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
@@ -88,7 +88,7 @@ impl AnalyticalReadStore for PublishedFixture {
 }
 
 async fn archive(engine: EngineId, plan_text: Option<&str>) -> (EvidenceService, RangeManifest) {
-    use culprit_workspace::capture_fixtures::window as window_fixture;
+    use crate::capture_fixtures::window as window_fixture;
     let (mut source, mut records) = window_fixture::case(6, Some("orders-generation"));
     let CollectionTarget::Database(database) = &mut source.target else { panic!("expected database target") };
     database.engine = engine.clone();
@@ -127,7 +127,7 @@ async fn queries(
     service: &EvidenceService,
     manifest: &RangeManifest,
 ) -> (WarehouseArtifactQuery, WarehouseWindowQuery, culprit_core::evidence::EvidenceCapture) {
-    use culprit_workspace::capture_fixtures::window as window_fixture;
+    use crate::capture_fixtures::window as window_fixture;
     let token = CollectionCancellation::default();
     let window = window_fixture::window(6, 7);
     let material =
@@ -298,7 +298,7 @@ async fn selected_sql_artifacts_require_the_original_owner_in_all_views() {
 
 #[tokio::test]
 async fn unavailable_plan_still_requires_the_authenticated_owner_of_its_record() {
-    use culprit_workspace::capture_fixtures::window as window_fixture;
+    use crate::capture_fixtures::window as window_fixture;
     let (mut source, mut records) = window_fixture::case(6, Some("orders-generation"));
     let CollectionTarget::Database(database) = &mut source.target else { panic!("expected database target") };
     database.engine = culprit_portable_roster::engine_ids::MSSQL;
@@ -333,8 +333,7 @@ async fn unavailable_plan_still_requires_the_authenticated_owner_of_its_record()
 
 #[tokio::test]
 async fn published_only_window_admits_the_authenticated_analysis_owner() {
-    let (source, records) =
-        culprit_workspace::capture_fixtures::derived_diagnoses::derived_diagnosis_evidence_cases().remove(0);
+    let (source, records) = crate::capture_fixtures::derived_diagnoses::derived_diagnosis_evidence_cases().remove(0);
     let engine = source.target.engine();
     let (mut service, _) = service_for(ReadOnlyFixture::capture(source, records).await).await;
     let token = CollectionCancellation::default();
@@ -361,8 +360,7 @@ async fn published_only_window_admits_the_authenticated_analysis_owner() {
 #[tokio::test]
 async fn compatible_window_refuses_a_foreign_blocker_before_reporting_activity_counts() {
     for foreign in [false, true] {
-        let (source, mut rows) =
-            culprit_workspace::capture_fixtures::blocking::blocking_evidence_with_backend_context();
+        let (source, mut rows) = crate::capture_fixtures::blocking::blocking_evidence_with_backend_context();
         if foreign {
             let [TelemetryRecord::Activity(waiter), TelemetryRecord::Activity(blocker)] = rows.as_mut_slice() else {
                 panic!()
@@ -492,13 +490,12 @@ async fn compatible_window_refuses_a_foreign_blocker_before_reporting_activity_c
 
 #[tokio::test]
 async fn publication_ancestry_is_admitted_before_native_clock_placement() {
-    use culprit_workspace::capture_fixtures::blocking::BlockingCase;
-    let (parent, records) = culprit_workspace::capture_fixtures::blocking::blocking_evidence(BlockingCase::Matched);
+    use crate::capture_fixtures::blocking::BlockingCase;
+    let (parent, records) = crate::capture_fixtures::blocking::blocking_evidence(BlockingCase::Matched);
     let original =
         ReadOnlyFixture::capture_at(parent.clone(), records, 770_031, "2020-01-01T12:00:00Z", "2020-01-01T12:00:01Z")
             .await;
-    let (mut source, mut output) =
-        culprit_workspace::capture_fixtures::derived_diagnoses::empty_derived_diagnosis_output(false);
+    let (mut source, mut output) = crate::capture_fixtures::derived_diagnoses::empty_derived_diagnosis_output(false);
     let observation =
         output.description.inputs.iter_mut().find(|input| input.role == DerivedInputRole::Observation).unwrap();
     observation.capture = DiagnosticCaptureRef {
@@ -558,7 +555,7 @@ async fn missing_positive_detail_is_refused_before_compatible_workload_admission
     let material = service.resources(&PublishedResourceRequest::default(), budget, &token).await.unwrap();
     let request = NamedWindowQuery {
         resource_name: &material.resources[0].database_name,
-        window: &culprit_workspace::capture_fixtures::window::window(6, 7),
+        window: &crate::capture_fixtures::window::window(6, 7),
         as_of: "2030-01-01T00:00:00Z",
         view: WarehouseWindowView::CompatibleWorkload,
         page_rows: DEFAULT_WAREHOUSE_WINDOW_PAGE_ROWS,

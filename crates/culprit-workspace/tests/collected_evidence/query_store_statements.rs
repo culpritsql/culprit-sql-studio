@@ -9,8 +9,8 @@ use culprit_model::{
 use culprit_protocol::TelemetryStream;
 use culprit_workspace::collected_resources;
 use {
+    crate::capture_fixtures::compilation_definitions::short_unicode_select,
     crate::common::page_server_definitions::query_store_statement_evidence_cases,
-    culprit_workspace::capture_fixtures::compilation_definitions::short_unicode_select,
 };
 const RUNTIME: &[EvidenceFamily] = &[EvidenceFamily::QueryRuntime];
 const DEFINITIONS: &[EvidenceFamily] = &[EvidenceFamily::QueryDefinitions];

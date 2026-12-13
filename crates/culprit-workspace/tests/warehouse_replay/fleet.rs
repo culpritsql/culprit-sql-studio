@@ -1,4 +1,6 @@
 use super::*;
+use crate::capture_fixtures::ReadOnlyFixture;
+use crate::capture_fixtures::derived_diagnoses::derived_diagnosis_evidence_cases;
 use crate::common::waits;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceReader;
@@ -12,8 +14,6 @@ use culprit_model::{
 use culprit_protocol::{
     CollectionTarget, TelemetryStream, WarehouseFleetFilter, WarehouseFleetFreshness, WarehouseFleetRequest,
 };
-use culprit_workspace::capture_fixtures::ReadOnlyFixture;
-use culprit_workspace::capture_fixtures::derived_diagnoses::derived_diagnosis_evidence_cases;
 use std::sync::Arc;
 
 fn service(fixture: &ReadOnlyFixture, roster: Roster) -> EvidenceService {

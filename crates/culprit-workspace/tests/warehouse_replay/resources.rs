@@ -11,6 +11,7 @@ use culprit_protocol::{
     PublishedResourceRequest, PublishedResourceTime, TelemetryStream,
 };
 
+use crate::capture_fixtures::ReadOnlyFixture;
 use culprit_core::{telemetry::*, *};
 use culprit_evidence::analytical::ProjectionCatalog;
 use culprit_evidence::analytical::evidence::PublishedResourceQuery;
@@ -26,7 +27,6 @@ use culprit_evidence::delivery::object_store::transport::ObjectRead;
 use culprit_evidence::delivery::object_store::transport::ObjectReadTransport;
 use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_evidence::delivery::recovery::reopen;
-use culprit_workspace::capture_fixtures::ReadOnlyFixture;
 use serde_json::{Map, Value, json};
 use std::{
     collections::BTreeMap,
@@ -255,7 +255,7 @@ impl Archive {
         Self { service, store, objects, manifests }
     }
     async fn single() -> Self {
-        Self::new(vec![culprit_workspace::capture_fixtures::informational::informational_query_evidence()]).await
+        Self::new(vec![crate::capture_fixtures::informational::informational_query_evidence()]).await
     }
     async fn read(&self) -> Result<PublishedResources> {
         self.service.resources(&request(), EvidenceReadBudget::default(), &self.store.cancellation).await
@@ -267,7 +267,7 @@ fn request() -> PublishedResourceRequest {
 
 #[tokio::test]
 async fn resources_paginate_real_originals_without_merging_native_members_epochs_or_incarnations() {
-    let mut cases = culprit_workspace::capture_fixtures::source_partitions::replica_activity_evidence_cases();
+    let mut cases = crate::capture_fixtures::source_partitions::replica_activity_evidence_cases();
     cases.truncate(3);
     let mut new_incarnation = cases[0].clone();
     let CollectionTarget::Database(database) = &mut new_incarnation.0.target else { panic!() };
@@ -358,10 +358,10 @@ async fn foreign_namespace_modified_pointer_and_original_manifest_tampering_refu
 #[tokio::test]
 async fn native_unavailable_partial_and_unknown_clock_are_independent_from_complete_archive_read() {
     for case in [
-        culprit_workspace::capture_fixtures::replication::ReplicationCase::Partial,
-        culprit_workspace::capture_fixtures::replication::ReplicationCase::Unavailable,
+        crate::capture_fixtures::replication::ReplicationCase::Partial,
+        crate::capture_fixtures::replication::ReplicationCase::Unavailable,
     ] {
-        let (source, rows) = culprit_workspace::capture_fixtures::replication::replication_evidence(case);
+        let (source, rows) = crate::capture_fixtures::replication::replication_evidence(case);
         let archive = Archive::new(vec![(source, rows)]).await;
         let result = archive.read().await.unwrap();
         assert!(result.discovery_complete);
@@ -369,8 +369,8 @@ async fn native_unavailable_partial_and_unknown_clock_are_independent_from_compl
         let PublishedResourceCoverage::Snapshot { sources } = &result.resources[0].coverage else { panic!() };
         assert!(sources.iter().any(|source| !source.complete_scope));
     }
-    let (mut source, rows) = culprit_workspace::capture_fixtures::replication::replication_evidence(
-        culprit_workspace::capture_fixtures::replication::ReplicationCase::Unavailable,
+    let (mut source, rows) = crate::capture_fixtures::replication::replication_evidence(
+        crate::capture_fixtures::replication::ReplicationCase::Unavailable,
     );
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
     snapshot.observed_from = "2026-11-22T12:00:00+02:00".into();
@@ -577,7 +577,7 @@ async fn named_archive(cases: Vec<(CollectionDescription, Vec<TelemetryRecord>)>
 }
 #[tokio::test]
 async fn friendly_name_pages_all_same_selector_originals_and_keeps_one_budget_through_incident_assembly() {
-    let original = culprit_workspace::capture_fixtures::informational::informational_query_evidence();
+    let original = crate::capture_fixtures::informational::informational_query_evidence();
     let name = original.0.target.database().unwrap().database.clone();
     // More than one real 32-row page. These are independent originals of the same exact route, not 34 databases.
     let cases = vec![original; 34];
@@ -619,7 +619,7 @@ async fn friendly_name_pages_all_same_selector_originals_and_keeps_one_budget_th
 }
 #[tokio::test]
 async fn friendly_name_refuses_distinct_routes_incomplete_originals_and_complete_missing_names() {
-    let (source, _) = culprit_workspace::capture_fixtures::informational::informational_query_evidence();
+    let (source, _) = crate::capture_fixtures::informational::informational_query_evidence();
     let name = source.target.database().unwrap().database.clone();
     let mut foreign = source.clone();
     let CollectionTarget::Database(database) = &mut foreign.target else { panic!() };
@@ -661,7 +661,7 @@ async fn friendly_name_refuses_distinct_routes_incomplete_originals_and_complete
 }
 #[tokio::test]
 async fn friendly_name_invalid_time_cancelled_admission_and_proof_limit_never_fall_back_to_a_source() {
-    let (source, rows) = culprit_workspace::capture_fixtures::informational::informational_query_evidence();
+    let (source, rows) = crate::capture_fixtures::informational::informational_query_evidence();
     let name = source.target.database().unwrap().database.clone();
     let archive = named_archive(vec![(source, rows)]).await;
     assert!(

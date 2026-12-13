@@ -1,11 +1,11 @@
 use super::fixture::Fixture;
+use crate::capture_fixtures::assert_operational_capture;
+use crate::capture_fixtures::tempdb_metadata_memory::TempdbMetadataMemoryCase;
+use crate::capture_fixtures::tempdb_metadata_memory::tempdb_metadata_memory_evidence;
 use culprit_core::analysis::tempdb_metadata_memory::{TempdbMetadataMemoryEvidence, explain};
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::coverage::SourceState;
-use culprit_workspace::capture_fixtures::assert_operational_capture;
-use culprit_workspace::capture_fixtures::tempdb_metadata_memory::TempdbMetadataMemoryCase;
-use culprit_workspace::capture_fixtures::tempdb_metadata_memory::tempdb_metadata_memory_evidence;
 use culprit_workspace::collected_resources;
 
 #[tokio::test]

@@ -4,7 +4,7 @@ use super::*;
 async fn clickhouse_failure_round_trips_through_the_warehouse_with_its_original_identity() {
     let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
-    let (source, record) = culprit_workspace::capture_fixtures::clickhouse::clickhouse_failure();
+    let (source, record) = crate::capture_fixtures::clickhouse::clickhouse_failure();
     assert!(matches!(
         DiagnosticOriginalCondition::from_record(&source, &record),
         Some(DiagnosticOriginalCondition::ClickHouse(ClickHouseOriginalCondition {
@@ -12,7 +12,7 @@ async fn clickhouse_failure_round_trips_through_the_warehouse_with_its_original_
             ..
         }))
     ));
-    let recovery = culprit_workspace::capture_fixtures::Recovery::capture(
+    let recovery = crate::capture_fixtures::Recovery::capture(
         "clickhouse:ops",
         catalog.digest(),
         source,
@@ -44,7 +44,7 @@ async fn clickhouse_failure_round_trips_through_the_warehouse_with_its_original_
 
 #[test]
 fn relabelling_a_current_clickhouse_original_as_retired_version_one_is_refused() {
-    let (mut source, record) = culprit_workspace::capture_fixtures::clickhouse::clickhouse_failure();
+    let (mut source, record) = crate::capture_fixtures::clickhouse::clickhouse_failure();
     assert!(matches!(
         DiagnosticOriginalCondition::from_record(&source, &record),
         Some(DiagnosticOriginalCondition::ClickHouse(ClickHouseOriginalCondition {

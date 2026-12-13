@@ -40,10 +40,8 @@ fn project(
 #[tokio::test]
 async fn whole_entries_keep_all_selected_statements_exact_counts_unknowns_and_native_receipts() {
     let catalog = LogicalCatalog::new().unwrap();
-    for (_, source, records) in
-        culprit_workspace::capture_fixtures::cache_entry_memory::cache_entry_memory_evidence_cases()
-    {
-        let recovery = culprit_workspace::capture_fixtures::Recovery::capture(
+    for (_, source, records) in crate::capture_fixtures::cache_entry_memory::cache_entry_memory_evidence_cases() {
+        let recovery = crate::capture_fixtures::Recovery::capture(
             "fixture:test",
             catalog.digest(),
             source,
@@ -78,8 +76,8 @@ async fn whole_entries_keep_all_selected_statements_exact_counts_unknowns_and_na
 #[tokio::test]
 async fn every_one_of_eight_statements_is_redacted_and_has_an_exact_indexed_payload_reference() {
     let catalog = LogicalCatalog::new().unwrap();
-    let (source, mut records) = culprit_workspace::capture_fixtures::cache_entry_memory::cache_entry_memory_evidence(
-        culprit_workspace::capture_fixtures::cache_entry_memory::CacheEntryMemoryCase::EightStatements,
+    let (source, mut records) = crate::capture_fixtures::cache_entry_memory::cache_entry_memory_evidence(
+        crate::capture_fixtures::cache_entry_memory::CacheEntryMemoryCase::EightStatements,
     );
     let TelemetryRecord::Operational(observation) = &mut records[0] else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -97,13 +95,8 @@ async fn every_one_of_eight_statements_is_redacted_and_has_an_exact_indexed_payl
             recompile_on_execution: None,
         };
     }
-    let recovery = culprit_workspace::capture_fixtures::Recovery::capture(
-        "fixture:test",
-        catalog.digest(),
-        source,
-        records.clone(),
-        270_001,
-    );
+    let recovery =
+        crate::capture_fixtures::Recovery::capture("fixture:test", catalog.digest(), source, records.clone(), 270_001);
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     let (row, values) = project(&catalog, &range, 1, records[0].clone());
     assert!(!serde_json::to_string(&row).unwrap().contains("9264"));
@@ -126,16 +119,11 @@ async fn every_one_of_eight_statements_is_redacted_and_has_an_exact_indexed_payl
 #[tokio::test]
 async fn eight_long_sql_payloads_require_recovery_and_copied_or_missing_indexed_references_fail_closed() {
     let catalog = LogicalCatalog::new().unwrap();
-    let (source, records) = culprit_workspace::capture_fixtures::cache_entry_memory::cache_entry_memory_evidence(
-        culprit_workspace::capture_fixtures::cache_entry_memory::CacheEntryMemoryCase::EightStatements,
+    let (source, records) = crate::capture_fixtures::cache_entry_memory::cache_entry_memory_evidence(
+        crate::capture_fixtures::cache_entry_memory::CacheEntryMemoryCase::EightStatements,
     );
-    let recovery = culprit_workspace::capture_fixtures::Recovery::capture(
-        "fixture:test",
-        catalog.digest(),
-        source,
-        records.clone(),
-        270_002,
-    );
+    let recovery =
+        crate::capture_fixtures::Recovery::capture("fixture:test", catalog.digest(), source, records.clone(), 270_002);
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     let (_, values) = project(&catalog, &range, 1, records[0].clone());
     let batch = &range.manifest().batches[0];
@@ -173,10 +161,10 @@ async fn eight_long_sql_payloads_require_recovery_and_copied_or_missing_indexed_
 async fn valid_but_different_focus_and_generic_snapshot_cannot_authorize_native_entries_or_empty_ranges() {
     let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
-    let (source, records) = culprit_workspace::capture_fixtures::cache_entry_memory::cache_entry_memory_evidence(
-        culprit_workspace::capture_fixtures::cache_entry_memory::CacheEntryMemoryCase::Complete,
+    let (source, records) = crate::capture_fixtures::cache_entry_memory::cache_entry_memory_evidence(
+        crate::capture_fixtures::cache_entry_memory::CacheEntryMemoryCase::Complete,
     );
-    let capture = culprit_workspace::capture_fixtures::fixture().0.capture;
+    let capture = crate::capture_fixtures::fixture().0.capture;
     let SourceObservation::Snapshot {
         header: None,
         scope:
@@ -239,16 +227,11 @@ async fn valid_but_different_focus_and_generic_snapshot_cannot_authorize_native_
     };
     assert!(bare_request.validate().is_err());
     assert!(source.matches_request(&bare_request).is_err());
-    let (empty, no_records) = culprit_workspace::capture_fixtures::cache_entry_memory::cache_entry_memory_evidence(
-        culprit_workspace::capture_fixtures::cache_entry_memory::CacheEntryMemoryCase::Empty,
+    let (empty, no_records) = crate::capture_fixtures::cache_entry_memory::cache_entry_memory_evidence(
+        crate::capture_fixtures::cache_entry_memory::CacheEntryMemoryCase::Empty,
     );
-    let recovery = culprit_workspace::capture_fixtures::Recovery::capture(
-        "fixture:test",
-        catalog.digest(),
-        empty,
-        no_records,
-        270_003,
-    );
+    let recovery =
+        crate::capture_fixtures::Recovery::capture("fixture:test", catalog.digest(), empty, no_records, 270_003);
     let mut manifest = recovery.manifest.clone();
     let SourceObservation::Snapshot {
         snapshot,
@@ -268,8 +251,8 @@ async fn valid_but_different_focus_and_generic_snapshot_cannot_authorize_native_
 async fn published_and_row_metadata_keep_only_the_focus_key_without_private_selection_context() {
     let roster = culprit_portable_roster::builtin_roster();
     let catalog = PhysicalCatalog::<culprit_evidence::analytical::test_support::JsonProjection>::new().unwrap();
-    let (mut source, records) = culprit_workspace::capture_fixtures::cache_entry_memory::cache_entry_memory_evidence(
-        culprit_workspace::capture_fixtures::cache_entry_memory::CacheEntryMemoryCase::Complete,
+    let (mut source, records) = crate::capture_fixtures::cache_entry_memory::cache_entry_memory_evidence(
+        crate::capture_fixtures::cache_entry_memory::CacheEntryMemoryCase::Complete,
     );
     source.target = DatabaseIdentity::server(
         culprit_portable_roster::engine_ids::MSSQL,
@@ -299,13 +282,8 @@ async fn published_and_row_metadata_keep_only_the_focus_key_without_private_sele
     focus.context.target = source.target.clone();
     focus.context.partition = source.partition.clone();
     let focus_key = focus.key().unwrap();
-    let recovery = culprit_workspace::capture_fixtures::Recovery::capture(
-        "fixture:test",
-        catalog.digest(),
-        source,
-        records.clone(),
-        270_004,
-    );
+    let recovery =
+        crate::capture_fixtures::Recovery::capture("fixture:test", catalog.digest(), source, records.clone(), 270_004);
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     let published = publication::input(&catalog, &range).unwrap();
     let public = &published["source"]["observation"];

@@ -1,9 +1,9 @@
 use super::*;
+use crate::capture_fixtures::object_definitions::page_server_io::PageServerIoCase as Case;
+use crate::capture_fixtures::object_definitions::page_server_io::page_server_io_evidence;
 use culprit_model::{coverage::SourceState, plan::PlanKind};
 use culprit_portable_roster::BuiltinPlanExt;
 use culprit_protocol::TelemetryStream;
-use culprit_workspace::capture_fixtures::object_definitions::page_server_io::PageServerIoCase as Case;
-use culprit_workspace::capture_fixtures::object_definitions::page_server_io::page_server_io_evidence;
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::ObjectDefinitions];
 
@@ -13,9 +13,7 @@ async fn exact_page_server_corpus_keeps_original_definition_identity_scope_and_n
         let (source, records) = page_server_io_evidence(case);
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let capture = fixture.read_families_with_recovery(FAMILY, RecoveryPayloadBudget::default()).await;
-        culprit_workspace::capture_fixtures::object_definitions::assert_object_definition_capture(
-            &capture, &source, &records,
-        );
+        crate::capture_fixtures::object_definitions::assert_object_definition_capture(&capture, &source, &records);
         let analysis =
             collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap();
         assert_eq!(analysis.context.source, source, "{case:?}");
@@ -126,9 +124,7 @@ async fn remote_counts_wait_for_exact_native_hydration_and_never_repair_missing_
     assert!(analysis.report.entries.is_empty());
     assert_eq!(analysis.report.sources[0].state, SourceState::Partial);
     let capture = fixture.read_families_with_recovery(FAMILY, RecoveryPayloadBudget::default()).await;
-    culprit_workspace::capture_fixtures::object_definitions::assert_object_definition_capture(
-        &capture, &source, &records,
-    );
+    crate::capture_fixtures::object_definitions::assert_object_definition_capture(&capture, &source, &records);
     assert_eq!(fixture.recovery_object_reads() - opens, 1);
     assert_eq!(capture.metrics().recovery_objects, 1);
     fixture.remove_first_row(TelemetryStream::ObjectDefinitions);

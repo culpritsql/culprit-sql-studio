@@ -15,37 +15,7 @@ use culprit_model::{
 use culprit_protocol::SourcePartition;
 use std::collections::BTreeMap;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SchedulerCase {
-    Exact,
-    MeasuredZero,
-    NativeNull,
-    ColumnUnavailable,
-    NativePartial,
-    UnqualifiedOwner,
-    Denied,
-    Limited,
-    Sql2019Layout,
-    Sql2022Layout,
-    ModernNulls,
-    SpinlockRawPositive,
-}
-impl SchedulerCase {
-    pub const ALL: [Self; 12] = [
-        Self::Exact,
-        Self::MeasuredZero,
-        Self::NativeNull,
-        Self::ColumnUnavailable,
-        Self::NativePartial,
-        Self::UnqualifiedOwner,
-        Self::Denied,
-        Self::Limited,
-        Self::Sql2019Layout,
-        Self::Sql2022Layout,
-        Self::ModernNulls,
-        Self::SpinlockRawPositive,
-    ];
-}
+pub use crate::fixture_admission::cases::SchedulerCase;
 
 pub fn instance_resource_scheduler_evidence(case: SchedulerCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, mut rows) = instance_resource_evidence(InstanceResourceCase::Exact);

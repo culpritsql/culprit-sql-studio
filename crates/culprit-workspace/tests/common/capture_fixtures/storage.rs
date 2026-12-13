@@ -11,45 +11,8 @@ use culprit_model::{
 use culprit_protocol::{CollectionTarget, SourcePartition};
 pub mod file_summary;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StorageCase {
-    Exact,
-    ReadOnlyOffline,
-    Unknown,
-    Partial,
-    Denied,
-    SharedTempdbLog,
-    SharedTempdbLogUnknown,
-    SharedTempdbLogPartial,
-    SharedTempdbLogDenied,
-    FileCensus,
-    FileCensusUnknownUsage,
-    FileCensusUnknownBasis,
-    FileCensusPartial,
-    FileCensusDenied,
-    FileCensusLogDenied,
-    FileCensusLarge,
-}
-impl StorageCase {
-    pub const ALL: [Self; 16] = [
-        Self::Exact,
-        Self::ReadOnlyOffline,
-        Self::Unknown,
-        Self::Partial,
-        Self::Denied,
-        Self::SharedTempdbLog,
-        Self::SharedTempdbLogUnknown,
-        Self::SharedTempdbLogPartial,
-        Self::SharedTempdbLogDenied,
-        Self::FileCensus,
-        Self::FileCensusUnknownUsage,
-        Self::FileCensusUnknownBasis,
-        Self::FileCensusPartial,
-        Self::FileCensusDenied,
-        Self::FileCensusLogDenied,
-        Self::FileCensusLarge,
-    ];
-}
+pub use crate::fixture_admission::cases::StorageCase;
+
 /// Native-shaped controlled facts reuse genuine collection/sealing/publication. They are not live qualification.
 pub fn storage_evidence(case: StorageCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     if matches!(

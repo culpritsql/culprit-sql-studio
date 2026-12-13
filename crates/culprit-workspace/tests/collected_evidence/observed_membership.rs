@@ -1,7 +1,7 @@
 use super::*;
+use crate::capture_fixtures::query_populations::query_population_evidence;
 use culprit_model::check_evidence::CheckStatus;
 use culprit_model::{derived_diagnosis::CollectedQueryPopulation, workload::RuntimePopulationMembership};
-use culprit_workspace::capture_fixtures::query_populations::query_population_evidence;
 
 #[tokio::test]
 async fn physically_complete_archived_observed_groups_keep_exact_denominators_but_never_clean_absence() {

@@ -1,6 +1,7 @@
 //! Original component captures use the existing verified local reader and one normal scan owner.
 
 use super::*;
+use crate::capture_fixtures::hyperscale_log_components::hyperscale_log_component_evidence_cases;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_model::{
     error_detail::{CollectionStop, DeliveryProblem},
@@ -8,7 +9,6 @@ use culprit_model::{
     plan::digest,
 };
 use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, SourceShutdown};
-use culprit_workspace::capture_fixtures::hyperscale_log_components::hyperscale_log_component_evidence_cases;
 
 async fn capture(case: usize) -> Captured {
     let (mut source, rows) = hyperscale_log_component_evidence_cases().remove(case);

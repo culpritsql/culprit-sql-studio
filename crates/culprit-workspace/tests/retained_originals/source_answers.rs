@@ -11,13 +11,13 @@ use culprit_model::error_detail::DeliveryProblem;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::ObjectRecoveryReader;
 
+use crate::capture_fixtures::ReadOnlyFixture;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_evidence::analytical::evidence::EvidenceReader;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
 use culprit_evidence::analytical::indexes::ProjectionIndexes;
 use culprit_evidence::delivery::recovery::reopen;
-use culprit_workspace::capture_fixtures::ReadOnlyFixture;
 use std::sync::Arc;
 
 async fn retained(
@@ -58,11 +58,11 @@ fn answered(episode: &DiagnosticEpisode, focus: &SourceReadFocus, answer: Source
 async fn retained_output_grant_requires_the_exact_original_wait() {
     use culprit_model::error::ErrorDetail;
     for is_output in [true, false] {
-        let fixture = culprit_workspace::capture_fixtures::output_grant::output_grant_original();
-        let (mut source, rows) = culprit_workspace::capture_fixtures::output_grant::output_grant_result(
+        let fixture = crate::capture_fixtures::output_grant::output_grant_original();
+        let (mut source, rows) = crate::capture_fixtures::output_grant::output_grant_result(
             &fixture.focus,
             &fixture.execution,
-            culprit_workspace::capture_fixtures::output_grant::OutputGrantCase::Held,
+            crate::capture_fixtures::output_grant::OutputGrantCase::Held,
         );
         let mut original_record = fixture.original.record;
         if !is_output {
@@ -143,7 +143,7 @@ async fn retained_output_grant_requires_the_exact_original_wait() {
 
 #[tokio::test]
 async fn retained_metadata_lock_answer_uses_the_admitted_presenter() {
-    let fixture = culprit_workspace::capture_fixtures::mysql_metadata_context::metadata_lock_original();
+    let fixture = crate::capture_fixtures::mysql_metadata_context::metadata_lock_original();
     let original =
         retained(fixture.source, vec![fixture.original.record], 771_003, EvidenceFamily::ActivityObservations).await;
     let original = original.verified_original().unwrap();
@@ -156,10 +156,10 @@ async fn retained_metadata_lock_answer_uses_the_admitted_presenter() {
         unreachable!()
     };
     request.parent = reference;
-    let (source, rows) = culprit_workspace::capture_fixtures::mysql_metadata_context::metadata_lock_context_result(
+    let (source, rows) = crate::capture_fixtures::mysql_metadata_context::metadata_lock_context_result(
         &focus,
         &fixture.execution,
-        culprit_workspace::capture_fixtures::mysql_metadata_context::MetadataLockContextCase::Mysql,
+        crate::capture_fixtures::mysql_metadata_context::MetadataLockContextCase::Mysql,
     );
     let result = retained(source, rows, 771_004, EvidenceFamily::ActivityObservations).await;
     let result = result.verified_original().unwrap();
@@ -201,13 +201,13 @@ async fn retained_metadata_lock_answer_uses_the_admitted_presenter() {
 
 #[tokio::test]
 async fn a_retained_answer_without_its_original_does_not_supply_native_wording() {
-    let fixture = culprit_workspace::capture_fixtures::transaction_metadata::transaction_metadata_original(
+    let fixture = crate::capture_fixtures::transaction_metadata::transaction_metadata_original(
         TransactionMetadataWait::Subtransaction,
     );
-    let (source, rows) = culprit_workspace::capture_fixtures::transaction_metadata::transaction_metadata_result(
+    let (source, rows) = crate::capture_fixtures::transaction_metadata::transaction_metadata_result(
         &fixture.focus,
         &fixture.execution,
-        culprit_workspace::capture_fixtures::transaction_metadata::TransactionMetadataCase::Empty,
+        crate::capture_fixtures::transaction_metadata::TransactionMetadataCase::Empty,
     );
     let archived = ReadOnlyFixture::capture(source, rows).await;
     let recovery = ObjectRecoveryReader::open(archived.transport(), archived.contract.clone()).await.unwrap();

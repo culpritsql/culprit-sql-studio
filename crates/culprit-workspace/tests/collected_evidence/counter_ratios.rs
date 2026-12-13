@@ -1,17 +1,17 @@
 use super::fixture::Fixture;
 use culprit_protocol::TelemetryStream;
 
+use crate::capture_fixtures::counter_ratios::CounterRatioCase;
 use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_model::coverage::SourceOutcome;
-use culprit_workspace::capture_fixtures::counter_ratios::CounterRatioCase;
 use culprit_workspace::collected_resources;
 
 #[tokio::test]
 async fn captured_counter_ratios_reuse_the_scan_view_and_preserve_original_exact_inputs_and_scope() {
     for case in CounterRatioCase::ALL {
-        let (source, records) = culprit_workspace::capture_fixtures::counter_ratios::counter_ratio_evidence(case);
+        let (source, records) = crate::capture_fixtures::counter_ratios::counter_ratio_evidence(case);
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
@@ -78,8 +78,7 @@ async fn captured_counter_ratios_reuse_the_scan_view_and_preserve_original_exact
 
 #[tokio::test]
 async fn a_missing_original_body_remains_partial_even_with_recovery_available() {
-    let (source, records) =
-        culprit_workspace::capture_fixtures::counter_ratios::counter_ratio_evidence(CounterRatioCase::Exact);
+    let (source, records) = crate::capture_fixtures::counter_ratios::counter_ratio_evidence(CounterRatioCase::Exact);
     let fixture = Fixture::new(source.clone(), records).await;
     fixture.remove_first_row(TelemetryStream::OperationalSamples);
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;

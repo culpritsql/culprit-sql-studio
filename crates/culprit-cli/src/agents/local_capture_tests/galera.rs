@@ -1,8 +1,8 @@
 use super::*;
 use culprit_model::plan::digest;
 use culprit_workspace::LocalCaptureAnalysisKind;
-use culprit_workspace::capture_fixtures::galera::GaleraCase;
-use culprit_workspace::capture_fixtures::galera::galera_evidence;
+use culprit_workspace::fixture_admission::cases::GaleraCase;
+use culprit_workspace::fixture_admission::recorded::galera_evidence;
 #[tokio::test]
 async fn actual_local_mcp_galera_route_keeps_native_values_and_authenticated_references_without_original_proof_exposure()
  {

@@ -3,6 +3,7 @@ use super::{
     CollectionDescription, ExportedRecord, MARIADB_GALERA_FIELDS, MariadbGaleraMetadata, MariadbGaleraPoint,
     SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord, galera_context,
 };
+pub use crate::fixture_admission::cases::GaleraCase;
 use culprit_core::telemetry::MARIADB_GALERA_SOURCE;
 use culprit_core::telemetry::MysqlDataset;
 use culprit_model::{
@@ -13,35 +14,7 @@ use culprit_model::{
 };
 use culprit_model::{ErrorCode, SourceState};
 use culprit_protocol::{CollectionTarget, SourcePartition};
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GaleraCase {
-    Queued,
-    Zero,
-    NativeNulls,
-    MissingVariable,
-    Disconnected,
-    NonPrimary,
-    Disabled,
-    UnknownConfiguration,
-    UnsupportedLayout,
-    Denied,
-    Partial,
-}
-impl GaleraCase {
-    pub const ALL: [Self; 11] = [
-        Self::Queued,
-        Self::Zero,
-        Self::NativeNulls,
-        Self::MissingVariable,
-        Self::Disconnected,
-        Self::NonPrimary,
-        Self::Disabled,
-        Self::UnknownConfiguration,
-        Self::UnsupportedLayout,
-        Self::Denied,
-        Self::Partial,
-    ];
-}
+
 pub fn galera_evidence(case: GaleraCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let roster = culprit_portable_roster::builtin_roster();
     let instance = SharedResourceIdentity {

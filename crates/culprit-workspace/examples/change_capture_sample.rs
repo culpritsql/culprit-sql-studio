@@ -1,13 +1,17 @@
 //! Controlled presentation cases through the canonical native-history interpreters, never native qualification.
 
+use culprit_workspace::fixture_admission;
+#[path = "../tests/common/capture_fixtures/mod.rs"]
+pub mod capture_fixtures;
+
+use crate::capture_fixtures::cdc::CdcCase;
+use crate::capture_fixtures::cdc::cdc_evidence;
+use crate::capture_fixtures::change_capture::multiple_errors as change_capture_multiple_errors;
+use crate::capture_fixtures::change_feed::ChangeFeedCase;
+use crate::capture_fixtures::change_feed::change_feed_evidence;
 use culprit_core::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::error_detail::DeliveryProblem;
-use culprit_workspace::capture_fixtures::cdc::CdcCase;
-use culprit_workspace::capture_fixtures::cdc::cdc_evidence;
-use culprit_workspace::capture_fixtures::change_capture::multiple_errors as change_capture_multiple_errors;
-use culprit_workspace::capture_fixtures::change_feed::ChangeFeedCase;
-use culprit_workspace::capture_fixtures::change_feed::change_feed_evidence;
 use std::{collections::BTreeMap, path::PathBuf};
 fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     culprit_model::i18n::scope("en", generate)

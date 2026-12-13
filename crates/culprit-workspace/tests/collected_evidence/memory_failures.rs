@@ -8,10 +8,10 @@ use culprit_model::{
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{CollectionTarget, TelemetryStream};
 
+use crate::capture_fixtures::observations::memory_failure_evidence;
 use culprit_core::{SnapshotDraft as Snapshot, operations::MemoryFailureSnapshot, source_id, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::coverage::{SourceOutcome, SourceState};
-use culprit_workspace::capture_fixtures::observations::memory_failure_evidence;
 use culprit_workspace::collected_resources;
 
 fn native(source: &mut CollectionDescription) -> &mut StateSnapshotDescription {
@@ -278,7 +278,7 @@ fn a_settings_header_cannot_drop_the_original_memory_failure_rows() {
         culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap(),
         culprit_portable_roster::builtin_roster(),
     ] {
-        let refusal = culprit_workspace::capture_fixtures::Recovery::try_capture_in(
+        let refusal = crate::capture_fixtures::Recovery::try_capture_in(
             "fixture:offline-analysis",
             &schema,
             source.clone(),
@@ -301,7 +301,7 @@ fn relabeling_pool_failures_as_operational_cannot_mint_the_required_native_pool_
     let (mut source, records) = memory_failure_evidence();
     native(&mut source).dataset = SnapshotDataset::Operational;
     assert!(!source.partition_is_consistent());
-    let error = culprit_workspace::capture_fixtures::Recovery::try_capture(
+    let error = crate::capture_fixtures::Recovery::try_capture(
         "fixture:offline-analysis",
         &digest(b"memory-failure-scope-refusal"),
         source,
@@ -316,8 +316,8 @@ fn relabeling_pool_failures_as_operational_cannot_mint_the_required_native_pool_
 #[tokio::test]
 async fn original_instance_qualification_and_missing_pool_process_authority_are_visible_without_hiding_failure_rows_or_recovery()
  {
-    use culprit_workspace::capture_fixtures::diagnostic_originals::DiagnosticOriginalCase;
-    use culprit_workspace::capture_fixtures::diagnostic_originals::diagnostic_original_evidence;
+    use crate::capture_fixtures::diagnostic_originals::DiagnosticOriginalCase;
+    use crate::capture_fixtures::diagnostic_originals::diagnostic_original_evidence;
     for case in [DiagnosticOriginalCase::Memory, DiagnosticOriginalCase::MemoryAmbiguousPool] {
         let (source, records) = diagnostic_original_evidence(case);
         let fixture = Fixture::new(source.clone(), records).await;

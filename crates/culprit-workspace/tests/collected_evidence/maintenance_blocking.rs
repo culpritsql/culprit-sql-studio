@@ -1,4 +1,7 @@
 use super::fixture::Fixture;
+use crate::capture_fixtures::maintenance_blocking::MaintenanceBlockingCase;
+use crate::capture_fixtures::maintenance_blocking::MaintenanceBlockingFixture;
+use crate::capture_fixtures::maintenance_blocking::maintenance_blocking_evidence;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
@@ -8,9 +11,6 @@ use culprit_model::{
     identity::{FocusedRequestBinding, FocusedRequestMembership},
 };
 use culprit_protocol::{ActivityWaitOwner, DiagnosticEvidenceRef, TelemetryStream, activity::BlockingClosureStatus};
-use culprit_workspace::capture_fixtures::maintenance_blocking::MaintenanceBlockingCase;
-use culprit_workspace::capture_fixtures::maintenance_blocking::MaintenanceBlockingFixture;
-use culprit_workspace::capture_fixtures::maintenance_blocking::maintenance_blocking_evidence;
 use culprit_workspace::collected_resources;
 
 const PROGRESS: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];

@@ -8,8 +8,7 @@ use culprit_protocol::{CollectionTarget, SourcePartition};
 use serde_json::{Value, json};
 
 fn evidence() -> (CollectionDescription, Value, PageWaitObservation) {
-    let (source, records) =
-        culprit_workspace::capture_fixtures::page_waits::shared_page_wait_evidence_cases().remove(0);
+    let (source, records) = crate::capture_fixtures::page_waits::shared_page_wait_evidence_cases().remove(0);
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(

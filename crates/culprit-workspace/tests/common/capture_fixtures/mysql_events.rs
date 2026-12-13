@@ -13,16 +13,8 @@ use culprit_model::{
 };
 use culprit_protocol::SourcePartition;
 
-#[derive(Clone, Copy)]
-pub enum MysqlEventsCase {
-    Disabled,
-    Enabled,
-    ReplicaDisabled,
-    UnknownAndNull,
-    Partial,
-    Unavailable,
-    Empty,
-}
+pub use crate::fixture_admission::cases::MysqlEventsCase;
+
 pub fn mysql_events_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
     [
         MysqlEventsCase::Disabled,
