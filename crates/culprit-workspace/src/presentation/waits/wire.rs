@@ -3,7 +3,7 @@
 use crate::presentation::{
     mask::{
         IdentityMasker, is_exact_measurement, is_timestamp_scan_id, mask_activity_identity, mask_native_identity,
-        mask_source_outcome,
+        mask_source_outcome, project_report_text,
     },
     reference,
     sections::ReportSections,
@@ -643,7 +643,10 @@ pub fn cleanup_value_with(
             }
             let mut masked = entry.clone();
             masked.reference = mask_cleanup_reference(&entry.reference, policy, masker);
-            masked.title = culprit_model::i18n::ReportText::display_only(policy.opaque(&entry.title));
+            masked.title = project_report_text(&entry.title, policy, masker);
+            masked.explanation = project_report_text(&entry.explanation, policy, masker);
+            masked.investigation = project_report_text(&entry.investigation, policy, masker);
+            masked.verify = project_report_text(&entry.verify, policy, masker);
             masked
         })
         .collect();
@@ -659,7 +662,7 @@ pub fn cleanup_value_with(
             "oldest_observed_retained": boundary.oldest_observed.len(),
             "oldest_observed": boundary.oldest_observed.iter().take(CLEANUP_BOUNDARY_REFERENCES).map(|r| mask_cleanup_reference(r, policy, masker)).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
-        "limitations": cleanup.limitations,
+        "limitations": cleanup.limitations.iter().map(|line| project_report_text(line, policy, masker)).collect::<Vec<_>>(),
     })
 }
 
@@ -686,6 +689,7 @@ pub fn replication_value_with(
             masked.reference.observation_key =
                 masker.mask(SensitiveKind::ObservationId, &entry.reference.observation_key);
             masked.title = policy.opaque(&entry.title).to_owned();
+            masked.explanation = project_report_text(&entry.explanation, policy, masker);
             masked.fields =
                 entry.fields.iter().map(|f| member_replication::mask_replication_field(f, policy, masker)).collect();
             masked.groups = entry

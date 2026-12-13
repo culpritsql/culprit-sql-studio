@@ -728,6 +728,38 @@ mod tests {
     }
 
     #[test]
+    fn report_projection_rerenders_valid_recipes_and_withholds_imported_or_malformed_text() {
+        use culprit_model::i18n::ReportText;
+
+        let policy = redacted_pg();
+        let masker = IdentityMasker::unstamped();
+        let secret = "PRIVATE-NATIVE-DESCRIPTION-307";
+        let count = "9007199254740993";
+        let source = culprit_model::message!(
+            "view.incident_history.revision",
+            condition = MessageValue::private_engine_text(secret),
+            revision = MessageValue::Digits(count.into())
+        );
+        let report = ReportText::from(source);
+        let shown = project_report_text(&report, policy, &masker);
+        assert!(report.contains(secret));
+        assert!(!shown.contains(secret));
+        assert!(shown.contains(count));
+        assert!(shown.source().unwrap().matches_rendering(&shown));
+
+        let malformed = culprit_model::message!(
+            "view.incident_history.revision",
+            condition = secret,
+            revision = MessageValue::Digits(secret.into())
+        );
+        for text in [ReportText::display_only(report.as_str()), malformed.into()] {
+            let opaque = project_report_text(&text, policy, &masker);
+            assert_eq!(opaque.as_str(), REDACTED_PLACEHOLDER);
+            assert!(opaque.source().is_none());
+        }
+    }
+
+    #[test]
     fn mask_message_rejects_unregistered_keys_arbitrary_separators_and_invalid_digits_or_dates() {
         let policy = redacted_pg();
         let masker = IdentityMasker::unstamped();

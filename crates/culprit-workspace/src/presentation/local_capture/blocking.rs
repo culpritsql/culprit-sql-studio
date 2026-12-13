@@ -1,5 +1,5 @@
 //! Only a closed two-capture owner may present a retained closure as bound to its original participant.
-use crate::presentation::mask::{IdentityMasker, mask_activity_key};
+use crate::presentation::mask::{IdentityMasker, mask_activity_key, project_report_text};
 use crate::{LocalActivityRead, LocalBlockingAnalysis};
 use culprit_core::Result;
 use culprit_core::{
@@ -50,7 +50,7 @@ pub(super) fn captured_with(
         None => report.title.clone(),
     };
     let project = |value: &culprit_model::i18n::ReportText| match redacted {
-        Some(policy) => crate::presentation::mask::project_report_text(value, policy, masker),
+        Some(policy) => project_report_text(value, policy, masker),
         None => value.clone(),
     };
     let summary_text = project(&report.summary);
@@ -205,10 +205,10 @@ fn redacted_metadata_queue(report: &MetadataQueueReport, policy: SqlDisclosure, 
         .map(|explanation| {
             json!({
                 "key": masker.mask(SensitiveKind::NativeIdentity, &explanation.key),
-                "victim_summary": policy.opaque(&explanation.victim_summary),
-                "mechanism": policy.opaque(&explanation.mechanism),
-                "investigation": policy.opaque(&explanation.investigation),
-                "verify": policy.opaque(&explanation.verify),
+                "victim_summary": project_report_text(&explanation.victim_summary, policy, masker),
+                "mechanism": project_report_text(&explanation.mechanism, policy, masker),
+                "investigation": project_report_text(&explanation.investigation, policy, masker),
+                "verify": project_report_text(&explanation.verify, policy, masker),
             })
         })
         .collect::<Vec<_>>();
@@ -221,7 +221,7 @@ fn redacted_metadata_queue(report: &MetadataQueueReport, policy: SqlDisclosure, 
         },
         "summary": policy.opaque(&report.summary),
         "explanations": explanations,
-        "limitations": report.limitations.iter().map(|line| policy.opaque(line)).collect::<Vec<_>>(),
+        "limitations": report.limitations.iter().map(|line| project_report_text(line, policy, masker)).collect::<Vec<_>>(),
     })
 }
 
