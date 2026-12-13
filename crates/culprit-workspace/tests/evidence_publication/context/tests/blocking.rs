@@ -87,6 +87,20 @@ async fn selected_ticket_context_projects_only_opaque_focus_execution_and_bounde
 }
 
 #[test]
+fn ticket_publication_rejects_a_private_focus_in_place_of_the_opaque_key() {
+    let (mut source, _) = crate::capture_fixtures::mysql_metadata_context::metadata_lock_context_evidence(
+        crate::capture_fixtures::mysql_metadata_context::MetadataLockContextCase::Mysql,
+    );
+    let SourceObservation::Activity { header: Some(ActivityCaptureHeader::SourceRead(header)), .. } =
+        &mut source.observation
+    else {
+        panic!()
+    };
+    header.focus_key = "private-ticket-focus".into();
+    assert!(observation(&source).is_err());
+}
+
+#[test]
 fn ticket_publication_rejects_an_execution_owned_by_a_different_engine() {
     use culprit_protocol::{CollectionTarget, SourcePartition};
 
