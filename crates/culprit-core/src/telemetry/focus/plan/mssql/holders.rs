@@ -8,9 +8,6 @@ use super::{
 use crate::telemetry::MssqlDiagnosticFocus;
 use crate::telemetry::{ActivityFrameEvidence, ActivityRequestFocus, PageTaskHolderFocus, SourceObservation};
 use culprit_model::ObservationBounds;
-use culprit_model::wait_resources::WaitResourceKind;
-use culprit_mssql::request_work::page_waits::MappedPageIdentity;
-use culprit_mssql::request_work::page_waits::PageWaitResolution;
 use culprit_protocol::SourcePartition;
 
 pub fn plan_page_task_holder_focus(
@@ -21,11 +18,7 @@ pub fn plan_page_task_holder_focus(
 ) -> Result<DiagnosticFocusPlan> {
     verify_page_reference(page_source, page, reference)?;
     let Some(task) = &page.task_wait else { return Ok(DiagnosticFocusPlan::NotRequired) };
-    if task.resource.kind != WaitResourceKind::MemoryPage
-        || page_source.target.database().is_none()
-        || page.resolution != PageWaitResolution::ObservedAtBothBounds
-        || page.target.as_ref().is_none_or(|target| target.writer_target_key().is_err())
-    {
+    if !page.supports_task_holders(&page_source.target) {
         return Ok(DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::Unsupported));
     }
     if !frame.read_complete() {

@@ -111,13 +111,15 @@ impl ArchiveDomain for NativeRange {
         original: &DiagnosticEvidenceRef,
         row: &'a ExportedRecord,
         entry: &IncidentHistoryEntry,
+        description: &DerivedDiagnosisDescription,
     ) -> Result<&'a DiagnosticRevision> {
         let canonical =
             incident_history::bind_original(source, &original.capture_ref(), &[(row, original.row_ordinal)], false)?;
         let Ok([(revision, reference)]) = <[_; 1]>::try_from(canonical) else {
             return Err(DeliveryProblem::Integrity.error());
         };
-        if &reference != original || !same_revision(revision, &reference, entry)? {
+        let item = HistoryRevision { revision, original: Some(&reference) };
+        if &reference != original || !item.matches_recorded_entry(entry, description)? {
             return Err(DeliveryProblem::Integrity.error());
         }
         Ok(revision)
@@ -187,27 +189,4 @@ impl ArchiveDomain for NativeRange {
     fn prepare_window(report: &mut WindowReport<Self>) {
         crate::prepare_window_report_for_reader(report);
     }
-}
-
-fn same_revision(
-    revision: &DiagnosticRevision,
-    reference: &DiagnosticEvidenceRef,
-    entry: &IncidentHistoryEntry,
-) -> Result<bool> {
-    let episode = &revision.episode;
-    Ok(revision.controller_version == entry.controller_version
-        && revision.id == entry.revision_id
-        && episode.id == entry.episode_id
-        && episode.scope.target.telemetry_id()? == entry.target_id
-        && episode.scope.target.measurement_scope() == entry.target_scope
-        && episode.scope.key()? == entry.scope_id
-        && episode.revision == entry.revision
-        && revision.previous_revision == entry.previous_revision
-        && episode.lifecycle == entry.lifecycle
-        && episode.analysis == entry.analysis
-        && episode.issue == entry.issue
-        && episode.first_seen_at == entry.first_seen_at
-        && episode.last_seen_at == entry.last_seen_at
-        && revision.analyzed_at == entry.recorded_at
-        && entry.original.as_ref() == Some(reference))
 }

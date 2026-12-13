@@ -1,6 +1,6 @@
 //! Borrowed views used to verify a focused capture against its original evidence.
 
-use super::{MssqlCaptureFact, MssqlFact};
+use super::MssqlFact;
 use crate::ObservationBody;
 use crate::facts::EngineFact;
 use crate::telemetry::*;

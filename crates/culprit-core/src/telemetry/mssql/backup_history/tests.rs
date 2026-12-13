@@ -1,9 +1,8 @@
 use super::{
-    CollectionDescription, Result, SnapshotDataset, SourceContinuity, SourceObservation, StateSnapshotDescription,
-    StateSourceCoverage, backup_history_context,
+    CollectionDescription, Result, SourceContinuity, SourceObservation, StateSourceCoverage, backup_history_context,
 };
-use crate::telemetry::NativeDataset;
 use crate::telemetry::{CollectionRequest, CollectionSelection, ExportedRecord, TelemetryRecord};
+use crate::telemetry::{NativeDataset, SnapshotDataset, StateSnapshotDescription};
 use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, NativeIdentity};
 use culprit_model::{coverage::SourceState, error::ErrorCode};

@@ -126,6 +126,15 @@ pub struct MssqlPoolCurrentAuthority {
     pub native: Option<Box<MssqlPoolNativeAuthority>>,
 }
 impl MssqlPoolCurrentAuthority {
+    pub fn matches_snapshot<D: From<crate::dataset::MssqlDataset> + PartialEq>(
+        &self,
+        snapshot: &culprit_protocol::StateSnapshotDescription<culprit_protocol::DatasetFields<D>>,
+    ) -> bool {
+        snapshot.is_valid()
+            && snapshot.dataset == self.snapshot_dataset()
+            && self.matches_read(&snapshot.sources, snapshot.records, &snapshot.observed_from, &snapshot.observed_until)
+    }
+
     pub fn snapshot_dataset<D: From<crate::dataset::MssqlDataset>>(&self) -> culprit_protocol::DatasetFields<D> {
         if self.native.is_some() {
             culprit_protocol::DatasetFields::Operational

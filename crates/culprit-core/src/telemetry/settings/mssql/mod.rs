@@ -4,7 +4,7 @@ pub(in crate::telemetry::settings) const SETTINGS_ENGINE: culprit_model::EngineI
 mod pool;
 use culprit_mssql::resources::pool::settings::mssql_pool_setting_unit;
 pub use pool::{
-    CapturedPoolSettingsRead, RecordedPoolSettingsRead, mssql_pool_settings_membership, pool_settings_match_snapshot,
+    CapturedPoolSettingsRead, RecordedPoolSettingsRead, mssql_pool_settings_membership,
     validate_mssql_pool_settings_read,
 };
 

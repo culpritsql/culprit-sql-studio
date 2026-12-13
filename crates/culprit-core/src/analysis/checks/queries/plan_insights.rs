@@ -2,7 +2,7 @@
 
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::analysis::support::check_query_plan;
-use crate::{Finding, QueryStat, SnapshotDraft as Snapshot};
+use crate::{Finding, SnapshotDraft as Snapshot};
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_check_kit::{Contributed, Contributions, Scan};
 use culprit_checks::plan_insights::{PlanInsightReading, PlanInsightsDiagnosis};
@@ -131,18 +131,15 @@ fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::e
 }
 
 /// Rebuild a group from selected statements while retaining the whole workload denominator.
-pub(crate) fn plan_insights_for_queries<'a>(
-    snapshot: &'a Snapshot,
-    queries: impl IntoIterator<Item = &'a QueryStat>,
+pub(crate) fn plan_insights_for_positions(
+    snapshot: &Snapshot,
+    positions: impl IntoIterator<Item = usize>,
     engine: Option<EngineAccess>,
     plans: Option<culprit_model::engine_access::CheckPlans<'_>>,
 ) -> Vec<Finding> {
     let rebuild = || -> culprit_model::error::Result<Vec<Finding>> {
         let Some(plans) = plans else { return Ok(Vec::new()) };
         let source = crate::ResolvedSnapshot::resolve(snapshot, plans.roster())?;
-        let source_workload = snapshot.queries();
-        let positions =
-            queries.into_iter().filter_map(|query| source_workload.iter().position(|row| std::ptr::eq(row, query)));
         let inputs = crate::analysis::portable::ScanInputs::new(source)?;
         let contributions = Contributions::default();
         let scan = inputs.scan(&contributions)?;

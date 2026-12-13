@@ -62,7 +62,6 @@ CurrentRequestWorkSnapshot.ts DashboardLive.ts DataIoAccounting.ts
 DeclaredSample.ts
 DefinitionCoverage.ts
 DerivedCaller.ts
-DerivedChange.ts
 DerivedDiagnosis.ts
 DerivedFinding.ts
 DerivedIncident.ts DerivedIncidentQuery.ts

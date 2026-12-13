@@ -76,6 +76,18 @@ pub trait ArchivedChange: Send + Sync {
     fn clock(&self) -> ChangeClock<'_>;
 }
 
+impl<Identity: Send + Sync> ArchivedChange for culprit_protocol::derived_diagnosis::DerivedChange<Identity> {
+    fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
+        self.referenced_evidence()
+    }
+    fn minor(&self) -> bool {
+        self.change.minor
+    }
+    fn clock(&self) -> ChangeClock<'_> {
+        ChangeClock { at: &self.change.at, after: self.change.after.as_deref(), until: self.change.until.as_deref() }
+    }
+}
+
 pub struct ChangeClock<'a> {
     pub at: &'a str,
     pub after: Option<&'a str>,
@@ -163,6 +175,7 @@ pub trait ArchiveDomain: EvidenceDomain<Source: ArchiveSource<Collection = Self:
         original: &DiagnosticEvidenceRef,
         row: &'a ExportedRecord<Self::Row>,
         entry: &IncidentHistoryEntry,
+        description: &DerivedDiagnosisDescription,
     ) -> Result<&'a Self::Revision>;
     fn ancestry(revision: &Self::Revision) -> Result<Vec<DiagnosticAncestryReference<'_>>>;
     fn history<'a>(

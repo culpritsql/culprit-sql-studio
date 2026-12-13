@@ -1,8 +1,97 @@
 //! A pair of event rows must use the exact captures, order and clock of its recorded evaluation.
 //! A folded settings event is capture-wide and must not invent a pair of row receipts.
+use super::validation::{valid_context, valid_receipts, within_record_limit};
 use super::{DerivedChangeEvaluation, DerivedDiagnosisDescription, DerivedInputReference, derived_instant};
-use crate::{DiagnosticEvidenceRef, NativeRecordIdentity};
-use culprit_model::{derived_diagnosis::DerivedInputRole, events::EventSource};
+use crate::{DiagnosticEvidenceRef, IncidentDatabaseSelector, NativeRecordIdentity, TelemetryStream};
+use culprit_model::{
+    derived_diagnosis::{DerivedDisplayContext, DerivedInputRole, valid_derived_label as label},
+    dialect::grammar::GrammarProfile,
+    events::{ChangeEvent, EventKind, EventSource},
+    reports::jobs::NativeJobIdentity,
+    sql::{ProseSource, redact_prose_for_grammar},
+};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct DerivedChange<Identity> {
+    pub analysis_id: String,
+    pub database: Option<IncidentDatabaseSelector>,
+    pub display: DerivedDisplayContext,
+    pub change: ChangeEvent<Identity>,
+    pub inputs: Vec<DiagnosticEvidenceRef>,
+}
+
+impl<Identity> DerivedChange<Identity> {
+    pub fn referenced_evidence(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
+        self.inputs.iter()
+    }
+
+    pub fn key(&self) -> String {
+        self.change.id.clone()
+    }
+
+    pub fn redact_for_grammar(&mut self, grammar: &GrammarProfile) {
+        let source = if self.change.source == EventSource::Mark { ProseSource::User } else { ProseSource::Engine };
+        self.change.mark_id = None;
+        self.change.title.redact(|message| redact_event_message(message, grammar, source));
+        if let Some(detail) = &mut self.change.detail {
+            detail.redact(|message| redact_event_message(message, grammar, source));
+        }
+    }
+}
+
+impl<Identity: NativeJobIdentity> DerivedChange<Identity> {
+    pub fn is_valid(&self) -> bool {
+        valid_context(&self.analysis_id, self.database.as_ref(), &self.display)
+            && label(&self.change.id)
+            && self.change.job_execution_is_valid()
+            && self.change.job_execution.as_ref().is_none_or(|job| {
+                self.inputs.iter().any(|input| {
+                    input.stream == TelemetryStream::OperationalSamples
+                        && matches!(&input.native_key, NativeRecordIdentity::Operational { source, key }
+                        if source == &job.reference.source && key == &job.reference.observation_key)
+                })
+            })
+            && valid_receipts(&self.inputs)
+            && within_record_limit(self)
+    }
+
+    pub fn fits_description(&self, description: &DerivedDiagnosisDescription) -> bool {
+        self.is_valid()
+            && self.analysis_id == description.analysis_id
+            && self.display == description.display
+            && self.matches_evaluation(description)
+            && self.referenced_evidence().all(|reference| description.contains_capture_for(reference))
+    }
+
+    fn matches_evaluation(&self, description: &DerivedDiagnosisDescription) -> bool {
+        let event = &self.change;
+        match event.kind {
+            EventKind::Replication => {
+                event.source == EventSource::Scans
+                    && self.database.is_none()
+                    && description.matches_replication_change(event.after.as_deref(), &event.at, &self.inputs)
+            }
+            EventKind::Setting => description.matches_settings_change(
+                event.source,
+                event.object.as_deref(),
+                event.after.as_deref(),
+                &event.at,
+                &self.inputs,
+            ),
+            _ => true,
+        }
+    }
+}
+
+/// Keep the catalog receipt while redacting both arguments and rendered text.
+fn redact_event_message(message: &mut culprit_model::i18n::Message, grammar: &GrammarProfile, source: ProseSource) {
+    culprit_model::redact::redact_recorded_message(message, &|text| redact_prose_for_grammar(text, grammar, source));
+}
 
 pub(super) fn valid_settings_window(
     inputs: &[DerivedInputReference],
@@ -36,7 +125,7 @@ pub(super) fn valid_settings_window(
 }
 
 impl DerivedDiagnosisDescription {
-    pub fn matches_settings_change(
+    fn matches_settings_change(
         &self,
         source: EventSource,
         object: Option<&str>,
@@ -71,12 +160,7 @@ impl DerivedDiagnosisDescription {
         !evaluated && receipts.is_empty()
     }
 
-    pub fn matches_replication_change(
-        &self,
-        after: Option<&str>,
-        at: &str,
-        receipts: &[DiagnosticEvidenceRef],
-    ) -> bool {
+    fn matches_replication_change(&self, after: Option<&str>, at: &str, receipts: &[DiagnosticEvidenceRef]) -> bool {
         let [previous, current] = receipts else { return false };
         fn source(reference: &DiagnosticEvidenceRef) -> Option<&str> {
             match &reference.native_key {

@@ -1,8 +1,7 @@
 //! Native resource-pool settings keep selected database ownership and optional elastic membership separate.
 
 use crate::telemetry::{
-    CollectionDescription, SettingDefaultSource, SettingNature, SettingObservation, SnapshotDataset, SourceObservation,
-    StateSnapshotDescription,
+    CollectionDescription, SettingDefaultSource, SettingNature, SettingObservation, SourceObservation,
 };
 use culprit_model::error::Result;
 use culprit_mssql::resources::pool::settings::valid_pool_setting_value;
@@ -10,16 +9,6 @@ use culprit_mssql::resources::pool::settings::{
     MSSQL_POOL_SETTINGS_NAMESPACE, MSSQL_POOL_SETTINGS_SOURCE, MssqlPoolSettingsMembership, mssql_pool_setting_unit,
 };
 use culprit_protocol::{CollectionStop, SourcePartition};
-
-pub fn pool_settings_match_snapshot(
-    membership: &MssqlPoolSettingsMembership,
-    snapshot: &StateSnapshotDescription,
-) -> bool {
-    let [source] = snapshot.sources.as_slice() else { return false };
-    snapshot.is_valid()
-        && snapshot.dataset == SnapshotDataset::Settings
-        && membership.matches_read(source, snapshot.records, &snapshot.observed_from, &snapshot.observed_until)
-}
 
 pub fn mssql_pool_settings_membership(source: &CollectionDescription) -> Result<Option<&MssqlPoolSettingsMembership>> {
     let SourceObservation::Snapshot {
@@ -32,7 +21,7 @@ pub fn mssql_pool_settings_membership(source: &CollectionDescription) -> Result<
     };
     if source.partition != SourcePartition::Target
         || !membership.matches_target(&source.target)
-        || !pool_settings_match_snapshot(membership, snapshot)
+        || !membership.matches_snapshot(snapshot)
     {
         return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
     }

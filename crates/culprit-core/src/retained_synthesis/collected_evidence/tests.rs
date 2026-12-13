@@ -910,6 +910,59 @@ async fn revision_capture() -> EvidenceCapture {
 }
 
 #[tokio::test]
+async fn reopened_incidents_require_the_original_history_links_and_source_metadata() {
+    use crate::retained_synthesis::incident_history::{explain_revisions, retained};
+    use culprit_evidence::reader_contract::archive::ArchiveDomain;
+
+    let capture = revision_capture().await;
+    let original = capture.verified_original().unwrap();
+    let revisions = retained(&original).unwrap();
+    let [(_, reference)] = revisions.entries() else { panic!("expected one revision") };
+    let entry = explain_revisions(revisions.entries(), true).unwrap().entries.remove(0);
+    let mut description = crate::derived_diagnosis::tests::description();
+    description.inputs[0].capture = reference.capture_ref();
+    description.analysis_id = description.expected_analysis_id().unwrap();
+    assert!(description.is_valid());
+    let bind = |entry: &culprit_protocol::reports::incident_history_report::IncidentHistoryEntry| {
+        NativeRange::bind_revision(original.source(), reference, original.records()[0].row(), entry, &description)
+            .map(drop)
+    };
+    bind(&entry).unwrap();
+
+    let mut contextual = entry.clone();
+    let mut extra = contextual.evidence[0].clone();
+    extra.capture = reference.capture_ref();
+    extra.reference = Some(reference.clone());
+    contextual.evidence.push(extra.clone());
+    bind(&contextual).unwrap();
+    contextual.evidence.push(extra);
+    assert!(bind(&contextual).is_err(), "a selected context row may not be repeated");
+
+    for change in ["source", "scope", "count", "recipe", "version", "missing", "substituted", "extra"] {
+        let mut stale = entry.clone();
+        match change {
+            "source" => stale.source.push_str("-other"),
+            "scope" => stale.scope = culprit_model::MeasurementScope::Server,
+            "count" => stale.input_references += 1,
+            "recipe" => stale.followup_recipe = Some("unrelated".to_owned()),
+            "version" => stale.followup_recipe_version = Some(8),
+            "missing" => {
+                stale.evidence.remove(0);
+            }
+            "substituted" => stale.evidence[0].reference.as_mut().unwrap().payload_sha256 = digest(b"other"),
+            "extra" => {
+                let mut other = stale.evidence[0].clone();
+                other.reference.as_mut().unwrap().payload_sha256 = digest(b"other");
+                stale.evidence.push(other);
+            }
+            _ => unreachable!(),
+        }
+        assert!(stale.matches_revision(reference, DIAGNOSTICS_SOURCE), "{change}");
+        assert!(bind(&stale).is_err(), "{change}");
+    }
+}
+
+#[tokio::test]
 async fn revision_preparation_verifies_the_borrowed_digest_before_owner_admission() {
     use crate::retained_synthesis::ChecksSynthesizer;
     use culprit_evidence::original_projection::SelectedOriginals;

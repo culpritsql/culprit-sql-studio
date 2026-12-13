@@ -1,52 +1,23 @@
 use super::{
-    BTreeSet, DIAGNOSTICS_SOURCE, DerivedCaller, DerivedChange, DerivedDiagnosis, DerivedFinding, DerivedIncident,
-    DerivedIncidentQuery, DerivedQueryIdentity, Result, Serialize, invalid, label, utc,
+    BTreeSet, DIAGNOSTICS_SOURCE, DerivedCaller, DerivedDiagnosis, DerivedFinding, DerivedIncident,
+    DerivedIncidentQuery, DerivedQueryIdentity, Result, invalid, label, utc,
 };
 use culprit_model::{
-    derived_diagnosis::{DerivedCausalRoleKind, DerivedDiagnosisCounts, DerivedDisplayContext},
+    derived_diagnosis::{DerivedCausalRoleKind, DerivedDiagnosisCounts},
     identity::{NativeIdentity, SharedResourceKind},
-    plan::{ActivityClient, DefinitionPayload},
+    plan::ActivityClient,
     time::ObservationBounds,
     valid_digest,
 };
 use culprit_protocol::synthesis_output_budget::incident_queries::{attribution, valid_saved_details};
 use culprit_protocol::{
-    ActivityWaitOwner, DiagnosticEvidenceRef, IncidentDatabaseSelector, NativeRecordIdentity, TelemetryStream,
+    ActivityWaitOwner, DiagnosticEvidenceRef, NativeRecordIdentity,
     derived_diagnosis::{
-        DerivedDiagnosisDescription, MAX_DERIVED_RECORD_BYTES, MAX_DERIVED_REFERENCES, MAX_DERIVED_SQL_BYTES,
+        DerivedCause, DerivedDiagnosisDescription, DerivedQuery,
+        validation::{valid_context, valid_prose, valid_receipts, valid_sql_payload, within_record_limit},
     },
 };
 
-fn references(references: &[DiagnosticEvidenceRef]) -> bool {
-    let mut unique = BTreeSet::new();
-    !references.is_empty()
-        && references.len() <= MAX_DERIVED_REFERENCES
-        && references.iter().all(|reference| reference.key().is_ok_and(|key| unique.insert(key)))
-}
-fn capture_level_or_rows(references: &[DiagnosticEvidenceRef]) -> bool {
-    references.is_empty() || self::references(references)
-}
-fn public_context(
-    analysis_id: &str,
-    database: &Option<IncidentDatabaseSelector>,
-    display: &DerivedDisplayContext,
-) -> bool {
-    valid_digest(analysis_id) && database.as_ref().is_none_or(IncidentDatabaseSelector::is_valid) && display.is_valid()
-}
-fn bounded(row: &impl Serialize) -> bool {
-    serde_json::to_vec(row).is_ok_and(|bytes| bytes.len() <= MAX_DERIVED_RECORD_BYTES)
-}
-fn prose(value: &str) -> bool {
-    !value.trim().is_empty() && value.len() <= MAX_DERIVED_SQL_BYTES
-}
-
-fn sql_payload(payload: &DefinitionPayload) -> bool {
-    payload.is_valid()
-        && match payload {
-            DefinitionPayload::Available { text, .. } => text.len() <= MAX_DERIVED_SQL_BYTES,
-            DefinitionPayload::Unavailable { .. } => true,
-        }
-}
 impl DerivedCaller {
     pub fn is_valid(&self) -> bool {
         self.evidence.is_valid()
@@ -60,8 +31,9 @@ impl DerivedCaller {
 }
 impl DerivedIncidentQuery {
     pub fn is_valid(&self) -> bool {
-        references(&self.evidence)
-            && sql_payload(&self.sql)
+        !self.evidence.is_empty()
+            && valid_receipts(&self.evidence)
+            && valid_sql_payload(&self.sql)
             && self.valid_causal_role()
             && self.caller.as_ref().is_none_or(DerivedCaller::is_valid)
             && self.identity.as_ref().is_none_or(|identity| match identity {
@@ -90,7 +62,7 @@ impl DerivedIncidentQuery {
     }
     fn valid_causal_role(&self) -> bool {
         let Some(role) = &self.causal_role else { return true };
-        if !prose(role.explanation.text()) {
+        if !valid_prose(role.explanation.text()) {
             return false;
         }
         match (&role.kind, &self.identity) {
@@ -140,12 +112,12 @@ impl DerivedIncident {
         self.entry.revision_id.clone()
     }
     pub fn is_valid(&self) -> bool {
-        public_context(&self.analysis_id, &self.database, &self.display)
+        valid_context(&self.analysis_id, self.database.as_ref(), &self.display)
             && self.entry.matches_revision(&self.revision_reference, DIAGNOSTICS_SOURCE)
-            && prose(&self.victim_summary)
-            && prose(&self.developer_action)
-            && prose(&self.verification)
-            && self.mechanism.as_deref().is_none_or(prose)
+            && valid_prose(&self.victim_summary)
+            && valid_prose(&self.developer_action)
+            && valid_prose(&self.verification)
+            && self.mechanism.as_deref().is_none_or(valid_prose)
             && self.has_recorded_wording()
             && valid_saved_details(&self.affected_queries, &self.culprit_queries, &self.candidate_queries)
             && self.attribution_status == attribution(&self.culprit_queries, &self.candidate_queries)
@@ -156,7 +128,7 @@ impl DerivedIncident {
                     && utc(&interval.until)
                     && ObservationBounds::new(&interval.from, &interval.until).is_some()
             })
-            && bounded(self)
+            && within_record_limit(self)
     }
     pub fn fits_description(&self, description: &DerivedDiagnosisDescription) -> bool {
         self.is_valid()
@@ -184,75 +156,24 @@ impl DerivedFinding {
         self.finding.id.to_string()
     }
     pub fn is_valid(&self) -> bool {
-        public_context(&self.analysis_id, &self.database, &self.display)
+        valid_context(&self.analysis_id, self.database.as_ref(), &self.display)
             && label(&self.finding.id)
             && label(&self.finding.check)
-            && capture_level_or_rows(&self.inputs)
+            && valid_receipts(&self.inputs)
             && self.finding.metrics.iter().all(|metric| metric.value.is_finite())
             && self.has_canonical_finding()
             && self.finding.impact.score.is_finite()
             && self.finding.impact.db_time_share.is_none_or(f64::is_finite)
             && self.finding.impact.time_ms_per_day.is_none_or(f64::is_finite)
-            && self
-                .query
-                .as_ref()
-                .is_none_or(|query| query.identity.is_valid() && query.reference.is_valid() && sql_payload(&query.sql))
-            && self.cause.as_ref().is_none_or(|cause| prose(&cause.summary) && references(&cause.evidence))
-            && bounded(self)
+            && self.query.as_ref().is_none_or(DerivedQuery::is_valid)
+            && self.cause.as_ref().is_none_or(DerivedCause::is_valid)
+            && within_record_limit(self)
     }
     pub fn fits_description(&self, description: &DerivedDiagnosisDescription) -> bool {
         self.is_valid()
             && self.analysis_id == description.analysis_id
             && self.display == description.display
             && self.referenced_evidence().all(|reference| description.contains_capture_for(reference))
-    }
-}
-impl DerivedChange {
-    pub fn referenced_evidence(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
-        self.inputs.iter()
-    }
-    pub fn key(&self) -> String {
-        self.change.id.clone()
-    }
-    pub fn is_valid(&self) -> bool {
-        public_context(&self.analysis_id, &self.database, &self.display)
-            && label(&self.change.id)
-            && self.change.job_execution_is_valid()
-            && self.change.job_execution.as_ref().is_none_or(|job| {
-                self.inputs.iter().any(|input| {
-                    input.stream == TelemetryStream::OperationalSamples
-                        && matches!(&input.native_key, NativeRecordIdentity::Operational { source, key }
-                        if source == &job.reference.source && key == &job.reference.observation_key)
-                })
-            })
-            && capture_level_or_rows(&self.inputs)
-            && bounded(self)
-    }
-    pub fn fits_description(&self, description: &DerivedDiagnosisDescription) -> bool {
-        self.is_valid()
-            && self.analysis_id == description.analysis_id
-            && self.display == description.display
-            && self.matches_evaluation(description)
-            && self.referenced_evidence().all(|reference| description.contains_capture_for(reference))
-    }
-    fn matches_evaluation(&self, description: &DerivedDiagnosisDescription) -> bool {
-        use culprit_model::events::{EventKind, EventSource};
-        let event = &self.change;
-        match event.kind {
-            EventKind::Replication => {
-                event.source == EventSource::Scans
-                    && self.database.is_none()
-                    && description.matches_replication_change(event.after.as_deref(), &event.at, &self.inputs)
-            }
-            EventKind::Setting => description.matches_settings_change(
-                event.source,
-                event.object.as_deref(),
-                event.after.as_deref(),
-                &event.at,
-                &self.inputs,
-            ),
-            _ => true,
-        }
     }
 }
 impl DerivedDiagnosis {

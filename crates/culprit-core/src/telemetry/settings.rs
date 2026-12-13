@@ -8,7 +8,7 @@ mod mysql;
 mod postgres;
 pub use context::{NativeSettingsContext, NativeSettingsFormat};
 pub use mssql::{
-    CapturedPoolSettingsRead, RecordedPoolSettingsRead, mssql_pool_settings_membership, pool_settings_match_snapshot,
+    CapturedPoolSettingsRead, RecordedPoolSettingsRead, mssql_pool_settings_membership,
     validate_mssql_pool_settings_read,
 };
 pub use postgres::PostgresSettingsRead;
