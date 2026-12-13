@@ -3,6 +3,10 @@
 
 pub mod observations;
 
+use culprit_check_kit::engine_policy::AnalysisPolicies;
+use culprit_model::PlanPolicy;
+use std::collections::HashMap;
+
 use culprit_model::catalog::{ColumnInfo, Setting};
 use culprit_model::plan::facts::{count, nonnegative};
 use culprit_model::plan::{
@@ -79,6 +83,7 @@ pub struct CatalogColumn<'a> {
 }
 
 /// Facts of a catalog index used to qualify the access method and possible keys.
+#[derive(Clone)]
 pub struct CatalogIndex<'a> {
     pub schema: &'a str,
     pub table: &'a str,
@@ -157,11 +162,59 @@ pub fn apply_changed_columns<F: NativePlanFacts>(plan: &mut PlanWire<F>, columns
     .expect("recording catalog columns preserves the paired plan");
 }
 
-/// Name each possible key with its key columns from the catalog, so an index on the filtered column can be told from
-/// one on the join column when the plan rule reads the resulting column facts.
-/// A key the catalog doesn't show, or shows on two tables of that name, leaves the scan unmarked.
-pub fn apply_possible_keys<F: NativePlanFacts>(plan: &mut PlanWire<F>, indexes: &[CatalogIndex<'_>]) {
-    fn walk(n: &mut PlanNode, indexes: &[CatalogIndex<'_>]) {
+fn in_database(name: &PlanRelationName, database: &str) -> bool {
+    name.catalog.as_ref().is_none_or(|part| part.as_str() == database)
+}
+
+/// Qualify named access methods and possible keys against the same recorded database.
+pub struct CatalogIndexes<'a> {
+    database: &'a str,
+    by_name: HashMap<String, Vec<CatalogIndex<'a>>>,
+}
+
+impl<'a> CatalogIndexes<'a> {
+    pub fn new(database: &'a str, indexes: impl IntoIterator<Item = CatalogIndex<'a>>) -> Self {
+        let mut by_name = HashMap::<_, Vec<_>>::new();
+        for index in indexes {
+            by_name.entry(index.name.to_ascii_lowercase()).or_default().push(index);
+        }
+        Self { database, by_name }
+    }
+
+    fn unique(&self, key: &str, table: Option<&PlanRelationName>, enabled_only: bool) -> Option<&CatalogIndex<'a>> {
+        if table.is_some_and(|name| !in_database(name, self.database)) {
+            return None;
+        }
+        let mut candidates = self.by_name.get(&key.to_ascii_lowercase())?.iter().filter(|index| {
+            (!enabled_only || index.enabled)
+                && table.is_none_or(|name| {
+                    name.relation.as_str().eq_ignore_ascii_case(index.table)
+                        && name.schema.as_ref().is_none_or(|part| part.as_str().eq_ignore_ascii_case(index.schema))
+                })
+        });
+        let index = candidates.next()?;
+        candidates.next().is_none().then_some(index)
+    }
+
+    /// The catalog must identify every possible key unambiguously before a
+    /// filter on a leading column can be distinguished from an unrelated join.
+    pub fn apply_possible_keys<F: NativePlanFacts>(
+        &self,
+        plan: &mut PlanWire<F>,
+        policy: PlanPolicy,
+        policies: &AnalysisPolicies,
+    ) {
+        if &plan.engine != policy.id || !policies.plan_for_policy(policy).expands_possible_keys {
+            return;
+        }
+        plan.edit_portable(|plan| {
+            self.mark_keys(&mut plan.root);
+            Ok(())
+        })
+        .expect("marking index keys preserves the paired plan");
+    }
+
+    fn mark_keys(&self, n: &mut PlanNode) {
         n.facts_mut().possible_index_columns = None;
         n.props.remove(POSSIBLE_KEY_COLUMNS);
         if let Some(object) = n.names.relation.as_ref() {
@@ -170,10 +223,7 @@ pub fn apply_possible_keys<F: NativePlanFacts>(plan: &mut PlanWire<F>, indexes: 
                 .possible_index_names
                 .iter()
                 .map(|key| {
-                    let mut found = indexes.iter().filter(|i| {
-                        i.enabled && i.name.eq_ignore_ascii_case(key) && typed_catalog_match(object, i.schema, i.table)
-                    });
-                    let (Some(index), None) = (found.next(), found.next()) else { return None };
+                    let index = self.unique(key, Some(object), true)?;
                     Some(PlanIndexColumns {
                         name: key.clone(),
                         hash_columns: None,
@@ -182,60 +232,44 @@ pub fn apply_possible_keys<F: NativePlanFacts>(plan: &mut PlanWire<F>, indexes: 
                 })
                 .collect();
             if let Some(described) = described.filter(|v| !v.is_empty()) {
-                n.props.insert(
-                    POSSIBLE_KEY_COLUMNS.into(),
-                    described
-                        .iter()
-                        .map(|i| format!("{}={}", i.name, i.columns.join(",")))
-                        .collect::<Vec<_>>()
-                        .join("\n"),
-                );
+                n.props.insert(POSSIBLE_KEY_COLUMNS.into(), display_columns(&described));
                 n.facts_mut().possible_index_columns = Some(described);
             }
         }
         for child in &mut n.children {
-            walk(child, indexes);
+            self.mark_keys(child);
         }
     }
-    plan.edit_portable(|plan| {
-        walk(&mut plan.root, indexes);
-        Ok(())
-    })
-    .expect("marking index keys preserves the paired plan");
-}
 
-pub fn apply_index_methods(node: &mut PlanNode, indexes: &[CatalogIndex<'_>]) {
-    mark_index_kinds(node, indexes, None);
-}
+    pub fn apply_index_methods(&self, node: &mut PlanNode) {
+        self.mark_index_kinds(node, None);
+    }
 
-fn mark_index_kinds(n: &mut PlanNode, indexes: &[CatalogIndex<'_>], bitmap_table: Option<&PlanRelationName>) {
-    n.facts_mut().index_method = None;
-    n.props.remove(INDEX_KIND);
-    let object = n.names.relation.as_ref().or(bitmap_table);
-    if let Some(index_name) = n.names.index.as_ref().map(SqlIdent::as_str) {
-        let mut found = indexes.iter().filter(|i| {
-            i.name.eq_ignore_ascii_case(index_name) && object.is_none_or(|o| typed_catalog_match(o, i.schema, i.table))
-        });
-        if let (Some(index), None) = (found.next(), found.next())
+    fn mark_index_kinds(&self, n: &mut PlanNode, bitmap_table: Option<&PlanRelationName>) {
+        n.facts_mut().index_method = None;
+        n.props.remove(INDEX_KIND);
+        let object = n.names.relation.as_ref().or(bitmap_table);
+        if let Some(index_name) = n.names.index.as_ref().map(SqlIdent::as_str)
+            && let Some(index) = self.unique(index_name, object, false)
             && !index.kind.is_empty()
         {
-            n.facts_mut().index_method = Some(index.kind.to_ascii_lowercase());
-            n.props.insert(INDEX_KIND.into(), index.kind.to_ascii_lowercase());
+            let kind = index.kind.to_ascii_lowercase();
+            n.facts_mut().index_method = Some(kind.clone());
+            n.props.insert(INDEX_KIND.into(), kind);
         }
-    }
-    let object = n.names.relation.as_ref().or(bitmap_table);
-    let inherited = (n.facts().bitmap_operation.is_some()
-        || (n.kind == NodeKind::Lookup && n.names.relation.is_some()))
-    .then_some(object)
-    .flatten();
-    for child in &mut n.children {
-        mark_index_kinds(child, indexes, inherited);
+        let object = n.names.relation.as_ref().or(bitmap_table);
+        let inherited = (n.facts().bitmap_operation.is_some()
+            || (n.kind == NodeKind::Lookup && n.names.relation.is_some()))
+        .then_some(object)
+        .flatten();
+        for child in &mut n.children {
+            self.mark_index_kinds(child, inherited);
+        }
     }
 }
 
-pub fn typed_catalog_match(name: &PlanRelationName, schema: &str, table: &str) -> bool {
-    name.relation.as_str().eq_ignore_ascii_case(table)
-        && name.schema.as_ref().is_none_or(|part| part.as_str().eq_ignore_ascii_case(schema))
+fn display_columns(indexes: &[PlanIndexColumns]) -> String {
+    indexes.iter().map(|i| format!("{}={}", i.name, i.columns.join(","))).collect::<Vec<_>>().join("\n")
 }
 
 /// A missing table claim also requires a full day since the statement last ran.
