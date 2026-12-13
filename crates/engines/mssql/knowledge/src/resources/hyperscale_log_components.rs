@@ -302,7 +302,7 @@ pub fn explain(read: &ComponentRead<'_>) -> Result<HyperscaleLogComponentReport>
         observed_rows: read.points.len() as u32,
         presented_rows: entries.len() as u32,
         entries_limited: limited,
-        title: t!("view.hyperscale_log_components.title"),
+        title: culprit_model::message!("view.hyperscale_log_components.title").into(),
         summary: if !readable {
             t!("view.hyperscale_log_components.summary.unavailable")
         } else if partial {

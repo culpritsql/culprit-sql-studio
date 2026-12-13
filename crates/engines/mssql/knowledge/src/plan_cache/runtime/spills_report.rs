@@ -190,7 +190,7 @@ pub fn render(input: CompletedSpillRenderInput<'_>) -> Result<CompletedSpillRepo
         definition_context: input.definition_context,
         definition_sources: input.definition_sources.to_vec(),
         definition_read_complete: input.definition_read_complete,
-        title: t!("view.completed_spills.title"),
+        title: culprit_model::message!("view.completed_spills.title").into(),
         summary: if entries.is_empty() {
             t!("view.completed_spills.summary.missing")
         } else {

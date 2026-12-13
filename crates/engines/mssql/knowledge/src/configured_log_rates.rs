@@ -49,7 +49,7 @@ pub fn explain(read: &ConfiguredLogRateRead, read_complete: bool) -> Result<Conf
         observed_rows: u32::from(point.is_some()),
         observed_at: point.and_then(|point| point.observed_at.clone()),
         workload_group_id: point.and_then(|point| point.workload_group_id.clone()),
-        title: t!("view.configured_log_rates.title"),
+        title: culprit_model::message!("view.configured_log_rates.title").into(),
         summary: if point.is_some() {
             t!("view.configured_log_rates.summary.observed")
         } else {

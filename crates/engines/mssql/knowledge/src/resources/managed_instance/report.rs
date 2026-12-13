@@ -63,7 +63,7 @@ pub fn explain(
 
 pub fn unavailable(reason: &Message) -> ManagedInstanceResourceReport {
     ManagedInstanceResourceReport {
-        title: t!("view.mi_resources.title"),
+        title: culprit_model::message!("view.mi_resources.title").into(),
         summary: reason.render(),
         source_state: SourceState::Unavailable,
         native_source: None,

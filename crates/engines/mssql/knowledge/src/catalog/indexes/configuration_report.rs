@@ -17,7 +17,7 @@ pub use culprit_mssql_portable::reports::catalog::{
 /// Pure rendered presentation before attaching the Core snapshot-dataset carrier.
 #[derive(Clone, Debug)]
 pub struct IndexConfigurationPresentation {
-    pub title: String,
+    pub title: culprit_model::i18n::ReportText,
     pub summary: String,
     pub qualification: String,
     pub source_state: Option<SourceState>,
@@ -32,7 +32,7 @@ pub struct IndexConfigurationPresentation {
 
 pub fn unavailable_presentation(reason: &i18n::Message) -> IndexConfigurationPresentation {
     IndexConfigurationPresentation {
-        title: t!("view.index_configuration.title"),
+        title: culprit_model::message!("view.index_configuration.title").into(),
         summary: reason.render(),
         qualification: t!("view.index_configuration.qualification"),
         source_state: Some(SourceState::Unavailable),
@@ -77,7 +77,7 @@ pub fn render(
         limitations.push(t!("view.index_configuration.limit.original"));
     }
     Ok(IndexConfigurationPresentation {
-        title: t!("view.index_configuration.title"),
+        title: culprit_model::message!("view.index_configuration.title").into(),
         summary: if source
             .is_some_and(|source| matches!(source.state, SourceState::Unavailable | SourceState::NotApplicable))
         {

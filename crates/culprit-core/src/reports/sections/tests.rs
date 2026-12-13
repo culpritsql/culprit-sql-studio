@@ -28,12 +28,16 @@ fn reload(saved: Value) -> culprit_model::Result<SectionSet> {
     Ok(sections)
 }
 
-#[test]
-fn a_typed_detail_title_is_bound_and_checked_across_display_only_replay() {
+fn tasks() -> ReportSection {
     let selected = culprit_portable_roster::builtin_roster().resolve(&origin().engine).unwrap();
     let owner = culprit_model::engine_access::EngineAccess::admitted(selected);
     let tasks = crate::analysis::task_space::explain(&[], None, owner).unwrap();
-    let report = NativeDetail::TaskSpace(Box::new(tasks)).bind(origin()).unwrap();
+    NativeDetail::TaskSpace(Box::new(tasks)).bind(origin()).unwrap()
+}
+
+#[test]
+fn a_typed_detail_title_is_bound_and_checked_across_display_only_replay() {
+    let report = tasks();
     let title = message!("view.task_space.title");
     assert_eq!(report.header().title.source(), Some(&title));
     let mut saved = serde_json::to_value(report).unwrap();
@@ -41,6 +45,71 @@ fn a_typed_detail_title_is_bound_and_checked_across_display_only_replay() {
     assert_eq!(restored.iter().next().unwrap().header().title.source(), Some(&title));
     saved["detail"]["body"]["title"] = json!("foreign title");
     assert!(reload(saved).is_err());
+}
+
+#[test]
+fn a_foreign_registered_title_cannot_replace_both_the_body_and_header() {
+    let mut wire = serde_json::to_value(tasks()).unwrap();
+    let foreign = message!("view.counter_ratios.title");
+    wire["header"]["title"] = serde_json::to_value(LocalizedText::new(foreign.clone())).unwrap();
+    wire["detail"]["body"]["title"] = json!(foreign.render());
+    assert!(reload(wire).is_err());
+}
+
+#[test]
+fn a_display_only_title_cannot_silently_change_the_declared_subject() {
+    let mut wire = serde_json::to_value(tasks()).unwrap();
+    let forged = "unverified-title";
+    wire["header"]["title"] = json!({"text": forged});
+    wire["detail"]["body"]["title"] = json!(forged);
+    assert!(reload(wire).is_err());
+}
+
+#[test]
+fn a_title_cannot_gain_an_identity_argument_or_a_foreign_source() {
+    let wire = serde_json::to_value(tasks()).unwrap();
+    let mut hidden = wire.clone();
+    hidden["header"]["title"]["source"]["arguments"]["identity"] =
+        json!({"kind": "text", "value": "private-server-canary"});
+    let mut foreign = wire;
+    foreign["header"]["title"]["source"] = serde_json::to_value(message!("view.counter_ratios.title")).unwrap();
+    for forged in [hidden, foreign] {
+        assert!(reload(forged).is_err());
+    }
+}
+
+#[test]
+fn legacy_display_only_sections_round_trip_without_inventing_message_recipes() {
+    let source = LocalizedText::raw("original native wording");
+    let mut legacy = serde_json::to_value(counters(SourceState::Partial, source)).unwrap();
+    legacy["header"]["title"].as_object_mut().unwrap().remove("source");
+    let reloaded = reload(legacy.clone()).unwrap();
+    let section = reloaded.iter().next().unwrap();
+    assert!(section.header().title.source().is_none());
+    assert_eq!(serde_json::to_value(section).unwrap(), legacy);
+}
+
+#[test]
+fn repeated_historical_sources_keep_their_own_title_and_message_positions() {
+    use culprit_mssql_portable::reports::performance::PerformanceCounterPopulation;
+    let first = message!("view.performance_counters.summary.unavailable");
+    let second = message!("view.performance_counters.sharing_withheld");
+    let reports = vec![
+        crate::analysis::performance_counters::unavailable(PerformanceCounterPopulation::SharedServer, &first),
+        crate::analysis::performance_counters::unavailable(PerformanceCounterPopulation::SelectedDatabase, &second),
+    ];
+    let section = NativeDetail::PerformanceCounters(reports).bind(origin()).unwrap();
+    let mut wire = serde_json::to_value(section).unwrap();
+    let restored = reload(wire.clone()).unwrap();
+    let header = restored.iter().next().unwrap().header();
+    assert_eq!(header.title.source(), Some(&message!("view.performance_counters.title")));
+    let reasons = &header.unavailable_reasons;
+    assert_eq!(reasons.len(), 2);
+    assert_eq!(reasons[0].source, reasons[1].source);
+    assert_eq!(reasons[0].message.source(), Some(&first));
+    assert_eq!(reasons[1].message.source(), Some(&second));
+    wire["header"]["unavailable_reasons"].as_array_mut().unwrap().reverse();
+    assert!(reload(wire).is_err());
 }
 
 #[test]
@@ -69,9 +138,11 @@ fn coverage_rejects_stale_words_hidden_arguments_and_mismatched_metadata() {
     let mut hidden = saved.clone();
     hidden["header"]["unavailable_reasons"][0]["message"]["source"]["arguments"]["unexpected"] =
         json!({"kind": "text", "value": "hidden-argument"});
+    let mut stale = saved.clone();
+    stale["header"]["title"]["source"] = serde_json::to_value(message!("view.performance_counters.title")).unwrap();
     let mut owner = saved;
     owner["header"]["unavailable_reasons"][0]["source"] = json!("foreign source");
-    for forged in [wording, hidden, owner] {
+    for forged in [wording, hidden, stale, owner] {
         assert!(reload(forged).is_err());
     }
 }

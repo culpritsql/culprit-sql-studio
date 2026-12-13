@@ -55,7 +55,7 @@ fn report() -> PageServerReadReport {
         presentation_limited: false,
         source_state: Some(SourceState::Partial),
         source_reason: None,
-        title: t!("view.page_server_reads.title"),
+        title: culprit_model::message!("view.page_server_reads.title").into(),
         summary: t!("view.page_server_reads.summary.archive", observed = "8", selected = "9"),
         limitations: vec![
             t!("view.page_server_reads.limit.lifetime"),

@@ -102,7 +102,7 @@ pub fn build_report(mut input: CleanupReportInput) -> CleanupReport {
     };
     CleanupReport {
         sources: input.sources,
-        title: t!("view.cleanup.title"),
+        title: culprit_model::message!("view.cleanup.title").into(),
         summary,
         limitations,
         boundaries: input.boundaries,

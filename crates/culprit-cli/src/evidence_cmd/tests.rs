@@ -426,7 +426,7 @@ fn maintenance_text_retains_native_phase_and_exact_counters_without_private_read
         observed_rows: 1,
         binding: FocusedRequestBinding::UnverifiedOriginalScope,
         membership: FocusedRequestMembership::Observed,
-        title: t!("view.maintenance_progress.title"),
+        title: culprit_model::message!("view.maintenance_progress.title").into(),
         summary: t!("view.maintenance_progress.summary.unverified"),
         limitations: vec![t!("view.maintenance_progress.limit.point")],
         entries: vec![MaintenanceProgressEntry {

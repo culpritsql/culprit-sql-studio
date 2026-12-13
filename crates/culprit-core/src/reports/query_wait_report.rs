@@ -26,7 +26,7 @@ pub struct QueryWaitFragmentReport {
     pub source: String,
     pub source_state: SourceState,
     pub source_reason: Option<culprit_model::i18n::ReportText>,
-    pub title: String,
+    pub title: culprit_model::i18n::ReportText,
     pub summary: String,
     pub limitations: Vec<String>,
     pub selected_rows: Option<u32>,

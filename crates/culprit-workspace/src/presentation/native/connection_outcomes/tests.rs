@@ -49,6 +49,6 @@ fn legacy_absence_partial_and_unavailable_sources_never_render_as_measured_zero_
         for limitation in &report.limitations {
             assert!(rendered.contains(limitation));
         }
-        assert!(rendered.contains(&report.title));
+        assert!(rendered.contains(report.title.as_str()));
     }
 }

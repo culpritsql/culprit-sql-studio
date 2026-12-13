@@ -57,7 +57,7 @@ pub struct CleanupExplanation {
 #[engine_owners(api = crate)]
 pub struct CleanupReport {
     pub sources: Vec<SourceOutcome>,
-    pub title: String,
+    pub title: crate::i18n::ReportText,
     pub summary: String,
     pub limitations: Vec<ReportText>,
     pub boundaries: Vec<CleanupBoundary>,

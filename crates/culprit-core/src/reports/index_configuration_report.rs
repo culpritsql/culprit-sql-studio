@@ -14,7 +14,7 @@ pub struct IndexConfigurationReport {
     pub dataset: Option<SnapshotDataset>,
     /// Authenticated originals retain this context independently of the current scan. Ordinary scan fields have none.
     pub context: Option<NativeReadContext>,
-    pub title: String,
+    pub title: culprit_model::i18n::ReportText,
     pub summary: String,
     pub qualification: String,
     pub source_state: Option<SourceState>,

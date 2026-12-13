@@ -26,7 +26,7 @@ pub struct WaitFragmentEntryData<Ref> {
 pub struct WaitFragmentsPresentation<Ref> {
     pub source_state: SourceState,
     pub source_reason: Option<culprit_model::i18n::ReportText>,
-    pub title: String,
+    pub title: culprit_model::i18n::ReportText,
     pub summary: String,
     pub limitations: Vec<String>,
     pub presentation_limited: bool,
@@ -75,7 +75,7 @@ pub fn render_entries<Ref: Clone>(
             SourceState::Collected
         },
         source_reason: None,
-        title: t!("view.query_wait_fragments.title"),
+        title: culprit_model::message!("view.query_wait_fragments.title").into(),
         summary: t!(
             "view.query_wait_fragments.summary",
             observed = format::digits(observed.to_string()),
@@ -92,7 +92,7 @@ pub fn unavailable_presentation<Ref>(reason: &Message) -> WaitFragmentsPresentat
     WaitFragmentsPresentation {
         source_state: SourceState::Unavailable,
         source_reason: Some(reason.clone().into()),
-        title: t!("view.query_wait_fragments.title"),
+        title: culprit_model::message!("view.query_wait_fragments.title").into(),
         summary: t!("view.query_wait_fragments.unavailable"),
         limitations: vec![rendered],
         presentation_limited: false,

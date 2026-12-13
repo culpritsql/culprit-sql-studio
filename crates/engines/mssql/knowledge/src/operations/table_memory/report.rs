@@ -106,7 +106,7 @@ impl<'a> TableMemoryRead<'a> {
             read_complete,
             native_rows: Some(coverage.records),
             observed_rows: observed,
-            title: t!("view.table_memory.title"),
+            title: culprit_model::message!("view.table_memory.title").into(),
             summary,
             metrics,
             limitations,
@@ -125,7 +125,7 @@ pub fn unavailable(reason: &Message) -> TableMemoryReport {
         read_complete: false,
         native_rows: None,
         observed_rows: 0,
-        title: t!("view.table_memory.title"),
+        title: culprit_model::message!("view.table_memory.title").into(),
         summary: reason.render(),
         metrics: Vec::new(),
         limitations: vec![

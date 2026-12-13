@@ -92,7 +92,7 @@ pub fn render(
         presented_rows: entries.len() as u32,
         entries_limited,
         file_summary,
-        title: t!("view.storage.title"),
+        title: culprit_model::message!("view.storage.title").into(),
         summary: if observed_rows == 0 {
             t!("view.storage.summary.unavailable")
         } else {

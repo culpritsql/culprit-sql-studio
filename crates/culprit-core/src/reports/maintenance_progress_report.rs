@@ -46,7 +46,7 @@ pub struct MaintenanceProgressReport {
     pub observed_rows: u32,
     pub binding: FocusedRequestBinding,
     pub membership: FocusedRequestMembership,
-    pub title: String,
+    pub title: ReportText,
     pub summary: String,
     pub limitations: Vec<String>,
     pub entries: Vec<MaintenanceProgressEntry>,

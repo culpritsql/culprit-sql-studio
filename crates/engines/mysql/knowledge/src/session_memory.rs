@@ -356,7 +356,7 @@ impl SessionMemorySnapshot {
 
 /// Presentation of MySQL's observed allocation population, independent of execution grants.
 pub struct SessionMemoryPresentation {
-    pub title: String,
+    pub title: ReportText,
     pub summary: String,
     pub limitations: Vec<ReportText>,
     pub entries: Vec<SessionMemoryParticipant>,
@@ -389,7 +389,7 @@ pub fn explain(
     }
     limitations.extend(memory_source_limitation(source));
     Ok(SessionMemoryPresentation {
-        title: t!("view.session_memory.title"),
+        title: culprit_model::message!("view.session_memory.title").into(),
         summary: if observations.is_empty() {
             t!("view.session_memory.summary.empty")
         } else {

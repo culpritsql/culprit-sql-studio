@@ -172,7 +172,7 @@ impl<'a> FullTextPopulationRead<'a> {
             read_complete,
             native_rows: Some(coverage.records),
             observed_rows: points.len() as u32,
-            title: t!("view.full_text_populations.title"),
+            title: culprit_model::message!("view.full_text_populations.title").into(),
             summary: if state == SourceState::Partial {
                 t!("view.full_text_populations.partial_summary", count = format::digits(points.len().to_string()))
             } else if !matches!(state, SourceState::Collected | SourceState::Empty) {
@@ -201,7 +201,7 @@ pub fn unavailable(reason: &Message) -> FullTextPopulationReport {
         read_complete: false,
         native_rows: None,
         observed_rows: 0,
-        title: t!("view.full_text_populations.title"),
+        title: culprit_model::message!("view.full_text_populations.title").into(),
         summary: reason.render(),
         limitations: vec![
             t!("view.full_text_populations.limit.point"),

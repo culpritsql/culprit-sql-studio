@@ -189,7 +189,7 @@ pub fn explain_cases(
     CompilationReport {
         source_state: source.map(|source| source.state),
         source_reason: source.and_then(SourceOutcome::report_reason),
-        title: t!("view.compilation.title"),
+        title: culprit_model::message!("view.compilation.title").into(),
         summary: if count == 0 {
             t!("view.compilation.summary.empty")
         } else {

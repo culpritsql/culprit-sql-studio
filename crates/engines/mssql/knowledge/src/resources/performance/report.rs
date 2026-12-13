@@ -88,7 +88,7 @@ pub struct PerformanceCounterPresentation {
     pub entries_limited: bool,
     pub fields_withheld: bool,
     pub missing_fields: Vec<Metric>,
-    pub title: String,
+    pub title: culprit_model::i18n::ReportText,
     pub summary: String,
     pub limitations: Vec<String>,
     pub entries: Vec<PerformanceCounterEntry>,
@@ -125,7 +125,7 @@ pub fn unavailable_presentation(
         entries_limited: false,
         fields_withheld: false,
         missing_fields: Vec::new(),
-        title: t!("view.performance_counters.title"),
+        title: culprit_model::message!("view.performance_counters.title").into(),
         summary: reason.render(),
         limitations: match population {
             PerformanceCounterPopulation::SelectedDatabase => vec![
@@ -248,7 +248,7 @@ pub fn render_samples(
         entries_limited: limited,
         fields_withheld: withheld,
         missing_fields,
-        title: t!("view.performance_counters.title"),
+        title: culprit_model::message!("view.performance_counters.title").into(),
         summary: if unavailable {
             t!("view.performance_counters.summary.unavailable")
         } else if withheld {

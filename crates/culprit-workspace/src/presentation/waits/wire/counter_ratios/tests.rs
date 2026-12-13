@@ -20,7 +20,7 @@ fn report() -> Report {
         declared_ratios: 25,
         presented_ratios: 25,
         entries_limited: false,
-        title: culprit_model::t!("view.counter_ratios.title"),
+        title: culprit_model::message!("view.counter_ratios.title").into(),
         summary: culprit_model::t!("view.counter_ratios.summary.partial"),
         limitations: vec![culprit_model::t!("view.counter_ratios.limit.aggregate")],
         entries: (0..25)
