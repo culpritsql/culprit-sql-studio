@@ -1,0 +1,137 @@
+//! Original positions bind exact exported bytes. A partial reconstruction cannot
+//! change the declared population or invent an identity for an unresolved row.
+use crate::{
+    CollectionBudget, DiagnosticCaptureRef, DiagnosticEvidenceRef, ExportedRecord, RetainedRecord, TelemetryStream,
+    custody::{canonical::CanonicalRecord, digest_value},
+    invalid_page as invalid,
+};
+use culprit_model::{Result, valid_digest};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use ts_rs::TS;
+
+mod references;
+pub use references::{CapturedPosition, CapturedReadBinding, CapturedReadRef, CapturedRecordReference};
+
+/// The host interprets the source's native collection and the admitted capture envelope.
+/// Single-stream snapshots and multi-stream reads use the same canonical record contract.
+pub trait CapturedSource: Serialize {
+    type Record: RetainedRecord<Source = Self>;
+    fn selected_streams(&self) -> Result<&[TelemetryStream]>;
+    fn snapshot_population(&self) -> Result<CapturedStreamRows>;
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct CapturedStreamRows {
+    pub stream: TelemetryStream,
+    /// Original selected manifest population, independent of how many rows were reconstructed.
+    pub rows: u32,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct CapturedSnapshotPosition {
+    pub row_ordinal: u32,
+    pub payload_sha256: String,
+}
+impl CapturedSnapshotPosition {
+    pub fn from_export<Row: Serialize>(row: &ExportedRecord<Row>, row_ordinal: u32) -> Result<Self> {
+        Ok(Self { row_ordinal, payload_sha256: row.payload_sha256()? })
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct CapturedSnapshotOrigin {
+    pub capture: DiagnosticCaptureRef,
+    pub source_sha256: String,
+    pub positions: Vec<CapturedSnapshotPosition>,
+}
+impl CapturedSnapshotOrigin {
+    /// Compute a structural descriptor binding. This does not authenticate the manifest or original positions.
+    pub fn captured(
+        source: &impl CapturedSource,
+        capture: DiagnosticCaptureRef,
+        positions: Vec<CapturedSnapshotPosition>,
+    ) -> Result<Self> {
+        Ok(Self { capture, source_sha256: digest_value(source)?, positions })
+    }
+
+    pub fn validate<S: CapturedSource>(
+        &self,
+        source: &S,
+        rows: impl IntoIterator<Item = S::Record>,
+        read_complete: bool,
+    ) -> Result<()> {
+        self.visit_rows(source, rows, read_complete, |_| {})
+    }
+
+    pub fn references<S: CapturedSource>(
+        &self,
+        source: &S,
+        rows: impl IntoIterator<Item = S::Record>,
+        read_complete: bool,
+    ) -> Result<Vec<DiagnosticEvidenceRef>> {
+        let mut result = Vec::new();
+        self.visit_rows(source, rows, read_complete, |reference| result.push(reference))?;
+        Ok(result)
+    }
+
+    fn visit_rows<S: CapturedSource>(
+        &self,
+        source: &S,
+        rows: impl IntoIterator<Item = S::Record>,
+        read_complete: bool,
+        mut visit: impl FnMut(DiagnosticEvidenceRef),
+    ) -> Result<()> {
+        let stream = self.validate_positions(source, read_complete)?;
+        let mut rows = rows.into_iter();
+        for position in &self.positions {
+            let row = rows.next().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+            if row.stream() != stream {
+                return Err(culprit_model::locate_error!(invalid()));
+            }
+            let canonical = CanonicalRecord::reconstruct(source, &self.capture.capture, &row)?;
+            if canonical.payload_sha256() != position.payload_sha256 {
+                return Err(culprit_model::locate_error!(invalid(), "telemetry.captured_snapshot.payload_digest"));
+            }
+            visit(canonical.reference(
+                source,
+                &self.capture.source_scope_id,
+                &self.capture.manifest_sha256,
+                position.row_ordinal,
+            )?);
+        }
+        if rows.next().is_some() {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        Ok(())
+    }
+
+    fn validate_positions<S: CapturedSource>(&self, source: &S, read_complete: bool) -> Result<TelemetryStream> {
+        let CapturedStreamRows { stream, rows: records } = source.snapshot_population()?;
+        let mut ordinals = BTreeSet::new();
+        if !self.capture.is_valid()
+            || !valid_digest(&self.source_sha256)
+            || digest_value(source)? != self.source_sha256
+            || S::Record::receipt_scope_id(source)? != self.capture.source_scope_id
+            || self.positions.len() > CollectionBudget::upper_limits().max_snapshot_rows as usize
+            || self.positions.iter().any(|position| {
+                !valid_digest(&position.payload_sha256)
+                    || position.row_ordinal >= records
+                    || !ordinals.insert(position.row_ordinal)
+            })
+            || read_complete && self.positions.len() != records as usize
+        {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        Ok(stream)
+    }
+}

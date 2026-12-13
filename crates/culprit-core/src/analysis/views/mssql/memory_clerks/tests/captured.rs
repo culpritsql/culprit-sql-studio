@@ -1,7 +1,7 @@
 use super::{
-    CapturedOperationalRead, CapturedSnapshotPosition, CollectionDescription, Snapshot, SnapshotDataset,
-    SourceObservation, SourceState, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, context,
-    explain_snapshot, field, observation, sample, snapshot,
+    CapturedOperationalRead, CollectionDescription, Snapshot, SnapshotDataset, SourceObservation, SourceState,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, context, explain_snapshot, field, observation,
+    sample, snapshot,
 };
 use crate::analysis::views::mssql::memory_clerks::explain_captured;
 use culprit_model::{
@@ -11,6 +11,7 @@ use culprit_model::{
     runtime_measurement::MeasurementValue,
     time::SourceContinuity,
 };
+use culprit_protocol::captured_snapshot::CapturedSnapshotPosition;
 use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, SourcePartition};
 
 fn captured() -> CapturedOperationalRead {

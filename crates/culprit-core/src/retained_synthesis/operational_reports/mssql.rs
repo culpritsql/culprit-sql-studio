@@ -182,11 +182,7 @@ impl MssqlCaptureAnalysis {
             MssqlCaptureAnalysis::TaskSpace => task_space(read, access),
             MssqlCaptureAnalysis::CompletedSpills => {
                 let native = CachedRuntimeRead {
-                    origin: CachedRuntimeReadOrigin::Captured {
-                        capture: read.origin.capture.clone(),
-                        source_sha256: read.origin.source_sha256.clone(),
-                        positions: read.origin.positions.clone(),
-                    },
+                    origin: CachedRuntimeReadOrigin::Captured(read.origin.clone()),
                     description: source.clone(),
                     observations: read.observations.clone(),
                     read_complete: read.read_complete,

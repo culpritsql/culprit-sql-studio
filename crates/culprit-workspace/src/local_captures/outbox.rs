@@ -17,6 +17,7 @@ use culprit_model::{
     limits::OperationHandle,
 };
 use culprit_protocol::TelemetryStream;
+use culprit_protocol::captured_snapshot::{CapturedReadRef, CapturedStreamRows};
 use std::{path::PathBuf, sync::Arc};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 mod blocking;

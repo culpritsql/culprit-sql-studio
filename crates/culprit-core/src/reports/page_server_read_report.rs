@@ -2,10 +2,8 @@
 #[cfg(test)]
 export_bindings!(CollectedPageServerReadsAnalysis,);
 
-use crate::{
-    collected_analysis::CollectedEvidenceContext,
-    telemetry::{CapturedReadRef, CapturedRecordReference},
-};
+use crate::collected_analysis::CollectedEvidenceContext;
+use culprit_protocol::captured_snapshot::{CapturedReadRef, CapturedRecordReference};
 use serde::Serialize;
 use ts_rs::TS;
 

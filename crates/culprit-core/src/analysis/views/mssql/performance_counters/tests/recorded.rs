@@ -3,10 +3,11 @@ use super::{
     SourcePartition, SourceState, database_evidence, digest, outcome, sample, t,
 };
 use crate::analysis::views::mssql::performance_counters::{explain_database_captured, explain_recorded};
-use crate::telemetry::{CapturedOperationalRead, CapturedSnapshotPosition, RecordedOperationalRead, TelemetryRecord};
+use crate::telemetry::{CapturedOperationalRead, RecordedOperationalRead, TelemetryRecord};
 use culprit_model::identity::{CaptureIdentity, CaptureRevision};
 use culprit_mssql_portable::reports::performance::PerformanceCounterPopulation;
 use culprit_protocol::DiagnosticCaptureRef;
+use culprit_protocol::captured_snapshot::CapturedSnapshotPosition;
 
 fn original() -> CapturedOperationalRead {
     let (description, row) = database_evidence();

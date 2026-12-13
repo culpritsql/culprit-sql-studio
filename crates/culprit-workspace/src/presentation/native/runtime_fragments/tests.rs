@@ -3,6 +3,7 @@ use crate::capture_fixtures::queries::query_runtime_fragment_evidence;
 use crate::presentation::query_history::Fragment;
 use culprit_core::telemetry::*;
 use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest, t};
+use culprit_protocol::captured_snapshot::{CapturedReadRef, CapturedStreamRows};
 use culprit_protocol::{ReferenceCoverage, TelemetryStream};
 fn report() -> QueryRuntimeFragmentReport {
     let (source, records) = query_runtime_fragment_evidence(true);

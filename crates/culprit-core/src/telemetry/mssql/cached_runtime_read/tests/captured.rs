@@ -3,9 +3,10 @@ use super::{
     CollectionTarget, SourceObservation, SourcePartition, StateSourceCoverage, cached_statement_read_id, digest, read,
     snapshot,
 };
-use crate::telemetry::{CapturedSnapshotPosition, ExportedRecord, TelemetryRecord};
+use crate::telemetry::{ExportedRecord, TelemetryRecord};
 use culprit_model::CaptureRevision;
 use culprit_protocol::DiagnosticCaptureRef;
+use culprit_protocol::captured_snapshot::{CapturedSnapshotOrigin, CapturedSnapshotPosition};
 
 fn captured() -> CachedRuntimeRead {
     let roster = culprit_portable_roster::builtin_roster();
@@ -27,7 +28,9 @@ fn captured() -> CachedRuntimeRead {
     )
     .unwrap();
     let positions = vec![CapturedSnapshotPosition::from_export(&exported, 0).unwrap()];
-    read.origin = CachedRuntimeReadOrigin::captured(&read.description, parent, positions).unwrap();
+    read.origin = CachedRuntimeReadOrigin::Captured(
+        CapturedSnapshotOrigin::captured(&read.description, parent, positions).unwrap(),
+    );
     assert!(read.is_valid());
     read
 }
@@ -35,7 +38,7 @@ fn captured() -> CachedRuntimeRead {
 #[test]
 fn captured_origin_reconstructs_the_exact_original_receipt_without_a_native_position_or_duplicate_owner_id() {
     let original = captured();
-    let CachedRuntimeReadOrigin::Captured { capture, .. } = &original.origin else { panic!() };
+    let CachedRuntimeReadOrigin::Captured(CapturedSnapshotOrigin { capture, .. }) = &original.origin else { panic!() };
     let references = original.captured_references().unwrap().unwrap();
     assert_eq!(references[0].capture_ref(), *capture);
     assert_eq!(references[0].row_ordinal, 0);
@@ -49,6 +52,16 @@ fn captured_origin_reconstructs_the_exact_original_receipt_without_a_native_posi
     let encoded = serde_json::to_value(&original).unwrap();
     assert!(encoded.get("read_id").is_none());
     assert_eq!(encoded["origin"]["kind"], "captured");
+    let CachedRuntimeReadOrigin::Captured(binding) = &original.origin else { panic!() };
+    assert_eq!(
+        encoded["origin"],
+        serde_json::json!({
+            "kind": "captured",
+            "capture": binding.capture,
+            "source_sha256": binding.source_sha256,
+            "positions": binding.positions
+        })
+    );
     assert!(encoded["origin"].get("read_id").is_none());
     let decoded: CachedRuntimeRead = serde_json::from_value(encoded.clone()).unwrap();
     assert_eq!(decoded, original);
@@ -106,7 +119,9 @@ fn original_source_scope_clocks_coverage_and_row_positions_cannot_be_rebound() {
                 header.sources[0] = StateSourceCoverage::observed(header.sources[0].source.clone(), 1, false);
             }
             _ => {
-                let CachedRuntimeReadOrigin::Captured { capture, positions, .. } = &mut changed.origin else {
+                let CachedRuntimeReadOrigin::Captured(CapturedSnapshotOrigin { capture, positions, .. }) =
+                    &mut changed.origin
+                else {
                     panic!()
                 };
                 match change {
@@ -126,7 +141,9 @@ fn original_source_scope_clocks_coverage_and_row_positions_cannot_be_rebound() {
 fn a_missing_captured_body_preserves_original_counts_and_an_explicit_read_gap() {
     let mut missing = captured();
     missing.observations.clear();
-    let CachedRuntimeReadOrigin::Captured { positions, .. } = &mut missing.origin else { panic!() };
+    let CachedRuntimeReadOrigin::Captured(CapturedSnapshotOrigin { positions, .. }) = &mut missing.origin else {
+        panic!()
+    };
     positions.clear();
     assert!(!missing.is_valid());
     missing.read_complete = false;
@@ -156,7 +173,7 @@ fn duplicate_positions_cannot_pool_two_native_rows_into_one_captured_ordinal() {
     };
     header.records = 2;
     header.sources[0].records = 2;
-    let CachedRuntimeReadOrigin::Captured { capture, .. } = &changed.origin else { panic!() };
+    let CachedRuntimeReadOrigin::Captured(CapturedSnapshotOrigin { capture, .. }) = &changed.origin else { panic!() };
     let positions = changed
         .observations
         .iter()
@@ -171,7 +188,9 @@ fn duplicate_positions_cannot_pool_two_native_rows_into_one_captured_ordinal() {
             CapturedSnapshotPosition::from_export(&exported, 0).unwrap()
         })
         .collect();
-    changed.origin = CachedRuntimeReadOrigin::captured(&changed.description, capture.clone(), positions).unwrap();
+    changed.origin = CachedRuntimeReadOrigin::Captured(
+        CapturedSnapshotOrigin::captured(&changed.description, capture.clone(), positions).unwrap(),
+    );
     assert!(CachedRuntimeRead::accepts_rows(&changed.description, &changed.observations, true));
     assert!(!changed.is_valid());
     assert!(changed.captured_references().is_err());

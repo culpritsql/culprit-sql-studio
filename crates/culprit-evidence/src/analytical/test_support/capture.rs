@@ -19,9 +19,9 @@ use culprit_model::{
     CaptureIdentity, CaptureRevision, Engine, EngineId, Result, error_detail::DeliveryProblem, plan::digest,
 };
 use culprit_protocol::{
-    CaptureExport, CapturedRange, DecodedProjection, DefinitionContentKind, DiagnosticEvidenceRef,
-    EXPORT_FORMAT_VERSION, ExportedRecord, NativeRecordIdentity, REPRESENTATION_VERSION, ReferenceCoverage,
-    RetainedRecord, StreamAdvance, TelemetryRange, TelemetryStream, batch_id,
+    CaptureExport, CapturedRange, DecodedProjection, DefinitionContentKind, EXPORT_FORMAT_VERSION, ExportedRecord,
+    NativeRecordIdentity, REPRESENTATION_VERSION, ReferenceCoverage, RetainedRecord, StreamAdvance, TelemetryRange,
+    TelemetryStream, batch_id,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -85,39 +85,22 @@ impl CaptureExport for FixtureRow {
         }
         Self::export(source, capture, record)
     }
-
-    fn evidence_reference(
-        source: &FixtureSource,
-        manifest_sha256: &str,
-        row: &ExportedRecord<Self>,
-        row_ordinal: u32,
-    ) -> Result<DiagnosticEvidenceRef> {
-        if Self::export(source, &row.capture, row.record.clone())? != *row {
-            return Err(invalid());
-        }
-        let reference = DiagnosticEvidenceRef {
-            capture: row.capture.clone(),
-            manifest_sha256: manifest_sha256.into(),
-            source_scope_id: source.scope_id.clone(),
-            stream: STREAM,
-            native_key: row.record.native_identity(),
-            batch_id: row.batch_id.clone(),
-            record_id: row.record_id.clone().ok_or_else(invalid)?,
-            payload_sha256: row.payload_sha256()?,
-            representation_version: row.representation_version,
-            row_ordinal,
-        };
-        reference.is_valid().then_some(reference).ok_or_else(invalid)
-    }
-
-    fn validate_canonical(reference: &DiagnosticEvidenceRef, source: &FixtureSource, record: &Self) -> Result<()> {
-        let row = Self::export(source, &reference.capture, record.clone())?;
-        let expected = Self::evidence_reference(source, &reference.manifest_sha256, &row, reference.row_ordinal)?;
-        (expected == *reference).then_some(()).ok_or_else(invalid)
-    }
 }
 
 impl RetainedRecord for FixtureRow {
+    fn reconstruct_export(
+        source: &FixtureSource,
+        capture: &CaptureIdentity,
+        record: Self,
+    ) -> Result<ExportedRecord<Self>> {
+        Self::export(source, capture, record)
+    }
+    fn receipt_scope_id(source: &FixtureSource) -> Result<String> {
+        Ok(source.scope_id.clone())
+    }
+    fn declared_population(_: &FixtureSource) -> Option<culprit_protocol::captured_snapshot::CapturedStreamRows> {
+        None
+    }
     fn source_owner(source: &FixtureSource) -> EngineId {
         source.owner.clone()
     }

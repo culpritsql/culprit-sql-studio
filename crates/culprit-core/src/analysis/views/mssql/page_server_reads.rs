@@ -4,13 +4,14 @@ use super::query_store_definitions::QueryStoreDefinitionEvidence;
 use crate::{
     Workload,
     page_server_read_report::PageServerReadReport,
-    telemetry::{CapturedReadRef, CapturedRecordReference, CollectionDescription, RuntimeMeasurement, TelemetryRecord},
+    telemetry::{CollectionDescription, RuntimeMeasurement, TelemetryRecord},
 };
 use culprit_model::coverage::SourceOutcome;
 use culprit_model::{Result, locate_error};
 use culprit_mssql::query_store::page_server_reads::report::{
     self as owner, ArchiveRead, ArchiveRuntime, WorkloadPlanInput, invalid,
 };
+use culprit_protocol::captured_snapshot::{CapturedReadRef, CapturedRecordReference};
 use culprit_protocol::{ReferenceCoverage, TelemetryStream};
 
 pub struct RuntimeEvidence<'a> {

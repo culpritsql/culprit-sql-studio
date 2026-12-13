@@ -12,7 +12,7 @@ use culprit_model::{
     finding::{Actionability, Category, Confidence, Subject, SubjectKind},
 };
 use culprit_model::{derived_diagnosis::DerivedGuidance, identity::DatabaseIdentity};
-use culprit_protocol::SourcePartition;
+use culprit_protocol::{RetainedRecord, SourcePartition};
 
 #[test]
 fn normalization_defenses_require_the_source_for_activity_checkpoint_and_derived_rows() {

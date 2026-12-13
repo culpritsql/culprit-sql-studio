@@ -2,12 +2,10 @@
 #[cfg(test)]
 export_bindings!(CapturedOperationalRead,);
 
-use super::{
-    CapturedSnapshotOrigin, CapturedSnapshotPosition, CollectionDescription, Deserialize, Error, Result, Serialize,
-    SourceObservation, TS, TelemetryRecord,
-};
+use super::{CollectionDescription, Deserialize, Error, Result, Serialize, SourceObservation, TS, TelemetryRecord};
 use crate::telemetry::valid_key;
 use culprit_model::{CaptureIdentity, coverage::StateSourceCoverage, error_detail::CollectionStop};
+use culprit_protocol::captured_snapshot::{CapturedSnapshotOrigin, CapturedSnapshotPosition};
 use culprit_protocol::{
     CollectionBudget, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, TelemetryStream,
     capture_history::{OperationalReceipt, RecordedRead},

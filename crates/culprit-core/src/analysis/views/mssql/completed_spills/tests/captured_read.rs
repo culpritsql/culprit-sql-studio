@@ -1,9 +1,10 @@
 use super::{CachedRuntimeReadOrigin, Evidence, SourceState, explain_read, fixture, t};
 use crate::analysis::views::mssql::completed_spills::explain_snapshot;
-use crate::telemetry::{CachedRuntimeRead, CapturedSnapshotPosition};
+use crate::telemetry::CachedRuntimeRead;
 use culprit_mssql::plan_cache::runtime::CachedRuntimeMetric;
 use culprit_mssql::plan_capture::cache::CACHED_RUNTIME_READ_SOURCE;
 use culprit_protocol::CollectionTarget;
+use culprit_protocol::captured_snapshot::{CapturedSnapshotOrigin, CapturedSnapshotPosition};
 
 fn read(input: &Evidence) -> CachedRuntimeRead {
     let mut read = input.runtime_read();
@@ -22,8 +23,9 @@ fn read(input: &Evidence) -> CachedRuntimeRead {
             CapturedSnapshotPosition::from_export(&exported, reference.row_ordinal).unwrap()
         })
         .collect();
-    read.origin =
-        CachedRuntimeReadOrigin::captured(&input.source, input.references[0].capture_ref(), positions).unwrap();
+    read.origin = CachedRuntimeReadOrigin::Captured(
+        CapturedSnapshotOrigin::captured(&input.source, input.references[0].capture_ref(), positions).unwrap(),
+    );
     assert!(read.is_valid());
     read
 }
@@ -49,7 +51,9 @@ fn an_omitted_body_never_loses_original_captured_population_or_its_partial_quali
     let input = Evidence::runtime(Some("17"));
     let mut missing = read(&input);
     missing.observations.clear();
-    let CachedRuntimeReadOrigin::Captured { positions, .. } = &mut missing.origin else { panic!() };
+    let CachedRuntimeReadOrigin::Captured(CapturedSnapshotOrigin { positions, .. }) = &mut missing.origin else {
+        panic!()
+    };
     positions.clear();
     missing.read_complete = false;
     let view = explain_read(&missing).unwrap();

@@ -311,7 +311,7 @@ impl Captured {
 
 fn assert_captured(report: &culprit_core::Report, original: &Captured) {
     let read = culprit_core::facts::mssql::cached_runtime(&report.snapshot).unwrap();
-    assert!(matches!(read.origin, CachedRuntimeReadOrigin::Captured { .. }));
+    assert!(matches!(read.origin, CachedRuntimeReadOrigin::Captured(_)));
     assert_eq!(read.description, *original.source());
     assert_eq!(read.captured_references().unwrap(), Some(vec![original.reference()]));
     let view = report.sections.completed_spills().unwrap();

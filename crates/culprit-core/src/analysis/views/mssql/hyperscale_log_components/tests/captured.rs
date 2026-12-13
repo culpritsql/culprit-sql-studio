@@ -1,10 +1,11 @@
 use super::{SourceState, read};
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::views::mssql::hyperscale_log_components::{explain, explain_captured, explain_snapshot};
-use crate::telemetry::{CapturedOperationalRead, CapturedSnapshotPosition, TelemetryRecord};
+use crate::telemetry::{CapturedOperationalRead, TelemetryRecord};
 use culprit_model::identity::{CaptureIdentity, CaptureRevision};
 use culprit_model::plan::digest;
 use culprit_protocol::DiagnosticCaptureRef;
+use culprit_protocol::captured_snapshot::CapturedSnapshotPosition;
 
 fn captured() -> CapturedOperationalRead {
     let read = read();

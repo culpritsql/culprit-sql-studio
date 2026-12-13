@@ -332,6 +332,12 @@ fn export_protocol_declarations() {
     let Some(directory) = std::env::var_os("CULPRIT_PROTOCOL_EXPORT_DIR") else { return };
     let config = Config::from_env().with_out_dir(directory);
     crate::capture_history::RecordedRead::<()>::export(&config).unwrap();
+    crate::captured_snapshot::CapturedReadRef::export(&config).unwrap();
+    crate::captured_snapshot::CapturedStreamRows::export(&config).unwrap();
+    crate::captured_snapshot::CapturedPosition::export(&config).unwrap();
+    crate::captured_snapshot::CapturedRecordReference::export(&config).unwrap();
+    crate::captured_snapshot::CapturedSnapshotOrigin::export(&config).unwrap();
+    crate::captured_snapshot::CapturedSnapshotPosition::export(&config).unwrap();
     crate::read_metrics::ReadWorkMetrics::<()>::export(&config).unwrap();
     crate::read_metrics::ReadWorkSummary::<()>::export(&config).unwrap();
     StatementCounterSample::export(&config).unwrap();

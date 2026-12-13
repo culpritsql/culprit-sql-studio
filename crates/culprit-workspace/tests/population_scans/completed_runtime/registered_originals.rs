@@ -9,6 +9,7 @@ use crate::capture_fixtures::{
 };
 use culprit_core::{Report, facts::mssql};
 use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
+use culprit_protocol::captured_snapshot::CapturedSnapshotOrigin;
 
 async fn scan_and_replay(
     attachment: ScanAttachment,
