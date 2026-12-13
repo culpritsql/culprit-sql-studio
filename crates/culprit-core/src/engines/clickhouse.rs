@@ -29,6 +29,7 @@ pub(crate) const CLICKHOUSE_OPERATIONAL_READ: CaptureRegistration = CaptureRegis
 pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnalysisPolicy =
     culprit_check_kit::engine_policy::EngineAnalysisPolicy {
         id: &culprit_clickhouse_portable::ID,
+        assess_statistics: |_| Default::default(),
         modify_existing_index: culprit_clickhouse_knowledge::guidance::modify_existing_index,
         plan: &culprit_check_kit::engine_policy::PlanAnalysisPolicy::DEFAULT,
         brief_rules: &culprit_clickhouse_portable::BRIEF_RULES,

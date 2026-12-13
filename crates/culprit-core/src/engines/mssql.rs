@@ -24,6 +24,7 @@ static PLAN_ANALYSIS_POLICY: culprit_check_kit::engine_policy::PlanAnalysisPolic
 pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnalysisPolicy =
     culprit_check_kit::engine_policy::EngineAnalysisPolicy {
         id: &portable::ID,
+        assess_statistics: culprit_mssql::stale_statistics::assess,
         modify_existing_index: culprit_mssql::index_widening::modify_existing_index,
         plan: &PLAN_ANALYSIS_POLICY,
         brief_rules: &portable::BRIEF_RULES,
@@ -229,19 +230,6 @@ impl NativeEngineSpec for Mssql {
                     .is_some_and(|wait_ms| wait_ms >= QUALIFYING_WAIT_MS)
             });
         assess(waiting, total, snapshot.pressure.as_ref().and_then(|pressure| pressure.uptime_hours), database_history)
-    }
-
-    fn stale_statistics(&self, snapshot: &crate::SnapshotDraft) -> Vec<culprit_check_kit::statistics::StaleStatistics> {
-        let level = snapshot.setting("compatibility_level").and_then(|setting| setting.value.trim().parse().ok());
-        culprit_mssql::stale_statistics::assess(&snapshot.statistics, level, |schema, table| {
-            snapshot.table(schema, table).and_then(|table| table.rows)
-        })
-    }
-
-    fn automatic_statistics_updates(&self, snapshot: &crate::SnapshotDraft) -> bool {
-        culprit_mssql::stale_statistics::automatic_updates(
-            snapshot.setting("is_auto_update_stats_on").map(|setting| setting.value.as_str()),
-        )
     }
 
     fn supplies_setting_evidence(

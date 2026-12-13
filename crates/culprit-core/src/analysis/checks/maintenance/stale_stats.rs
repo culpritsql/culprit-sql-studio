@@ -31,9 +31,9 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> 
     let snapshot = source.wire();
     let access = culprit_model::engine_access::EngineAccess::admitted(source.engine());
     let plans = crate::CheckEngines::Admitted(source.roster()).plans();
-    let owner = crate::native_spec(source.engine());
-    let automatic_updates = owner.automatic_statistics_updates(snapshot);
-    let readings = stale_statistics::highest_change_ratios(owner.stale_statistics(snapshot))
+    let assessment = crate::engines::builtin_analysis_policies().assess_statistics(source.engine(), base);
+    let automatic_updates = assessment.automatic_updates;
+    let readings = stale_statistics::highest_change_ratios(assessment.stale)
         .map(|statistic| {
             let (schema, table) = (&statistic.schema, &statistic.table);
             let referencing_queries = if automatic_updates {
