@@ -137,7 +137,7 @@ pub async fn read<R: SqlServerSession>(reader: &mut R, limit: usize) -> Result<V
 pub fn decode(row: &NativeRow) -> Result<NativeCounterSet> {
     let clerk_type = optional_text(row, TYPE_COLUMN)?.filter(|value| !value.is_empty()).ok_or_else(invalid_data)?;
     let clerk_name = optional_text(row, NAME_COLUMN)?.ok_or_else(invalid_data)?;
-    let node = i16::try_from(signed_integer(row, NODE_COLUMN)?).map_err(|_| invalid_data())?;
+    let node = crate::row::narrow::<i16>(signed_integer(row, NODE_COLUMN)?)?;
     if clerk_type.chars().count() > 60 || clerk_name.encode_utf16().count() > 256 {
         return Err(invalid_data());
     }

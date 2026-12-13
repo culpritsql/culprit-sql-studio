@@ -66,7 +66,7 @@ impl ActivityContext {
     }
     pub fn observed(row: &NativeRow, host: &str, port: u16, identity: IdentityDetail) -> Result<(Self, bool)> {
         let edition = crate::platform::EngineEdition::from_native(integer(row, "edition")?)?;
-        let major = u32::try_from(integer(row, "major")?).map_err(|_| invalid_data())?;
+        let major = crate::row::narrow::<u32>(integer(row, "major")?)?;
         if identity == IdentityDetail::AzureDatabase && !edition.is_azure_database() {
             return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.azure_sql_only")));
         }

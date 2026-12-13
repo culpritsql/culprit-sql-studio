@@ -187,6 +187,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn native_narrowing_preserves_edges_and_missing_values_without_wrapping() {
+        assert_eq!(narrow::<u16>(i64::from(u16::MAX)).unwrap(), u16::MAX);
+        assert!(narrow::<u16>(i64::from(u16::MAX) + 1).is_err());
+        assert!(narrow::<u16>(-1_i64).is_err());
+        assert_eq!(narrow::<i8>(i64::from(i8::MIN)).unwrap(), i8::MIN);
+        assert!(narrow::<i8>(i64::from(i8::MIN) - 1).is_err());
+        assert_eq!(None::<i64>.map(narrow::<u16>).transpose().unwrap(), None);
+        assert!(Some(i64::MAX).map(narrow::<u16>).transpose().is_err());
+    }
+
+    #[test]
     fn native_numbers_do_not_coerce_text_or_missing_fields_to_zero() {
         let row = NativeRow::of(&[
             ("Measured", Val::Int(0)),

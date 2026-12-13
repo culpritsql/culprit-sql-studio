@@ -113,7 +113,7 @@ impl Capture {
                 if count > self.max_rows {
                     return Err(CollectionStop::RowLimit.error());
                 }
-                Ok((StateSourceCoverage::collected(source, count.try_into().map_err(|_| invalid_data())?), Some(rows)))
+                Ok((StateSourceCoverage::collected(source, crate::row::narrow(count)?), Some(rows)))
             }
             Ok(None) => Ok((StateSourceCoverage::not_applicable(source), None)),
             Err(error) => Ok((source_failure(source, error)?, None)),

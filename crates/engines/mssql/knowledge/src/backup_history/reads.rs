@@ -45,17 +45,14 @@ pub async fn metadata(reader: &mut impl SqlServerSession, authority: &Authority)
         None
     };
     Ok(Metadata {
-        scope: authority.scope(integer(row, "database_id")?.try_into().map_err(|_| invalid_data())?, hyperscale)?,
+        scope: authority.scope(crate::row::narrow(integer(row, "database_id")?)?, hyperscale)?,
         observed_at: canonical_time(&text(row, "observed_at")?)?,
         layout_available: boolean(row, "layout_available")?,
     })
 }
 impl Metadata {
     pub fn witness(&self, authority: &Authority, from: &str, until: &str) -> Result<contract::BackupWitness> {
-        let version = SqlServerVersion {
-            edition: authority.edition().try_into().map_err(|_| invalid_data())?,
-            major: authority.major(),
-        };
+        let version = SqlServerVersion { edition: crate::row::narrow(authority.edition())?, major: authority.major() };
         let observed = match self.scope.profile {
             MssqlBackupHistoryProfile::AzureSqlDatabase => contract::BackupAuthority::Azure {
                 database: AzureDatabaseAuthority {

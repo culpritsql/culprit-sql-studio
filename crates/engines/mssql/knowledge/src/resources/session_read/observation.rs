@@ -139,7 +139,7 @@ fn count(row: &NativeRow, key: &str) -> Result<u64> {
     optional_count(row, key)?.ok_or_else(invalid_data)
 }
 fn optional_count(row: &NativeRow, key: &str) -> Result<Option<u64>> {
-    optional_integer(row, key)?.map(|value| u64::try_from(value).map_err(|_| invalid_data())).transpose()
+    optional_integer(row, key)?.map(crate::row::narrow::<u64>).transpose()
 }
 const IDENTITY_SQL: &str = "SELECT /* culprit */ CONVERT(bigint,@@SPID) AS session_id,CONVERT(varchar(33),CONVERT(datetime2(7),login_time),126) AS login_time FROM sys.dm_exec_sessions WHERE session_id=@@SPID";
 const SAMPLE_SQL: &str = "SELECT /* culprit */ CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at,CONVERT(bigint,s.cpu_time) AS cpu_ms,s.logical_reads,s.reads,s.writes AS dirty_marks,s.memory_usage AS memory_pages,CAST(CASE WHEN r.session_id IS NULL THEN 0 ELSE 1 END AS bit) AS active,r.wait_type,r.blocking_session_id,CONVERT(bigint,g.granted_memory_kb) AS granted_kb,CONVERT(bigint,g.requested_memory_kb) AS requested_kb,CONVERT(bigint,g.used_memory_kb) AS used_kb FROM sys.dm_exec_sessions s LEFT JOIN sys.dm_exec_requests r ON r.session_id=s.session_id LEFT JOIN sys.dm_exec_query_memory_grants g ON g.session_id=r.session_id AND g.request_id=r.request_id WHERE s.session_id=@P1 AND CONVERT(datetime2(7),s.login_time)=CONVERT(datetime2(7),@P2,126) OPTION(MAXDOP 1)";

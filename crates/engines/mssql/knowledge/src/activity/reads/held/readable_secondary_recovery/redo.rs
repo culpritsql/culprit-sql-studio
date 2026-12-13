@@ -51,7 +51,7 @@ pub async fn read<R: SqlServerSession>(
         let Some(session_id) = optional_counter(&row, "redo_session_id")? else {
             if requests.is_empty() { continue } else { return Err(invalid_data()) }
         };
-        let number = |name| -> Result<u32> { integer(&row, name)?.try_into().map_err(|_| invalid_data()) };
+        let number = |name| -> Result<u32> { crate::row::narrow(integer(&row, name)?) };
         let reader_session =
             match (optional_counter(&row, "reader_session_id")?, optional_text(&row, "reader_generation")?) {
                 (Some(id), Some(generation)) => {
@@ -71,9 +71,7 @@ pub async fn read<R: SqlServerSession>(
             wait_type: optional_text(&row, "redo_wait_type")?,
             wait_ms: optional_counter(&row, "redo_wait_ms")?,
             wait_resource: optional_text(&row, "redo_wait_resource")?,
-            blocking_session_id: optional_signed_integer(&row, "redo_blocker")?
-                .map(|id| id.try_into().map_err(|_| invalid_data()))
-                .transpose()?,
+            blocking_session_id: optional_signed_integer(&row, "redo_blocker")?.map(crate::row::narrow).transpose()?,
             reader_session,
         });
     }

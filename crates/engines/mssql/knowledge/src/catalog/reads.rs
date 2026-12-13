@@ -32,7 +32,7 @@ pub mod visibility;
 /// cannot establish absence, so publish no partial rows.
 async fn bounded_rows(reader: &mut impl SqlServerSession, sql: &str, limit: usize) -> Result<Vec<NativeRow>> {
     let requested = limit.checked_add(1).ok_or_else(invalid_data)?;
-    let parameter = i64::try_from(requested).map_err(|_| invalid_data())?;
+    let parameter = crate::row::narrow::<i64>(requested)?;
     let rows =
         reader.query(sql, vec![SqlParameter::Integer(parameter)], requested).await.map_err(ReadError::into_error)?;
     if rows.len() > limit {

@@ -138,11 +138,11 @@ impl Context {
 }
 fn member(row: &crate::row::NativeRow) -> Result<MssqlPoolNativeMember> {
     Ok(MssqlPoolNativeMember {
-        database_id: u32::try_from(integer(row, "database_id")?).map_err(|_| invalid_data())?,
+        database_id: crate::row::narrow::<u32>(integer(row, "database_id")?)?,
         database_name: text(row, "database_name")?,
         identity: NativeIdentity::new(text(row, "server_name")?)
             .qualified("logical_database_guid", text(row, "logical_database_guid")?)
             .qualified("physical_database_guid", text(row, "physical_database_guid")?),
-        workload_group_id: u32::try_from(integer(row, "primary_group_id")?).map_err(|_| invalid_data())?,
+        workload_group_id: crate::row::narrow::<u32>(integer(row, "primary_group_id")?)?,
     })
 }

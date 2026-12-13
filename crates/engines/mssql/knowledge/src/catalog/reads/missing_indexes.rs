@@ -44,7 +44,7 @@ pub struct NativeRecommendation {
     display_last_used: Option<String>,
 }
 fn decode(row: &NativeRow) -> Result<NativeRecommendation> {
-    let narrow = |field| integer(row, field)?.try_into().map_err(|_| invalid_data());
+    let narrow = |field| crate::row::narrow(integer(row, field)?);
     let sample = MssqlMissingIndexSnapshot {
         table: MssqlObjectIdentity {
             database_id: narrow("database_id")?,
@@ -116,7 +116,7 @@ pub async fn read_for_database(
     };
     let mut hashes = vec![Vec::new(); indexes.len()];
     for row in links {
-        let group: u32 = integer(&row, "group_handle")?.try_into().map_err(|_| invalid_data())?;
+        let group: u32 = crate::row::narrow(integer(&row, "group_handle")?)?;
         let hash = text(&row, "query_hash")?;
         if !hash
             .strip_prefix("0x")

@@ -169,10 +169,7 @@ fn decode(row: &NativeRow, kind: Kind, layout: &Layout) -> Result<TuningRow> {
             hint: hint_payload(row)?,
             failures: integer(row, "query_hint_failure_count")?.to_string(),
             last_failure_reason: optional_text(row, "last_query_hint_failure_reason_desc")?,
-            native_source: optional_signed_integer(row, "native_source")?
-                .map(i32::try_from)
-                .transpose()
-                .map_err(|_| invalid_data())?,
+            native_source: optional_signed_integer(row, "native_source")?.map(crate::row::narrow::<i32>).transpose()?,
             native_source_name: optional_text(row, "native_source_name")?,
             reset: culprit_model::ResetMarker::Unknown,
         })),
@@ -200,7 +197,7 @@ fn recommendation(row: &NativeRow, layout: &Layout) -> Result<NativeTuningRecomm
         reason: optional_text(row, "reason")?,
         state: optional_text(row, "state")?,
         state_reason: optional_text(row, "state_reason")?,
-        score: optional_integer(row, "score")?.map(u8::try_from).transpose().map_err(|_| invalid_data())?,
+        score: optional_integer(row, "score")?.map(crate::row::narrow::<u8>).transpose()?,
         query_id: json_counter(row, "query_id")?,
         regressed: plan_statistics(row, "regressed")?,
         recommended: plan_statistics(row, "recommended")?,

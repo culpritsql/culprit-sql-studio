@@ -159,8 +159,8 @@ impl MssqlDatabaseFile {
             integer, invalid_data, optional_boolean, optional_counter, optional_text, signed_integer, text,
         };
         let required = |key| optional_counter(row, key)?.ok_or_else(invalid_data);
-        let native_type = u8::try_from(integer(row, "file_type")?).map_err(|_| invalid_data())?;
-        let native_state = u8::try_from(integer(row, "file_state")?).map_err(|_| invalid_data())?;
+        let native_type = crate::row::narrow::<u8>(integer(row, "file_type")?)?;
+        let native_state = crate::row::narrow::<u8>(integer(row, "file_state")?)?;
         let snapshot = optional_boolean(row, "database_is_snapshot")?;
         let profile = MssqlDatabaseFileProfile::from_native(native_type, native_state, snapshot);
         let used_pages = optional_counter(row, "used_pages")?;

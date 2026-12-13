@@ -237,9 +237,7 @@ fn options(row: &NativeRow) -> Result<MssqlStoredIndexOptions> {
     let boolean = |name| optional_boolean(row, &format!("configuration_{name}"));
     Ok(MssqlStoredIndexOptions {
         fill_factor_availability: availability("fill_factor")?,
-        fill_factor: optional_integer(row, "configuration_fill_factor")?
-            .map(|value| u8::try_from(value).map_err(|_| invalid_data()))
-            .transpose()?,
+        fill_factor: optional_integer(row, "configuration_fill_factor")?.map(crate::row::narrow::<u8>).transpose()?,
         padded_availability: availability("is_padded")?,
         padded: boolean("is_padded")?,
         ignore_duplicate_key_availability: availability("ignore_dup_key")?,

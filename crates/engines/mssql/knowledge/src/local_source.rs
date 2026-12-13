@@ -308,11 +308,11 @@ pub fn decode(
     qualification_error: Option<ErrorCode>,
 ) -> Result<Context> {
     let (activity, database_wide) = ActivityContext::observed(row, host, port, identity)?;
-    let database_id = u32::try_from(integer(row, "selected_database_id")?).map_err(|_| invalid_data())?;
+    let database_id = crate::row::narrow::<u32>(integer(row, "selected_database_id")?)?;
     if !(1..=i16::MAX as u32).contains(&database_id) {
         return Err(invalid_data());
     }
-    let catalog_database_id = u32::try_from(integer(row, "catalog_database_id")?).map_err(|_| invalid_data())?;
+    let catalog_database_id = crate::row::narrow::<u32>(integer(row, "catalog_database_id")?)?;
     if catalog_database_id == 0
         || i32::try_from(catalog_database_id).is_err()
         || text(row, "catalog_database_name")? != activity.database.database

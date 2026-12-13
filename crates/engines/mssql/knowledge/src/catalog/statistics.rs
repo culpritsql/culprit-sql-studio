@@ -55,7 +55,7 @@ impl MssqlStatisticsSnapshot {
 
 impl MssqlStatisticsSnapshot {
     pub fn decode(row: &NativeRow) -> Result<MssqlStatisticsSnapshot> {
-        let narrow = |field| integer(row, field)?.try_into().map_err(|_| invalid_data());
+        let narrow = |field| crate::row::narrow(integer(row, field)?);
         let value = MssqlStatisticsSnapshot {
             table: super::object_identity(row, "object_id", "created_without_offset")?,
             schema: text(row, "schema_name")?,
@@ -70,9 +70,7 @@ impl MssqlStatisticsSnapshot {
             last_updated_without_offset: optional_text(row, "last_updated_without_offset")?,
             rows: optional_counter(row, "rows")?,
             rows_sampled: optional_counter(row, "rows_sampled")?,
-            histogram_steps: optional_integer(row, "steps")?
-                .map(|value| value.try_into().map_err(|_| invalid_data()))
-                .transpose()?,
+            histogram_steps: optional_integer(row, "steps")?.map(crate::row::narrow).transpose()?,
             unfiltered_rows: optional_counter(row, "unfiltered_rows")?,
             modifications: optional_counter(row, "modification_counter")?,
             modifications_reset: culprit_model::ResetMarker::Unknown,

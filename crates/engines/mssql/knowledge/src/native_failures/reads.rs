@@ -283,7 +283,7 @@ impl SystemHealthEventTarget {
                 continue;
             };
             let row_timestamp_utc = canonical_time(&text(row, "timestamp_utc")?)?;
-            let position = u32::try_from(observations.len()).map_err(|_| invalid_data())?;
+            let position = crate::row::narrow::<u32>(observations.len())?;
             match decode_single_event(&xml, Some(&row_timestamp_utc), position) {
                 Some(observation) => observations.push(observation),
                 None => has_row_gap = true,
@@ -495,7 +495,7 @@ pub async fn read_database_session<R: SqlServerSession>(
     .map_err(|_| invalid_data())?;
     let mut observations = parsed.records;
     for (position, row) in observations.iter_mut().enumerate() {
-        row.position = u32::try_from(position).map_err(|_| invalid_data())?;
+        row.position = crate::row::narrow::<u32>(position)?;
     }
     let complete_scope = parsed.stopped.is_none()
         && parsed.issues.is_empty()

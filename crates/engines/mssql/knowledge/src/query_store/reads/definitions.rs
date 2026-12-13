@@ -45,7 +45,7 @@ pub async fn read_payload<R: SqlServerSession>(
         ),
         Kind::Plan => catalog_sql::plan_definitions(super::plan_transport::Transfer::for_layout(layout)),
     };
-    let native_limit = i64::try_from(limit).map_err(|_| invalid_data())?;
+    let native_limit = crate::row::narrow::<i64>(limit)?;
     let row_limit = ids.len().checked_add(1).ok_or_else(invalid_data)?;
     let result = reader
         .query(&sql, vec![super::reader::ids_parameter(ids)?, SqlParameter::Integer(native_limit)], row_limit)
@@ -164,7 +164,7 @@ fn size(row: &NativeRow) -> Result<Option<usize>> {
     use crate::row::Val;
     match row.columns().find(|(name, _)| *name == "source_bytes").map(|(_, value)| value) {
         Some(Val::Null) => Ok(None),
-        Some(Val::Int(value)) if *value >= 0 => Ok(Some((*value).try_into().map_err(|_| invalid_data())?)),
+        Some(Val::Int(value)) if *value >= 0 => Ok(Some(crate::row::narrow(*value)?)),
         _ => Err(invalid_data()),
     }
 }

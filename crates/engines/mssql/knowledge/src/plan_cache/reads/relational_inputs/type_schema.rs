@@ -141,7 +141,7 @@ pub fn decode(
     let Some(bytes) = bytes else {
         return unavailable(MssqlCurrentTypeSchemaStatus::Changed);
     };
-    let bytes = usize::try_from(bytes).map_err(|_| invalid_data())?;
+    let bytes = crate::row::narrow::<usize>(bytes)?;
     if bytes > NATIVE_JSON_BYTES {
         return unavailable(MssqlCurrentTypeSchemaStatus::Oversized);
     }

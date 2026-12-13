@@ -139,10 +139,10 @@ impl MssqlIndexOperations {
             optional_text(row, "leading_default")?.as_deref().and_then(super::defaults::mssql_default_generator);
         let value = Self {
             identity: MssqlIndexIdentity {
-                database_id: integer(row, "database_id")?.try_into().map_err(|_| invalid_data())?,
-                object_id: integer(row, "object_id")?.try_into().map_err(|_| invalid_data())?,
-                index_id: integer(row, "index_id")?.try_into().map_err(|_| invalid_data())?,
-                partition_number: integer(row, "partition_number")?.try_into().map_err(|_| invalid_data())?,
+                database_id: crate::row::narrow(integer(row, "database_id")?)?,
+                object_id: crate::row::narrow(integer(row, "object_id")?)?,
+                index_id: crate::row::narrow(integer(row, "index_id")?)?,
+                partition_number: crate::row::narrow(integer(row, "partition_number")?)?,
                 hobt_id: optional_integer(row, "hobt_id")?.map(|value| value.to_string()),
             },
             schema: optional_text(row, "schema_name")?,

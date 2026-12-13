@@ -48,12 +48,10 @@ impl MemoryField {
         }
     }
     fn required(self, row: &NativeRow) -> Result<i32> {
-        i32::try_from(signed_integer(row, self.column())?).map_err(|_| invalid_data())
+        crate::row::narrow::<i32>(signed_integer(row, self.column())?)
     }
     fn optional(self, row: &NativeRow) -> Result<Option<i32>> {
-        optional_signed_integer(row, self.column())?
-            .map(|value| i32::try_from(value).map_err(|_| invalid_data()))
-            .transpose()
+        optional_signed_integer(row, self.column())?.map(crate::row::narrow::<i32>).transpose()
     }
 }
 #[derive(Clone, Copy)]
@@ -104,11 +102,11 @@ pub fn qualify_read_error(error: Error) -> Error {
 impl MssqlOutOfMemoryObservation {
     pub fn decode(row: &NativeRow, position: usize) -> Result<Self> {
         let observation = Self {
-            position: u32::try_from(position).map_err(|_| invalid_data())?,
+            position: crate::row::narrow::<u32>(position)?,
             event_time_without_offset: text(row, EVENT_TIME)?,
-            oom_cause: u8::try_from(integer(row, CAUSE)?).map_err(|_| invalid_data())?,
+            oom_cause: crate::row::narrow::<u8>(integer(row, CAUSE)?)?,
             oom_cause_desc: text(row, CAUSE_DESCRIPTION)?,
-            oom_factor: u8::try_from(integer(row, FACTOR)?).map_err(|_| invalid_data())?,
+            oom_factor: crate::row::narrow::<u8>(integer(row, FACTOR)?)?,
             oom_factor_desc: text(row, FACTOR_DESCRIPTION)?,
             available_physical_memory_mb: MemoryField::AvailablePhysical.required(row)?,
             process_memory_usage_mb: MemoryField::ProcessUsage.required(row)?,

@@ -236,7 +236,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         }
         let mut payloads = BTreeMap::new();
         for row in &rows {
-            let ordinal = usize::try_from(integer(row, "ordinal")?).map_err(|_| invalid_data())?;
+            let ordinal = crate::row::narrow::<usize>(integer(row, "ordinal")?)?;
             let expected = before.get(&ordinal).filter(|point| point.record.is_some()).ok_or_else(invalid_data)?;
             if ordinal >= focus.candidates.len()
                 || expected.check.identities(&expected.check).and_then(|(_, plan)| plan).is_none()

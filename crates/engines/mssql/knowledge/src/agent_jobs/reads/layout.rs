@@ -97,7 +97,7 @@ pub async fn read<R: SqlServerSession>(io: &mut R, edition: u32, major: u32) -> 
     let mut identifiers = BTreeMap::new();
     let mut sysadmin = None;
     for row in &rows {
-        let kind = usize::try_from(integer(row, "kind")?).map_err(|_| invalid_data())?;
+        let kind = crate::row::narrow::<usize>(integer(row, "kind")?)?;
         let object = *OBJECTS.get(kind).ok_or_else(invalid_data)?;
         let privileged = optional_integer(row, "is_sysadmin")?;
         if sysadmin.is_some_and(|value| value != privileged) {
@@ -106,9 +106,8 @@ pub async fn read<R: SqlServerSession>(io: &mut R, edition: u32, major: u32) -> 
         sysadmin = Some(privileged);
         let access = access(row, object)?;
         let object_id = crate::row::optional_signed_integer(row, "object_id")?
-            .map(i32::try_from)
-            .transpose()
-            .map_err(|_| invalid_data())?
+            .map(crate::row::narrow::<i32>)
+            .transpose()?
             .map(|value| value.to_string());
         if identifiers.insert(kind, object_id.clone()).is_some_and(|previous| previous != object_id) {
             return Err(invalid_data());

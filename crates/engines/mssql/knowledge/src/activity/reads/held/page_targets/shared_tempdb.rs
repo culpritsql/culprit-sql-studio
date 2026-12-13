@@ -150,7 +150,7 @@ impl Context {
                 }
                 continue;
             }
-            let selected: u32 = selected.ok_or_else(invalid_data)?.try_into().map_err(|_| invalid_data())?;
+            let selected: u32 = crate::row::narrow(selected.ok_or_else(invalid_data)?)?;
             if !self.files.contains_key(&selected)
                 || files.insert(selected, super::file_epoch::ObservedFile::decode(row)?).is_some()
             {

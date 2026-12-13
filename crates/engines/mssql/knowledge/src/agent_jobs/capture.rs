@@ -53,7 +53,7 @@ impl AgentInventory {
                 observation: ObservationFrame::Snapshot {
                     observed_from: UtcInstant::parse(&context.observed_from)?,
                     observed_until: UtcInstant::parse(&context.observed_until)?,
-                    records: u32::try_from(self.observations.len()).map_err(|_| crate::row::invalid_data())?,
+                    records: crate::row::narrow::<u32>(self.observations.len())?,
                     sources: self.sources.clone(),
                 },
             },

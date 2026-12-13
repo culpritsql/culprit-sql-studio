@@ -11,9 +11,7 @@ pub fn availability_replica(row: &NativeRow) -> Result<OwnedSample> {
         group_id,
         group_database_id: text(row, "group_database_id")?,
         replica_id,
-        database_id: optional_integer(row, "database_id")?
-            .map(|id| id.try_into().map_err(|_| invalid_data()))
-            .transpose()?,
+        database_id: optional_integer(row, "database_id")?.map(crate::row::narrow).transpose()?,
         database_name: optional_text(row, "database_name")?,
         native_name: optional_text(row, "native_name")?,
         is_local: crate::row::optional_boolean(row, "is_local")?,
@@ -113,7 +111,7 @@ fn replica_context(row: &NativeRow, replica: &str) -> Result<Option<Box<Availabi
         synchronization_health: native_code(row, "replica_synchronization_health")?,
         native_synchronization_health: optional_text(row, "replica_native_synchronization_health")?,
         last_connect_error_number: crate::row::optional_signed_integer(row, "replica_last_connect_error_number")?
-            .map(|number| number.try_into().map_err(|_| invalid_data()))
+            .map(crate::row::narrow)
             .transpose()?,
         last_connect_error_without_offset: local_time(row, "replica_last_connect_error_without_offset")?,
         failover_mode: native_code(row, "replica_failover_mode")?,

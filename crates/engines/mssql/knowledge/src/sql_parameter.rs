@@ -14,7 +14,7 @@ pub(crate) fn nested_sql(statement: &str) -> String {
 
 /// One checked TOP parameter for both buffered and streamed declarations.
 pub fn limit_parameter(limit: usize) -> culprit_model::Result<Vec<SqlParameter>> {
-    let rows = i64::try_from(limit).map_err(|_| crate::row::invalid_data())?;
+    let rows = crate::row::narrow::<i64>(limit)?;
     if rows == 0 {
         return Err(crate::row::invalid_data());
     }

@@ -67,7 +67,7 @@ impl NativeColumn {
 
 impl NativeColumn {
     pub fn decode(row: &NativeRow, limit: usize, grammar: &culprit_model::GrammarProfile) -> Result<NativeColumn> {
-        let narrow = |field| integer(row, field)?.try_into().map_err(|_| invalid_data());
+        let narrow = |field| crate::row::narrow(integer(row, field)?);
         let default_present = integer(row, "default_object_id")? > 0;
         let definition = MssqlColumnDefinition {
             table: super::object_identity(row, "object_id", "created_without_offset")?,
@@ -80,9 +80,9 @@ impl NativeColumn {
             system_type_id: narrow("system_type_id")?,
             type_schema: text(row, "type_schema")?,
             type_name: text(row, "type_name")?,
-            max_length: signed_integer(row, "max_length")?.try_into().map_err(|_| invalid_data())?,
-            precision: integer(row, "precision")?.try_into().map_err(|_| invalid_data())?,
-            scale: integer(row, "scale")?.try_into().map_err(|_| invalid_data())?,
+            max_length: crate::row::narrow(signed_integer(row, "max_length")?)?,
+            precision: crate::row::narrow(integer(row, "precision")?)?,
+            scale: crate::row::narrow(integer(row, "scale")?)?,
             nullable: boolean(row, "is_nullable")?,
             identity: boolean(row, "is_identity")?,
             default: super::expression::decode(row, default_present, "default", limit, grammar)?,

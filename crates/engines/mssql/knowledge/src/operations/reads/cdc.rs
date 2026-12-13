@@ -90,13 +90,11 @@ pub async fn errors(reader: &mut impl SqlServerSession, database_id: u32, limit:
                 database_id,
                 MssqlCdcData::Error(MssqlCdcError {
                     session_id: native_id(row, "session_id")?,
-                    phase_number: optional_integer(row, "phase_number")?
-                        .map(|value| value.try_into().map_err(|_| invalid_data()))
-                        .transpose()?,
+                    phase_number: optional_integer(row, "phase_number")?.map(crate::row::narrow).transpose()?,
                     entered_without_offset: local_time(row, "entered")?,
                     error_number: native_id(row, "error_number")?,
-                    severity: integer(row, "error_severity")?.try_into().map_err(|_| invalid_data())?,
-                    state: integer(row, "error_state")?.try_into().map_err(|_| invalid_data())?,
+                    severity: crate::row::narrow(integer(row, "error_severity")?)?,
+                    state: crate::row::narrow(integer(row, "error_state")?)?,
                     start_lsn: native_lsn(row, "start_lsn")?,
                     begin_lsn: native_lsn(row, "begin_lsn")?,
                     sequence_value: native_lsn(row, "sequence_value")?,

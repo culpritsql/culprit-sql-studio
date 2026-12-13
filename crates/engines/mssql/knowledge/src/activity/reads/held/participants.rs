@@ -63,7 +63,7 @@ impl Check {
 
     pub fn decode(row: &NativeRow) -> Result<Self> {
         Ok(Self {
-            ordinal: usize::try_from(integer(row, "ordinal")?).map_err(|_| invalid_data())?,
+            ordinal: crate::row::narrow::<usize>(integer(row, "ordinal")?)?,
             at: canonical_time(&text(row, "observed_at")?)?,
             session: optional_counter(row, "checked_session_id")?,
             login: native_time(row, "checked_session_generation")?,
@@ -213,9 +213,7 @@ fn handle(row: &NativeRow, name: &str, max: usize) -> Result<Option<String>> {
 }
 
 fn signed_integer(row: &NativeRow, name: &str) -> Result<Option<i32>> {
-    crate::row::optional_signed_integer(row, name)?
-        .map(|value| i32::try_from(value).map_err(|_| invalid_data()))
-        .transpose()
+    crate::row::optional_signed_integer(row, name)?.map(crate::row::narrow::<i32>).transpose()
 }
 
 pub const CHECK_COLUMNS: &str = r#"a.ordinal,CONVERT(varchar(40),@at,126)+'Z' AS observed_at,

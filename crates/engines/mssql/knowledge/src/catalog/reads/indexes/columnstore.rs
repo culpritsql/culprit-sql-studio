@@ -110,9 +110,8 @@ pub(super) fn configuration(
     columns: Vec<MssqlColumnstoreColumn>,
 ) -> Result<Option<Box<MssqlColumnstoreConfiguration>>> {
     let compression_delay_availability = crate::catalog::visibility::availability(row, "compression_availability")?;
-    let compression_delay_minutes = optional_integer(row, "compression_delay")?
-        .map(|value| u32::try_from(value).map_err(|_| invalid_data()))
-        .transpose()?;
+    let compression_delay_minutes =
+        optional_integer(row, "compression_delay")?.map(crate::row::narrow::<u32>).transpose()?;
     let column_store_order_availability = crate::catalog::visibility::availability(row, "ordering_availability")?;
     let data_clustering_availability = crate::catalog::visibility::availability(row, "clustering_availability")?;
     let configuration = MssqlColumnstoreConfiguration {

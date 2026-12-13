@@ -37,8 +37,8 @@ impl MssqlCatalogObject {
         let parent = integer(row, "parent_object_id")?;
         let value = MssqlCatalogObject {
             identity: MssqlObjectIdentity {
-                database_id: integer(row, "database_id")?.try_into().map_err(|_| invalid_data())?,
-                object_id: integer(row, "object_id")?.try_into().map_err(|_| invalid_data())?,
+                database_id: crate::row::narrow(integer(row, "database_id")?)?,
+                object_id: crate::row::narrow(integer(row, "object_id")?)?,
                 created_without_offset: crate::sql_time::normalize_native_clock(
                     &text(row, "created_without_offset")?,
                     "0001",
@@ -51,7 +51,7 @@ impl MssqlCatalogObject {
                 &text(row, "modified_without_offset")?,
                 "0001",
             )?,
-            parent_object_id: (parent != 0).then(|| parent.try_into().map_err(|_| invalid_data())).transpose()?,
+            parent_object_id: (parent != 0).then(|| crate::row::narrow(parent)).transpose()?,
             parent_schema: optional_text(row, "parent_schema")?,
             parent_name: optional_text(row, "parent_name")?,
         };

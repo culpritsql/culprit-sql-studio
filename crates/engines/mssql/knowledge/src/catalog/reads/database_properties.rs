@@ -158,7 +158,7 @@ fn decode(row: &NativeRow, at: &str) -> Result<DatabasePropertiesObservation> {
         accelerated_recovery_enabled: optional_boolean(row, "is_accelerated_database_recovery_on")?,
         last_good_checkdb_without_offset: optional_text(row, "last_good_checkdb_without_offset")?,
         target_recovery_time_seconds: optional_integer(row, "target_recovery_time_in_seconds")?
-            .map(|value| u32::try_from(value).map_err(|_| invalid_data()))
+            .map(crate::row::narrow::<u32>)
             .transpose()?,
     };
     point.is_valid().then_some(point).ok_or_else(invalid_data)
@@ -167,7 +167,7 @@ fn code(row: &NativeRow, number: &str, description: &str) -> Result<DatabaseProp
     Ok(DatabasePropertyCode { code: byte(row, number)?, description: optional_text(row, description)? })
 }
 fn byte(row: &NativeRow, name: &str) -> Result<Option<u8>> {
-    optional_integer(row, name)?.map(|value| u8::try_from(value).map_err(|_| invalid_data())).transpose()
+    optional_integer(row, name)?.map(crate::row::narrow::<u8>).transpose()
 }
 fn unavailable(code: ErrorCode) -> Error {
     Error::new(code, culprit_model::t!("view.database_properties.unavailable"))
