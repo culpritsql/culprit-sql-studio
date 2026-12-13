@@ -66,7 +66,7 @@ use crate::workload_advice::AutomaticTuningOption;
 use culprit_model::NativeIdentity;
 use culprit_mssql_portable::plan::{MssqlExtendedEventObservation, MssqlObjectIdentity};
 use culprit_protocol::redact::{FactShareDisposition, WithholdRecordedRead};
-use culprit_protocol::{DefinitionFields, DiagnosticCaptureRef, NativeReadContext, RecordedStatement};
+use culprit_protocol::{DefinitionFields, DiagnosticCaptureRef, NativeReadContext, StatementPayload};
 
 mod definitions;
 use serde::{Deserialize, Serialize};
@@ -333,8 +333,8 @@ impl<
 {
     pub fn record_definitions<'a>(&'a self, fields: &mut DefinitionFields<'a, '_>)
     where
-        Request: RecordedStatement,
-        MssqlReadableSecondaryRecoveryPoint: RecordedStatement,
+        Request: StatementPayload,
+        MssqlReadableSecondaryRecoveryPoint: StatementPayload,
     {
         use culprit_protocol::DefinitionContentKind::{Expression, Hint, Plan, Script, Sql};
         match self {

@@ -237,7 +237,7 @@ pub struct DefinitionReference<'a> {
 
 /// A statement carried by a generic activity, focus or recovery record.
 /// The owning engine identifies its location in the serialized evidence.
-pub trait RecordedStatement {
+pub trait StatementPayload {
     fn recorded_statement(&self) -> &DefinitionPayload;
 }
 
