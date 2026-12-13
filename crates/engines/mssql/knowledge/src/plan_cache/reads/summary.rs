@@ -30,9 +30,7 @@ pub async fn read<R: SqlServerSession>(reader: &mut R) -> Result<PlanCacheSummar
         prepared_lookup_one_entries: aggregate("prepared_lookup_one_entries")?,
         prepared_lookup_one_bytes: aggregate("prepared_lookup_one_bytes")?,
     };
-    if summary.adhoc_lookup_one_entries.saturating_add(summary.prepared_lookup_one_entries) > summary.total_plans
-        || summary.adhoc_lookup_one_bytes.saturating_add(summary.prepared_lookup_one_bytes) > summary.total_bytes
-    {
+    if !summary.consistent() {
         return Err(invalid_data());
     }
     Ok(summary)

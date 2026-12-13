@@ -128,13 +128,13 @@ async fn selected_file_catalog_reopens_with_only_observed_structure() {
     assert_eq!(key.columns, ["explicit_ref"]);
     assert_eq!(key.ref_columns, ["id"]);
     assert_eq!(key.delete_rule.as_deref(), Some("CASCADE"));
-    let provenance = &report.provenance[&CatalogObjectRef::ForeignKey {
-        schema: key.schema.clone(),
-        table: key.table.clone(),
-        name: key.name.clone(),
-    }];
-    assert_eq!(provenance.len(), 1);
-    assert_eq!(provenance[0].0, 3);
+    let object =
+        CatalogObjectRef::ForeignKey { schema: key.schema.clone(), table: key.table.clone(), name: key.name.clone() };
+    let provenance = report.provenance.references(&companions, &[object]).unwrap();
+    let [receipt] = provenance.as_slice() else { panic!("one explicit foreign key row") };
+    assert!(receipt.belongs_to(companions[3].original()));
+    assert_eq!(receipt.stream, TelemetryStream::ObjectDefinitions);
+    assert_eq!(receipt, &companions[3].reference(receipt.row_ordinal as usize).unwrap());
 }
 
 #[tokio::test]
