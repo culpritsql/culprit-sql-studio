@@ -76,8 +76,8 @@ impl ClickHouseOriginalCondition {
         self.subject.as_deref().is_none_or(valid_digest)
     }
 
-    pub fn groups_originals(&self) -> bool {
-        self.subject.is_some()
+    pub fn group_namespace(&self) -> Option<&'static str> {
+        self.subject.as_ref().map(|_| "diagnostic-clickhouse-subject-v1")
     }
 
     pub fn investigation_label(&self) -> Message {
