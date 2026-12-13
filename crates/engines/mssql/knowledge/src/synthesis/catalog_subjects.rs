@@ -209,8 +209,28 @@ impl<'a> MssqlCatalogSubjects<'a> {
     /// user-table (`"U"`) reference resolves to a recorded table row.
     pub fn tables_and_database_coherent(&self, have_tables: bool) -> bool {
         self.databases.len() <= 1
+            && self.parents.iter().all(|(child, parent)| self.parent_matches(*child, parent))
             && (!have_tables
                 || self.objects.iter().all(|(key, subject)| subject.native_type != "U" || self.tables.contains(key)))
+    }
+
+    // Object metadata can be the only read that includes a trigger. Its
+    // recorded parent must still agree with any independently observed subject.
+    fn parent_matches(&self, child: ObjectId, parent: &Parent<'_>) -> bool {
+        let Some(id) = parent.id else { return true };
+        if let Some(subject) = self.objects.get(&(child.0, id)) {
+            let trigger = self.objects.get(&child).is_some_and(|object| matches!(object.native_type, "TR" | "TA"));
+            return (!trigger || matches!(subject.native_type, "U" | "V"))
+                && parent.schema.is_none_or(|schema| subject.schema == schema)
+                && parent.name.is_none_or(|name| subject.name == name);
+        }
+        let (Some(schema), Some(name)) = (parent.schema, parent.name) else { return true };
+        // An omitted parent is unknown. An exact label held by a different
+        // recorded object contradicts the supplied numeric identity.
+        self.names
+            .get(&(schema.to_ascii_lowercase(), name.to_ascii_lowercase()))
+            .and_then(|key| self.objects.get(key))
+            .is_none_or(|subject| subject.schema != schema || subject.name != name)
     }
 
     fn insert(&mut self, subject: Subject<'a>) -> bool {
@@ -304,16 +324,14 @@ mod tests {
         };
         let agrees = |trigger: &MssqlCatalogObject, parent: &MssqlCatalogObject| {
             assert!(trigger.is_valid() && parent.is_valid());
-            for [first, second] in [[trigger, parent], [parent, trigger]] {
+            let [forward, reverse] = [[trigger, parent], [parent, trigger]].map(|[first, second]| {
                 let mut subjects = MssqlCatalogSubjects::default();
-                if !(subjects.observe_object(first)
+                subjects.observe_object(first)
                     && subjects.observe_object(second)
-                    && subjects.tables_and_database_coherent(false))
-                {
-                    return false;
-                }
-            }
-            true
+                    && subjects.tables_and_database_coherent(false)
+            });
+            assert_eq!(forward, reverse, "parent agreement must be independent of capture order");
+            forward
         };
         let table = object(100, "orders", "U");
         assert!(agrees(&trigger, &table));
