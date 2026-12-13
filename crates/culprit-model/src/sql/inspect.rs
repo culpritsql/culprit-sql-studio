@@ -80,6 +80,57 @@ fn table_refs_for_grammar(text: &str, grammar: &GrammarProfile) -> Vec<(String, 
     let Some(tokens) = grammar.modes.iter().find_map(|m| lex_for_grammar(text, grammar, *m).ok()) else {
         return Vec::new();
     };
+    let mut out = Vec::new();
+    visit_table_refs(&tokens, grammar, |relation, alias| {
+        let table = match relation.schema {
+            Some(schema) => format!("{schema}.{}", relation.name),
+            None => relation.name.to_owned(),
+        };
+        out.push((table.to_ascii_lowercase(), alias.map(str::to_ascii_lowercase)));
+    });
+    out
+}
+
+/// Require relation evidence in every valid reading. Keep the final two components
+/// separate so a single quoted identifier containing a dot remains a single name.
+pub fn references_table_for_grammar(
+    text: &str,
+    grammar: &GrammarProfile,
+    matches: impl Fn(Option<&str>, &str) -> bool,
+) -> bool {
+    let Ok(readings) = readings_for_grammar(text, grammar) else { return false };
+    readings.iter().all(|tokens| {
+        let mut found = false;
+        visit_table_refs(tokens, grammar, |relation, _| {
+            found |= matches(relation.schema, relation.name);
+        });
+        found
+    })
+}
+
+struct RelationName<'a> {
+    schema: Option<&'a str>,
+    name: &'a str,
+}
+
+impl<'a> RelationName<'a> {
+    fn from_tokens(tokens: &[Token<'a>], grammar: &GrammarProfile) -> Option<Self> {
+        let mut components = tokens.iter().step_by(2).map(|token| identifier_without_escapes(token, grammar));
+        let mut name = components.next()??;
+        let mut schema = None;
+        for component in components {
+            schema = Some(name);
+            name = component?;
+        }
+        Some(Self { schema, name })
+    }
+}
+
+fn visit_table_refs<'a>(
+    tokens: &[Token<'a>],
+    grammar: &GrammarProfile,
+    mut visit: impl FnMut(RelationName<'a>, Option<&'a str>),
+) {
     let word = |i: usize| match tokens.get(i) {
         Some(Token::Word(w)) => Some((*w, false)),
         Some(Token::Quoted(w, _)) => Some((*w, true)),
@@ -88,7 +139,7 @@ fn table_refs_for_grammar(text: &str, grammar: &GrammarProfile) -> Vec<(String, 
     };
     let keyword = |i: usize, list: &[&str]| matches!(tokens.get(i), Some(Token::Word(w)) if list.iter().any(|k| w.eq_ignore_ascii_case(k)));
     // Find the whole reference even if we can't report its name, so inspection can continue after it.
-    let name_at = |mut i: usize| -> Option<(Option<String>, usize)> {
+    let name_at = |mut i: usize| {
         let start = i;
         loop {
             let (w, quoted) = word(i)?;
@@ -102,16 +153,8 @@ fn table_refs_for_grammar(text: &str, grammar: &GrammarProfile) -> Vec<(String, 
                 break;
             }
         }
-        // Check every component before retaining only the last two.
-        let name = tokens[start..i]
-            .iter()
-            .step_by(2)
-            .map(|token| identifier_without_escapes(token, grammar))
-            .collect::<Option<Vec<_>>>()
-            .map(|parts| parts[parts.len().saturating_sub(2)..].join(".").to_ascii_lowercase());
-        Some((name, i))
+        Some((RelationName::from_tokens(&tokens[start..i], grammar), i))
     };
-    let mut out: Vec<(String, Option<String>)> = Vec::new();
     let mut i = 0;
     while i < tokens.len() {
         let into = keyword(i, &["into", "update", "table", "insert", "delete", "merge"]);
@@ -140,14 +183,14 @@ fn table_refs_for_grammar(text: &str, grammar: &GrammarProfile) -> Vec<(String, 
             let alias = if let Some((a, quoted)) = word(i)
                 && (quoted || !NOT_NAMES.iter().any(|k| a.eq_ignore_ascii_case(k)))
             {
-                let alias = identifier_without_escapes(&tokens[i], grammar).map(str::to_ascii_lowercase);
+                let alias = identifier_without_escapes(&tokens[i], grammar);
                 i += 1;
                 alias
             } else {
                 None
             };
             if let Some(name) = name {
-                out.push((name, alias));
+                visit(name, alias);
             }
             if tokens.get(i) == Some(&Token::Punct(',')) {
                 i += 1;
@@ -156,7 +199,6 @@ fn table_refs_for_grammar(text: &str, grammar: &GrammarProfile) -> Vec<(String, 
             break;
         }
     }
-    out
 }
 
 /// Whether suggested SQL creates an index under the supplied grammar.

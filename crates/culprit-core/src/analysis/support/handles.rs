@@ -3,7 +3,7 @@ use crate::{QueryStat, SnapshotDraft as Snapshot};
 use culprit_model::dialect::grammar::GrammarProfile;
 use culprit_model::engine_access::CheckPlans;
 
-use culprit_check_kit::statement_handle::Handle;
+use culprit_check_kit::statement_handle::{Handle, TableTarget};
 
 /// Like the saved table relation lookup, with excluded plans following its text branch.
 pub(crate) fn check_queries_touching<'a, 'g, 'p>(
@@ -13,12 +13,10 @@ pub(crate) fn check_queries_touching<'a, 'g, 'p>(
     grammar: &'g GrammarProfile,
     plans: Option<CheckPlans<'p>>,
 ) -> impl Iterator<Item = (&'a QueryStat, Option<PlanInput<'a>>)> + use<'a, 'g, 'p> {
-    let qualified = format!("{schema}.{table}").to_ascii_lowercase();
-    let table = table.to_ascii_lowercase();
+    let target = TableTarget::new(schema, table, &snapshot.tables);
     snapshot.queries().iter().filter_map(move |q| {
         let plan = check_query_plan(q, plans);
-        culprit_check_kit::statement_handle::touches_table(q, plan.map(PlanInput::wire), &qualified, &table, grammar)
-            .then_some((q, plan))
+        target.touched_by(q, plan.map(PlanInput::wire), grammar).then_some((q, plan))
     })
 }
 
