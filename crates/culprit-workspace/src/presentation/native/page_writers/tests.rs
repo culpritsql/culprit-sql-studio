@@ -2,6 +2,7 @@ use super::*;
 use culprit_core::evidence::test_support::PageWriterCase;
 use culprit_core::evidence::test_support::page_writer_evidence;
 use culprit_core::{SourceOutcome, telemetry::*};
+use culprit_model::i18n::ReportText;
 
 fn report(case: PageWriterCase, row_available: bool, source_available: bool) -> PageWaitWriterReport {
     report_with(case, row_available, source_available, |_| {})
@@ -80,11 +81,11 @@ fn writer_and_reader_keep_the_original_target_guarded_sql_and_distinct_investiga
     assert!(text.contains(&format!("{}.{}", object.schema, object.name)));
     assert!(text.contains(&label(object.index_name.as_deref())));
     for entry in &report.entries {
-        assert!(text.contains(&entry.title));
-        assert!(text.contains(&entry.explanation));
+        assert!(text.contains(entry.title.as_str()));
+        assert!(text.contains(entry.explanation.as_str()));
         assert!(text.contains(&statement::sql(entry.sql.as_ref())));
-        assert!(text.contains(&entry.investigation));
-        assert!(text.contains(&entry.verify));
+        assert!(text.contains(entry.investigation.as_str()));
+        assert!(text.contains(entry.verify.as_str()));
         if let Some(client) = &entry.client {
             for value in [&client.application, &client.user, &client.host].into_iter().flatten() {
                 assert!(text.contains(&statement::preview(value)));
@@ -92,7 +93,7 @@ fn writer_and_reader_keep_the_original_target_guarded_sql_and_distinct_investiga
         }
     }
     for limitation in &report.limitations {
-        assert!(text.contains(limitation));
+        assert!(text.contains(limitation.as_str()));
     }
     assert_eq!(before, serde_json::to_string(&report).unwrap());
 }
@@ -107,8 +108,8 @@ fn changed_or_missing_requests_and_missing_capture_bodies_do_not_borrow_current_
         assert!(text.contains(&t!("evidence.cli.page_holders.sql_not_retained")));
         assert!(!text.contains("INSERT INTO") && !text.contains("SELECT customer_id"));
         for entry in &report.entries {
-            assert!(text.contains(&entry.explanation));
-            assert!(text.contains(&entry.investigation));
+            assert!(text.contains(entry.explanation.as_str()));
+            assert!(text.contains(entry.investigation.as_str()));
         }
     }
     let missing = report(PageWriterCase::TargetWriter, false, false);
@@ -216,7 +217,7 @@ fn sql_and_database_labels_are_escaped_bounded_excerpts_without_changing_the_rep
 fn candidate_counts_and_finite_qualifications_bound_text_without_shortening_the_raw_report() {
     let mut report = report(PageWriterCase::TargetWriter, true, true);
     report.entries = vec![report.entries[0].clone(); 100];
-    report.limitations = (0..100).map(|_| "λ".repeat(4096)).collect();
+    report.limitations = (0..100).map(|_| ReportText::display_only("λ".repeat(4096))).collect();
     let before = serde_json::to_string(&report).unwrap();
     let text = page_wait_writers(&report);
     assert_eq!(

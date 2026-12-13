@@ -1184,7 +1184,7 @@ mod tests {
             source_reason: Some("native source reason".into()),
             title: "retained diagnostics".into(),
             summary: "observations are not incident counts".into(),
-            limitations: vec!["native retained-buffer limitation".into()],
+            limitations: vec![ReportText::display_only("native retained-buffer limitation")],
             entries: vec![],
         };
         for (state, key) in [
@@ -1209,7 +1209,7 @@ mod tests {
             source_reason: Some("native ownership remains unresolved".into()),
             title: "observed request-memory participants".into(),
             summary: "one waiter and one reservation".into(),
-            limitations: vec!["only the recorded observation is covered".into()],
+            limitations: vec![ReportText::display_only("only the recorded observation is covered")],
             admission_resources: vec![],
             entries: (0..8)
                 .map(|index| culprit_core::MemoryParticipantExplanation {
@@ -1217,10 +1217,10 @@ mod tests {
                     observation_identity: culprit_core::telemetry::NativeIdentity::new(format!("native-{index}")),
                     mechanism: None,
                     qualified_request: None,
-                    title: "界".repeat(OBSERVATION_DETAIL_CHARS + 1),
-                    explanation: "canonical native memory explanation".into(),
-                    investigation: "resource-first investigation".into(),
-                    verify: "equivalent work".into(),
+                    title: ReportText::display_only("界".repeat(OBSERVATION_DETAIL_CHARS + 1)),
+                    explanation: ReportText::display_only("canonical native memory explanation"),
+                    investigation: ReportText::display_only("resource-first investigation"),
+                    verify: ReportText::display_only("equivalent work"),
                     grant_admission: None,
                 })
                 .collect(),
@@ -1228,7 +1228,7 @@ mod tests {
         let text = participants(&report);
         assert!(text.contains(&t!("evidence.cli.source_partial")));
         assert!(text.contains(report.source_reason.as_deref().unwrap()));
-        assert!(text.contains(&report.limitations[0]));
+        assert!(text.contains(report.limitations[0].as_str()));
         assert_eq!(text.matches('•').count(), crate::presentation::text::BRIEF_FINDING_LIMIT);
         assert_eq!(
             text.chars().filter(|character| *character == '界').count(),
@@ -1245,9 +1245,11 @@ mod tests {
         let report = TaskSpaceReport {
             source_state: Some(SourceState::Partial),
             source_reason: Some("request context was incomplete".into()),
-            title: "native task space".into(),
-            summary: "allocation counters are not current footprint".into(),
-            limitations: vec!["task incarnations and allocating statements remain unresolved".into()],
+            title: ReportText::display_only("native task space"),
+            summary: ReportText::display_only("allocation counters are not current footprint"),
+            limitations: vec![ReportText::display_only(
+                "task incarnations and allocating statements remain unresolved",
+            )],
             entries: (0..8)
                 .map(|index| culprit_core::TaskSpaceExplanation {
                     activity: culprit_core::TaskAllocationActivity::Unknown,
@@ -1258,17 +1260,17 @@ mod tests {
                         request_id: "0".into(),
                         execution_context_id: index.to_string(),
                     },
-                    title: "x".repeat(1000),
-                    explanation: "Recorded allocation activity. ".repeat(1000),
-                    investigation: "bounded native investigation".into(),
-                    verify: "equivalent useful work".into(),
+                    title: ReportText::display_only("x".repeat(1000)),
+                    explanation: ReportText::display_only("Recorded allocation activity. ".repeat(1000)),
+                    investigation: ReportText::display_only("bounded native investigation"),
+                    verify: ReportText::display_only("equivalent useful work"),
                 })
                 .collect(),
         };
         let text = task_space(&report);
         assert!(text.contains(&t!("evidence.cli.source_partial")));
         assert!(text.contains(report.source_reason.as_deref().unwrap()));
-        assert!(text.contains(&report.limitations[0]));
+        assert!(text.contains(report.limitations[0].as_str()));
         assert_eq!(text.matches('•').count(), crate::presentation::text::BRIEF_FINDING_LIMIT);
         assert_eq!(
             text.lines()
@@ -1295,7 +1297,7 @@ mod tests {
             title: "observed page waits".into(),
             summary: "one original waiter".into(),
             recorded_incident: None,
-            limitations: vec!["an observed waiter is not a transient latch owner".into()],
+            limitations: vec![ReportText::display_only("an observed waiter is not a transient latch owner")],
             entries: vec![culprit_core::PageWaitExplanation {
                 recorded_request: None,
                 task: None,
@@ -1317,15 +1319,15 @@ mod tests {
                 },
                 title: "memory-page wait".into(),
                 blocking: culprit_core::PageWaitBlockingParticipation::unavailable(),
-                explanation: "private detailed explanation".into(),
-                investigation: "resource investigation".into(),
-                verify: "equivalent load".into(),
+                explanation: ReportText::display_only("private detailed explanation"),
+                investigation: ReportText::display_only("resource investigation"),
+                verify: ReportText::display_only("equivalent load"),
             }],
         };
         let text = page_waits(&report);
         assert!(text.contains("61") && text.contains("5:1:42"));
         assert!(text.contains(&t!("evidence.cli.source_partial")));
-        assert!(text.contains(&report.limitations[0]));
+        assert!(text.contains(report.limitations[0].as_str()));
         assert!(!text.contains("native-generation") && !text.contains("private detailed explanation"));
     }
 

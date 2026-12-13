@@ -289,7 +289,7 @@ async fn internal_sort_hash_user_temp_later_waitfor_and_unchecked_task_generatio
     assert!(text.contains("WAITFOR"));
     assert!(wf_inc.mechanism.as_deref().unwrap().contains(&t!("view.task_space.activity.user")));
     assert!(wf_inc.mechanism.as_deref().unwrap().contains(&t!("view.task_space.context.checked")));
-    assert!(wf_inc.entry.reasons.contains(&t!("view.task_space.limit.context")));
+    assert!(wf_inc.entry.reasons.iter().any(|text| text.as_str() == t!("view.task_space.limit.context")));
 
     let mixed = synthesize_tempdb_followup(TaskFollowupCase::MixedAllocations, 8_910_020).await;
     let [mx_inc] = mixed.incidents.as_slice() else { panic!() };
@@ -328,7 +328,7 @@ async fn internal_sort_hash_user_temp_later_waitfor_and_unchecked_task_generatio
         assert!(incident.culprit_queries.is_empty() && incident.candidate_queries.is_empty(), "{case:?}");
         assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished, "{case:?}");
         assert!(incident.mechanism.as_deref().unwrap().contains(&expected_text), "{case:?}");
-        assert!(incident.entry.reasons.contains(&expected_limit), "{case:?}");
+        assert!(incident.entry.reasons.iter().any(|text| text.as_str() == expected_limit), "{case:?}");
     }
 }
 
@@ -369,13 +369,21 @@ async fn concurrent_modest_reservations_workload_group_tempdb_governance_and_mai
         if idx == 0 {
             assert_eq!(explanation.candidates.len(), 1);
             assert!(
-                explanation.action.as_deref().unwrap().contains(&t!("view.request_memory.demand.larger_investigation"))
+                explanation
+                    .action
+                    .as_ref()
+                    .map(|message| message.render())
+                    .as_deref()
+                    .unwrap()
+                    .contains(&t!("view.request_memory.demand.larger_investigation"))
             );
         } else {
             assert_eq!(explanation.candidates.len(), 3, "all three concurrent modest consumers remain candidates");
             assert!(
                 explanation
                     .action
+                    .as_ref()
+                    .map(|message| message.render())
                     .as_deref()
                     .unwrap()
                     .contains(&t!("view.request_memory.demand.several_investigation"))
@@ -418,9 +426,25 @@ async fn concurrent_modest_reservations_workload_group_tempdb_governance_and_mai
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
     let gov_exp = explanations::mssql::request_memory(&gov_orig, gov_waiter, owner, &roster).unwrap();
-    assert!(gov_exp.mechanism.as_deref().unwrap().contains(&t!("view.request_memory.tempdb.violations", count = "3")));
-    assert!(gov_exp.action.as_deref().unwrap().contains(&t!("view.request_memory.tempdb.investigation")));
-    assert!(gov_exp.limitations.contains(&t!("view.request_memory.tempdb.limit")));
+    assert!(
+        gov_exp
+            .mechanism
+            .as_ref()
+            .map(|message| message.render())
+            .as_deref()
+            .unwrap()
+            .contains(&t!("view.request_memory.tempdb.violations", count = "3"))
+    );
+    assert!(
+        gov_exp
+            .action
+            .as_ref()
+            .map(|message| message.render())
+            .as_deref()
+            .unwrap()
+            .contains(&t!("view.request_memory.tempdb.investigation"))
+    );
+    assert!(gov_exp.limitations.contains(&culprit_model::message!("view.request_memory.tempdb.limit")));
 
     // Maintenance index rebuild reservation vs application waiter stays distinct.
     let (maint_source, maint_rows) = maintenance_memory_evidence_cases().remove(0);
@@ -507,7 +531,7 @@ async fn tempdb_data_vs_log_xtp_metadata_memory_adr_pvs_and_shared_allocation_ma
     let pvs_entry =
         pvs.report.entries.iter().find(|e| e.reference.source == source_id::PERSISTENT_VERSION_STORE).unwrap();
     assert!(pvs_entry.explanation.contains(&t!("view.cleanup.pvs.off_row")));
-    assert!(pvs.report.limitations.contains(&t!("view.cleanup.limit.ownership")));
+    assert!(pvs.report.limitations.iter().any(|text| text.as_str() == t!("view.cleanup.limit.ownership")));
 
     // Shared tempdb PFS/GAM/SGAM page waits keep the waiting request in its application database without last-leaf advice.
     let (shared_source, shared_rows) = shared_page_wait_evidence_cases().remove(0);

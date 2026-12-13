@@ -42,7 +42,13 @@ async fn scan_enriched_compilation_policy_requires_full_authenticated_statement_
     assert!(entry.explanation.contains(&culprit_core::format::duration(6_000.0)));
     assert!(entry.investigation.contains("keep the hint if"));
     assert!(entry.metrics.iter().any(|metric| metric.is("view.compilation.metric.lifetime_duration")));
-    assert!(analysis.report.limitations.contains(&culprit_core::t!("view.compilation.limit.policy")));
+    assert!(
+        analysis
+            .report
+            .limitations
+            .iter()
+            .any(|text| text.as_str() == culprit_core::t!("view.compilation.limit.policy"))
+    );
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -70,7 +76,13 @@ async fn scan_enriched_compilation_policy_requires_full_authenticated_statement_
     let plain_capture =
         plain_fixture.read_families_with_recovery(&[EvidenceFamily::OperationalSamples], Default::default()).await;
     let plain_analysis = collected_resources::compilation_in(&plain_capture, None, None, &roster).unwrap();
-    assert!(!plain_analysis.report.limitations.contains(&culprit_core::t!("view.compilation.limit.policy")));
+    assert!(
+        !plain_analysis
+            .report
+            .limitations
+            .iter()
+            .any(|text| text.as_str() == culprit_core::t!("view.compilation.limit.policy"))
+    );
 
     let (unavail_source, mut unavail_records) = query_compilation_policy_evidence();
     native(&mut unavail_records[0]).statement =
@@ -80,7 +92,13 @@ async fn scan_enriched_compilation_policy_requires_full_authenticated_statement_
     let unavail_capture =
         unavail_fixture.read_families_with_recovery(&[EvidenceFamily::OperationalSamples], Default::default()).await;
     let unavail_analysis = collected_resources::compilation_in(&unavail_capture, None, None, &roster).unwrap();
-    assert!(!unavail_analysis.report.limitations.contains(&culprit_core::t!("view.compilation.limit.policy")));
+    assert!(
+        !unavail_analysis
+            .report
+            .limitations
+            .iter()
+            .any(|text| text.as_str() == culprit_core::t!("view.compilation.limit.policy"))
+    );
 }
 
 async fn recorded() -> (CollectionDescription, Vec<TelemetryRecord>) {

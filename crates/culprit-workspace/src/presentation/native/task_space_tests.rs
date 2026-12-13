@@ -1,6 +1,7 @@
 use super::*;
 use culprit_core::evidence::test_support::task_space_evidence_cases;
 use culprit_core::{TaskAllocationActivity, telemetry::*};
+use culprit_model::i18n::ReportText;
 
 fn observation() -> TaskSpaceObservation {
     let (_, records) = task_space_evidence_cases().remove(0);
@@ -58,10 +59,10 @@ fn user_internal_and_mixed_allocation_classes_keep_the_shared_explanation_and_co
         let report = report(&[row], SourceState::Collected);
         assert_eq!(report.entries[0].activity, activity);
         let output = task_space(&report);
-        assert!(output.contains(&report.entries[0].explanation));
+        assert!(output.contains(report.entries[0].explanation.as_str()));
         assert!(output.contains(&t!("view.task_space.entry.summary")));
         assert!(output.contains(&t!("view.task_space.context.checked")));
-        assert!(output.contains(&report.limitations[0]));
+        assert!(output.contains(report.limitations[0].as_str()));
         assert_no_native_payload(&output);
     }
 }
@@ -128,8 +129,9 @@ fn task_details_and_entry_counts_keep_the_common_cli_output_limits_without_expor
         .collect::<Vec<_>>();
     let mut report = report(&rows, SourceState::Collected);
     for (index, entry) in report.entries.iter_mut().enumerate() {
-        entry.title = format!("task-entry-{index}");
-        entry.explanation = format!("{}hidden-detail-tail", "列".repeat(OBSERVATION_DETAIL_CHARS * 2));
+        entry.title = ReportText::display_only(format!("task-entry-{index}"));
+        entry.explanation =
+            ReportText::display_only(format!("{}hidden-detail-tail", "列".repeat(OBSERVATION_DETAIL_CHARS * 2)));
     }
     let output = task_space(&report);
     let entries = output.lines().filter_map(|line| line.strip_prefix("• ")).collect::<Vec<_>>();
@@ -141,7 +143,7 @@ fn task_details_and_entry_counts_keep_the_common_cli_output_limits_without_expor
         crate::presentation::text::BRIEF_FINDING_LIMIT * OBSERVATION_DETAIL_CHARS
     );
     assert!(output.contains(&t!("view.task_space.current_request.qualification")));
-    assert!(output.contains(&report.entries[0].verify));
+    assert!(output.contains(report.entries[0].verify.as_str()));
     assert!(!output.contains("task-entry-3") && !output.contains("hidden-detail-tail"));
     for row in &rows {
         assert!(!output.contains(&row.key().unwrap()));
@@ -209,7 +211,7 @@ fn long_unicode_statement_and_client_context_are_bounded_without_hiding_verifica
     assert!(!output.contains(&raw) && !output.contains("9264"));
     assert!(output.chars().filter(|character| *character == '長').count() <= 100);
     assert!(output.chars().filter(|character| *character == '界').count() <= 100);
-    assert!(output.contains(&report.entries[0].investigation));
-    assert!(output.contains(&report.entries[0].verify));
+    assert!(output.contains(report.entries[0].investigation.as_str()));
+    assert!(output.contains(report.entries[0].verify.as_str()));
     assert_no_native_payload(&output);
 }

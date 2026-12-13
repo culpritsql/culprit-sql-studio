@@ -166,7 +166,14 @@ async fn azure_mi_readonly_permission_and_non_escalated_object_locks_preserve_ex
         assert_eq!(explanation.attribution_status(), DerivedAttributionStatus::Established, "{label}");
         assert_eq!(explanation.culprits.len(), 2, "{label}");
         assert!(
-            !explanation.mechanism.as_deref().unwrap_or_default().to_ascii_lowercase().contains("escalat"),
+            !explanation
+                .mechanism
+                .as_ref()
+                .map(|message| message.render())
+                .as_deref()
+                .unwrap_or_default()
+                .to_ascii_lowercase()
+                .contains("escalat"),
             "{label}: an object lock queue must not claim lock escalation without native proof"
         );
     }

@@ -169,8 +169,10 @@ async fn sessionless_shared_trigger_never_invents_a_database_or_victim_and_retai
     assert!(incident.database.is_none());
     assert!(incident.affected_queries.is_empty());
     assert!(incident.culprit_queries.is_empty());
-    assert!(incident.entry.reasons.contains(&t!("view.worker_starvation.unassigned", count = "1")));
-    assert!(incident.entry.reasons.contains(&t!("view.worker_starvation.scheduler_unknown")));
+    assert!(
+        incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.worker_starvation.unassigned", count = "1"))
+    );
+    assert!(incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.worker_starvation.scheduler_unknown")));
 }
 #[tokio::test]
 async fn changed_actors_withhold_sql_callers_and_culprits_while_same_point_counts_and_unresolved_context_survive() {
@@ -183,7 +185,7 @@ async fn changed_actors_withhold_sql_callers_and_culprits_while_same_point_count
     let diagnosis = project(&[&history, &original, &result], vec![]).unwrap();
     let incident = &diagnosis.incidents[0];
     assert!(incident.candidate_queries.is_empty() && incident.culprit_queries.is_empty());
-    assert!(incident.entry.reasons.contains(&t!("view.worker_starvation.request_unverified")));
+    assert!(incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.worker_starvation.request_unverified")));
     let without_context = project(&[&history, &original], vec![]).unwrap();
     assert!(
         without_context.incidents[0].culprit_queries.is_empty(),
@@ -255,10 +257,11 @@ async fn query_detail_cap_is_explicit_while_the_full_bounded_worker_point_remain
         incident.affected_queries.len() + incident.culprit_queries.len() + incident.candidate_queries.len()
             <= MAX_DERIVED_QUERIES
     );
-    assert!(incident.entry.reasons.contains(&t!(
-        "view.worker_starvation.presentation_limited",
-        count = culprit_core::format::digits(MAX_PRESENTED_WORKER_ACTORS.to_string())
-    )));
+    assert!(incident.entry.reasons.iter().any(|text| text.as_str()
+        == t!(
+            "view.worker_starvation.presentation_limited",
+            count = culprit_core::format::digits(MAX_PRESENTED_WORKER_ACTORS.to_string())
+        )));
     let raw = result.verified_original().unwrap();
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
@@ -331,9 +334,21 @@ async fn unavailable_diagnostic_worker_preserves_starvation_episode_without_fals
         assert_eq!(incident.affected_queries.len(), usize::from(!shared));
         assert!(incident.culprit_queries.is_empty() && incident.candidate_queries.is_empty());
         assert_eq!(incident.attribution_status, DerivedAttributionStatus::Unestablished);
-        assert!(incident.entry.reasons.contains(&t!("view.incident_history.source_stage", state = "stopped")));
-        assert!(incident.entry.reasons.contains(&t!("view.worker_starvation.question")));
-        assert!(incident.entry.reasons.contains(&t!("view.incident_history.issue", reason = expected_reason)));
+        assert!(
+            incident
+                .entry
+                .reasons
+                .iter()
+                .any(|text| text.as_str() == t!("view.incident_history.source_stage", state = "stopped"))
+        );
+        assert!(incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.worker_starvation.question")));
+        assert!(
+            incident
+                .entry
+                .reasons
+                .iter()
+                .any(|text| text.as_str() == t!("view.incident_history.issue", reason = expected_reason))
+        );
     }
 }
 
@@ -390,7 +405,7 @@ async fn competing_blocking_parallel_and_preemptive_mechanisms_and_resolved_reco
         kind = "parallel",
         count = "2"
     )));
-    assert!(p_inc.entry.reasons.contains(&t!("view.worker_starvation.units")));
+    assert!(p_inc.entry.reasons.iter().any(|text| text.as_str() == t!("view.worker_starvation.units")));
 
     // 3. Pure preemptive external wait occupation: AssignedWorkerContributor with "preemptive" mechanism.
     let (e_orig, e_res, e_hist) = answered(false, 870_220, |point| {

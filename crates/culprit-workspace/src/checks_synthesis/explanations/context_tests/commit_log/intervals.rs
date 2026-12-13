@@ -82,7 +82,13 @@ async fn shared_pg17_and_pg18_native_epochs_explain_sync_work_without_database_c
         );
         assert!(incident.developer_action.contains(&culprit_core::t!("view.commit_pipeline.interval.action.sync")));
         assert!(incident.verification.contains(&culprit_core::t!("view.commit_pipeline.interval.verify")));
-        assert!(incident.entry.reasons.contains(&culprit_core::t!("view.commit_pipeline.interval.limit.shared")));
+        assert!(
+            incident
+                .entry
+                .reasons
+                .iter()
+                .any(|text| text.as_str() == culprit_core::t!("view.commit_pipeline.interval.limit.shared"))
+        );
         assert_ne!(incident.entry.lifecycle, DiagnosticLifecycle::Resolved);
     }
 }
@@ -129,7 +135,12 @@ async fn zero_or_missing_timing_and_no_recorded_work_never_prove_fast_storage_or
         let captures = Box::pin(originals(case, 1_262_000 + index as u64 * 10)).await;
         let report = explain(&captures);
         assert_eq!(report.intervals.len(), 1);
-        assert!(report.limitations.contains(&culprit_core::t!("view.commit_pipeline.interval.limit.timing")));
+        assert!(
+            report
+                .limitations
+                .iter()
+                .any(|text| text.as_str() == culprit_core::t!("view.commit_pipeline.interval.limit.timing"))
+        );
         let interval = &report.intervals[0];
         if case == Case::TimingZero {
             assert_eq!(

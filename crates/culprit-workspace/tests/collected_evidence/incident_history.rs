@@ -56,11 +56,8 @@ async fn an_authenticated_original_attempt_retains_its_recipe_outcome_and_native
     let entry = &analysis.report.entries[0];
     assert!(entry.followup_recipe.is_some());
     assert!(entry.followup_recipe_version.is_some());
-    assert!(entry.reasons.contains(&culprit_core::t!(
-        "view.incident_history.investigation",
-        outcome = "admitted",
-        settlement = "not-started"
-    )));
+    assert!(entry.reasons.iter().any(|text| text.as_str()
+        == culprit_core::t!("view.incident_history.investigation", outcome = "admitted", settlement = "not-started")));
     assert!(analysis.report.limitations.contains(&culprit_core::t!("view.incident_history.limit.actions")));
 }
 
@@ -102,9 +99,24 @@ async fn automatic_query_compilation_answer_replays_original_incarnations_gaps_a
         let report = culprit_workspace::collected_resources::incident_history(&capture).unwrap().report;
         assert_eq!(report.entries.len(), 1);
         let entry = &report.entries[0];
-        assert!(entry.reasons.contains(&culprit_core::t!("view.incident_history.compilation.independent")));
-        assert!(entry.reasons.contains(&culprit_core::t!("view.incident_history.compilation.gap.work")));
-        assert!(entry.reasons.contains(&culprit_core::t!("view.incident_history.compilation.gap.waits")));
+        assert!(
+            entry
+                .reasons
+                .iter()
+                .any(|text| text.as_str() == culprit_core::t!("view.incident_history.compilation.independent"))
+        );
+        assert!(
+            entry
+                .reasons
+                .iter()
+                .any(|text| text.as_str() == culprit_core::t!("view.incident_history.compilation.gap.work"))
+        );
+        assert!(
+            entry
+                .reasons
+                .iter()
+                .any(|text| text.as_str() == culprit_core::t!("view.incident_history.compilation.gap.waits"))
+        );
         assert_eq!(entry.analysis, DiagnosticAnalysisStatus::Unresolved);
     }
 }

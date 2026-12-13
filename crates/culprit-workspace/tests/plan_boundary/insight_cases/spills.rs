@@ -1,4 +1,5 @@
 use culprit_core::engines::ids;
+use culprit_model::i18n::ReportText;
 
 use super::*;
 use culprit_core::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
@@ -192,7 +193,11 @@ fn actual_spills_distinguish_statement_grants_below_equal_and_above_the_request(
         let mut expected = spill_insight(&plan);
         plan.facts_mut().memory_requested_kb = Some(8192.0);
         plan.facts_mut().memory_granted_kb = Some(granted);
-        expected.detail = format!("{} {explanation} {}", expected.detail, t!("insight.spill.tempdb.grant.scope"));
+        expected.detail = ReportText::display_only(format!(
+            "{} {explanation} {}",
+            expected.detail,
+            t!("insight.spill.tempdb.grant.scope")
+        ));
         assert_eq!(spill_insight(&plan), expected, "grant {granted} changes only the same-plan explanation");
         assert_eq!(plan.facts().memory_requested_kb, Some(8192.0));
         assert_eq!(plan.facts().memory_granted_kb, Some(granted));

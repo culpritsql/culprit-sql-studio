@@ -56,10 +56,13 @@ async fn canonical_pending_gate_and_granted_holder_have_distinct_roles_sql_calle
         assert_eq!(explanation.candidates.iter().any(|query|matches!(&query.identity,Some(DerivedQueryIdentity::Activity{actor,..}) if actor.session.id=="44")),case!=MetadataQueueCase::IdleHolder);
         assert!(explanation.candidates.iter().all(|query| query.causal_role.is_none()));
         assert_eq!(
-            explanation.victim_summary.as_deref(),
+            explanation.victim_summary.as_ref().map(|message| message.render()).as_deref(),
             Some(report.metadata_queue.explanations[0].victim_summary.as_str())
         );
-        assert_eq!(explanation.mechanism.as_deref(), Some(report.metadata_queue.explanations[0].mechanism.as_str()));
+        assert_eq!(
+            explanation.mechanism.as_ref().map(|message| message.render()).as_deref(),
+            Some(report.metadata_queue.explanations[0].mechanism.as_str())
+        );
         let victim = queries::from_record(&original, 0).unwrap().unwrap();
         assert!(victim.causal_role.is_none());
         assert!(!explanation.culprits.iter().any(|query| query.identity == victim.identity));
@@ -204,7 +207,16 @@ async fn pg_cloud_standby_permission_and_single_object_lock_never_invent_escalat
     let standby_original = standby_capture.verified_original().unwrap();
     let standby_explanation = explanations::blocking(&standby_original).unwrap();
     assert_eq!(standby_explanation.culprits.len(), 2);
-    assert!(!standby_explanation.mechanism.as_deref().unwrap_or_default().to_ascii_lowercase().contains("escalat"));
+    assert!(
+        !standby_explanation
+            .mechanism
+            .as_ref()
+            .map(|message| message.render())
+            .as_deref()
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .contains("escalat")
+    );
 
     // 2. Direct two-actor relation lock without a pending AccessExclusive gatekeeper keeps MetadataQueueStatus::Unavailable
     // and attributes only NativeBlockingOwner.

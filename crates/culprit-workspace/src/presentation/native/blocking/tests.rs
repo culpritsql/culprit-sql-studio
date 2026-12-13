@@ -32,7 +32,7 @@ fn prepared_zero_is_transaction_ownership_not_a_session_and_request_generation_i
     assert!(text.contains(&format!("{:?}", request.generation)));
     assert!(text.contains(&format!("{:?}", report.relationships[0].waiter.session.generation)));
     assert!(text.contains(&t!("view.blocking.limit.prepared")));
-    assert!(text.contains(&report.investigation) && text.contains(&report.verify));
+    assert!(text.contains(report.investigation.as_str()) && text.contains(report.verify.as_str()));
 }
 
 #[test]
@@ -54,11 +54,11 @@ fn a_same_session_native_relationship_is_visible_without_a_fabricated_graph_or_h
     let waiter = report.relationships[0].waiter.session.clone();
     report.relationships[0].owner = ActivityWaitOwner::Session { id: waiter.id, generation: Some(waiter.generation) };
     report.blocking = None;
-    report.limitations.push(t!("view.blocking.limit.self_session"));
+    report.limitations.push(culprit_model::message!("view.blocking.limit.self_session").into());
     let text = blocking(&report);
     assert!(text.contains(&request(&report.relationships[0].waiter)));
     assert!(text.contains(&t!("view.blocking.limit.self_session")));
-    assert!(text.contains(&report.summary));
+    assert!(text.contains(report.summary.as_str()));
     assert!(text.contains(&t!("evidence.cli.source_partial")));
     assert_eq!(text.matches('•').count(), 1);
 }
@@ -86,7 +86,7 @@ fn text_bounds_rendering_without_changing_native_counts_or_losing_read_and_origi
             copy
         })
         .collect();
-    report.limitations.push(t!("view.blocking.limit.read"));
+    report.limitations.push(culprit_model::message!("view.blocking.limit.read").into());
     let text = blocking(&report);
     assert_eq!(text.matches('•').count(), 2 * crate::presentation::text::BRIEF_FINDING_LIMIT);
     assert!(text.contains(&t!(
@@ -153,10 +153,10 @@ fn typed_native_queue_words_reach_the_existing_blocking_output_without_acquiring
     let text = blocking(&report);
     assert!(text.contains(&report.metadata_queue.summary));
     for case in &report.metadata_queue.explanations {
-        assert!(text.contains(&case.victim_summary));
-        assert!(text.contains(&case.mechanism));
-        assert!(text.contains(&case.investigation));
-        assert!(text.contains(&case.verify));
+        assert!(text.contains(case.victim_summary.as_str()));
+        assert!(text.contains(case.mechanism.as_str()));
+        assert!(text.contains(case.investigation.as_str()));
+        assert!(text.contains(case.verify.as_str()));
     }
     assert!(text.contains(&t!("view.metadata_queue.limit.sql")));
     assert!(text.contains(&t!("view.metadata_queue.limit.point")));
@@ -219,9 +219,9 @@ fn same_object_ticket_candidates_reach_existing_output_with_the_native_pending_e
         assert!(text.contains(&report.metadata_queue.summary));
         assert!(text.contains(&t!("view.metadata_queue.issue.pending_native")));
         for words in &report.metadata_queue.explanations {
-            assert!(text.contains(&words.mechanism));
-            assert!(text.contains(&words.investigation));
-            assert!(text.contains(&words.verify));
+            assert!(text.contains(words.mechanism.as_str()));
+            assert!(text.contains(words.investigation.as_str()));
+            assert!(text.contains(words.verify.as_str()));
         }
         assert!(report.metadata_queue.evidence.cascades.is_empty());
         assert!(!text.contains("mdl-private-canary"));

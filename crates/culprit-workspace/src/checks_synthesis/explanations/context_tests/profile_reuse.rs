@@ -10,8 +10,20 @@ async fn authenticated_shared_context_is_explicit_in_history_gold_and_source_fre
         let diagnosis = project(&[&history, &basis, &work, &profile], vec![]).unwrap();
         diagnosis.validate().unwrap();
         let incident = &diagnosis.incidents[0];
-        assert!(incident.entry.reasons.contains(&t!("view.execution_profile.reused_input_context")));
-        assert!(!incident.entry.reasons.contains(&t!("view.incident_history.source_stage", state = "deferred")));
+        assert!(
+            incident
+                .entry
+                .reasons
+                .iter()
+                .any(|text| text.as_str() == t!("view.execution_profile.reused_input_context"))
+        );
+        assert!(
+            !incident
+                .entry
+                .reasons
+                .iter()
+                .any(|text| text.as_str() == t!("view.incident_history.source_stage", state = "deferred"))
+        );
         assert!(incident.entry.evidence.iter().any(|link| {
             link.reference.as_ref() == Some(&expected) && link.label == t!("view.execution_profile.reuse_evidence")
         }));
@@ -34,7 +46,7 @@ async fn missing_profile_original_never_uses_recorded_reuse_to_fabricate_runtime
     assert!(incident.culprit_queries.is_empty());
     assert!(!incident.mechanism.as_ref().is_some_and(|text| text.contains("9007199254740993")));
     assert!(
-        incident.entry.reasons.contains(&t!("view.execution_profile.reused_input_context")),
+        incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.execution_profile.reused_input_context")),
         "recorded acquisition and current raw-input availability are different"
     );
 }

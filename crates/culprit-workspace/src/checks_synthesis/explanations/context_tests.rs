@@ -464,8 +464,8 @@ async fn compiler_admission_keeps_canonical_ownership_limits_without_naming_gate
     let explanation = compilation(&original, 0).unwrap();
     assert!(explanation.candidates.is_empty());
     assert!(explanation.culprits.is_empty());
-    assert!(explanation.limitations.contains(&t!("view.compiler_admission.limit.ownership")));
-    assert!(explanation.limitations.contains(&t!("view.compiler_admission.limit.clock")));
+    assert!(explanation.limitations.contains(&culprit_model::message!("view.compiler_admission.limit.ownership")));
+    assert!(explanation.limitations.contains(&culprit_model::message!("view.compiler_admission.limit.clock")));
     assert!(explanation.mechanism.is_some());
     assert!(explanation.action.is_some());
     assert!(explanation.verify.is_some());
@@ -493,7 +493,7 @@ async fn current_request_work_preserves_native_coverage_limits_without_inventing
     };
     let explanation = current_work(&original, 0, owner, &roster).unwrap();
     assert!(!report.limitations.is_empty());
-    assert_eq!(explanation.limitations, report.limitations);
+    assert_eq!(explanation.limitations, report.limitations.iter().map(|text| text.message()).collect::<Vec<_>>());
     assert!(explanation.candidates.is_empty());
     assert!(explanation.culprits.is_empty());
     assert_eq!(explanation.attribution_status(), DerivedAttributionStatus::Unestablished);
@@ -520,7 +520,7 @@ async fn archived_long_request_uses_the_timer_of_its_own_disk_temporary_stage() 
     let explanation = current_work(&original, 0, owner, &roster).unwrap();
     let measured =
         t!("view.current_request_work.stage.disk_temp_timed", elapsed = culprit_core::format::duration(250.0));
-    assert!(explanation.mechanism.unwrap().contains(&measured));
+    assert!(explanation.mechanism.unwrap().render().contains(&measured));
     assert!(explanation.culprits.is_empty());
 }
 

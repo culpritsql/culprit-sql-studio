@@ -486,7 +486,9 @@ async fn small_to_large_and_large_to_small_cached_scalar_plans_reach_gold_as_can
     assert!(mech.contains(&t!("insight.parameter_lookup.limit")));
     assert!(!incident.developer_action.contains(&t!("insight.parameter_lookup.verify")));
     assert!(incident.verification.contains(&t!("insight.parameter_lookup.verify")));
-    assert!(incident.entry.reasons.contains(&t!("view.relational_input_question.execution_limit")));
+    assert!(
+        incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.relational_input_question.execution_limit"))
+    );
     let encoded = serde_json::to_string(&lookup_out).unwrap();
     assert!(!encoded.contains("private-9264"));
 
@@ -583,7 +585,7 @@ async fn recycled_incarnations_vanished_plans_and_compilation_followups_preserve
         let [incident] = out.incidents.as_slice() else { panic!() };
         assert_eq!(incident.affected_queries.len(), 1, "resolved/transient incident preserves original victim");
         assert!(incident.candidate_queries.is_empty() && incident.culprit_queries.is_empty());
-        assert!(incident.entry.reasons.contains(&expected_reason));
+        assert!(incident.entry.reasons.iter().any(|text| text.as_str() == expected_reason));
     }
 
     for (idx, case) in QueryCompilationFollowupCase::ALL.iter().copied().enumerate() {
@@ -726,7 +728,7 @@ async fn recycled_incarnations_vanished_plans_and_compilation_followups_preserve
         assert!(incident.original_interval.is_some());
         if matches!(case, QueryCompilationFollowupCase::Exact | QueryCompilationFollowupCase::Partial) {
             assert!(incident.mechanism.is_some(), "{case:?}");
-            assert!(incident.entry.reasons.contains(&t!("view.compilation.limit.lifetime")));
+            assert!(incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.compilation.limit.lifetime")));
         } else {
             assert!(incident.mechanism.is_none(), "changed/missing/unavailable {case:?} attaches no foreign entry");
         }

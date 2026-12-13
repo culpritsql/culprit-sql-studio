@@ -5,6 +5,7 @@ use culprit_core::{
     PageWaitExplanation, PageWaitRecordedIncident, PageWaitRecordedRequest, PageWaitTaskReference, SourceState,
     telemetry::*,
 };
+use culprit_model::i18n::ReportText;
 
 fn report(sql: DefinitionPayload) -> PageWaitReport {
     let (source, _) = page_writer_evidence(PageWriterCase::TargetWriter);
@@ -37,7 +38,7 @@ fn report(sql: DefinitionPayload) -> PageWaitReport {
                 host: None,
             }),
         }),
-        limitations: vec!["Current ownership needs independent evidence.".into()],
+        limitations: vec![ReportText::display_only("Current ownership needs independent evidence.")],
         entries: vec![],
     }
 }
@@ -64,9 +65,9 @@ fn task_report(sql: DefinitionPayload) -> PageWaitReport {
         }),
         blocking: culprit_core::PageWaitBlockingParticipation::unavailable(),
         title: "Observed task wait".into(),
-        explanation: "The task waited on its later resource.".into(),
-        investigation: "Keep earlier context distinct.".into(),
-        verify: "Compare native observations.".into(),
+        explanation: ReportText::display_only("The task waited on its later resource."),
+        investigation: ReportText::display_only("Keep earlier context distinct."),
+        verify: ReportText::display_only("Compare native observations."),
     });
     report
 }

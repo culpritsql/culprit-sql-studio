@@ -80,11 +80,11 @@ async fn archived_explanation(
 #[tokio::test]
 async fn retained_history_labels_and_verified_current_policies_keep_their_own_provenance() {
     let explanation = policy_incident(JobsCase::Failed, "_timescaledb_functions", false).await;
-    let detail = explanation.mechanism.unwrap();
+    let detail = explanation.mechanism.unwrap().render();
     assert!(detail.contains("reported_schema.reported_procedure"));
     assert!(detail.contains("may come from the current job definition"));
     assert!(detail.contains("_timescaledb_functions.policy_retention"));
-    assert!(explanation.action.unwrap().contains("retention cutoff"));
+    assert!(explanation.action.unwrap().render().contains("retention cutoff"));
     assert_eq!(explanation.context_evidence.len(), 1);
 }
 
@@ -96,7 +96,7 @@ async fn custom_names_and_partial_or_ambiguous_current_definitions_never_select_
         (JobsCase::Failed, "_timescaledb_functions", true, false),
     ] {
         let explanation = policy_incident(case, schema, duplicate).await;
-        assert!(!explanation.action.unwrap().contains("retention cutoff"));
+        assert!(!explanation.action.unwrap().render().contains("retention cutoff"));
         assert_eq!(explanation.context_evidence.len(), usize::from(current));
     }
 }
@@ -123,7 +123,7 @@ async fn a_current_refresh_target_with_a_finite_pending_range_keeps_its_own_rece
         }
         let answer = archived_explanation(source, records).await;
         assert_eq!(answer.context_evidence.len(), if matches_target { 2 } else { 1 });
-        assert_eq!(answer.mechanism.unwrap().contains("2026-11-14T01:59:59Z"), matches_target);
+        assert_eq!(answer.mechanism.unwrap().render().contains("2026-11-14T01:59:59Z"), matches_target);
     }
 }
 
@@ -131,7 +131,7 @@ async fn a_current_refresh_target_with_a_finite_pending_range_keeps_its_own_rece
 async fn a_materialization_deadline_replays_the_measured_boundary_and_objective_without_a_source_read() {
     let (source, records) = jobs_evidence(JobsCase::MaterializationDeadline);
     let report = archived_explanation(source, records).await;
-    let mechanism = report.mechanism.unwrap();
+    let mechanism = report.mechanism.unwrap().render();
     assert!(mechanism.contains("public.hourly readings"));
     assert!(mechanism.contains("2026-11-15T07:00:00Z"));
     assert!(mechanism.contains("180-minute"));

@@ -184,7 +184,13 @@ async fn empty_unavailable_and_partial_native_reads_preserve_their_qualified_sta
         let analysis = collected_resources::memory_failures(&capture).unwrap();
         assert_eq!(analysis.report.source_state, Some(state));
         assert_eq!(analysis.report.entries.len(), if state == SourceState::Partial { 2 } else { 0 });
-        assert!(analysis.report.limitations.contains(&culprit_core::t!("view.memory_failures.limit.retention")));
+        assert!(
+            analysis
+                .report
+                .limitations
+                .iter()
+                .any(|text| text.as_str() == culprit_core::t!("view.memory_failures.limit.retention"))
+        );
     }
 }
 

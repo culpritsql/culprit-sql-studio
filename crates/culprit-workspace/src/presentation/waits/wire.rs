@@ -1087,7 +1087,7 @@ mod tests {
             title: "Page waits".into(),
             summary: "Distinct task waits on one request.".into(),
             recorded_incident: None,
-            limitations: vec!["Task addresses do not establish an owner.".into()],
+            limitations: vec![ReportText::display_only("Task addresses do not establish an owner.")],
             entries: (0..PARTICIPANT_ENTRIES + 2)
                 .map(|index| PageWaitExplanation {
                     recorded_request: None,
@@ -1103,18 +1103,18 @@ mod tests {
                     },
                     title: "Observed task wait".into(),
                     blocking: culprit_core::PageWaitBlockingParticipation::unavailable(),
-                    explanation: "Coordinator context is separate.".into(),
-                    investigation: "Inspect qualified participants.".into(),
-                    verify: "Compare representative load.".into(),
+                    explanation: ReportText::display_only("Coordinator context is separate."),
+                    investigation: ReportText::display_only("Inspect qualified participants."),
+                    verify: ReportText::display_only("Compare representative load."),
                 })
                 .collect(),
         })));
         data.put_native_fixture(culprit_core::NativeDetail::TaskSpace(Box::new(TaskSpaceReport {
             source_state: None,
             source_reason: Some("Source completeness is unknown.".into()),
-            title: "Temporary activity".into(),
-            summary: "Native allocation classes remain separate.".into(),
-            limitations: vec!["No allocator or footprint established.".into()],
+            title: ReportText::display_only("Temporary activity"),
+            summary: ReportText::display_only("Native allocation classes remain separate."),
+            limitations: vec![ReportText::display_only("No allocator or footprint established.")],
             entries: (0..PARTICIPANT_ENTRIES + 3)
                 .map(|index| TaskSpaceExplanation {
                     observation_key: format!("exact-task-proof-{index}"),
@@ -1125,10 +1125,10 @@ mod tests {
                     },
                     activity: TaskAllocationActivity::InternalObjects,
                     current_request: None,
-                    title: "Internal-object activity".into(),
-                    explanation: "No spilled operator established.".into(),
-                    investigation: "Inspect retained actual operators.".into(),
-                    verify: "Preserve native counter scope.".into(),
+                    title: ReportText::display_only("Internal-object activity"),
+                    explanation: ReportText::display_only("No spilled operator established."),
+                    investigation: ReportText::display_only("Inspect retained actual operators."),
+                    verify: ReportText::display_only("Preserve native counter scope."),
                 })
                 .collect(),
         })));
@@ -1187,15 +1187,15 @@ mod tests {
                 title: "Page waits".into(),
                 summary: "No retained page rows.".into(),
                 recorded_incident: None,
-                limitations: vec!["Missing task visibility is not zero.".into()],
+                limitations: vec![ReportText::display_only("Missing task visibility is not zero.")],
                 entries: vec![],
             })));
             data.put_native_fixture(culprit_core::NativeDetail::TaskSpace(Box::new(TaskSpaceReport {
                 source_state: state,
                 source_reason: Some("Native counter qualification.".into()),
-                title: "Temporary activity".into(),
-                summary: "No retained task rows.".into(),
-                limitations: vec!["Unknown counters are not zero.".into()],
+                title: ReportText::display_only("Temporary activity"),
+                summary: ReportText::display_only("No retained task rows."),
+                limitations: vec![ReportText::display_only("Unknown counters are not zero.")],
                 entries: vec![],
             })));
             let response = render_granted_fixture_report(&data).unwrap();
@@ -1270,14 +1270,18 @@ mod tests {
                     observation_key: row.key.clone(),
                     identity: native.identity.clone(),
                     title: t!("view.compilation.entry.title", query = &native.identity.query_id),
-                    explanation: t!("view.compilation.entry.multiple", count = &native.compilations),
+                    explanation: culprit_model::message!(
+                        "view.compilation.entry.multiple",
+                        count = &native.compilations
+                    )
+                    .into(),
                     metrics: vec![
                         Metric::said_text(key!("view.compilation.metric.count"), native.compilations.clone()),
                         Metric::said_text(key!("common.metric.compile_memory_last"), "0 KiB"),
                         Metric::said_text(key!("common.metric.compile_memory_maximum"), "16384 KiB"),
                     ],
-                    investigation: t!("view.compilation.investigate.multiple"),
-                    verify: t!("view.compilation.verify"),
+                    investigation: culprit_model::message!("view.compilation.investigate.multiple").into(),
+                    verify: culprit_model::message!("view.compilation.verify").into(),
                 }
             })
             .collect();
@@ -1300,8 +1304,8 @@ mod tests {
             title: t!("view.compilation.title"),
             summary: t!("view.compilation.summary.entries", n = entries, count = entries.to_string()),
             limitations: vec![
-                t!("view.compilation.limit.source_unknown"),
-                t!("check.planning_time.caveat.compile_memory"),
+                culprit_model::message!("view.compilation.limit.source_unknown").into(),
+                culprit_model::message!("check.planning_time.caveat.compile_memory").into(),
             ],
             entries: explained,
         })));
@@ -1989,16 +1993,16 @@ mod tests {
                 },
                 title: "Observed task wait".into(),
                 blocking: culprit_core::PageWaitBlockingParticipation::unavailable(),
-                explanation: "Coordinator context.".into(),
-                investigation: "Inspect.".into(),
-                verify: "Compare.".into(),
+                explanation: ReportText::display_only("Coordinator context."),
+                investigation: ReportText::display_only("Inspect."),
+                verify: ReportText::display_only("Compare."),
             }],
         })));
         data.put_native_fixture(culprit_core::NativeDetail::TaskSpace(Box::new(TaskSpaceReport {
             source_state: Some(SourceState::Partial),
             source_reason: Some("CANARY_TASK_SOURCE_REASON".into()),
-            title: "Temporary activity".into(),
-            summary: "Native allocation.".into(),
+            title: ReportText::display_only("Temporary activity"),
+            summary: ReportText::display_only("Native allocation."),
             limitations: vec![],
             entries: vec![TaskSpaceExplanation {
                 observation_key: "canary-task-obs-key".into(),
@@ -2009,10 +2013,10 @@ mod tests {
                 },
                 activity: TaskAllocationActivity::InternalObjects,
                 current_request: None,
-                title: "Internal-object activity".into(),
-                explanation: "No spill.".into(),
-                investigation: "Inspect.".into(),
-                verify: "Verify.".into(),
+                title: ReportText::display_only("Internal-object activity"),
+                explanation: ReportText::display_only("No spill."),
+                investigation: ReportText::display_only("Inspect."),
+                verify: ReportText::display_only("Verify."),
             }],
         })));
         let cleanup_ref = CleanupReference {

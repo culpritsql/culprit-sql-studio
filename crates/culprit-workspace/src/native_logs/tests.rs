@@ -133,7 +133,9 @@ fn equal_rows_and_unqualified_clocks_preserve_native_context_without_incident_de
     let analysis = analyze(&input(&[native.clone(), native]));
     assert_eq!(pg(&analysis).observations.len(), 2);
     assert_eq!(analysis.report.entries.iter().map(|entry| entry.position).collect::<Vec<_>>(), [0, 1]);
-    assert!(analysis.report.limitations.contains(&t!("view.native_failures.postgres.limit.clock")));
+    assert!(
+        analysis.report.limitations.iter().any(|text| text.as_str() == t!("view.native_failures.postgres.limit.clock"))
+    );
     for row in &pg(&analysis).observations {
         assert!(row.timestamp_utc.is_none());
         assert_eq!(row.timestamp, "2020-01-01 01:02:03 EET");
@@ -216,7 +218,7 @@ fn invalid_bytes_and_native_shape_are_partial_instead_of_empty_healthy_evidence(
     assert_eq!(empty.source.state, SourceState::Empty);
     assert!(empty.is_read_complete());
     assert!(
-        empty.report.limitations.contains(&t!("view.native_failures.limit.coverage")),
+        empty.report.limitations.iter().any(|text| text.as_str() == t!("view.native_failures.limit.coverage")),
         "complete local empty file proves no native absence"
     );
 }

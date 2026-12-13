@@ -351,7 +351,7 @@ async fn original_grant_queue_and_completed_scalar_work_recover_independently_wi
         culprit_core::t!("view.request_memory.limit.clock"),
         culprit_core::t!("view.request_memory.limit.population"),
     ] {
-        assert!(memory.report.limitations.contains(&message));
+        assert!(memory.report.limitations.iter().any(|text| text.as_str() == message));
     }
     let completed = collected_resources::cached_plans(&retained).unwrap();
     {
@@ -458,7 +458,12 @@ async fn original_grant_unknown_owner_and_unavailable_statement_do_not_borrow_la
             assert_eq!(report.source_state, Some(SourceState::Partial));
             assert!(report.entries.iter().all(|entry| entry.qualified_request.is_none() && entry.mechanism.is_none()));
             assert!(report.admission_resources.is_empty());
-            assert!(report.limitations.contains(&culprit_core::t!("view.request_memory.limit.owner")));
+            assert!(
+                report
+                    .limitations
+                    .iter()
+                    .any(|text| text.as_str() == culprit_core::t!("view.request_memory.limit.owner"))
+            );
         }
         let waiter = original
             .records()

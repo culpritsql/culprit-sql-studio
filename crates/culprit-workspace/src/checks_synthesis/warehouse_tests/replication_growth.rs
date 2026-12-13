@@ -227,9 +227,9 @@ async fn a_stopped_receiver_replays_its_sources_gtid_refusal_and_recovery_option
     let episode = revision.episode.finish_original_observation_planning().unwrap();
     let originals: &[&dyn OriginalProjection<NativeProjection>] = &[&original];
     let answer = explanations::IncidentExplanations::new(originals).for_episode(&episode).unwrap();
-    let mechanism = answer.mechanism.unwrap();
+    let mechanism = answer.mechanism.unwrap().render();
     assert!(mechanism.contains("orders") && mechanism.contains("purged binary logs"));
-    assert!(answer.action.unwrap().contains("another source"));
+    assert!(answer.action.unwrap().render().contains("another source"));
     assert!(answer.culprits.is_empty());
     assert_eq!(warehouse.work(), work);
 }

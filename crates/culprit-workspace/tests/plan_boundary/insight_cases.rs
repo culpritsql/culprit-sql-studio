@@ -205,7 +205,7 @@ fn misestimate_remedies_use_the_admitted_owners_and_qualified_targets() {
     assert_eq!(
         advice(ids::POSTGRES, "shop.orders", filters, None),
         (
-            "Analyze orders, and tell PostgreSQL the filtered columns are related with extended statistics.".into(),
+            ReportText::display_only("Analyze orders, and tell PostgreSQL the filtered columns are related with extended statistics."),
             Some("ANALYZE shop.orders;\nCREATE STATISTICS orders_customer_id_status_stats (dependencies, mcv) ON customer_id, status FROM shop.orders;\nANALYZE shop.orders;".into()),
         ),
     );

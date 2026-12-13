@@ -125,7 +125,7 @@ async fn canonical_output_blocking_keeps_native_session_culprits_and_contextual_
         assert!(incident.mechanism.is_some());
         assert!(!incident.developer_action.is_empty() && !incident.verification.is_empty());
         assert!(!serde_json::to_string(&diagnosis).unwrap().contains("output-lock-private-canary"));
-        assert!(incident.entry.reasons.contains(&t!("view.output_blocking.limit.cause")));
+        assert!(incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.output_blocking.limit.cause")));
     }
 }
 #[test]
@@ -160,7 +160,13 @@ fn mars_unknown_rosters_unrelated_output_ended_partial_parallel_and_missing_proo
         ) {
             assert_ne!(report.output_retention.evidence.status, OutputBlockingStatus::Observed, "{case:?}");
             assert!(report.output_retention.evidence.cases.is_empty(), "{case:?}");
-            assert!(report.output_retention.limitations.contains(&t!("view.output_blocking.limit.absence")));
+            assert!(
+                report
+                    .output_retention
+                    .limitations
+                    .iter()
+                    .any(|text| text.as_str() == t!("view.output_blocking.limit.absence"))
+            );
         }
     }
     let fixture = output_blocking_fixture(Case::Mssql);
@@ -229,7 +235,7 @@ async fn resolution_retires_work_but_preserves_the_exact_historical_output_depen
         diagnosis.incidents.iter().find(|incident| incident.entry.lifecycle == DiagnosticLifecycle::Resolved).unwrap();
     assert!(current.mechanism.is_some());
     assert!(!current.culprit_queries.is_empty());
-    assert!(current.entry.reasons.contains(&t!("view.output_blocking.limit.point")));
+    assert!(current.entry.reasons.iter().any(|text| text.as_str() == t!("view.output_blocking.limit.point")));
 }
 
 #[tokio::test]
@@ -252,7 +258,7 @@ async fn output_blocking_never_infers_http_loops_network_faults_or_sustained_dur
                 "{case:?} contained forbidden client/network inference: {forbidden}"
             );
         }
-        assert!(incident.entry.reasons.contains(&t!("view.output_blocking.limit.point")));
-        assert!(incident.entry.reasons.contains(&t!("view.output_blocking.limit.cause")));
+        assert!(incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.output_blocking.limit.point")));
+        assert!(incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.output_blocking.limit.cause")));
     }
 }

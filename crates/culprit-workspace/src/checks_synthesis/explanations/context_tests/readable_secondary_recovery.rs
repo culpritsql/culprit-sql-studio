@@ -283,6 +283,6 @@ async fn long_running_secondary_load_without_startup_or_redo_wait_keeps_current_
         assert!(incident.culprit_queries.is_empty());
         assert_eq!(incident.attribution_status, DerivedAttributionStatus::CandidatesOnly);
         assert_eq!(incident.candidate_queries.len(), 1);
-        assert!(incident.entry.reasons.contains(&t!("view.secondary_recovery.limit.owner")));
+        assert!(incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.secondary_recovery.limit.owner")));
     }
 }

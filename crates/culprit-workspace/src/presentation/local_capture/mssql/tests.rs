@@ -1,5 +1,6 @@
 use super::*;
 use culprit_core::{MemoryParticipantExplanation, telemetry::*};
+use culprit_model::i18n::ReportText;
 
 fn original_grant() -> ExecutionGrantObservation {
     let grant: ExecutionGrantObservation = serde_json::from_value(json!({
@@ -24,10 +25,10 @@ fn explanation(grant: &ExecutionGrantObservation) -> MemoryParticipantExplanatio
         observation_identity: grant.identity.clone(),
         qualified_request: grant.request.as_ref().map(|request| request.key.clone()),
         mechanism: None,
-        title: String::new(),
-        explanation: String::new(),
-        investigation: String::new(),
-        verify: String::new(),
+        title: ReportText::display_only(String::new()),
+        explanation: ReportText::display_only(String::new()),
+        investigation: ReportText::display_only(String::new()),
+        verify: ReportText::display_only(String::new()),
         grant_admission: None,
     }
 }

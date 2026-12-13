@@ -61,7 +61,13 @@ async fn authenticated_workload_group_tempdb_replays_shared_history_without_a_qu
         assert!(!entry.explanation.contains(&culprit_core::t!("view.request_memory.tempdb.violations", count = "6")));
         assert!(entry.qualified_request.is_some());
     }
-    assert!(result.report.limitations.contains(&culprit_core::t!("view.request_memory.tempdb.limit")));
+    assert!(
+        result
+            .report
+            .limitations
+            .iter()
+            .any(|text| text.as_str() == culprit_core::t!("view.request_memory.tempdb.limit"))
+    );
     for record in &rows {
         let exported = ExportedRecord::new(&source, capture.capture(), record.clone()).unwrap();
         assert!(result.context.records.iter().any(|row| row.row == exported));
@@ -225,7 +231,13 @@ async fn authenticated_admission_condition_keeps_original_shared_counters_and_ac
         .cloned()
         .unwrap()
     );
-    assert!(result.report.limitations.contains(&culprit_core::t!("view.request_memory.limit.population")));
+    assert!(
+        result
+            .report
+            .limitations
+            .iter()
+            .any(|text| text.as_str() == culprit_core::t!("view.request_memory.limit.population"))
+    );
 }
 
 #[tokio::test]
@@ -290,7 +302,13 @@ async fn a_missing_focused_subject_or_peer_remains_partial_without_completing_th
             3,
             "the view references only the readable subset"
         );
-        assert!(result.report.limitations.contains(&culprit_core::t!("view.request_memory.limit.population")));
+        assert!(
+            result
+                .report
+                .limitations
+                .iter()
+                .any(|text| text.as_str() == culprit_core::t!("view.request_memory.limit.population"))
+        );
         assert_eq!(capture.metrics().recovery_objects, 0);
         assert_eq!(fixture.recovery_object_reads(), recovery_before);
     }
@@ -463,7 +481,13 @@ async fn native_local_request_times_remain_independent_from_authenticated_utc_ob
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
     let result = collected_resources::request_memory_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
     assert_eq!(result.report.entries.len(), 1);
-    assert!(result.report.limitations.contains(&culprit_core::t!("view.request_memory.limit.clock")));
+    assert!(
+        result
+            .report
+            .limitations
+            .iter()
+            .any(|text| text.as_str() == culprit_core::t!("view.request_memory.limit.clock"))
+    );
     assert_eq!(
         result.context.records[0].row,
         ExportedRecord::new(capture.source(), capture.capture(), rows[0].clone()).unwrap()
@@ -504,13 +528,29 @@ async fn authenticated_reservation_sizes_replay_the_original_waiter_without_glob
         assert!(entry.investigation.starts_with(&investigation));
         assert_eq!(entry.qualified_request.as_ref(), waiter.request.as_ref().map(|request| &request.key));
         assert_eq!(entry.verify, culprit_core::t!("view.request_memory.resource.verify"));
-        assert!(result.report.limitations.contains(&culprit_core::t!("view.request_memory.demand.limit")));
-        assert!(result.report.limitations.contains(&culprit_core::t!("view.request_memory.limit.population")));
+        assert!(
+            result
+                .report
+                .limitations
+                .iter()
+                .any(|text| text.as_str() == culprit_core::t!("view.request_memory.demand.limit"))
+        );
+        assert!(
+            result
+                .report
+                .limitations
+                .iter()
+                .any(|text| text.as_str() == culprit_core::t!("view.request_memory.limit.population"))
+        );
         assert_eq!(entry.mechanism, None);
         if index == 2 {
             assert_eq!(result.report.source_state, Some(SourceState::Partial));
             assert!(
-                result.report.limitations.contains(&culprit_core::t!("view.memory_participants.limit.source_partial"))
+                result
+                    .report
+                    .limitations
+                    .iter()
+                    .any(|text| text.as_str() == culprit_core::t!("view.memory_participants.limit.source_partial"))
             );
         }
         for row in &rows {
@@ -561,7 +601,11 @@ async fn authenticated_memory_rebuild_roles_keep_the_original_request_and_reserv
         if index == 2 {
             assert_eq!(result.report.source_state, Some(SourceState::Partial));
             assert!(
-                result.report.limitations.contains(&culprit_core::t!("view.memory_participants.limit.source_partial"))
+                result
+                    .report
+                    .limitations
+                    .iter()
+                    .any(|text| text.as_str() == culprit_core::t!("view.memory_participants.limit.source_partial"))
             );
         }
         for row in &rows {

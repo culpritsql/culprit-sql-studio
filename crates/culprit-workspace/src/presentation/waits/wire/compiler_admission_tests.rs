@@ -58,15 +58,15 @@ fn data() -> Report {
         source_reason: Some("Synthetic partial native gateway read.".into()),
         title: t!("view.compiler_admission.title"),
         summary: t!("view.compiler_admission.summary.waiter"),
-        limitations: vec![t!("view.compiler_admission.limit.ownership")],
+        limitations: vec![culprit_model::message!("view.compiler_admission.limit.ownership").into()],
         waiters: (0..COMPILER_ADMISSION_ENTRIES + 3)
             .map(|index| CompilerWaiterExplanation {
                 observation_key: format!("waiter-proof-{index}"),
                 activity: waiter.request.key.clone(),
                 title: t!("view.compiler_admission.waiter.title", request = "0"),
-                explanation: t!("view.compiler_admission.waiter.explanation"),
-                investigation: t!("view.compiler_admission.waiter.investigate"),
-                verify: t!("view.compiler_admission.waiter.verify"),
+                explanation: culprit_model::message!("view.compiler_admission.waiter.explanation").into(),
+                investigation: culprit_model::message!("view.compiler_admission.waiter.investigate").into(),
+                verify: culprit_model::message!("view.compiler_admission.waiter.verify").into(),
             })
             .collect(),
         gateways: (0..COMPILER_ADMISSION_ENTRIES + 2)

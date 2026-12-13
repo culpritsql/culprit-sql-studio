@@ -87,10 +87,10 @@ async fn retained_oom_originals_project_memory_failure_mechanisms_to_gold_withou
     assert_eq!(output.incidents.len(), 2);
     for incident in &output.incidents {
         assert!(expected.entries.iter().any(|entry| {
-            incident.victim_summary == entry.title
+            incident.victim_summary == entry.title.as_str()
                 && incident.mechanism.as_deref() == Some(entry.explanation.as_str())
-                && incident.developer_action == entry.investigation
-                && incident.verification == entry.verify
+                && incident.developer_action == entry.investigation.as_str()
+                && incident.verification == entry.verify.as_str()
         }));
         assert!(incident.affected_queries.is_empty());
         assert!(incident.culprit_queries.is_empty());
@@ -127,10 +127,10 @@ async fn retained_native_failures_across_mssql_postgres_and_mysql_project_to_gol
         for incident in &output.incidents {
             assert!(
                 expected.entries.iter().any(|entry| {
-                    incident.victim_summary == entry.title
+                    incident.victim_summary == entry.title.as_str()
                         && incident.mechanism.as_deref() == Some(entry.explanation.as_str())
-                        && incident.developer_action == entry.investigation
-                        && incident.verification == entry.verify
+                        && incident.developer_action == entry.investigation.as_str()
+                        && incident.verification == entry.verify.as_str()
                 }),
                 "{case:?}: {}",
                 incident.victim_summary

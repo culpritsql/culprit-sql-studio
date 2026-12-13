@@ -225,12 +225,26 @@ async fn idle_open_transaction_and_mssql_object_lock_escalation_enrich_verified_
     let idle_original = idle_capture.verified_original().unwrap();
     let idle_exp = explanations::blocking(&idle_original).unwrap();
     assert!(
-        idle_exp.victim_summary.as_deref().is_some_and(|text| text.contains("43") && text.contains("3 min")),
+        idle_exp
+            .victim_summary
+            .as_ref()
+            .map(|message| message.render())
+            .as_deref()
+            .is_some_and(|text| text.contains("43") && text.contains("3 min")),
         "{:?}",
         idle_exp.victim_summary
     );
-    assert!(idle_exp.mechanism.as_deref().is_some_and(|text| text.contains("idle")));
-    assert!(idle_exp.action.as_deref().is_some_and(|text| text.contains("COMMIT")));
+    assert!(
+        idle_exp
+            .mechanism
+            .as_ref()
+            .map(|message| message.render())
+            .as_deref()
+            .is_some_and(|text| text.contains("idle"))
+    );
+    assert!(
+        idle_exp.action.as_ref().map(|message| message.render()).as_deref().is_some_and(|text| text.contains("COMMIT"))
+    );
 
     let (unverified_source, unverified_records) = test_support::blocking_evidence(BlockingCase::UnverifiedOriginal);
     let unverified_fixture = Fixture::new(unverified_source, unverified_records).await;
@@ -308,12 +322,21 @@ async fn idle_open_transaction_and_mssql_object_lock_escalation_enrich_verified_
     assert!(
         mssql_exp
             .mechanism
+            .as_ref()
+            .map(|message| message.render())
             .as_deref()
             .is_some_and(|text| text.contains("dbo.Orders") && text.contains("OBJECT") && text.contains("5,000")),
         "{:?}",
         mssql_exp.mechanism
     );
-    assert!(mssql_exp.action.as_deref().is_some_and(|text| text.contains("TOP (1000)")));
+    assert!(
+        mssql_exp
+            .action
+            .as_ref()
+            .map(|message| message.render())
+            .as_deref()
+            .is_some_and(|text| text.contains("TOP (1000)"))
+    );
 }
 
 struct DeadlockCaptureBuffer {
@@ -955,17 +978,19 @@ fn retained_deadlock_synthesis_classifies_once_and_strips_database_qualifiers() 
             &culprit_portable_roster::builtin_roster(),
         )
         .unwrap();
-    let victim_summary = incident_explanation.victim_summary.as_deref().unwrap_or("");
+    let victim_summary =
+        incident_explanation.victim_summary.as_ref().map(|message| message.render()).unwrap_or_default();
     assert!(victim_summary.contains("….dbo.Orders"), "incident explanation lost placeholder table: {victim_summary}");
     assert!(!victim_summary.contains(canary_db), "incident explanation victim_summary leaked db: {victim_summary}");
-    let action = incident_explanation.action.as_deref().unwrap_or("");
+    let action = incident_explanation.action.as_ref().map(|message| message.render()).unwrap_or_default();
     assert!(action.contains(&expected_rcsi), "incident explanation lost RCSI SQL ({expected_rcsi}): {action}");
     assert!(!action.contains(canary_db), "incident explanation action leaked db: {action}");
-    let mechanism = incident_explanation.mechanism.as_deref().unwrap_or("");
+    let mechanism = incident_explanation.mechanism.as_ref().map(|message| message.render()).unwrap_or_default();
     assert!(!mechanism.contains(canary_db), "incident explanation mechanism leaked db: {mechanism}");
-    let verify = incident_explanation.verify.as_deref().unwrap_or("");
+    let verify = incident_explanation.verify.as_ref().map(|message| message.render()).unwrap_or_default();
     assert!(!verify.contains(canary_db), "incident explanation verify leaked db: {verify}");
     for limitation in &incident_explanation.limitations {
+        let limitation = limitation.render();
         assert!(!limitation.contains(canary_db), "incident explanation limitation leaked db: {limitation}");
     }
     let queries_json = serde_json::to_string(&(

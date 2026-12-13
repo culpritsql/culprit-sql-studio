@@ -5,6 +5,7 @@ use culprit_core::evidence::test_support::request_memory_evidence_cases;
 use culprit_core::evidence::test_support::reservation_demand_evidence_cases;
 use culprit_core::evidence::test_support::session_memory_evidence_cases;
 use culprit_core::telemetry::*;
+use culprit_model::i18n::ReportText;
 
 fn source_outcome(source: &CollectionDescription) -> SourceOutcome {
     let coverage = &source.observation.snapshot().unwrap().sources[0];
@@ -198,10 +199,13 @@ fn each_unicode_field_and_entry_is_bounded_without_hiding_later_verification() {
     report.entries = (0..crate::presentation::text::BRIEF_FINDING_LIMIT + 1)
         .map(|index| {
             let mut entry = original.clone();
-            entry.title = format!("native-participant-{index}-{}", "界".repeat(OBSERVATION_DETAIL_CHARS + 1));
-            entry.explanation = "é".repeat(OBSERVATION_DETAIL_CHARS + 1);
-            entry.investigation = format!("bounded investigation {index}");
-            entry.verify = format!("independent verification {index}");
+            entry.title = ReportText::display_only(format!(
+                "native-participant-{index}-{}",
+                "界".repeat(OBSERVATION_DETAIL_CHARS + 1)
+            ));
+            entry.explanation = ReportText::display_only("é".repeat(OBSERVATION_DETAIL_CHARS + 1));
+            entry.investigation = ReportText::display_only(format!("bounded investigation {index}"));
+            entry.verify = ReportText::display_only(format!("independent verification {index}"));
             entry
         })
         .collect();
@@ -210,8 +214,8 @@ fn each_unicode_field_and_entry_is_bounded_without_hiding_later_verification() {
     for entry in report.entries.iter().take(crate::presentation::text::BRIEF_FINDING_LIMIT) {
         assert!(text.contains(&crate::presentation::text::brief_detail(&entry.title, OBSERVATION_DETAIL_CHARS)));
         assert!(text.contains(&format!("{}…", "é".repeat(OBSERVATION_DETAIL_CHARS))));
-        assert!(text.contains(&entry.investigation) && text.contains(&entry.verify));
-        assert!(!text.contains(&entry.title) && !text.contains(&entry.explanation));
+        assert!(text.contains(entry.investigation.as_str()) && text.contains(entry.verify.as_str()));
+        assert!(!text.contains(entry.title.as_str()) && !text.contains(entry.explanation.as_str()));
     }
     assert!(!text.contains(&format!("native-participant-{}-", crate::presentation::text::BRIEF_FINDING_LIMIT)));
     assert_eq!(text.matches("\n• native-participant-").count(), crate::presentation::text::BRIEF_FINDING_LIMIT);

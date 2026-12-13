@@ -124,12 +124,12 @@ fn compact_history_keeps_canonical_compilation_context_and_all_competing_evidenc
     let mut report = report();
     report.entries.truncate(1);
     report.entries[0].reasons = vec![
-        culprit_core::t!("view.incident_history.compilation.independent"),
-        culprit_core::t!("view.incident_history.compilation.gap.actual_plan"),
-        culprit_core::t!("view.incident_history.compilation.gap.inputs"),
-        culprit_core::t!("view.incident_history.compilation.gap.work"),
-        culprit_core::t!("view.incident_history.compilation.gap.waits"),
-        culprit_core::t!("view.incident_history.compilation.gap.context"),
+        culprit_model::message!("view.incident_history.compilation.independent").into(),
+        culprit_model::message!("view.incident_history.compilation.gap.actual_plan").into(),
+        culprit_model::message!("view.incident_history.compilation.gap.inputs").into(),
+        culprit_model::message!("view.incident_history.compilation.gap.work").into(),
+        culprit_model::message!("view.incident_history.compilation.gap.waits").into(),
+        culprit_model::message!("view.incident_history.compilation.gap.context").into(),
     ];
     let projected = value(&report, 0).unwrap();
     assert_eq!(projected["incident_history"]["entries"][0]["reasons"], serde_json::json!(report.entries[0].reasons));

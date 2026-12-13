@@ -3,6 +3,7 @@ use super::*;
 use culprit_core::evidence::test_support::PageTaskHolderCase;
 use culprit_core::evidence::test_support::page_task_holder_evidence;
 use culprit_core::{SourceOutcome, telemetry::*};
+use culprit_model::i18n::ReportText;
 
 fn report(case: PageTaskHolderCase, row_available: bool, source_available: bool) -> PageTaskHolderReport {
     let (source, rows) = page_task_holder_evidence(case);
@@ -47,22 +48,24 @@ fn separate_native_endpoints_keep_their_own_task_request_generations_clocks_and_
     let report = report(PageTaskHolderCase::DifferentHolders, true, true);
     let text = page_task_holders(&report);
     assert_eq!(report.entries.len(), 2);
-    assert!(text.find(&report.entries[0].title).unwrap() < text.find(&report.entries[1].title).unwrap());
+    assert!(
+        text.find(report.entries[0].title.as_str()).unwrap() < text.find(report.entries[1].title.as_str()).unwrap()
+    );
     assert!(text.contains(&report.original_page.record_id));
-    assert!(text.contains(&report.summary));
+    assert!(text.contains(report.summary.as_str()));
     for entry in &report.entries {
         let task = entry.task.as_ref().unwrap();
         assert_eq!(task.request_id, Some(0));
         assert!(text.contains(&task.task_address));
         assert!(text.contains(&entry.observed_at));
         assert!(text.contains(&super::super::blocking::request(entry.request.as_ref().unwrap())));
-        assert!(text.contains(&entry.explanation));
-        assert!(text.contains(&entry.investigation));
-        assert!(text.contains(&entry.verify));
+        assert!(text.contains(entry.explanation.as_str()));
+        assert!(text.contains(entry.investigation.as_str()));
+        assert!(text.contains(entry.verify.as_str()));
     }
     assert_ne!(report.entries[0].request, report.entries[1].request);
     for limitation in &report.limitations {
-        assert!(text.contains(limitation));
+        assert!(text.contains(limitation.as_str()));
     }
 }
 
@@ -81,7 +84,7 @@ fn task_only_ambiguous_foreign_and_sentinel_points_never_receive_an_invented_req
         assert!(text.contains(&t!("evidence.cli.page_holders.request_unavailable")), "{case:?}");
         assert!(text.contains(&t!("evidence.cli.page_holders.sql_not_retained")), "{case:?}");
         for entry in &report.entries {
-            assert!(text.contains(&entry.explanation));
+            assert!(text.contains(entry.explanation.as_str()));
             if let Some(task) = &entry.task {
                 assert!(text.contains(&task.task_address));
             } else {
@@ -177,7 +180,7 @@ fn entry_and_qualification_presentation_is_bounded_without_modifying_the_report(
     let mut report = report(PageTaskHolderCase::QualifiedBoth, true, true);
     // Expand presentation only after the genuine pure report has established its native relationships.
     report.entries = vec![report.entries[0].clone(); 100];
-    report.limitations = (0..100).map(|_| "λ".repeat(4096)).collect();
+    report.limitations = (0..100).map(|_| ReportText::display_only("λ".repeat(4096))).collect();
     let before = serde_json::to_string(&report).unwrap();
     let text = page_task_holders(&report);
     assert_eq!(text.matches(&report.entries[0].observed_at).count(), crate::presentation::text::BRIEF_FINDING_LIMIT);

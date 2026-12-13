@@ -19,8 +19,15 @@ fn checked_io_task_and_exact_operator_work_select_conditional_read_guidance_with
     assert_eq!(context.task_observed_at, "2020-01-01T12:00:03.7Z");
     assert!(report.investigation.contains(&t!("view.execution_profile.operator_context.read_action")));
     assert!(report.verify.contains(&t!("view.execution_profile.operator_context.read_verify")));
-    assert!(report.limitations.contains(&t!("view.execution_profile.operator_context.independent")));
-    assert!(report.limitations.contains(&t!("view.execution_profile.operator_context.not_skew")));
+    assert!(
+        report
+            .limitations
+            .iter()
+            .any(|text| text.as_str() == t!("view.execution_profile.operator_context.independent"))
+    );
+    assert!(
+        report.limitations.iter().any(|text| text.as_str() == t!("view.execution_profile.operator_context.not_skew"))
+    );
     let decoded: CurrentExecutionProfileReport = serde_json::from_slice(&serde_json::to_vec(&report).unwrap()).unwrap();
     assert_eq!(decoded, report);
 }

@@ -235,7 +235,13 @@ async fn native_task_owner_sentinels_and_addresses_stay_raw_without_becoming_own
     for entry in &result.report.entries {
         assert_eq!(entry.request_key.session.id, "72", "the waiter does not inherit a blocking session's identity");
     }
-    assert!(result.report.limitations.contains(&culprit_core::t!("view.page_waits.limit.ownership")));
+    assert!(
+        result
+            .report
+            .limitations
+            .iter()
+            .any(|text| text.as_str() == culprit_core::t!("view.page_waits.limit.ownership"))
+    );
     let rendered = serde_json::to_string(&result.report).unwrap();
     for private_native_field in ["blocking_session_id", "blocking_task_address", "INSERT INTO", "native-sql-"] {
         assert!(!rendered.contains(private_native_field), "{private_native_field}");
@@ -637,8 +643,20 @@ async fn archived_primary_tempdb_maps_retain_the_guarded_basis_without_manufactu
         assert_eq!(context.target, source.target);
         assert_eq!(context.partition, source.partition);
         assert_eq!(context.database_writable, None);
-        assert!(analyzed.report.limitations.contains(&culprit_core::t!("view.page_waits.limit.ownership")));
-        assert!(analyzed.report.limitations.contains(&culprit_core::t!("view.page_waits.limit.bounds")));
+        assert!(
+            analyzed
+                .report
+                .limitations
+                .iter()
+                .any(|text| text.as_str() == culprit_core::t!("view.page_waits.limit.ownership"))
+        );
+        assert!(
+            analyzed
+                .report
+                .limitations
+                .iter()
+                .any(|text| text.as_str() == culprit_core::t!("view.page_waits.limit.bounds"))
+        );
         assert_eq!(analyzed.report.entries.len(), 1);
         assert!(
             analyzed.report.entries[0]

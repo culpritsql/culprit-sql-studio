@@ -154,7 +154,7 @@ async fn canonical_profile_uses_one_pure_gold_owner_and_keeps_affected_candidate
     assert!(incident.mechanism.as_ref().unwrap().contains("9007199254740993"));
     assert!(incident.mechanism.as_ref().unwrap().contains("PAGEIOLATCH_SH"));
     assert!(!incident.developer_action.is_empty() && !incident.verification.is_empty());
-    assert!(incident.entry.reasons.contains(&t!("view.execution_profile.population")));
+    assert!(incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.execution_profile.population")));
     let read: DerivedDiagnosis = serde_json::from_slice(&serde_json::to_vec(&diagnosis).unwrap()).unwrap();
     assert_eq!(read, diagnosis);
 }

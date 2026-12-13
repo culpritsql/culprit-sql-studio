@@ -94,12 +94,12 @@ async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row
         })
         .unwrap();
     let explanation = original_observation_in(&original, position, &roster).unwrap();
-    let mechanism = explanation.mechanism.as_ref().unwrap();
+    let message = explanation.mechanism.as_ref().unwrap();
+    let mechanism = message.render();
     assert!(mechanism.contains("TOO_MANY_PARTS"));
-    let message = explanation.mechanism_message.as_ref().unwrap();
-    assert_eq!(&message.render(), mechanism);
+    assert!(message.is_translatable());
     let wire = serde_json::to_string(message).unwrap();
-    let verification = explanation.verify.as_ref().unwrap();
+    let verification = explanation.verify.as_ref().unwrap().render();
     for marker in ["node-a", "failed-insert", "sales"] {
         assert!(!mechanism.contains(marker), "{mechanism}");
         assert!(!verification.contains(marker), "{verification}");

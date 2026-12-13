@@ -1,6 +1,7 @@
 use super::*;
 use crate::reports::fixtures::ReportFixture;
 use culprit_core::{SourceState, TaskAllocationActivity, TaskSpaceReport, telemetry::*};
+use culprit_model::i18n::ReportText;
 
 fn current(statement: DefinitionPayload) -> TaskSpaceCurrentRequest {
     TaskSpaceCurrentRequest {
@@ -21,10 +22,10 @@ fn explanation(current_request: Option<TaskSpaceCurrentRequest>) -> TaskSpaceExp
         task: TaskSpaceIdentity { session_id: "42".into(), request_id: "0".into(), execution_context_id: "1".into() },
         activity: TaskAllocationActivity::InternalObjects,
         current_request,
-        title: "Native task".into(),
-        explanation: "Allocation counters remain separate.".into(),
-        investigation: "Inspect original evidence.".into(),
-        verify: "Measure the tested change.".into(),
+        title: ReportText::display_only("Native task"),
+        explanation: ReportText::display_only("Allocation counters remain separate."),
+        investigation: ReportText::display_only("Inspect original evidence."),
+        verify: ReportText::display_only("Measure the tested change."),
     }
 }
 
@@ -124,8 +125,8 @@ fn regular_waits_uses_the_same_projection_and_its_existing_entry_limit() {
     report.put_native_fixture(culprit_core::NativeDetail::TaskSpace(Box::new(TaskSpaceReport {
         source_state: Some(SourceState::Partial),
         source_reason: None,
-        title: "Native tasks".into(),
-        summary: "Bounded observations".into(),
+        title: ReportText::display_only("Native tasks"),
+        summary: ReportText::display_only("Bounded observations"),
         limitations: vec![],
         entries: (0..super::super::PARTICIPANT_ENTRIES + 1)
             .map(|_| {

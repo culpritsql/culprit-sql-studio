@@ -441,7 +441,7 @@ async fn a_reservation_roster_at_the_combined_gold_boundary_keeps_all_details_wi
     assert_eq!(incident.affected_queries.len() + incident.candidate_queries.len(), MAX_DERIVED_QUERIES);
     assert_eq!(incident.candidate_queries.len(), peers);
     let omitted = t!("view.synthesis.limit.query_details", affected = "0", culprits = "0", candidates = "0");
-    assert!(!incident.entry.reasons.contains(&omitted));
+    assert!(!incident.entry.reasons.iter().any(|text| text.as_str() == omitted));
 }
 
 #[tokio::test]

@@ -5,6 +5,7 @@ use culprit_core::{SourceOutcome, SourceState, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
+use culprit_model::i18n::ReportText;
 use culprit_workspace::collected_resources;
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
@@ -192,7 +193,7 @@ fn privacy_guard_excludes_only_focus_identity_and_still_catches_literal_content(
 
     let summary = report.summary.clone();
     for content in ["9264", focus_digest] {
-        report.summary = content.into();
+        report.summary = ReportText::display_only(content);
         assert!(writer_content(&report).contains("9264"), "content fields receive no arbitrary hash exemption");
     }
     report.summary = summary;

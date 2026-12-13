@@ -463,6 +463,7 @@ mod leak {
         QueryProgress, SnapshotDraft, TimelineSource,
     };
     use culprit_model::disclosure::SqlDisclosure;
+    use culprit_model::sql::redact_sql_for_grammar;
     use culprit_workspace::export::{report_html_in, report_markdown_in, verification_markdown};
     use culprit_workspace::presentation::disclosure::{self, index_advice, query_progress};
     use culprit_workspace::presentation::mask::IdentityMasker;

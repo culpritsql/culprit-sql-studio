@@ -64,7 +64,7 @@ async fn failed_agent_summary_cites_the_recorded_step_without_reopening_the_data
     let episode = update.revisions[0].episode.finish_original_observation_planning().unwrap();
     let originals: &[&dyn OriginalProjection<NativeProjection>] = &[&original];
     let result = explanations::IncidentExplanations::new(originals).for_episode(&episode).unwrap();
-    assert!(result.mechanism.unwrap().contains("Original recorded step"));
+    assert!(result.mechanism.unwrap().render().contains("Original recorded step"));
     let [receipt] = result.context_evidence.as_slice() else { panic!("expected a single failed step") };
     let (owner, p) = incidents::resolve(originals, receipt.reference.as_ref().unwrap()).unwrap().unwrap();
     assert!(

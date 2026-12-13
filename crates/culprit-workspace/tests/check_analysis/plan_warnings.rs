@@ -711,9 +711,9 @@ fn a_native_tvp_conversion_finding_reuses_the_plans_type_contract_advice_and_ver
         .find(|finding| finding.id.starts_with("plan-warnings:implicit-conversion:tvp:"))
         .expect("the query-owned TVP conversion finding");
     let fix = finding.fix.as_ref().unwrap();
-    assert_eq!(fix.summary, insight.fix);
+    assert_eq!(fix.summary, insight.fix.as_str());
     assert!(fix.sql.is_none());
-    assert_eq!(finding.verify, vec![insight.verify]);
+    assert_eq!(finding.verify, vec![insight.verify.as_str()]);
     assert_eq!(fix.summary, TVP_CONTRACT_FIX);
     assert_eq!(finding.verify, [TVP_CONTRACT_VERIFY]);
     assert!(finding.summary.contains(

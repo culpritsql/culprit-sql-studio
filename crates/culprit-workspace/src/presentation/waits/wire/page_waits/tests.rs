@@ -3,6 +3,7 @@ use culprit_core::{
     PageWaitExplanation, PageWaitRecordedIncident, PageWaitRecordedRequest, PageWaitReport, PageWaitTaskReference,
     Report, SourceState, telemetry::*,
 };
+use culprit_model::i18n::ReportText;
 use serde_json::{Value, json};
 
 fn incident(sql: DefinitionPayload) -> PageWaitRecordedIncident {
@@ -51,7 +52,7 @@ fn report(incident: Option<PageWaitRecordedIncident>) -> Report {
         title: culprit_core::t!("view.page_waits.title"),
         summary: culprit_core::t!("view.page_waits.summary.empty"),
         recorded_incident: incident,
-        limitations: vec![culprit_core::t!("view.page_waits.limit.ownership")],
+        limitations: vec![culprit_model::message!("view.page_waits.limit.ownership").into()],
         entries: vec![],
     })));
     report
@@ -93,9 +94,9 @@ fn task_report(sql: DefinitionPayload) -> Report {
                 }),
                 blocking: culprit_core::PageWaitBlockingParticipation::unavailable(),
                 title: "Observed task wait".into(),
-                explanation: "The later task waited on its recorded resource.".into(),
-                investigation: "Keep current state separate from earlier context.".into(),
-                verify: "Compare the same native evidence.".into(),
+                explanation: ReportText::display_only("The later task waited on its recorded resource."),
+                investigation: ReportText::display_only("Keep current state separate from earlier context."),
+                verify: ReportText::display_only("Compare the same native evidence."),
             });
         },
     );

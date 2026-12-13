@@ -37,7 +37,9 @@ async fn canonical_serial_tvp_work_remains_an_affected_candidate_with_original_c
         assert!(selected.caller.as_ref().is_some_and(|caller| caller.evidence.capture == *basis.capture()));
         assert!(selected.evidence.iter().any(|reference| reference.capture == *profile.capture()));
         assert!(incident.mechanism.as_ref().unwrap().contains("one observed serial scan"));
-        assert!(incident.entry.reasons.contains(&t!("view.execution_profile.input.causality")));
+        assert!(
+            incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.execution_profile.input.causality"))
+        );
         // The original current-work report and the later profile answer each retain their own guidance.
         assert_eq!(
             incident.developer_action,

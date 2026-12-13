@@ -22,7 +22,13 @@ async fn canonical_parallel_operator_read_context_reaches_gold_with_affected_que
     assert_eq!(incident.attribution_status, DerivedAttributionStatus::CandidatesOnly);
     assert!(incident.developer_action.contains(&t!("view.execution_profile.operator_context.read_action")));
     assert!(incident.verification.contains(&t!("view.execution_profile.operator_context.read_verify")));
-    assert!(incident.entry.reasons.contains(&t!("view.execution_profile.operator_context.independent")));
+    assert!(
+        incident
+            .entry
+            .reasons
+            .iter()
+            .any(|text| text.as_str() == t!("view.execution_profile.operator_context.independent"))
+    );
     let query = incident
         .candidate_queries
         .iter()
@@ -77,8 +83,20 @@ async fn parallel_operator_context_survives_resolution_and_never_claims_live_dop
     let active = project(&[&history, &basis, &work, &profile], vec![]).unwrap();
     active.validate().unwrap();
     let active_inc = &active.incidents[0];
-    assert!(active_inc.entry.reasons.contains(&t!("view.execution_profile.operator_context.not_skew")));
-    assert!(active_inc.entry.reasons.contains(&t!("view.execution_profile.operator_context.independent")));
+    assert!(
+        active_inc
+            .entry
+            .reasons
+            .iter()
+            .any(|text| text.as_str() == t!("view.execution_profile.operator_context.not_skew"))
+    );
+    assert!(
+        active_inc
+            .entry
+            .reasons
+            .iter()
+            .any(|text| text.as_str() == t!("view.execution_profile.operator_context.independent"))
+    );
 
     let raw_hist = history.verified_original().unwrap();
     let TelemetryRecord::Operational(culprit_core::Observation {

@@ -32,7 +32,7 @@ fn canonical_member_state_exact_wide_totals_queues_and_next_steps_are_bounded_wi
     let report = report(GroupReplicationCase::Queued);
     let text = member_replication(report.public_view());
     assert!(text.contains(&report.title));
-    assert!(text.contains(&report.entries[0].explanation));
+    assert!(text.contains(report.entries[0].explanation.as_str()));
     assert!(text.contains(&culprit_core::format::digits("9007199254740993".into())));
     for limitation in &report.limitations {
         assert!(text.contains(limitation));
