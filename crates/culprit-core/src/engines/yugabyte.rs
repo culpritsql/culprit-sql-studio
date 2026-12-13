@@ -213,13 +213,25 @@ impl NativeEngineSpec for Yugabyte {
         vec![t!("view.waits.note.yugabyte")]
     }
 
+    fn table_ddl_source(&self, table: &crate::TableStat) -> culprit_model::catalog::TableDdlSource {
+        culprit_yugabyte_knowledge::evidence_rules::table_ddl_source(
+            table.storage.as_ref().and_then(|storage| storage.docdb.as_ref()),
+        )
+    }
+
+    fn permits_drift_index(&self, _target: Option<&crate::TableStat>, source: &crate::IndexStat) -> bool {
+        source.docdb.is_some()
+    }
+
     fn table_ddl_primary_key_columns(
         &self,
         pk: &crate::IndexStat,
         _syntax: &culprit_model::AdviceSyntax,
         out: &mut culprit_model::AdviceSqlBuilder,
-    ) {
-        ysql_native_keys(pk, out);
+    ) -> Result<(), culprit_model::i18n::Message> {
+        let sharding = culprit_yugabyte_knowledge::evidence_rules::primary_key_sharding(pk.docdb.as_ref())?;
+        ysql_native_keys(pk, &sharding.hash_columns, out);
+        Ok(())
     }
 
     fn table_ddl_table_suffix(&self, table: &crate::TableStat, out: &mut culprit_model::AdviceSqlBuilder) {
@@ -247,7 +259,7 @@ impl NativeEngineSpec for Yugabyte {
     }
 }
 
-fn ysql_native_keys(index: &crate::IndexStat, out: &mut culprit_model::AdviceSqlBuilder) {
+fn ysql_native_keys(index: &crate::IndexStat, hashes: &[String], out: &mut culprit_model::AdviceSqlBuilder) {
     use culprit_model::AdviceIdentifierQuote::Strict;
     let bare_column = |column: &str| {
         culprit_model::dialect::grammar::strip_direction(column)
@@ -259,7 +271,6 @@ fn ysql_native_keys(index: &crate::IndexStat, out: &mut culprit_model::AdviceSql
             .to_ascii_lowercase()
     };
     use culprit_yugabyte_portable::advice_fragments::{self as frag, family as fam};
-    let hashes = index.docdb.as_ref().map(|d| d.hash_columns.as_slice()).unwrap_or(&[]);
     let mut emitted = 0usize;
     if hashes.len() == 1 {
         out.schema_object(&hashes[0], Strict).fragment(frag::HASH);

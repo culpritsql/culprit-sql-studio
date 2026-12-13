@@ -41,8 +41,8 @@ pub fn drift_with_policies(
         _ => IndexDefinitionMatch::Unknown,
     };
     let create_index_sql = |source_side: DriftSideId, index_pos: usize| match source_side {
-        DriftSideId::A => sa.indexes.get(index_pos).and_then(|ix| create_sql(sb, ix, b_engine.profile())),
-        DriftSideId::B => sb.indexes.get(index_pos).and_then(|ix| create_sql(sa, ix, a_engine.profile())),
+        DriftSideId::A => sa.indexes.get(index_pos).and_then(|ix| create_sql(sb, ix, b_engine)),
+        DriftSideId::B => sb.indexes.get(index_pos).and_then(|ix| create_sql(sa, ix, a_engine)),
     };
 
     culprit_checks::views::drift::drift(DriftInput {
@@ -123,29 +123,26 @@ fn build_snapshot<'a>(
 fn create_sql(
     target: &Snapshot,
     index: &IndexStat,
-    profile: &culprit_model::Profile,
+    engine: culprit_model::engine_access::EngineAccess,
 ) -> Option<culprit_model::SuggestedSql> {
     if index.is_primary_key || index.is_clustered || index.columns.is_empty() {
         return None;
     }
+    let catalog = IndexCatalogRows::from_snapshot(target);
+    let native = crate::native_spec(engine.resolved());
+    if !native.permits_drift_index(catalog.table(&index.schema, &index.table), index) {
+        return None;
+    }
+    let profile = engine.profile();
     if profile.requires_native_index_definition() {
         // Native definitions preserve composite HASH groups, ordered keys, collations and operator classes.
         // Rebuilding one from column names alone changes its distribution and may create a write hotspot.
         return index
             .definition
             .as_ref()
-            .filter(|_| index.docdb.is_some())
             .map(|sql| culprit_model::SuggestedSql::engine_statement(format!("{};", sql.trim_end_matches(';'))));
     }
-    let catalog = IndexCatalogRows::from_snapshot(target);
     let table = catalog.target(&index.schema, &index.table);
-    if index.is_unique && matches!(table.kind, Some("hypertable" | "timescale-unresolved")) {
-        let hypertable = catalog.table(&index.schema, &index.table)?.storage.as_ref()?.hypertable.as_ref()?;
-        let keys = index.key_names();
-        if hypertable.dimensions.is_empty() || !hypertable.dimensions.iter().all(|d| keys.contains(&d.as_str())) {
-            return None;
-        }
-    }
     let dialect = table.dialect(profile);
     let online = if supports_online_index_in(target, profile) {
         culprit_model::dialect::grammar::Online::Yes
@@ -177,11 +174,12 @@ mod tests {
         let mut index = snapshot.indexes.iter().find(|index| index.name == "ix_orders_channel").unwrap().clone();
         index.is_unique = true;
         let owner = crate::test_support::engine(&culprit_portable_roster::builtin_roster(), &snapshot.server.engine);
-        let create = create_sql(&snapshot, &index, owner.spec()).expect("ordinary unique index");
+        let engine = culprit_model::engine_access::EngineAccess::admitted(owner);
+        let create = create_sql(&snapshot, &index, engine).expect("ordinary unique index");
         for kind in ["hypertable", "timescale-unresolved"] {
             let table = snapshot.tables.iter_mut().find(|t| t.schema == index.schema && t.name == index.table).unwrap();
             table.kind = Some(kind.to_owned());
-            assert_eq!(create_sql(&snapshot, &index, owner.spec()).as_ref(), Some(&create));
+            assert_eq!(create_sql(&snapshot, &index, engine).as_ref(), Some(&create));
         }
     }
 
@@ -204,9 +202,10 @@ mod tests {
         index.is_unique = true;
         index.columns = vec!["device_id".into()];
         let owner = crate::test_support::engine(&culprit_portable_roster::builtin_roster(), &snapshot.server.engine);
-        assert!(create_sql(&snapshot, &index, owner.spec()).is_none());
+        let engine = culprit_model::engine_access::EngineAccess::admitted(owner);
+        assert!(create_sql(&snapshot, &index, engine).is_none());
         index.columns.push("observed_at DESC".into());
-        let advice = create_sql(&snapshot, &index, owner.spec());
+        let advice = create_sql(&snapshot, &index, engine);
         let sql = crate::test_support::granted_suggested(owner.spec(), advice.as_ref()).unwrap();
         assert!(
             sql.starts_with("CREATE UNIQUE INDEX")

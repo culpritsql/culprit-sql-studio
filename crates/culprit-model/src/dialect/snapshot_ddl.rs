@@ -6,17 +6,14 @@ use super::grammar::strip_asc_desc;
 use crate::{
     AdviceIdentifierQuote::Strict,
     AdviceSql, AdviceSqlBuilder, Profile, SuggestedSql,
-    catalog::{ColumnInfo, ForeignKey},
+    catalog::{ColumnInfo, ForeignKey, TableDdlSource},
     i18n::Message,
 };
 
 pub struct TableDdlTarget<'a> {
     pub schema: &'a str,
     pub name: &'a str,
-    pub kind: Option<&'a str>,
     pub definition: Option<&'a str>,
-    pub is_virtual: bool,
-    pub has_sharding: bool,
 }
 
 pub struct TableDdlIndex<'a> {
@@ -28,16 +25,18 @@ pub struct TableDdlIndex<'a> {
     pub is_primary_key: bool,
     pub is_unique: bool,
     pub is_clustered: bool,
-    pub has_sharding: bool,
 }
 
 /// Engine-specific DDL hooks supplied by the caller without coupling `culprit-model` to any engine.
 pub trait TableDdlHooks {
-    fn captured_only(&self) -> Option<Message> {
-        None
-    }
+    fn source(&self) -> TableDdlSource;
 
-    fn primary_key_columns(&self, pk_index_position: usize, syntax: &crate::AdviceSyntax, out: &mut AdviceSqlBuilder);
+    fn primary_key_columns(
+        &self,
+        pk_index_position: usize,
+        syntax: &crate::AdviceSyntax,
+        out: &mut AdviceSqlBuilder,
+    ) -> Result<(), Message>;
 
     fn table_suffix(&self, _out: &mut AdviceSqlBuilder) {}
 
@@ -62,26 +61,15 @@ pub fn table_ddl_for(
     let has_original = table.definition.is_some();
     let single = |item: TableDdlItem| TableDdl::from_items(table.schema, table.name, has_original, vec![item]);
 
-    if let Some(missing) = hooks.captured_only() {
-        return match original_sql {
-            Some(sql) => single(TableDdlItem::sql(SuggestedSql::engine_statement(sql))),
-            None => single(TableDdlItem::note(missing)),
-        };
-    }
-    if matches!(table.kind, Some("hypertable" | "timescale-unresolved")) {
-        return single(TableDdlItem::note(crate::message!("ui.schema_model.timescale")));
-    }
-    if table.is_virtual {
-        return match original_sql {
-            Some(sql) => single(TableDdlItem::sql(SuggestedSql::engine_statement(sql))),
-            None => single(TableDdlItem::note(crate::message!("ui.schema_model.virtual_missing"))),
-        };
-    }
-    if spec.requires_sharding_for_index_catalog() && !table.has_sharding {
-        return match original_sql {
-            Some(sql) => single(TableDdlItem::sql(SuggestedSql::engine_statement(sql))),
-            None => single(TableDdlItem::note(crate::message!("ui.schema_model.docdb_missing"))),
-        };
+    match hooks.source() {
+        TableDdlSource::Catalog => {}
+        TableDdlSource::CapturedOnly(missing) => {
+            return single(match original_sql {
+                Some(sql) => TableDdlItem::sql(SuggestedSql::engine_statement(sql)),
+                None => TableDdlItem::note(missing),
+            });
+        }
+        TableDdlSource::Unavailable(reason) => return single(TableDdlItem::note(reason)),
     }
     if original_sql.is_none()
         && columns
@@ -95,14 +83,6 @@ pub fn table_ddl_for(
     let q = |n: &str| grammar.quote_strict(n).unwrap_or_else(|_| "…".to_owned());
 
     let pk = indexes.iter().enumerate().find(|(_, i)| i.is_primary_key);
-    if spec.requires_sharding_for_index_catalog()
-        && original_sql.is_none()
-        && let Some((_, pk)) = pk
-        && !pk.has_sharding
-    {
-        return single(TableDdlItem::note(crate::message!("ui.schema_model.primary_key_sharding_missing")));
-    }
-
     let syntax = spec.dialect().advice_syntax();
     let ddl = syntax.and_then(|s| s.ddl);
 
@@ -151,7 +131,9 @@ pub fn table_ddl_for(
                 }
                 line_count += 1;
                 b.fragment(ddl.constraint_kw).schema_object(pk.name, Strict).fragment(ddl.primary_key_open);
-                hooks.primary_key_columns(pk_pos, syntax, &mut b);
+                if let Err(missing) = hooks.primary_key_columns(pk_pos, syntax, &mut b) {
+                    return single(TableDdlItem::note(missing));
+                }
                 b.fragment(syntax.close_paren);
             }
 

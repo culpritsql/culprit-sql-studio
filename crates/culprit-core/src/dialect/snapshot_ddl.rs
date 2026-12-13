@@ -1,7 +1,7 @@
 //! Captured and reconstructed table definitions from snapshot catalogs.
 
 use culprit_model::{
-    catalog::TableDdl,
+    catalog::{TableDdl, TableDdlSource},
     dialect::{TableDdlHooks, TableDdlIndex, TableDdlTarget, table_ddl_for},
 };
 
@@ -46,8 +46,8 @@ struct NativeTableDdlHooks<'a> {
 }
 
 impl TableDdlHooks for NativeTableDdlHooks<'_> {
-    fn captured_only(&self) -> Option<culprit_model::i18n::Message> {
-        self.native.table_ddl_captured_only()
+    fn source(&self) -> TableDdlSource {
+        self.native.table_ddl_source(self.table)
     }
 
     fn primary_key_columns(
@@ -55,7 +55,7 @@ impl TableDdlHooks for NativeTableDdlHooks<'_> {
         pk_index_position: usize,
         syntax: &culprit_model::AdviceSyntax,
         out: &mut culprit_model::AdviceSqlBuilder,
-    ) {
+    ) -> Result<(), culprit_model::i18n::Message> {
         self.native.table_ddl_primary_key_columns(self.indexes[pk_index_position], syntax, out)
     }
 
@@ -79,14 +79,7 @@ fn table_ddl_refs(
     indexes: &[&IndexStat],
     outgoing_foreign_keys: &[&ForeignKey],
 ) -> TableDdl {
-    let target = TableDdlTarget {
-        schema: &table.schema,
-        name: &table.name,
-        kind: table.kind.as_deref(),
-        definition: table.definition.as_deref(),
-        is_virtual: table.is_virtual(),
-        has_sharding: table.storage.as_ref().and_then(|s| s.docdb.as_ref()).is_some(),
-    };
+    let target = TableDdlTarget { schema: &table.schema, name: &table.name, definition: table.definition.as_deref() };
     let index_views: Vec<TableDdlIndex<'_>> = indexes
         .iter()
         .map(|i| TableDdlIndex {
@@ -98,7 +91,6 @@ fn table_ddl_refs(
             is_primary_key: i.is_primary_key,
             is_unique: i.is_unique,
             is_clustered: i.is_clustered,
-            has_sharding: i.docdb.is_some(),
         })
         .collect();
     let hooks = NativeTableDdlHooks { native: crate::native_spec(engine.resolved()), table, indexes };

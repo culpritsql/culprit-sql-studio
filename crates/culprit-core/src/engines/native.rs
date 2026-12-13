@@ -423,9 +423,14 @@ pub trait NativeEngineSpec: Send + Sync {
         None
     }
 
-    /// When `Some(note)`, `table_ddl` emits only a captured original table definition or `note` (never synthesized DDL).
-    fn table_ddl_captured_only(&self) -> Option<culprit_model::i18n::Message> {
-        None
+    /// Choose the source for this table's definition using the selected owner's catalog.
+    fn table_ddl_source(&self, _table: &crate::TableStat) -> culprit_model::catalog::TableDdlSource {
+        culprit_model::catalog::TableDdlSource::Catalog
+    }
+
+    /// The target catalog must support the source index's definition before drift can offer SQL.
+    fn permits_drift_index(&self, _target: Option<&crate::TableStat>, _source: &crate::IndexStat) -> bool {
+        true
     }
 
     /// Primary-key column list rendered inside `CONSTRAINT ... PRIMARY KEY (...)` in synthesized `CREATE TABLE` DDL.
@@ -434,13 +439,14 @@ pub trait NativeEngineSpec: Send + Sync {
         pk: &crate::IndexStat,
         syntax: &culprit_model::AdviceSyntax,
         out: &mut culprit_model::AdviceSqlBuilder,
-    ) {
+    ) -> Result<(), culprit_model::i18n::Message> {
         for (i, col) in pk.columns.iter().enumerate() {
             if i > 0 {
                 out.fragment(syntax.comma_space);
             }
             out.schema_object(crate::dialect::strip_asc_desc(col).0, culprit_model::AdviceIdentifierQuote::Strict);
         }
+        Ok(())
     }
 
     /// Trailing storage/distribution clause appended before `;` on synthesized `CREATE TABLE` DDL (`YugabyteDB`).

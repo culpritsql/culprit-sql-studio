@@ -389,6 +389,16 @@ impl TableStorage {
 /// The setting a source records when the connection reached a replica. Its counters describe that replica only.
 pub const REPLICA_SETTING: &str = "replica";
 
+/// The selected engine determines which definition the table catalog can support.
+pub enum TableDdlSource {
+    /// Prefer the original and allow reconstruction from the captured schema.
+    Catalog,
+    /// Use the original alone, or explain why no definition is available.
+    CapturedOnly(Message),
+    /// The catalog entry cannot describe the complete table, even with its native text.
+    Unavailable(Message),
+}
+
 /// One SQL block or localized comment note in a rebuilt table DDL script.
 #[derive(Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
 #[serde(deny_unknown_fields)]
