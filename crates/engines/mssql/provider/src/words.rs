@@ -191,7 +191,10 @@ fn statement_and_plan_errors() {
 #[test]
 fn actual_plans_progress_and_sessions() {
     use crate::actual::*;
-    assert_eq!(said(&ids_are_numbers()), "Query Store ids are numbers");
+    assert_eq!(
+        said(&culprit_mssql_knowledge::query_store::identity::definition_id("not an id").unwrap_err()),
+        "Query Store ids are numbers"
+    );
     assert_eq!(
         said(&cache_unreadable()),
         "This login can't read the plan cache | Grant the monitoring permission: GRANT VIEW DATABASE STATE TO \
@@ -231,7 +234,9 @@ fn actual_plans_progress_and_sessions() {
     assert_eq!(said(&own_session(52)), "Session 52 is Culprit's own");
     assert_eq!(said(&system_session(5)), "Session 5 is a SQL Server system session");
     assert_eq!(
-        said(&crate::waits_unreadable("GRANT VIEW SERVER STATE TO [reader];".into())),
+        said(&culprit_mssql_knowledge::resources::scan_pressure::sample::waits_unreadable(
+            "GRANT VIEW SERVER STATE TO [reader];".into()
+        )),
         "Sampling waits needs permission to read the server's wait statistics | GRANT VIEW SERVER STATE TO [reader];"
     );
     assert_eq!(said(&crate::preview_stopped()), "The table preview worker stopped");

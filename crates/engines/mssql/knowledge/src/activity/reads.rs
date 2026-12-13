@@ -9,6 +9,16 @@ use culprit_model::time::canonical_time;
 use culprit_model::{DatabaseIdentity, Error, ErrorCode, Result};
 use culprit_protocol::CollectionStop;
 
+/// Session identifiers cross SQL Server's signed smallint boundary. Only the
+/// server's canonical decimal spelling is suitable for a native lookup.
+pub fn session_id(session: &str, invalid: fn() -> Error) -> Result<u64> {
+    let id = culprit_model::session_number(session)?;
+    if !(1..=i16::MAX as u64).contains(&id) || id.to_string() != session {
+        return Err(invalid());
+    }
+    Ok(id)
+}
+
 pub const CURRENT_DATABASE_SCOPE: i64 = 1;
 pub mod census_scope;
 pub mod fields;

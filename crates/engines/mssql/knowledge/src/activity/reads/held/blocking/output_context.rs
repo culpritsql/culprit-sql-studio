@@ -45,10 +45,7 @@ pub fn cohort(focus: &BlockingLookup) -> Result<String> {
     }
     let mut xml = String::from("<cohort>");
     for session in sessions {
-        let id = session.id.parse::<u16>().map_err(|_| invalid_data())?;
-        if id == 0 || id > i16::MAX as u16 || id.to_string() != session.id {
-            return Err(invalid_data());
-        }
+        let id = crate::activity::reads::session_id(&session.id, invalid_data).map_err(|_| invalid_data())?;
         // Existing native datetime normalization rejects quotes, offsets and control text before XML construction.
         let login = native_time(&session.generation)?;
         xml.push_str(&format!("<session id=\"{id}\" login=\"{login}\"/>"));
