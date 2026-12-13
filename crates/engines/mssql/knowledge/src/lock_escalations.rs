@@ -10,7 +10,9 @@ use culprit_model::{AdviceIdentifierQuote, AdviceSql, SuggestedSql};
 use culprit_model::{
     CheckId, EngineOwners, EngineRefusal, Fix, Platform, ResetMarker, Result, ServerInfo, Severity, Unit,
     finding::{Actionability, Category, Confidence, FindingRole, QueryRef, SubjectKind, VerificationBasis},
-    format, key, t,
+    format,
+    i18n::{Message, MessageValue},
+    key, message, t,
     workload::QueryStat,
 };
 use culprit_mssql_portable::advice_fragments as sql;
@@ -403,9 +405,13 @@ fn escalated_tables<'s>(scan: &Scan<'s>, evidence: &EscalationRead) -> Result<Ve
 
 /// Rows a run as whole rows past a handful and to a tenth below it, so 252 rows in 257 runs reads "1 row" next to
 /// another statement's "1 row", not "1.0 rows".
-fn rows_words(rows: f64) -> String {
+fn rows_message(rows: f64) -> Message {
     let n = if rows >= 10.0 { rows.round() } else { (rows * 10.0).round() / 10.0 };
-    t!("check.lock_escalations.rows", n = n, count = format::count(n))
+    message!("check.lock_escalations.rows", n = n, count = MessageValue::Count(n))
+}
+
+fn rows_words(rows: f64) -> String {
+    rows_message(rows).render()
 }
 
 fn verdict(case: &EscalatedTable<'_>) -> Verdict {
@@ -458,64 +464,66 @@ fn decision(case: EscalatedTable<'_>) -> Decision<EscalatedTable<'_>> {
     decided
 }
 
-fn words(e: &EscalatedTable<'_>, handle: fn(&QueryStat) -> Handle) -> Words {
-    let (schema, table, t, new, historical) = (&e.schema, &e.table, &e.counts, e.new.as_ref(), e.historical);
-    let mut f = Words { metric_labels: kit::metric_labels(&metrics(e)), ..Default::default() };
+/// Keep counter measurements separate from table names and other source text until disclosure.
+fn counter_history(e: &EscalatedTable<'_>) -> (Message, Vec<Message>) {
+    let (table, t, new) = (&e.table, &e.counts, e.new.as_ref());
     let started = t.reset.as_ref().and_then(|reset| reset.at());
-    let azure = e.server.on(Platform::AzureSqlDatabase);
     let since_start = match started {
-        Some(at) => t!("check.lock_escalations.since_started", date = format::friendly_date(at, e.taken_at)),
-        None => t!("check.lock_escalations.since_loaded"),
+        Some(at) => {
+            message!("check.lock_escalations.since_started", date = format::friendly_date_value(at, e.taken_at))
+        }
+        None => message!("check.lock_escalations.since_loaded"),
     };
-    let started_on = started.map(format::when_phrase);
-    let (total, total_n) = (format::count(t.escalations), t.escalations);
+    let started_on = started.map(format::when_phrase_message);
+    let (total, total_n) = (MessageValue::Count(t.escalations), t.escalations);
     let mut summary = Vec::new();
+    let title;
     match new {
         Some((b, n)) if *n > 0.0 => {
-            f.title = t!(
+            title = message!(
                 "check.lock_escalations.title.new",
                 table = table.as_str(),
                 n = *n,
-                count = format::count(*n),
-                since = format::short_when(b)
+                count = MessageValue::Count(*n),
+                since = format::short_when_value(b)
             );
-            summary.push(t!(
+            summary.push(message!(
                 "check.lock_escalations.summary.new",
                 table = table.as_str(),
                 n = *n,
-                count = format::count(*n),
-                when = format::when_phrase(b)
+                count = MessageValue::Count(*n),
+                when = format::when_phrase_message(b)
             ));
             summary.push(if *n < t.escalations {
-                t!("check.lock_escalations.summary.counted_in_all", total = &total, since = &since_start)
+                message!("check.lock_escalations.summary.counted_in_all", total = &total, since = &since_start)
             } else {
-                t!("check.lock_escalations.summary.all_after", total = &total, since = &since_start)
+                message!("check.lock_escalations.summary.all_after", total = &total, since = &since_start)
             });
         }
         Some((b, _)) => {
-            f.title = t!(
+            title = message!(
                 "check.lock_escalations.title.none_since",
                 table = table.as_str(),
                 n = total_n,
                 count = &total,
                 since_start = &since_start,
-                since = format::short_when(b)
+                since = format::short_when_value(b)
             );
-            let when = format::when_phrase(b);
-            summary.push(match started_on.as_deref() {
+            let when = format::when_phrase_message(b);
+            summary.push(match started_on.as_ref() {
                 Some(on) => {
-                    t!(
+                    message!(
                         "check.lock_escalations.summary.history_started_on",
                         on = on,
                         table = table.as_str(),
                         when = when
                     )
                 }
-                None => t!("check.lock_escalations.summary.history", table = table.as_str(), when = when),
+                None => message!("check.lock_escalations.summary.history", table = table.as_str(), when = when),
             });
         }
         None => {
-            f.title = t!(
+            title = message!(
                 "check.lock_escalations.title.first",
                 table = table.as_str(),
                 n = total_n,
@@ -523,17 +531,22 @@ fn words(e: &EscalatedTable<'_>, handle: fn(&QueryStat) -> Handle) -> Words {
                 since = &since_start
             );
             let since = started_on
-                .as_deref()
-                .map(|on| t!("check.lock_escalations.since_it_started", on = on))
+                .as_ref()
+                .map(|on| message!("check.lock_escalations.since_it_started", on = on))
                 .unwrap_or_else(|| since_start.clone());
             summary.push(match e.counted_for {
                 Some(counted) => {
                     let ago = match counted {
-                        CountedFor::Hours(h) => t!("check.lock_escalations.ago.hours", hours = format!("{h}")),
-                        CountedFor::Minute => t!("check.lock_escalations.ago.minute"),
-                        CountedFor::Minutes(m) => t!("check.lock_escalations.ago.minutes", minutes = format!("{m}")),
+                        CountedFor::Hours(h) => {
+                            message!("check.lock_escalations.ago.hours", hours = MessageValue::Digits(h.to_string()))
+                        }
+                        CountedFor::Minute => message!("check.lock_escalations.ago.minute"),
+                        CountedFor::Minutes(m) => message!(
+                            "check.lock_escalations.ago.minutes",
+                            minutes = MessageValue::Digits(m.to_string())
+                        ),
                     };
-                    t!(
+                    message!(
                         "check.lock_escalations.summary.first_recent",
                         table = table.as_str(),
                         n = total_n,
@@ -543,7 +556,7 @@ fn words(e: &EscalatedTable<'_>, handle: fn(&QueryStat) -> Handle) -> Words {
                     )
                 }
                 None => {
-                    t!(
+                    message!(
                         "check.lock_escalations.summary.first",
                         table = table.as_str(),
                         n = total_n,
@@ -554,77 +567,97 @@ fn words(e: &EscalatedTable<'_>, handle: fn(&QueryStat) -> Handle) -> Words {
             });
             // Without an earlier scan, only how often they happened on average says whether they recur.
             summary.push(match e.first_scan_rate {
-                Some(r) if r >= ESCALATIONS_HIGH_PER_DAY => t!("check.lock_escalations.summary.daily"),
-                Some(r) if r >= ESCALATIONS_MEDIUM_PER_DAY => t!("check.lock_escalations.summary.weekly"),
-                Some(_) => t!("check.lock_escalations.summary.rarely"),
-                None if e.counted_for.is_some() => t!("check.lock_escalations.summary.too_recent"),
-                None => t!("check.lock_escalations.summary.unknown_window"),
+                Some(r) if r >= ESCALATIONS_HIGH_PER_DAY => message!("check.lock_escalations.summary.daily"),
+                Some(r) if r >= ESCALATIONS_MEDIUM_PER_DAY => message!("check.lock_escalations.summary.weekly"),
+                Some(_) => message!("check.lock_escalations.summary.rarely"),
+                None if e.counted_for.is_some() => message!("check.lock_escalations.summary.too_recent"),
+                None => message!("check.lock_escalations.summary.unknown_window"),
             });
         }
     }
-    summary.push(t!("check.lock_escalations.summary.attempts"));
+    summary.push(message!("check.lock_escalations.summary.attempts"));
+    (title, summary)
+}
+
+fn suspect_message(e: &EscalatedTable<'_>, handle: fn(&QueryStat) -> Handle) -> Message {
+    let table = &e.table;
     let writes = &e.writes;
     let reads = &e.reads;
-    summary.push(if historical {
+    if e.historical {
         if writes.is_empty() {
-            t!("check.lock_escalations.suspects.history_no_writes")
+            message!("check.lock_escalations.suspects.history_no_writes")
         } else {
-            t!("check.lock_escalations.suspects.history_writes")
+            message!("check.lock_escalations.suspects.history_writes")
         }
     } else {
         match writes.first() {
             Some(q) => match rows_per_run(q) {
-                Some(rows) if rows >= ESCALATION_THRESHOLD / 5.0 => t!(
+                Some(rows) if rows >= ESCALATION_THRESHOLD / 5.0 => message!(
                     "check.lock_escalations.suspects.likeliest_write",
                     handle = handle(q).words(),
-                    rows = rows_words(rows)
+                    rows = rows_message(rows)
                 ),
-                _ => t!("check.lock_escalations.suspects.writes"),
+                _ => message!("check.lock_escalations.suspects.writes"),
             },
             None if !reads.is_empty() => {
                 let mut said = vec![
-                    t!("check.lock_escalations.suspects.no_writes", table = table.as_str()),
+                    message!("check.lock_escalations.suspects.no_writes", table = table.as_str()),
                     if e.rcsi {
-                        t!("check.lock_escalations.suspects.reads_rcsi")
+                        message!("check.lock_escalations.suspects.reads_rcsi")
                     } else {
-                        t!("check.lock_escalations.suspects.reads")
+                        message!("check.lock_escalations.suspects.reads")
                     },
                 ];
                 said.push(match reads.first() {
                     Some((q, Some(keeps))) => {
                         let rows = rows_per_run(q)
-                            .map(rows_words)
-                            .unwrap_or_else(|| t!("check.lock_escalations.rows_unknown"));
+                            .map(rows_message)
+                            .unwrap_or_else(|| message!("check.lock_escalations.rows_unknown"));
                         match keeps {
-                            KeepsLocks::Hint => t!(
+                            KeepsLocks::Hint => message!(
                                 "check.lock_escalations.suspects.likeliest_read_hint",
                                 handle = handle(q).words(),
                                 rows = rows
                             ),
-                            KeepsLocks::Prefetch => t!(
+                            KeepsLocks::Prefetch => message!(
                                 "check.lock_escalations.suspects.likeliest_read_prefetch",
                                 handle = handle(q).words(),
                                 rows = rows
                             ),
                         }
                     }
-                    _ => t!("check.lock_escalations.suspects.reads_listed"),
+                    _ => message!("check.lock_escalations.suspects.reads_listed"),
                 });
-                said.join(" ")
+                Message::paragraph(said)
             }
             None if e.unindexed_fk.is_some() => {
                 let fk = e.unindexed_fk.as_ref().unwrap();
-                t!(
+                message!(
                     "check.lock_escalations.suspects.unindexed_fk",
                     table = table.as_str(),
                     fk_columns = &fk.fk_columns,
                     parent = &fk.parent
                 )
             }
-            None => t!("check.lock_escalations.suspects.none"),
+            None => message!("check.lock_escalations.suspects.none"),
         }
-    });
-    f.summary = summary.join(" ");
+    }
+}
+
+fn words(e: &EscalatedTable<'_>, handle: fn(&QueryStat) -> Handle) -> Words {
+    let (schema, table, t, new, historical) = (&e.schema, &e.table, &e.counts, e.new.as_ref(), e.historical);
+    let mut f = Words { metric_labels: kit::metric_labels(&metrics(e)), ..Default::default() };
+    let (title, mut summary) = counter_history(e);
+    summary.push(suspect_message(e, handle));
+    let summary = Message::paragraph(summary);
+    f.title = title.render();
+    f.messages.title = Some(title);
+    f.summary = summary.render();
+    f.messages.summary = Some(summary);
+    let azure = e.server.on(Platform::AzureSqlDatabase);
+    let (total, total_n) = (format::count(t.escalations), t.escalations);
+    let writes = &e.writes;
+    let reads = &e.reads;
     f.query_notes =
         writes
             .iter()

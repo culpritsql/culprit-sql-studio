@@ -3342,6 +3342,7 @@
   "common.cleanup_holder.slot": "replication slot '{name}'",
   "common.cleanup_holder.slot_behind": "replication slot '{name}', {behind} transactions behind",
   "common.date.at": "at {when}",
+  "common.date.hour_minute": "{hour}:{minute}",
   "common.date.month_day": "{month} {day}",
   "common.date.month_day_year": "{month} {day}, {year}",
   "common.date.on_at_utc": "on {day} at {time} UTC",
