@@ -42,7 +42,6 @@ CollectedWindowSection.ts
 CollectionDescription.ts CollectionRequest.ts
 CollectionResource.ts CollectionSelection.ts CollectionStatus.ts
 CommitPipelineFact.ts
-CompilationAdmissionMembership.ts
 CompilationSnapshot.ts
 CompilerAdmissionSnapshot.ts
 Confidence.ts
@@ -71,7 +70,7 @@ EscalationBaseline.ts
 FileFeedPosition.ts FileFeedRange.ts
 Finding.ts FindingBloat.ts FindingCause.ts FindingFacts.ts FindingLargeRows.ts
 FindingLockWait.ts FindingLogWrite.ts FindingPlanChange.ts FindingPlanRecommendation.ts FindingRole.ts
-FindingRuntimeVariation.ts FixActionKind.ts FocusSourceState.ts FocusedRecipeKind.ts
+FindingRuntimeVariation.ts FixActionKind.ts FocusedRecipeKind.ts
 FocusedRequestResult.ts
 ForcedPlan.ts ForeignKeyIndex.ts
 HistoricalSourceOverhead.ts
@@ -141,7 +140,7 @@ ReplicationCondition.ts ReplicationEntry.ts ReplicationFact.ts ReplicationField.
 ReplicationGauge.ts ReplicationIncident.ts
 ReplicationObservation.ts
 ReplicationPressurePoint.ts ReplicationPressureTrigger.ts ReplicationReference.ts ReplicationReport.ts
-ReplicationReadContext.ts ReplicationSnapshot.ts Report.ts RequestMemoryMembership.ts
+ReplicationReadContext.ts ReplicationSnapshot.ts Report.ts
 ResourceDiscoveryRequest.ts
 ResourceSampleRecord.ts
 RetainedActualPlan.ts

@@ -37,6 +37,7 @@ NATIVE_PLAN = {
         PageServerReadAvailability PageServerReadExplanation
         PageServerReadStatistics PageServerReadSummary
         PageServerReadReport PageServerReadEntry PageServerReadEntryIdentity
+        FocusSourceState RequestMemoryMembership CompilationAdmissionMembership
         QueryRuntimeFragmentEntry QueryRuntimeFragmentReport QueryWaitFragmentEntry
         QueryWaitFragmentReport QueryRuntimeFragmentMetric
         ActivityRequestSelector MssqlPageTaskIdentity PageTaskHolderBound PageTaskHolderExplanation
