@@ -47,6 +47,11 @@ impl ReportSection {
                     && !NativeDetail::declares(id);
             }
             Self::Jobs(section) => {
+                if !header.limitations.iter().all(culprit_model::LocalizedText::source_matches_text)
+                    || !header.unavailable_reasons.iter().all(|reason| reason.message.source_matches_text())
+                {
+                    return false;
+                }
                 let owner = crate::engines::native_spec_for_id(&header.provenance.engine);
                 let Some(declaration) = owner.jobs_declaration() else { return false };
                 return declaration

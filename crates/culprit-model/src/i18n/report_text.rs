@@ -92,10 +92,7 @@ impl From<ReportText> for super::Arg {
 
 impl From<&LocalizedText> for ReportText {
     fn from(value: &LocalizedText) -> Self {
-        match value.source() {
-            Some(recipe) if recipe.matches_rendering(value.text()) => Self(value.clone()),
-            _ => Self::display_only(value.text()),
-        }
+        if value.source_matches_text() { Self(value.clone()) } else { Self::display_only(value.text()) }
     }
 }
 
