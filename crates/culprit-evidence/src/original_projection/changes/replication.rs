@@ -19,7 +19,7 @@ use culprit_protocol::{
 
 type Original<'a, Row> = &'a dyn OriginalProjection<ExportProjection<Row>>;
 
-pub struct ReplicationComparison<'a, Row: RetainedRecord> {
+pub(super) struct ReplicationComparison<'a, Row: RetainedRecord> {
     before: Original<'a, Row>,
     after: Original<'a, Row>,
     previous_index: u16,
@@ -31,7 +31,7 @@ impl<'a, Row: RetainedRecord> ReplicationComparison<'a, Row>
 where
     Row::Source: ReplicationSource<Record = Row>,
 {
-    pub fn select(selection: &SelectedOriginals<'a, ExportProjection<Row>>) -> Result<Option<Self>> {
+    pub(super) fn select(selection: &SelectedOriginals<'a, ExportProjection<Row>>) -> Result<Option<Self>> {
         let after = selection.primary();
         let originals = selection.all();
         let history = replication_history(
@@ -54,7 +54,7 @@ where
         }))
     }
 
-    pub fn evaluation(&self) -> DerivedChangeEvaluation {
+    pub(super) fn evaluation(&self) -> DerivedChangeEvaluation {
         DerivedChangeEvaluation::Replication {
             previous_input: self.previous_index,
             current_input: 0,
@@ -63,7 +63,7 @@ where
         }
     }
 
-    pub fn project<Identity: NativeJobIdentity>(&self, rows: &mut ChangeRows<'_, Identity>) -> Result<()> {
+    pub(super) fn project<Identity: NativeJobIdentity>(&self, rows: &mut ChangeRows<'_, Identity>) -> Result<()> {
         let before = gauges(self.before)?;
         let after = gauges(self.after)?;
         for (key, sample) in after.iter() {

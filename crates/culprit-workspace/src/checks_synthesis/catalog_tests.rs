@@ -1699,6 +1699,115 @@ async fn yugabyte_archive_projects_docdb_tables_indexes_and_deduplicates_unvalid
     assert!(retained.report.findings.iter().any(|f| f.check == "untrusted-constraint"));
 }
 
+async fn postgres_setting(
+    target: CollectionTarget,
+    seq: u64,
+    from: &str,
+    until: &str,
+    work_mem_kb: &str,
+) -> EvidenceCapture {
+    use culprit_core::telemetry::*;
+    use culprit_model::identity::{SharedResourceIdentity, SharedResourceKind};
+    use culprit_protocol::NativeReadContext;
+    let pg_member = SharedResourceIdentity {
+        engine: engine_ids::POSTGRES,
+        kind: SharedResourceKind::Instance,
+        namespace: NativeIdentity::new("pg_control_system"),
+        native: NativeIdentity::new("pg-sys-1"),
+    };
+    let pg_part = SourcePartition::InstanceLocal { member: Some(pg_member), epoch: Some("boot-1".into()) };
+    let exec = NativeReadContext {
+        target: target.clone(),
+        partition: pg_part,
+        observed_from: from.into(),
+        observed_until: until.into(),
+        database_writable: Some(true),
+    };
+    let source = CollectionDescription {
+        target,
+        partition: SourcePartition::Target,
+        source: "postgres-settings".into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::Snapshot {
+            snapshot: StateSnapshotDescription {
+                dataset: SnapshotDataset::Settings,
+                observed_from: from.into(),
+                observed_until: until.into(),
+                records: 1,
+                sources: vec![StateSourceCoverage::collected("pg_settings".into(), 1)],
+            },
+            header: Some(SnapshotCaptureHeader::Acquisition {
+                execution: Box::new(exec),
+                settings_context: Some(NativeSettingsContext {
+                    format: NativeSettingsFormat::PostgresSettings,
+                    version: "160004".into(),
+                }),
+            }),
+            scope: None,
+        },
+    };
+    let row = TelemetryRecord::Setting(SettingObservation {
+        source: "pg_settings".into(),
+        namespace: "pg_catalog.pg_settings".into(),
+        name: "work_mem".into(),
+        scope: MeasurementScope::Server,
+        nature: SettingNature::Configuration,
+        value: None,
+        value_in_use: Some(work_mem_kb.into()),
+        value_for_secondary: None,
+        unit: Some("kB".into()),
+        native_context: Some("user".into()),
+        native_source: Some("configuration file".into()),
+        pending_restart: Some(false),
+        native_is_default: None,
+        default_value: Some("4096".into()),
+        default_source: SettingDefaultSource::NativeValue,
+    });
+    capture(source, vec![row], seq, from, EvidenceFamily::SettingObservations).await
+}
+
+#[tokio::test]
+async fn evaluated_settings_and_job_runs_share_one_order_without_losing_an_empty_comparison() {
+    use crate::capture_fixtures::job_executions::{JobExecutionCase, job_execution_evidence};
+    use culprit_model::events::EventKind;
+
+    let (mut source, records) = job_execution_evidence(JobExecutionCase::TimescaleFailed);
+    let CollectionTarget::Database(database) = &mut source.target else { panic!() };
+    database.incarnation = Some("16384".into());
+    let jobs = capture(source, records, 875, "2026-11-15T12:00:02Z", EvidenceFamily::OperationalSamples).await;
+    let target = &jobs.source().target;
+    let earlier = postgres_setting(target.clone(), 876, "2026-11-15T10:00:00Z", "2026-11-15T10:00:01Z", "4096").await;
+    for (value, changed) in [("16384", true), ("4096", false)] {
+        let later = postgres_setting(target.clone(), 877, "2026-11-15T11:00:00Z", "2026-11-15T11:00:01Z", value).await;
+        let reply =
+            policy().synthesize_captures(&jobs, &[&later, &earlier], "2026-11-22T10:01:00Z", &display()).unwrap();
+        reply.validate().unwrap();
+        assert!(matches!(
+            reply.description.change_evaluations.as_slice(),
+            [
+                DerivedChangeEvaluation::Settings { previous_input: 2, current_input: 1, .. },
+                DerivedChangeEvaluation::JobExecutions { input: 0, .. }
+            ]
+        ));
+        let mut rows = reply.changes.iter();
+        if changed {
+            let setting = rows.next().unwrap();
+            assert_eq!(setting.change.kind, EventKind::Setting);
+            assert_eq!(
+                setting.inputs,
+                [
+                    earlier.verified_original().unwrap().reference(0).unwrap(),
+                    later.verified_original().unwrap().reference(0).unwrap()
+                ]
+            );
+        }
+        let job = rows.next().unwrap();
+        assert_eq!(job.change.kind, EventKind::JobExecution);
+        assert_eq!(job.inputs[0].capture_ref(), *jobs.verified_original().unwrap().original());
+        assert!(rows.next().is_none());
+    }
+}
+
 #[tokio::test]
 async fn postgres_and_mysql_settings_history_and_companion_catalogs_project_through_shared_catalog_context() {
     use culprit_core::telemetry::*;
@@ -1712,66 +1821,9 @@ async fn postgres_and_mysql_settings_history_and_companion_catalogs_project_thro
 
     // 1. PostgreSQL SnapshotAcquisition Settings comparison + companion CatalogContext
     let pg_db = DatabaseIdentity::server(engine_ids::POSTGRES, "shop", "pg.example.invalid", 5432, None);
-    let pg_member = SharedResourceIdentity {
-        engine: engine_ids::POSTGRES,
-        kind: SharedResourceKind::Instance,
-        namespace: NativeIdentity::new("pg_control_system"),
-        native: NativeIdentity::new("pg-sys-1"),
-    };
-    let pg_part = SourcePartition::InstanceLocal { member: Some(pg_member), epoch: Some("boot-1".into()) };
-    let pg_settings_cap = |seq: u64, from: &'static str, until: &'static str, work_mem_kb: &'static str| {
-        let target = CollectionTarget::Database(pg_db.clone());
-        let exec = NativeReadContext {
-            target: target.clone(),
-            partition: pg_part.clone(),
-            observed_from: from.into(),
-            observed_until: until.into(),
-            database_writable: Some(true),
-        };
-        let source = CollectionDescription {
-            target,
-            partition: SourcePartition::Target,
-            source: "postgres-settings".into(),
-            continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::Snapshot {
-                snapshot: StateSnapshotDescription {
-                    dataset: SnapshotDataset::Settings,
-                    observed_from: from.into(),
-                    observed_until: until.into(),
-                    records: 1,
-                    sources: vec![StateSourceCoverage::collected("pg_settings".into(), 1)],
-                },
-                header: Some(SnapshotCaptureHeader::Acquisition {
-                    execution: Box::new(exec),
-                    settings_context: Some(NativeSettingsContext {
-                        format: NativeSettingsFormat::PostgresSettings,
-                        version: "160004".into(),
-                    }),
-                }),
-                scope: None,
-            },
-        };
-        let row = TelemetryRecord::Setting(SettingObservation {
-            source: "pg_settings".into(),
-            namespace: "pg_catalog.pg_settings".into(),
-            name: "work_mem".into(),
-            scope: MeasurementScope::Server,
-            nature: SettingNature::Configuration,
-            value: None,
-            value_in_use: Some(work_mem_kb.into()),
-            value_for_secondary: None,
-            unit: Some("kB".into()),
-            native_context: Some("user".into()),
-            native_source: Some("configuration file".into()),
-            pending_restart: Some(false),
-            native_is_default: None,
-            default_value: Some("4096".into()),
-            default_source: SettingDefaultSource::NativeValue,
-        });
-        capture(source, vec![row], seq, from, EvidenceFamily::SettingObservations)
-    };
-    let pg_s1 = pg_settings_cap(400, "2020-01-01T10:00:00Z", "2020-01-01T10:00:01Z", "4096").await;
-    let pg_s2 = pg_settings_cap(401, "2020-01-01T11:00:00Z", "2020-01-01T11:00:01Z", "16384").await;
+    let pg_s1 =
+        postgres_setting(pg_db.clone().into(), 400, "2020-01-01T10:00:00Z", "2020-01-01T10:00:01Z", "4096").await;
+    let pg_s2 = postgres_setting(pg_db.into(), 401, "2020-01-01T11:00:00Z", "2020-01-01T11:00:01Z", "16384").await;
     let pg_gold = policy().synthesize_captures(&pg_s2, &[&pg_s1], "2020-01-01T12:02:00Z", &display()).unwrap();
     pg_gold.validate().unwrap();
     assert_eq!(pg_gold.description.output_coverage.changes, DerivedOutputCoverage::Evaluated);
