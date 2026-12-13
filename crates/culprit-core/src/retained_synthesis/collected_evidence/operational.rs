@@ -115,7 +115,10 @@ pub(crate) fn analyze_operational_original_registered(
     } else if let Some(header) = source.observation.snapshot() {
         match header.dataset {
             SnapshotDataset::Operational => populate_operational(original, &mut snapshot, &mut measured)?,
-            SnapshotDataset::Cleanup => populate_cleanup(original, &mut snapshot)?,
+            SnapshotDataset::Cleanup => {
+                let read = crate::retained_synthesis::original_projection::operational_read(original)?;
+                snapshot.apply_cleanup_snapshot(&read)?;
+            }
             SnapshotDataset::Native(dataset) => dataset
                 .operational_projection()
                 .ok_or_else(|| locate_error!(invalid()))?(
@@ -160,17 +163,6 @@ fn record_posture_collected(snapshot: &mut Snapshot) {
             reason: None,
         });
     }
-}
-
-fn populate_cleanup(original: &dyn OriginalProjection<NativeProjection>, snapshot: &mut Snapshot) -> Result<()> {
-    let read = crate::retained_synthesis::original_projection::operational_read(original)?;
-    let header = read.description.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
-    for coverage in &header.sources {
-        if culprit_mssql::operations::reads::cleanup::CleanupFamily::declared(&coverage.source).is_some() {
-            set_source_state(snapshot, &coverage.source, coverage.state, original.is_read_complete());
-        }
-    }
-    read.apply_retained_cleanup(snapshot)
 }
 
 fn populate_deadlocks(

@@ -3,7 +3,6 @@ use super::{
     ActivityFrameEvidence, ActivityObservation, BlockingReport, DerivedCaller, DerivedIncidentQuery,
     DerivedQueryIdentity, OriginalProjection, Result, invalid, queries,
 };
-use crate::evidence::NativeProjection;
 use culprit_model::{ActivityKey, locate_error};
 use culprit_model::{
     derived_diagnosis::{DerivedCausalRole, DerivedCausalRoleKind},

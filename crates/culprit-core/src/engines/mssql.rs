@@ -287,7 +287,8 @@ impl NativeEngineSpec for Mssql {
                     .is_some_and(|read| answers(&read.source.source) && read.is_valid())
                     || mssql::memory_clerks(snapshot).is_some_and(|read| {
                         read.description.target.engine() == snapshot.server.engine
-                            && read.memory_clerk_source().is_ok_and(|coverage| answers(&coverage.source))
+                            && crate::analysis::memory_clerks::captured_coverage(read)
+                                .is_ok_and(|coverage| answers(&coverage.source))
                     })
             }
             SessionMemory => false,
