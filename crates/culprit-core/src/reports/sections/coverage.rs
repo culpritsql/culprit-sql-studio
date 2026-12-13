@@ -53,14 +53,23 @@ impl DetailCoverage {
         state: impl Into<Option<SourceState>>,
         reason: Option<&ReportText>,
     ) -> Result<()> {
+        if reason.is_some_and(|text| !text.localized().source_matches_text()) {
+            return Err(EngineRefusal::InvalidSource.into());
+        }
         self.sources.record_report(&SourceId::parse(source)?, state.into(), reason, saved);
         Ok(())
     }
 
-    fn outcomes(&mut self, outcomes: &[SourceOutcome]) {
-        for outcome in outcomes {
-            self.sources.outcome(outcome);
+    fn outcome(&mut self, outcome: &SourceOutcome) -> Result<()> {
+        if outcome.reason.as_ref().is_some_and(|reason| !reason.source_matches_text()) {
+            return Err(EngineRefusal::InvalidSource.into());
         }
+        self.sources.outcome(outcome);
+        Ok(())
+    }
+
+    fn outcomes(&mut self, outcomes: &[SourceOutcome]) -> Result<()> {
+        outcomes.iter().try_for_each(|outcome| self.outcome(outcome))
     }
 
     pub(super) fn header(self, id: &str, origin: SectionProvenance) -> SectionHeader {
@@ -81,7 +90,7 @@ impl SharedDetail {
                 let mut coverage =
                     DetailCoverage::titled(&item.title, crate::analysis::wait_counters::REPORT_TITLE, saved)?
                         .measured(item.observed_rows);
-                coverage.outcomes(&item.sources);
+                coverage.outcomes(&item.sources)?;
                 Ok(coverage)
             }
             Self::CounterRatios(item) => {
@@ -118,14 +127,14 @@ impl SharedDetail {
                 let mut coverage =
                     DetailCoverage::titled(&item.title, crate::analysis::replication::REPORT_TITLE, saved)?
                         .measured(item.observed_rows);
-                coverage.outcomes(&item.sources);
+                coverage.outcomes(&item.sources)?;
                 Ok(coverage)
             }
             Self::ConnectionOutcomes(item) => {
                 let mut coverage =
                     DetailCoverage::titled(&item.title, crate::analysis::connection_outcomes::REPORT_TITLE, saved)?
                         .measured(item.observed_rows);
-                coverage.outcomes(&item.sources);
+                coverage.outcomes(&item.sources)?;
                 Ok(coverage)
             }
             Self::ConfiguredLogRates(item) => {
@@ -143,7 +152,7 @@ impl SharedDetail {
             Self::Cleanup(item) => {
                 let mut coverage =
                     DetailCoverage::titled(&item.title, culprit_checks::views::cleanup::REPORT_TITLE, saved)?;
-                coverage.outcomes(&item.sources);
+                coverage.outcomes(&item.sources)?;
                 Ok(coverage)
             }
             Self::JobHistory(item) => {
@@ -159,7 +168,7 @@ impl SharedDetail {
                     )
                     .ok_or(EngineRefusal::InvalidSource)?;
                 let mut coverage = DetailCoverage::new(title.clone()).measured(item.observed_rows);
-                coverage.outcomes(&item.sources);
+                coverage.outcomes(&item.sources)?;
                 Ok(coverage)
             }
         }
@@ -194,7 +203,7 @@ impl NativeDetail {
                     |item| &item.title,
                 )?;
                 for item in items {
-                    coverage.sources.outcome(&item.source);
+                    coverage.outcome(&item.source)?;
                 }
                 Ok(coverage)
             }
@@ -293,7 +302,7 @@ impl NativeDetail {
                 let mut coverage =
                     DetailCoverage::titled(&item.title, culprit_mssql::resources::space::report::REPORT_TITLE, saved)?
                         .measured(item.observed_rows);
-                coverage.outcomes(&item.sources);
+                coverage.outcomes(&item.sources)?;
                 Ok(coverage)
             }
             Self::PerformanceCounters(items) => {
@@ -348,7 +357,7 @@ impl NativeDetail {
                     |item| &item.title,
                 )?;
                 for item in items {
-                    coverage.sources.outcome(&item.source);
+                    coverage.outcome(&item.source)?;
                 }
                 Ok(coverage)
             }
@@ -360,7 +369,7 @@ impl NativeDetail {
                     |item| &item.title,
                 )?;
                 for item in items {
-                    coverage.outcomes(&item.sources);
+                    coverage.outcomes(&item.sources)?;
                 }
                 Ok(coverage)
             }
@@ -372,7 +381,7 @@ impl NativeDetail {
                     |item| &item.title,
                 )?;
                 for item in items {
-                    coverage.outcomes(&item.sources);
+                    coverage.outcomes(&item.sources)?;
                 }
                 Ok(coverage)
             }
@@ -384,7 +393,7 @@ impl NativeDetail {
                     |item| &item.title,
                 )?;
                 for item in items {
-                    coverage.sources.outcome(&item.source);
+                    coverage.outcome(&item.source)?;
                 }
                 Ok(coverage)
             }
@@ -449,7 +458,7 @@ impl NativeDetail {
                     saved,
                 )?
                 .measured(item.observed_rows);
-                coverage.outcomes(&item.sources);
+                coverage.outcomes(&item.sources)?;
                 Ok(coverage)
             }
             Self::PageServerReads(item) => {
