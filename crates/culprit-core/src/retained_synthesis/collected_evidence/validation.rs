@@ -2,7 +2,7 @@ use super::{DeliveryProblem, Result, invalid};
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::remap_integrity;
 use crate::telemetry::*;
-use culprit_evidence::original_projection::{OriginalProjection, references, window::hours};
+use culprit_evidence::original_projection::{OriginalProjection, window::hours};
 use culprit_model::runtime_measurement::StatementReferences;
 use culprit_model::{identity::DatabaseIdentity, locate_error};
 use culprit_protocol::{CapturedRange, CollectionTarget};
@@ -23,13 +23,7 @@ pub(super) fn capture(
     {
         return Err(locate_error!(invalid()));
     }
-    let range = source.captured_range()?;
-    references::validate_projection(original, &range.scope_id, source.observation.collection().streams())?;
-    Ok((database, range))
-}
-
-pub(super) fn time(value: &str) -> Result<chrono::DateTime<chrono::FixedOffset>> {
-    chrono::DateTime::parse_from_rfc3339(value).map_err(|_| locate_error!(invalid()))
+    Ok((database, crate::retained_synthesis::original_projection::verified_range(original)?))
 }
 
 pub(super) struct Definitions<'a> {

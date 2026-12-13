@@ -97,16 +97,20 @@ fn validate_original(original: &dyn OriginalProjection<NativeProjection>) -> Res
             .observation
             .snapshot_settings_context()
             .is_some_and(|context| context.is_valid_for(source.target.engine()))
-        || !original.original().is_valid()
         || original.records().len() > header.records as usize
     {
         return Err(locate_error!(invalid()));
     }
+    crate::retained_synthesis::original_projection::verified_range(original)?;
     Ok(header)
 }
 /// The proof reader still authenticates each row. This attaches those same native facts, not a new source.
 pub fn settings_read(original: &dyn OriginalProjection<NativeProjection>) -> Result<PostgresSettingsRead> {
     validate_original(original)?;
+    postgres_read(original)
+}
+
+fn postgres_read(original: &dyn OriginalProjection<NativeProjection>) -> Result<PostgresSettingsRead> {
     let source = original.source();
     let observations = observations(original)?;
     let context = source.observation.snapshot_settings_context().ok_or_else(|| locate_error!(invalid()))?;
@@ -139,7 +143,7 @@ fn project_settings(original: &dyn OriginalProjection<NativeProjection>) -> Resu
     let context = original.source().observation.snapshot_settings_context().ok_or_else(|| locate_error!(invalid()))?;
     match context.format {
         NativeSettingsFormat::PostgresSettings => {
-            let read = settings_read(original)?;
+            let read = postgres_read(original)?;
             let recorded = read.recorded_configuration(original.source().target.database());
             Ok(SettingsProjection {
                 settings: recorded.settings,

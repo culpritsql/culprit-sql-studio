@@ -1,11 +1,15 @@
 //! The native merge owner composes the periods and the full retained workload exactly once.
 use super::{
-    CollectedWindowComparison, Part, PreparedPopulation, PublishedResourceWindow, Result, RetainedAccess, invalid,
-    merge,
+    CollectedWindowComparison, Part, PreparedPopulation, PublishedResourceWindow, Result, RetainedAccess, history,
+    invalid, validation,
 };
-use culprit_evidence::original_projection::window::comparison::{PeriodSelection, RULES_VERSION};
+use crate::telemetry::TelemetryRecord;
+use culprit_evidence::original_projection::window::{
+    comparison::{PeriodSelection, RULES_VERSION},
+    merge::WindowRuntime,
+};
 use culprit_model::{changes::CompareOptions, locate_error};
-use merge::NativeInputs;
+use culprit_mssql::query_store::page_server_reads::PageServerReadStatistics;
 
 pub(super) fn prepare(
     mut parts: Vec<Part<'_>>,
@@ -13,7 +17,6 @@ pub(super) fn prepare(
     engine: RetainedAccess<'_>,
     check: &dyn Fn() -> Result<()>,
 ) -> Result<(PreparedPopulation, CollectedWindowComparison)> {
-    let native = NativeInputs::from_parts(&parts)?;
     let first = parts.first().ok_or_else(|| locate_error!(invalid()))?;
     let mut comparison = CollectedWindowComparison {
         rules_version: RULES_VERSION.into(),
@@ -30,8 +33,9 @@ pub(super) fn prepare(
         &mut comparison.gaps,
     )?
     else {
-        return Ok((native.prepare(parts.into_iter().map(|part| part.prepared), observed, engine)?, comparison));
+        return Ok((merge_parts(parts, observed, engine)?, comparison));
     };
+    let native = window_runtime(&parts)?;
     let recent_parts = parts.split_off(periods.recent);
     let baseline_parts = parts.split_off(periods.baseline);
     comparison.baseline_inputs = baseline_parts.iter().map(|part| part.input.original.clone()).collect();
@@ -49,7 +53,7 @@ pub(super) fn prepare(
     }
     populations.extend([before, after]);
     check()?;
-    Ok((native.prepare(populations, observed, engine)?, comparison))
+    Ok((native.merge(populations, observed, |text| engine.parse(text))?, comparison))
 }
 
 fn merge_parts(
@@ -57,6 +61,22 @@ fn merge_parts(
     observed: &PublishedResourceWindow,
     engine: RetainedAccess<'_>,
 ) -> Result<PreparedPopulation> {
-    let native = NativeInputs::from_parts(&parts)?;
-    native.prepare(parts.into_iter().map(|part| part.prepared), observed, engine)
+    let native = window_runtime(&parts)?;
+    native.merge(parts.into_iter().map(|part| part.prepared), observed, |text| engine.parse(text))
+}
+
+fn window_runtime<'a>(parts: &[Part<'a>]) -> Result<WindowRuntime<'a, PageServerReadStatistics>> {
+    let first = parts.first().ok_or_else(|| locate_error!(invalid()))?;
+    let mut runtime = WindowRuntime::new(first.source, first.prepared.population.clone());
+    for part in parts {
+        let records = part.original.records();
+        let rows = records.iter().filter_map(|row| match &row.row().record {
+            TelemetryRecord::QueryRuntime(row) => Some(row),
+            _ => None,
+        });
+        let definitions = validation::Definitions::new(part.original)?;
+        runtime = runtime
+            .include(&part.input, rows, |references| Ok(definitions.join(references)?.plan.map(history::plan)))?;
+    }
+    Ok(runtime)
 }

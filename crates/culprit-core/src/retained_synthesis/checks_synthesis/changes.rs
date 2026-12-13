@@ -72,6 +72,9 @@ impl<'a> ComparisonPlan<'a> {
             plan.issue(DerivedContextIssue::UnknownCatalogClock);
             return Ok(plan);
         }
+        for endpoint in [*previous, *current] {
+            crate::retained_synthesis::original_projection::verified_range(endpoint)?;
+        }
         let (before, after) = match configurations(*previous, engine.id())
             .and_then(|before| configurations(*current, engine.id()).map(|after| (before, after)))
         {

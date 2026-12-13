@@ -1,6 +1,11 @@
 //! One window is a series of admitted populations. Retain the full measured denominator
 //! even when the query projection could not disclose every contributing statement.
-use super::{Population, PreparedPopulation, Query, hours, invalid, scope::QuerySource};
+use super::{
+    Population, PreparedPopulation, Query,
+    history::{self, Plan},
+    hours, invalid,
+    scope::QuerySource,
+};
 use crate::original_projection::waits::merge_disjoint_waits;
 use culprit_model::{
     Result,
@@ -13,9 +18,10 @@ use culprit_model::{
         },
     },
     locate_error,
-    runtime_measurement::{RuntimeMeasurement, RuntimePageStatistics},
+    plan::{NativePlanFacts, PlanWire},
+    runtime_measurement::{RuntimeMeasurement, RuntimePageStatistics, StatementReferences},
     waits::{RecordedWait, WaitStat},
-    workload::Spread,
+    workload::{PlanVariant, Spread},
 };
 use culprit_protocol::{CollectedWindowInput, PublishedResourceWindow};
 use std::collections::{BTreeMap, HashMap};
@@ -27,10 +33,42 @@ struct QueryParts<Q> {
 
 type Groups<P, C, R, W> = BTreeMap<String, QueryParts<Query<P, C, R, W>>>;
 
+/// Bodies belong to measured variants of this query and cohort only. A matching
+/// definition in a different population or under a withheld query is not evidence.
+struct QueryRows<'a, Pages> {
+    measurements: Vec<&'a RuntimeMeasurement<Pages>>,
+    plans: BTreeMap<&'a str, Plan<'a>>,
+}
+
+impl<'a, Pages> QueryRows<'a, Pages> {
+    fn new() -> Self {
+        Self { measurements: Vec::new(), plans: BTreeMap::new() }
+    }
+
+    fn admit(&mut self, plan: Plan<'a>) -> Result<()> {
+        let known = self.plans.entry(plan.id).or_insert(plan);
+        if known.identity != plan.identity {
+            return Err(locate_error!(invalid()));
+        }
+        if !known.payload.is_available() && plan.payload.is_available() {
+            *known = plan;
+        }
+        Ok(())
+    }
+
+    fn definition<R>(&self, variant: &PlanVariant<R>) -> Result<Plan<'a>> {
+        self.plans
+            .get(variant.id.as_str())
+            .copied()
+            .filter(|plan| Some(plan.identity) == variant.native_identity.as_ref())
+            .ok_or_else(|| locate_error!(invalid()))
+    }
+}
+
 pub struct WindowRuntime<'a, Pages> {
     source: QuerySource<'a>,
     population: CollectedQueryPopulation,
-    runtime: BTreeMap<String, Vec<&'a RuntimeMeasurement<Pages>>>,
+    runtime: BTreeMap<String, QueryRows<'a, Pages>>,
 }
 
 impl<'a, Pages: RuntimePageStatistics> WindowRuntime<'a, Pages> {
@@ -44,6 +82,7 @@ impl<'a, Pages: RuntimePageStatistics> WindowRuntime<'a, Pages> {
         mut self,
         input: &CollectedWindowInput,
         rows: impl IntoIterator<Item = &'a RuntimeMeasurement<Pages>>,
+        resolve: impl Fn(&StatementReferences) -> Result<Option<Plan<'a>>>,
     ) -> Result<Self> {
         if self.source.scoped_id("outbox-source-v1", &())? != input.original.source_scope_id {
             return Err(locate_error!(invalid()));
@@ -60,7 +99,14 @@ impl<'a, Pages: RuntimePageStatistics> WindowRuntime<'a, Pages> {
                 return Err(locate_error!(invalid()));
             }
             let key = self.source.window_key(&self.population, &row.key.references, &row.key)?;
-            self.runtime.entry(key).or_default().push(row);
+            let query = self.runtime.entry(key).or_insert_with(QueryRows::new);
+            query.measurements.push(row);
+            if row.key.references.plan.is_some()
+                && history::executed(row)
+                && let Some(plan) = resolve(&row.key.references)?
+            {
+                query.admit(plan)?;
+            }
         }
         if selected.values().any(|seen| !seen) {
             return Err(locate_error!(invalid()));
@@ -68,12 +114,12 @@ impl<'a, Pages: RuntimePageStatistics> WindowRuntime<'a, Pages> {
         Ok(self)
     }
 
-    pub fn merge<P: Clone, C: Clone, R: Clone, W: Clone + RecordedWait + From<WaitStat>>(
+    pub fn merge<F: NativePlanFacts, C: Clone, R: Clone, W: Clone + RecordedWait + From<WaitStat>>(
         self,
-        prepared: impl IntoIterator<Item = Population<P, C, R, W>>,
+        prepared: impl IntoIterator<Item = Population<PlanWire<F>, C, R, W>>,
         observed: &PublishedResourceWindow,
-        bind_plan: impl Fn(&str, &mut Vec<Limitation>) -> Result<Option<P>>,
-    ) -> Result<Population<P, C, R, W>> {
+        parse: impl Fn(&str) -> Result<Option<PlanWire<F>>>,
+    ) -> Result<Population<PlanWire<F>, C, R, W>> {
         let mut queries = Groups::new();
         let mut totals = None;
         let mut totals_complete = true;
@@ -113,7 +159,7 @@ impl<'a, Pages: RuntimePageStatistics> WindowRuntime<'a, Pages> {
         let mut projected = Vec::new();
         let mut inputs = Vec::new();
         for (id, group) in queries {
-            if let Some(mut query) = self.query(&id, &group.queries, &bind_plan, &mut limitations)? {
+            if let Some(mut query) = self.query(&id, &group.queries, &parse, &mut limitations)? {
                 partial |= merge_disjoint_waits(&mut query, &group.queries, &mut limitations)?;
                 projected.push(query);
             } else {
@@ -180,13 +226,13 @@ impl<'a, Pages: RuntimePageStatistics> WindowRuntime<'a, Pages> {
         Ok(())
     }
 
-    fn query<P: Clone, C: Clone, R: Clone, W: Clone>(
+    fn query<F: NativePlanFacts, C: Clone, R: Clone, W: Clone>(
         &self,
         id: &str,
-        parts: &[Query<P, C, R, W>],
-        bind_plan: impl Fn(&str, &mut Vec<Limitation>) -> Result<Option<P>>,
+        parts: &[Query<PlanWire<F>, C, R, W>],
+        parse: impl Fn(&str) -> Result<Option<PlanWire<F>>>,
         limitations: &mut Vec<Limitation>,
-    ) -> Result<Option<Query<P, C, R, W>>> {
+    ) -> Result<Option<Query<PlanWire<F>, C, R, W>>> {
         let Some(window) = combine_disjoint(id, parts, limitations)? else { return Ok(None) };
         let mut query = parts.first().ok_or_else(|| locate_error!(invalid()))?.clone();
         query.id = id.into();
@@ -203,16 +249,16 @@ impl<'a, Pages: RuntimePageStatistics> WindowRuntime<'a, Pages> {
         query.last_seen = runtime.last;
         query.stddev_time_ms = runtime.stddev;
         let rows = self.runtime.get(id).ok_or_else(|| locate_error!(invalid()))?;
-        query.temporary_work = runtime_temporary_space(rows.iter().copied(), self.source.name);
+        query.temporary_work = runtime_temporary_space(rows.measurements.iter().copied(), self.source.name);
         query.plans = window.plans;
         let selected = query.plans.first();
         query.plan_id = selected.map(|plan| plan.id.clone());
         query.native_plan_identity = selected.and_then(|plan| plan.native_identity.clone());
         query.plan = match selected {
-            Some(plan) => bind_plan(&plan.id, limitations)?,
+            Some(plan) => rows.definition(plan)?.parse(parse, limitations)?,
             None => None,
         };
-        query.plan_history = super::history::plan_history(self.source.name, query.plan_id.as_deref());
+        query.plan_history = history::plan_history(self.source.name, query.plan_id.as_deref());
         Ok(Some(query))
     }
 }

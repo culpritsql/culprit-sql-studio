@@ -19,7 +19,6 @@ use culprit_model::locate_error;
 use culprit_protocol::{CollectedWindowGap, MAX_DERIVED_OUTPUT_BYTES, PublishedResourceWindow};
 use std::sync::Arc;
 mod comparison;
-mod merge;
 mod selection;
 
 /// No source or archive I/O. The caller authenticates every capture using its one cumulative EvidenceSession.
