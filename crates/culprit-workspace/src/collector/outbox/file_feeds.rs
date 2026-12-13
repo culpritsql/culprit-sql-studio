@@ -339,12 +339,13 @@ mod tests {
         use culprit_evidence::analytical::test_support::JsonProjection;
         let catalog = PhysicalCatalog::<JsonProjection>::new().unwrap();
         let public = publication::input(&catalog, &committed).unwrap();
-        let context = &public["source"]["observation"];
+        let context = public.get("SourceDescription").unwrap().get("observation").unwrap();
         assert_eq!(context["kind"], "file-feed");
         assert_eq!(context["data"]["bytes"], 3);
         assert_eq!(context["data"]["sealed"], false);
-        assert!(!public.to_string().contains(&range.end.anchor));
-        assert!(!public.to_string().contains(&range.end.file_id));
+        let published = serde_json::to_string(&public).unwrap();
+        assert!(!published.contains(&range.end.anchor));
+        assert!(!published.contains(&range.end.file_id));
         assert_eq!(store.checkpoint(&advance.stream_key).await.unwrap(), Some(advance.next));
         let mut fresh = Outbox::create_remote(
             crate::collector::capture::test_capture_admission(),
