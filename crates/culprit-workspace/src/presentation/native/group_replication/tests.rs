@@ -92,7 +92,7 @@ fn independent_denied_partial_native_null_and_zero_remain_distinct_in_canonical_
 
 #[test]
 fn shared_output_uses_independent_clocks_and_withholds_member_fields_in_any_position() {
-    use culprit_check_kit::replication::ReplicationField;
+    use culprit_model::replication::ReplicationField;
 
     let mut report = report(GroupReplicationCase::Queued);
     let entry = &mut report.entries[0];

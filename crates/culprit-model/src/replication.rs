@@ -1,7 +1,7 @@
 //! A sender or consumer sampled with its original counters and backend generation.
 use crate::{
-    NativeActivityIdentity, Result, error_detail::CollectionStop, ids::valid_evidence_key as valid_key,
-    native_counters::NativeCounterSet,
+    MeasurementScope, NativeActivityIdentity, Result, error_detail::CollectionStop, i18n::ReportText,
+    ids::valid_evidence_key as valid_key, native_counters::NativeCounterSet,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -30,4 +30,59 @@ impl NativeReplicationSample {
             && (self.session.is_none() || self.unresolved_session_id.is_none())
             && self.slot_name.as_deref().is_none_or(valid_key)
     }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(rename_all = "kebab-case")]
+#[engine_owners(api = crate)]
+pub enum ReplicationCondition {
+    MovementSuspended,
+    NotSynchronizing,
+    Disconnected,
+    ReceiverStopped,
+    ApplyingStopped,
+    ThreadsStopped,
+    Connecting,
+    SlotInvalid,
+    WalUnreserved,
+    ReplayPaused,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct ReplicationField {
+    pub key: String,
+    pub label: String,
+    /// Already formatted for the reader; the original exact native value remains in its referenced point.
+    pub value: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct ReplicationFieldGroup {
+    pub title: String,
+    pub fields: Vec<ReplicationField>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct ReplicationReference {
+    pub source: String,
+    pub observation_key: String,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct ReplicationEntry {
+    pub reference: ReplicationReference,
+    pub scope: MeasurementScope,
+    pub conditions: Vec<ReplicationCondition>,
+    pub title: String,
+    pub explanation: ReportText,
+    pub fields: Vec<ReplicationField>,
+    pub groups: Vec<ReplicationFieldGroup>,
+    pub session: Option<crate::NativeActivityIdentity>,
+    pub unresolved_session_id: Option<String>,
+    pub investigation: String,
+    pub verify: String,
 }

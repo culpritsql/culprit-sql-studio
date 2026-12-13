@@ -685,12 +685,15 @@ pub fn cleanup_value_with(
     })
 }
 
-pub fn replication_value(evidence: &culprit_core::ReplicationReport, policy: SqlDisclosure) -> Value {
+pub fn replication_value(
+    evidence: &culprit_protocol::reports::replication_report::ReplicationReport,
+    policy: SqlDisclosure,
+) -> Value {
     replication_value_with(evidence, policy, &IdentityMasker::unstamped())
 }
 
 pub fn replication_value_with(
-    evidence: &culprit_core::ReplicationReport,
+    evidence: &culprit_protocol::reports::replication_report::ReplicationReport,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
 ) -> Value {
@@ -714,7 +717,7 @@ pub fn replication_value_with(
             masked.groups = entry
                 .groups
                 .iter()
-                .map(|g| culprit_check_kit::replication::ReplicationFieldGroup {
+                .map(|g| culprit_model::replication::ReplicationFieldGroup {
                     title: g.title.clone(),
                     fields: g
                         .fields

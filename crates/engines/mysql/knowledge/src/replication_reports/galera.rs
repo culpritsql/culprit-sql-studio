@@ -1,7 +1,8 @@
 //! One pure interpretation of original native Galera configuration and status; no database health grading.
 use super::{MemberRead, MemberRow};
 use crate::galera::{MARIADB_GALERA_SOURCE, MariadbGaleraMetadata, MariadbGaleraPoint, describes_population};
-use culprit_check_kit::replication::{MemberReportView, ReplicationEntry, ReplicationField, ReplicationFieldGroup};
+use culprit_check_kit::replication::MemberReportView;
+use culprit_model::replication::{ReplicationEntry, ReplicationField, ReplicationFieldGroup};
 use culprit_model::{
     LocalizedText, MeasurementScope, Result, SourceOutcome, SourceState, format, key, locate_error, t,
 };

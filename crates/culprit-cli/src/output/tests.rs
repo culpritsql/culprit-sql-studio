@@ -447,9 +447,7 @@ fn report_json_has_one_version_and_shape_with_or_without_a_saved_path() {
 
 #[test]
 fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_operational_and_report_fields() {
-    use culprit_core::{
-        MaintenanceProgressEntry, MaintenanceProgressReport, ReplicationReport, ReportEvidence, StatementWorkReport,
-    };
+    use culprit_core::{MaintenanceProgressEntry, MaintenanceProgressReport, ReportEvidence, StatementWorkReport};
     use culprit_model::{
         ActivityKey, NativeActivityIdentity, NativeIdentity, NativeQueryIdentity, StateSourceCoverage,
         plan::{ActivityClient, DefinitionPayload},
@@ -478,6 +476,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         storage::StorageReport,
     };
     use culprit_portable_roster::engine_ids;
+    use culprit_protocol::reports::replication_report::ReplicationReport;
     use culprit_protocol::reports::wait_counter_report::WaitCounterReport;
     use culprit_protocol::{
         CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, ObservationReadContext,

@@ -1,8 +1,7 @@
 //! Independent receiver and applier states from the recorded channel.
 
-use culprit_check_kit::replication::{
-    Details, NativeSample, ReplicationCondition, ReplicationFieldGroup, counter, measurement, native, property,
-};
+use culprit_check_kit::replication::{Details, NativeSample, counter, measurement, native, property};
+use culprit_model::replication::{ReplicationCondition, ReplicationFieldGroup};
 use culprit_model::{MeasurementScope, t};
 use culprit_model::{i18n::Message, message};
 
