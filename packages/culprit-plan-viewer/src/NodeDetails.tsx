@@ -2,7 +2,7 @@ import { ChevronRight, Search, TriangleAlert } from "lucide-react";
 import { Fragment, useMemo, useState } from "react";
 import { DEFAULT_ENGINES } from "./defaults.js";
 import { DocdbWork } from "./DocdbWork.js";
-import { cost, count, duration, estRowsForRuns, exact, misestimate, operatorRuns, operatorView, percent, propValue, shortPredicate, t } from "./host.js";
+import { cost, count, dataSize, duration, estRowsForRuns, exact, misestimate, operatorRuns, operatorView, percent, propValue, shortPredicate, t } from "./host.js";
 import { OpIcon } from "./OpIcon.js";
 import type { PlanViewerTheme } from "./PlanViewer.js";
 import type { Engine, Plan, PlanInsight, PlanNode, PlanPageServerIoView } from "./types.js";
@@ -68,19 +68,6 @@ const SHOWN = new Set([
 const MAX_PAGE_SERVER_METRICS = 4;
 const MAX_PAGE_SERVER_LIMITATIONS = 2;
 
-function formatKb(kb: number): string {
-  if (kb >= 1024 * 1024) return `${(kb / 1024 / 1024).toFixed(1)}\u00a0GB`;
-  if (kb >= 1024) return `${(kb / 1024).toFixed(kb >= 10 * 1024 ? 0 : 1)}\u00a0MB`;
-  return `${Math.round(kb)}\u00a0KB`;
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024 / 1024).toFixed(1)}\u00a0GB`;
-  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)}\u00a0MB`;
-  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)}\u00a0KB`;
-  return `${Math.round(bytes)}\u00a0B`;
-}
-
 function pageSizeKb(engine?: Engine): number | null {
   return engine ? DEFAULT_ENGINES[engine]?.page_size_kb ?? null : null;
 }
@@ -89,7 +76,7 @@ function formatPages(pages: number, engine?: Engine): string {
   const base = exact(pages);
   const sizeKb = pageSizeKb(engine);
   if (sizeKb == null || pages <= 0) return base;
-  return `${base} (${formatKb(pages * sizeKb)})`;
+  return `${base} (${dataSize(pages * sizeKb, "kb")})`;
 }
 
 function optNumber(raw: string | undefined): number | null {
@@ -389,13 +376,13 @@ export function NodeDetails({
               {sortSpaceKb != null && (
                 <>
                   <dt>{t("ui.node_details.sort_memory")}</dt>
-                  <dd>{formatKb(sortSpaceKb)}</dd>
+                  <dd>{dataSize(sortSpaceKb, "kb")}</dd>
                 </>
               )}
               {diskUsageKb != null && sortSpaceKb == null && (
                 <>
                   <dt>{t("ui.node_details.work_memory")}</dt>
-                  <dd>{formatKb(diskUsageKb)}</dd>
+                  <dd>{dataSize(diskUsageKb, "kb")}</dd>
                 </>
               )}
               {heapFetches != null && (
@@ -425,7 +412,7 @@ export function NodeDetails({
               {walBytes != null && (
                 <>
                   <dt>{t("ui.node_details.wal_bytes")}</dt>
-                  <dd>{formatBytes(walBytes)}</dd>
+                  <dd>{dataSize(walBytes, "bytes")}</dd>
                 </>
               )}
               {execMode != null && (

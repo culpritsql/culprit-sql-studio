@@ -11,6 +11,10 @@ pub const SHARED_OPERATOR_FIELDS: &[&str] = &[
     "disk_usage_kb",
     "sort_space_kb",
     "rows_removed_by_recheck",
+    "rows_removed_by_filter",
+    "io_read_ms",
+    "io_write_ms",
+    "wal_bytes",
     "hash_batches",
     "hash_aggregate_batches",
     "workers_planned",
@@ -38,6 +42,10 @@ fn has_shared_operator_facts(node: &PlanNode) -> bool {
         || facts.disk_usage_kb.is_some()
         || facts.sort_space_kb.is_some()
         || facts.rows_removed_by_recheck.is_some()
+        || facts.rows_removed_by_filter.is_some()
+        || facts.io_read_ms.is_some()
+        || facts.io_write_ms.is_some()
+        || facts.wal_bytes.is_some()
         || facts.hash_batches.is_some()
         || facts.hash_aggregate_batches.is_some()
         || facts.workers_planned.is_some()
