@@ -20,20 +20,20 @@ impl Fixture {
         let frame = &self.original;
         let actor = &frame.rows[0];
         let context = &frame.context;
-        BlockingRequest {
-            original: RequestOrigin {
+        BlockingRequest::from_origin(
+            culprit_mysql_knowledge::activity::SOURCE,
+            RequestOrigin {
                 target: &context.target,
                 partition: &context.partition,
                 database_writable: context.database_writable,
                 observed_at: &frame.snapshot.at,
                 actor: &actor.key,
                 statement_identity: actor.statement_identity.as_ref().unwrap(),
-            }
-            .into_owned(),
-            execution: matches!(self.detail, Detail::MetadataLocks)
+            },
+            matches!(self.detail, Detail::MetadataLocks)
                 .then(|| LocalResourceReadScope::from_context(context).unwrap()),
-            detail: self.detail,
-        }
+        )
+        .unwrap()
     }
 }
 
@@ -133,16 +133,20 @@ async fn selected_native_metadata_owner_survives_both_points_eof_and_all_thirty_
         }
         let frame = observe_blocking(&mut reader).await.unwrap();
         assert_eq!(reader.query_count(), 33);
-        assert!(request.selection().original.as_origin().matches_scope(&frame.context));
+        assert!(request.selection().origin().matches_scope(&frame.activity.context));
         assert_eq!(frame.binding, FocusedRequestBinding::Matched);
         assert_eq!(frame.membership, FocusedRequestMembership::Observed);
         assert_eq!(frame.request_end, BlockingRequestState::SameStatement);
-        assert_eq!(frame.status, BlockingClosureStatus::Observed);
-        assert_eq!(frame.participants.len(), 2);
-        let holder = frame.participants.iter().find(|row| row.key.session.id == "2").unwrap();
+        assert_eq!(frame.closure.status, BlockingClosureStatus::Observed);
+        assert_eq!(frame.closure.max_participants, request.budget.max_snapshot_rows);
+        assert_eq!(frame.activity.snapshot.coverage.source, culprit_mysql_knowledge::blocking_capture::SOURCE);
+        assert_eq!(frame.activity.snapshot.native_rows, 2);
+        assert!(!frame.activity.snapshot.coverage.complete_scope);
+        assert_eq!(frame.activity.rows.len(), 2);
+        let holder = frame.activity.rows.iter().find(|row| row.key.session.id == "2").unwrap();
         assert!(holder.idle);
         assert!(!holder.statement.is_available());
-        let keys = frame.participants.into_iter().map(|row| row.key).collect();
+        let keys = frame.activity.rows.into_iter().map(|row| row.key).collect();
         let mut buffer = FrozenStream::new(TelemetryStream::ActivityObservations, keys);
         assert!(matches!(
             buffer.page(None, &request.budget).unwrap(),
@@ -196,8 +200,8 @@ async fn ended_reused_or_changed_requests_cannot_donate_later_lock_edges_or_sql_
             }
         }
         let observed = observe_blocking(&mut reader).await.unwrap();
-        assert!(observed.status.is_limited(), "{defect}");
-        assert_eq!(observed.participants.len(), 1, "{defect} must not name a different current holder or query");
+        assert!(observed.closure.status.is_limited(), "{defect}");
+        assert_eq!(observed.activity.rows.len(), 1, "{defect} must not name a different current holder or query");
         assert_eq!(reader.query_count(), 33);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
@@ -302,7 +306,7 @@ async fn source_owned_admission_binds_compiled_profile_and_refuses_a_foreign_epo
         native.connector = Arc::new(native.connector.with_profile(NativeProfile::builtin(guard, || Ok(true))));
         if admitted {
             let frame = observe_blocking(&mut native).await.unwrap();
-            assert_eq!(frame.participants.len(), 2);
+            assert_eq!(frame.activity.rows.len(), 2);
             assert!(native.verify().await.unwrap());
             assert_eq!(native.query_count(), 33);
         } else {
@@ -342,7 +346,7 @@ async fn actual_selected_reader_binds_native_index_keys_and_withholds_owner_sql_
             native.io.replies[index] = Ok(vec![row.with_fields(&[("native_member", member(version).into())])]);
         }
         let result = observe_blocking(&mut native).await.unwrap();
-        assert_eq!(result.participants.len(), 2);
+        assert_eq!(result.activity.rows.len(), 2);
         assert_eq!(native.io.queries.len(), 15);
         let selected = if version.contains("MariaDB") { Value::UInt(1) } else { Value::UInt(101) };
         for index in [6, 9] {

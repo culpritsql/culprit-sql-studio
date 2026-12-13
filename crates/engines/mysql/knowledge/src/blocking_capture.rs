@@ -2,10 +2,10 @@
 
 use crate::activity::MysqlActivityPoint;
 use culprit_model::identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership};
-use culprit_protocol::{NativeReadContext, activity::BlockingClosureStatus};
+use culprit_protocol::activity::{ActivityFrame, BlockingClosureDescription};
 
 pub const SOURCE: &str = "mysql-blocking";
-pub const MAX_NATIVE_DEPTH: u32 = 1;
+pub(crate) const MAX_NATIVE_DEPTH: u32 = 1;
 
 #[derive(Clone, Copy)]
 pub enum BlockingDetail {
@@ -13,16 +13,22 @@ pub enum BlockingDetail {
     MetadataLocks,
 }
 
+impl BlockingDetail {
+    pub fn source(self) -> &'static str {
+        match self {
+            Self::Blocking => SOURCE,
+            Self::MetadataLocks => crate::source_question::MYSQL_METADATA_LOCK_CONTEXT_SOURCE,
+        }
+    }
+}
+
 pub struct BlockingCapture {
     pub detail: BlockingDetail,
-    pub context: NativeReadContext,
-    pub at: String,
-    pub participants: Vec<MysqlActivityPoint>,
+    pub activity: ActivityFrame<MysqlActivityPoint>,
     pub binding: FocusedRequestBinding,
     pub membership: FocusedRequestMembership,
     pub request_end: BlockingRequestState,
-    pub status: BlockingClosureStatus,
-    pub limited: bool,
+    pub closure: BlockingClosureDescription,
 }
 
 #[cfg(test)]
