@@ -26,7 +26,7 @@ fn with_io<R: NativeRead + 'static>(
     port: u16,
 ) -> TaskSpaceReader<R> {
     let options = ReadOptions { budget: bounded_budget(budget), identity: IdentityDetail::Endpoint };
-    TaskSpaceReader::new(ActivityReader::new(io, options, host, port), scope)
+    TaskSpaceReader::new(ActivityReader::new(io, options, host, port), TaskSpaceRequest(scope))
 }
 
 fn platform(edition: i64, major: i64) -> Rec {

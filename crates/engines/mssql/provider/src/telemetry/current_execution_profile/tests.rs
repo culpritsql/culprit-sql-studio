@@ -10,7 +10,7 @@ use std::sync::atomic::Ordering;
 fn with_io<R: NativeRead + 'static>(io: R, focus: NativeExecutionFocus, budget: &CollectionBudget) -> Reader<R> {
     let options = ReadOptions { budget: bounded_budget(budget), identity: IdentityDetail::Endpoint };
     let reader = ActivityReader::new(io, options, "fixture.invalid".into(), 1433);
-    Reader { reader, focus, observed: false }
+    Reader::new(reader, focus)
 }
 
 #[tokio::test]
@@ -74,4 +74,17 @@ async fn cancellation_deadline_native_failure_and_unconfirmed_shutdown_publish_n
     assert_eq!(reader.close().await, SourceShutdown::Unconfirmed);
     assert!(!reader.verify().await.unwrap());
     assert_eq!(trace.closes.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn retry_failure_retires_the_completed_point_before_another_native_read() {
+    let mut io = current::io(native::replies());
+    io.inner = FakeRead::new(native::replies()).with_query_limit(15);
+    let mut reader = with_io(io, native::native_focus().await, &CollectionBudget::default());
+    reader.observe().await.unwrap();
+    assert!(reader.verify().await.unwrap());
+    assert!(reader.observe().await.is_err());
+    assert!(!reader.verify().await.unwrap());
+    assert_eq!(reader.query_count(), 15);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
