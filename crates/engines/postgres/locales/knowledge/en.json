@@ -290,6 +290,7 @@
   "support.lock_holder.postgres.logs": "{on, select, yes {log_lock_waits is on already, and logs} other {log_lock_waits then logs}} each lock wait longer than deadlock_timeout ({deadlock}) with the process holding the lock.",
   "support.lock_holder.postgres.logs_slow": "{on, select, yes {log_lock_waits is on already, and logs} other {log_lock_waits then logs}} each lock wait longer than deadlock_timeout ({deadlock}) with the process holding the lock, and log_min_duration_statement each statement slower than {threshold} (any statement, not only this one) with its duration.",
   "support.lock_holder.postgres.on_already": "Log_lock_waits is on already, and logs each lock wait longer than deadlock_timeout ({deadlock}) with the process holding the lock: the server log has the next ones, with the process holding the lock.",
+  "ui.schema_model.timescale": "TimescaleDB manages this table's partitioning, chunks, compression and policies.\nThe collected column/index metadata is not a complete recreation script.\nExport its schema with the TimescaleDB tools before recreating it.",
   "view.cleanup.metric.age": "Recorded holder age",
   "view.cleanup.metric.distance": "Transaction distance for {name}",
   "view.cleanup.metric.horizon": "Native horizon {name}",

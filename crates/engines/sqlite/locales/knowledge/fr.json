@@ -79,6 +79,7 @@
       "check.unindexed_fk.caveat.sqlite_keys": "80813908686e4c5a963b3d6855feaf7367124dcbbb6a6dd91d6c132488610433",
       "check.unstable_query.summary.sqlite": "055b867abb92b83fcfb7156e63505e968fc154f9601f4bad559f32c2dc27c410",
       "common.bring_back.sqlite": "f1c9e930043b37b84dda7f1644024798b21fd9ffcbfe51dd4384a6c49f025327",
+      "ui.schema_model.virtual_missing": "5c327710ef8740d0c2b55020fddf41fd19fb1b13b9ade58d1079a036ad7806dd",
       "view.dashboard.replication.none_sqlite": "5b718db3693abe72657d3f433c79c3cc59284e71f653600ec6836f4a7c68a676",
       "view.dashboard.waits.sqlite": "61bec10b3847e52680a985efcd98052c06a70f95cf5e48f210d022c5b6592fac",
       "view.waits.source.sqlite": "cafa80b397636cf3b9b8bb5ffe5cc63840ea2a1eefcfc80a9ebc9e214a85fa41"
@@ -162,6 +163,7 @@
   "check.unindexed_fk.caveat.sqlite_keys": "SQLite ne cherche les lignes enfants correspondantes que sur les connexions qui activent PRAGMA foreign_keys ; les requêtes qui joignent ou filtrent sur les clés ont besoin des index dans tous les cas.",
   "check.unstable_query.summary.sqlite": "Soit certaines valeurs correspondent à beaucoup plus de lignes que ce que le plan prévoit, soit certaines exécutions attendent le verrou d’écriture du fichier (jusqu’au busy_timeout de l’application). Comparez les valeurs des exécutions lentes dans le journal.",
   "common.bring_back.sqlite": "{index} a ces clés, mais SQLite ne propose que de le reconstruire ; s’il a été mis de côté parce que rien ne le lisait, les requêtes ci-dessous le liraient désormais.",
+  "ui.schema_model.virtual_missing": "La définition d’origine de la table virtuelle n’a pas été collectée. Lisez-la dans la base de données avant de la recréer.",
   "view.dashboard.replication.none_sqlite": "Un fichier SQLite n’a pas de réplicas : rien ne peut prendre de retard.",
   "view.dashboard.waits.sqlite": "SQLite ne garde aucune trace des attentes : il n’a pas de serveur, et un processus d’écriture qui doit attendre reçoit SQLITE_BUSY dans l’application.",
   "view.waits.source.sqlite": "SQLite ne conserve aucune attente"

@@ -95,6 +95,7 @@
   "provider.sqlite.catalog_section.triggers": "File catalog triggers",
   "provider.sqlite.catalog_section.view": "View",
   "provider.sqlite.catalog_section.virtual_table": "Virtual table",
+  "ui.schema_model.virtual_missing": "The virtual table's original definition was not collected. Read it from the database before recreating it.",
   "view.dashboard.replication.none_sqlite": "A SQLite file has no replicas: nothing can fall behind.",
   "view.dashboard.waits.sqlite": "SQLite keeps no record of waits: it has no server, and a writer that has to wait gets SQLITE_BUSY in the application.",
   "view.waits.source.sqlite": "SQLite keeps no waits"
