@@ -85,8 +85,8 @@
                 },
                 "batch_id": "0ae2fe228cb3da3b8ec7eae0e1b0fd74eba02717ebcee3fbb828a22bb7ce1102",
                 "record_id": "c29fb9895c042c4ca1243ce8c178f2a1fbca100e88d3777af76d62dba6138ca5",
-                "payload_sha256": "d15607c89cbceebfd4419cdd7b971179bdaf3158747bc10968f622b0434ed308",
-                "representation_version": 7,
+                "payload_sha256": "001fc90dc7522c4b3bf84773f55af08bac7abb0ef403088361c6706024c8430a",
+                "representation_version": 8,
                 "row_ordinal": 0
               },
               "target": {
