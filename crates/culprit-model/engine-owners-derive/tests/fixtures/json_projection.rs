@@ -1,7 +1,8 @@
-use culprit_core::{Engine, Roster};
+use culprit_model::{EngineId, Roster};
 
-fn main() {
-    let roster = Roster::new([Engine::Sqlite]).unwrap();
-    let projected: serde_json::Value = serde_json::json!({"engine": Engine::Mysql});
+fn project(roster: &Roster, engine: EngineId) {
+    let projected: serde_json::Value = serde_json::json!({"engine": engine});
     let _ = roster.admit_value(&projected);
 }
+
+fn main() {}
