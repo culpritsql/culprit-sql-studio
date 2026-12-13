@@ -1951,6 +1951,7 @@ dependencies = [
 name = "culprit-yugabyte-knowledge"
 version = "0.6.5"
 dependencies = [
+ "async-trait",
  "chrono",
  "culprit-check-kit",
  "culprit-model",
@@ -1960,6 +1961,7 @@ dependencies = [
  "culprit-yugabyte-portable",
  "serde",
  "serde_json",
+ "tokio",
  "ts-rs",
 ]
 
