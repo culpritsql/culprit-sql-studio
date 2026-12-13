@@ -3,8 +3,8 @@
 use std::collections::BTreeSet;
 
 use culprit_check_kit::{
-    CheckDecl, Contributed, Decision, Diagnosis, Evidence as CheckEvidence, ImpactEvidence, MetricEvidence,
-    MetricValue, Scan, ScoreBasis, Verdict, Wording, Words,
+    CheckDecl, Decision, Diagnosis, Evidence as CheckEvidence, ImpactEvidence, MetricEvidence, MetricValue, Scan,
+    ScoreBasis, Verdict, Wording, Words,
     evidence::{Requirement, complete_workload},
     share_score,
     statement_handle::Handle,
@@ -144,7 +144,6 @@ type CompilationParameters<'a> = dyn Fn(usize) -> Result<Option<String>> + Send 
 pub struct ParameterSensitiveDiagnosis<'a> {
     base: &'a SnapshotBase,
     declaration: CheckDecl,
-    application_queries: Contributed<Vec<usize>>,
     handle: fn(&QueryStat) -> Handle,
     log_threshold_ms: Option<f64>,
     parameters: Box<CompilationParameters<'a>>,
@@ -154,14 +153,13 @@ impl<'a> ParameterSensitiveDiagnosis<'a> {
     pub fn bind(
         base: &'a SnapshotBase,
         id: CheckId,
-        application_queries: Contributed<Vec<usize>>,
         handle: fn(&QueryStat) -> Handle,
         log_threshold_ms: Option<f64>,
         parameters: impl Fn(usize) -> Result<Option<String>> + Send + Sync + 'a,
     ) -> Self {
         let mut declaration = CheckDecl::new(id, Category::Queries);
         declaration.requires = &[Requirement::Observed(has_runtime_evidence)];
-        Self { base, declaration, application_queries, handle, log_threshold_ms, parameters: Box::new(parameters) }
+        Self { base, declaration, handle, log_threshold_ms, parameters: Box::new(parameters) }
     }
 }
 
@@ -176,13 +174,8 @@ impl Diagnosis for ParameterSensitiveDiagnosis<'_> {
         if !std::ptr::eq(self.base, scan.base()) {
             return Err(EngineRefusal::InvalidSource.into());
         }
-        let positions = scan.contribution(&self.application_queries)?;
         let Some(workload) = scan.base().fields().workload.as_ref() else { return Ok(Vec::new()) };
-        let candidates = positions.iter().map(|position| {
-            let query = workload.queries.get(*position).ok_or(EngineRefusal::InvalidSource)?;
-            Ok((*position, query))
-        });
-        selected_cases(workload, candidates, self.log_threshold_ms, &self.parameters)?
+        selected_cases(workload, scan.application_queries(), self.log_threshold_ms, &self.parameters)?
             .into_iter()
             .map(|case| {
                 Ok(Decision {
@@ -249,14 +242,13 @@ fn has_runtime_evidence(scan: &Scan<'_>) -> bool {
 
 fn selected_cases<'s>(
     workload: &'s Workload,
-    candidates: impl Iterator<Item = Result<(usize, &'s QueryStat)>>,
+    candidates: impl Iterator<Item = (usize, &'s QueryStat)>,
     log_threshold_ms: Option<f64>,
     compilation_parameters: impl Fn(usize) -> Result<Option<String>>,
 ) -> Result<Vec<ParameterSensitive<'s>>> {
     let slow_log = workload.kind() == Some(culprit_model::WorkloadKind::SlowLog);
     let mut cases = Vec::new();
-    for candidate in candidates {
-        let (position, query) = candidate?;
+    for (position, query) in candidates {
         let Some(shape) = plans_shape(query).or_else(|| tail_shape(query)) else { continue };
         let share = workload.statement_share(query);
         if !share.is_finite() || share < 0.01 {

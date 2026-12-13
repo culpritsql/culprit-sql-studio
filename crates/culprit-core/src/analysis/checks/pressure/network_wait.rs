@@ -28,16 +28,15 @@ check!(
     evidence = &[Evidence::Query(QueryMeasure::Waits(WaitClass::Network))],
 );
 
-pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> NetworkWaitDiagnosis {
+pub(crate) fn bind() -> NetworkWaitDiagnosis {
     NetworkWaitDiagnosis::bind(
         CheckId::parse(ID).expect("declared check ID"),
-        crate::analysis::portable::application_queries(source, scan.base()),
         crate::analysis::support::query_handle_of,
     )
 }
 
 fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> Result<Vec<Finding>> {
-    Ok(culprit_checks::analyze(scan, source.roster(), &[&bind(source, scan)])?.into_iter().map(Finding::from).collect())
+    Ok(culprit_checks::analyze(scan, source.roster(), &[&bind()])?.into_iter().map(Finding::from).collect())
 }
 
 #[cfg(test)]

@@ -16,7 +16,7 @@ fn analyze_builtins(
 ) -> Result<Vec<Finding>> {
     let deadlocks = checks::deadlocks::bind();
     let repeated = checks::queries::repeated_request::bind();
-    let regression = checks::queries::regression::bind(source, scan.base());
+    let regression = checks::queries::regression::bind();
     let portable: &[&dyn Check] = &[
         &repeated,
         &regression,
@@ -78,10 +78,6 @@ pub(crate) fn scan_origin(source: ResolvedSnapshot<'_>, base: &SnapshotBase) -> 
         database: fields.identity.clone(),
         taken_at: fields.taken_at.clone(),
     }
-}
-
-pub(crate) fn application_queries(source: ResolvedSnapshot<'_>, base: &SnapshotBase) -> Contributed<Vec<usize>> {
-    Contributed::new(scan_origin(source, base), application_query_positions(source))
 }
 
 pub(crate) fn application_query_positions(source: ResolvedSnapshot<'_>) -> Vec<usize> {
@@ -150,12 +146,12 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
         Box::new(index_health::bind(source, scan.base())?),
         Box::new(maintenance::stale_stats::bind(source, inputs.base())),
         Box::new(checks::tuning::query_family::bind(source, inputs.base())),
-        Box::new(checks::queries::temp_spill::bind(source, scan)),
+        Box::new(checks::queries::temp_spill::bind()),
         Box::new(checks::queries::heavy_query::bind(source, scan.base())),
         Box::new(checks::queries::chatty_query::bind(source, scan.base())),
         Box::new(checks::queries::plan_warnings::bind(source, scan.base())),
         Box::new(checks::queries::unstable_query::bind(source, scan.base())),
-        Box::new(checks::pressure::network_wait::bind(source, scan)),
+        Box::new(checks::pressure::network_wait::bind()),
         Box::new(checks::pressure::held_cleanup::bind(source, scan.base())?),
         Box::new(checks::signals::operational_errors::bind(source, scan.base())),
         Box::new(checks::signals::connection_churn::bind(source, scan.base())),
