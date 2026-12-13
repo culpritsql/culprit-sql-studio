@@ -42,13 +42,11 @@ impl<'a> TableMemoryRead<'a> {
     }
 
     pub fn contains(&self, point: &MssqlTableMemory) -> bool {
-        point.fits_original(&self.context, self.target, self.metadata)
+        self.coverage.admits_row() && point.fits_original(&self.context, self.target, self.metadata)
     }
 
     pub fn explain(self, point: Option<&MssqlTableMemory>, read_complete: bool) -> Result<TableMemoryReport> {
-        if point.is_some_and(|point| {
-            !self.contains(point) || !matches!(self.coverage.state, SourceState::Collected | SourceState::Partial)
-        }) {
+        if point.is_some_and(|point| !self.contains(point)) {
             return Err(locate_error!(invalid()));
         }
         let Self { context, target, metadata, coverage } = self;

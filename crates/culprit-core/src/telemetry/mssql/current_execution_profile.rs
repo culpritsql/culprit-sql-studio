@@ -1,8 +1,6 @@
 //! Bind the owner-defined operator and thread point to its authenticated host activity capture.
-use super::{CollectionDescription, SnapshotDataset};
-use crate::telemetry::NativeDataset;
-use crate::telemetry::{ActivityRequestFocus, SnapshotCaptureHeader, SourceObservation, SourceReadQuestion};
-use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
+use crate::telemetry::{ActivityRequestFocus, CollectionDescription, SourceReadQuestion};
+use culprit_mssql_portable::capture::MssqlQuestion;
 
 pub type MssqlCurrentExecutionProfilePoint =
     culprit_mssql::request_work::execution_profile::MssqlCurrentExecutionProfilePoint<ActivityRequestFocus>;
@@ -11,22 +9,15 @@ pub fn execution_profile_fits_source(
     point: &MssqlCurrentExecutionProfilePoint,
     source: &CollectionDescription,
 ) -> bool {
-    let SourceObservation::Snapshot {
-        snapshot,
-        header: Some(SnapshotCaptureHeader::SourceRead(header)),
-        scope: Some(_),
-    } = &source.observation
-    else {
-        return false;
-    };
-    point.is_valid()
-        && source.observation.source_read_question()
-            == Some(SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile))
-        && header.execution.as_ref() == &point.context
-        && source.target == point.context.target
-        && snapshot.dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentExecutionProfile))
-        && snapshot.records == 1
-        && source.source == crate::source_id::CURRENT_EXECUTION_PROFILE
+    source.bound_read_snapshot(SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile)).is_some_and(
+        |(snapshot, header)| {
+            snapshot.records == 1
+                && source.source == crate::source_id::CURRENT_EXECUTION_PROFILE
+                && source.target == point.context.target
+                && header.execution.as_ref() == &point.context
+                && point.is_valid()
+        },
+    )
 }
 
 #[cfg(test)]
