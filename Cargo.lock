@@ -1208,7 +1208,6 @@ dependencies = [
  "async-trait",
  "chrono",
  "culprit-auth",
- "culprit-core",
  "culprit-model",
  "culprit-portable-roster",
  "serde",
@@ -1721,7 +1720,6 @@ dependencies = [
 name = "culprit-querylog"
 version = "0.6.5"
 dependencies = [
- "culprit-core",
  "culprit-model",
  "culprit-portable-roster",
  "serde_json",

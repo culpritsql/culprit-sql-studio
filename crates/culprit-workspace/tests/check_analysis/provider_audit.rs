@@ -1,6 +1,7 @@
 use culprit_core::SnapshotDraft as Snapshot;
-use culprit_core::operations::*;
+use culprit_core::operations::SpaceUsage;
 use culprit_model::reports::dashboard::{TileKey, TileStatus};
+use culprit_model::workload::LoggedFailure;
 use culprit_model::{
     CollectorNote, EngineId, FileKind, check_evidence::CheckStatus, finding::Actionability, resources::FileScope,
 };

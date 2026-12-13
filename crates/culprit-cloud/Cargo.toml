@@ -13,7 +13,6 @@ doctest = false
 culprit-model = { path = "../culprit-model", default-features = false }
 culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false }
 culprit-auth.workspace = true
-culprit-core.workspace = true
 async-trait.workspace = true
 chrono.workspace = true
 serde.workspace = true

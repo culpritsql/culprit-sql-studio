@@ -1305,7 +1305,7 @@ fn storage_connections_replication_failures_and_statistics_say_what_they_said() 
     let mut s = sqlite.clone();
     s.clear_log_failures();
     out.push(said(s.clone(), TileKey::Failures));
-    s.push_log_failure(culprit_core::operations::LoggedFailure {
+    s.push_log_failure(culprit_model::workload::LoggedFailure {
         query_id: "q1".into(),
         statement: "UPDATE orders SET status = ? WHERE id = ?".into(),
         code: "SQLITE_BUSY".into(),

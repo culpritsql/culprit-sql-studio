@@ -112,7 +112,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     ConnectionOutcomeObservation NativeReplicationSample MeasurementValue CounterNature NativeCounterSample NativeCounterSet CounterRatioGap CounterRatioIssue CounterRatioKind CounterRatioSupport NativeCounterRatio
     CounterUnit
     EngineFacts ProductFacts ServerInfo EngineAbilities Ability Capability MissingCapability
-    CapabilityAction Platform CloudProvider ConnectionSecurityMode ConnectionSecuritySpec
+    CapabilityAction Platform CloudProvider ConnectionSecurityMode ConnectionSecuritySpec ConnectionReview ReviewedTlsMode
     BlockingRequestState FocusedRequestBinding FocusedRequestMembership
     SessionAction SessionIdFormat SessionLifecycle IndexState MaintenanceKind StatementMaintenance PartitionTail ConstraintValidation
     CleanupEvidence StatisticsFreshness EvidencePresentation Refusal Connect WaitSampling PlanningStep
@@ -122,7 +122,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     NativeIdentity NativePlanIdentity NativeQueryIdentity ScanReference SharedResourceIdentity SharedResourceKind
     Error ErrorCode ErrorDetail NamedRule StatementProblem LexError OutboxProblem DeliveryProblem CollectionStop
     CheckId ConnectionName FindingId MetricKey SourceId StoreKind Comparison ComparisonReason MeasurementContext
-    MeasurementPeriod MeasurementSource ObservationWindow ResetMarker SourceContinuity TelemetryInterval WorkloadKind
+    MeasurementPeriod MeasurementSource ObservationWindow ResetMarker SourceContinuity TelemetryInterval WorkloadKind LoggedFailure
     CountBaseline SizeBaseline Counter AuthKind Environment ScanRequestSummary PopulationIntent RedactionToken SensitiveValue ComponentVersion
     NativeCatalogCounters NativeCatalogDefinition CatalogExpression PartitionExpiryFacts StatisticsInfo ColumnInfo ForeignKey MissingIndex Setting QueryFamily ConstraintIssue ColumnHistogram
     ConstraintKind RequestEvidence NodeProgress NodeState Timeline TimelineSource NoRemoteReads PlanVariant QueryTrend Spread

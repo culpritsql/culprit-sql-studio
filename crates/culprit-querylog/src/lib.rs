@@ -16,10 +16,9 @@ mod formats;
 
 use std::collections::HashMap;
 
-use culprit_core::{QueryStat, Workload};
 use culprit_model::dialect::grammar::GrammarProfile;
 use culprit_model::sql::fingerprint::{fingerprint_for_grammar, id};
-use culprit_model::workload::StatementOrigin;
+use culprit_model::workload::{LoggedFailure, QueryStat, StatementOrigin, Workload};
 
 pub use formats::formats;
 
@@ -109,7 +108,7 @@ pub struct Aggregator {
     last: Option<Moment>,
     entries: u64,
     total_ms: f64,
-    failures: HashMap<(String, String), culprit_core::operations::LoggedFailure>,
+    failures: HashMap<(String, String), LoggedFailure>,
 }
 
 struct Shape {
@@ -174,15 +173,13 @@ impl Aggregator {
             && let Some(code) = entry.error_code
         {
             let at = entry.at.filter(|a| a.zoned).map(|a| culprit_model::format::iso_from_epoch(a.epoch));
-            let failure = self.failures.entry((print.key.clone(), code.into())).or_insert_with(|| {
-                culprit_core::operations::LoggedFailure {
-                    query_id: id(&print.key),
-                    statement: print.display.clone(),
-                    code: code.into(),
-                    count: 0.0,
-                    first_at: at.clone(),
-                    last_at: at.clone(),
-                }
+            let failure = self.failures.entry((print.key.clone(), code.into())).or_insert_with(|| LoggedFailure {
+                query_id: id(&print.key),
+                statement: print.display.clone(),
+                code: code.into(),
+                count: 0.0,
+                first_at: at.clone(),
+                last_at: at.clone(),
             });
             failure.count += 1.0;
             if let Some(at) = at {
@@ -290,7 +287,7 @@ impl Aggregator {
         before - self.entries
     }
 
-    pub fn failures(&self) -> Vec<culprit_core::operations::LoggedFailure> {
+    pub fn failures(&self) -> Vec<LoggedFailure> {
         let mut failures: Vec<_> = self.failures.values().cloned().collect();
         failures.sort_by(|a, b| (&a.query_id, &a.code).cmp(&(&b.query_id, &b.code)));
         failures
@@ -299,7 +296,10 @@ impl Aggregator {
     /// The workload of a log in `format` ("Rails"): every shape's runs and time, the `top` heaviest kept as statements
     /// (the rest count in the totals). Its period is what the log's timestamps span, dated only when they say their
     /// zone; without timestamps it is unknown, so shares hold and rates aren't claimed.
-    pub fn workload(self, format: &str, top: usize) -> Workload {
+    ///
+    /// The caller chooses its native evidence types. A log contributes no plans, costs,
+    /// variants or waits. A provider can attach that evidence after admission.
+    pub fn workload<P, C, V, W>(self, format: &str, top: usize) -> Workload<P, C, V, W> {
         let iso = |m: Option<Moment>| m.filter(|m| m.zoned).map(|m| culprit_model::format::iso_from_epoch(m.epoch));
         let span_hours = match (self.first, self.last) {
             (Some(a), Some(b)) if b.epoch > a.epoch => Some((b.epoch - a.epoch) / 3600.0),
@@ -480,7 +480,7 @@ mod budget_tests {
             assert_eq!(a.entries(), 2);
             // Filtering a shared log must also leave finite totals.
             a.retain(|_| true);
-            let workload = a.workload("test", 10);
+            let workload: Workload = a.workload("test", 10);
             assert!(workload.total_time_ms.is_finite());
             assert_eq!(workload.total_executions, 2.0);
             let json = serde_json::to_vec(&workload).unwrap();
@@ -495,7 +495,7 @@ mod budget_tests {
             a.add(&Entry { sql: "SELECT * FROM items".into(), ms, ..Default::default() });
         }
         assert!(!a.limited());
-        let w = a.workload("test", 10);
+        let w: Workload = a.workload("test", 10);
         let stddev = w.queries[0].stddev_time_ms.unwrap();
         assert!((stddev / 1e200 - 1.0).abs() < 1e-12);
         let json = serde_json::to_vec(&w).unwrap();
@@ -509,7 +509,7 @@ mod budget_tests {
             a.add(&Entry { sql: format!("SELECT * FROM t_{i}"), ms: 1.0, ..Default::default() });
         }
         assert!(a.limited());
-        let w = a.workload("test", usize::MAX);
+        let w: Workload = a.workload("test", usize::MAX);
         assert_eq!(w.query_count, MAX_SHAPES as f64);
         assert_eq!(w.total_executions, MAX_SHAPES as f64);
         let mut a = Aggregator::with_grammar(sqlite_grammar());
@@ -549,7 +549,7 @@ mod budget_tests {
         }
         assert_eq!(a.request_ids, MAX_REQUEST_IDS);
         assert!(!a.limited(), "timing totals still cover all calls");
-        let w = a.workload("test", 10);
+        let w: Workload = a.workload("test", 10);
         assert_eq!(w.total_executions, 70_000.0);
         assert!(w.queries.iter().any(|q| q.requests.as_ref().unwrap().sample_truncated));
     }

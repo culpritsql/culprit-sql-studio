@@ -5,7 +5,7 @@
 use culprit_portable_roster::engine_ids;
 use std::collections::BTreeMap;
 
-use culprit_core::connection_security::ConnectionReview;
+use culprit_model::connection_security::ConnectionReview;
 use culprit_model::{
     AuthKind, EngineId, Environment,
     error::{Error, Result},

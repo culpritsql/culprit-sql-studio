@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 
 use super::{
-    EngineFact, IndexUsageScope, LoggedFailure, MssqlFact, MysqlFact, Observation, ObservationBody, OperationalCounter,
-    PostgresFact, SequenceCapacity, SpaceUsage,
+    EngineFact, IndexUsageScope, MssqlFact, MysqlFact, Observation, ObservationBody, OperationalCounter, PostgresFact,
+    SequenceCapacity, SpaceUsage,
 };
 use culprit_clickhouse_knowledge::evidence::ClickhouseFact;
 use culprit_sqlite_knowledge::evidence::SqliteFact;
@@ -10,6 +10,7 @@ use culprit_yugabyte_knowledge::evidence::YugabyteFact;
 
 use crate::telemetry::RecordedOperationalRead;
 use culprit_model::resources::OperationalCounterKind;
+use culprit_model::workload::LoggedFailure;
 use culprit_model::{FileKind, resources::FileScope};
 use culprit_mysql_knowledge::galera::ClusterHealth;
 use culprit_postgres_knowledge::maintenance::FreezeAge;

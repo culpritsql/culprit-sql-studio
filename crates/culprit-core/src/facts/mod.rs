@@ -36,9 +36,10 @@ use yugabyte::YugabyteEnvelope;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::operations::{IndexUsageScope, LoggedFailure, SpaceUsage};
+use crate::operations::{IndexUsageScope, SpaceUsage};
 use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot};
 use culprit_model::resources::{OperationalCounter, SequenceCapacity};
+use culprit_model::workload::LoggedFailure;
 use culprit_mysql_knowledge::galera::ClusterHealth;
 use culprit_postgres_knowledge::maintenance::FreezeAge;
 use culprit_protocol::DefinitionReference;

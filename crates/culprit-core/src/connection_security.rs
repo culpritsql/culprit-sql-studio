@@ -5,7 +5,6 @@ use ts_rs::TS;
 
 mod review;
 pub(crate) mod route;
-pub use review::{ConnectionReview, ReviewedTlsMode};
 pub use route::ConnectionSecuritySpecExt;
 
 #[cfg(test)]

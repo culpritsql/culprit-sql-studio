@@ -54,7 +54,7 @@ CompilationAdmissionMembership.ts CompilationAdmissionReport.ts
 CompilationSnapshot.ts
 CompilerAdmissionSnapshot.ts
 Confidence.ts
-ConnectionOutcomeSnapshot.ts ConnectionReview.ts
+ConnectionOutcomeSnapshot.ts
 ConnectionSecurity.ts ConnectionSecurityInfo.ts ContentionBaseline.ts
 CurrentExecutionPrerequisite.ts
 CurrentExecutionProfileAnswer.ts CurrentExecutionProfileReport.ts
@@ -97,7 +97,7 @@ JobExecution.ts JobExecutionDiagnostics.ts JobExecutionEvent.ts
 JobExecutionIdentity.ts
 JobExecutionProjection.ts JobExecutionReference.ts
 JobExecutionTime.ts JobsReport.ts LiveState.ts LocalCaptureAnalysisKind.ts
-LogRateGovernanceReason.ts LoggedFailure.ts MaintenanceBlockingReport.ts
+LogRateGovernanceReason.ts MaintenanceBlockingReport.ts
 MaintenanceProgressEntry.ts MaintenanceProgressReport.ts
 MetadataQueueCandidate.ts MetadataQueueCascade.ts
 MetadataQueueEvidence.ts
@@ -170,7 +170,7 @@ ResourceDiscoveryRequest.ts
 ResourceMeasurement.ts ResourceSample.ts ResourceSampleRecord.ts
 RetainedActualPlan.ts
 RetainedFailureReport.ts
-ReviewedTlsMode.ts RunsSaid.ts RuntimeDistribution.ts
+RunsSaid.ts RuntimeDistribution.ts
 RuntimeDistributionIssue.ts RuntimeDistributionOrigin.ts
 RuntimeDuration.ts RuntimeHistogramBucket.ts
 RuntimePopulation.ts RuntimePopulationCatalog.ts

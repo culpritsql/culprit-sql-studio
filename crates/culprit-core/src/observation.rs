@@ -13,10 +13,11 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::facts::EngineFact;
-use crate::operations::{IndexUsageScope, LoggedFailure, SpaceUsage};
+use crate::operations::{IndexUsageScope, SpaceUsage};
 use crate::telemetry::{DiagnosticRevision, SnapshotDataset, StatementCounterSnapshot};
 use crate::{RecordedProviderAcquisition, RecordedSourceAcquisition};
 use culprit_model::resources::{OperationalCounter, SequenceCapacity};
+use culprit_model::workload::LoggedFailure;
 use culprit_model::{
     MeasurementScope, coverage::SourceOutcome, error::Result, posture::PostureSnapshot, resources::FileScope,
 };

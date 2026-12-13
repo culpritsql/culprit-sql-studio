@@ -1,6 +1,7 @@
 use super::*;
 use crate::{Workspace, store::Store};
-use culprit_core::{ResolvedConnection, connection_security::ReviewedTlsMode};
+use culprit_core::ResolvedConnection;
+use culprit_model::connection_security::ReviewedTlsMode;
 use culprit_model::error::ErrorCode;
 use culprit_model::{AuthKind, Environment};
 use culprit_protocol::connection::ConnectionSpec;
@@ -34,11 +35,7 @@ fn import_and_read(ws: &Workspace, candidate: &ImportCandidate, alias: &str) -> 
     let spec = stored.spec();
     let owner = ws.roster().require(&stored.engine).unwrap();
     let admitted = ResolvedConnection::open(&spec, owner).unwrap();
-    assert_eq!(
-        review,
-        &ConnectionReview::from_preview_in(admitted, imported_mode, review.source_tls_not_imported).unwrap(),
-        "{alias}"
-    );
+    assert_eq!(review, &admitted.review(imported_mode, review.source_tls_not_imported).unwrap(), "{alias}");
     #[cfg(all(feature = "connection-tls-tests", debug_assertions))]
     if let ReviewedTlsMode::Explicit { id, .. } | ReviewedTlsMode::Default { id, .. } = &review.tls_mode {
         assert_eq!(crate::connection::native_tls_mode(&stored.spec()), id, "{alias}");

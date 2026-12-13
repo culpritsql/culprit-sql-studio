@@ -1,4 +1,5 @@
 use super::{AuthKind, ConnectionSecurity, ConnectionSpec};
+use culprit_model::connection_security::ReviewedTlsMode;
 use culprit_model::{EngineId, Environment, error::Error, t};
 use std::collections::BTreeMap;
 
@@ -320,12 +321,10 @@ fn explicit_settings_replace_all_aliases_and_preserve_unrelated_options() {
     let described = crate::test_support::connection(&roster, &agreeing).connection_security().unwrap().unwrap();
     assert_eq!(described.settings.mode.as_deref(), Some("VERIFY_IDENTITY"));
     assert_eq!(described.settings.ca_certificate.as_deref(), Some("/test/ca.pem"));
-    let reviewed =
-        super::ConnectionReview::from_preview_in(crate::test_support::connection(&roster, &agreeing), true, false)
-            .unwrap();
+    let reviewed = crate::test_support::connection(&roster, &agreeing).review(true, false).unwrap();
     assert_eq!(
         reviewed.tls_mode,
-        super::ReviewedTlsMode::Explicit {
+        ReviewedTlsMode::Explicit {
             id: "VERIFY_IDENTITY".into(),
             label_key: "ui.connection_security.mode.verify_identity".into(),
         }
@@ -467,11 +466,7 @@ fn imported_trust_flags_use_the_same_boolean_semantics_as_the_driver() {
             Some(true),
             "{value}"
         );
-        assert_eq!(
-            super::ConnectionReview::from_preview_in(admitted, false, false).unwrap().trust_server_certificate,
-            Some(true),
-            "{value}"
-        );
+        assert_eq!(admitted.review(false, false).unwrap().trust_server_certificate, Some(true), "{value}");
     }
     for value in ["false", "no", "0", "off"] {
         connection.options.insert("trustServerCertificate".into(), value.into());
@@ -483,11 +478,7 @@ fn imported_trust_flags_use_the_same_boolean_semantics_as_the_driver() {
             Some(false),
             "{value}"
         );
-        assert_eq!(
-            super::ConnectionReview::from_preview_in(admitted, false, false).unwrap().trust_server_certificate,
-            Some(false),
-            "{value}"
-        );
+        assert_eq!(admitted.review(false, false).unwrap().trust_server_certificate, Some(false), "{value}");
     }
     for value in ["mandatory", "strict", "unsupported", ""] {
         connection.options.insert("trustServerCertificate".into(), value.into());
@@ -510,7 +501,7 @@ fn imported_trust_flags_use_the_same_boolean_semantics_as_the_driver() {
             "{value}"
         );
         assert_eq!(
-            super::ConnectionReview::from_preview_in(admitted, false, false).unwrap_err().code,
+            admitted.review(false, false).unwrap_err().code,
             culprit_model::error::ErrorCode::InvalidInput,
             "{value}"
         );
@@ -533,9 +524,9 @@ fn imported_trust_flags_use_the_same_boolean_semantics_as_the_driver() {
         let admitted = crate::test_support::connection(&roster, &connection);
         assert_eq!(admitted.connection_security().unwrap().unwrap().effective_mode, canonical, "encrypt={raw}");
         assert!(admitted.validate_security().is_ok(), "encrypt={raw}");
-        let review = super::ConnectionReview::from_preview_in(admitted, true, false).unwrap();
+        let review = admitted.review(true, false).unwrap();
         assert!(
-            matches!(&review.tls_mode, super::ReviewedTlsMode::Explicit { id, .. } if id == canonical),
+            matches!(&review.tls_mode, ReviewedTlsMode::Explicit { id, .. } if id == canonical),
             "encrypt={raw}: {:?}",
             review.tls_mode
         );
@@ -826,7 +817,7 @@ fn option_map_conflicts_invalid_booleans_and_declared_aliases_are_refused_across
         culprit_model::error::ErrorCode::InvalidInput
     );
 
-    // 4. describe_connection_security and ConnectionReview::from_preview_in return typed conflicts on disagreeing aliases.
+    // 4. describe_connection_security and ResolvedConnection::review return typed conflicts on disagreeing aliases.
     let mut conflicting_pg = spec(culprit_portable_roster::engine_ids::POSTGRES);
     conflicting_pg.options.insert("sslmode".into(), "verify-full".into());
     conflicting_pg.options.insert("ssl-mode".into(), "disable".into());
@@ -840,12 +831,9 @@ fn option_map_conflicts_invalid_booleans_and_declared_aliases_are_refused_across
     assert!(described_json.contains("sslmode"), "{described_json}");
     assert!(!described_json.contains("verify-full") && !described_json.contains("disable"), "{described_json}");
 
-    let review_err = super::ConnectionReview::from_preview_in(
-        crate::test_support::connection(&roster, &conflicting_pg),
-        true,
-        false,
-    )
-    .expect_err("conflicting mode aliases must return a typed conflict in ConnectionReview");
+    let review_err = crate::test_support::connection(&roster, &conflicting_pg)
+        .review(true, false)
+        .expect_err("conflicting mode aliases must return a typed conflict in ConnectionReview");
     assert_eq!(review_err.code, culprit_model::error::ErrorCode::InvalidInput);
     let review_json = serde_json::to_string(&review_err).unwrap();
     assert!(review_json.contains("sslmode"), "{review_json}");
@@ -858,12 +846,7 @@ fn option_map_conflicts_invalid_booleans_and_declared_aliases_are_refused_across
     conflicting_ca.options.insert("sslca".into(), "/CANARY_CA_2.pem".into());
     for err in [
         crate::test_support::connection(&roster, &conflicting_ca).connection_security().unwrap_err(),
-        super::ConnectionReview::from_preview_in(
-            crate::test_support::connection(&roster, &conflicting_ca),
-            true,
-            false,
-        )
-        .unwrap_err(),
+        crate::test_support::connection(&roster, &conflicting_ca).review(true, false).unwrap_err(),
     ] {
         assert_eq!(err.code, culprit_model::error::ErrorCode::InvalidInput);
         let serialized = serde_json::to_string(&err).unwrap();
@@ -1029,11 +1012,7 @@ fn option_map_refuses_undeclared_foreign_and_ignored_driver_keys_across_all_engi
                 "connection_security",
                 admitted.connection_security().expect_err(&format!("{engine} connection_security {key}")),
             ),
-            (
-                "ConnectionReview",
-                super::ConnectionReview::from_preview_in(admitted, false, false)
-                    .expect_err(&format!("{engine} ConnectionReview {key}")),
-            ),
+            ("ConnectionReview", admitted.review(false, false).expect_err(&format!("{engine} ConnectionReview {key}"))),
         ] {
             assert_eq!(err.code, culprit_model::error::ErrorCode::InvalidInput, "{engine} {surface} {key}");
             let serialized = serde_json::to_string(&err).unwrap();
@@ -1072,7 +1051,8 @@ fn describe_and_review_enforce_strict_booleans_raw_modes_and_refuse_empty_option
             .validate_security()
             .expect_err(&format!("validate_security must refuse invalid trustServerCertificate={invalid:?}"));
         assert_eq!(val_err.code, culprit_model::error::ErrorCode::InvalidInput, "validate {invalid:?}");
-        let rev_err = super::ConnectionReview::from_preview_in(admitted, false, false)
+        let rev_err = admitted
+            .review(false, false)
             .expect_err(&format!("ConnectionReview must refuse invalid trustServerCertificate={invalid:?}"));
         assert_eq!(rev_err.code, culprit_model::error::ErrorCode::InvalidInput, "review {invalid:?}");
     }
@@ -1081,15 +1061,12 @@ fn describe_and_review_enforce_strict_booleans_raw_modes_and_refuse_empty_option
     // agreeing raw aliases never conflict, and unrecognized modes are refused.
     let mut mysql_raw_weaker = spec(culprit_portable_roster::engine_ids::MYSQL);
     mysql_raw_weaker.options.insert("ssl-mode".into(), "require".into());
-    let review = super::ConnectionReview::from_preview_in(
-        crate::test_support::connection(&roster, &mysql_raw_weaker),
-        true,
-        false,
-    )
-    .expect("MySQL raw alias `require` must resolve in ConnectionReview");
+    let review = crate::test_support::connection(&roster, &mysql_raw_weaker)
+        .review(true, false)
+        .expect("MySQL raw alias `require` must resolve in ConnectionReview");
     assert!(review.weaker_than_default, "MySQL ssl-mode=require is weaker than VERIFY_IDENTITY");
     assert!(
-        matches!(&review.tls_mode, super::ReviewedTlsMode::Explicit { id, .. } if id == "REQUIRED"),
+        matches!(&review.tls_mode, ReviewedTlsMode::Explicit { id, .. } if id == "REQUIRED"),
         "{:?}",
         review.tls_mode
     );
@@ -1097,15 +1074,12 @@ fn describe_and_review_enforce_strict_booleans_raw_modes_and_refuse_empty_option
     for raw_off in ["0", "no"] {
         let mut mssql_raw_off = spec(culprit_portable_roster::engine_ids::MSSQL);
         mssql_raw_off.options.insert("encrypt".into(), raw_off.into());
-        let review = super::ConnectionReview::from_preview_in(
-            crate::test_support::connection(&roster, &mssql_raw_off),
-            true,
-            false,
-        )
-        .expect("MSSQL raw alias must resolve in ConnectionReview");
+        let review = crate::test_support::connection(&roster, &mssql_raw_off)
+            .review(true, false)
+            .expect("MSSQL raw alias must resolve in ConnectionReview");
         assert!(review.weaker_than_default, "MSSQL encrypt={raw_off} is weaker than true");
         assert!(
-            matches!(&review.tls_mode, super::ReviewedTlsMode::Explicit { id, .. } if id == "false"),
+            matches!(&review.tls_mode, ReviewedTlsMode::Explicit { id, .. } if id == "false"),
             "{:?}",
             review.tls_mode
         );
@@ -1115,31 +1089,25 @@ fn describe_and_review_enforce_strict_booleans_raw_modes_and_refuse_empty_option
     let mut mssql_agreeing = spec(culprit_portable_roster::engine_ids::MSSQL);
     mssql_agreeing.options.insert("encrypt".into(), "0".into());
     mssql_agreeing.options.insert("Encrypt".into(), "false".into());
-    let review = super::ConnectionReview::from_preview_in(
-        crate::test_support::connection(&roster, &mssql_agreeing),
-        true,
-        false,
-    )
-    .expect("MSSQL agreeing raw aliases 0 and false must not conflict");
+    let review = crate::test_support::connection(&roster, &mssql_agreeing)
+        .review(true, false)
+        .expect("MSSQL agreeing raw aliases 0 and false must not conflict");
     assert!(review.weaker_than_default);
 
     let mut mysql_agreeing = spec(culprit_portable_roster::engine_ids::MYSQL);
     mysql_agreeing.options.insert("ssl-mode".into(), "require".into());
     mysql_agreeing.options.insert("sslmode".into(), "REQUIRED".into());
-    let review = super::ConnectionReview::from_preview_in(
-        crate::test_support::connection(&roster, &mysql_agreeing),
-        true,
-        false,
-    )
-    .expect("MySQL agreeing raw aliases require and REQUIRED must not conflict");
+    let review = crate::test_support::connection(&roster, &mysql_agreeing)
+        .review(true, false)
+        .expect("MySQL agreeing raw aliases require and REQUIRED must not conflict");
     assert!(review.weaker_than_default);
 
     // Single unrecognized mode is refused in ConnectionReview (never falls back to Default).
     let mut bogus_mode = spec(culprit_portable_roster::engine_ids::POSTGRES);
     bogus_mode.options.insert("sslmode".into(), "CANARY_BOGUS_MODE".into());
-    let err =
-        super::ConnectionReview::from_preview_in(crate::test_support::connection(&roster, &bogus_mode), false, false)
-            .expect_err("unrecognized mode must be refused in ConnectionReview");
+    let err = crate::test_support::connection(&roster, &bogus_mode)
+        .review(false, false)
+        .expect_err("unrecognized mode must be refused in ConnectionReview");
     assert_eq!(err.code, culprit_model::error::ErrorCode::InvalidInput);
     assert!(!serde_json::to_string(&err).unwrap().contains("CANARY_BOGUS_MODE"));
 
@@ -1186,9 +1154,7 @@ fn describe_and_review_enforce_strict_booleans_raw_modes_and_refuse_empty_option
             "{label} connection_security"
         );
         assert_eq!(
-            super::ConnectionReview::from_preview_in(admitted, false, false)
-                .expect_err(&format!("{label}: ConnectionReview must refuse"))
-                .code,
+            admitted.review(false, false).expect_err(&format!("{label}: ConnectionReview must refuse")).code,
             culprit_model::error::ErrorCode::InvalidInput,
             "{label} ConnectionReview"
         );
@@ -1371,9 +1337,9 @@ fn review_resolves_spaced_application_intent_alias_and_refuses_blank_connection_
     for (key, value) in [("application intent", "ReadOnly"), ("Application Intent", " ReadOnly ")] {
         let mut s = spec(culprit_portable_roster::engine_ids::MSSQL);
         s.options.insert(key.into(), value.into());
-        let review =
-            super::ConnectionReview::from_preview_in(crate::test_support::connection(&roster, &s), false, false)
-                .expect("declared spaced application-intent alias must be accepted");
+        let review = crate::test_support::connection(&roster, &s)
+            .review(false, false)
+            .expect("declared spaced application-intent alias must be accepted");
         assert_eq!(
             review.application_intent.as_deref(),
             Some("ReadOnly"),
@@ -1393,8 +1359,8 @@ fn review_resolves_spaced_application_intent_alias_and_refuses_blank_connection_
         let admitted = crate::test_support::connection(&roster, &s);
         let val_err = admitted.validate_security().expect_err(&format!("{engine} must refuse blank `{key}`"));
         assert_eq!(val_err.code, culprit_model::error::ErrorCode::InvalidInput, "{engine} {key}");
-        let rev_err = super::ConnectionReview::from_preview_in(admitted, false, false)
-            .expect_err(&format!("{engine} ConnectionReview must refuse blank `{key}`"));
+        let rev_err =
+            admitted.review(false, false).expect_err(&format!("{engine} ConnectionReview must refuse blank `{key}`"));
         assert_eq!(rev_err.code, culprit_model::error::ErrorCode::InvalidInput, "{engine} review {key}");
     }
 }

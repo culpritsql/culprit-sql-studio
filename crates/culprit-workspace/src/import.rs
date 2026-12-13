@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use culprit_core::ResolvedConnection;
-use culprit_core::connection_security::ConnectionReview;
+use culprit_model::connection_security::ConnectionReview;
 use culprit_model::{
     AuthKind, EngineId, Environment,
     error::{Error, Result},
@@ -1356,11 +1356,7 @@ fn prepare_with_tls(
     let mut spec = stored.spec();
     let policy = tls.apply_for_profile(&mut spec, admitted.spec());
     stored.options = spec.options.clone();
-    let review = ConnectionReview::from_preview_in(
-        ResolvedConnection::open(&spec, admitted)?,
-        policy.imported_mode,
-        policy.omitted,
-    )?;
+    let review = ResolvedConnection::open(&spec, admitted)?.review(policy.imported_mode, policy.omitted)?;
     Ok((stored, review))
 }
 

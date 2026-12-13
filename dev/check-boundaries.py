@@ -137,7 +137,7 @@ ALL_FEATURES = object()
 
 FINAL_SERVICES = COLLECTION_HOSTS | {"culprit-evidence", "culprit-checks", "culprit-synthesis", "culprit-warehouse"}
 FINAL_LOWER = {"culprit-http", "culprit-process", "culprit-read", "culprit-admission", "culprit-auth", "culprit-check-kit", "culprit-protocol"} | AUTHENTICATION
-FINAL_ROOTS = FINAL_SERVICES | FINAL_LOWER
+FINAL_ROOTS = FINAL_SERVICES | FINAL_LOWER | CLOUD | {"culprit-querylog"}
 ISOLATED_PROVIDERS = {
     "culprit-clickhouse-provider": {
         "culprit-clickhouse-knowledge", "culprit-clickhouse-portable",
@@ -276,7 +276,9 @@ def default_rules():
     )
     rules["culprit-collector"] = collector_forbidden | {"culprit-collector-host"}
     rules["culprit-collector-host"] = collector_forbidden
-    rules["culprit-cloud"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis
+    discovery_forbidden = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis | {"culprit-core"}
+    rules["culprit-cloud"] = discovery_forbidden
+    rules["culprit-querylog"] = discovery_forbidden | CLOUD | {"culprit-auth", "culprit-process", "process-wrap"}
     rules["culprit-evidence"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES | {"culprit-auth", "culprit-http", "culprit-process", "process-wrap"} | lower_than_synthesis
     notify_forbidden = (FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | LOCAL_DATABASE_FILES | DATABASE_DRIVERS |
                         {"culprit-evidence", "culprit-checks", "culprit-http", "culprit-process", "process-wrap", "ureq", "reqwest", "hyper", "roxmltree"} | lower_than_synthesis)

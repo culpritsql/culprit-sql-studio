@@ -30,6 +30,18 @@ pub use statement_distribution::StatementRuntimeDistribution;
 pub use temporary_work::StatementTemporaryWork;
 pub use values::*;
 
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct LoggedFailure {
+    pub query_id: String,
+    /// Normalized SQL only, never the failed values or the application's error message.
+    pub statement: String,
+    pub code: String,
+    pub count: f64,
+    pub first_at: Option<String>,
+    pub last_at: Option<String>,
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 #[derive(crate::EngineOwners)]

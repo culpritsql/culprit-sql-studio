@@ -1,7 +1,7 @@
 //! Convert discovered Azure and RDS resources into locally saved connection profiles and static collector targets.
 
 use super::*;
-use culprit_core::connection_security::ConnectionReview;
+use culprit_model::connection_security::ConnectionReview;
 use culprit_model::{
     AuthKind, Roster,
     cloud::aws,
@@ -91,7 +91,7 @@ fn prepare_discovered_in(d: &DiscoveredDatabase, roster: &Roster) -> Result<(Sto
         no_query_log: false,
     };
     let spec = stored.spec();
-    let mut review = ConnectionReview::from_preview_in(ResolvedConnection::open(&spec, engine)?, false, false)?;
+    let mut review = ResolvedConnection::open(&spec, engine)?.review(false, false)?;
     if d.port.is_none() {
         review.default_port = stored.port;
     }
@@ -196,7 +196,7 @@ mod tests {
 
     use super::*;
     use crate::Workspace;
-    use culprit_core::connection_security::ReviewedTlsMode;
+    use culprit_model::connection_security::ReviewedTlsMode;
 
     #[test]
     fn discovered_routes_show_the_same_tls_policy_that_is_saved() {
@@ -280,7 +280,7 @@ mod tests {
                 let stored = Store::new(ws.paths()).get(&alias).unwrap();
                 let spec = stored.spec();
                 let resolved = culprit_core::ResolvedConnection::open(&spec, owner).unwrap();
-                let mut saved_review = ConnectionReview::from_preview_in(resolved, false, false).unwrap();
+                let mut saved_review = resolved.review(false, false).unwrap();
                 saved_review.default_port = stored.port;
                 assert_eq!(review, &saved_review);
                 assert_eq!(stored.options[mode_key], mode);

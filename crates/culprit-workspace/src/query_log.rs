@@ -160,7 +160,7 @@ pub async fn attach(
             message!("engine.query_log.failures.counts"),
         ])));
     }
-    let mut workload = aggregator.workload(format, options.top_queries.max(1) as usize);
+    let mut workload: culprit_core::Workload = aggregator.workload(format, options.top_queries.max(1) as usize);
     // Each shape is planned as text someone else wrote (the application did), under the engine's rules for recorded
     // statements; SQLite plans `?` placeholders as NULL. One the engine can't plan stays unplanned.
     let mut planned = 0;
