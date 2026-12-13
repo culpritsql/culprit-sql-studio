@@ -5,14 +5,12 @@
 #[path = "../../culprit-core/src/analysis/plan_fixture.rs"]
 mod plan_fixture;
 
-#[path = "support/admission.rs"]
-mod fixture_admission;
 use culprit_core::{
     CleanupHolder, OpenTransaction, Plan, PlanNode, PlanRelationName, ResetMarker, SnapshotDraft, SourceOutcome,
     SourceState, coverage, engine_ids, facts, source_id, sql, telemetry,
 };
 use culprit_model::{LocalizedText, SqlIdent};
-use culprit_workspace::plan_io;
+use culprit_workspace::{fixture_admission, plan_io};
 
 mod advice_sql;
 mod analysis_evidence;
