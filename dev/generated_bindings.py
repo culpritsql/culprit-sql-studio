@@ -379,6 +379,7 @@ def binding_owners():
             TaskRequestCheck TaskRequestContext TaskRequestState TaskSpaceObservation TaskSpaceSnapshot
             MssqlWorkerRequest MssqlWorkerStarvationPoint MssqlWorkerBinding MssqlWorkerTask MssqlWorkerWait WorkerContribution WorkerContributionKind WorkerBlockingContribution WorkerStarvationEvidence WorkerStarvationReport
             CompilerWaiterObservation
+            CompilationSnapshot CompilerAdmissionSnapshot CleanupSnapshot StorageRead
             MssqlPageTaskWait PageIndexOperationRelation PageIndexOperations PageWaitAddress PageWaitRecheck PageWaitResolution PageWaitObservation PageWaitSnapshot
             MssqlPageTaskHolder MssqlPageTaskHolderPoint PageTaskHolderObservation
             MssqlPageWriteAccess MssqlPageWritePlanProof PageWriteOperation PageWaitWriterCandidate PageWaitWriterObservation
