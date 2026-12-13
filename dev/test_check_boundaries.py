@@ -3910,7 +3910,7 @@ class SecretBoundaryTests(unittest.TestCase):
             self.verify()
 
     def verify(self):
-        BOUNDARIES.verify_secret_holders(self.root, BOUNDARIES.RustSources(self.root, strict=True))
+        return BOUNDARIES.verify_secret_holders(self.root, BOUNDARIES.RustSources(self.root, strict=True))
 
     def test_derives_and_manual_impls_are_rejected_on_credential_fields(self):
         for body, reason in [
@@ -4071,7 +4071,55 @@ class SecretBoundaryTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, r"wire.rs: secret holder Owner implements Debug"):
             self.verify()
 
-    def test_postgres_jobs_reader_and_frozen_source_hold_the_resolved_session(self):
+    def recursive_session(self, declarations):
+        self.wire.write_text("""
+            trait Session {}
+            struct Native(crate::Secret);
+            impl Session for Native {}
+            struct Reader<R>(R);
+            impl<R: Session> Session for Reader<R> {}
+            struct Batch<'a, R: Session> { owner: &'a mut Reader<R> }
+        """ + declarations)
+        return self.verify()
+
+    def test_recursive_session_bounds_keep_the_concrete_reader_and_borrow(self):
+        from boundary_secret_types import Type
+        holders = self.recursive_session("""
+            struct Public;
+            impl Session for Public {}
+            impl std::fmt::Debug for Batch<'_, Reader<Reader<Public>>> {}
+            #[derive(Debug)] struct Marker<S: Session>(std::marker::PhantomData<S>);
+        """)
+        root = (self.src / "lib.rs", "holder")
+        native = Type((*root, "Native"))
+        reader = Type((*root, "Reader"), (native,))
+        self.assertIn(reader, holders)
+        self.assertIn(Type((*root, "Batch"), (native,)), holders)
+        self.assertIn(Type((*root, "Batch"), (reader,)), holders)
+
+    def test_recursive_inference_preserves_nested_specializations_and_witnesses(self):
+        for body, reason in [
+            ("impl<R: Session> std::fmt::Display for Reader<R> {}", "Reader implements Display"),
+            ("type Layer<R> = Reader<Reader<Reader<R>>>;"
+             " impl<R: Session> serde::Serialize for Batch<'_, Layer<R>> {}", "Batch implements Serialize"),
+            ("trait Issued {} impl<R: Session> Issued for Reader<Reader<Reader<R>>> {}"
+             " #[derive(Debug)] struct Published<R: Issued>(R);", "Published derives Debug"),
+            ("struct Bridge<R>(R); impl<R: Session> Session for Bridge<R> {}"
+             " struct Lease<R: Session>(Bridge<Reader<R>>);"
+             " impl<R: Session> std::fmt::Debug for Batch<'_, Reader<Bridge<Reader<R>>>> {}", "Batch implements Debug"),
+            ("struct Pair<A,B>(A,B); struct Receipt<R: Session>(Pair<R, Reader<Reader<Native>>>);"
+             " impl<T> std::fmt::Display for Pair<Reader<Reader<T>>, T> {}", "Pair implements Display"),
+        ]:
+            with self.subTest(body=body):
+                with self.assertRaisesRegex(RuntimeError, reason):
+                    self.recursive_session(body)
+
+    def test_a_real_expanding_storage_field_still_fails_closed(self):
+        self.wire.write_text("struct Expanding<T>(Box<Expanding<Vec<T>>>);")
+        with self.assertRaisesRegex(RuntimeError, r"cannot resolve nested type arguments of Expanding"):
+            self.verify()
+
+    def test_native_readers_and_frozen_source_hold_the_resolved_session(self):
         from boundary_secret_types import Type, variable
         root = BOUNDARIES.ROOT
         holders = BOUNDARIES.verify_secret_holders(root, BOUNDARIES.RustSources(root, strict=True))
@@ -4082,6 +4130,12 @@ class SecretBoundaryTests(unittest.TestCase):
         self.assertIn(reader, holders)
         self.assertIn(bound, holders)
         self.assertIn(Type((*adapter, "FrozenSource"), (bound,)), holders)
+
+        engine = root / "crates/engines/mssql"
+        session = Type((engine / "provider/src/lib.rs", "read", "ReadSession"))
+        query_store = (engine / "knowledge/src/lib.rs", "query_store", "reads", "reader")
+        self.assertIn(Type((*query_store, "Reader"), (session,)), holders)
+        self.assertIn(Type((*query_store, "batch", "PopulationBatch"), (session,)), holders)
 
     def test_erased_native_capture_handles_reject_formatting(self):
         self.wire.write_text("")
