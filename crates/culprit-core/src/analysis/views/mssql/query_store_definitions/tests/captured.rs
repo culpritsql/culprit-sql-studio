@@ -3,8 +3,8 @@ use super::{
     QueryStoreDefinitionRecord, QueryStoreStatementBinding, SourceObservation, StatementOrigin, TelemetryRecord,
     TelemetryStream, digest,
 };
-use crate::analysis::views::mssql::query_store_definitions::MAX_DEFINITION_RECORDS;
 use crate::page_server_read_report::PageServerReadReport;
+use culprit_mssql::query_store::definitions::binding::MAX_DEFINITION_RECORDS;
 use culprit_mssql::query_store::identity::query_store_database_namespace;
 use culprit_mssql::query_store::statement_report::QueryStoreStatementExplanation;
 use culprit_mssql_portable::reports::compilation::QueryStoreDefinitionNamespace;
