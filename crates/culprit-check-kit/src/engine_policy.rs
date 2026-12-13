@@ -24,6 +24,8 @@ pub struct PlanAnalysisPolicy {
     pub expands_possible_keys: bool,
     /// Table kind attached to child chunks discovered from hypertable catalog metadata.
     pub hypertable_chunk_table_kind: Option<&'static str>,
+    /// Native table kinds retained when no current catalog record overrides the captured plan.
+    pub preserved_table_kinds: &'static [&'static str],
 }
 
 impl PlanAnalysisPolicy {
@@ -34,6 +36,7 @@ impl PlanAnalysisPolicy {
         checks_changed_columns: false,
         expands_possible_keys: false,
         hypertable_chunk_table_kind: None,
+        preserved_table_kinds: &[],
     };
 
     /// Unknown and ambiguous declarations have no authority to produce a finding.
@@ -241,6 +244,7 @@ mod tests {
         checks_changed_columns: true,
         expands_possible_keys: true,
         hypertable_chunk_table_kind: Some("time_shard"),
+        preserved_table_kinds: &["time_shard"],
     };
     static SEVENTH_BRIEF: BriefRules = BriefRules { total_wait_metrics: &["seventh.wait.total"], ..BriefRules::EMPTY };
     static SEVENTH_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
@@ -301,6 +305,7 @@ mod tests {
         assert!(plan.checks_changed_columns);
         assert!(plan.expands_possible_keys);
         assert_eq!(plan.hypertable_chunk_table_kind, Some("time_shard"));
+        assert_eq!(plan.preserved_table_kinds, &["time_shard"]);
         assert_eq!(policies.plan_for_policy(admitted.plan_policy()).hypertable_chunk_table_kind, Some("time_shard"));
 
         let (owner_rules, all) = policies.brief_rules_with_owner(admitted);
@@ -316,6 +321,7 @@ mod tests {
         assert!(!default_plan.checks_changed_columns);
         assert!(!default_plan.expands_possible_keys);
         assert!(default_plan.hypertable_chunk_table_kind.is_none());
+        assert!(default_plan.preserved_table_kinds.is_empty());
 
         assert!(matches!(
             policies.with_entry(&SEVENTH_POLICY),
