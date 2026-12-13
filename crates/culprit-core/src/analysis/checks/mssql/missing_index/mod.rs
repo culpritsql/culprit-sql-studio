@@ -173,7 +173,7 @@ impl<'a> optimizer::Measurements<'a> for Measurements<'a> {
     }
 
     fn serving(&self, candidate: &Candidate) -> Option<(&'a PortableIndex, Vec<String>)> {
-        let (index, keys) = optimizer_catalog::serving_index(self.snapshot, candidate)?;
+        let (index, keys) = catalog::serving_index(self.snapshot, candidate.shape())?;
         Some((self.portable_index(index)?, keys))
     }
 
@@ -181,8 +181,12 @@ impl<'a> optimizer::Measurements<'a> for Measurements<'a> {
         large_includes_in(self.snapshot, self.access.id(), schema, table, include)
     }
 
-    fn candidate_fix(&self, candidate: &Candidate, linked: &[&PortableQuery]) -> optimizer::CandidateFix {
-        optimizer_catalog::fix(self.snapshot, candidate, &self.native_queries(linked), self.access)
+    fn candidate_fix(
+        &self,
+        candidate: &Candidate,
+        linked: &[&PortableQuery],
+    ) -> culprit_check_kit::index_remedy::IndexFix {
+        catalog::fix(self.snapshot, candidate.shape(), &self.native_queries(linked), self.access)
     }
 
     fn remainder_sql(
