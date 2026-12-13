@@ -198,10 +198,11 @@ pub trait Provider: Send + Sync {
         Ok(None)
     }
 
-    /// The lock each waiting session asked for (object, index, mode), to explain blocking chains. Read only when someone
-    /// is blocked. Empty when the engine can't tell.
+    /// Read the requested object, index and lock mode only while a session is blocked.
+    /// An empty list means the provider observed no waiting locks. Without that observation,
+    /// report the operation as unsupported so callers can distinguish missing evidence.
     async fn lock_waits(&self) -> Result<Vec<crate::blocking::LockWait>> {
-        Ok(Vec::new())
+        Err(Error::new(ErrorCode::Unsupported, message!("provider.lock_waits.unsupported")))
     }
 
     /// Recent deadlocks from wherever the engine keeps them, newest first, already classified.
