@@ -25,6 +25,7 @@ use culprit_model::{
     time::canonical_time,
     waits::WaitClass,
 };
+use culprit_protocol::CollectedWindowGap;
 use culprit_protocol::{CollectionTarget, MAX_COLLECTED_WINDOW_INPUTS, PublishedResourceWindow};
 
 mod comparison;

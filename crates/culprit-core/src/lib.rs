@@ -118,8 +118,7 @@ mod warehouse_window;
 pub use crate::blocking::{BlockNode, Blocking, BlockingChain, LockWait};
 pub use crate::check::{Check, CheckEngines, Diagnosis};
 pub use crate::collected_window::{
-    CollectedComparisonGap, CollectedQueryWindowAnalysis, CollectedWindowComparison, CollectedWindowGap,
-    CollectedWindowInput, CollectedWindowSection, CollectedWindowSupersession, MAX_COLLECTED_WINDOW_INPUT_BYTES,
+    CollectedQueryWindowAnalysis, CollectedWindowComparison, CollectedWindowSection, MAX_COLLECTED_WINDOW_INPUT_BYTES,
     MAX_COLLECTED_WINDOW_ROWS,
 };
 pub use crate::commit_pipeline::{

@@ -58,18 +58,3 @@ pub fn prepare_window_report_for_reader(report: &mut WarehouseWindowReport) {
     // Keep the existing incident/caller/role renderer as the one owner, without cloning the report.
     report.incident_limitations = crate::warehouse_connection::prepare_incident_report(&mut report.incidents);
 }
-impl crate::CollectedWindowGap {
-    pub fn explanation(&self) -> String {
-        match self {
-            Self::NoNativeIntervals => culprit_model::t!("window.reader.no_intervals"),
-            Self::UnqualifiedScope { .. } => culprit_model::t!("window.reader.scope"),
-            Self::UnknownPopulation { .. } => culprit_model::t!("window.reader.population"),
-            Self::IncompleteOriginal { .. } => culprit_model::t!("window.reader.incomplete_original"),
-            Self::AmbiguousRevision { .. } => culprit_model::t!("window.reader.revision"),
-            Self::OverlappingIntervals { .. } => culprit_model::t!("window.reader.overlap"),
-            Self::SectionDoesNotCoverWindow { .. } => culprit_model::t!("window.reader.coverage"),
-            Self::NativeBoundaryExpanded { .. } => culprit_model::t!("window.reader.boundary"),
-            Self::ConflictingDefinition { .. } => culprit_model::t!("window.reader.definition"),
-        }
-    }
-}

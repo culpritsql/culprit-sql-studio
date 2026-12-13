@@ -7,9 +7,8 @@ use super::{
 };
 use crate::evidence::NativeProjection;
 use crate::{
-    Changes, CollectedComparisonGap, CollectedQueryWindowAnalysis, CollectedWindowComparison, CollectedWindowGap,
-    CollectedWindowInput, CollectedWindowSection, CollectedWindowSupersession, MAX_COLLECTED_WINDOW_INPUT_BYTES,
-    MAX_COLLECTED_WINDOW_ROWS, PlanVariant, QueryStat, telemetry::*,
+    Changes, CollectedQueryWindowAnalysis, CollectedWindowComparison, CollectedWindowSection,
+    MAX_COLLECTED_WINDOW_INPUT_BYTES, MAX_COLLECTED_WINDOW_ROWS, PlanVariant, QueryStat, telemetry::*,
 };
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::derived_diagnosis::CollectedQueryPopulation;
@@ -19,7 +18,10 @@ use culprit_model::{
     time::canonical_time,
 };
 use culprit_model::{locate_error, workload::TimelineSource};
-use culprit_protocol::{MAX_COLLECTED_WINDOW_INPUTS, PublishedResourceWindow};
+use culprit_protocol::{
+    CollectedComparisonGap, CollectedWindowGap, CollectedWindowInput, CollectedWindowSupersession,
+    MAX_COLLECTED_WINDOW_INPUTS, PublishedResourceWindow,
+};
 use culprit_protocol::{MAX_DERIVED_OUTPUT_BYTES, TelemetryStream, derived_diagnosis::DerivedInputReference};
 use std::{collections::BTreeMap, sync::Arc};
 mod comparison;
