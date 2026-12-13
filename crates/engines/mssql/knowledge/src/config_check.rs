@@ -612,7 +612,7 @@ impl Diagnosis for MssqlConfigDiagnosis {
         let input = scan.contribution(&self.0)?;
         let workload = fields.workload.as_ref();
         let state =
-            culprit_model::catalog::Setting::named(&fields.settings, crate::agent_jobs::query_store::ACTUAL_STATE)
+            culprit_model::catalog::Setting::named(&fields.settings, crate::query_store::settings::ACTUAL_STATE)
                 .map(|setting| setting.value.as_str());
         let capture_cases = scan.config_cases().unwrap_or_default().to_vec();
         let (leading, trailing): (Vec<_>, Vec<_>) = query_store::selected(capture_cases.into_iter(), workload, state)

@@ -386,7 +386,7 @@ pub enum PlanCommand {
 }
 
 pub(super) fn read_write(fields: &culprit_model::SnapshotBaseFields) -> bool {
-    use crate::{agent_jobs::query_store::ACTUAL_STATE, query_store::QueryStoreReadMode};
+    use crate::{query_store::QueryStoreReadMode, query_store::settings::ACTUAL_STATE};
     fields
         .settings
         .iter()

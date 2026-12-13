@@ -7,7 +7,7 @@ use culprit_model::{
     coverage::{SourceOutcome, SourceState},
 };
 use culprit_model::{GenericSection, SectionHeader, SectionProvenance, SectionStatus};
-use culprit_mssql::agent_jobs::query_store as native;
+use culprit_mssql::query_store::settings as native;
 
 fn settings(engine: culprit_model::EngineId, values: &[(&str, &str)]) -> Snapshot {
     let mut snapshot = crate::analysis::waits::snapshot_with(engine);

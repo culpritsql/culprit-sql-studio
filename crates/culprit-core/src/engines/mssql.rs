@@ -25,7 +25,7 @@ pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnaly
         id: &portable::ID,
         plan: &PLAN_ANALYSIS_POLICY,
         brief_rules: &portable::BRIEF_RULES,
-        non_config_settings: &[culprit_mssql::agent_jobs::query_store::SIZE_MB],
+        non_config_settings: &[culprit_mssql::query_store::settings::SIZE_MB],
         short_plan_rule_labels: culprit_mssql::plan_labels::SHORT_PLAN_RULE_LABELS,
         connection_detail_signals: &[
             culprit_model::resources::signal_id::SESSION_LENGTH,
@@ -298,7 +298,7 @@ impl NativeEngineSpec for Mssql {
         &self,
         settings: &[culprit_model::catalog::Setting],
     ) -> Option<culprit_model::i18n::Message> {
-        culprit_mssql::agent_jobs::query_store::storage_warning(settings)
+        culprit_mssql::query_store::settings::storage_warning(settings)
     }
 
     fn operational_dashboard(&self) -> OperationalDashboard {

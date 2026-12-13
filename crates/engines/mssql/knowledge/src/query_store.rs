@@ -18,6 +18,7 @@ pub mod reads;
 pub mod replicas;
 pub mod runtime_fields;
 pub mod runtime_fragments;
+pub mod settings;
 pub mod snapshot;
 pub mod sql;
 pub mod statement_report;
@@ -28,6 +29,7 @@ pub mod waits;
 #[cfg(feature = "plan-codecs")]
 pub mod window;
 pub use mode::QueryStoreReadMode;
+pub(crate) use mode::RecordedMode;
 
 pub type RuntimeMeasurement = culprit_model::runtime_measurement::RuntimeMeasurement<
     culprit_mssql_portable::reports::page_reads::PageServerReadStatistics,
@@ -42,10 +44,18 @@ pub enum WaitCapture {
 impl WaitCapture {
     pub fn decode(row: &crate::row::NativeRow) -> culprit_model::Result<Self> {
         use crate::row::{invalid_data, text};
-        match text(row, "wait_stats_capture_mode_desc")?.as_str() {
-            "ON" => Ok(Self::Enabled),
-            "OFF" => Ok(Self::Disabled),
-            _ => Err(invalid_data()),
+        Self::from_native(&text(row, "wait_stats_capture_mode_desc")?).ok_or_else(invalid_data)
+    }
+
+    pub(crate) fn from_setting(value: &str) -> Option<Self> {
+        Self::from_native(&value.to_ascii_uppercase())
+    }
+
+    fn from_native(value: &str) -> Option<Self> {
+        match value {
+            "ON" => Some(Self::Enabled),
+            "OFF" => Some(Self::Disabled),
+            _ => None,
         }
     }
 }
