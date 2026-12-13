@@ -84,8 +84,11 @@ pub fn visit_snapshot_sensitive(snapshot: &Snapshot, visit: &mut dyn FnMut(Sensi
     if let Some(read) = snapshot.statement_work() {
         visit_statement_work(read, visit);
     }
-    if let Some(context) = snapshot.compilations_before.as_ref().and_then(|baseline| baseline.context.as_ref()) {
-        visit_read_context(context, visit);
+    if let Some(baseline) = &snapshot.compilations_before {
+        visit(SensitiveKind::SourceName, &baseline.source);
+        if let Some(context) = &baseline.context {
+            visit_read_context(context, visit);
+        }
     }
     if let Some(evidence) = snapshot.maintenance_progress() {
         visit_read_context(&evidence.context, visit);
