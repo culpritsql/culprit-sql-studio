@@ -288,14 +288,11 @@ async fn sqlite_scan_and_replay_preserve_the_saved_report() {
     let live_witness = std::sync::Arc::new(AnalysisWitness { roster: roster.clone(), calls: Default::default() });
     let posture = std::sync::Arc::new(PostureWitness::default());
     let ws_dir = root.path().join("workspace");
-    let workspace = Workspace::create_in(
-        &ws_dir,
-        roster.clone(),
-        std::sync::Arc::new(culprit_workspace::secrets::Memory::default()),
-    )
-    .unwrap()
-    .with_check(live_witness.clone())
-    .with_posture_provider(posture.clone());
+    let store = std::sync::Arc::new(culprit_workspace::secrets::Memory::default());
+    let workspace = Workspace::create_in(&ws_dir, roster.clone(), store.clone())
+        .unwrap()
+        .with_check(live_witness.clone())
+        .with_posture_provider(posture.clone());
     workspace
         .connections()
         .add(NewConnection {
@@ -331,13 +328,21 @@ async fn sqlite_scan_and_replay_preserve_the_saved_report() {
     let bytes = std::fs::read(&file).unwrap();
     let stored = culprit_workspace::reports::load(&file).unwrap();
     assert_eq!(stored.snapshot.id, report.snapshot.id);
-    let replay = Workspace::open_in(&ws_dir, roster);
+    drop(workspace);
+    let reopen = |roster| Workspace::open_in(&ws_dir, roster).with_secrets(store.clone()).unwrap();
+    let replay = reopen(roster);
     let analyzed = replay.reports().analyze_file(&file).unwrap();
     let selected = replay.reports().at("opt-ins", &report.snapshot.id).unwrap();
     assert_eq!(analyzed.snapshot.id, report.snapshot.id);
     assert_eq!(analyzed.snapshot.server.engine, engine_ids::SQLITE);
-    assert_eq!(serde_json::to_value(&analyzed).unwrap(), serde_json::to_value(&selected).unwrap());
     assert_eq!(serde_json::to_value(&analyzed.findings).unwrap(), serde_json::to_value(&report.findings).unwrap());
+
+    // A detached file has no authority to issue tokens. Saved replay must
+    // reproduce the scan's exact stamps and the same analysis in every other field.
+    assert!(analyzed.snapshot.redaction_stamps.is_none());
+    let mut expected_saved = analyzed;
+    expected_saved.snapshot.redaction_stamps = Some(report.snapshot.redaction_stamps.clone().expect("keyed scan"));
+    assert_eq!(serde_json::to_value(&expected_saved).unwrap(), serde_json::to_value(&selected).unwrap());
     let allowed = std::sync::Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap());
     let witness = std::sync::Arc::new(AnalysisWitness { roster: allowed.clone(), calls: Default::default() });
     let sqlite_root = tempfile::tempdir().unwrap();
@@ -380,20 +385,18 @@ async fn sqlite_scan_and_replay_preserve_the_saved_report() {
         vec![],
     )
     .unwrap();
-    let scoped_replay = Workspace::open_in(&ws_dir, allowed)
-        .with_provider(engine_ids::SQLITE, never_open.clone())
-        .unwrap()
-        .with_check(witness.clone());
+    let scoped_replay =
+        reopen(allowed).with_provider(engine_ids::SQLITE, never_open.clone()).unwrap().with_check(witness.clone());
     assert_eq!(scoped_replay.reports().analyze_file(&file).unwrap().snapshot.id, report.snapshot.id);
     assert_eq!(scoped_replay.reports().at("opt-ins", &report.snapshot.id).unwrap().snapshot.id, report.snapshot.id);
     assert_eq!(witness.calls.load(std::sync::atomic::Ordering::Relaxed), 3);
 
     let excluded = std::sync::Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap());
-    let excluded_register = Workspace::open_in(&ws_dir, excluded.clone())
+    let excluded_register = reopen(excluded.clone())
         .with_provider(engine_ids::SQLITE, never_open)
         .err()
         .expect("with_provider must refuse an engine excluded from the workspace roster");
-    let excluded_replay = Workspace::open_in(&ws_dir, excluded).with_posture_provider(posture.clone());
+    let excluded_replay = reopen(excluded).with_posture_provider(posture.clone());
     let unknown = excluded_replay.roster().require(&engine_ids::SQLITE).unwrap_err();
     assert_eq!(unknown.hint.as_deref(), Some("sqlite"));
     assert_eq!(

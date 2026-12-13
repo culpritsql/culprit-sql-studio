@@ -351,7 +351,7 @@ fn plan_and_deadlock_imports_and_exports_do_not_publish_source_values() {
 }
 
 #[test]
-fn report_exports_read_a_saved_original_and_withhold_values_by_default() {
+fn named_report_commands_cannot_publish_without_the_saved_workspace_key() {
     let h = home("disclosure-exports");
     let ws = Workspace::open_in(&h.0, Arc::new(culprit_portable_roster::builtin_roster()));
     let name = "saved-shop";
@@ -369,16 +369,17 @@ fn report_exports_read_a_saved_original_and_withhold_values_by_default() {
     let owner = ws.roster().require(&engine).unwrap();
     let report = culprit_core::analysis::analyze_admitted(marked_snapshot(&engine), &[], ws.roster(), owner).unwrap();
     reports::save_for_connection(&ws, name, &report).unwrap();
-    for document in [published(&h, &["export", name]), published(&h, &["export", name, "--html"])] {
-        let handle = format!("….{}.{}", disclosure_probe::SCHEMA, disclosure_probe::TABLE);
-        // Both the query handle in the finding and its SQL keep the complete public name.
-        assert!(document.matches(&handle).count() >= 2, "{handle}");
+    for args in [
+        &["export", name][..],
+        &["export", name, "--html"],
+        &["export", name, "--no-redact"],
+        &["export", name, "--finding", "unavailable"],
+        &["findings", name],
+        &["waits", name],
+        &["top", name],
+    ] {
+        let (receipt, refusal) = denied_json(&h, args);
+        assert!(receipt.is_none(), "{args:?} published a report without the workspace key");
+        assert_eq!(refusal["error"]["code"], "permission_denied", "{args:?}");
     }
-    let raw = cli(&h).args(["export", name, "--no-redact"]).output().unwrap();
-    assert!(raw.status.success());
-    let original = String::from_utf8(raw.stdout).unwrap();
-    assert!(original.contains(DATABASE) && original.contains(VALUE));
-    let findings = json(&h, &["findings", name]);
-    let finding = findings["findings"][0]["id"].as_str().expect("demo finding");
-    published(&h, &["export", name, "--finding", finding]);
 }
