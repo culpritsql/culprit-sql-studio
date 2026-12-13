@@ -1,9 +1,7 @@
 //! Bind original memory-clerk observations to the owner's pure memory-clerk interpretation.
 use crate::{
     SnapshotDraft as Snapshot,
-    telemetry::{
-        CapturedOperationalRead, memory_clerk_candidate, memory_clerk_source_is_valid, pool_accepts_operational,
-    },
+    telemetry::{CapturedOperationalRead, memory_clerk_source_is_valid, pool_accepts_operational},
 };
 use culprit_model::{Result, locate_error};
 use culprit_model::{
@@ -30,12 +28,7 @@ pub enum MemoryClerkEvidence<'a> {
 }
 
 pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<MemoryClerkReport>> {
-    let samples = snapshot
-        .pressure
-        .as_ref()
-        .and_then(|pressure| pressure.native.resource_counters.as_deref())
-        .unwrap_or_default();
-    let samples = samples.iter().filter(|sample| memory_clerk_candidate(sample)).collect::<Vec<_>>();
+    let samples = crate::facts::mssql::memory_clerk_samples(snapshot).collect::<Vec<_>>();
     if let Some(captured) = crate::facts::mssql::memory_clerks(snapshot) {
         if !samples.is_empty() {
             return Err(locate_error!(owner::invalid()));

@@ -211,6 +211,28 @@ pub fn set_cached_runtime(snapshot: &mut Snapshot, value: Option<Box<CachedRunti
     );
 }
 
+pub(crate) fn memory_clerk_samples(
+    snapshot: &Snapshot,
+) -> impl Iterator<Item = &culprit_model::native_counters::NativeCounterSet> {
+    snapshot
+        .pressure
+        .as_ref()
+        .and_then(|pressure| pressure.native.resource_counters.as_deref())
+        .unwrap_or_default()
+        .iter()
+        .filter(|sample| culprit_mssql::resources::memory_clerks::memory_clerk_candidate(sample))
+}
+
+/// A shared historical read cannot supplement a second memory-clerk population or
+/// turn a current database scan into evidence for that historical member.
+pub fn append_memory_clerks(snapshot: &mut Snapshot, read: Box<CapturedOperationalRead>) -> Result<()> {
+    if memory_clerks(snapshot).is_some() || memory_clerk_samples(snapshot).next().is_some() {
+        return Err(culprit_model::error_detail::DeliveryProblem::Conflict.error());
+    }
+    set_memory_clerks(snapshot, Some(read));
+    Ok(())
+}
+
 pub fn memory_clerks(snapshot: &Snapshot) -> Option<&CapturedOperationalRead> {
     mssql_facts(snapshot).find_map(|f| match f {
         MssqlFact::MemoryClerks(v) => Some(v.as_ref()),
