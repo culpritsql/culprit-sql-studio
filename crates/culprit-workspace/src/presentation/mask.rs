@@ -9,7 +9,8 @@ use culprit_model::{
 };
 use culprit_model::{
     REDACTED_PLACEHOLDER, RedactionToken, SectionBody, SectionColumn, SectionEntry, SectionHeader, SectionProvenance,
-    SectionReason, SectionTable, SectionValue, SensitiveKind, disclosure::SqlDisclosure, redaction_token::StampLookup,
+    SectionReason, SectionTable, SectionValue, SensitiveKind, disclosure::SqlDisclosure, redact::identity_kind_for_key,
+    redaction_token::StampLookup,
 };
 
 use crate::redaction_ingress::RedactionIngress;
@@ -386,52 +387,6 @@ pub(crate) fn unique_scoped_finding_match<'f, 'm, 's: 'm>(
     matching.all(|(_, other)| other.id == selected.1.id).then_some(selected)
 }
 
-fn identity_kind_for_key(key: &str) -> Option<SensitiveKind> {
-    let lower = key.to_ascii_lowercase();
-    if matches!(lower.as_str(), "database" | "database_name" | "db" | "member_database") {
-        Some(SensitiveKind::DatabaseName)
-    } else if matches!(lower.as_str(), "file" | "path" | "file_path" | "source_log_file" | "relay_log_file") {
-        Some(SensitiveKind::FilePath)
-    } else if matches!(lower.as_str(), "host" | "server" | "logical_server" | "endpoint" | "address") {
-        Some(SensitiveKind::HostEndpoint)
-    } else if matches!(lower.as_str(), "login" | "user" | "username" | "owner") {
-        Some(SensitiveKind::LoginName)
-    } else if matches!(lower.as_str(), "replica" | "member" | "channel") {
-        Some(SensitiveKind::Replica)
-    } else if matches!(lower.as_str(), "slot" | "replication_slot") {
-        Some(SensitiveKind::ReplicationSlot)
-    } else if matches!(lower.as_str(), "node" | "node_id") {
-        Some(SensitiveKind::Node)
-    } else if matches!(lower.as_str(), "session" | "session_id" | "gate") {
-        Some(SensitiveKind::SessionId)
-    } else if matches!(
-        lower.as_str(),
-        "table"
-            | "schema"
-            | "index"
-            | "parent"
-            | "parent_name"
-            | "parent_schema"
-            | "index_name"
-            | "object"
-            | "relation"
-            | "resource"
-            | "job"
-            | "job_id"
-            | "pool"
-            | "holder"
-            | "application"
-            | "program"
-            | "procedure"
-            | "native_database_id"
-            | "name"
-    ) {
-        Some(SensitiveKind::NativeIdentity)
-    } else {
-        None
-    }
-}
-
 fn mask_message(message: &mut Message, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
     culprit_model::redact::redact_message_with(message, &mut |arg_name, raw| {
         if let Some(kind) = identity_kind_for_key(arg_name) {
@@ -479,16 +434,19 @@ pub fn mask_section_cell(key: &str, cell: &mut SectionCell, policy: SqlDisclosur
     if policy.allows_original() {
         return;
     }
+    let identity = identity_kind_for_key(key);
     match cell {
-        SectionCell::Number { value: _, unit: _ } => {}
+        SectionCell::Number { value, .. } => {
+            if identity.is_some() {
+                *value = None;
+            }
+        }
         SectionCell::Text { text } => {
-            if text.source().is_some() {
-                mask_localized_text(text, policy, masker);
-            } else if let Some(kind) = identity_kind_for_key(key) {
+            if let Some(kind) = identity {
                 *text = LocalizedText::raw(masker.mask(kind, text.text()));
-            } else if is_exact_measurement(text.text()) || is_timestamp(text.text()) {
-                // Keep exact numeric measurements and timestamps verbatim.
-            } else {
+            } else if text.source().is_some() {
+                mask_localized_text(text, policy, masker);
+            } else if !is_exact_measurement(text.text()) && !is_timestamp(text.text()) {
                 *text = LocalizedText::raw(policy.opaque(text.text()).to_owned());
             }
         }
