@@ -78,6 +78,65 @@ impl Check for PopulationDependentFinding {
     }
 }
 
+struct CatalogLinkWitness {
+    declare_table: bool,
+}
+
+impl Check for CatalogLinkWitness {
+    fn info_in(&self, engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
+        CheckInfo {
+            category: culprit_model::finding::Category::Indexes,
+            ..Check::info_in(&super::test_support::CaptureFinding { many: false }, engines)
+        }
+    }
+
+    fn run_in(
+        &self,
+        snapshot: &SnapshotDraft,
+        engine: culprit_model::engine_access::EngineAccess,
+        plans: culprit_model::engine_access::CheckPlans<'_>,
+    ) -> Vec<Finding> {
+        use culprit_model::finding::{CatalogObjectRef, Category, Subject, SubjectKind};
+        let [table] = snapshot.tables.as_slice() else { return Vec::new() };
+        let mut findings = Check::run_in(&super::test_support::CaptureFinding { many: false }, snapshot, engine, plans);
+        let finding = &mut findings[0];
+        finding.category = Category::Indexes;
+        finding.subject = Subject { kind: SubjectKind::Table, name: format!("{}.{}", table.schema, table.name) };
+        if self.declare_table {
+            finding
+                .facts
+                .catalog_refs
+                .push(CatalogObjectRef::Table { schema: table.schema.clone(), table: table.name.clone() });
+        }
+        findings
+    }
+}
+
+#[tokio::test]
+async fn a_catalog_display_subject_cannot_supply_a_native_row_receipt() {
+    let source = query().await;
+    let anchor = source.verified_original().unwrap();
+    let tables = table(&anchor, "2020-01-01T10:00:00Z", 301, false).await;
+    let table_row = tables.verified_original().unwrap().reference(0).unwrap();
+    for declare_table in [true, false] {
+        let pipeline = culprit_core::analysis::Pipeline::builtin().with_check_in(
+            Arc::new(CatalogLinkWitness { declare_table }),
+            culprit_core::CheckEngines::Admitted(crate::fixture_admission::fixture_roster()),
+        );
+        let policy = ChecksSynthesizer::new_in(
+            Arc::new(pipeline),
+            "catalog-links-1",
+            Arc::new(culprit_portable_roster::builtin_roster()),
+        )
+        .unwrap();
+        let result = policy.synthesize_captures(&tables, &[], "2020-01-01T12:02:00Z", &display()).unwrap();
+        result.validate().unwrap();
+        let row = result.findings.iter().find(|row| row.finding.check == "controlled-capture").unwrap();
+        let expected = if declare_table { std::slice::from_ref(&table_row) } else { &[] };
+        assert_eq!(row.inputs.as_slice(), expected, "declare_table={declare_table}");
+    }
+}
+
 #[tokio::test]
 async fn retained_catalogs_feed_the_installed_pipeline_once_without_current_schema_or_executable_authority() {
     let query = query().await;

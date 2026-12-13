@@ -4,6 +4,7 @@ use super::{DeliveryProblem, OriginalProjection, Result, RetainedAccess, Roster}
 use crate::SnapshotDraft as Snapshot;
 use crate::evidence::{NativeProjection, NativeRange};
 use crate::{IndexStat, TableStat, telemetry::*};
+use culprit_evidence::original_projection::catalog::provenance::CatalogProvenance;
 use culprit_evidence::original_projection::references::verified_range;
 use culprit_evidence::original_projection::state::complete_catalog;
 use culprit_model::catalog::{ColumnInfo, ConstraintIssue, ForeignKey, Setting, StatisticsInfo};
@@ -30,7 +31,7 @@ pub struct CatalogContext {
     constraints: Vec<ConstraintIssue>,
     sequences: Vec<culprit_model::resources::SequenceCapacity>,
     coverage: CatalogCoverage<SnapshotDataset>,
-    provenance: super::CatalogProvenance,
+    provenance: CatalogProvenance,
 }
 impl CatalogContext {
     pub fn from_originals_in(
@@ -165,8 +166,8 @@ impl CatalogContext {
     pub fn settings_complete(&self) -> bool {
         self.coverage.datasets().contains(&SnapshotDataset::Settings)
     }
-    pub fn provenance(&self) -> &super::CatalogProvenance {
-        &self.provenance
+    pub(super) fn into_provenance(self) -> CatalogProvenance {
+        self.provenance
     }
     pub fn apply(&self, snapshot: &mut Snapshot) {
         snapshot.tables = self.tables.clone();

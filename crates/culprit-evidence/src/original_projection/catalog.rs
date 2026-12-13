@@ -1,5 +1,7 @@
 //! A catalog is an acquisition-time observation. Its source must qualify for the
 //! primary database independently of clock order, completeness or input position.
+pub mod provenance;
+
 use super::state::SnapshotEnvelope;
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 
