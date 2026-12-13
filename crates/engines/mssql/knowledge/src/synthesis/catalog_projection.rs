@@ -1,49 +1,143 @@
 //! Project typed SQL Server retained catalog records and relational options into portable catalog rows.
+use crate::{
+    catalog::{
+        columns::MssqlColumnDefinition,
+        indexes::MssqlIndexSnapshot,
+        partitions::MssqlPartitionBoundary,
+        projection::{MssqlIndexPresentation, ProjectedIndex, ProjectedTable},
+    },
+    facts::MssqlFact,
+    read_sources::catalog as sources,
+};
 use culprit_model::{
     LocalizedText, SourceId, SourceOutcome, SourceState,
     catalog::{CatalogExpression, ColumnInfo, IndexFilterFacts},
+    finding::CatalogObjectRef,
     message,
     plan::DefinitionPayload,
 };
-use culprit_mssql_portable::plan::MssqlObjectIdentity;
-
-use crate::catalog::{
-    columns::MssqlColumnDefinition, indexes::MssqlIndexSnapshot, partitions::MssqlPartitionBoundary,
-    projection::MssqlIndexPresentation, triggers::MssqlDmlTrigger,
+use culprit_mssql_portable::reports::catalog::MssqlIndexParentKind;
+use culprit_protocol::{
+    DatasetFields, ProjectedCatalog, ProjectedCatalogRow, synthesis_catalog::coverage::CatalogCoverage,
 };
+use std::collections::BTreeMap;
 
-/// A retained table-storage option derived from a SQL Server trigger or partition boundary row.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MssqlTableOption {
-    pub parent: MssqlObjectIdentity,
-    pub option: String,
+impl From<&ProjectedTable> for CatalogObjectRef {
+    fn from(table: &ProjectedTable) -> Self {
+        Self::from(&table.row)
+    }
 }
 
-/// Outcome of projecting a retained SQL Server partition boundary row into a table storage option.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PartitionProjection {
-    /// Non-leading index or empty boundary — valid and requires no table option.
-    Skip,
-    /// Boundary display expression was unavailable; catalog projection is partial.
-    PartialCatalog,
-    /// Boundary display value could not produce a valid storage option.
-    Invalid,
-    /// Valid storage option to attach to the parent table.
-    Option(MssqlTableOption),
+impl From<&ProjectedIndex> for CatalogObjectRef {
+    fn from(index: &ProjectedIndex) -> Self {
+        Self::from(&index.row)
+    }
 }
 
-/// Outcome of projecting a retained SQL Server DML trigger row into a table storage option.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum TriggerProjection {
-    /// Event metadata incomplete; catalog projection is partial.
-    PartialCatalog,
-    /// Valid trigger with an optional table-storage option.
-    Complete(Option<MssqlTableOption>),
+type ObjectId = (u32, u32);
+type ProjectedRow = ProjectedCatalogRow<ProjectedTable, ProjectedIndex>;
+
+/// Parent references are numeric and generation-checked before projection. Their
+/// table row can arrive after the trigger or partition that supplies an option.
+#[derive(Default)]
+pub struct RetainedCatalog {
+    tables: BTreeMap<ObjectId, usize>,
+    options: Vec<(ObjectId, String)>,
+}
+
+impl RetainedCatalog {
+    pub fn project<'a, D: PartialEq, Request: 'a, Source: 'a, Row: 'a, Session: 'a>(
+        &mut self,
+        dataset: DatasetFields<D>,
+        rows: impl IntoIterator<Item = Option<&'a MssqlFact<Request, Source, Row, Session>>>,
+    ) -> ProjectedCatalog<ProjectedTable, ProjectedIndex> {
+        ProjectedCatalog::from_records(rows, |fact| {
+            if fact.retained_catalog_dataset().as_ref() != Some(&dataset) {
+                return None;
+            }
+            self.record(fact).map(|rows| rows.into_iter().flatten())
+        })
+    }
+
+    /// A foreign key can establish both a relationship and a separate constraint issue.
+    /// No projected row is needed for metadata used solely to verify generation.
+    fn record<Request, Source, Row, Session>(
+        &mut self,
+        fact: &MssqlFact<Request, Source, Row, Session>,
+    ) -> Option<[Option<ProjectedRow>; 2]> {
+        let mut constraint = None;
+        let row = match fact {
+            MssqlFact::MssqlTable(table) => {
+                let projected = table.as_ref().clone().into_table_stat()?;
+                let key = (table.identity.database_id, table.identity.object_id);
+                let position = self.tables.len();
+                let std::collections::btree_map::Entry::Vacant(slot) = self.tables.entry(key) else { return None };
+                slot.insert(position);
+                Some(ProjectedRow::Table(Box::new(projected)))
+            }
+            MssqlFact::MssqlIndex(index) if index.parent_kind == MssqlIndexParentKind::IndexedView => None,
+            MssqlFact::MssqlIndex(index) => {
+                let presentation = project_index_presentation(index)?;
+                Some(ProjectedRow::Index(Box::new(index.as_ref().clone().into_index_stat(presentation)?)))
+            }
+            MssqlFact::MssqlColumn(column) => Some(ProjectedRow::Column(project_column_info(column)?)),
+            MssqlFact::MssqlStatistics(statistic) => {
+                Some(ProjectedRow::Statistics(statistic.as_ref().clone().into_statistics_info(None)))
+            }
+            MssqlFact::MssqlForeignKey(key) => {
+                constraint = key.constraint_issue().map(ProjectedRow::Constraint);
+                Some(ProjectedRow::ForeignKey(key.as_ref().clone().into_foreign_key()))
+            }
+            MssqlFact::MssqlCheckConstraint(check) => check.constraint_issue().map(ProjectedRow::Constraint),
+            MssqlFact::MssqlDmlTrigger(trigger) => {
+                if !trigger.event_metadata_complete() {
+                    return None;
+                }
+                if let Some(option) = trigger.table_storage_option() {
+                    self.options.push(((trigger.parent.database_id, trigger.parent.object_id), option));
+                }
+                None
+            }
+            MssqlFact::MssqlPartitionBoundary(boundary) => {
+                self.record_boundary(boundary)?;
+                None
+            }
+            MssqlFact::MssqlObject(_) => None,
+            _ => return None,
+        };
+        Some([constraint, row])
+    }
+
+    fn record_boundary(&mut self, boundary: &MssqlPartitionBoundary) -> Option<()> {
+        if boundary.index_id > 1 || boundary.boundary_id.is_none() {
+            return Some(());
+        }
+        let Some(CatalogExpression { payload: DefinitionPayload::Available { text, .. }, .. }) =
+            &boundary.display_value
+        else {
+            return None;
+        };
+        let option = boundary.display_storage_option(Some(text))?;
+        self.options.push(((boundary.table.database_id, boundary.table.object_id), option));
+        Some(())
+    }
+
+    pub fn table_options(self) -> impl Iterator<Item = Option<(usize, String)>> {
+        self.options
+            .into_iter()
+            .map(move |(parent, option)| self.tables.get(&parent).map(|&position| (position, option)))
+    }
+
+    pub fn record_constraint_coverage<D>(coverage: &mut CatalogCoverage<D>, assessed: bool, constraints_empty: bool) {
+        if coverage.has_native(sources::FOREIGN_KEYS.id) || coverage.has_native(sources::CHECK_CONSTRAINTS.id) {
+            coverage.record_combined_native(constraints_source_outcome(assessed, constraints_empty));
+        }
+    }
 }
 
 /// Build the retained [`MssqlIndexPresentation`] for `index`, returning `None` if a filtered index
 /// lacks its native SHA-256 fingerprint or available filter text.
-pub fn project_index_presentation(index: &MssqlIndexSnapshot) -> Option<MssqlIndexPresentation> {
+fn project_index_presentation(index: &MssqlIndexSnapshot) -> Option<MssqlIndexPresentation> {
     let (filter, filter_facts) = match &index.filter {
         None => (None, None),
         Some(CatalogExpression {
@@ -63,7 +157,7 @@ pub fn project_index_presentation(index: &MssqlIndexSnapshot) -> Option<MssqlInd
 }
 
 /// Project a retained SQL Server column definition, refusing unavailable default expressions.
-pub fn project_column_info(column: &MssqlColumnDefinition) -> Option<ColumnInfo> {
+fn project_column_info(column: &MssqlColumnDefinition) -> Option<ColumnInfo> {
     let default = match &column.default {
         None => None,
         Some(CatalogExpression { payload: DefinitionPayload::Available { text, .. }, .. }) => Some(text.clone()),
@@ -72,36 +166,11 @@ pub fn project_column_info(column: &MssqlColumnDefinition) -> Option<ColumnInfo>
     Some(column.clone().into_column_info(default))
 }
 
-/// Project a retained SQL Server DML trigger into a table storage option.
-pub fn project_trigger_option(trigger: &MssqlDmlTrigger) -> TriggerProjection {
-    if !trigger.event_metadata_complete() {
-        return TriggerProjection::PartialCatalog;
-    }
-    let option =
-        trigger.table_storage_option().map(|option| MssqlTableOption { parent: trigger.parent.clone(), option });
-    TriggerProjection::Complete(option)
-}
-
-/// Project a retained SQL Server partition boundary into a table storage option.
-pub fn project_partition_option(boundary: &MssqlPartitionBoundary) -> PartitionProjection {
-    if boundary.index_id > 1 || boundary.boundary_id.is_none() {
-        return PartitionProjection::Skip;
-    }
-    let Some(CatalogExpression { payload: DefinitionPayload::Available { text, .. }, .. }) = &boundary.display_value
-    else {
-        return PartitionProjection::PartialCatalog;
-    };
-    let Some(option) = boundary.display_storage_option(Some(text)) else {
-        return PartitionProjection::Invalid;
-    };
-    PartitionProjection::Option(MssqlTableOption { parent: boundary.table.clone(), option })
-}
-
 /// Assemble the combined `constraints` source outcome from SQL Server's retained foreign-key and
 /// check-constraint coverage.
-pub fn constraints_source_outcome(assessed: bool, constraints_empty: bool) -> SourceOutcome {
+fn constraints_source_outcome(assessed: bool, constraints_empty: bool) -> SourceOutcome {
     SourceOutcome {
-        source: SourceId::parse(crate::read_sources::catalog::CONSTRAINTS.id).expect("a valid source identifier"),
+        source: SourceId::parse(sources::CONSTRAINTS.id).expect("a valid source identifier"),
         state: if !assessed {
             SourceState::Partial
         } else if constraints_empty {

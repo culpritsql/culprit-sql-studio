@@ -164,7 +164,7 @@ impl NativeEngineSpec for Mssql {
     }
 
     fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
-        Box::new(catalogs::SqlServerRelations::default())
+        Box::new(culprit_mssql::synthesis::catalog_projection::RetainedCatalog::default())
     }
 
     fn jobs_declaration(&self) -> Option<&'static culprit_check_kit::sections::JobsDecl> {

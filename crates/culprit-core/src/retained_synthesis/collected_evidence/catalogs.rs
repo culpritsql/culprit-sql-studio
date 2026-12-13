@@ -14,7 +14,6 @@ use culprit_protocol::{
 mod bindings;
 mod mssql;
 mod projection;
-pub(crate) use mssql::relational::Relations as SqlServerRelations;
 pub use projection::CatalogProjection;
 pub(crate) use projection::{SettingsOnly, project_sqlite_catalog};
 pub mod selection;

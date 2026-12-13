@@ -108,6 +108,20 @@ async fn sealed_schema_relations_and_options_reach_existing_checks_without_modul
     );
     let output = policy().analyze_originals(&originals, "2020-01-01T12:02:00Z", &display(), vec![]).unwrap();
     assert_eq!(output.findings.iter().filter(|row| row.finding.id.starts_with("untrusted-constraint:")).count(), 1);
+    let finding = output.findings.iter().find(|row| row.finding.id.starts_with("untrusted-constraint:")).unwrap();
+    let expected = originals
+        .iter()
+        .filter_map(|input| {
+            let dataset = input.source().observation.snapshot()?.dataset;
+            matches!(
+                dataset,
+                SnapshotDataset::Tables | SnapshotDataset::ForeignKeys | SnapshotDataset::CheckConstraints
+            )
+            .then(|| input.reference(0).unwrap())
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(expected.len(), 3);
+    assert_eq!(finding.inputs, expected, "only the table and both constraint originals establish this finding");
     assert_eq!(output.description.finding_evaluations.assessment_count as usize, analyses.len());
     assert_eq!(output.description.finding_evaluations.assessments.len(), analyses.len());
     assert!(output.findings.iter().all(|row| row.finding.fix.as_ref().is_none_or(|fix| fix.sql.is_none())));
@@ -133,6 +147,28 @@ async fn sealed_schema_relations_and_options_reach_existing_checks_without_modul
     );
     assert!(!serde_json::to_string(&output).unwrap().contains("private-schema-canary"));
     output.validate().unwrap();
+}
+
+#[tokio::test]
+async fn a_retained_table_keeps_its_native_options_when_the_table_capture_arrives_last() {
+    let query = query().await;
+    let primary = query.verified_original().unwrap();
+    let table = table(&primary, "2020-01-01T10:00:00Z", 112, false).await;
+    let table = table.verified_original().unwrap();
+    let captures = schemas(&primary, Case::Exact).await;
+    let frames = captures.iter().map(|frame| frame.verified_original().unwrap()).collect::<Vec<_>>();
+    let mut originals: Vec<&dyn OriginalProjection<NativeProjection>> = vec![&primary];
+    originals.extend(frames.iter().map(|frame| frame as &dyn OriginalProjection<NativeProjection>));
+    let (missing, without_parent) = project(&primary, &originals);
+    assert!(missing.issues().contains(&DerivedContextIssue::PartialCatalog));
+    assert!(without_parent.tables.is_empty());
+
+    originals.push(&table);
+    let (context, with_parent) = project(&primary, &originals);
+    assert!(!context.issues().contains(&DerivedContextIssue::PartialCatalog));
+    assert!(with_parent.tables[0].mssql.is_some());
+    assert!(options(&with_parent).iter().any(|option| option == "trigger=Audit:Documents:IU"));
+    assert!(options(&with_parent).iter().any(|option| option == "partition_bound=VALUES LESS THAN ('?'):p1"));
 }
 
 #[tokio::test]

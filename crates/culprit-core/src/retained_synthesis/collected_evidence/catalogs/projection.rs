@@ -70,7 +70,16 @@ pub(crate) fn project_sqlite_catalog(
 
 impl CatalogContext {
     /// Join the portable catalog projection to the concrete snapshot and the original row receipts.
-    pub(super) fn append_catalog(&mut self, input: u16, projected: culprit_protocol::ProjectedCatalog) -> bool {
+    pub(super) fn append_catalog<Table, Index>(
+        &mut self,
+        input: u16,
+        projected: culprit_protocol::ProjectedCatalog<Table, Index>,
+    ) -> bool
+    where
+        Table: Into<crate::TableStat>,
+        Index: Into<crate::IndexStat>,
+        for<'a> culprit_model::finding::CatalogObjectRef: From<&'a Table> + From<&'a Index>,
+    {
         use culprit_protocol::ProjectedCatalogRow;
         for (positions, row) in projected.rows {
             let key = row.object_reference();

@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::NaiveDateTime;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use culprit_protocol::DatasetFields;
 
 use crate::catalog::{
     check_constraints::MssqlCheckConstraint,
@@ -16,6 +17,7 @@ use crate::catalog::{
     tables::MssqlTableSnapshot,
     triggers::MssqlDmlTrigger,
 };
+use crate::facts::MssqlFact;
 
 type ObjectId = (u32, u32);
 
@@ -35,13 +37,13 @@ struct Parent<'a> {
 }
 
 /// Parse an offset-free SQL Server catalog timestamp (`%Y-%m-%dT%H:%M:%S%.f`).
-pub fn local_timestamp(value: &str) -> Option<NaiveDateTime> {
+pub(super) fn local_timestamp(value: &str) -> Option<NaiveDateTime> {
     NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f").ok()
 }
 
 /// Cross-dataset coherence tracker for retained SQL Server catalog objects and columns.
 #[derive(Default)]
-pub struct MssqlCatalogSubjects<'a> {
+struct MssqlCatalogSubjects<'a> {
     objects: BTreeMap<ObjectId, Subject<'a>>,
     names: BTreeMap<(String, String), ObjectId>,
     tables: BTreeSet<ObjectId>,
@@ -50,8 +52,56 @@ pub struct MssqlCatalogSubjects<'a> {
     databases: BTreeSet<u32>,
 }
 
+impl<Request, Source, Row, Session> MssqlFact<Request, Source, Row, Session> {
+    /// An admitted empty table or column dataset is still authoritative. A missing
+    /// dataset cannot establish that an observed reference is absent.
+    pub fn coherent_catalog<'a, D>(
+        datasets: impl IntoIterator<Item = DatasetFields<D>>,
+        mut rows: impl Iterator<Item = &'a Self> + Clone,
+    ) -> bool
+    where
+        Self: 'a,
+    {
+        let mut have_tables = false;
+        let mut have_columns = false;
+        for dataset in datasets {
+            match dataset {
+                DatasetFields::Tables => have_tables = true,
+                DatasetFields::Columns => have_columns = true,
+                _ => {}
+            }
+        }
+        let mut subjects = MssqlCatalogSubjects::default();
+        for row in rows.clone() {
+            let coherent = match row {
+                Self::MssqlTable(value) => subjects.observe_table(value),
+                Self::MssqlIndex(value) => subjects.observe_index(value),
+                Self::MssqlStatistics(value) => subjects.observe_statistics(value),
+                Self::MssqlColumn(value) => subjects.observe_column(value),
+                Self::MssqlForeignKey(value) => subjects.observe_foreign_key(value),
+                Self::MssqlCheckConstraint(value) => subjects.observe_check_constraint(value),
+                Self::MssqlDmlTrigger(value) => subjects.observe_trigger(value),
+                Self::MssqlObject(value) => subjects.observe_object(value),
+                Self::MssqlPartitionBoundary(value) => subjects.observe_partition_boundary(value),
+                _ => true,
+            };
+            if !coherent {
+                return false;
+            }
+        }
+        subjects.tables_and_database_coherent(have_tables)
+            && (!have_columns
+                || rows.all(|row| match row {
+                    Self::MssqlIndex(index) => subjects.columns_match_index(index),
+                    Self::MssqlForeignKey(key) => subjects.columns_match_foreign_key(key),
+                    Self::MssqlCheckConstraint(check) => subjects.columns_match_check_constraint(check),
+                    _ => true,
+                }))
+    }
+}
+
 impl<'a> MssqlCatalogSubjects<'a> {
-    pub fn observe_table(&mut self, table: &'a MssqlTableSnapshot) -> bool {
+    fn observe_table(&mut self, table: &'a MssqlTableSnapshot) -> bool {
         self.tables.insert((table.identity.database_id, table.identity.object_id))
             && self.insert(Subject {
                 identity: &table.identity,
@@ -62,7 +112,7 @@ impl<'a> MssqlCatalogSubjects<'a> {
             })
     }
 
-    pub fn observe_index(&mut self, index: &'a MssqlIndexSnapshot) -> bool {
+    fn observe_index(&mut self, index: &'a MssqlIndexSnapshot) -> bool {
         self.insert(Subject {
             identity: &index.parent_object,
             schema: &index.parent_schema,
@@ -75,7 +125,7 @@ impl<'a> MssqlCatalogSubjects<'a> {
         })
     }
 
-    pub fn observe_statistics(&mut self, statistic: &'a MssqlStatisticsSnapshot) -> bool {
+    fn observe_statistics(&mut self, statistic: &'a MssqlStatisticsSnapshot) -> bool {
         self.insert(Subject {
             identity: &statistic.table,
             schema: &statistic.schema,
@@ -85,7 +135,7 @@ impl<'a> MssqlCatalogSubjects<'a> {
         })
     }
 
-    pub fn observe_column(&mut self, column: &'a MssqlColumnDefinition) -> bool {
+    fn observe_column(&mut self, column: &'a MssqlColumnDefinition) -> bool {
         self.insert(Subject {
             identity: &column.table,
             schema: &column.schema,
@@ -98,7 +148,7 @@ impl<'a> MssqlCatalogSubjects<'a> {
             .is_none()
     }
 
-    pub fn observe_foreign_key(&mut self, key: &'a MssqlForeignKey) -> bool {
+    fn observe_foreign_key(&mut self, key: &'a MssqlForeignKey) -> bool {
         self.insert(Subject {
             identity: &key.identity,
             schema: &key.schema,
@@ -120,7 +170,7 @@ impl<'a> MssqlCatalogSubjects<'a> {
         })
     }
 
-    pub fn observe_check_constraint(&mut self, check: &'a MssqlCheckConstraint) -> bool {
+    fn observe_check_constraint(&mut self, check: &'a MssqlCheckConstraint) -> bool {
         self.insert(Subject {
             identity: &check.identity,
             schema: &check.schema,
@@ -136,7 +186,7 @@ impl<'a> MssqlCatalogSubjects<'a> {
         })
     }
 
-    pub fn observe_trigger(&mut self, trigger: &'a MssqlDmlTrigger) -> bool {
+    fn observe_trigger(&mut self, trigger: &'a MssqlDmlTrigger) -> bool {
         self.insert(Subject {
             identity: &trigger.identity,
             schema: &trigger.schema,
@@ -159,7 +209,7 @@ impl<'a> MssqlCatalogSubjects<'a> {
         )
     }
 
-    pub fn observe_object(&mut self, object: &'a MssqlCatalogObject) -> bool {
+    fn observe_object(&mut self, object: &'a MssqlCatalogObject) -> bool {
         self.insert(Subject {
             identity: &object.identity,
             schema: &object.schema,
@@ -176,7 +226,7 @@ impl<'a> MssqlCatalogSubjects<'a> {
         )
     }
 
-    pub fn observe_partition_boundary(&mut self, boundary: &'a MssqlPartitionBoundary) -> bool {
+    fn observe_partition_boundary(&mut self, boundary: &'a MssqlPartitionBoundary) -> bool {
         self.insert(Subject {
             identity: &boundary.table,
             schema: &boundary.schema,
@@ -186,7 +236,7 @@ impl<'a> MssqlCatalogSubjects<'a> {
         })
     }
 
-    pub fn columns_match_index(&self, index: &MssqlIndexSnapshot) -> bool {
+    fn columns_match_index(&self, index: &MssqlIndexSnapshot) -> bool {
         index.parent_kind == MssqlIndexParentKind::IndexedView
             || index
                 .columns
@@ -194,20 +244,20 @@ impl<'a> MssqlCatalogSubjects<'a> {
                 .all(|column| self.column(&index.parent_object, column.column_id, Some(&column.name)))
     }
 
-    pub fn columns_match_foreign_key(&self, key: &MssqlForeignKey) -> bool {
+    fn columns_match_foreign_key(&self, key: &MssqlForeignKey) -> bool {
         key.columns.iter().all(|column| {
             self.column(&key.parent, column.parent_column_id, Some(&column.parent_column))
                 && self.column(&key.referenced, column.referenced_column_id, Some(&column.referenced_column))
         })
     }
 
-    pub fn columns_match_check_constraint(&self, check: &MssqlCheckConstraint) -> bool {
+    fn columns_match_check_constraint(&self, check: &MssqlCheckConstraint) -> bool {
         check.parent_column_id == 0 || self.column(&check.parent, check.parent_column_id, None)
     }
 
     /// Verify single-database membership and (when the Tables dataset is present) that every
     /// user-table (`"U"`) reference resolves to a recorded table row.
-    pub fn tables_and_database_coherent(&self, have_tables: bool) -> bool {
+    fn tables_and_database_coherent(&self, have_tables: bool) -> bool {
         self.databases.len() <= 1
             && self.parents.iter().all(|(child, parent)| self.parent_matches(*child, parent))
             && (!have_tables
