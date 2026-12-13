@@ -46,6 +46,33 @@ fn distribution(point: &StatementCounterSample) -> StatementDistribution {
 }
 
 #[test]
+fn counter_only_limits_preserve_precision_and_duration_gaps_without_repeating_them() {
+    use culprit_model::derived_diagnosis::CollectedAnalysisLimit::*;
+    let mut imprecise = point();
+    imprecise.totals[0].total = MeasurementValue::Integer("9007199254740993".into());
+    let mut missing = point();
+    missing.totals.pop();
+    let partial = StatementQueryMetrics::counter_only_limits([&imprecise, &missing, &imprecise], false).unwrap();
+    assert_eq!(
+        partial,
+        [
+            MissingQueryDefinition,
+            UnknownStatementOrigin,
+            RuntimeDenominatorUnavailable,
+            ExecutionPopulationUnknown,
+            RuntimeBounds,
+            CounterPrecision,
+            DurationUnavailable,
+        ]
+    );
+    let complete = StatementQueryMetrics::counter_only_limits([&point()], true).unwrap();
+    assert_eq!(complete, &partial[..4]);
+    let mut malformed = point();
+    malformed.totals.push(malformed.totals[0].clone());
+    assert!(StatementQueryMetrics::counter_only_limits([&malformed], false).is_err());
+}
+
+#[test]
 fn declared_native_time_units_share_one_checked_conversion() {
     for (unit, value) in [
         (RuntimeMetricUnit::Picoseconds, 20_000_000_000.0),

@@ -4,10 +4,10 @@ use super::{
 };
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::collected_evidence::invalid;
+use culprit_evidence::original_projection::catalog::{CatalogPolicy, CatalogScope, CatalogSource, ReadOwner};
 use culprit_model::derived_diagnosis::DerivedContextIssue as Issue;
 use culprit_model::locate_error;
 use culprit_protocol::CatalogHeads;
-use culprit_protocol::SourcePartition;
 
 pub fn dataset(original: &dyn OriginalProjection<NativeProjection>) -> Option<SnapshotDataset> {
     catalog_snapshot(original.source()).map(|snapshot| snapshot.dataset)
@@ -37,111 +37,46 @@ pub(crate) fn supports_standalone(dataset: SnapshotDataset) -> bool {
     )
 }
 
-#[cfg(test)]
-pub fn same_scope(
-    primary: &dyn OriginalProjection<NativeProjection>,
-    original: &dyn OriginalProjection<NativeProjection>,
-) -> bool {
-    let fixture_roster = culprit_portable_roster::builtin_roster();
-    same_scope_with(
-        primary,
-        original,
-        RetainedAccess::resolve(&fixture_roster, primary.source().target.engine()).expect("fixture owner"),
-    )
+pub(crate) fn policy(engine: RetainedAccess<'_>) -> CatalogPolicy {
+    let owner = crate::native_spec(engine.owner());
+    CatalogPolicy {
+        requires_local_owner_without_incarnation: owner.requires_local_catalog_owner_without_incarnation(),
+        shares_cluster_catalog: owner.shares_cluster_catalog_across_nodes(),
+    }
 }
 
-pub(crate) fn same_scope_with(
-    primary: &dyn OriginalProjection<NativeProjection>,
-    original: &dyn OriginalProjection<NativeProjection>,
-    engine: RetainedAccess<'_>,
-) -> bool {
-    let Some(database) = primary.source().target.database() else { return false };
-    if primary.source().target != original.source().target
-        || !primary.source().partition_is_consistent()
-        || !original.source().partition_is_consistent()
-        || !primary.source().partition.is_qualified()
-        || !original.source().partition.is_qualified()
-    {
-        return false;
+impl CatalogSource for CollectionDescription {
+    const SETTINGS: Self::Dataset = SnapshotDataset::Settings;
+
+    fn catalog_scope(&self) -> Option<CatalogScope<'_>> {
+        self.partition_is_consistent().then(|| CatalogScope {
+            name: &self.source,
+            partition: &self.partition,
+            owner: read_owner(self),
+        })
     }
-    let requires_local_owner = crate::native_spec(engine.owner()).requires_local_catalog_owner_without_incarnation();
-    let has_local_owner = requires_local_owner
-        || matches!(primary.source().partition, SourcePartition::InstanceLocal { .. })
-        || matches!(original.source().partition, SourcePartition::InstanceLocal { .. })
-        || primary.source().observation.snapshot_acquisition_context().is_some()
-        || original.source().observation.snapshot_acquisition_context().is_some();
-    if database.incarnation.is_none() && has_local_owner {
-        return same_local_catalog_owner(primary.source(), original.source());
-    }
-    if primary.source().partition == original.source().partition {
-        let primary_writable = writable_hint(primary.source());
-        let catalog_writable = writable_hint(original.source());
-        return match (primary_writable, catalog_writable) {
-            (Some(a), Some(b)) => a == b,
-            _ => true,
-        };
-    }
-    if database.incarnation.is_some()
-        && crate::native_spec(engine.owner()).shares_cluster_catalog_across_nodes()
-        && original.source().partition == SourcePartition::Target
-        && dataset(original) != Some(SnapshotDataset::Settings)
-    {
-        return true;
-    }
-    // This is the recorded acquisition owner only, never a historical query executor/replica assignment.
-    database.incarnation.is_some()
-        && primary.source().query_history().and_then(|history| history.acquisition_owner.as_deref()).is_some_and(
-            |owner| {
-                owner.has_qualified_local_owner()
-                    && owner.target == original.source().target
-                    && owner.partition == original.source().partition
-            },
-        )
 }
 
-fn writable_hint(source: &CollectionDescription) -> Option<bool> {
-    source
-        .observation
-        .snapshot_acquisition_context()
-        .and_then(|c| c.database_writable)
-        .or_else(|| source.snapshot_read_context().ok().and_then(|c| c.database_writable))
-}
-
-fn same_local_catalog_owner(primary: &CollectionDescription, catalog: &CollectionDescription) -> bool {
-    if !matches!(
-        catalog.observation,
+fn read_owner(source: &CollectionDescription) -> Option<ReadOwner<'_>> {
+    if let Some(history) = source.query_history() {
+        return history.acquisition_owner.as_deref().map(ReadOwner::HistoryAcquisition);
+    }
+    if source.observation.activity().is_some() {
+        return source.activity_read_context().ok().map(ReadOwner::Observation);
+    }
+    if let Some(context) = source.observation.snapshot_acquisition_context() {
+        return Some(ReadOwner::CatalogAcquisition(context));
+    }
+    if let Some(context) = source.observation.execution_context() {
+        return Some(ReadOwner::Observation(context.clone()));
+    }
+    let context = source.snapshot_read_context().ok()?;
+    match source.observation {
         SourceObservation::Snapshot {
-            header: Some(SnapshotCaptureHeader::LocalResource { .. } | SnapshotCaptureHeader::Acquisition { .. }),
-            scope: None,
-            ..
-        }
-    ) {
-        return false;
+            header: Some(SnapshotCaptureHeader::LocalResource { .. }), scope: None, ..
+        } => Some(ReadOwner::LocalResource(context)),
+        _ => Some(ReadOwner::Snapshot(context)),
     }
-    let Some(catalog_owner) =
-        catalog.observation.snapshot_acquisition_context().cloned().or_else(|| catalog.snapshot_read_context().ok())
-    else {
-        return false;
-    };
-    let primary_owner = if let Some(history) = primary.query_history() {
-        history.acquisition_owner.as_deref().cloned()
-    } else if primary.observation.activity().is_some() {
-        primary.activity_read_context().ok()
-    } else {
-        primary
-            .observation
-            .snapshot_acquisition_context()
-            .cloned()
-            .or_else(|| primary.observation.execution_context().cloned())
-            .or_else(|| primary.snapshot_read_context().ok())
-    };
-    // Local partitions encode the source-observed DB recovery/file identity as well as its member/process.
-    // Known equal endpoint roles do not establish continuous role or historical execution ownership.
-    primary_owner.is_some_and(|owner| {
-        owner.same_local_database_owner(&catalog_owner)
-            && owner.database_writable.is_some()
-            && owner.database_writable == catalog_owner.database_writable
-    })
 }
 
 pub(super) struct CatalogSelection<'a> {
@@ -163,6 +98,7 @@ fn select<'a>(
     engine: RetainedAccess<'_>,
     mut heads: CatalogHeads<'a, dyn OriginalProjection<NativeProjection> + 'a, SnapshotDataset>,
 ) -> Result<CatalogSelection<'a>> {
+    let policy = policy(engine);
     for (index, &original) in originals.iter().enumerate() {
         if original.capture() == primary.capture() {
             continue;
@@ -173,7 +109,7 @@ fn select<'a>(
             dataset,
             index,
             original.collected_until(),
-            same_scope_with(primary, original, engine),
+            policy.qualify(primary.source(), original.source()).is_some(),
         )?;
     }
     let (selected, issues) = heads.finish();

@@ -5,8 +5,9 @@ use super::{
     AnalysisOrigin, AnalysisPolicy, Result, RetainedAccess, Roster, catalogs, finish_retained_report, invalid,
 };
 use crate::evidence::NativeProjection;
+use crate::retained_synthesis::original_projection::verified_range;
 use crate::{WorkloadNative, telemetry::*};
-use culprit_evidence::original_projection::OriginalProjection;
+use culprit_evidence::original_projection::{OriginalProjection, state::complete_catalog};
 use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation};
 use culprit_model::locate_error;
 use culprit_model::{identity::NativeQueryIdentity, plan::DefinitionPayload};
@@ -54,7 +55,8 @@ pub fn analyze_statement_counters_in(
         primary.is_read_complete(),
         culprit_model::engine_access::EngineAccess::admitted(engine.owner()),
     )?;
-    let counter_only = counter_only_limitations(&primary_snapshot, primary.is_read_complete())?;
+    let complete = primary.is_read_complete() && primary_snapshot.coverage.complete_scope;
+    let counter_only = StatementQueryMetrics::counter_only_limits(primary_rows.iter().map(|row| row.sample), complete)?;
 
     let CollectionTarget::Database(database) = &primary.source().target else {
         return Ok(StatementCounterOutcome::CounterOnly { limitations: counter_only });
@@ -62,7 +64,7 @@ pub fn analyze_statement_counters_in(
     let Some(primary_ctx) = primary.source().observation.snapshot_acquisition_context() else {
         return Ok(StatementCounterOutcome::CounterOnly { limitations: counter_only });
     };
-    if !primary.is_read_complete() || !primary_snapshot.coverage.complete_scope {
+    if !complete {
         return Ok(StatementCounterOutcome::CounterOnly { limitations: counter_only });
     }
     let Some(point) = CounterPoint::guarded(primary_ctx, &primary_rows) else {
@@ -99,15 +101,14 @@ pub fn analyze_statement_counters_in(
 fn counter_snapshot(
     original: &dyn OriginalProjection<NativeProjection>,
 ) -> Result<(StatementCounterSnapshot, Vec<CounterRow<'_>>)> {
-    if !original
-        .source()
-        .observation
-        .snapshot()
-        .is_some_and(|header| header.dataset == SnapshotDataset::StatementCounters)
-        || !original.original().is_valid()
+    let header = original.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
+    if header.dataset != SnapshotDataset::StatementCounters
+        || !header.is_valid()
+        || original.captured_rows(culprit_protocol::TelemetryStream::OperationalSamples) != Some(header.records)
     {
         return Err(locate_error!(invalid()));
     }
+    verified_range(original)?;
     let mut observations = Vec::with_capacity(original.records().len());
     let mut rows = Vec::with_capacity(original.records().len());
     for (position, row) in original.records().iter().enumerate() {
@@ -124,33 +125,6 @@ fn counter_snapshot(
         return Err(locate_error!(invalid()));
     }
     Ok((snapshot, rows))
-}
-
-fn counter_only_limitations(
-    snapshot: &StatementCounterSnapshot,
-    read_complete: bool,
-) -> Result<Vec<CollectedAnalysisLimit>> {
-    let mut limitations = vec![
-        CollectedAnalysisLimit::MissingQueryDefinition,
-        CollectedAnalysisLimit::UnknownStatementOrigin,
-        CollectedAnalysisLimit::RuntimeDenominatorUnavailable,
-        CollectedAnalysisLimit::ExecutionPopulationUnknown,
-    ];
-    if !read_complete || !snapshot.coverage.complete_scope {
-        limitations.push(CollectedAnalysisLimit::RuntimeBounds);
-    }
-    for row in &snapshot.observations {
-        let crate::ObservationBody::StatementCounters(sample) = &row.body else {
-            return Err(locate_error!(invalid()));
-        };
-        if StatementQueryMetrics::from_sample(sample)?.is_none() {
-            let reason = StatementQueryMetrics::unavailable_reason(sample);
-            if !limitations.contains(&reason) {
-                limitations.push(reason);
-            }
-        }
-    }
-    Ok(limitations)
 }
 
 fn companion<'a>(
@@ -197,6 +171,10 @@ fn select_definitions<'a>(
     let Some(selected) = companion(primary, primary_ctx, originals, Companion::Definitions)? else {
         return Ok(None);
     };
+    verified_range(selected)?;
+    if !complete_catalog(selected) {
+        return Err(locate_error!(invalid()));
+    }
     let mut definitions = Definitions::default();
     for (position, row) in selected.records().iter().enumerate() {
         let TelemetryRecord::ObjectDefinition(record) = &row.row().record else { return Err(locate_error!(invalid())) };

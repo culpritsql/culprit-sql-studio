@@ -1,6 +1,11 @@
 //! A settings change needs two complete native observations. Clock order alone
 //! cannot establish a common source, physical owner, or configuration roster.
-use super::{OriginalProjection, OriginalProjectionTypes, SelectedOriginals, invalid};
+use super::{
+    OriginalProjection, OriginalProjectionTypes, SelectedOriginals,
+    catalog::{CatalogPolicy, CatalogSource},
+    invalid,
+    state::SnapshotEnvelope,
+};
 use chrono::{DateTime, FixedOffset};
 use culprit_model::{
     MeasurementScope, Result, catalog::Setting, derived_diagnosis::DerivedContextIssue as Issue,
@@ -13,19 +18,13 @@ use culprit_protocol::{
 };
 use std::collections::BTreeMap;
 
-pub struct SettingsSource<'a> {
-    pub name: &'a str,
-    pub partition: &'a SourcePartition,
-    pub observed_from: &'a str,
-    pub observed_until: &'a str,
-    pub qualified: bool,
-}
-
 struct Candidate<'a, D: OriginalProjectionTypes> {
     original: &'a dyn OriginalProjection<D>,
     input: usize,
     until: DateTime<FixedOffset>,
-    source: SettingsSource<'a>,
+    key: (&'a str, &'a SourcePartition),
+    observed_from: &'a str,
+    observed_until: &'a str,
 }
 
 pub struct Selection<'a, D: OriginalProjectionTypes> {
@@ -43,18 +42,32 @@ struct SettingsPair<'a, D: OriginalProjectionTypes> {
 }
 
 impl<'a, D: OriginalProjectionTypes> Selection<'a, D> {
-    pub fn select(
-        originals: &SelectedOriginals<'a, D>,
-        source: impl Fn(&'a dyn OriginalProjection<D>) -> Option<SettingsSource<'a>>,
-    ) -> Result<Self> {
+    pub fn select(originals: &SelectedOriginals<'a, D>, policy: CatalogPolicy) -> Result<Self>
+    where
+        D::Source: CatalogSource,
+    {
         let cutoff = CatalogCutoff::at(originals.primary().collected_from())?;
         let mut selected = Self { pair: None, issues: Vec::new() };
         let mut candidates = Vec::new();
         for (input, &original) in originals.all().iter().enumerate() {
-            let Some(source) = source(original) else { continue };
+            let Some(header) = original.source().snapshot().filter(|header| header.dataset == D::Source::SETTINGS)
+            else {
+                continue;
+            };
+            let Some(source) = policy.qualify(originals.primary().source(), original.source()) else {
+                selected.issue(Issue::UnqualifiedCatalogScope);
+                continue;
+            };
             let role = if input == 0 { CatalogRole::Primary } else { CatalogRole::Companion };
-            match cutoff.admit(original.collected_until(), source.qualified, role) {
-                Ok(until) => candidates.push(Candidate { original, input, until, source }),
+            match cutoff.admit(original.collected_until(), role) {
+                Ok(until) => candidates.push(Candidate {
+                    original,
+                    input,
+                    until,
+                    key: (source.name, source.partition),
+                    observed_from: &header.observed_from,
+                    observed_until: &header.observed_until,
+                }),
                 Err(Issue::UnknownCatalogClock) => return Err(locate_error!(invalid())),
                 Err(issue) => selected.issue(issue),
             }
@@ -63,10 +76,10 @@ impl<'a, D: OriginalProjectionTypes> Selection<'a, D> {
         let [older @ .., previous, current] = candidates.as_slice() else { return Ok(selected) };
         if previous.until == current.until || older.last().is_some_and(|earlier| earlier.until == previous.until) {
             selected.issue(Issue::AmbiguousCatalog);
-        } else if previous.source.name != current.source.name || previous.source.partition != current.source.partition {
+        } else if previous.key != current.key {
             selected.issue(Issue::UnqualifiedCatalogScope);
         } else if previous.until > time(current.original.collected_from())?
-            || time(previous.source.observed_until)? > time(current.source.observed_from)?
+            || time(previous.observed_until)? > time(current.observed_from)?
         {
             selected.issue(Issue::UnknownCatalogClock);
         } else {

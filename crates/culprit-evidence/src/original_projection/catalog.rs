@@ -1,0 +1,121 @@
+//! A catalog is an acquisition-time observation. Its source must qualify for the
+//! primary database independently of clock order, completeness or input position.
+use super::state::SnapshotEnvelope;
+use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
+
+pub trait CatalogSource: SnapshotEnvelope {
+    const SETTINGS: Self::Dataset;
+
+    /// An inconsistent native partition cannot contribute a catalog or receive one.
+    fn catalog_scope(&self) -> Option<CatalogScope<'_>>;
+}
+
+pub struct CatalogScope<'a> {
+    pub name: &'a str,
+    pub partition: &'a SourcePartition,
+    pub owner: Option<ReadOwner<'a>>,
+}
+
+/// Only a history acquisition, never the execution observed in that history,
+/// can bind a cluster-wide primary to a local catalog.
+pub enum ReadOwner<'a> {
+    HistoryAcquisition(&'a NativeReadContext),
+    CatalogAcquisition(&'a NativeReadContext),
+    LocalResource(NativeReadContext),
+    Snapshot(NativeReadContext),
+    Observation(NativeReadContext),
+}
+
+impl ReadOwner<'_> {
+    fn context(&self) -> &NativeReadContext {
+        match self {
+            Self::HistoryAcquisition(owner) | Self::CatalogAcquisition(owner) => owner,
+            Self::LocalResource(owner) | Self::Snapshot(owner) | Self::Observation(owner) => owner,
+        }
+    }
+
+    fn snapshot_writable(&self) -> Option<bool> {
+        match self {
+            Self::CatalogAcquisition(_) | Self::LocalResource(_) | Self::Snapshot(_) => {
+                self.context().database_writable
+            }
+            Self::HistoryAcquisition(_) | Self::Observation(_) => None,
+        }
+    }
+}
+
+impl CatalogScope<'_> {
+    fn needs_local_owner(&self) -> bool {
+        matches!(self.partition, SourcePartition::InstanceLocal { .. })
+            || matches!(self.owner, Some(ReadOwner::CatalogAcquisition(_)))
+    }
+
+    fn same_local_owner(&self, catalog: &Self) -> bool {
+        let Some(primary) = &self.owner else { return false };
+        let Some(acquisition @ (ReadOwner::LocalResource(_) | ReadOwner::CatalogAcquisition(_))) = &catalog.owner
+        else {
+            return false;
+        };
+        let primary = primary.context();
+        let acquired = acquisition.context();
+        primary.same_local_database_owner(acquired)
+            && primary.database_writable.is_some()
+            && primary.database_writable == acquired.database_writable
+    }
+
+    fn compatible_roles(&self, catalog: &Self) -> bool {
+        let primary = self.owner.as_ref().and_then(ReadOwner::snapshot_writable);
+        let acquired = catalog.owner.as_ref().and_then(ReadOwner::snapshot_writable);
+        primary.zip(acquired).is_none_or(|(a, b)| a == b)
+    }
+}
+
+/// Engine-declared scope rules, bound once for the retained analysis.
+pub struct CatalogPolicy {
+    pub requires_local_owner_without_incarnation: bool,
+    pub shares_cluster_catalog: bool,
+}
+
+impl CatalogPolicy {
+    pub fn qualify<'a, S: CatalogSource>(&self, primary: &S, candidate: &'a S) -> Option<CatalogScope<'a>> {
+        let database = primary.target().database()?;
+        let dataset = &candidate.snapshot()?.dataset;
+        if primary.target() != candidate.target() {
+            return None;
+        }
+        let source = primary.catalog_scope()?;
+        let catalog = candidate.catalog_scope()?;
+        if !source.partition.is_qualified() || !catalog.partition.is_qualified() {
+            return None;
+        }
+        let qualified = if database.incarnation.is_none()
+            && (self.requires_local_owner_without_incarnation
+                || source.needs_local_owner()
+                || catalog.needs_local_owner())
+        {
+            source.same_local_owner(&catalog)
+        } else if source.partition == catalog.partition {
+            source.compatible_roles(&catalog)
+        } else {
+            database.incarnation.is_some()
+                && self.cross_partition(&source, &catalog, candidate.target(), dataset == &S::SETTINGS)
+        };
+        qualified.then_some(catalog)
+    }
+
+    fn cross_partition(
+        &self,
+        source: &CatalogScope<'_>,
+        catalog: &CatalogScope<'_>,
+        target: &CollectionTarget,
+        settings: bool,
+    ) -> bool {
+        if self.shares_cluster_catalog && catalog.partition == &SourcePartition::Target && !settings {
+            return true;
+        }
+        matches!(source.owner, Some(ReadOwner::HistoryAcquisition(owner))
+            if owner.has_qualified_local_owner()
+                && &owner.target == target
+                && &owner.partition == catalog.partition)
+    }
+}
