@@ -33,13 +33,14 @@ use crate::request_work::page_waits::capture::{ActivityPageRoster, ActivityReque
 use crate::request_work::page_waits::holders::{
     MAX_PAGE_TASK_HOLDER_ROWS, MssqlPageTaskIdentity, PageTaskHolderRelation, PageTaskHolderTargetCheck,
 };
-use crate::request_work::page_waits::writers::{MssqlPageWritePlanProof, PageWriterRelation, PageWriterTargetState};
+use crate::request_work::page_waits::writers::{MssqlPageWritePlanProof, PageWriterTargetState};
 use crate::request_work::page_waits::{
     MAX_PAGE_WAIT_OBSERVATIONS, MappedPageIdentity, MappedPageTarget, MssqlPageTaskWait, PageHeaderFacts,
     PageIndexOperations, PageScopeAdmission, PageTargetScope, PageWaitAddress, PageWaitObject, PageWaitRecheck,
     PageWaitRelation, PageWaitRequestState, PageWaitResolution, PageWaitTargetKind, classify_sql_server_page_header,
 };
 use crate::request_work::page_waits::{NativePageWait, NativePageWaitSnapshot};
+use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 use culprit_protocol::activity::ActivityDetailStatus;
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
 use rows::{HeaderRecord, PageAddress};

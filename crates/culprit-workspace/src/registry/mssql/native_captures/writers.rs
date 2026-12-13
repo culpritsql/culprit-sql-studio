@@ -3,8 +3,9 @@
 use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::request_work::page_waits::{
     PageWaitRequestState,
-    writers::{PageWriteOperation, PageWriterRelation, PageWriterTargetState},
+    writers::{PageWriteOperation, PageWriterTargetState},
 };
+use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 
 use culprit_mssql_portable::reports::page_waits::PageWaitTargetKind;
 

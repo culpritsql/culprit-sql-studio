@@ -154,9 +154,7 @@ pub use crate::reports::jobs_report::{
 };
 pub use crate::reports::maintenance_blocking_report::MaintenanceBlockingReport;
 pub use crate::reports::maintenance_progress_report::{MaintenanceProgressEntry, MaintenanceProgressReport};
-pub use crate::reports::page_wait_report::{
-    PageWaitActivityEvidence, PageWaitWriterExplanation, PageWaitWriterReport, page_wait_blocking_participation,
-};
+pub use crate::reports::page_wait_report::{PageWaitActivityEvidence, page_wait_blocking_participation};
 pub use crate::reports::provider_acquisition_report::{
     ObservedProbeAttempt, ObservedScanAttempt, ProviderAcquisitionReport, RecordedProviderAcquisition,
 };

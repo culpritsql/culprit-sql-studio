@@ -11,9 +11,10 @@ use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::request_work::page_waits::writers::PageWaitWriterRequest;
 use culprit_mssql::request_work::page_waits::{
     PageWaitRelation, PageWaitRequestState, PageWaitResolution,
-    writers::{MssqlPageWriteAccess, MssqlPageWritePlanProof, PageWriteOperation, PageWriterRelation},
+    writers::{MssqlPageWriteAccess, MssqlPageWritePlanProof, PageWriteOperation},
 };
 use culprit_mssql_portable::reports::focus::FocusSourceState;
+use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 
 use culprit_mssql_portable::reports::page_waits::PageWaitTargetKind;
 

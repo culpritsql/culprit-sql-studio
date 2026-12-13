@@ -2,7 +2,7 @@
 
 use super::{blocking::line, request_labels, request_labels::optional as label, statement, *};
 use crate::reports::mssql::MappedPageTarget;
-use culprit_core::{PageWaitWriterExplanation, PageWaitWriterReport};
+use crate::reports::mssql::{PageWaitWriterExplanation, PageWaitWriterReport};
 use culprit_model::{format, t};
 
 const MAX_WRITER_LIMITATIONS: usize = 8;

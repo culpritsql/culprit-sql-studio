@@ -26,7 +26,7 @@ fn report(
     focus: &PageWaitWriterFocus,
     context: &NativeReadContext,
     row: &PageWaitWriterObservation,
-) -> crate::PageWaitWriterReport {
+) -> culprit_mssql::request_work::page_waits::report::writers::PageWaitWriterReport {
     assert!(focus.accepts_observation(context, row), "negative controls must remain valid native evidence");
     explain_writers(
         focus,
@@ -38,7 +38,7 @@ fn report(
     .unwrap()
 }
 
-fn has_candidate(report: &crate::PageWaitWriterReport) -> bool {
+fn has_candidate(report: &culprit_mssql::request_work::page_waits::report::writers::PageWaitWriterReport) -> bool {
     report.entries.iter().any(|entry| entry.explanation.contains(&t!("view.page_writers.insert_hotspot.candidate")))
 }
 

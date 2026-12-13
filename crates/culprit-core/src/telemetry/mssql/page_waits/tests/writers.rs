@@ -25,10 +25,11 @@ use culprit_mssql::request_work::page_waits::{
     MssqlPageTaskWait,
     writers::{
         MAX_PAGE_WAIT_WRITE_ACCESSES, MssqlPageWriteAccess, MssqlPageWritePlanProof, PageWriteOperation,
-        PageWriterRelation, PageWriterTargetState,
+        PageWriterTargetState,
     },
 };
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 use culprit_protocol::NativeReadContext;
 use culprit_protocol::{ActivityWaitOwner, UnknownWaitOwner};
 use culprit_protocol::{

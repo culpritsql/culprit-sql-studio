@@ -21,13 +21,14 @@ use culprit_mssql::request_work::page_waits::{
     PageWaitAddress, PageWaitRecheck,
     writers::{
         MAX_PAGE_WAIT_WRITER_CANDIDATES, MssqlPageWriteAccess, MssqlPageWritePlanProof, PageWriteOperation,
-        PageWriterRelation, PageWriterTargetState,
+        PageWriterTargetState,
     },
 };
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::page_waits::{
     PageHeaderFacts, PageTargetIdentityBasis, PageWaitObject, PageWaitTargetKind,
 };
+use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 use culprit_protocol::ActivityWaitOwner;
 use culprit_protocol::SourceWorkState;
 use culprit_protocol::collector_fleet::DiagnosticAttemptReceipt;

@@ -92,7 +92,6 @@ fn export_engine_declarations() {
     crate::request_work::page_waits::writers::PageWaitWriterCandidate::<()>::export(&config).unwrap();
     crate::request_work::page_waits::writers::PageWaitWriterObservation::<()>::export(&config).unwrap();
     crate::request_work::page_waits::writers::PageWaitWriterRequest::export(&config).unwrap();
-    crate::request_work::page_waits::writers::PageWriterRelation::export(&config).unwrap();
     crate::request_work::execution_profile::CurrentExecutionProfileEvidence::export(&config).unwrap();
     crate::request_work::execution_profile::ExecutionInputRows::export(&config).unwrap();
     crate::request_work::execution_profile::ExecutionInputRowsUnavailable::export(&config).unwrap();
