@@ -1370,6 +1370,7 @@ dependencies = [
 name = "culprit-mssql"
 version = "0.6.5"
 dependencies = [
+ "async-trait",
  "chrono",
  "culprit-check-kit",
  "culprit-model",
