@@ -1,5 +1,6 @@
 //! A native question declares a finite read, separately from any host receipt authorizing it.
-use culprit_model::{i18n::Message, message};
+use culprit_model::message;
+use culprit_protocol::source_read::{ReadAuthority, ReadPolicy, SnapshotQuestion, SnapshotRows};
 
 pub use culprit_postgres_portable::capture::PostgresQuestion;
 
@@ -24,14 +25,18 @@ impl DatasetRules for PostgresDataset {
     }
 }
 
-pub const fn prompt(question: PostgresQuestion) -> fn() -> Message {
+pub const fn definition(question: PostgresQuestion) -> SnapshotQuestion<PostgresDataset> {
     match question {
-        PostgresQuestion::TransactionMetadata => || message!("view.transaction_metadata.title"),
-    }
-}
-
-pub const fn dataset(question: PostgresQuestion) -> PostgresDataset {
-    match question {
-        PostgresQuestion::TransactionMetadata => PostgresDataset::TransactionMetadata,
+        PostgresQuestion::TransactionMetadata => SnapshotQuestion {
+            dataset: PostgresDataset::TransactionMetadata,
+            rows: SnapshotRows::Restricted,
+            policy: ReadPolicy {
+                order: 3,
+                authority: ReadAuthority::Local,
+                source: None,
+                needs_live_episode: true,
+                prompt: Some(|| message!("view.transaction_metadata.title")),
+            },
+        },
     }
 }

@@ -51,7 +51,7 @@ impl<Shared: SharedReadAuthority> SourceReadExecutionScope<Shared> {
             && match target {
                 CollectionTarget::Database(_) => true,
                 CollectionTarget::Shared(resource) => {
-                    question.authority() == ReadAuthority::LocalOrShared && Shared::accepts_target(resource)
+                    question.policy().authority == ReadAuthority::LocalOrShared && Shared::accepts_target(resource)
                 }
                 CollectionTarget::ConfiguredConnection(_) => false,
             }
@@ -61,7 +61,7 @@ impl<Shared: SharedReadAuthority> SourceReadExecutionScope<Shared> {
         if !Self::supports_target(question, &context.target) {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
-        match question.authority() {
+        match question.policy().authority {
             ReadAuthority::Logical => NativeSourceReadScope::from_context(context).map(Self::Logical),
             ReadAuthority::LocalOrShared if matches!(context.target, CollectionTarget::Shared(_)) => {
                 Shared::from_context(context).map(Self::Shared)
@@ -88,7 +88,7 @@ impl<Shared: SharedReadAuthority> SourceReadExecutionScope<Shared> {
                 Self::Local(scope) => &scope.target.engine,
                 Self::Shared(scope) => &scope.target().engine,
             })
-            && match (self, question.authority()) {
+            && match (self, question.policy().authority) {
                 (Self::Local(_), ReadAuthority::ReadableSecondary) => self.database_writable() == Some(false),
                 (Self::Logical(_), ReadAuthority::Logical)
                 | (Self::Local(_), ReadAuthority::Local | ReadAuthority::LocalOrShared)

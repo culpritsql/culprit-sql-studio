@@ -3,6 +3,7 @@ use crate::metadata_locks::queue::{MetadataQueueCandidate, valid_projection};
 use culprit_model::{ActivityKey, NativeIdentity, ObservationBounds, SourceState, i18n::Message};
 use culprit_protocol::activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession};
 use culprit_protocol::blocking::queue::MetadataQueueEvidence;
+use culprit_protocol::source_read::{ReadAuthority, ReadPolicy};
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_BLOCKING_PARTICIPANTS, NativeReadContext, NativeRecordIdentity,
     TelemetryStream,
@@ -23,15 +24,15 @@ pub enum MysqlQuestion {
 impl MysqlQuestion {
     pub const ALL: &[Self] = &[Self::MetadataLockContext];
 
-    pub const fn order(self) -> usize {
+    pub const fn policy(self) -> ReadPolicy {
         match self {
-            Self::MetadataLockContext => 9,
-        }
-    }
-
-    pub const fn source(self) -> &'static str {
-        match self {
-            Self::MetadataLockContext => MYSQL_METADATA_LOCK_CONTEXT_SOURCE,
+            Self::MetadataLockContext => ReadPolicy {
+                order: 9,
+                authority: ReadAuthority::Local,
+                source: Some(MYSQL_METADATA_LOCK_CONTEXT_SOURCE),
+                needs_live_episode: true,
+                prompt: None,
+            },
         }
     }
 }
