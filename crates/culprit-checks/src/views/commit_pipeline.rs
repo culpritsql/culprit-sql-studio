@@ -143,6 +143,19 @@ pub fn examine(report: &mut CommitPipelineReport<impl Sized>, target: &Collectio
     Ok(true)
 }
 
+pub fn record_increases(
+    report: &mut CommitPipelineReport<impl Sized>,
+    increases: impl IntoIterator<Item = culprit_protocol::reports::commit_pipeline::CommitPipelineIncrease>,
+) {
+    for increase in increases {
+        if report.increases.len() == MAX_COMMIT_PIPELINE_FACTS {
+            report.facts_limited = true;
+            break;
+        }
+        report.increases.push(increase);
+    }
+}
+
 pub fn admit<Fact>(report: &mut CommitPipelineReport<Fact>, fact: Fact) {
     if report.facts.len() < MAX_COMMIT_PIPELINE_FACTS {
         report.facts.push(fact);
