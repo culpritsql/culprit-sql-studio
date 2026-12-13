@@ -107,7 +107,7 @@ impl LocalCaptureFixture {
         let mut outbox =
             Outbox::create(crate::collector::capture::test_capture_admission(), &directory, OutboxLimits::default())
                 .unwrap();
-        let selection = selection(&source);
+        let selection = fixture_collection_selection(&source);
         // This metadata-only fixture uses the same capture/lease/close owner as every ordinary local corpus.
         let (capture_directory, manifest) = collect_original_mode(
             &mut outbox,
@@ -215,7 +215,7 @@ impl LocalCaptureFixture {
             outbox.register_automatic_synthesis(automatic, operation.handle(), ()).await.unwrap();
         }
         retain_focused_parent_on(&mut outbox, &mut source, parent_route).await;
-        let selection = selection(&source);
+        let selection = fixture_collection_selection(&source);
         let (capture_directory, manifest) = collect_original_mode(
             &mut outbox,
             source,
@@ -244,7 +244,7 @@ impl LocalCaptureFixture {
     ) -> DiagnosticCaptureRef {
         let outbox = self.outbox.as_mut().unwrap();
         retain_focused_parent(outbox, &mut source).await;
-        let selected = selection(&source);
+        let selected = fixture_collection_selection(&source);
         let collection = source.observation.collection();
         let (directory, manifest) =
             Box::pin(collect_original(outbox, source, records, selected, SourceShutdown::Quiescent)).await;
@@ -268,7 +268,8 @@ impl LocalCaptureFixture {
     }
 }
 
-fn selection(source: &CollectionDescription) -> CollectionSelection {
+/// Reproduce the original typed selection for a capture fixture, including scoped snapshots.
+pub fn fixture_collection_selection(source: &CollectionDescription) -> CollectionSelection {
     if let Some((_, header, result)) = source.observation.metadata_lock_context() {
         return CollectionSelection::SourceRead {
             focus: Box::new(SourceReadFocus::for_metadata_lock_request(result.request.focus.clone()).unwrap()),
