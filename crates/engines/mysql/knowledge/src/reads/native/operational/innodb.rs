@@ -24,7 +24,7 @@ pub(super) fn counter_point(row: &Rec, flavor: Flavor) -> Result<NativeCounterSe
                         limit,
                         CounterUnit::Count,
                         MeasurementScope::Server,
-                        "global_variables",
+                        crate::operations::PURGE_LIMIT_OBJECT,
                         INNODB_PURGE_LIMIT,
                     ));
                 }
@@ -133,6 +133,8 @@ mod tests {
         assert_eq!(absent.counters.len(), 1);
         let disabled = read(&row().with_fields(&[("enabled", Value::from("0"))]), Flavor::Mysql);
         assert!(disabled.counters.is_empty());
+        assert!(Kind::InnoDb.owns(&disabled, None));
+        assert!(!Kind::Waits.owns(&disabled, None));
         let gauge = read(&row().with_fields(&[("name", Value::from("trx_rseg_history_len"))]), Flavor::Mysql);
         assert_eq!(gauge.counters.len(), 1);
         assert_eq!(gauge.counters[0].nature, CounterNature::Gauge);
@@ -145,6 +147,10 @@ mod tests {
             );
             assert_eq!(point.counters[1].native_name, INNODB_PURGE_LIMIT);
             assert_eq!(point.counters[1].value.integer(), Some(limit));
+            assert!(Kind::InnoDb.owns(&point, None));
+            let mut detached = point;
+            detached.counters.remove(0);
+            assert!(!Kind::InnoDb.owns(&detached, None));
         }
     }
 }

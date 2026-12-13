@@ -108,3 +108,16 @@ fn operational_rows_follow_their_native_source_and_selected_schema() {
     set.identity.qualifiers.insert("schema".into(), "archive".into());
     assert!(!selected.accepts(Operation::Tables.source(), &table));
 }
+
+#[test]
+fn an_unmeasured_member_counter_keeps_its_status_identity_on_a_native_page() {
+    use native::operational::Kind as Operation;
+    let member = crate::instance::resource(Flavor::Mysql, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee").unwrap();
+    let row = Rec::from_values(vec![("variable_name", crate::operations::REFUSALS.into()), ("value", Value::Null)]);
+    let set = Operation::Status.decode(&row, "shop", Flavor::Mysql, Some(&member)).unwrap();
+    assert!(set.counters.is_empty());
+    let reading = MysqlSnapshotRow::Operational(set);
+    let selected = header(MysqlSnapshotKind::Operational);
+    assert!(selected.accepts(Operation::Status.source(), &reading));
+    assert!(!selected.accepts(Operation::InnoDb.source(), &reading));
+}

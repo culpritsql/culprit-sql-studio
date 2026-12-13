@@ -101,9 +101,10 @@ impl MysqlPagedHeader {
 impl Recipe {
     fn accepts(self, row: &MysqlSnapshotRow, database: &str) -> bool {
         match (self, row) {
-            (Self::Settings, MysqlSnapshotRow::Setting(_))
-            | (Self::Replication, MysqlSnapshotRow::Replication(_))
-            | (Self::Operational(_), MysqlSnapshotRow::Operational(_)) => true,
+            (Self::Settings, MysqlSnapshotRow::Setting(_)) | (Self::Replication, MysqlSnapshotRow::Replication(_)) => {
+                true
+            }
+            (Self::Operational(kind), MysqlSnapshotRow::Operational(set)) => kind.owns(set, Some(database)),
             (Self::Statements, MysqlSnapshotRow::StatementCounters(sample)) => {
                 crate::digest_history::matches_schema(&sample.identity, database)
             }

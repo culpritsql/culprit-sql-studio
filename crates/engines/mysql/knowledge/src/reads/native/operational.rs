@@ -14,6 +14,8 @@ use std::collections::BTreeMap;
 
 pub mod connections;
 mod innodb;
+mod ownership;
+pub use ownership::counter_set_fits;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -46,6 +48,9 @@ impl Kind {
     pub fn database_scoped(self) -> bool {
         self.declaration().scope == reads::Scope::Database
     }
+    fn measurement_scope(self) -> MeasurementScope {
+        if self.database_scoped() { MeasurementScope::Database } else { MeasurementScope::Server }
+    }
     pub fn query(self, flavor: Flavor, version: &str, limit: usize) -> String {
         match self {
             Self::Status => owner::global_status_query(),
@@ -64,7 +69,7 @@ impl Kind {
         flavor: Flavor,
         member: Option<&SharedResourceIdentity>,
     ) -> Result<NativeCounterSet> {
-        let scope = if self.database_scoped() { MeasurementScope::Database } else { MeasurementScope::Server };
+        let scope = self.measurement_scope();
         let mut properties = BTreeMap::new();
         let mut counters = vec![];
         let id = match self {
