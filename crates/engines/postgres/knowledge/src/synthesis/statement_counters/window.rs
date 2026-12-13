@@ -109,10 +109,6 @@ impl<'a> CounterPoint<'a> {
         Some(Self { owner, context, rows })
     }
 
-    pub fn context(self) -> &'a NativeReadContext {
-        self.context
-    }
-
     pub fn interval_until(
         self,
         later: CounterPoint<'_>,

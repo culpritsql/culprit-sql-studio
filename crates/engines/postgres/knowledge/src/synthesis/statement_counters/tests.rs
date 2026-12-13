@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use super::{
-    Companion, CompanionSelection, CounterPoint, CounterRow, Definition, Definitions, StatementWindows,
-    difference_sample, exact_calls, postgres_sample_metrics, project_population,
+    CounterPoint, CounterRow, Definition, Definitions, StatementWindows, difference_sample, exact_calls,
+    postgres_sample_metrics, project_population,
 };
 use crate::statements::{guarded_sample_owner, is_top_level};
 use culprit_model::{
@@ -89,30 +89,6 @@ fn context(from: u32, until: u32) -> NativeReadContext {
         observed_until: format!("2026-10-01T{until:02}:00:00Z"),
         database_writable: Some(true),
     }
-}
-
-#[test]
-fn companions_use_the_nearest_unambiguous_clock_and_the_same_read_owner() {
-    let primary = context(10, 11);
-    let mut definitions = CompanionSelection::new(&primary, Companion::Definitions).unwrap();
-    let mut counters = CompanionSelection::new(&primary, Companion::PrecedingCounters).unwrap();
-    let mut role = context(9, 10);
-    role.database_writable = Some(false);
-    let mut other = context(9, 10);
-    let SourcePartition::InstanceLocal { epoch, .. } = &mut other.partition else { unreachable!() };
-    *epoch = Some("later-generation".into());
-    for (position, read) in
-        [context(11, 12), context(7, 8), context(8, 9), context(8, 9), role, other, context(10, 11)].iter().enumerate()
-    {
-        definitions.offer(position, read).unwrap();
-        counters.offer(position, read).unwrap();
-    }
-    assert_eq!(definitions.selected(), Some(6));
-    assert_eq!(counters.selected(), None);
-    let mut fallback = CompanionSelection::new(&primary, Companion::Definitions).unwrap();
-    fallback.offer(8, &context(12, 13)).unwrap();
-    fallback.offer(9, &context(11, 12)).unwrap();
-    assert_eq!(fallback.selected(), Some(9));
 }
 
 fn measured(id: &str, calls: u64, clock: &str) -> StatementCounterSample {
