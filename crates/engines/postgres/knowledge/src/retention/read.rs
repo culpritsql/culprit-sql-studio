@@ -13,12 +13,24 @@ pub enum Kind {
 }
 impl Kind {
     pub const ALL: [Self; 3] = [Self::Session, Self::Slot, Self::Prepared];
-    pub fn source(self) -> &'static str {
+    fn holder(self) -> CleanupHolder {
         match self {
-            Self::Session => "pg_stat_activity",
-            Self::Slot => "pg_replication_slots",
-            Self::Prepared => "pg_prepared_xacts",
+            Self::Session => CleanupHolder::Session,
+            Self::Slot => CleanupHolder::ReplicationSlot,
+            Self::Prepared => CleanupHolder::PreparedTransaction,
         }
+    }
+
+    pub fn source(self) -> &'static str {
+        native_source(self.holder())
+    }
+}
+
+pub(super) fn native_source(holder: CleanupHolder) -> &'static str {
+    match holder {
+        CleanupHolder::Session => "pg_stat_activity",
+        CleanupHolder::ReplicationSlot => "pg_replication_slots",
+        CleanupHolder::PreparedTransaction => "pg_prepared_xacts",
     }
 }
 
@@ -290,12 +302,7 @@ fn activity(
 }
 pub fn decode(row: &impl NativeRow) -> Result<RetentionObservation> {
     let source = text(row, "native_source")?;
-    let holder = match source {
-        "pg_stat_activity" => CleanupHolder::Session,
-        "pg_replication_slots" => CleanupHolder::ReplicationSlot,
-        "pg_prepared_xacts" => CleanupHolder::PreparedTransaction,
-        _ => return Err(invalid()),
-    };
+    let holder = Kind::ALL.into_iter().find(|kind| kind.source() == source).ok_or_else(invalid)?.holder();
     let values: BTreeMap<String, Value> = serde_json::from_str(text(row, "native_values")?).map_err(|_| invalid())?;
     let native_id = required(&values, "native_id")?;
     let session = session(&values, holder, &native_id)?;

@@ -256,7 +256,7 @@ impl RetentionSnapshot {
 }
 
 /// Age is the engine's XID distance. Equal ages retain each observed holder of the same boundary.
-pub fn oldest_retention_holders<'a>(
+fn oldest_retention_holders<'a>(
     holders: impl IntoIterator<Item = &'a RetentionObservation>,
     kind: CleanupHorizon,
 ) -> Vec<&'a RetentionObservation> {
@@ -276,6 +276,7 @@ pub fn oldest_retention_holders<'a>(
     result
 }
 
+pub mod cleanup;
 mod projection;
 pub mod read;
 

@@ -3,7 +3,7 @@ use crate::telemetry::valid_key;
 use culprit_mssql::agent_jobs::HISTORY as MSSQL_AGENT_HISTORY_SOURCE;
 use culprit_mysql_knowledge::{galera::MARIADB_GALERA_SOURCE, group_replication::MYSQL_GROUP_MEMBERS_SOURCE};
 mod mssql;
-mod postgres;
+pub(super) mod postgres;
 mod recovery;
 mod replication;
 mod sequences;
@@ -24,6 +24,7 @@ use culprit_mysql_knowledge::{
     operations::INNODB_METRICS,
 };
 use culprit_mysql_knowledge::{member_history::ReplicationMemberInterval, thread_pool::MARIADB_THREAD_POOL_GROUPS};
+use culprit_postgres_knowledge::retention::cleanup::PostgresCleanupPin;
 use culprit_postgres_knowledge::{
     incident_history::counter_events::{CounterFailure, FailurePopulation, qualified_sequence, recorded_failure},
     timescale::jobs::evidence::SchedulerIncident,
@@ -41,8 +42,6 @@ use culprit_yugabyte_knowledge::{
     storage_wait::{YSQL_ASH_SOURCE, YsqlStorageRequest, YsqlStorageWaitEvidence},
 };
 use culprit_yugabyte_portable::reports::TerminationReason;
-pub use postgres::PostgresCleanupPin;
-pub(in crate::telemetry) use postgres::PostgresCleanupRoster;
 pub use replication::{ReplicationIncident, mysql_purged_gtids_from_observation};
 mod verdict;
 pub use verdict::OriginalObservationVerdict;
@@ -194,7 +193,7 @@ impl ProviderIncident {
             return interval.matches_after(source, row);
         }
         match self {
-            Self::PostgresCleanupHorizon { pin } => pin.matches_record(source, row),
+            Self::PostgresCleanupHorizon { pin } => postgres::matches_cleanup_pin(source, row, pin),
             Self::ReplicationPressure { trigger } => trigger.persists(source, row),
             _ => Self::from_record(self.source(), source, row).as_ref() == Some(self),
         }

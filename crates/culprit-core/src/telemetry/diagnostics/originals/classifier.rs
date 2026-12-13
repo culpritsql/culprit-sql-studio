@@ -1,21 +1,22 @@
 //! Some native conditions need the rest of their capture to qualify an individual row.
 use super::{
-    CollectionDescription, DiagnosticOriginalCondition, DiagnosticSourceKind, NativeActivityIdentity,
-    PostgresCleanupRoster, ProviderIncidentSource, Result, TelemetryRecord,
+    CollectionDescription, DiagnosticOriginalCondition, DiagnosticSourceKind, NativeActivityIdentity, ProviderIncident,
+    ProviderIncidentSource, Result, TelemetryRecord, provider::postgres,
 };
 use crate::telemetry::{ActivityEvidence, DiagnosticOriginalRow};
 use culprit_clickhouse_knowledge::evidence::ClickHouseInsertFailures;
+use culprit_postgres_knowledge::retention::cleanup::CleanupRoster;
 use std::collections::BTreeSet;
 
 pub(in crate::telemetry) struct OriginalCaptureClassifier<'a> {
     kind: DiagnosticSourceKind,
     source: &'a CollectionDescription,
-    context: CaptureContext,
+    context: CaptureContext<'a>,
 }
 
-enum CaptureContext {
+enum CaptureContext<'a> {
     IndependentRows,
-    Cleanup(Option<PostgresCleanupRoster>),
+    Cleanup(Option<CleanupRoster<'a>>),
     AsyncInserts(Option<ClickHouseInsertFailures>),
     TemporaryAllocations(BTreeSet<NativeActivityIdentity>),
 }
@@ -28,7 +29,7 @@ impl<'a> OriginalCaptureClassifier<'a> {
     ) -> Result<Self> {
         let context = match kind {
             DiagnosticSourceKind::Provider(ProviderIncidentSource::PostgresCleanup) => {
-                CaptureContext::Cleanup(PostgresCleanupRoster::new(source, rows))
+                CaptureContext::Cleanup(postgres::cleanup_roster(source, rows))
             }
             DiagnosticSourceKind::ClickHouseOperational => {
                 CaptureContext::AsyncInserts(culprit_clickhouse_knowledge::health::original::repeated_insert_context(
@@ -49,7 +50,12 @@ impl<'a> OriginalCaptureClassifier<'a> {
 
     pub(in crate::telemetry) fn condition(&self, row: &TelemetryRecord) -> Option<DiagnosticOriginalCondition> {
         match &self.context {
-            CaptureContext::Cleanup(roster) => return roster.as_ref()?.condition(self.source, row),
+            CaptureContext::Cleanup(roster) => {
+                let pin = roster.as_ref()?.pin(postgres::cleanup_row(row)?)?;
+                return Some(DiagnosticOriginalCondition::Provider {
+                    incident: ProviderIncident::PostgresCleanupHorizon { pin: Box::new(pin) },
+                });
+            }
             CaptureContext::AsyncInserts(Some(failures))
                 if row.clickhouse_observation().is_some_and(|p| failures.is_represented(p)) =>
             {

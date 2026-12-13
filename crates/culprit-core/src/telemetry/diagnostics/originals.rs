@@ -24,10 +24,9 @@ pub(in crate::telemetry) use classifier::OriginalCaptureClassifier;
 use culprit_clickhouse_knowledge::health::original::ClickHouseOriginalCondition;
 mod mssql;
 mod provider;
-pub(in crate::telemetry) use provider::PostgresCleanupRoster;
 pub use provider::{
-    OriginalIncidentDetail, OriginalObservationVerdict, PostgresCleanupPin, ProviderIncident, ProviderIncidentSource,
-    ReplicationIncident, mysql_purged_gtids_from_observation,
+    OriginalIncidentDetail, OriginalObservationVerdict, ProviderIncident, ProviderIncidentSource, ReplicationIncident,
+    mysql_purged_gtids_from_observation,
 };
 mod qualification;
 pub use qualification::{
