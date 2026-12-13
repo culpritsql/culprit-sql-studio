@@ -103,10 +103,8 @@ fn names_in_scripts_cannot_break_out_of_their_quotes() {
 
 use super::fixture::mark_parallel_settings;
 use super::insight_items;
-use culprit_checks::plan_catalog::{CatalogIndex, CatalogTable, apply_index_methods};
-use culprit_core::analysis::plan_catalog::{
-    apply_changed_columns, apply_possible_keys, mark_query_in, statistics_maintenance_note,
-};
+use culprit_checks::plan_catalog::{CatalogIndex, CatalogIndexes, CatalogTable};
+use culprit_core::analysis::plan_catalog::{apply_changed_columns, mark_query_in, statistics_maintenance_note};
 use culprit_core::engines::PlanView;
 use culprit_model::plan::{InsightDraft as Draft, fixed_filtered_guess};
 use culprit_model::sql::lexer::clean_identifier;
@@ -1136,7 +1134,12 @@ fn mysql_guesses_are_not_evidence() {
         let mut j = join.clone();
         j.children[0] = scan("0.50", Some(keys));
         let mut p = plan(ids::MYSQL, j);
-        apply_possible_keys(&mut p, catalog);
+        let policy = crate::fixture_admission::admit_plan(&p).policy();
+        CatalogIndexes::new("shop", catalog.iter().cloned()).apply_possible_keys(
+            &mut p,
+            policy,
+            culprit_core::engines::builtin_analysis_policies(),
+        );
         rules(&p)
     };
     let promo = [index("idx_a", &["promo_code", "created_at"]), index("fk_orders_customer", &["customer_id"])];
@@ -1750,10 +1753,10 @@ fn a_brin_bitmap_scan_is_no_misestimate() {
         enabled: true,
         columns: Vec::new(),
     };
-    apply_index_methods(&mut scan, std::slice::from_ref(&index));
+    CatalogIndexes::new("shop", [index.clone()]).apply_index_methods(&mut scan);
     assert_eq!(scan.misestimate(), None);
     let btree_index = CatalogIndex { name: "events_at", kind: "btree", ..index };
-    apply_index_methods(&mut btree, &[btree_index]);
+    CatalogIndexes::new("shop", [btree_index]).apply_index_methods(&mut btree);
     assert!(btree.misestimate().is_some());
 }
 

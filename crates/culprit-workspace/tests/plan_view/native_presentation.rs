@@ -446,7 +446,13 @@ fn candidate_index_columns_are_qualified_and_refresh_removes_obsolete_evidence()
     p.root.names.relation = Some(relation("shop", "orders"));
     p.root.facts = PlanNodeFacts { possible_index_names: vec!["same_name".into()], ..Default::default() };
     let mut p = Plan::new(p).unwrap();
-    culprit_core::analysis::plan_catalog::mark_possible_keys(&mut p, &[index.clone(), other.clone()]);
+    let policy = crate::fixture_admission::admit_plan(&p).policy();
+    let policies = culprit_core::engines::builtin_analysis_policies();
+    let catalog = culprit_checks::plan_catalog::CatalogIndexes::new(
+        &s.server.database,
+        [&index, &other].into_iter().map(|row| culprit_checks::plan_catalog::CatalogIndex::from(&row.base)),
+    );
+    catalog.apply_possible_keys(&mut p, policy, policies);
     assert_eq!(p.root.facts().possible_index_columns.as_ref().unwrap()[0].columns, vec!["wanted"]);
     p.edit_portable(|p| {
         p.root.object = Some("orders".into());
@@ -455,10 +461,11 @@ fn candidate_index_columns_are_qualified_and_refresh_removes_obsolete_evidence()
         Ok(())
     })
     .unwrap();
-    culprit_core::analysis::plan_catalog::mark_possible_keys(&mut p, &[index, other]);
+    catalog.apply_possible_keys(&mut p, policy, policies);
     assert_eq!(p.root.facts().possible_index_columns, None);
     assert!(!p.root.props.contains_key("possible_keys_columns"));
-    culprit_core::analysis::plan_catalog::mark_possible_keys(&mut p, &[]);
+    culprit_checks::plan_catalog::CatalogIndexes::new(&s.server.database, [])
+        .apply_possible_keys(&mut p, policy, policies);
     assert_eq!(p.root.facts().possible_index_columns, None);
 }
 
