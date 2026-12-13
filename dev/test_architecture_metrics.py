@@ -97,6 +97,30 @@ class ArchitectureMetricsTests(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
 
+    def test_production_size_counts_reachable_syntax_separately_from_spelling_matches(self):
+        self.write("crates/registry/Cargo.toml", '[package]\nname = "registry"\n')
+        self.write("crates/registry/src/lib.rs", """
+            //! An explanation.
+            #[doc = "not production code"]
+            mod adapter;
+            #[cfg(test)]
+            mod tests;
+            const QUERY: &str = r#"
+                SELECT 1
+            "#;
+        """)
+        self.write("crates/registry/src/adapter.rs", "pub fn accept() {}")
+        self.write("crates/registry/src/tests.rs", "fn not_counted() {}")
+        self.write("crates/registry/src/unused.rs", "fn unreachable() {}")
+        sources = metrics.rust_sources(self.root, {"registry": GRAPH["registry"]})
+        report = metrics.source_inventory(self.root, sources, re.compile("mysql", re.I), True)
+        production = report["production"]["registry"]
+        self.assertEqual(0, production["occurrences"])
+        self.assertEqual(2, production["scanned"])
+        self.assertEqual(4, production["code_lines"])
+        self.assertEqual({"crates/registry/src/lib.rs": 3, "crates/registry/src/adapter.rs": 1},
+                         production["code_lines_by_path"])
+
     def test_names_include_literals_and_exclude_docs_tests_and_generated_bindings(self):
         self.write("crates/registry/Cargo.toml", '[package]\nname = "registry"\n')
         self.write("crates/registry/src/lib.rs", """
