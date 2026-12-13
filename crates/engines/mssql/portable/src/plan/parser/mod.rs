@@ -24,6 +24,7 @@ mod retained;
 mod runtime_inputs;
 mod scan_completion;
 mod statement_input;
+mod statistics;
 mod writes;
 pub use writes::{PlannedWrites, WriteTarget, planned_writes};
 
@@ -263,7 +264,7 @@ fn read_statement(
     let root_op = child(query_plan, "RelOp")
         .ok_or_else(|| Error::invalid(culprit_model::t!("provider.mssql.plan.no_operators")))?;
 
-    let mut native = MssqlPlanFacts::default();
+    let mut native = MssqlPlanFacts { statistics: statistics::read(query_plan), ..Default::default() };
     let mut root = parse_relop(root_op, 1, &mut native)?;
     relational_inputs::qualify(&mut root, statement, input.as_ref())?;
     let total_cost =

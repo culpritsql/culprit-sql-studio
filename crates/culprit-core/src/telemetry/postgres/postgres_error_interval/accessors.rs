@@ -4,6 +4,7 @@ use crate::telemetry::{
     CounterIncidentFrame, DiagnosticOriginalCondition, DiagnosticOriginalEvidence, DiagnosticSignal, ProviderIncident,
 };
 use culprit_model::error::Result;
+use culprit_postgres_knowledge::diagnostic_incident::PostgresDiagnosticIncident;
 use culprit_postgres_knowledge::replication_errors::PostgresErrorInterval;
 
 impl DiagnosticOriginalEvidence {
@@ -33,7 +34,9 @@ impl DiagnosticSignal {
 impl DiagnosticOriginalCondition {
     pub fn postgres_error_interval(&self) -> Option<&PostgresErrorInterval> {
         match self {
-            Self::Provider { incident: ProviderIncident::PostgresReplicationErrors { interval } } => Some(interval),
+            Self::Provider {
+                incident: ProviderIncident::Postgres(PostgresDiagnosticIncident::PostgresReplicationErrors { interval }),
+            } => Some(interval),
             _ => None,
         }
     }

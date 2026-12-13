@@ -125,3 +125,46 @@ fn test_context() -> NativeReadContext {
         database_writable: Some(true),
     }
 }
+
+#[test]
+fn raw_export_and_replay_require_a_position_inside_each_declared_change_capture_source() {
+    use crate::telemetry::TelemetryRecord;
+    let roster = culprit_portable_roster::builtin_roster();
+    for (source, mut rows) in [cdc_tests::original(), change_feed_tests::original()] {
+        let engine = crate::test_support::engine(&roster, &source.target.engine());
+        let mut row = rows.pop().unwrap();
+        let coverage = source
+            .observation
+            .snapshot()
+            .unwrap()
+            .sources
+            .iter()
+            .find(|coverage| coverage.source == row.source.as_str())
+            .unwrap();
+        assert_eq!(coverage.records, 1);
+        assert!(TelemetryRecord::Operational(row.clone()).for_export(&source, engine.spec()).is_ok());
+        let ObservationBody::Engine(EngineFact::Mssql(fact)) = &mut row.body else { panic!() };
+        row.key = match fact {
+            MssqlFact::MssqlCdc(point) => {
+                point.position = 2;
+                point.key().unwrap()
+            }
+            MssqlFact::MssqlChangeFeed(point) => {
+                point.position = 2;
+                point.key().unwrap()
+            }
+            _ => panic!(),
+        };
+        assert!(row.is_valid(), "the native key and intrinsic row limit still agree");
+        match &row.body {
+            ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlCdc(_))) => {
+                assert!(cdc_from_original(&source, &[&row], false).is_err());
+            }
+            ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlChangeFeed(_))) => {
+                assert!(change_feed_from_original(&source, &[&row], false).is_err());
+            }
+            _ => panic!(),
+        }
+        assert!(TelemetryRecord::Operational(row).for_export(&source, engine.spec()).is_err());
+    }
+}

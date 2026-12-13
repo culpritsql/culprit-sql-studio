@@ -1,10 +1,8 @@
 //! Bind the native interval to the authenticated recorded rows.
 use super::{CollectionDescription, TelemetryRecord, replication_scope_complete};
-use crate::telemetry::{DiagnosticOriginalRow, ProviderIncidentSource};
+use crate::telemetry::DiagnosticOriginalRow;
 
-use culprit_mysql_knowledge::member_history::{
-    ReplicationMemberIdentity, ReplicationMemberInterval, ReplicationMemberReading,
-};
+use culprit_mysql_knowledge::member_history::{ReplicationMemberInterval, ReplicationMemberReading};
 
 pub(in crate::telemetry) fn member_reading_in_capture(
     source: &CollectionDescription,
@@ -19,7 +17,6 @@ pub(in crate::telemetry) fn member_reading_in_capture(
 
 pub(in crate::telemetry) trait ReplicationMemberReceipt {
     fn matches_after(&self, source: &CollectionDescription, record: &TelemetryRecord) -> bool;
-    fn source(&self) -> ProviderIncidentSource;
 }
 
 impl ReplicationMemberReceipt for ReplicationMemberInterval {
@@ -34,12 +31,5 @@ impl ReplicationMemberReceipt for ReplicationMemberInterval {
                     .as_ref()
                     == Some(&self.after)
             })
-    }
-
-    fn source(&self) -> ProviderIncidentSource {
-        match self.after.member {
-            ReplicationMemberIdentity::Galera { .. } => ProviderIncidentSource::GaleraComponent,
-            ReplicationMemberIdentity::MysqlGroup { .. } => ProviderIncidentSource::GroupMembership,
-        }
     }
 }

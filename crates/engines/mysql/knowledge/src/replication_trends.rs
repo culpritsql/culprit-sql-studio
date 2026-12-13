@@ -46,6 +46,14 @@ pub enum MysqlReplicationGauge {
 }
 
 impl MysqlReplicationGauge {
+    pub fn incident_family(self) -> incidents::MysqlIncidentFamily {
+        match self {
+            Self::ChannelLag => incidents::MysqlIncidentFamily::Channels,
+            Self::CertificationQueue | Self::ApplierQueue => incidents::MysqlIncidentFamily::Group,
+            Self::GaleraReceiveQueue | Self::GaleraSendQueue => incidents::MysqlIncidentFamily::Galera,
+        }
+    }
+
     /// The default channel has an explicitly empty name.
     pub fn accepts_empty_subject(self) -> bool {
         self == Self::ChannelLag
@@ -324,15 +332,15 @@ impl<'a> RecordedReplicationMember<'a> {
     }
 
     /// The caller checks the canonical evidence reference before recording recovery.
-    pub fn healthy(&self) -> Option<incidents::IncidentFamily> {
+    pub fn healthy(&self) -> Option<incidents::MysqlIncidentFamily> {
         match self.point {
             ReplicationMemberPoint::Group { point: MysqlGroupReplicationPoint::Member(member), .. }
                 if incidents::group_recovered(member) =>
             {
-                Some(incidents::IncidentFamily::Group)
+                Some(incidents::MysqlIncidentFamily::Group)
             }
             ReplicationMemberPoint::Galera(point) if incidents::galera_recovered(point) => {
-                Some(incidents::IncidentFamily::Galera)
+                Some(incidents::MysqlIncidentFamily::Galera)
             }
             _ => None,
         }

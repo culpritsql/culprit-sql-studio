@@ -12,7 +12,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionTarget;
 use culprit_protocol::SourcePartition;
 
-fn original() -> (CollectionDescription, Vec<crate::Observation>) {
+pub(super) fn original() -> (CollectionDescription, Vec<crate::Observation>) {
     let context = test_context();
     let data:Vec<MssqlChangeFeedData>=serde_json::from_value(serde_json::json!([
         {"kind":"availability","value":{"native_major":16,"native_edition":3,"has_database_state":true,"has_database_performance_state":false,"scan_layout_available":true,"error_layout_available":true}},

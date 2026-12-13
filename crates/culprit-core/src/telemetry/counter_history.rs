@@ -6,7 +6,11 @@ use super::{
 };
 use crate::telemetry::replication_trends::ReplicationMemberReceipt;
 use culprit_model::{error_detail::CollectionStop, plan::digest};
+use culprit_mysql_knowledge::diagnostic_incident::MysqlDiagnosticIncident;
+use culprit_mysql_knowledge::incidents::MysqlIncidentFamily;
 use culprit_mysql_knowledge::member_history::ReplicationMemberInterval;
+use culprit_postgres_knowledge::diagnostic_incident::PostgresDiagnosticIncident;
+use culprit_postgres_knowledge::incident_history::PostgresIncidentFamily;
 use culprit_postgres_knowledge::replication_errors::PostgresErrorInterval;
 use culprit_protocol::DiagnosticEvidenceRef;
 mod history;
@@ -28,9 +32,15 @@ enum CounterHistorySource {
 impl CounterHistorySource {
     fn for_capture(source: &CollectionDescription) -> Option<Self> {
         match diagnostic_original_source_kind(source)? {
-            DiagnosticSourceKind::Provider(ProviderIncidentSource::PostgresDatabase) => Some(Self::PostgresStatistics),
-            DiagnosticSourceKind::Provider(ProviderIncidentSource::MysqlOperational) => Some(Self::MysqlOperational),
-            DiagnosticSourceKind::Provider(ProviderIncidentSource::MysqlDigests) => Some(Self::MysqlDigests),
+            DiagnosticSourceKind::Provider(ProviderIncidentSource::Postgres(PostgresIncidentFamily::Database)) => {
+                Some(Self::PostgresStatistics)
+            }
+            DiagnosticSourceKind::Provider(ProviderIncidentSource::Mysql(MysqlIncidentFamily::GlobalStatus)) => {
+                Some(Self::MysqlOperational)
+            }
+            DiagnosticSourceKind::Provider(ProviderIncidentSource::Mysql(MysqlIncidentFamily::Digests)) => {
+                Some(Self::MysqlDigests)
+            }
             _ => None,
         }
     }
@@ -250,7 +260,11 @@ impl CounterIncidentFrame {
             (Self::MysqlDigests(current), [Self::MysqlDigests(a), Self::MysqlDigests(b)]) => Ok(current
                 .regressions(a, b)
                 .into_iter()
-                .map(|regression| ProviderIncident::MysqlDigestRegression { regression: Box::new(regression) })
+                .map(|regression| {
+                    ProviderIncident::Mysql(MysqlDiagnosticIncident::MysqlDigestRegression {
+                        regression: Box::new(regression),
+                    })
+                })
                 .collect()),
             (_, [before]) => self.changes_since(before),
             _ => Ok(Vec::new()),
@@ -287,6 +301,6 @@ impl CounterIncidentFrame {
 
 impl From<PostgresErrorInterval> for ProviderIncident {
     fn from(interval: PostgresErrorInterval) -> Self {
-        Self::PostgresReplicationErrors { interval: Box::new(interval) }
+        Self::Postgres(PostgresDiagnosticIncident::PostgresReplicationErrors { interval: Box::new(interval) })
     }
 }

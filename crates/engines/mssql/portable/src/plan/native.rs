@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use culprit_model::{
-    EngineId, PlanPolicy, Result,
+    EngineId, PlanPolicy, PlanRelationName, Result, SqlIdent,
     plan::{NativePlanFacts, NodeKind, PlanNode, PortablePlan, decode_node_map},
 };
 use serde::{Deserialize, Serialize};
@@ -9,12 +9,26 @@ use ts_rs::TS;
 
 use super::{MssqlCurrentTypeSchema, PlanPageServerIo, invalid_data};
 
+/// The optimizer used this statistic when compiling the selected statement.
+/// A reference without a database cannot be attributed to a local catalog entry.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct MssqlPlanStatistic {
+    pub relation: PlanRelationName,
+    pub name: SqlIdent,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
 #[serde(deny_unknown_fields)]
 #[engine_owners(fixed = crate::ID)]
 #[ts(export)]
 pub struct MssqlPlanFacts {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<MssqlPlanStatistic>>", optional)]
+    pub statistics: Vec<MssqlPlanStatistic>,
     /// Type metadata from the current catalog at its own clock, independent of plan compilation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -71,7 +85,10 @@ impl NativePlanFacts for MssqlPlanFacts {
     }
 
     fn is_empty(&self) -> bool {
-        self.current_type_schema.is_none() && self.page_server_io.is_empty() && self.prefetched_lookups.is_empty()
+        self.statistics.is_empty()
+            && self.current_type_schema.is_none()
+            && self.page_server_io.is_empty()
+            && self.prefetched_lookups.is_empty()
     }
 
     fn validate(&self, plan: &PortablePlan) -> Result<()> {
@@ -81,6 +98,7 @@ impl NativePlanFacts for MssqlPlanFacts {
         if plan.engine != crate::ID
             || count != nodes.len()
             || self.is_empty()
+            || self.statistics.iter().any(|statistic| statistic.relation.schema.is_none())
             || self.current_type_schema.as_ref().is_some_and(|schema| !schema.is_valid())
             || self.page_server_io.iter().any(|(id, io)| !nodes.contains_key(id) || !io.is_valid())
             || self.prefetched_lookups.iter().any(|(join, lookup)| {
@@ -115,6 +133,8 @@ impl NativePlanFacts for MssqlPlanFacts {
     }
 
     fn redact(&mut self, _plan: &PortablePlan, policy: &PlanPolicy) -> Result<()> {
+        // The private catalog binding must never survive without its original qualifiers.
+        self.statistics.clear();
         self.page_server_io.retain(|_, io| io.is_valid());
         self.current_type_schema =
             self.current_type_schema.take().filter(|schema| schema.may_publish(policy.grammar()));

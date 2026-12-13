@@ -3,6 +3,7 @@ use super::{
     CollectionDescription, ProviderIncidentSource, ReplicationFact, ReplicationIncident, ReplicationObservation,
 };
 use crate::telemetry::OriginalObservationVerdict;
+use culprit_mysql_knowledge::incidents::MysqlIncidentFamily;
 use culprit_mysql_knowledge::incidents::MysqlPurgedGtids;
 
 pub fn mysql_purged_gtids_from_observation(row: &ReplicationObservation) -> Option<MysqlPurgedGtids<'_>> {
@@ -30,7 +31,7 @@ impl ReplicationIncident {
     ) -> Option<OriginalObservationVerdict> {
         self.purged_gtid_subject()?;
         let (family, _) = ProviderIncidentSource::classify(source)?;
-        if family != ProviderIncidentSource::MysqlChannels
+        if family != ProviderIncidentSource::Mysql(MysqlIncidentFamily::Channels)
             || Self::from_record(family, source, row).as_ref() != Some(self)
         {
             return None;

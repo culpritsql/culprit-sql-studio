@@ -259,12 +259,12 @@ impl DiagnosticSignal {
                 digest_value(&("diagnostic-original-history-population-v1", condition))
             }
             Self::OriginalObservation {
-                condition:
-                    condition @ DiagnosticOriginalCondition::Provider {
-                        incident: ProviderIncident::TimescaleJobFailed { .. },
-                    },
+                condition: condition @ DiagnosticOriginalCondition::Provider { incident },
                 ..
-            } => digest_value(&("diagnostic-timescale-run-v1", condition)),
+            } => match incident.group_namespace() {
+                Some(namespace) => digest_value(&(namespace, condition)),
+                None => digest_value(&("diagnostic-signal-v1", self)),
+            },
             Self::OriginalObservation { condition: condition @ DiagnosticOriginalCondition::ClickHouse(_), .. }
                 if condition.groups_originals() =>
             {
