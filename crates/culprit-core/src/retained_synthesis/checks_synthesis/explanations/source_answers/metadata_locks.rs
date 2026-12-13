@@ -44,10 +44,12 @@ pub(super) fn append_context(
             .iter()
             .find(|words| words.key == case.key)
             .ok_or_else(|| locate_error!(invalid()))?;
-        explanation.merge_followup(Explanation {
-            victim_summary: Some(words.victim_summary.message()),
-            ..Explanation::words(&words.mechanism, &words.investigation, &words.verify)
-        });
+        explanation.merge_followup(Explanation::with_victim(
+            &words.victim_summary,
+            &words.mechanism,
+            &words.investigation,
+            &words.verify,
+        ));
         for (position, row) in original.records().iter().enumerate() {
             let TelemetryRecord::Activity(actor) = &row.row().record else {
                 return Err(locate_error!(invalid()));

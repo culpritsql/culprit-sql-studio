@@ -8,7 +8,6 @@ use crate::evidence::NativeProjection;
 use culprit_model::locate_error;
 use culprit_model::{
     derived_diagnosis::{DerivedCausalRole, DerivedCausalRoleKind},
-    identity::{FocusedRequestBinding, FocusedRequestMembership},
     plan::{DefinitionPayload, PayloadUnavailable},
 };
 use culprit_protocol::ActivityWaitOwner;
@@ -24,18 +23,16 @@ pub(super) struct Actors {
     pub candidates: Vec<DerivedIncidentQuery>,
 }
 
-pub(super) fn blocking(original: &dyn OriginalProjection<NativeProjection>, report: &BlockingReport) -> Result<Actors> {
-    let Some((_, result)) = original.source().observation.focused_blocking_result() else {
-        return Err(locate_error!(invalid()));
-    };
-    let mut actors = metadata_queue::blocking(original, report)?;
-    if result.binding != FocusedRequestBinding::Matched
-        || result.membership != FocusedRequestMembership::Observed
-        || !report.context.has_qualified_local_owner()
-    {
+pub(super) fn blocking(
+    original: &dyn OriginalProjection<NativeProjection>,
+    report: &BlockingReport,
+    result: &crate::telemetry::ActivityBlockingFocusResult,
+) -> Result<Actors> {
+    let waiter = &result.focus.original.key;
+    let mut actors = metadata_queue::blocking(original, report, waiter)?;
+    if !result.observed_locally(&report.context) {
         return Ok(actors);
     }
-    let waiter = &result.focus.original.key;
     let Some(position) = original
         .records()
         .iter()
@@ -43,23 +40,12 @@ pub(super) fn blocking(original: &dyn OriginalProjection<NativeProjection>, repo
     else {
         return Err(locate_error!(invalid()));
     };
-    for relationship in &report.relationships {
-        if &relationship.waiter != waiter
-            || relationship.reports_waiter_session_id()
-            || metadata_queue::already_qualified_gate(&actors, &relationship.owner)
-        {
-            continue;
-        }
-        let known = match &relationship.owner {
-            ActivityWaitOwner::Session { .. } => relationship.owner_observed,
-            ActivityWaitOwner::Transaction { native_id, .. } => native_id != "0",
-            ActivityWaitOwner::Unknown { .. } => false,
-        };
-        if !known {
+    for owner in report.relationships.iter().filter_map(|edge| edge.identified_owner_of(waiter)) {
+        if metadata_queue::already_qualified_gate(&actors, owner) {
             continue;
         }
         let mut caller = None;
-        if let Some(session) = relationship.owner.session() {
+        if let Some(session) = owner.session() {
             let owner_rows = original
                 .records()
                 .iter()
@@ -84,7 +70,7 @@ pub(super) fn blocking(original: &dyn OriginalProjection<NativeProjection>, repo
         actors.culprits.push(actor(
             original,
             position,
-            DerivedQueryIdentity::NativeWaitOwner(relationship.owner.clone()),
+            DerivedQueryIdentity::NativeWaitOwner(owner.clone()),
             DerivedCausalRoleKind::NativeBlockingOwner,
             caller,
         )?);

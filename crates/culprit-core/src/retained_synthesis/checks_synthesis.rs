@@ -3,7 +3,7 @@
 
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::retained_access::RetainedAccess;
-use crate::{Blocking, BlockingReport, ChangeEvent, Finding, JobExecutionProjection, ResolvedSnapshot, telemetry::*};
+use crate::{BlockingReport, ChangeEvent, Finding, JobExecutionProjection, ResolvedSnapshot, telemetry::*};
 use culprit_model::derived_diagnosis::DerivedContextIssue;
 use culprit_model::reports::memory_participants::{MemoryParticipantExplanation, MemoryParticipantMechanism};
 use culprit_model::{

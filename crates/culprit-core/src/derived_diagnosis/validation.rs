@@ -11,7 +11,7 @@ use culprit_model::{
 };
 use culprit_protocol::synthesis_output_budget::incident_queries::{attribution, valid_saved_details};
 use culprit_protocol::{
-    ActivityWaitOwner, DiagnosticEvidenceRef, NativeRecordIdentity,
+    DiagnosticEvidenceRef, NativeRecordIdentity,
     derived_diagnosis::{
         DerivedCause, DerivedDiagnosisDescription, DerivedQuery,
         validation::{
@@ -86,14 +86,7 @@ impl DerivedIncidentQuery {
             (
                 DerivedCausalRoleKind::NativeBlockingOwner | DerivedCausalRoleKind::NativeGrantedRelationLockHolder,
                 Some(DerivedQueryIdentity::NativeWaitOwner(owner)),
-            ) => {
-                !self.sql.is_available()
-                    && match owner {
-                        ActivityWaitOwner::Session { generation, .. } => generation.is_some(),
-                        ActivityWaitOwner::Transaction { native_id, .. } => native_id != "0",
-                        ActivityWaitOwner::Unknown { .. } => false,
-                    }
-            }
+            ) => !self.sql.is_available() && owner.has_causal_identity(),
             (
                 DerivedCausalRoleKind::NativeReportedTaskHolder
                 | DerivedCausalRoleKind::AdmissionReservationContributor,
