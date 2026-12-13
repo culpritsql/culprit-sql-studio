@@ -11,11 +11,14 @@ use serde::{Serialize, de::DeserializeOwned};
 impl Activity {
     /// The complete facts object carries the prepared statement reference. Serializing
     /// the original observation here would copy unbounded SQL into the destination.
-    pub fn project<Session: Serialize, Lock: Serialize>(
+    pub fn project<Session, Lock>(
         row: &ActivityPoint<Session, Lock>,
         payloads: &PreparedPayloads,
         output: &mut ProjectedRow,
-    ) -> Result<()> {
+    ) -> Result<()>
+    where
+        ActivityPoint<Session, Lock>: Serialize,
+    {
         let request = row.key.request.as_ref();
         let counters = row.request_counters.as_ref();
         let wait = row.wait.as_ref();
