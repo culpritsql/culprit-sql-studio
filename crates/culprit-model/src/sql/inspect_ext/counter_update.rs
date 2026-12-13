@@ -25,26 +25,25 @@ pub fn isolated_counter_update_for_grammar(text: &str, grammar: &GrammarProfile,
         .is_some_and(|update| update.isolated && update.column.as_str().eq_ignore_ascii_case(column))
 }
 
-/// A counter observation must agree under every supported quoting mode.
+/// The target of SET must be a name. An expression can refer to that exact column
+/// even if an unknown quoted name would fall back to a string. Allocator advice
+/// separately requires every reading to prove the same isolated operation.
 pub fn returned_update_for_grammar(text: &str, grammar: &GrammarProfile) -> Option<ReturnedUpdate> {
     let output = grammar.counter_return?;
     let text = statement_body(text);
-    let mut agreed = None;
-    for &mode in grammar.modes {
-        // Some grammars allow unknown double-quoted expressions to fall back to strings.
-        // The SET target is a required name. Both expression and result must resolve to
-        // that very column, so an unknown quoted value can never qualify by fallback.
-        if grammar.unambiguous_double_quoted_identifiers && mode.double_quote == DoubleQuote::String {
-            continue;
-        }
-        let tokens = lex_for_grammar(text, grammar, mode).ok()?;
-        let read = returned_update(&tokens, grammar, output)?;
-        if agreed.as_ref().is_some_and(|earlier| earlier != &read) {
-            return None;
-        }
-        agreed = Some(read);
+    let read = |mode| returned_update(&lex_for_grammar(text, grammar, mode).ok()?, grammar, output);
+    let string_fallback = |mode: &crate::dialect::SqlMode| {
+        grammar.unambiguous_double_quoted_identifiers && mode.double_quote == DoubleQuote::String
+    };
+    let modes = grammar.modes.iter().copied();
+    let mut required = modes.clone().filter(|mode| !string_fallback(mode));
+    let mut update = read(required.next()?)?;
+    if !required.all(|mode| read(mode).as_ref() == Some(&update)) {
+        return None;
     }
-    agreed
+    let complete = modes.filter(string_fallback).all(|mode| read(mode).as_ref() == Some(&update));
+    update.isolated &= complete;
+    Some(update)
 }
 
 fn returned_update(tokens: &[Token<'_>], grammar: &GrammarProfile, output: CounterReturn) -> Option<ReturnedUpdate> {

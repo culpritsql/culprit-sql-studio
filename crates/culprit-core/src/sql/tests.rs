@@ -828,7 +828,11 @@ fn quoted_counter_operands_must_name_the_assigned_column_under_the_declared_gram
     let sqlite = fixture_engine(&roster, &SQLITE).grammar();
     let sql = r#"UPDATE "counters" SET "n" = "n" + 1 WHERE "name" = ? RETURNING "n""#;
     let value = returned_update_for_grammar(sql, sqlite).unwrap();
-    assert!(value.increments && value.isolated);
+    assert!(value.increments);
+    assert_eq!(value.column.as_str(), "n");
+    assert!(!value.isolated, "the double-quoted expression has an alternate lexical reading");
+    let plain = returned_update_for_grammar("UPDATE counters SET n=n+1 WHERE name=? RETURNING n", sqlite).unwrap();
+    assert!(plain.increments && plain.isolated);
     for sql in [
         r#"UPDATE counters SET n = "missing" + 1 RETURNING n"#,
         r#"UPDATE counters SET n = n + 1 RETURNING "missing""#,
