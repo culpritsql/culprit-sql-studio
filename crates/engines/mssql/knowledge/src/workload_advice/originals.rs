@@ -1,5 +1,6 @@
 //! SQL Server Query Store tuning recommendations, forced plans, and hints.
 use super::{AutomaticTuningOption, QueryStoreScope, RecommendedIndex};
+use crate::workload_advice::QueryStorePolicy;
 use culprit_model::{
     Counter,
     ids::valid_evidence_key as valid_key,

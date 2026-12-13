@@ -1,7 +1,7 @@
 use super::{
     MssqlPageTaskHolder, MssqlPageTaskHolderPoint, MssqlPageTaskIdentity, MssqlPageTaskWait, ObservedWaitResource,
-    PageTaskHolderFocus, PageTaskHolderObservation, PageTaskHolderRelation, PageTaskHolderTargetCheck,
-    PageWaitRelation, PageWaitRequestState, PageWriterTargetState, SourceState, WaitResourceKind, source, t,
+    PageTaskHolderFocus, PageTaskHolderObservation, PageTaskHolderRelation, PageWaitRelation, PageWaitRequestState,
+    PageWriterTargetState, SourceState, WaitResourceKind, source, t,
 };
 use crate::analysis::views::mssql::page_waits::explain_task_holders;
 use crate::page_wait_report::PageTaskHolderBound;
@@ -9,6 +9,7 @@ use culprit_model::{
     identity::NativeIdentity,
     plan::{DefinitionPayload, PayloadUnavailable},
 };
+use culprit_mssql::request_work::page_waits::holders::PageTaskHolderTargetCheck;
 use culprit_protocol::{NativeReadContext, NativeRecordIdentity};
 
 fn fixture() -> (PageTaskHolderFocus, NativeReadContext, PageTaskHolderObservation) {

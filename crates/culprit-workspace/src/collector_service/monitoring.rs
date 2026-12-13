@@ -7,6 +7,7 @@ use culprit_model::{
     error_detail::{CollectionStop, DeliveryProblem},
     plan::digest,
 };
+use culprit_protocol::RecipePurpose;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, MonitoringEnrollmentSummary, MonitoringGap, MonitoringGapReason,
     MonitoringScheduleSummary, SourcePartition, SourceWorkState,

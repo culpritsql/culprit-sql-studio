@@ -3,8 +3,8 @@
 use std::collections::BTreeSet;
 
 use culprit_model::{
-    EngineId, Error, ErrorCode, NativeIdentity, ObservationBounds, OwnerVisitor, OwnerWalkResult, Result,
-    SharedResourceKind, SourceState, StateSourceCoverage, UtcInstant,
+    EngineId, Error, ErrorCode, ObservationBounds, OwnerVisitor, OwnerWalkResult, Result, SharedResourceKind,
+    SourceState, StateSourceCoverage, UtcInstant,
 };
 use culprit_mssql_portable::ID;
 use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
@@ -175,7 +175,7 @@ impl BackupWitness {
     ) -> Result<MssqlBackupHistoryObservation> {
         self.require_layout()?;
         self.check_row(&row)?;
-        if !scope.matches_layout(&self.layout) {
+        if !scope_matches_layout(scope, &self.layout) {
             return changed();
         }
         let point = MssqlBackupHistoryObservation {
@@ -213,7 +213,7 @@ impl BackupWitness {
                 && record.database_guid.eq_ignore_ascii_case(database_guid)
                 && record.database_name == native.database =>
             {
-                if record.is_valid() {
+                if valid_msdb_backup(record) {
                     Ok(())
                 } else {
                     invalid()
@@ -227,11 +227,7 @@ impl BackupWitness {
                 && database.physical_guid.eq_ignore_ascii_case(&actual.physical_guid)
                 && record.logical_database_id.eq_ignore_ascii_case(&database.logical_guid) =>
             {
-                if record.is_valid() {
-                    Ok(())
-                } else {
-                    invalid()
-                }
+                if valid_azure_backup(record) { Ok(()) } else { invalid() }
             }
             _ => changed(),
         }
@@ -259,64 +255,25 @@ pub struct BackupRow {
     pub record: MssqlBackupRecord,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = ID)]
-pub enum MssqlBackupHistoryProfile {
-    AzureSqlDatabase,
-    SqlServerMsdb,
-    ManagedInstanceMsdb,
+pub use culprit_mssql_portable::reports::backup::{
+    BackupHistoryEntry, MssqlAzureSqlBackup, MssqlBackupFlags, MssqlBackupHistoryProfile, MssqlBackupHistoryScope,
+    MssqlBackupLsns, MssqlBackupRecord, MssqlBackupSoftware, MssqlBackupType, MssqlMsdbBackup,
+};
+
+pub trait BackupHistoryCoverage {
+    fn accepts_coverage(&self, coverage: &StateSourceCoverage, records: u32) -> bool;
+
+    fn matches_context(&self, context: &NativeReadContext) -> bool;
 }
 
-/// Original read authority, independent of the historical names, initiator and recovery forks in each record.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = ID)]
-pub struct MssqlBackupHistoryScope {
-    pub profile: MssqlBackupHistoryProfile,
-    pub database_id: u32,
-    pub native_database: NativeIdentity,
-    /// Native deployment evidence. Unknown cannot establish an available empty Azure backup population.
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub hyperscale: Option<bool>,
-}
-impl MssqlBackupHistoryScope {
-    fn matches_layout(&self, layout: &BackupLayout) -> bool {
-        if layout.authority.database_id() != Some(self.database_id) {
-            return false;
-        }
-        match (&layout.authority, self.profile) {
-            (BackupAuthority::Azure { database, hyperscale, .. }, MssqlBackupHistoryProfile::AzureSqlDatabase) => {
-                self.hyperscale == *hyperscale
-                    && self.native_database.id.eq_ignore_ascii_case(&database.logical_guid)
-                    && self
-                        .native_database
-                        .qualifiers
-                        .get("physical_database_guid")
-                        .is_some_and(|id| id.eq_ignore_ascii_case(&database.physical_guid))
-            }
-            (BackupAuthority::Msdb { database }, profile) => {
-                let observed_profile = if layout.version.edition == 8 {
-                    MssqlBackupHistoryProfile::ManagedInstanceMsdb
-                } else {
-                    MssqlBackupHistoryProfile::SqlServerMsdb
-                };
-                profile == observed_profile && self.native_database == database.identity
-            }
-            _ => false,
-        }
-    }
-
-    pub fn accepts_coverage(&self, coverage: &StateSourceCoverage, records: u32) -> bool {
+impl BackupHistoryCoverage for MssqlBackupHistoryScope {
+    fn accepts_coverage(&self, coverage: &StateSourceCoverage, records: u32) -> bool {
         valid_coverage(coverage, records)
             && (self.profile != MssqlBackupHistoryProfile::AzureSqlDatabase
                 || self.hyperscale == Some(false)
                 || (coverage.state == SourceState::Unavailable && records == 0))
     }
-
-    pub fn matches_context(&self, context: &NativeReadContext) -> bool {
+    fn matches_context(&self, context: &NativeReadContext) -> bool {
         if !context.is_valid()
             || context.database_writable.is_none()
             || !(1..=i32::MAX as u32).contains(&self.database_id)
@@ -360,6 +317,32 @@ impl MssqlBackupHistoryScope {
     }
 }
 
+fn scope_matches_layout(scope: &MssqlBackupHistoryScope, layout: &BackupLayout) -> bool {
+    if layout.authority.database_id() != Some(scope.database_id) {
+        return false;
+    }
+    match (&layout.authority, scope.profile) {
+        (BackupAuthority::Azure { database, hyperscale, .. }, MssqlBackupHistoryProfile::AzureSqlDatabase) => {
+            scope.hyperscale == *hyperscale
+                && scope.native_database.id.eq_ignore_ascii_case(&database.logical_guid)
+                && scope
+                    .native_database
+                    .qualifiers
+                    .get("physical_database_guid")
+                    .is_some_and(|id| id.eq_ignore_ascii_case(&database.physical_guid))
+        }
+        (BackupAuthority::Msdb { database }, profile) => {
+            let observed_profile = if layout.version.edition == 8 {
+                MssqlBackupHistoryProfile::ManagedInstanceMsdb
+            } else {
+                MssqlBackupHistoryProfile::SqlServerMsdb
+            };
+            profile == observed_profile && scope.native_database == database.identity
+        }
+        _ => false,
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
@@ -381,7 +364,7 @@ impl MssqlBackupHistoryObservation {
             && (1..=MAX_ROWS).contains(&self.position)
             && ObservationBounds::new(&self.context.observed_from, &self.context.observed_until)
                 .is_some_and(|bounds| bounds.contains(&self.observed_at))
-            && self.record.is_valid_for(&self.scope, &self.context)
+            && valid_backup_record(&self.record, &self.scope, &self.context)
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
@@ -418,216 +401,77 @@ impl BackupKeys {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
-#[serde(rename_all = "kebab-case")]
-#[engine_owners(api = culprit_model)]
-pub enum MssqlBackupType {
-    Database,
-    DifferentialDatabase,
-    Log,
-    File,
-    DifferentialFile,
-    Partial,
-    DifferentialPartial,
+fn valid_lsns(values: &MssqlBackupLsns) -> bool {
+    [
+        &values.first,
+        &values.last,
+        &values.checkpoint,
+        &values.database_backup,
+        &values.differential_base,
+        &values.fork_point,
+    ]
+    .into_iter()
+    .all(|value| value.as_deref().is_none_or(|value| native_decimal(value, 25)))
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct MssqlAzureSqlBackup {
-    pub backup_file_id: String,
-    pub logical_database_id: String,
-    pub physical_database_name: String,
-    pub logical_server_name: String,
-    pub logical_database_name: String,
-    /// Native datetime2(7), without a documented offset. The UTC observation point is separate.
-    pub started_without_offset: String,
-    pub finished_without_offset: String,
-    pub backup_type: MssqlBackupType,
-    pub in_retention: bool,
+fn valid_backup_record(
+    record: &MssqlBackupRecord,
+    scope: &MssqlBackupHistoryScope,
+    context: &NativeReadContext,
+) -> bool {
+    match (scope.profile, record) {
+        (MssqlBackupHistoryProfile::AzureSqlDatabase, MssqlBackupRecord::AzureSqlDatabase(row)) => {
+            scope.hyperscale == Some(false)
+                && row.logical_database_id.eq_ignore_ascii_case(&scope.native_database.id)
+                && valid_azure_backup(row)
+        }
+        (
+            MssqlBackupHistoryProfile::SqlServerMsdb | MssqlBackupHistoryProfile::ManagedInstanceMsdb,
+            MssqlBackupRecord::Msdb(row),
+        ) => {
+            scope
+                .native_database
+                .qualifiers
+                .get("database_guid")
+                .is_some_and(|guid| row.database_guid.eq_ignore_ascii_case(guid))
+                && context.target.database().is_some_and(|database| row.database_name == database.database)
+                && valid_msdb_backup(row)
+        }
+        _ => false,
+    }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct MssqlBackupLsns {
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub first: Option<String>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub last: Option<String>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub checkpoint: Option<String>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub database_backup: Option<String>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub differential_base: Option<String>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub fork_point: Option<String>,
+fn valid_azure_backup(record: &MssqlAzureSqlBackup) -> bool {
+    native_guid(&record.backup_file_id)
+        && [&record.physical_database_name, &record.logical_server_name, &record.logical_database_name]
+            .iter()
+            .all(|label| native_label(label))
+        && matches!(
+            record.backup_type,
+            MssqlBackupType::Database | MssqlBackupType::DifferentialDatabase | MssqlBackupType::Log
+        )
+        && backup_clock(&record.started_without_offset, "0001")
+        && backup_clock(&record.finished_without_offset, "0001")
 }
-impl MssqlBackupLsns {
-    fn is_valid(&self) -> bool {
-        [&self.first, &self.last, &self.checkpoint, &self.database_backup, &self.differential_base, &self.fork_point]
+
+fn valid_msdb_backup(record: &MssqlMsdbBackup) -> bool {
+    native_id(record.backup_set_id)
+        && native_guid(&record.backup_set_uuid)
+        && native_label(&record.database_name)
+        && [&record.family_guid, &record.first_recovery_fork_guid, &record.last_recovery_fork_guid]
             .into_iter()
-            .all(|value| value.as_deref().is_none_or(|value| native_decimal(value, 25)))
-    }
-}
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct MssqlBackupFlags {
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub copy_only: Option<bool>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub snapshot: Option<bool>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub checksums: Option<bool>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub damaged: Option<bool>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub begins_log_chain: Option<bool>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub incomplete_metadata: Option<bool>,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct MssqlBackupSoftware {
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub vendor_id: Option<i32>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub major: Option<u8>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub minor: Option<u8>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub build: Option<i16>,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct MssqlMsdbBackup {
-    pub backup_set_id: u32,
-    pub backup_set_uuid: String,
-    pub database_guid: String,
-    pub database_name: String,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub family_guid: Option<String>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub first_recovery_fork_guid: Option<String>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub last_recovery_fork_guid: Option<String>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub started_without_offset: Option<String>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub finished_without_offset: Option<String>,
-    /// Native quarter-hour offset at backup start. NULL and127 remain distinct unknown representations.
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub time_zone_quarter_hours: Option<i16>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub backup_type: Option<MssqlBackupType>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub size_bytes: Option<String>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub compressed_size_bytes: Option<String>,
-    /// Historical database-derived context; none identifies a current session, application or service owner.
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub initiator_user_name: Option<String>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub server_name: Option<String>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub machine_name: Option<String>,
-    pub software: MssqlBackupSoftware,
-    pub lsns: MssqlBackupLsns,
-    pub flags: MssqlBackupFlags,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = ID)]
-pub enum MssqlBackupRecord {
-    AzureSqlDatabase(Box<MssqlAzureSqlBackup>),
-    Msdb(Box<MssqlMsdbBackup>),
-}
-impl MssqlBackupRecord {
-    pub fn native_id(&self) -> &str {
-        match self {
-            Self::AzureSqlDatabase(row) => &row.backup_file_id,
-            Self::Msdb(row) => &row.backup_set_uuid,
-        }
-    }
-
-    pub fn backup_type(&self) -> Option<MssqlBackupType> {
-        match self {
-            Self::AzureSqlDatabase(row) => Some(row.backup_type),
-            Self::Msdb(row) => row.backup_type,
-        }
-    }
-
-    fn is_valid_for(&self, scope: &MssqlBackupHistoryScope, context: &NativeReadContext) -> bool {
-        match (scope.profile, self) {
-            (MssqlBackupHistoryProfile::AzureSqlDatabase, Self::AzureSqlDatabase(row)) => {
-                scope.hyperscale == Some(false)
-                    && row.logical_database_id.eq_ignore_ascii_case(&scope.native_database.id)
-                    && row.is_valid()
-            }
-            (
-                MssqlBackupHistoryProfile::SqlServerMsdb | MssqlBackupHistoryProfile::ManagedInstanceMsdb,
-                Self::Msdb(row),
-            ) => {
-                scope
-                    .native_database
-                    .qualifiers
-                    .get("database_guid")
-                    .is_some_and(|guid| row.database_guid.eq_ignore_ascii_case(guid))
-                    && context.target.database().is_some_and(|database| row.database_name == database.database)
-                    && row.is_valid()
-            }
-            _ => false,
-        }
-    }
-}
-
-impl MssqlAzureSqlBackup {
-    fn is_valid(&self) -> bool {
-        native_guid(&self.backup_file_id)
-            && [&self.physical_database_name, &self.logical_server_name, &self.logical_database_name]
-                .iter()
-                .all(|label| native_label(label))
-            && matches!(
-                self.backup_type,
-                MssqlBackupType::Database | MssqlBackupType::DifferentialDatabase | MssqlBackupType::Log
-            )
-            && backup_clock(&self.started_without_offset, "0001")
-            && backup_clock(&self.finished_without_offset, "0001")
-    }
-}
-
-impl MssqlMsdbBackup {
-    fn is_valid(&self) -> bool {
-        native_id(self.backup_set_id)
-            && native_guid(&self.backup_set_uuid)
-            && native_label(&self.database_name)
-            && [&self.family_guid, &self.first_recovery_fork_guid, &self.last_recovery_fork_guid]
-                .into_iter()
-                .all(|id| id.as_deref().is_none_or(native_guid))
-            && [&self.started_without_offset, &self.finished_without_offset]
-                .into_iter()
-                .all(|time| time.as_deref().is_none_or(|value| backup_clock(value, "1753")))
-            && self.time_zone_quarter_hours.is_none_or(|zone| (-48..=48).contains(&zone) || zone == 127)
-            && [&self.size_bytes, &self.compressed_size_bytes]
-                .into_iter()
-                .all(|value| value.as_deref().is_none_or(|value| native_decimal(value, 20)))
-            && [&self.initiator_user_name, &self.server_name, &self.machine_name]
-                .into_iter()
-                .all(|value| value.as_deref().is_none_or(native_label))
-            && self.lsns.is_valid()
-    }
+            .all(|id| id.as_deref().is_none_or(native_guid))
+        && [&record.started_without_offset, &record.finished_without_offset]
+            .into_iter()
+            .all(|time| time.as_deref().is_none_or(|value| backup_clock(value, "1753")))
+        && record.time_zone_quarter_hours.is_none_or(|zone| (-48..=48).contains(&zone) || zone == 127)
+        && [&record.size_bytes, &record.compressed_size_bytes]
+            .into_iter()
+            .all(|value| value.as_deref().is_none_or(|value| native_decimal(value, 20)))
+        && [&record.initiator_user_name, &record.server_name, &record.machine_name]
+            .into_iter()
+            .all(|value| value.as_deref().is_none_or(native_label))
+        && valid_lsns(&record.lsns)
 }
 
 fn backup_clock(value: &str, minimum_year: &str) -> bool {
@@ -645,66 +489,44 @@ fn native_decimal(value: &str, max_digits: usize) -> bool {
         && value.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-pub struct BackupHistoryEntry {
-    pub observation_key: String,
-    pub observed_at: String,
-    pub native: MssqlBackupRecord,
-    pub title: String,
-    pub explanation: String,
-    pub investigation: String,
-    pub verify: String,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-pub struct BackupHistoryReport {
-    pub context: NativeReadContext,
-    pub scope: MssqlBackupHistoryScope,
-    pub source: StateSourceCoverage,
-    pub source_state: SourceState,
-    pub read_complete: bool,
-    pub title: String,
-    pub summary: String,
-    pub limitations: Vec<String>,
-    pub entries: Vec<BackupHistoryEntry>,
-}
+pub type BackupHistoryReport =
+    culprit_mssql_portable::reports::backup::BackupHistoryReport<culprit_protocol::NativeReadContext>;
 
-impl BackupHistoryReport {
-    pub fn last_full_backup_days(&self) -> Option<f64> {
-        if !self.read_complete
-            || self.source_state == SourceState::Unavailable
-            || self.source.error_code.is_some()
-            || matches!(self.source.stopped, Some(CollectionStop::TimedOut | CollectionStop::Cancelled))
-            || (self.scope.profile == MssqlBackupHistoryProfile::AzureSqlDatabase
-                && self.scope.hyperscale != Some(false))
-        {
+pub fn last_full_backup_days(report: &BackupHistoryReport) -> Option<f64> {
+    if !report.read_complete
+        || report.source_state == SourceState::Unavailable
+        || report.source.error_code.is_some()
+        || matches!(report.source.stopped, Some(CollectionStop::TimedOut | CollectionStop::Cancelled))
+        || (report.scope.profile == MssqlBackupHistoryProfile::AzureSqlDatabase
+            && report.scope.hyperscale != Some(false))
+    {
+        return None;
+    }
+    let youngest_full_age = report
+        .entries
+        .iter()
+        .filter(|entry| {
+            entry.native.backup_type() == Some(MssqlBackupType::Database)
+                && !matches!(&entry.native, MssqlBackupRecord::Msdb(b) if b.flags.damaged == Some(true))
+        })
+        .filter_map(|entry| match &entry.native {
+            MssqlBackupRecord::AzureSqlDatabase(b) => Some(b.finished_without_offset.as_str()),
+            MssqlBackupRecord::Msdb(b) => b.finished_without_offset.as_deref(),
+        })
+        .filter_map(|finished| {
+            crate::native_time::conservative_offset_free_age_days(finished, &report.context.observed_until)
+        })
+        .min_by(|a, b| a.total_cmp(b));
+
+    youngest_full_age.or_else(|| {
+        if report.source.stopped.is_some() {
             return None;
         }
-        let youngest_full_age = self
-            .entries
-            .iter()
-            .filter(|entry| {
-                entry.native.backup_type() == Some(MssqlBackupType::Database)
-                    && !matches!(&entry.native, MssqlBackupRecord::Msdb(b) if b.flags.damaged == Some(true))
-            })
-            .filter_map(|entry| match &entry.native {
-                MssqlBackupRecord::AzureSqlDatabase(b) => Some(b.finished_without_offset.as_str()),
-                MssqlBackupRecord::Msdb(b) => b.finished_without_offset.as_deref(),
-            })
-            .filter_map(|finished| {
-                crate::native_time::conservative_offset_free_age_days(finished, &self.context.observed_until)
-            })
-            .min_by(|a, b| a.total_cmp(b));
-
-        youngest_full_age.or_else(|| {
-            if self.source.stopped.is_some() {
-                return None;
-            }
-            let created = self.scope.native_database.qualifiers.get("database_created_without_offset")?;
-            let created_age =
-                crate::native_time::conservative_offset_free_age_days(created, &self.context.observed_until)?;
-            (created_age > 7.0).then_some(created_age)
-        })
-    }
+        let created = report.scope.native_database.qualifiers.get("database_created_without_offset")?;
+        let created_age =
+            crate::native_time::conservative_offset_free_age_days(created, &report.context.observed_until)?;
+        (created_age > 7.0).then_some(created_age)
+    })
 }
 
 #[cfg(test)]

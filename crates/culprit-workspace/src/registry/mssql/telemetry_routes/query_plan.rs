@@ -4,7 +4,6 @@ use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::*;
 use culprit_core::{
-    QueryStoreScope,
     facts::{EngineFact, MssqlFact},
     source_id,
 };
@@ -15,6 +14,7 @@ use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     time::{ResetMarker, SourceContinuity},
 };
+use culprit_mssql_portable::reports::tuning::QueryStoreScope;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
 

@@ -5,6 +5,7 @@ use crate::capture_fixtures::page_task_holders::page_task_holder_fixture;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::plan::digest;
+use culprit_protocol::RecipePurpose;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},

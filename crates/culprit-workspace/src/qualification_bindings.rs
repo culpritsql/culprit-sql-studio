@@ -4,6 +4,7 @@ use crate::collector::outbox::IssuedQualification;
 use culprit_core::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::plan::digest;
+use culprit_protocol::RecipePurpose;
 use std::sync::{RwLock, RwLockReadGuard};
 
 #[derive(Default)]

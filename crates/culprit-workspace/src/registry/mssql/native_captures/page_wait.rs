@@ -3,7 +3,8 @@
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::{Captured, OwnedCaptures, require_readable_capture};
-use culprit_core::{PageWaitActivityEvidence, PageWaitReport, telemetry::*};
+use crate::reports::mssql::PageWaitReport;
+use culprit_core::{PageWaitActivityEvidence, telemetry::*};
 use culprit_model::{ActivityScopeBasis, plan::DefinitionPayload};
 use culprit_model::{
     coverage::SourceOutcome,

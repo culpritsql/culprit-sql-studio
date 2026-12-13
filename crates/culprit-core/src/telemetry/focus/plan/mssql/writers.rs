@@ -1,4 +1,5 @@
 //! A second question uses the original Activity population and one authenticated mapped-page result.
+
 use super::{
     ActivityScopeBasis, CollectionDescription, DiagnosticAnalysisIssue, DiagnosticEpisode, DiagnosticEvidenceRef,
     DiagnosticFocus, DiagnosticFocusPlan, PageWaitObservation, Result, invalid, verify_page_reference,
@@ -9,6 +10,7 @@ use crate::telemetry::{
     PageWaitRequestState, PageWaitResolution, PageWaitWriterFocus, PageWaitWriterRequest, SourceObservation,
 };
 use culprit_model::wait_resources::WaitResourceKind;
+use culprit_mssql::request_work::page_waits::MappedPageIdentity;
 use culprit_protocol::ActivityWaitOwner;
 
 /// Reconstruct bounded candidates from a caller-authenticated original frame. The original page and every

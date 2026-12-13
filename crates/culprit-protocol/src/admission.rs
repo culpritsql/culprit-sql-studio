@@ -240,6 +240,17 @@ pub enum CurrentRecoveryTarget {
     Unknown,
 }
 
+/// Scheduling purpose shared by native read declarations and their public recipe descriptors.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum RecipePurpose {
+    Baseline,
+    Investigation,
+}
+
 /// An observed gap in the evidence required to qualify a source recipe.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "kebab-case")]

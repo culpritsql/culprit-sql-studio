@@ -12,9 +12,11 @@ pub use culprit_mssql::page_wait_blocking::MAX_PAGE_WAIT_BLOCKING_CONTEXTS;
 use culprit_mssql::page_wait_blocking::{self, ContextIssue, ReportedOwner};
 use culprit_protocol::{ActivityBlockingStatus, ActivityWaitOwner, DiagnosticEvidenceRef, TelemetryStream};
 // bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_mssql::request_work::page_waits::report::{
-    PageWaitActivityReference, PageWaitBlockingBasis, PageWaitBlockingContext, PageWaitBlockingIssue,
-    PageWaitBlockingParticipation,
+use {
+    culprit_mssql::request_work::page_waits::report::{
+        PageWaitActivityReference, PageWaitBlockingBasis, PageWaitBlockingContext, PageWaitBlockingParticipation,
+    },
+    culprit_mssql_portable::reports::page_waits::PageWaitBlockingIssue,
 };
 
 impl ActivityWaitFocusResult {

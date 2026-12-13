@@ -5,6 +5,7 @@ use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedReso
 use culprit_model::{EngineId, error::ErrorCode};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_portable_roster::engine_ids;
+use culprit_protocol::RecipePurpose;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, MAX_BLOCKING_PARTICIPANTS, NativeRecordIdentity, SourcePartition,
     SourceShutdown, connection::ConnectionSpec,

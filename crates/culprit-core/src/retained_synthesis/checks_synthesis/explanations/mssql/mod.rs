@@ -9,9 +9,8 @@ use crate::local_capture_analysis::MssqlCaptureAnalysis;
 use crate::local_capture_analysis::MssqlSnapshotReport;
 use crate::retained_synthesis::checks_synthesis::queries;
 use crate::telemetry::{
-    CollectionDescription, CompilerAdmissionSnapshot, ExecutionGrantState, ExportedRecord, MappedPageTarget,
-    PageTaskHolderRelation, PageWaitObservation, PageWaitRelation, PageWaitRequestState, PageWaitTargetKind,
-    PageWriterRelation, SourceObservation,
+    CollectionDescription, CompilerAdmissionSnapshot, ExecutionGrantState, ExportedRecord, PageTaskHolderRelation,
+    PageWaitObservation, PageWaitRelation, PageWaitRequestState, PageWriterRelation, SourceObservation,
 };
 use culprit_model::engine_access::EngineAccess;
 use culprit_model::key;
@@ -21,7 +20,9 @@ use culprit_model::{
     i18n::{Message, ReportText},
     message,
 };
+use culprit_mssql::request_work::page_waits::MappedPageTarget;
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::page_waits::PageWaitTargetKind;
 use culprit_mssql_portable::reports::task_space::{TaskSpaceExplanation, TaskSpaceReport};
 use culprit_protocol::DiagnosticEvidenceRef;
 pub(super) mod agent_steps;

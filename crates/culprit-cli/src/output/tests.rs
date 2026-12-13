@@ -384,9 +384,7 @@ fn report_json_has_one_version_and_shape_with_or_without_a_saved_path() {
 fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_operational_and_report_fields() {
     use culprit_core::telemetry::MaintenanceCommand;
     use culprit_core::{
-        MaintenanceProgressEntry, MaintenanceProgressReport, PageWaitActivityReference, PageWaitBlockingBasis,
-        PageWaitBlockingParticipation, PageWaitExplanation, PageWaitRecordedIncident, PageWaitRecordedRequest,
-        PageWaitReport, ReplicationReport, ReportEvidence, StatementWorkReport,
+        MaintenanceProgressEntry, MaintenanceProgressReport, ReplicationReport, ReportEvidence, StatementWorkReport,
     };
     use culprit_model::{
         ActivityKey, NativeActivityIdentity, NativeIdentity, NativeQueryIdentity, StateSourceCoverage,
@@ -402,6 +400,10 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         coverage::{SourceOutcome, SourceState},
         identity::{BaselinePurpose, BaselineReference, DatabaseIdentity, ScanReference},
         wait_resources::{ObservedWaitResource, WaitResourceKind},
+    };
+    use culprit_mssql_portable::reports::page_waits::{
+        PageWaitActivityReference, PageWaitBlockingBasis, PageWaitBlockingParticipation, PageWaitExplanation,
+        PageWaitRecordedIncident, PageWaitRecordedRequest, PageWaitReport,
     };
     use culprit_mssql_portable::reports::task_space::{
         TaskAllocationActivity, TaskSpaceCurrentRequest, TaskSpaceExplanation, TaskSpaceReport,
@@ -1334,10 +1336,6 @@ fn redacted_report_masks_generic_sections_finding_identities_facts_and_refinemen
 
 #[test]
 fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapshot_canaries() {
-    use culprit_core::{
-        PageWaitActivityReference, PageWaitBlockingContext, PageWaitBlockingParticipation, PageWaitExplanation,
-        PageWaitReport, PageWaitTaskReference,
-    };
     use culprit_model::CaptureIdentity;
     use culprit_model::catalog::{TableDdl, TableDdlItem};
     use culprit_model::finding::{ForeignKeyIndex, IndexNote, PlanIndexUse, RunsSaid};
@@ -1352,6 +1350,11 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
         check_evidence::{CheckAssessment, CheckStatus},
         coverage::SourceState,
         wait_resources::{ObservedWaitResource, WaitResourceKind},
+    };
+    use culprit_mssql_portable::reports::page_waits::PageWaitTaskReference;
+    use culprit_mssql_portable::reports::page_waits::{
+        PageWaitActivityReference, PageWaitBlockingContext, PageWaitBlockingParticipation, PageWaitExplanation,
+        PageWaitReport,
     };
     use culprit_mssql_portable::reports::task_space::{
         TaskAllocationActivity, TaskSpaceCurrentRequest, TaskSpaceExplanation, TaskSpaceReport,

@@ -1,10 +1,9 @@
 use super::{
     ActivityRequestFocus, ActivityWait, ActivityWaitFocus, ActivityWaitFocusResult, CollectionDescription,
     ExportedRecord, FocusSourceState, MSSQL_SHARED_TEMPDB_DATABASE_KIND, MSSQL_TEMPDB_PRIMARY_FILE_KIND,
-    MappedPageTarget, MssqlIndexCounter, MssqlIndexIdentity, MssqlIndexOperations, MssqlPageTaskWait, PageHeaderFacts,
-    PageIndexOperationRelation, PageIndexOperations, PageTargetIdentityBasis, PageTargetScope, PageWaitAddress,
-    PageWaitObject, PageWaitObservation, PageWaitRecheck, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
-    PageWaitTargetKind, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
+    MssqlIndexCounter, MssqlIndexIdentity, MssqlIndexOperations, MssqlPageTaskWait, PageIndexOperationRelation,
+    PageIndexOperations, PageWaitAddress, PageWaitObservation, PageWaitRecheck, PageWaitRelation, PageWaitRequestState,
+    PageWaitResolution, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
     classify_sql_server_page_header,
 };
 use crate::capture_fixtures::{Recovery, activity::activity_evidence_cases, activity_sample, fixture};
@@ -14,7 +13,12 @@ use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     plan::{DefinitionPayload, digest},
 };
+use culprit_mssql::request_work::page_waits::PageScopeAdmission;
+use culprit_mssql::request_work::page_waits::{MappedPageTarget, PageTargetScope};
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::page_waits::{
+    PageHeaderFacts, PageTargetIdentityBasis, PageWaitObject, PageWaitTargetKind,
+};
 use culprit_protocol::{
     ActivityWaitOwner, CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, SourcePartition, UnknownWaitOwner,
 };

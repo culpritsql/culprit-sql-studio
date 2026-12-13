@@ -17,6 +17,7 @@ use culprit_model::ComponentVersion;
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
 use culprit_model::locate_error;
 use culprit_model::{ErrorCode, Result};
+use culprit_protocol::RecipePurpose;
 use culprit_protocol::{ActivityCondition, collector_fleet::MAX_FLEET_TARGETS};
 use culprit_read::cancellation::CollectionCancellation;
 use std::{

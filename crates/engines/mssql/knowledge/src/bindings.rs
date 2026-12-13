@@ -1,10 +1,6 @@
 //! Publish the declarations this engine owns. Referenced types have their own writers.
 
-use crate::backup_history::{
-    BackupHistoryEntry, BackupHistoryReport, MssqlAzureSqlBackup, MssqlBackupFlags, MssqlBackupHistoryObservation,
-    MssqlBackupHistoryProfile, MssqlBackupHistoryScope, MssqlBackupLsns, MssqlBackupRecord, MssqlBackupSoftware,
-    MssqlBackupType, MssqlMsdbBackup,
-};
+use crate::backup_history::MssqlBackupHistoryObservation;
 use crate::columnstore_rowgroups::MssqlColumnstoreRowgroup;
 use crate::memory_failures::{
     MemoryFailureJsonDocument, MemoryFailureJsonQualification, MemoryFailureSnapshot, MssqlOutOfMemoryObservation,
@@ -77,21 +73,15 @@ fn export_engine_declarations() {
     crate::request_work::workers::WorkerStarvationEvidence::<()>::export(&config).unwrap();
     crate::request_work::workers::report::WorkerStarvationReport::export(&config).unwrap();
     crate::request_work::compiler::CompilerWaiterObservation::<()>::export(&config).unwrap();
-    crate::request_work::page_waits::MappedPageTarget::export(&config).unwrap();
     crate::request_work::page_waits::MssqlPageTaskWait::export(&config).unwrap();
-    crate::request_work::page_waits::PageHeaderFacts::export(&config).unwrap();
     crate::request_work::page_waits::PageIndexOperationRelation::export(&config).unwrap();
     crate::request_work::page_waits::PageIndexOperations::export(&config).unwrap();
-    crate::request_work::page_waits::PageTargetIdentityBasis::export(&config).unwrap();
-    crate::request_work::page_waits::PageTargetScope::export(&config).unwrap();
     crate::request_work::page_waits::PageWaitAddress::export(&config).unwrap();
-    crate::request_work::page_waits::PageWaitObject::export(&config).unwrap();
     crate::request_work::page_waits::PageWaitRecheck::export(&config).unwrap();
     crate::request_work::page_waits::PageWaitRelation::export(&config).unwrap();
     crate::request_work::page_waits::capture::ActivityRequestSelector::export(&config).unwrap();
     crate::request_work::page_waits::PageWaitRequestState::export(&config).unwrap();
     crate::request_work::page_waits::PageWaitResolution::export(&config).unwrap();
-    crate::request_work::page_waits::PageWaitTargetKind::export(&config).unwrap();
     crate::request_work::page_waits::PageWaitObservation::<()>::export(&config).unwrap();
     crate::request_work::page_waits::PageWaitSnapshot::<()>::export(&config).unwrap();
     crate::request_work::page_waits::holders::MssqlPageTaskHolder::<()>::export(&config).unwrap();
@@ -99,7 +89,6 @@ fn export_engine_declarations() {
     crate::request_work::page_waits::holders::MssqlPageTaskIdentity::export(&config).unwrap();
     crate::request_work::page_waits::holders::PageTaskHolderObservation::<()>::export(&config).unwrap();
     crate::request_work::page_waits::holders::PageTaskHolderRelation::export(&config).unwrap();
-    crate::request_work::page_waits::holders::PageTaskHolderTargetCheck::export(&config).unwrap();
     crate::request_work::page_waits::writers::MssqlPageWriteAccess::export(&config).unwrap();
     crate::request_work::page_waits::writers::MssqlPageWritePlanProof::export(&config).unwrap();
     crate::request_work::page_waits::writers::PageWriteOperation::export(&config).unwrap();
@@ -291,18 +280,7 @@ fn export_engine_declarations() {
     crate::operations::change_feed::MssqlChangeFeedError::export(&config).unwrap();
     crate::operations::change_feed::MssqlChangeFeedData::export(&config).unwrap();
     crate::operations::change_feed::MssqlChangeFeedObservation::export(&config).unwrap();
-    BackupHistoryEntry::export(&config).unwrap();
-    BackupHistoryReport::export(&config).unwrap();
-    MssqlAzureSqlBackup::export(&config).unwrap();
-    MssqlBackupFlags::export(&config).unwrap();
     MssqlBackupHistoryObservation::export(&config).unwrap();
-    MssqlBackupHistoryProfile::export(&config).unwrap();
-    MssqlBackupHistoryScope::export(&config).unwrap();
-    MssqlBackupLsns::export(&config).unwrap();
-    MssqlBackupRecord::export(&config).unwrap();
-    MssqlBackupSoftware::export(&config).unwrap();
-    MssqlBackupType::export(&config).unwrap();
-    MssqlMsdbBackup::export(&config).unwrap();
     MssqlColumnstoreRowgroup::export(&config).unwrap();
     ConfiguredLogRateLimits::export(&config).unwrap();
     ConfiguredLogRateRead::export(&config).unwrap();

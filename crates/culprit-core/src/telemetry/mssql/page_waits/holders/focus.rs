@@ -1,13 +1,15 @@
 use super::{MssqlPageTaskHolderPoint, PageTaskHolderObservation};
 use crate::telemetry::{ActivityFrameEvidence, ActivityRequestFocus, SourceObservation};
 use crate::telemetry::{
-    CollectionDescription, MappedPageTarget, MssqlPageTaskWait, PageWaitAddress, PageWaitObservation, PageWaitRelation,
+    CollectionDescription, MssqlPageTaskWait, PageWaitAddress, PageWaitObservation, PageWaitRelation,
     PageWaitRequestState, PageWaitResolution, PageWriterTargetState,
 };
 use culprit_model::error::Result;
 use culprit_model::plan::digest;
 use culprit_model::wait_resources::WaitResourceKind;
 use culprit_model::{ActivityScopeBasis, ObservationBounds};
+use culprit_mssql::request_work::page_waits::MappedPageIdentity;
+use culprit_mssql::request_work::page_waits::MappedPageTarget;
 use culprit_protocol::NativeReadContext;
 use culprit_protocol::{CollectionStop, DiagnosticEvidenceRef, NativeRecordIdentity, SourcePartition, TelemetryStream};
 use serde::{Deserialize, Serialize};

@@ -3,6 +3,7 @@
 use super::*;
 use culprit_model::locate_error;
 use culprit_model::{error_detail::CollectionStop, plan::digest};
+use culprit_protocol::RecipePurpose;
 use culprit_protocol::{DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue};
 
 pub(in crate::collector::diagnostics) fn qualify(

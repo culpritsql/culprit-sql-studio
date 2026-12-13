@@ -2,8 +2,8 @@
 use super::{
     ActivityWait, CollectionDescription, DiagnosticActivityRow, DiagnosticEpisode, DiagnosticInvestigationIntent,
     ExportedRecord, FocusedRecipeKind, ReadWorkMetrics, RecipeAdmission, RecipeCostReceipt, RecipeCostScope,
-    RecipeDescriptor, RecipePurpose, RecipeSelector, RecipeSubject, SnapshotDataset, SourceObservation,
-    StateSnapshotDescription, TelemetryRecord, observe_diagnostic_activity,
+    RecipeDescriptor, RecipeSelector, RecipeSubject, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+    TelemetryRecord, observe_diagnostic_activity,
 };
 use crate::capture_fixtures::{activity::activity_evidence_cases, fixture};
 use culprit_model::ComponentVersion;
@@ -17,6 +17,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     time::SourceContinuity,
 };
+use culprit_protocol::RecipePurpose;
 use culprit_protocol::{CollectionBudget, DiagnosticEvidenceRef, ReadQueryMetrics, collector_fleet::ActivityPolicy};
 pub mod compiler_admission;
 pub mod memory;

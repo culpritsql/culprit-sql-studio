@@ -11,8 +11,8 @@ use crate::telemetry::{
     DiagnosticExecutionBinding, DiagnosticFocus, DiagnosticInvestigationIntent, DiagnosticRecoveryProof,
     DiagnosticReport, DiagnosticRevision, DiagnosticScope, DiagnosticSignal, FocusSourceState, FocusedRecipeKind,
     PagedSnapshotDescription, ReadWorkMetrics, RecipeAdmission, RecipeCostReceipt, RecipeCostScope, RecipeDescriptor,
-    RecipePurpose, RecipeSelector, RecipeSubject, SnapshotDataset, SourceCompletion, SourceProfileAdmission,
-    StateSnapshotDescription, TelemetryCollection,
+    RecipeSelector, RecipeSubject, SnapshotDataset, SourceCompletion, SourceProfileAdmission, StateSnapshotDescription,
+    TelemetryCollection,
 };
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_model::{MeasurementScope, identity::DatabaseIdentity};
@@ -25,6 +25,7 @@ use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::ActivityWaitClass;
 use culprit_protocol::NativeSourceReadScope;
+use culprit_protocol::RecipePurpose;
 use culprit_protocol::{
     ActivityPopulation, ActivitySnapshotDescription, DiagnosticAnalysisStatus, DiagnosticLifecycle, ReadQueryMetrics,
     SourceReadHeader, collector_fleet::DiagnosticAnalysisIssue,

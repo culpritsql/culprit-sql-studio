@@ -1,9 +1,9 @@
 use super::{
     ActivityFrameEvidence, ActivityObservation, ActivityRequestFocus, ActivitySessionContext, ActivityWait,
     ActivityWaitFocus, ActivityWaitFocusResult, CollectionDescription, FocusSourceState,
-    MAX_PAGE_WAIT_BLOCKING_CONTEXTS, MssqlPageTaskWait, PageWaitActivityEvidence, PageWaitBlockingIssue,
-    PageWaitBlockingParticipation, PageWaitObservation, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
-    Result, SnapshotDataset, SourceObservation, StateSnapshotDescription, page_wait_blocking_participation,
+    MAX_PAGE_WAIT_BLOCKING_CONTEXTS, MssqlPageTaskWait, PageWaitActivityEvidence, PageWaitObservation,
+    PageWaitRelation, PageWaitRequestState, PageWaitResolution, Result, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, page_wait_blocking_participation,
 };
 use crate::telemetry::activity_frame::tests::{borrowed, references, request, source};
 use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
@@ -13,7 +13,9 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     time::SourceContinuity,
 };
+use culprit_mssql::request_work::page_waits::report::PageWaitBlockingParticipation;
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::page_waits::PageWaitBlockingIssue;
 use culprit_protocol::{ActivityWaitOwner, CollectionTarget, DiagnosticEvidenceRef, SourcePartition, UnknownWaitOwner};
 
 struct Fixture {

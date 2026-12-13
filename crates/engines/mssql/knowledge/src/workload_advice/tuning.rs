@@ -1,4 +1,5 @@
 //! Automatic tuning, forced plans and Azure index advice from one admitted SQL Server scan.
+use crate::workload_advice::{QueryStorePolicy, native::ScopeManagement};
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
 

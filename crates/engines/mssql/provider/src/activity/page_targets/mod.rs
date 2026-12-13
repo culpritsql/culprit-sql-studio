@@ -41,6 +41,7 @@ use culprit_mssql_knowledge::request_work::page_waits::{
     holders::{MAX_PAGE_TASK_HOLDER_ROWS, MssqlPageTaskIdentity, PageTaskHolderRelation, PageTaskHolderTargetCheck},
     writers::{MssqlPageWritePlanProof, PageWriterRelation, PageWriterTargetState},
 };
+use culprit_mssql_knowledge::request_work::page_waits::{MappedPageIdentity, PageScopeAdmission};
 use culprit_mssql_knowledge::request_work::page_waits::{NativePageWait, NativePageWaitSnapshot};
 use culprit_protocol::{
     CollectionBudget, CollectionStop, CollectionTarget, NativeReadContext, SourcePartition,

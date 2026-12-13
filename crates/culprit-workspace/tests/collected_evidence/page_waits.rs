@@ -12,6 +12,8 @@ use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     plan::{DefinitionPayload, PayloadUnavailable},
 };
+use culprit_mssql::request_work::page_waits::PageTargetScope;
+use culprit_mssql_portable::reports::page_waits::PageTargetIdentityBasis;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{ActivityWaitOwner, CollectionTarget, SourcePartition, TelemetryStream};
 use culprit_workspace::collected_resources;
@@ -111,7 +113,10 @@ async fn authenticated_page_targets_reuse_scan_explanations_and_reference_origin
             let entry = result.report.entries.iter().find(|entry| entry.observation_key == row.key().unwrap()).unwrap();
             assert_eq!(entry.request_key, row.request.key);
             assert_eq!(entry.resource, row.resource);
-            assert_eq!(entry.task, row.task_wait.as_ref().map(culprit_core::PageWaitTaskReference::from));
+            assert_eq!(
+                entry.task,
+                row.task_wait.as_ref().map(culprit_mssql_portable::reports::page_waits::PageWaitTaskReference::from)
+            );
         }
         for row in &rows {
             let expected = ExportedRecord::new(&source, capture.capture(), row.clone()).unwrap();
@@ -210,7 +215,7 @@ async fn parallel_page_workers_survive_unrelated_or_absent_coordinator_waits_wit
         let task = row.task_wait.as_ref().unwrap();
         let entry = result.report.entries.iter().find(|entry| entry.observation_key == row.key().unwrap()).unwrap();
         assert_eq!(entry.request_key, row.request.key);
-        assert_eq!(entry.task, Some(culprit_core::PageWaitTaskReference::from(task)));
+        assert_eq!(entry.task, Some(culprit_mssql_portable::reports::page_waits::PageWaitTaskReference::from(task)));
         assert_eq!(entry.resource, task.resource);
         assert_eq!(row.observed_wait().elapsed_ms, task.wait_duration_ms.as_deref());
         let title = if task.wait_type.starts_with("PAGEIOLATCH_") {

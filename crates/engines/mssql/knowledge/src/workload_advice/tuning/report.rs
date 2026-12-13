@@ -8,41 +8,13 @@ use culprit_model::{
     locate_error, message,
 };
 use culprit_protocol::{CollectionBudget, CollectionStop};
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 use crate::workload_advice::{
-    AutomaticTuningOption, QueryStoreScope,
+    AutomaticTuningOption,
     originals::{NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation},
 };
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct TuningReport {
-    pub sources: Vec<SourceOutcome>,
-    pub title: Message,
-    pub summary: Message,
-    pub limitations: Vec<Message>,
-    pub entries: Vec<TuningExplanation>,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct TuningExplanation {
-    /// Exact native source and scope-sensitive row key in this capture. Neither is a query-definition reference.
-    pub source: String,
-    pub observation_key: String,
-    /// Plan-reference scope for recommendations/forcing; each hint retains its own scope. None for options.
-    pub scope: Option<QueryStoreScope>,
-    pub title: Message,
-    pub explanation: Message,
-    pub investigation: Message,
-    pub verify: Message,
-}
+pub use culprit_mssql_portable::reports::tuning::{TuningExplanation, TuningReport};
 
 pub enum TuningDetail<'a> {
     Automatic(&'a AutomaticTuningOption),
