@@ -248,46 +248,19 @@ pub(super) fn split_resources(
         .into_iter()
         .enumerate()
         .map(|(i, row)| {
-            if let Some(measurement) = row.measurement {
-                native.insert(i, measurement);
-            }
-            portable_resources::ResourceSample {
-                data_io_accounting: row.data_io_accounting,
-                at: row.at,
-                cpu_pct: row.cpu_pct,
-                data_io_pct: row.data_io_pct,
-                log_write_pct: row.log_write_pct,
-                memory_pct: row.memory_pct,
-                workers_pct: row.workers_pct,
-            }
+            row.map_measurement(|measurement| {
+                if let Some(measurement) = measurement {
+                    native.insert(i, measurement);
+                }
+            })
         })
         .collect();
     (portable, native)
-}
-
-fn composed_resource(
-    row: portable_resources::ResourceSample,
-    measurement: Option<Box<ResourceMeasurement>>,
-) -> crate::ResourceSample {
-    crate::ResourceSample {
-        measurement,
-        data_io_accounting: row.data_io_accounting,
-        at: row.at,
-        cpu_pct: row.cpu_pct,
-        data_io_pct: row.data_io_pct,
-        log_write_pct: row.log_write_pct,
-        memory_pct: row.memory_pct,
-        workers_pct: row.workers_pct,
-    }
 }
 
 pub(super) fn join_resources(
     rows: Vec<portable_resources::ResourceSample>,
     mut native: BTreeMap<usize, Box<ResourceMeasurement>>,
 ) -> Vec<crate::ResourceSample> {
-    rows.into_iter().enumerate().map(|(i, row)| composed_resource(row, native.remove(&i))).collect()
-}
-
-pub(super) fn matches_resource(row: &portable_resources::ResourceSample, native: &ResourceMeasurement) -> bool {
-    composed_resource(row.clone(), Some(Box::new(native.clone()))).has_consistent_measurement()
+    rows.into_iter().enumerate().map(|(slot, row)| row.map_measurement(|()| native.remove(&slot))).collect()
 }

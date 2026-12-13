@@ -181,7 +181,7 @@ fn native_window_bounds_do_not_invent_sample_continuity_or_erase_retention_and_f
     history.observed_role = None;
     assert!(history.is_valid());
     assert_eq!(history.history.coverage_stop(), Some(CollectionStop::SourceNotReady));
-    assert!(!sample().belongs_to_readable_history(&history));
+    assert!(!history.accepts_point(&sample()));
 }
 
 #[test]

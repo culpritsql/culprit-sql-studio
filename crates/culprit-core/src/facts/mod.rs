@@ -482,7 +482,7 @@ impl EngineFact {
         row: &crate::telemetry::ResourceMeasurement,
     ) -> bool {
         matches!(self.source_history(source, header), Some(ScopedHistory::Readable(reader))
-            if row.belongs_to_readable_history(reader))
+            if reader.accepts_point(row))
     }
 
     pub(crate) fn is_valid_activity_source_read_source(
