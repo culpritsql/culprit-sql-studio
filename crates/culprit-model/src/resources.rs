@@ -1211,7 +1211,8 @@ mod tests {
         let current = later("2026-03-01T00:00:01Z");
         let old = Counter::new(9_007_199_254_740_992);
         let now = Counter::new(old.get() + 1);
-        let baseline = |count, after| CountBaseline::in_context(stamp.clone(), old, count, &before, after);
+        let baseline =
+            |count, after: &MeasurementContext| CountBaseline::in_context(stamp.clone(), old, count, &before, after);
         let prior = baseline(now, &current).unwrap();
         assert_eq!(prior.continued_delta(now, &current), Some(1));
         assert!(baseline(Counter::new(1), &current).is_none());
