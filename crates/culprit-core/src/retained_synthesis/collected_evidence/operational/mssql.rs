@@ -6,6 +6,7 @@ use crate::SnapshotDraft as Snapshot;
 use crate::evidence::NativeProjection;
 use crate::telemetry::NativeDataset;
 use culprit_evidence::original_projection::finding::OperationalEvidence;
+use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_model::{finding::FindingCause, locate_error};
 use culprit_mssql::backup_history::SOURCE as MSSQL_BACKUP_HISTORY_SOURCE;
 use culprit_mssql::dataset::{DatabaseAnalysis, DatasetRules};
@@ -56,7 +57,7 @@ fn populate_plan_cache(
     snapshot: &mut Snapshot,
     measured: &mut OperationalEvidence,
 ) -> Result<()> {
-    let read = crate::retained_synthesis::original_projection::operational_read(original)?;
+    let read = CapturedRows::<crate::Observation>::reconstruct(original)?;
     let header = read.description.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
     let samples = read.observations.iter().map(|row| {
         let crate::ObservationBody::CounterSample(sample) = &row.body else { return None };

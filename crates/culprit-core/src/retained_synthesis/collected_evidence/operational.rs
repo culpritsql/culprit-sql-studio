@@ -2,6 +2,7 @@
 
 use crate::SnapshotDraft as Snapshot;
 use crate::evidence::{NativeProjection, NativeRange};
+use culprit_evidence::original_projection::state::CapturedRows;
 mod mssql;
 use super::{
     AnalysisOrigin, AnalysisPolicy, OriginalProjection, Result, RetainedAccess, Roster, SourceOutcome, SourceState,
@@ -96,7 +97,7 @@ pub(crate) fn analyze_operational_original_registered(
     let mut contributions = culprit_check_kit::Contributions::default();
     let mut measured = OperationalEvidence::bind(original);
     if let Some(projection) = meaning {
-        let read = crate::retained_synthesis::original_projection::operational_read(original)?;
+        let read = CapturedRows::<crate::Observation>::reconstruct(original)?;
         let identity = snapshot.database_identity();
         let id = snapshot.id.clone();
         let taken_at = snapshot.taken_at.clone();
@@ -116,7 +117,7 @@ pub(crate) fn analyze_operational_original_registered(
         match header.dataset {
             SnapshotDataset::Operational => populate_operational(original, &mut snapshot, &mut measured)?,
             SnapshotDataset::Cleanup => {
-                let read = crate::retained_synthesis::original_projection::operational_read(original)?;
+                let read = CapturedRows::<crate::Observation>::reconstruct(original)?;
                 snapshot.apply_cleanup_snapshot(&read)?;
             }
             SnapshotDataset::Native(dataset) => dataset
@@ -145,7 +146,7 @@ fn populate_operational(
     snapshot: &mut Snapshot,
     measured: &mut OperationalEvidence,
 ) -> Result<()> {
-    let read = crate::retained_synthesis::original_projection::operational_read(original)?;
+    let read = CapturedRows::<crate::Observation>::reconstruct(original)?;
     snapshot.apply_retained_posture(original, &read, measured)
 }
 

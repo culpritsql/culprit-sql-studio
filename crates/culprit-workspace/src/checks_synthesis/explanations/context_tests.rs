@@ -1,5 +1,6 @@
 use culprit_core::evidence::NativeProjection;
 use culprit_core::telemetry::MssqlDiagnosticSignal;
+use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_model::plan::digest;
 use culprit_model::{
     coverage::SourceState,
@@ -558,7 +559,7 @@ async fn current_request_work_preserves_native_coverage_limits_without_inventing
         crate::capture_fixtures::current_request_work::current_request_work_evidence_cases().remove(0);
     let captured = retained(source, records, 910_001).await;
     let original = captured.verified_original().unwrap();
-    let read = native_rows(&original).unwrap();
+    let read = CapturedRows::<culprit_core::Observation>::reconstruct(&original).unwrap();
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&original.source().target.engine()).unwrap();
     let LocalSnapshotReport::CurrentRequestWork(report) =

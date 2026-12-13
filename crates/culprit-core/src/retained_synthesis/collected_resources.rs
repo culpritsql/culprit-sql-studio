@@ -134,7 +134,7 @@ pub fn explain_operational_in(
 ) -> Result<(crate::collected_analysis::CollectedEvidenceContext, crate::LocalSnapshotReport)> {
     let (context, original) = culprit_evidence::original_projection::context::verified_in(capture, roster)?;
     let owner = roster.require(&original.source().target.engine())?;
-    let read = crate::retained_synthesis::original_projection::operational_read(&original)?;
+    let read = CapturedState::reconstruct(&original)?;
     let report = crate::retained_synthesis::operational_reports::explain_in(kind, &read, owner, roster, meaning)?;
     Ok((context, report))
 }

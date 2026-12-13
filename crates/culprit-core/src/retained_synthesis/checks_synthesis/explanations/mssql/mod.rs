@@ -1,7 +1,6 @@
 use super::{
     DiagnosticEpisode, DiagnosticReport, DiagnosticSignal, EngineFact, Explanation, LocalSnapshotReport,
-    OriginalProjection, ResolvedEngine, Result, RetainedAccess, Roster, invalid, native_rows, operational_point,
-    source,
+    OriginalProjection, ResolvedEngine, Result, RetainedAccess, Roster, invalid, operational_point, source,
 };
 use crate::LocalCaptureAnalysisKind as Kind;
 use crate::evidence::NativeProjection;
@@ -14,6 +13,7 @@ use crate::telemetry::{
     ActivityObservation, CollectionDescription, ExecutionGrantObservation, ExportedRecord, PageWaitObservation,
     SourceObservation, TaskSpaceObservation,
 };
+use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_model::locate_error;
 use culprit_mssql::dataset::{DatasetRules, IncidentFamily};
 use culprit_mssql::request_work::{compiler::report as compiler, memory, page_waits::report::incident};
@@ -28,7 +28,7 @@ pub fn request_memory(
     owner: ResolvedEngine,
     roster: &Roster,
 ) -> Result<Explanation> {
-    let read = native_rows(original)?;
+    let read = CapturedRows::<crate::Observation>::reconstruct(original)?;
     let point = operational_point(original, position)?;
     let LocalSnapshotReport::Mssql(MssqlSnapshotReport::RequestMemory(report)) =
         crate::retained_synthesis::operational_reports::explain_in(
@@ -71,7 +71,7 @@ pub(super) fn bind_grants(
 }
 
 pub fn compilation(original: &dyn OriginalProjection<NativeProjection>, position: usize) -> Result<Explanation> {
-    let read = native_rows(original)?;
+    let read = CapturedRows::<crate::Observation>::reconstruct(original)?;
     let point = operational_point(original, position)?;
     let context = read.context()?;
     let outcome = source(&read, &point.source)?;
@@ -81,7 +81,7 @@ pub fn compilation(original: &dyn OriginalProjection<NativeProjection>, position
 }
 
 fn page(original: &dyn OriginalProjection<NativeProjection>, position: usize) -> Result<Explanation> {
-    let read = native_rows(original)?;
+    let read = CapturedRows::<crate::Observation>::reconstruct(original)?;
     let point = operational_point(original, position)?;
     let rows = read
         .observations
@@ -105,7 +105,7 @@ pub fn writers(
     else {
         return Err(locate_error!(invalid()));
     };
-    let read = native_rows(original)?;
+    let read = CapturedRows::<crate::Observation>::reconstruct(original)?;
     let context = read.context()?;
     let point = operational_point(original, position)?;
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWriters(
@@ -128,7 +128,7 @@ pub fn holders(original: &dyn OriginalProjection<NativeProjection>, position: us
     else {
         return Err(locate_error!(invalid()));
     };
-    let read = native_rows(original)?;
+    let read = CapturedRows::<crate::Observation>::reconstruct(original)?;
     let context = read.context()?;
     let point = operational_point(original, position)?;
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageTaskHolders(
@@ -197,7 +197,7 @@ pub(super) fn task_space_report(
     original: &dyn OriginalProjection<NativeProjection>,
     access: RetainedAccess<'_>,
 ) -> Result<Box<TaskSpaceReport>> {
-    let read = native_rows(original)?;
+    let read = CapturedRows::<crate::Observation>::reconstruct(original)?;
     let LocalSnapshotReport::Mssql(MssqlSnapshotReport::TaskSpace(report)) =
         crate::retained_synthesis::operational_reports::explain_in(
             Kind::Mssql(MssqlCaptureAnalysis::TaskSpace),

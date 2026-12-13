@@ -349,7 +349,7 @@ pub fn validate_projection<Row: RetainedRecord>(
     Ok(())
 }
 
-type SelectedRows<'a, Row> = Vec<&'a OriginalProjectionRecord<'a, ExportedRecord<Row>>>;
+pub(super) type SelectedRows<'a, Row> = Vec<&'a OriginalProjectionRecord<'a, ExportedRecord<Row>>>;
 
 /// Order one selected stream by the original zero-based ordinal. A gap can withhold positions,
 /// but cannot renumber them, supply another capture's row, or turn a missing stream into an empty one.

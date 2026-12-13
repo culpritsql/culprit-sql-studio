@@ -6,6 +6,7 @@ use crate::retained_synthesis::remap_integrity;
 use crate::telemetry::{CollectionDescription, TelemetryRecord, compilation_counter_point};
 use culprit_core::analysis::compilation::CompilationEvidence;
 use culprit_evidence::original_projection::references::AnswerRows;
+use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_model::{engine_access::EngineAccess, locate_error};
 use culprit_mssql::source_read::query_compilation::{QueryCompilationAnswer, QueryCompilationSelection};
 
@@ -34,7 +35,7 @@ pub fn append(
     explanation: &mut Explanation,
 ) -> Result<()> {
     let result_original = result.projection();
-    let read = crate::retained_synthesis::original_projection::operational_read(result_original)?;
+    let read = CapturedRows::<crate::Observation>::reconstruct(result_original)?;
     let outcome = super::super::super::source(&read, crate::source_id::QUERY_COMPILATION)?;
     let context = result_original.source().snapshot_read_context()?;
     let observations = read.observations.iter().collect::<Vec<_>>();

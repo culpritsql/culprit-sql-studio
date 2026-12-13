@@ -5,6 +5,7 @@ use crate::retained_synthesis::checks_synthesis::explanations::{
     mssql::{bind_grants, grant_rows},
     source,
 };
+use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_model::engine_access::EngineAccess;
 use culprit_mssql::{request_work::memory::incident, source_read::output_grant::OutputGrantRetentionAnswer};
 
@@ -15,7 +16,7 @@ pub fn append(
     explanation: &mut Explanation,
 ) -> Result<()> {
     let original = result.projection();
-    let read = crate::retained_synthesis::original_projection::operational_read(original)?;
+    let read = CapturedRows::<crate::Observation>::reconstruct(original)?;
     let coverage = source(&read, &read.description.source)?;
     let engine = EngineAccess::admitted(roster.require(&read.description.target.engine())?);
     let report = culprit_core::analysis::output_grant_retention::explain(answer, &read, Some(&coverage), engine)?;
