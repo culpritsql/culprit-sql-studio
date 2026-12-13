@@ -5,7 +5,9 @@ use super::{
 };
 use crate::analytical::evidence::{EvidenceCapture, EvidenceDomain, VerifiedEvidenceRecord};
 use culprit_model::{Result, error_detail::DeliveryProblem, locate_error, time::ObservationBounds, valid_digest};
-use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, ExportedRecord, RetainedRecord, TelemetryStream};
+use culprit_protocol::{
+    DiagnosticCaptureRef, DiagnosticEvidenceRef, EvidenceGap, ExportedRecord, RetainedRecord, TelemetryStream,
+};
 
 pub fn validate_capture<D: EvidenceDomain>(capture: &EvidenceCapture<D>) -> Result<()> {
     if !valid_digest(capture.range_id())
@@ -62,17 +64,78 @@ pub fn selected_record<'a, D: EvidenceDomain>(
         return Err(locate_error!(invalid()));
     }
     validate_capture_reference(capture, &reference.capture_ref())?;
-    if capture.captured_rows(reference.stream).is_none_or(|count| reference.row_ordinal >= count) {
+    let matches = capture.records().iter().filter(|record| {
+        record.row().record.stream() == reference.stream
+            && record.row_ordinal().checked_sub(1) == Some(reference.row_ordinal)
+    });
+    let count = capture.captured_rows(reference.stream);
+    let Some(record) = unique_position(reference, count, capture.gaps(), matches)? else { return Ok(None) };
+    if from_record(capture, record)? != *reference {
         return Err(locate_error!(invalid()));
     }
-    for record in capture.records() {
-        if record.batch_id() == reference.batch_id && record.row_ordinal().checked_sub(1) == Some(reference.row_ordinal)
-        {
-            if from_record(capture, record)? != *reference {
-                return Err(locate_error!(invalid()));
-            }
-            return Ok(Some(record));
+    Ok(Some(record))
+}
+
+type ResolvedPosition<'a, Row> = (&'a dyn OriginalProjection<ExportProjection<Row>>, usize);
+
+/// A referenced original or family may not have been opened. Once selected,
+/// resolve the exact native row and retain its position in the caller's slice.
+pub fn resolve<'a, Row: RetainedRecord>(
+    originals: &[&'a dyn OriginalProjection<ExportProjection<Row>>],
+    reference: &DiagnosticEvidenceRef,
+) -> Result<Option<ResolvedPosition<'a, Row>>> {
+    if !reference.is_valid() {
+        return Err(locate_error!(invalid()));
+    }
+    let mut matching = originals.iter().copied().filter(|original| original.capture() == &reference.capture);
+    let Some(original) = matching.next() else { return Ok(None) };
+    if matching.next().is_some() || original.original() != &reference.capture_ref() {
+        return Err(locate_error!(invalid()));
+    }
+    if !original.selected_streams().any(|stream| stream == reference.stream) {
+        return Ok(None);
+    }
+    let matches =
+        original.records().iter().enumerate().filter(|(_, row)| {
+            row.row().record.stream() == reference.stream && row.row_ordinal() == reference.row_ordinal
+        });
+    let count = original.captured_rows(reference.stream);
+    let Some((position, row)) = unique_position(reference, count, original.gaps(), matches)? else {
+        return Ok(None);
+    };
+    // A public projection cannot attest to its own payload by supplying a copied hash.
+    let actual = ExportProjection::<Row>::reference(original.source(), original.original(), row)
+        .map_err(|_| locate_error!(invalid()))?;
+    if &actual != reference {
+        return Err(locate_error!(invalid()));
+    }
+    Ok(Some((original, position)))
+}
+
+/// The pointer is zero-based. Warehouse gaps use the one-based batch ordinal.
+/// A broader gap can withhold the batch or capture, never justify a nonexistent row.
+fn unique_position<T>(
+    reference: &DiagnosticEvidenceRef,
+    captured_rows: Option<u32>,
+    gaps: &[EvidenceGap],
+    mut matches: impl Iterator<Item = T>,
+) -> Result<Option<T>> {
+    if captured_rows.is_none_or(|count| reference.row_ordinal >= count) {
+        return Err(locate_error!(invalid()));
+    }
+    if let Some(record) = matches.next() {
+        if matches.next().is_some() {
+            return Err(locate_error!(invalid()));
         }
+        return Ok(Some(record));
+    }
+    let withheld = gaps.iter().any(|gap| {
+        gap.stream.is_none_or(|stream| stream == reference.stream)
+            && gap.batch_id.as_ref().is_none_or(|batch| batch == &reference.batch_id)
+            && gap.row_ordinal.is_none_or(|ordinal| ordinal.checked_sub(1) == Some(reference.row_ordinal))
+    });
+    if !withheld {
+        return Err(locate_error!(invalid()));
     }
     Ok(None)
 }

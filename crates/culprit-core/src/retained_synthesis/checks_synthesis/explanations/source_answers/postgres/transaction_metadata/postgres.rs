@@ -1,10 +1,10 @@
 use super::{OriginalProjection, Result};
 use crate::evidence::NativeProjection;
-use crate::retained_synthesis::checks_synthesis::incidents::resolve;
 use crate::retained_synthesis::checks_synthesis::invalid;
 use crate::telemetry::{
     PostgresTransactionMetadata, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, TelemetryRecord,
 };
+use culprit_evidence::original_projection::references::resolve;
 use culprit_model::locate_error;
 use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataAnswer;
 use culprit_postgres_portable::capture::PostgresDataset;

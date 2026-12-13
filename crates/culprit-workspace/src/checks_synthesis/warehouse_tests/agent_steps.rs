@@ -2,7 +2,7 @@
 
 use super::*;
 use culprit_core::evidence::NativeProjection;
-use culprit_evidence::original_projection::OriginalProjection;
+use culprit_evidence::original_projection::{OriginalProjection, references::resolve};
 use culprit_mssql::agent_jobs::HISTORY as MSSQL_AGENT_HISTORY_SOURCE;
 
 #[tokio::test]
@@ -72,7 +72,7 @@ async fn failed_agent_summary_cites_the_recorded_step_without_reopening_the_data
         .unwrap();
     assert!(result.mechanism.unwrap().render().contains("Original recorded step"));
     let [receipt] = result.context_evidence.as_slice() else { panic!("expected a single failed step") };
-    let (owner, p) = incidents::resolve(originals, receipt.reference.as_ref().unwrap()).unwrap().unwrap();
+    let (owner, p) = resolve(originals, receipt.reference.as_ref().unwrap()).unwrap().unwrap();
     assert!(
         matches!(&owner.records()[p].row().record,TelemetryRecord::Operational(row) if matches!(&row.body,culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlAgentHistory(h))) if h.instance_id=="2147483646"))
     );

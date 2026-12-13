@@ -9,7 +9,7 @@ use culprit_protocol::{
     DiagnosticEvidenceRef, IncidentDatabaseSelector, TelemetryRange, derived_diagnosis::DerivedDiagnosisDescription,
 };
 
-use culprit_evidence::original_projection::OriginalProjection;
+use culprit_evidence::original_projection::{OriginalProjection, references::resolve};
 use culprit_model::locate_error;
 use culprit_protocol::synthesis_output_budget::incident_queries::limit_details;
 
@@ -243,35 +243,4 @@ fn affected(
         return Err(locate_error!(invalid()));
     }
     Ok(queries::from_record(original, position)?.into_iter().collect())
-}
-
-pub fn resolve<'a>(
-    originals: &[&'a dyn OriginalProjection<NativeProjection>],
-    reference: &DiagnosticEvidenceRef,
-) -> Result<Option<(&'a dyn OriginalProjection<NativeProjection>, usize)>> {
-    if !reference.is_valid() {
-        return Err(locate_error!(invalid()));
-    }
-    let Some(original) = originals.iter().copied().find(|original| original.capture() == &reference.capture) else {
-        return Ok(None);
-    };
-    if original.original() != &reference.capture_ref() {
-        return Err(locate_error!(invalid()));
-    }
-    let Some((position, row)) = original
-        .records()
-        .iter()
-        .enumerate()
-        .find(|(_, row)| row.row_ordinal() == reference.row_ordinal && row.batch_id() == reference.batch_id)
-    else {
-        return Ok(None);
-    };
-    if row.row().record_id.as_ref() != Some(&reference.record_id)
-        || row.native_payload_sha256() != reference.payload_sha256
-        || row.row().representation_version != reference.representation_version
-        || row.row().record.native_identity() != reference.native_key
-    {
-        return Err(locate_error!(invalid()));
-    }
-    Ok(Some((original, position)))
 }

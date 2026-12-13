@@ -541,7 +541,9 @@ impl DiagnosticEpisode {
                 report
             && page.as_ref() == reference
         {
-            let Some((original, position)) = super::super::incidents::resolve(originals, report.evidence())? else {
+            let Some((original, position)) =
+                culprit_evidence::original_projection::references::resolve(originals, report.evidence())?
+            else {
                 return Ok(Some(false));
             };
             let report_source = original.source();

@@ -46,7 +46,7 @@ use culprit_protocol::{
     synthesis_output_budget::OutputBudget,
 };
 mod incident_queries;
-pub mod incidents;
+mod incidents;
 pub mod queries;
 
 // Advance this policy when retained interpretation changes, including builds sharing a package version.
