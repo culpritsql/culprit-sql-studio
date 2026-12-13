@@ -110,10 +110,6 @@ pub fn severity_for_statement_share(snapshot: &Snapshot, queries: &[&QueryStat],
     )
 }
 
-pub fn amount_severity_of(snapshot: &Snapshot, queries: &[&QueryStat], share: f64) -> Severity {
-    culprit_check_kit::workload_finding::amount_severity_of(snapshot.workload.as_ref(), queries, share)
-}
-
 pub fn burst_hours(snapshot: &Snapshot, q: &QueryStat, hours: f64) -> f64 {
     culprit_check_kit::workload_finding::burst_hours(snapshot.workload.as_ref(), q, hours)
 }
