@@ -22,15 +22,18 @@ pub(crate) use session_context::{ESTABLISHED_SESSION_SQL, established_login};
 mod statement_identity;
 pub(crate) mod tempdb;
 
+#[cfg(test)]
+use crate::read::text;
 use crate::{
     conn::Pool,
-    read::{NativeRead, Parameter, ReadError, ReadSession, integer, invalid_data, stops_remaining_reads, text},
+    read::{NativeRead, Parameter, ReadError, ReadSession, invalid_data, stops_remaining_reads},
     value::Rec,
 };
+#[cfg(test)]
+use culprit_model::plan::digest;
 use culprit_model::{
     ActivityKey, Error, ErrorCode, Result, StateSourceCoverage,
-    plan::{DefinitionPayload, PayloadUnavailable, digest},
-    time::canonical_time,
+    plan::{DefinitionPayload, PayloadUnavailable},
 };
 use culprit_mssql_knowledge::activity::MssqlActivityPoint;
 use culprit_protocol::activity::{ActivityDetailStatus, ActivityWaitOwner};

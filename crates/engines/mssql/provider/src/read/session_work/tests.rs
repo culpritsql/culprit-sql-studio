@@ -71,7 +71,7 @@ fn boundary(work: &mut SessionWork, at: u32, cpu: i64, ordinal: u32) {
     let Observation::Point(point) = sample(&authority(at), &self_row(Some(cpu), Some(30)), ordinal, 1) else {
         panic!("native boundary fixture")
     };
-    point.record_boundary(&mut work);
+    point.record_boundary(work);
 }
 
 #[test]
