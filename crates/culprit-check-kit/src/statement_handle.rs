@@ -280,8 +280,18 @@ pub fn app_queries_with_profile<'a, P, C, V, W, T>(
     profile: &Profile,
     base_monitoring: impl Fn(&str) -> bool + 'a,
 ) -> impl Iterator<Item = &'a QueryStat<P, C, V, W, T>> {
+    indexed_app_queries(queries, profile, base_monitoring).map(|(_, query)| query)
+}
+
+/// Retain positions in the original workload for native contributions and parallel
+/// display projections. A filtered catalog statement never shifts another query's evidence.
+pub fn indexed_app_queries<'a, P, C, V, W, T>(
+    queries: &'a [QueryStat<P, C, V, W, T>],
+    profile: &Profile,
+    base_monitoring: impl Fn(&str) -> bool + 'a,
+) -> impl Iterator<Item = (usize, &'a QueryStat<P, C, V, W, T>)> {
     let policy = (profile.unqualified_monitoring_relations(), profile.grammar());
-    queries.iter().filter(move |q| !is_monitoring_with(&q.text, |text| base_monitoring(text), || policy))
+    queries.iter().enumerate().filter(move |(_, q)| !is_monitoring_with(&q.text, &base_monitoring, || policy))
 }
 
 /// "a read from Orders", "an UPDATE of Users" — a short handle for a query in titles.

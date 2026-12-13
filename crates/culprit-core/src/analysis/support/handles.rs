@@ -87,7 +87,14 @@ pub(crate) fn app_queries_with_profile<'a>(
     snapshot: &'a Snapshot,
     profile: &culprit_model::Profile,
 ) -> impl Iterator<Item = &'a QueryStat> {
-    culprit_check_kit::statement_handle::app_queries_with_profile(snapshot.queries(), profile, is_monitoring_text)
+    indexed_app_queries(snapshot, profile).map(|(_, query)| query)
+}
+
+pub(crate) fn indexed_app_queries<'a>(
+    snapshot: &'a Snapshot,
+    profile: &culprit_model::Profile,
+) -> impl Iterator<Item = (usize, &'a QueryStat)> {
+    culprit_check_kit::statement_handle::indexed_app_queries(snapshot.queries(), profile, is_monitoring_text)
 }
 
 /// "a read from Orders", "an UPDATE of Users" — a short handle for a query in titles.
