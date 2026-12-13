@@ -236,7 +236,7 @@ async fn bound_focused_memory_filters_subject_peers_unverified_absent_masked_and
     assert_eq!(captured.query_count(), 6);
     assert_eq!(captured.close().await, SourceShutdown::Quiescent);
     let grants = extract_grants(records);
-    let (_, result) = description.observation.focused_request_memory_result().unwrap();
+    let (_, result) = description.focused_request_memory_result().unwrap();
     assert_eq!(result.focus, focus);
     assert_eq!(result.membership, RequestMemoryMembership::Observed);
     assert_eq!(grants.len(), 2);
@@ -258,7 +258,7 @@ async fn bound_focused_memory_filters_subject_peers_unverified_absent_masked_and
         assert_eq!(captured.finish().await.unwrap(), SourceCompletion::Verified);
         assert_eq!(captured.query_count(), 5, "no SQL detail read for an unqualified replacement");
         assert_eq!(captured.close().await, SourceShutdown::Quiescent);
-        let (_, result) = description.observation.focused_request_memory_result().unwrap();
+        let (_, result) = description.focused_request_memory_result().unwrap();
         assert_eq!(result.membership, RequestMemoryMembership::Unverified);
         assert!(records.is_empty());
     }
@@ -269,7 +269,7 @@ async fn bound_focused_memory_filters_subject_peers_unverified_absent_masked_and
     assert_eq!(captured.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(captured.query_count(), 5);
     assert_eq!(captured.close().await, SourceShutdown::Quiescent);
-    let (_, result) = description.observation.focused_request_memory_result().unwrap();
+    let (_, result) = description.focused_request_memory_result().unwrap();
     assert_eq!(result.membership, RequestMemoryMembership::NotObserved);
     assert!(records.is_empty());
 
@@ -294,7 +294,7 @@ async fn bound_focused_memory_filters_subject_peers_unverified_absent_masked_and
         assert_eq!(captured.finish().await.unwrap(), SourceCompletion::Verified);
         assert_eq!(captured.query_count(), 6);
         assert_eq!(captured.close().await, SourceShutdown::Quiescent);
-        let (snapshot, result) = description.observation.focused_request_memory_result().unwrap();
+        let (snapshot, result) = description.focused_request_memory_result().unwrap();
         let grants = extract_grants(records);
         assert_eq!(snapshot.coverage_state().unwrap(), SourceState::Partial);
         assert_eq!(grants.len(), if masked { 1 } else { 2 });

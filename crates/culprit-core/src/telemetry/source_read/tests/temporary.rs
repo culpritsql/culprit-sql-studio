@@ -459,6 +459,32 @@ fn bounded_answer_keeps_full_native_population_counts_and_explicit_receipt_prefi
 }
 
 #[test]
+fn a_saved_answer_cannot_be_rebound_to_another_database_or_engine_by_reusing_the_basis() {
+    use crate::telemetry::{MssqlAnswer, SourceReadAnswer, SourceReadStage};
+
+    let original = fixture(true);
+    let valid = answer(&original, vec![task(0)], culprit_model::coverage::SourceState::Collected);
+    let answer = SourceReadAnswer::Mssql(MssqlAnswer::TemporaryResources(Box::new(valid)));
+    assert!(answer.matches_focus(&original.focus));
+
+    let mut changed = original.focus;
+    changed.target =
+        DatabaseIdentity::server(culprit_portable_roster::engine_ids::MSSQL, "other", "owned.invalid", 1433, None)
+            .into();
+    assert!(changed.is_valid());
+    assert_eq!(&*changed.basis, answer.basis());
+    assert!(!answer.matches_focus(&changed));
+    let stage =
+        SourceReadStage { focus: changed.clone(), state: SourceReadStageState::Answered { answer: Box::new(answer) } };
+    assert!(!stage.is_valid());
+
+    changed.target =
+        DatabaseIdentity::server(culprit_portable_roster::engine_ids::POSTGRES, "sample", "owned.invalid", 5432, None)
+            .into();
+    assert!(!changed.is_valid());
+}
+
+#[test]
 fn recorded_task_receipts_must_belong_to_the_observed_sql_server_population() {
     let original = fixture(true);
     let valid = answer(&original, vec![task(0), task(1)], culprit_model::coverage::SourceState::Collected);

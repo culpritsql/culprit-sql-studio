@@ -1,10 +1,10 @@
 use super::fixture::Fixture;
-use culprit_core::analysis::performance_counters::PerformanceCounterEvidence;
 use culprit_model::{
     native_counters::{CounterNature, CounterRatioIssue, CounterRatioKind, CounterUnit},
     runtime_measurement::MeasurementValue,
 };
 use culprit_mssql::resources::performance::PERFORMANCE_COUNTER_ROWS_PROPERTY;
+use culprit_mssql::resources::performance::report::CapturedCounters;
 use culprit_mssql_portable::reports::performance::MssqlResourceGovernorCounterKind;
 use culprit_protocol::TelemetryStream;
 
@@ -56,7 +56,10 @@ async fn original_governor_counters_keep_native_group_pool_ids_without_database_
                     assert!(metadata.native_group_id.is_none());
                 }
                 if case == Case::UnknownNativeType {
-                    assert_eq!(entry.availability, culprit_mssql::resources::performance::report::PerformanceCounterAvailability::UnknownNativeType);
+                    assert_eq!(
+                        entry.availability,
+                        culprit_mssql_portable::reports::performance::PerformanceCounterAvailability::UnknownNativeType
+                    );
                 }
             }
             assert_eq!(report.native_counter_rows, Some(18));
@@ -95,6 +98,28 @@ async fn missing_governor_body_keeps_original_native_counts_and_never_falls_back
     }));
 }
 
+#[test]
+fn shared_counter_reads_cannot_replace_partial_coverage_with_collected() {
+    let (source, records) = crate::capture_fixtures::performance_counters::performance_counter_evidence(
+        PerformanceCounterCase::NativePartial,
+    );
+    let coverage = &source.observation.snapshot().unwrap().sources[0];
+    let TelemetryRecord::Operational(row) = &records[0] else { panic!("counter sample") };
+    let engine = culprit_model::engine_access::EngineAccess::admitted(
+        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
+    );
+    let explain = |outcome| {
+        culprit_core::analysis::performance_counters::explain_source_in(&source, outcome, &[row], true, engine)
+    };
+    let original = explain(coverage).unwrap();
+    assert_eq!(original.source_state, Some(SourceState::Partial));
+    assert_eq!(original.read_complete, Some(true));
+
+    let replaced = culprit_model::StateSourceCoverage::collected(coverage.source.clone(), coverage.records);
+    assert!(replaced.is_valid());
+    assert!(explain(&replaced).is_err());
+}
+
 #[tokio::test]
 async fn authentic_shared_counter_captures_use_the_pure_report_with_exact_native_rows_and_no_extra_recovery_reads() {
     for case in PerformanceCounterCase::ALL {
@@ -114,18 +139,20 @@ async fn authentic_shared_counter_captures_use_the_pure_report_with_exact_native
                 (row.source == culprit_core::source_id::PERFORMANCE_COUNTERS).then_some(row)
             })
             .collect::<Vec<_>>();
-        let expected = culprit_core::analysis::performance_counters::explain_in(
-            PerformanceCounterEvidence::Captured {
-                context: &context,
+        let owner =
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
+        let expected = CapturedCounters::Server(&context)
+            .explain(
+                owner.spec(),
                 coverage,
-                observations: &rows,
-                read_complete: true,
-            },
-            culprit_model::engine_access::EngineAccess::admitted(
-                culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
-            ),
-        )
-        .unwrap();
+                rows.into_iter().map(|row| {
+                    assert!(row.is_valid());
+                    let culprit_core::ObservationBody::CounterSet(sample) = &row.body else { panic!("counter sample") };
+                    Ok(sample.as_ref())
+                }),
+                true,
+            )
+            .unwrap();
         assert_eq!(serde_json::to_value(&analysis.report).unwrap(), serde_json::to_value(expected).unwrap());
         assert_eq!(analysis.context.source, source);
         assert_eq!(analysis.context.records.len(), records.len());
@@ -327,7 +354,7 @@ async fn selected_database_counter_captures_preserve_original_identity_partial_s
             Case::UnknownNativeType => {
                 assert_eq!(
                     analysis.report.entries[0].availability,
-                    culprit_mssql::resources::performance::report::PerformanceCounterAvailability::UnknownNativeType
+                    culprit_mssql_portable::reports::performance::PerformanceCounterAvailability::UnknownNativeType
                 );
                 assert_eq!(analysis.report.entries[0].unit, CounterUnit::Unknown);
             }
@@ -384,7 +411,7 @@ async fn original_common_counter_inputs_share_canonical_semantics_without_rates_
             .entries
             .iter()
             .filter(|entry| {
-                entry.family == culprit_mssql::resources::performance::PerformanceCounterFamily::AccessMethods
+                entry.family == culprit_mssql_portable::reports::performance::PerformanceCounterFamily::AccessMethods
             })
             .collect::<Vec<_>>();
         assert_eq!(detailed.len(), if matches!(case, Case::Denied | Case::MissingCommon) { 0 } else { 6 });
@@ -405,7 +432,7 @@ async fn original_common_counter_inputs_share_canonical_semantics_without_rates_
             );
             assert_eq!(
                 entry.availability
-                    == culprit_mssql::resources::performance::report::PerformanceCounterAvailability::UnknownNativeType,
+                    == culprit_mssql_portable::reports::performance::PerformanceCounterAvailability::UnknownNativeType,
                 unknown_type
             );
         }
@@ -479,7 +506,7 @@ async fn original_common_counter_inputs_share_canonical_semantics_without_rates_
                 assert_eq!(free.explanation, culprit_model::t!("view.performance_counters.explain.common_tempdb"));
                 let page = report.entries.iter().find(|entry| entry.field == "common_page_reads").unwrap();
                 assert_eq!(
-                    page.availability == culprit_mssql::resources::performance::report::PerformanceCounterAvailability::UnknownNativeType,
+                    page.availability == culprit_mssql_portable::reports::performance::PerformanceCounterAvailability::UnknownNativeType,
                     case == Case::UnknownNativeType
                 );
                 if case != Case::UnknownNativeType {

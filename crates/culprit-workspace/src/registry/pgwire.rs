@@ -1,7 +1,8 @@
 //! Observe native PostgreSQL-wire session work for either installed engine.
-use culprit_core::{ProviderReadContext, ProviderReadGap};
+use culprit_core::ProviderReadContext;
 use culprit_model::ResolvedEngine;
 use culprit_pgwire_host::connect::WireObserver;
+use culprit_protocol::provider_observation::ProviderReadGap;
 use culprit_read::{ClientReadMetrics, ReaderObservation, ReaderObserver};
 use std::sync::Arc;
 
@@ -32,12 +33,12 @@ impl WireObserver for Observation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::{
-        ProviderReadCoverage, ProviderReadDisposition, ProviderReadKind, ProviderReadObservation,
-        ProviderSetupAccounting,
-    };
+    use culprit_core::{ProviderReadKind, ProviderReadObservation};
     use culprit_portable_roster::engine_ids;
     use culprit_protocol::SourceShutdown;
+    use culprit_protocol::provider_observation::{
+        ProviderReadCoverage, ProviderReadDisposition, ProviderSetupAccounting,
+    };
     #[test]
     fn cancellation_and_enrichment_report_their_own_coverage_gaps() {
         for gap in [ProviderReadGap::UnhookedCancellation, ProviderReadGap::UnhookedEnrichment] {

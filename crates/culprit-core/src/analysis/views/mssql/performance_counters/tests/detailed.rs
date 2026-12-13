@@ -3,7 +3,8 @@ use super::{
     PERFORMANCE_COUNTER_PROFILE_PROPERTY, PERFORMANCE_COUNTER_ROWS_PROPERTY, PerformanceCounterAvailability,
     PerformanceCounterReport, ResetMarker, explain_sample, sample, t,
 };
-use culprit_mssql::resources::performance::{MSSQL_COMMON_COUNTER_PROFILE, PerformanceCounterFamily};
+use culprit_mssql::resources::performance::MSSQL_COMMON_COUNTER_PROFILE;
+use culprit_mssql_portable::reports::performance::PerformanceCounterFamily;
 fn detailed_sample() -> NativeCounterSet {
     let profile = &culprit_mssql::resources::performance::PROFILE;
     let mut value = sample();

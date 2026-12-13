@@ -80,7 +80,7 @@ pub(crate) fn fits_source_scope(row: &crate::Observation, source: &CollectionDes
 }
 
 pub(crate) fn blocking_entry(source: &CollectionDescription) -> Result<Option<MaintenanceProgressEntry>> {
-    source.observation.maintenance_progress_in_blocking().map(entry_from_postgres).transpose()
+    source.maintenance_progress_in_blocking().map(entry_from_postgres).transpose()
 }
 
 pub(crate) fn entry_from_postgres(row: &PostgresMaintenanceProgressObservation) -> Result<MaintenanceProgressEntry> {

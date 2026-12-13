@@ -4,8 +4,9 @@ use crate::{
     store::Paths,
 };
 use culprit_admission::{SourceAdmission, SourceAdmissionScope, SourceGate, SourcePermit};
-use culprit_core::{ProviderCall, ProviderOperationObservation, ProviderReadDisposition};
+use culprit_core::{ProviderCall, ProviderOperationObservation};
 use culprit_model::{Roster, error::Result, error_detail::CollectionStop};
+use culprit_protocol::provider_observation::ProviderReadDisposition;
 use culprit_protocol::{
     CollectionAdmissionRecord, CurrentRecoveryTarget, RecoveryLabel, RecoveryTransport, SavedAdmissionTarget,
     ScanRecoveryRoute, ScanRecoveryStatus, SourceAdmissionStart,

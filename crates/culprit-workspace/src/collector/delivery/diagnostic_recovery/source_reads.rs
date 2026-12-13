@@ -19,7 +19,7 @@ pub(super) async fn authenticate(
     let advertised = store.capture_manifest(&prerequisite.observation.capture).await?;
     verify_reference(&advertised, &prerequisite.observation)?;
     // Guard the native family before opening its body. This helper cannot recurse through another SourceRead.
-    if !advertised.source.observation.focused_compilation_admission().is_some() {
+    if !advertised.source.focused_compilation_admission().is_some() {
         return Err(locate_error!(invalid(), "delivery.diagnostic_source_read.prerequisite.advertised_family"));
     }
     let range = culprit_evidence::delivery::recovery::reopen(store, &advertised.range_id).await?;
@@ -30,7 +30,7 @@ pub(super) async fn authenticate(
     }
     let rows = input_body(store, range.manifest()).await?;
     let input = RecoveredDiagnosticInput { range, rows };
-    let Some(result) = input.range.manifest().source.observation.focused_compilation_admission() else {
+    let Some(result) = input.range.manifest().source.focused_compilation_admission() else {
         return Err(locate_error!(invalid(), "delivery.diagnostic_source_read.prerequisite.committed_family"));
     };
     let gateway_parent = load_diagnostic_evidence(store, &result.focus.parent).await?;

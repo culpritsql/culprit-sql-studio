@@ -1655,8 +1655,7 @@ fn postgres_non_hot_updates_on_referenced_parent_escalate_fk_lock_contention() {
     assert!(fk_finding.summary.contains("non-HOT updates"), "{}", fk_finding.summary);
 }
 
-#[test]
-fn large_btree_index_on_append_only_postgres_time_series_table_recommends_brin() {
+fn appended_events() -> Snapshot {
     let mut s = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     let mut events = s.tables[0].clone();
     events.schema = "public".into();
@@ -1683,6 +1682,28 @@ fn large_btree_index_on_append_only_postgres_time_series_table_recommends_brin()
     idx.size_bytes = Some(420.0 * MB);
     s.indexes.push(idx);
 
+    s
+}
+
+#[test]
+fn unknown_write_or_dead_row_counts_cannot_establish_an_append_only_table() {
+    for counts in [(None, Some(0.0), Some(0.0)), (Some(0.0), None, Some(0.0)), (Some(0.0), Some(0.0), None)] {
+        let mut snapshot = appended_events();
+        let events = snapshot.tables.last_mut().unwrap();
+        (events.updates, events.deletes, events.dead_rows) = counts;
+        let findings = crate::analysis::checks::test_kit_run(&TableBloatCheck, &snapshot);
+        assert!(
+            findings.iter().all(
+                |finding| finding.id != "table-bloat:brin-candidate:public.audit_events.ix_audit_events_created_at"
+            ),
+            "{counts:?}"
+        );
+    }
+}
+
+#[test]
+fn large_btree_index_on_append_only_postgres_time_series_table_recommends_brin() {
+    let s = appended_events();
     let out = crate::analysis::checks::test_kit_run(&TableBloatCheck, &s);
     let f = out
         .iter()

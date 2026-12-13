@@ -98,7 +98,7 @@ pub struct CompletedBlocking {
 }
 impl CompletedBlocking {
     fn new(original: CompletedActivity, followup: CompletedActivity, bytes_read: u64) -> Result<Self> {
-        let Some(result) = followup.source().observation.activity_blocking_result() else {
+        let Some(result) = followup.source().activity_blocking_result() else {
             return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()));
         };
         if original.capture() == followup.capture()
@@ -121,7 +121,7 @@ impl CompletedBlocking {
             return Err(locate_error!(invalid()));
         };
         if !result.focus.matches_parent(original.source(), observation, &result.focus.parent)
-            || !followup.source().observation.accepts_blocking_frame(&followup.frame()?)
+            || !followup.source().accepts_blocking_frame(&followup.frame()?)
         {
             return Err(locate_error!(invalid()));
         }
@@ -197,7 +197,7 @@ impl OutboxDelivery {
                 return project(files.scoped_blocking(read, engine)?);
             }
             let followup = CompletedActivity::from_completed(files.completed_capture(read)?)?;
-            let Some(result) = followup.source().observation.activity_blocking_result() else {
+            let Some(result) = followup.source().activity_blocking_result() else {
                 return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()));
             };
             let parent = result.focus.parent.capture_ref();
@@ -249,7 +249,7 @@ pub(super) fn parent_reference(manifest: &super::artifacts::AuthenticatedManifes
         .manifest
         .description
         .as_ref()
-        .and_then(|source| source.observation.activity_blocking_result())
+        .and_then(|source| source.activity_blocking_result())
         .map(|result| result.focus.parent.capture_ref())
         .ok_or_else(|| locate_error!(DeliveryProblem::UnsupportedSchema.error()))
 }

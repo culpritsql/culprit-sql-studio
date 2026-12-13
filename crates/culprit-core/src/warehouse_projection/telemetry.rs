@@ -57,7 +57,7 @@ pub(super) fn project(
         check_cancelled()?;
         let source = capture.source();
         let blocking = if capture.families().contains(&EvidenceFamily::ActivityObservations)
-            && source.observation.activity_blocking_result().is_some()
+            && source.activity_blocking_result().is_some()
         {
             Some(*crate::retained_synthesis::collected_resources::blocking_in(capture, roster)?.report)
         } else {

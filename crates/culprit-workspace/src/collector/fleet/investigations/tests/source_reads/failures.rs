@@ -235,7 +235,7 @@ async fn missing_foreign_or_tampered_prerequisite_is_refused_before_reservation_
         .unwrap();
     let before = runtime.native_calls();
     let entries = runtime.fixture.outbox.status(100, None).await.unwrap().entries.len();
-    for defect in ["missing-capture", "foreign-scope", "tampered-body", "ordinal"] {
+    for defect in ["missing-capture", "foreign-scope", "tampered-body", "swapped-positions", "out-of-range"] {
         let mut request = CollectionRequest {
             subject: intent.subject(),
             selection: intent.selection().unwrap(),
@@ -264,9 +264,20 @@ async fn missing_foreign_or_tampered_prerequisite_is_refused_before_reservation_
                 }
             }
             "tampered-body" => report.observation.payload_sha256 = digest(b"unrelated-canonical-body"),
-            _ => report.observation.row_ordinal = 99,
+            "swapped-positions" => {
+                let gateway = report.gateways.first_mut().expect("the captured gateway");
+                assert_ne!(gateway.row_ordinal, report.observation.row_ordinal);
+                std::mem::swap(&mut gateway.row_ordinal, &mut report.observation.row_ordinal);
+            }
+            "out-of-range" => report.observation.row_ordinal = 99,
+            _ => unreachable!(),
         }
-        request.validate().unwrap();
+        if defect == "out-of-range" {
+            assert!(request.validate().is_err());
+        } else {
+            // These receipts have a valid shape and must fail when reopening the saved originals.
+            request.validate().unwrap();
+        }
         assert!(runtime.fixture.outbox.reserve("saved-source", &request).await.is_err(), "{defect}");
         assert_eq!(runtime.fixture.outbox.status(100, None).await.unwrap().entries.len(), entries);
         assert_eq!(runtime.native_calls(), before, "{defect}");

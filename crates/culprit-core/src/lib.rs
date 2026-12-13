@@ -134,9 +134,8 @@ pub use crate::provider::{
 pub use crate::provider_observation::{
     MAX_PROVIDER_ACQUISITION_BYTES, MAX_PROVIDER_READERS, ProviderAcquisitionSummary, ProviderAttempt, ProviderCall,
     ProviderFactoryObservation, ProviderFactoryOutcome, ProviderFactorySpan, ProviderOperationObservation,
-    ProviderReadContext, ProviderReadCoverage, ProviderReadDisposition, ProviderReadFailure, ProviderReadGap,
-    ProviderReadKind, ProviderReadObservation, ProviderReaderDisposition, ProviderReaderObservation,
-    ProviderReaderObserver, ProviderReaderSummary, ProviderSetupAccounting,
+    ProviderReadContext, ProviderReadFailure, ProviderReadKind, ProviderReadObservation, ProviderReaderDisposition,
+    ProviderReaderObservation, ProviderReaderObserver, ProviderReaderSummary,
 };
 pub use crate::published_resources::{PublishedDatabaseResource, PublishedResources};
 pub use crate::recipe_qualification::{
@@ -157,7 +156,6 @@ pub use crate::reports::maintenance_progress_report::{MaintenanceProgressEntry, 
 pub use crate::reports::page_wait_report::{
     PageWaitActivityEvidence, PageWaitWriterExplanation, PageWaitWriterReport, page_wait_blocking_participation,
 };
-pub use crate::reports::performance_counter_report::PerformanceCounterReport;
 pub use crate::reports::provider_acquisition_report::{
     ObservedProbeAttempt, ObservedScanAttempt, ProviderAcquisitionReport, RecordedProviderAcquisition,
 };

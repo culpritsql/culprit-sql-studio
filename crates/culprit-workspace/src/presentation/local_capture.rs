@@ -250,7 +250,7 @@ pub fn focused_original(source: &CollectionDescription) -> Option<Value> {
             return None;
         }
         result.focus.as_deref()?
-    } else if let Some((_, result)) = source.observation.focused_request_memory_result() {
+    } else if let Some((_, result)) = source.focused_request_memory_result() {
         if result.source != FocusSourceState::Matched {
             return None;
         }

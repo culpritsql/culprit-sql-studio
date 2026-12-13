@@ -46,7 +46,7 @@ async fn attach_page_contexts(
     input: &DiagnosticInput,
     update: &mut DiagnosticUpdate,
 ) -> Result<()> {
-    let Some(result) = input.source.observation.focused_page_wait() else {
+    let Some(result) = input.source.focused_page_wait() else {
         return Ok(());
     };
     let original = outbox

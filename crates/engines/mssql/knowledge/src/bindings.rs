@@ -181,8 +181,6 @@ fn export_engine_declarations() {
     crate::resources::pool::MssqlPoolNativeAuthority::export(&config).unwrap();
     crate::resources::pool::settings::MssqlPoolSettingsMembership::export(&config).unwrap();
     crate::resources::pool::settings::MssqlPoolSettingsPoint::export(&config).unwrap();
-    crate::resources::performance::PerformanceCounterFamily::export(&config).unwrap();
-    crate::resources::performance::MssqlResourceGovernorCounterContext::export(&config).unwrap();
     crate::resources::files::MssqlDatabaseFile::export(&config).unwrap();
     crate::resources::space::OperationalSpace::export(&config).unwrap();
     crate::resources::space::SpaceAllocation::export(&config).unwrap();

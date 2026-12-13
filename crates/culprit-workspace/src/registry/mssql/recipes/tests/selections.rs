@@ -39,7 +39,7 @@ use {
 };
 
 fn record_selection(source: CollectionDescription) -> CollectionSelection {
-    source.observation.diagnostic_focus().unwrap().activity_selection().unwrap()
+    source.diagnostic_focus().unwrap().activity_selection().unwrap()
 }
 fn session_wait_selection(fixture: InvestigationFixture, dataset: MssqlDataset) -> CollectionSelection {
     // The transport fixture uses a private source label. Seal its Activity row under the SQL sessions source.
@@ -161,13 +161,11 @@ pub(super) fn selection(selector: RecipeSelector) -> CollectionSelection {
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(kind)) => match kind {
             Focused::PageWait => shared_page_wait_evidence_cases()
                 .into_iter()
-                .find_map(|(source, _)| {
-                    source.observation.diagnostic_focus().and_then(|focus| focus.activity_selection())
-                })
+                .find_map(|(source, _)| source.diagnostic_focus().and_then(|focus| focus.activity_selection()))
                 .expect("recorded original page wait"),
             Focused::PageWaitTasks => {
                 let (source, _) = page_task_holder_evidence(PageTaskHolderCase::QualifiedBoth);
-                let focus = source.observation.focus().unwrap();
+                let focus = source.focus().unwrap();
                 binding::page_wait_tasks_selection(
                     focus.parent.capture_ref(),
                     Box::new(NativeReadContext {

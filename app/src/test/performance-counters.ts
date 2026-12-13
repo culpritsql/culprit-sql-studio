@@ -1,5 +1,5 @@
 import type { PerformanceCounterEntry } from "../gen/PerformanceCounterEntry";
-import type { PerformanceCounterReport } from "../gen/PerformanceCounterReport";
+import type { PerformanceCounterReport } from "../views/mssql/reports";
 import type { Report } from "../gen/Report";
 import type { Metric } from "../gen/Metric";
 import { t } from "../lib/i18n";

@@ -116,17 +116,15 @@ PageServerReadReport.ts
 PageTaskHolderFocus.ts
 PageWaitWriterExplanation.ts PageWaitWriterFocus.ts PageWaitWriterReport.ts
 ParallelWorkerCounts.ts
-PerformanceCounterAvailability.ts PerformanceCounterEntry.ts
-PerformanceCounterReport.ts
 PlanHistory.ts PlanIndexUse.ts
 PopulationSnapshots.ts PostgresAnswer.ts
 PostgresCopyWorkObservation.ts
 PostgresPrerequisite.ts
 Pressure.ts
 ProviderAcquisitionReport.ts ProviderAcquisitionSummary.ts ProviderFactoryOutcome.ts ProviderFactorySpan.ts
-ProviderIncident.ts ProviderIncidentSource.ts ProviderReadCoverage.ts ProviderReadDisposition.ts
-ProviderReadFailure.ts ProviderReadGap.ts ProviderReadKind.ts ProviderReaderDisposition.ts
-ProviderReaderSummary.ts ProviderSetupAccounting.ts
+ProviderIncident.ts ProviderIncidentSource.ts
+ProviderReadFailure.ts ProviderReadKind.ts ProviderReaderDisposition.ts
+ProviderReaderSummary.ts
 QueryCosts.ts
 QueryHint.ts QueryHistoryFragment.ts
 QueryProgress.ts QueryRef.ts QueryRuntimeFragmentEntry.ts

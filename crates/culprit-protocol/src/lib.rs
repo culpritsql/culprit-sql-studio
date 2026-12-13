@@ -117,6 +117,7 @@ pub mod collector_fleet;
 pub mod derived_diagnosis;
 pub mod editor;
 pub mod monitor;
+pub mod provider_observation;
 pub mod reports;
 
 pub use admission::{

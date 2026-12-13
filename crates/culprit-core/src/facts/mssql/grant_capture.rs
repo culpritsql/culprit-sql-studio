@@ -117,7 +117,7 @@ fn bind_grant_read(read: GrantRead, request: &CollectionRequest) -> Result<Froze
                 participants,
                 &grants,
             )?;
-            SourceObservation::focused_request_memory(snapshot, Box::new(result))
+            crate::facts::mssql::focused_request_memory(snapshot, Box::new(result))
         }
         (CollectionSelection::SourceRead { focus, execution }, Some(participants)) => {
             if !execution.matches_context(&context) {

@@ -538,9 +538,9 @@ pub fn blocking_maintenance_progress(
     observation.maintenance_progress_in_blocking()
 }
 
-impl SourceObservation {
+impl CollectionDescription {
     pub(crate) fn maintenance_progress_in_blocking(&self) -> Option<&PostgresMaintenanceProgressObservation> {
-        match self {
+        match &self.observation {
             SourceObservation::Activity {
                 header: Some(ActivityCaptureHeader::FocusedBlocking { .. }),
                 scope: Some(EngineFact::Postgres(PostgresFact::BlockingMaintenanceProgress(point))),

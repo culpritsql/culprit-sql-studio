@@ -1,5 +1,6 @@
 //! Compact informational values do not disclose private native labels or make per-database pressure claims.
-use culprit_core::{PerformanceCounterReport, Report};
+use crate::reports::mssql::PerformanceCounterReport;
+use culprit_core::Report;
 use serde_json::{Value, json};
 const ENTRY_LIMIT: usize = 5;
 

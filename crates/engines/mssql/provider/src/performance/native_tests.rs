@@ -16,7 +16,7 @@ use culprit_model::{
     native_counters::{CounterRatioKind, CounterRatioSupport},
     time::canonical_time,
 };
-use culprit_mssql_knowledge::resources::performance::PerformanceCounterFamily;
+use culprit_mssql_portable::reports::performance::PerformanceCounterFamily;
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use culprit_read::{ReadMetricsRecorder, ReadProgress, ReadTaskOutcome, cancellation::CollectionCancellation};
 use futures_util::FutureExt;

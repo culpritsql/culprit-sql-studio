@@ -426,6 +426,10 @@ async fn standalone_catalog_keeps_tables_with_an_unqualified_partial_companion()
     )
     .unwrap();
     assert_eq!(tables_only.report.snapshot.tables[0].name, "orders");
+    let objects = [culprit_model::finding::CatalogObjectRef::Table { schema: "public".into(), table: "orders".into() }];
+    assert_eq!(tables_only.provenance.references(&[&tables], &objects).unwrap(), [tables.reference(0).unwrap()]);
+    assert!(tables_only.provenance.references(&[&qualified], &objects).is_err());
+    assert!(tables_only.provenance.references::<TelemetryRecord>(&[], &objects).is_err());
     let expected_report = digest(&serde_json::to_vec(&tables_only.report).unwrap());
     let narrow = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     for (roster, matches_saved_catalog) in [(&full, true), (&narrow, false)] {

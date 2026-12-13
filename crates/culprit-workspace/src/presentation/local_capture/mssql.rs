@@ -254,7 +254,7 @@ fn request_memory(analysis: &LocalSnapshotAnalysis, report: &MemoryParticipantsR
         entries,
     );
     let source = &analysis.original().read().description;
-    if let Some((_, result)) = source.observation.focused_request_memory_result() {
+    if let Some((_, result)) = source.focused_request_memory_result() {
         value["focus_source"] = json!(result.source);
         value["focus_membership"] = json!(result.membership);
     }

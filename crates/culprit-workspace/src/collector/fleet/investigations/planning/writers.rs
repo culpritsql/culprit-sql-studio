@@ -55,7 +55,7 @@ impl EvidencePlanner<'_> {
         else {
             return Ok(None);
         };
-        let Some(result) = source.observation.focused_page_wait() else {
+        let Some(result) = source.focused_page_wait() else {
             return Err(locate_error!(DeliveryProblem::Integrity.error()));
         };
         let Some(page) = row.record.operational().and_then(|row| row.body.page_wait()) else {

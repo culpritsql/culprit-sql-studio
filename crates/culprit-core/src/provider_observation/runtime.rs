@@ -1,12 +1,14 @@
 //! Observer handles record existing owner transitions; they dispatch and authorize no native work.
 use super::{
     EngineId, MAX_PROVIDER_ACQUISITION_BYTES, MAX_PROVIDER_READERS, ProviderAcquisitionSummary, ProviderAttempt,
-    ProviderCall, ProviderFactorySpan, ProviderReadCoverage, ProviderReadDisposition, ProviderReadFailure,
-    ProviderReadGap, ProviderReadKind, ProviderReaderDisposition, ProviderReaderSummary, ProviderSetupAccounting,
-    Result, invalid, settled_work, valid_id,
+    ProviderCall, ProviderFactorySpan, ProviderReadFailure, ProviderReadKind, ProviderReaderDisposition,
+    ProviderReaderSummary, Result, invalid, settled_work, valid_id,
 };
 use culprit_model::error_detail::CollectionStop;
 use culprit_protocol::SourceAdmissionRoute;
+use culprit_protocol::provider_observation::{
+    ProviderReadCoverage, ProviderReadDisposition, ProviderReadGap, ProviderSetupAccounting,
+};
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},

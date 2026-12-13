@@ -2,24 +2,29 @@
 
 use culprit_model::{
     catalog::{ColumnInfo, TableStat},
-    finding::Subject,
+    finding::{CatalogObjectRef, Subject},
 };
 
 use crate::{Evidence, Wording, Words};
 
-pub struct TableAdvice {
+pub struct TableAdvice<'s> {
     pub subject_key: String,
     pub subject: Subject,
-    pub schema: String,
-    pub table: String,
-    pub columns: Vec<String>,
+    pub table: &'s TableStat,
+    pub columns: Vec<&'s ColumnInfo>,
     pub rows: f64,
     pub evidence: Evidence,
 }
 
+impl TableAdvice<'_> {
+    pub fn catalog_refs(&self) -> Vec<CatalogObjectRef> {
+        std::iter::once(self.table.into()).chain(self.columns.iter().copied().map(CatalogObjectRef::from)).collect()
+    }
+}
+
 pub struct NativeTableAdvice {
-    pub decide: fn(&TableStat, f64, &[ColumnInfo]) -> Option<TableAdvice>,
-    pub word: fn(&Wording<'_>, &TableAdvice) -> Words,
+    pub decide: for<'s> fn(&'s TableStat, f64, &'s [ColumnInfo]) -> Option<TableAdvice<'s>>,
+    pub word: fn(&Wording<'_>, &TableAdvice<'_>) -> Words,
 }
 
 pub fn dead_share(dead_rows: Option<f64>, live_rows: Option<f64>) -> Option<f64> {

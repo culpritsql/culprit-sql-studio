@@ -10,24 +10,27 @@ use culprit_model::{
     native_counters::{CounterNature, MeasurementValue, NativeCounterSet},
     t,
 };
+use culprit_mssql_portable::reports::performance::{
+    PerformanceCounterAvailability, PerformanceCounterEntry, PerformanceCounterFamily, PerformanceCounterPopulation,
+};
 use culprit_protocol::CollectionBudget;
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 use super::{
-    MssqlResourceGovernorCounterContext, MssqlResourceGovernorCounterSet, PERFORMANCE_COUNTER_WITHHELD_PROPERTY,
-    PerformanceCounterFamily, PerformanceCounterInstances, PerformanceCounterProfile, PerformanceCounterSpec,
-    resource_governor_candidate, resource_governor_counter_set, resource_governor_requested_rows,
+    MssqlResourceGovernorCounterSet, PERFORMANCE_COUNTER_WITHHELD_PROPERTY, PerformanceCounterInstances,
+    PerformanceCounterProfile, PerformanceCounterSpec, resource_governor_candidate, resource_governor_counter_set,
+    resource_governor_requested_rows,
 };
+
+mod capture;
+pub use capture::CapturedCounters;
 
 pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
     culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.performance_counters.title"));
 
 pub const MAX_PERFORMANCE_COUNTER_ENTRIES: usize = 256;
 
-pub use culprit_mssql_portable::reports::performance::{
-    CounterRatioEntry, CounterRatioReport, PerformanceCounterPopulation,
-};
+pub type PerformanceCounterReport =
+    culprit_mssql_portable::reports::performance::PerformanceCounterReport<culprit_protocol::ObservationReadContext>;
 
 pub fn population_scope(population: PerformanceCounterPopulation) -> MeasurementScope {
     match population {
@@ -38,66 +41,7 @@ pub fn population_scope(population: PerformanceCounterPopulation) -> Measurement
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub enum PerformanceCounterAvailability {
-    Observed,
-    UnknownNativeType,
-    RejectedNativeValue,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct PerformanceCounterEntry {
-    /// Native Resource Governor context only. These are not Azure elastic-pool or database/query identities.
-    pub resource_governor: Option<MssqlResourceGovernorCounterContext>,
-    pub observation_key: String,
-    pub counter_key: String,
-    pub field: String,
-    pub family: PerformanceCounterFamily,
-    pub family_label: String,
-    pub availability: PerformanceCounterAvailability,
-    pub native_object: String,
-    pub native_name: String,
-    pub native_instance: Option<String>,
-    pub native_type: Option<String>,
-    pub observed_at: Option<String>,
-    pub scope: MeasurementScope,
-    pub nature: CounterNature,
-    pub unit: CounterUnit,
-    pub reset: ResetMarker,
-    /// Exact signed native text is preserved even when it cannot authorize a measurement.
-    pub raw_value: String,
-    pub metric: Metric,
-    pub explanation: String,
-}
-
-/// Pure presentation produced by SQL Server's counter interpreter before attaching portable ratio summaries.
-#[derive(Clone, Debug)]
-pub struct PerformanceCounterPresentation {
-    pub population: PerformanceCounterPopulation,
-    pub source_state: Option<SourceState>,
-    pub source_reason: Option<culprit_model::i18n::ReportText>,
-    pub read_complete: Option<bool>,
-    pub observed_observations: u32,
-    pub native_counter_rows: Option<u32>,
-    pub observed_counter_rows: u32,
-    pub presented_counter_rows: u32,
-    pub entries_limited: bool,
-    pub fields_withheld: bool,
-    pub missing_fields: Vec<Metric>,
-    pub title: culprit_model::i18n::ReportText,
-    pub summary: String,
-    pub limitations: Vec<String>,
-    pub entries: Vec<PerformanceCounterEntry>,
-}
-
-pub fn captured_source_outcome(coverage: &StateSourceCoverage, read_complete: bool) -> Result<SourceOutcome> {
+fn captured_source_outcome(coverage: &StateSourceCoverage, read_complete: bool) -> Result<SourceOutcome> {
     let missing =
         !read_complete && matches!(coverage.state, SourceState::Collected | SourceState::Empty | SourceState::Partial);
     Ok(SourceOutcome {
@@ -112,12 +56,14 @@ pub fn captured_source_outcome(coverage: &StateSourceCoverage, read_complete: bo
     })
 }
 
-pub fn unavailable_presentation(
-    population: PerformanceCounterPopulation,
-    reason: &i18n::Message,
-) -> PerformanceCounterPresentation {
-    PerformanceCounterPresentation {
+pub fn unavailable(population: PerformanceCounterPopulation, reason: &i18n::Message) -> PerformanceCounterReport {
+    PerformanceCounterReport {
         population,
+        native_database_id: None,
+        database: None,
+        context: None,
+        native_source: None,
+        native_observations: None,
         source_state: Some(SourceState::Unavailable),
         source_reason: Some(reason.clone().into()),
         read_complete: None,
@@ -141,16 +87,34 @@ pub fn unavailable_presentation(
             }
         },
         entries: Vec::new(),
+        ratios: None,
     }
 }
 
-pub fn render_samples(
+/// A pressure snapshot can contain counters belonging to other sources.
+pub fn snapshot(
+    owner: &culprit_model::profile::Profile,
+    samples: &[NativeCounterSet],
+    sources: &[SourceOutcome],
+) -> Result<Option<PerformanceCounterReport>> {
+    let source = sources.iter().find(|source| source.source == crate::read_sources::resources::PERFORMANCE_COUNTERS.id);
+    let Some(profile) = super::profile_for_owner(owner) else {
+        return if source.is_none() { Ok(None) } else { Err(locate_error!(invalid())) };
+    };
+    let samples = samples.iter().filter(|sample| profile.candidate(sample)).collect::<Vec<_>>();
+    if samples.is_empty() && source.is_none() {
+        return Ok(None);
+    }
+    render_samples(profile, &samples, source, None, PerformanceCounterPopulation::SharedServer).map(Some)
+}
+
+fn render_samples(
     profile: &PerformanceCounterProfile,
     samples: &[&NativeCounterSet],
     source: Option<&SourceOutcome>,
     read_complete: Option<bool>,
     population: PerformanceCounterPopulation,
-) -> Result<PerformanceCounterPresentation> {
+) -> Result<PerformanceCounterReport> {
     let source_name = crate::read_sources::resources::PERFORMANCE_COUNTERS.id;
     if samples.len() > CollectionBudget::upper_limits().max_snapshot_rows as usize
         || source.is_some_and(|source| source.source != source_name)
@@ -158,13 +122,17 @@ pub fn render_samples(
     {
         return Err(locate_error!(invalid()));
     }
-    let mut keys = BTreeSet::new();
+    let mut keyed = Vec::with_capacity(samples.len());
+    let mut ratios = super::ratios::RatioSummary::default();
     let mut withheld = false;
     let mut native_rows = Some(0_u32);
     for sample in samples {
-        if !sample.is_valid() || sample.scope != population_scope(population) || !keys.insert(sample.key()?) {
+        if !sample.is_valid() || sample.scope != population_scope(population) {
             return Err(locate_error!(invalid()));
         }
+        let key = sample.key()?;
+        ratios.observe(sample, &key);
+        keyed.push((*sample, key));
         if sample.properties.get(PERFORMANCE_COUNTER_WITHHELD_PROPERTY).is_some_and(|value| value == "true") {
             withheld = true;
             native_rows = None;
@@ -174,6 +142,10 @@ pub fn render_samples(
                 native_rows.zip(profile.native_rows(sample)?).and_then(|(total, rows)| total.checked_add(rows));
         }
     }
+    let mut seen = BTreeSet::new();
+    if keyed.iter().any(|(_, key)| !seen.insert(key)) {
+        return Err(locate_error!(invalid()));
+    }
     // Missing bodies do not establish how many DMV rows the missing aggregate originally contained.
     if read_complete == Some(false)
         || samples.is_empty() && source.is_none_or(|source| source.state != SourceState::Empty)
@@ -182,16 +154,18 @@ pub fn render_samples(
     }
     let observed = samples.iter().map(|sample| sample.counters.len() + sample.ratio_gaps.len()).sum::<usize>();
     let mut entries = Vec::new();
-    for sample in samples
+    for (sample, key) in keyed
         .iter()
-        .copied()
-        .filter(|sample| resource_governor_counter_set(sample))
-        .chain(samples.iter().copied().filter(|sample| !resource_governor_counter_set(sample)))
+        .filter(|(sample, _)| resource_governor_counter_set(sample))
+        .chain(keyed.iter().filter(|(sample, _)| !resource_governor_counter_set(sample)))
     {
+        if entries.len() == MAX_PERFORMANCE_COUNTER_ENTRIES {
+            break;
+        }
         if sample.properties.get(PERFORMANCE_COUNTER_WITHHELD_PROPERTY).is_some_and(|value| value == "true") {
             continue;
         }
-        append_entries(profile, sample, &mut entries)?;
+        append_entries(profile, sample, key, &mut entries)?;
     }
     let limited = entries.len() < observed && !withheld;
     let partial = read_complete == Some(false) || source.is_some_and(|source| source.state == SourceState::Partial);
@@ -239,8 +213,13 @@ pub fn render_samples(
         limitations.push(t!("view.performance_counters.limit.clock"));
     }
     let missing_fields = if withheld { Vec::new() } else { missing_fields(profile, samples, population) };
-    Ok(PerformanceCounterPresentation {
+    Ok(PerformanceCounterReport {
         population,
+        native_database_id: None,
+        database: None,
+        context: None,
+        native_source: None,
+        native_observations: None,
         source_state: source.map(|source| source.state),
         source_reason: source.and_then(SourceOutcome::report_reason),
         read_complete,
@@ -269,15 +248,19 @@ pub fn render_samples(
         },
         limitations,
         entries,
+        ratios: ratios.embedded(source, read_complete.unwrap_or(false)),
     })
 }
 
 fn append_entries(
     profile: &PerformanceCounterProfile,
     sample: &NativeCounterSet,
+    observation_key: &str,
     entries: &mut Vec<PerformanceCounterEntry>,
 ) -> Result<()> {
-    let observation_key = sample.key()?;
+    let governor = resource_governor_counter_set(sample)
+        .then(|| MssqlResourceGovernorCounterSet::from_sample(sample).map(|bound| bound.context()))
+        .transpose()?;
     let at = profile.observed_at(sample)?.map(str::to_owned);
     for row in &sample.counters {
         if entries.len() >= MAX_PERFORMANCE_COUNTER_ENTRIES {
@@ -291,12 +274,8 @@ fn append_entries(
             _ => return Err(locate_error!(invalid())),
         };
         entries.push(PerformanceCounterEntry {
-            resource_governor: if resource_governor_counter_set(sample) {
-                Some(MssqlResourceGovernorCounterSet::from_sample(sample)?.context())
-            } else {
-                None
-            },
-            observation_key: observation_key.clone(),
+            resource_governor: governor.clone(),
+            observation_key: observation_key.to_owned(),
             counter_key: row.key.clone(),
             field: field.id.into(),
             family: field.family,
@@ -333,7 +312,7 @@ fn append_entries(
             .ok_or_else(|| locate_error!(invalid()))?;
         entries.push(PerformanceCounterEntry {
             resource_governor: None,
-            observation_key: observation_key.clone(),
+            observation_key: observation_key.to_owned(),
             counter_key: gap.key.clone(),
             field: field.id.into(),
             family: field.family,
@@ -373,6 +352,29 @@ fn value(raw: &str, unit: CounterUnit) -> String {
     }
 }
 
+/// Named instances require an exact witness. Other declarations need only a witness for the field.
+fn observed_fields<'a>(
+    profile: &PerformanceCounterProfile,
+    samples: &[&'a NativeCounterSet],
+) -> BTreeSet<(&'static str, Option<&'a str>)> {
+    let mut observed = BTreeSet::new();
+    for sample in samples {
+        let counters =
+            sample.counters.iter().map(|row| (&row.native_object, &row.native_name, row.native_instance.as_deref()));
+        let gaps =
+            sample.ratio_gaps.iter().map(|row| (&row.native_object, &row.native_name, row.native_instance.as_deref()));
+        for (object, name, instance) in counters.chain(gaps) {
+            if let Some(field) = profile.field_in_sample(sample, object, name, instance) {
+                observed.insert((field.id, None));
+                if matches!(field.instances, PerformanceCounterInstances::Named(_)) {
+                    observed.insert((field.id, instance));
+                }
+            }
+        }
+    }
+    observed
+}
+
 fn missing_fields(
     profile: &PerformanceCounterProfile,
     samples: &[&NativeCounterSet],
@@ -381,6 +383,7 @@ fn missing_fields(
     if samples.is_empty() || samples.iter().any(|sample| !profile.declares_selection(sample)) {
         return Vec::new();
     }
+    let observed = observed_fields(profile, samples);
     let mut missing = Vec::new();
     let common_requested = samples.iter().any(|sample| profile.common_requested(sample));
     for field in profile
@@ -393,23 +396,8 @@ fn missing_fields(
         {
             continue;
         }
-        let observed = |instance: Option<&str>| {
-            samples.iter().any(|sample| {
-                sample.counters.iter().any(|row| {
-                    profile
-                        .field_in_sample(sample, &row.native_object, &row.native_name, row.native_instance.as_deref())
-                        .is_some_and(|observed| observed.id == field.id)
-                        && instance.is_none_or(|instance| row.native_instance.as_deref() == Some(instance))
-                }) || sample.ratio_gaps.iter().any(|row| {
-                    profile
-                        .field_in_sample(sample, &row.native_object, &row.native_name, row.native_instance.as_deref())
-                        .is_some_and(|observed| observed.id == field.id)
-                        && instance.is_none_or(|instance| row.native_instance.as_deref() == Some(instance))
-                })
-            })
-        };
         if population == PerformanceCounterPopulation::SelectedDatabase {
-            if !observed(None) {
+            if !observed.contains(&(field.id, None)) {
                 missing.push(Metric::said_text(field.label_key, t!("view.performance_counters.unknown")));
             }
             continue;
@@ -417,7 +405,7 @@ fn missing_fields(
         match field.instances {
             PerformanceCounterInstances::Named(instances) => {
                 for instance in instances {
-                    if !observed(Some(instance)) {
+                    if !observed.contains(&(field.id, Some(*instance))) {
                         missing.push(
                             Metric::text(
                                 t!(
@@ -433,7 +421,7 @@ fn missing_fields(
                 }
             }
             _ => {
-                if !observed(None) {
+                if !observed.contains(&(field.id, None)) {
                     missing.push(Metric::said_text(field.label_key, t!("view.performance_counters.unknown")));
                 }
             }
@@ -485,13 +473,13 @@ fn explanation(field: &PerformanceCounterSpec) -> String {
     }
 }
 
-pub fn append_owner_limitation(limitations: &mut Vec<String>, qualified_local_owner: bool) {
+fn append_owner_limitation(limitations: &mut Vec<String>, qualified_local_owner: bool) {
     if !qualified_local_owner {
         limitations.push(t!("view.performance_counters.limit.owner"));
     }
 }
 
-pub fn append_pool_scope_limitation(limitations: &mut Vec<String>) {
+fn append_pool_scope_limitation(limitations: &mut Vec<String>) {
     limitations.push(t!("view.pool_operational.limit.scope"));
 }
 

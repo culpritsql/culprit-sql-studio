@@ -597,27 +597,10 @@ impl SourceObservation {
         }
     }
 
-    pub fn accepts_blocking_frame(&self, frame: &ActivityFrameEvidence<'_>) -> bool {
-        if let Some((_, focus)) = self.focused_blocking_result() {
-            return focus.accepts_frame(frame);
-        }
-        self.metadata_lock_context().is_some_and(|(_, _, context)| context.accepts_frame(frame))
-    }
-
     pub fn focused_blocking_result(&self) -> Option<(&ActivitySnapshotDescription, &ActivityBlockingFocusResult)> {
         match self {
             Self::Activity { snapshot, header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } => {
                 Some((snapshot, result))
-            }
-            _ => None,
-        }
-    }
-
-    pub fn activity_blocking_result(&self) -> Option<&ActivityBlockingFocusResult> {
-        match self {
-            Self::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } => Some(result),
-            Self::Activity { header: Some(ActivityCaptureHeader::SourceRead(_)), scope: Some(scope), .. } => {
-                scope.activity_blocking_result()
             }
             _ => None,
         }
@@ -655,44 +638,6 @@ impl SourceObservation {
                 header: Some(SnapshotCaptureHeader::LocalResource { database_writable }),
                 scope: None,
             } => Some((snapshot, *database_writable)),
-            _ => None,
-        }
-    }
-
-    pub fn focus(&self) -> Option<&ActivityRequestFocus> {
-        match self {
-            Self::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } => {
-                Some(&result.focus)
-            }
-            Self::Activity { header: Some(ActivityCaptureHeader::SourceRead(_)), scope: Some(scope), .. } => {
-                scope.scope_activity_focus()
-            }
-
-            Self::Snapshot {
-                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { result, .. })),
-                scope: None,
-                ..
-            } => result.focus.as_deref(),
-            Self::Snapshot { header: None, scope: Some(scope), .. } => scope.scope_activity_focus(),
-            _ => None,
-        }
-    }
-
-    pub fn diagnostic_focus(&self) -> Option<DiagnosticFocus> {
-        match self {
-            Self::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } => {
-                Some(DiagnosticFocus::Blocking { focus: Box::new(result.focus.clone()) })
-            }
-            Self::Snapshot {
-                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: Some(_), result })),
-                scope: None,
-                ..
-            } => result
-                .focus
-                .as_deref()
-                .map(|focus| DiagnosticFocus::CurrentRequestWork { focus: Box::new(focus.clone()) }),
-
-            Self::Snapshot { header: None, scope: Some(scope), .. } => scope.scope_diagnostic_focus(),
             _ => None,
         }
     }
@@ -994,6 +939,67 @@ pub struct CollectionDescription {
     pub continuity: SourceContinuity,
 }
 impl CollectionDescription {
+    pub fn accepts_blocking_frame(&self, frame: &ActivityFrameEvidence<'_>) -> bool {
+        if let Some((_, focus)) = self.observation.focused_blocking_result() {
+            return focus.accepts_frame(frame);
+        }
+        self.metadata_lock_context().is_some_and(|(_, _, context)| context.accepts_frame(frame))
+    }
+
+    pub fn activity_blocking_result(&self) -> Option<&ActivityBlockingFocusResult> {
+        match &self.observation {
+            SourceObservation::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } => {
+                Some(result)
+            }
+            SourceObservation::Activity {
+                header: Some(ActivityCaptureHeader::SourceRead(_)),
+                scope: Some(scope),
+                ..
+            } => scope.activity_blocking_result(),
+            _ => None,
+        }
+    }
+
+    pub fn focus(&self) -> Option<&ActivityRequestFocus> {
+        match &self.observation {
+            SourceObservation::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } => {
+                Some(&result.focus)
+            }
+            SourceObservation::Activity {
+                header: Some(ActivityCaptureHeader::SourceRead(_)),
+                scope: Some(scope),
+                ..
+            } => scope.scope_activity_focus(),
+
+            SourceObservation::Snapshot {
+                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { result, .. })),
+                scope: None,
+                ..
+            } => result.focus.as_deref(),
+            SourceObservation::Snapshot { header: None, scope: Some(scope), .. } => scope.scope_activity_focus(),
+            _ => None,
+        }
+    }
+
+    pub fn diagnostic_focus(&self) -> Option<DiagnosticFocus> {
+        match &self.observation {
+            SourceObservation::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } => {
+                Some(DiagnosticFocus::Blocking { focus: Box::new(result.focus.clone()) })
+            }
+            SourceObservation::Snapshot {
+                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: Some(_), result })),
+                scope: None,
+                ..
+            } => result
+                .focus
+                .as_deref()
+                .map(|focus| DiagnosticFocus::CurrentRequestWork { focus: Box::new(focus.clone()) }),
+
+            SourceObservation::Snapshot { header: None, scope: Some(scope), .. } => scope.scope_diagnostic_focus(),
+            _ => None,
+        }
+    }
+
     fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         Some(self.target.engine())
     }

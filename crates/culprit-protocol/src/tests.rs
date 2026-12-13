@@ -563,6 +563,10 @@ fn export_protocol_declarations() {
     IntervalDiscoveryRequest::export(&config).unwrap();
     MonitoringPolicy::export(&config).unwrap();
     ScheduledCollection::<()>::export(&config).unwrap();
+    provider_observation::ProviderReadCoverage::export(&config).unwrap();
+    provider_observation::ProviderReadDisposition::export(&config).unwrap();
+    provider_observation::ProviderReadGap::export(&config).unwrap();
+    provider_observation::ProviderSetupAccounting::export(&config).unwrap();
     reports::commit_pipeline::CommitPipelineContextBinding::export(&config).unwrap();
     reports::commit_pipeline::CommitPipelineCounter::export(&config).unwrap();
     reports::commit_pipeline::CommitPipelineCounterKind::export(&config).unwrap();

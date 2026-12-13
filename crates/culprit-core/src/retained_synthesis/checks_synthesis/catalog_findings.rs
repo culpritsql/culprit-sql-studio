@@ -1,14 +1,8 @@
 //! Warehouse synthesis for standalone database catalog, index, constraint, sequence, and statistics captures.
-use super::{DerivedFinding, Finding, FindingContext, Result, RetainedAccess, finding_rows};
+use super::{DerivedFinding, FindingContext, Result, RetainedAccess, finding_rows};
 use crate::evidence::NativeProjection;
-use crate::retained_synthesis::collected_evidence::CatalogProvenance;
 use culprit_evidence::original_projection::OriginalProjection;
-use culprit_model::finding::CatalogObjectRef;
-use culprit_protocol::{
-    DiagnosticEvidenceRef, IncidentDatabaseSelector,
-    derived_diagnosis::{DerivedFindingScope, MAX_DERIVED_REFERENCES},
-};
-use std::collections::BTreeSet;
+use culprit_protocol::{IncidentDatabaseSelector, derived_diagnosis::DerivedFindingScope};
 
 pub(super) fn supports(original: &dyn OriginalProjection<NativeProjection>) -> bool {
     crate::retained_synthesis::collected_evidence::supports_catalog_findings(original)
@@ -35,7 +29,6 @@ pub(super) fn project(
     analysis: crate::retained_synthesis::collected_evidence::RetainedCatalogAnalysis,
     context: &mut FindingContext<'_>,
 ) -> Result<Vec<DerivedFinding>> {
-    let default_schema = primary.source().target.database().map(|db| db.database.as_str()).unwrap_or_default();
     let database = primary.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
     context.assess_report(
         DerivedFindingScope::Catalog,
@@ -46,144 +39,9 @@ pub(super) fn project(
 
     let mut findings = finding_rows::FindingRows::new();
     for finding in &analysis.report.findings {
-        let inputs = references(originals, &analysis.provenance, finding, default_schema)?;
+        let inputs = analysis.provenance.references(originals, &finding.facts.catalog_refs)?;
         let derived = context.finding(database.clone(), finding.clone(), inputs, None);
         findings.admit_from_snapshot(finding, derived, &analysis.report.snapshot, context.engine, context.budget)?;
     }
     Ok(findings.finish())
-}
-
-fn references(
-    originals: &[&dyn OriginalProjection<NativeProjection>],
-    provenance: &CatalogProvenance,
-    finding: &Finding,
-    default_schema: &str,
-) -> Result<Vec<DiagnosticEvidenceRef>> {
-    let mut positions: Vec<(u16, usize)> = Vec::new();
-    let add_positions = |positions: &mut Vec<(u16, usize)>, key: &CatalogObjectRef| {
-        if let Some(found) = provenance.get(key) {
-            for &entry in found {
-                if !positions.contains(&entry) {
-                    positions.push(entry);
-                }
-            }
-        }
-    };
-
-    if !finding.facts.catalog_refs.is_empty() {
-        for key in &finding.facts.catalog_refs {
-            add_positions(&mut positions, key);
-        }
-    } else {
-        match finding.subject.kind {
-            culprit_model::finding::SubjectKind::Index => {
-                if let Some((schema, table, index)) = split_index_subject(finding, default_schema) {
-                    add_positions(
-                        &mut positions,
-                        &CatalogObjectRef::Index { schema: schema.clone(), table: table.clone(), index },
-                    );
-                    add_positions(&mut positions, &CatalogObjectRef::Table { schema, table });
-                }
-            }
-            culprit_model::finding::SubjectKind::Table => {
-                if let Some((schema, table)) = resolve_table_subject(provenance, &finding.subject.name, default_schema)
-                {
-                    add_positions(
-                        &mut positions,
-                        &CatalogObjectRef::Table { schema: schema.clone(), table: table.clone() },
-                    );
-                    if finding.category == culprit_model::finding::Category::Indexes {
-                        for (key, rows) in provenance {
-                            if matches!(key, CatalogObjectRef::Index { schema: s, table: t, .. } if s.as_str() == schema.as_str() && t.as_str() == table.as_str())
-                            {
-                                for &entry in rows {
-                                    if !positions.contains(&entry) {
-                                        positions.push(entry);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            culprit_model::finding::SubjectKind::Database => {
-                add_positions(&mut positions, &CatalogObjectRef::Sequence { name: finding.subject.name.clone() });
-            }
-            culprit_model::finding::SubjectKind::Query | culprit_model::finding::SubjectKind::Setting => {}
-        }
-    }
-
-    // Preserve deterministic input/row ordering across companion captures.
-    positions.sort_unstable();
-    let mut refs = Vec::new();
-    let mut seen = BTreeSet::new();
-    for (input_idx, position) in positions {
-        let Some(&original) = originals.get(usize::from(input_idx)) else { continue };
-        let Some(row) = original.records().get(position) else { continue };
-        if row.row().record_id.is_none() {
-            continue;
-        }
-        let reference = original.reference(position)?;
-        if seen.insert(reference.key()?) {
-            refs.push(reference);
-            if refs.len() >= MAX_DERIVED_REFERENCES {
-                break;
-            }
-        }
-    }
-    Ok(refs)
-}
-
-fn resolve_table_subject(
-    provenance: &CatalogProvenance,
-    subject: &str,
-    default_schema: &str,
-) -> Option<(String, String)> {
-    if let Some((schema, table)) = subject.split_once('.') {
-        let key = CatalogObjectRef::Table { schema: schema.to_owned(), table: table.to_owned() };
-        if provenance.contains_key(&key) {
-            return Some((schema.to_owned(), table.to_owned()));
-        }
-    }
-    if !default_schema.is_empty() {
-        let key = CatalogObjectRef::Table { schema: default_schema.to_owned(), table: subject.to_owned() };
-        if provenance.contains_key(&key) {
-            return Some((default_schema.to_owned(), subject.to_owned()));
-        }
-    }
-    for key in provenance.keys() {
-        match key {
-            CatalogObjectRef::Table { schema, table }
-            | CatalogObjectRef::Index { schema, table, .. }
-            | CatalogObjectRef::Column { schema, table, .. }
-            | CatalogObjectRef::ForeignKey { schema, table, .. }
-            | CatalogObjectRef::Constraint { schema, table, .. }
-            | CatalogObjectRef::Statistics { schema, table, .. } => {
-                if format!("{schema}.{table}") == subject || (schema == default_schema && table == subject) {
-                    return Some((schema.clone(), table.clone()));
-                }
-            }
-            CatalogObjectRef::Sequence { .. } => {}
-        }
-    }
-    subject.split_once('.').map(|(s, t)| (s.to_owned(), t.to_owned()))
-}
-
-fn split_index_subject(finding: &Finding, default_schema: &str) -> Option<(String, String, String)> {
-    if let Some(parent) = &finding.facts.table {
-        let prefix = format!("{parent}.");
-        if let Some(index) = finding.subject.name.strip_prefix(&prefix)
-            && let Some((schema, table)) = parent.split_once('.')
-        {
-            return Some((schema.to_owned(), table.to_owned(), index.to_owned()));
-        }
-    }
-    let (parent, index) = finding.subject.name.rsplit_once('.')?;
-    if let Some((schema, table)) = parent.split_once('.') {
-        Some((schema.to_owned(), table.to_owned(), index.to_owned()))
-    } else if !default_schema.is_empty() {
-        Some((default_schema.to_owned(), parent.to_owned(), index.to_owned()))
-    } else {
-        None
-    }
 }

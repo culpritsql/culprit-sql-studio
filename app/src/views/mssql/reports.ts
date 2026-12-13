@@ -18,6 +18,7 @@ export type HyperscaleLogComponentReport = NativeBody<"hyperscale_log_components
 export type InstanceResourceReport = NativeBody<"instance_resources">;
 export type MemoryClerkReport = NativeBody<"memory_clerks">;
 export type NumaNodeReport = NonNullable<InstanceResourceReport["numa_nodes"]>;
+export type PerformanceCounterReport = NativeBody<"performance_counters">[number];
 export type PoolSettingsReport = NativeBody<"pool_settings">;
 export type TempdbMetadataMemoryReport = NativeBody<"tempdb_metadata_memory">;
 

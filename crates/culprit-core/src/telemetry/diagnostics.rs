@@ -309,13 +309,11 @@ impl DiagnosticRecoveryProof {
                         snapshot.coverage.complete_scope,
                     )
             }),
-            Self::FocusedParticipantGone { parent, .. } => {
-                source.observation.focused_page_wait().is_some_and(|result| {
-                    result.is_valid()
-                        && result.confirms_disappearance(parent, &episode.last_seen_at)
-                        && episode.matches_page_wait_focus(&result.focus)
-                })
-            }
+            Self::FocusedParticipantGone { parent, .. } => source.focused_page_wait().is_some_and(|result| {
+                result.is_valid()
+                    && result.confirms_disappearance(parent, &episode.last_seen_at)
+                    && episode.matches_page_wait_focus(&result.focus)
+            }),
         }
     }
     /// A shared result can establish the original participant's disappearance only through its admitted intent.
@@ -340,7 +338,6 @@ impl DiagnosticRecoveryProof {
             && source.captured_range().ok().map(|range| range.scope_id).as_deref()
                 == Some(capture.source_scope_id.as_str())
             && source
-                .observation
                 .focused_page_wait()
                 .is_some_and(|result| result.confirms_disappearance(parent, &episode.last_seen_at))
     }
@@ -705,28 +702,24 @@ impl DiagnosticReport {
             Self::PageWaitWriters { .. } | Self::PageTaskHolders { .. } => {
                 self.matches_page_result(Some(episode), source, row)
             }
-            Self::CompilationAdmission { .. } => {
-                source.observation.focused_compilation_admission().is_some_and(|result| {
-                    row.body.compiler_waiter().is_some()
-                        && episode.matches_compilation_admission_focus(&result.focus)
-                        && result.focus.matches_capture_scope(source)
-                        && result.accepts_observation(row)
-                })
-            }
-            Self::PageWait { .. } => source.observation.focused_page_wait().is_some_and(|result| {
+            Self::CompilationAdmission { .. } => source.focused_compilation_admission().is_some_and(|result| {
+                row.body.compiler_waiter().is_some()
+                    && episode.matches_compilation_admission_focus(&result.focus)
+                    && result.focus.matches_capture_scope(source)
+                    && result.accepts_observation(row)
+            }),
+            Self::PageWait { .. } => source.focused_page_wait().is_some_and(|result| {
                 let Some(page) = row.body.page_wait() else { return false };
                 episode.matches_page_wait_focus(&result.focus)
                     && result.focus.matches_capture_scope(source)
                     && result.accepts_observation(page)
             }),
-            Self::RequestMemory { .. } => {
-                source.observation.focused_request_memory_result().is_some_and(|(_, result)| {
-                    let Some(grant) = row.body.execution_grant() else { return false };
-                    episode.matches_request_memory_focus(&result.focus)
-                        && result.focus.matches_capture_scope(source)
-                        && result.is_subject(grant)
-                })
-            }
+            Self::RequestMemory { .. } => source.focused_request_memory_result().is_some_and(|(_, result)| {
+                let Some(grant) = row.body.execution_grant() else { return false };
+                episode.matches_request_memory_focus(&result.focus)
+                    && result.focus.matches_capture_scope(source)
+                    && result.is_subject(grant)
+            }),
             _ => false,
         }
     }
@@ -741,9 +734,7 @@ impl DiagnosticReport {
 
         match self {
             Self::PageWaitWriters { page, candidates, .. } => {
-                let (Some(focus), Some(point)) =
-                    (source.observation.page_wait_writer_focus(), row.body.page_wait_writers())
-                else {
+                let (Some(focus), Some(point)) = (source.page_wait_writer_focus(), row.body.page_wait_writers()) else {
                     return false;
                 };
                 episode.is_none_or(|episode| episode.matches_page_wait_writer_focus(focus))
@@ -756,9 +747,7 @@ impl DiagnosticReport {
                     && source.snapshot_read_context().is_ok_and(|context| focus.accepts_observation(&context, point))
             }
             Self::PageTaskHolders { page, parent, .. } => {
-                let (Some(focus), Some(point)) =
-                    (source.observation.page_task_holder_focus(), row.body.page_task_holders())
-                else {
+                let (Some(focus), Some(point)) = (source.page_task_holder_focus(), row.body.page_task_holders()) else {
                     return false;
                 };
                 episode.is_none_or(|episode| episode.matches_page_task_holder_focus(focus))
@@ -927,7 +916,7 @@ impl DiagnosticReport {
         rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a crate::Observation)>,
     ) -> bool {
         let Self::CompilationAdmission { report } = self else { return false };
-        source.observation.focused_compilation_admission().is_some_and(|result| result.matches_report(report, rows))
+        source.focused_compilation_admission().is_some_and(|result| result.matches_report(report, rows))
     }
 
     /// A focused grant report retains every declared raw participant from the same authenticated input.

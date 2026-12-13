@@ -33,12 +33,12 @@ pub fn eligible_source(
             source.observation.covers_request()
                 && intent.as_ref().is_some_and(|intent| matches!(intent.focus, DiagnosticFocus::SourceRead { .. }))
         }
-        (obs, CollectionTarget::Database(_))
-            if obs.page_wait_targets().and_then(|capture| capture.original_activity).is_some() =>
+        (_, CollectionTarget::Database(_))
+            if source.page_wait_targets().and_then(|capture| capture.original_activity).is_some() =>
         {
             true
         }
-        (obs, target) => obs.focused_analysis().is_some_and(|analysis| analysis.admits(target, intent.as_ref())),
+        (_, target) => source.focused_analysis().is_some_and(|analysis| analysis.admits(target, intent.as_ref())),
     })
 }
 
@@ -66,7 +66,7 @@ pub fn evidence_cache_source(
             && source.observation.covers_request()
             && investigation.is_none());
     }
-    if source.observation.page_wait_targets().is_some() {
+    if source.page_wait_targets().is_some() {
         return Ok(source.partition_is_consistent()
             && source.observation.covers_request()
             && (investigation.is_none() || eligible_source(source, investigation)?));

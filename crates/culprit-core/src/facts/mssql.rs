@@ -112,7 +112,7 @@ pub use census::{
 mod live;
 pub use live::bind_live;
 mod replication;
-pub use investigations::PageWaitTargetCapture;
+pub use investigations::{PageWaitTargetCapture, focused_request_memory};
 mod populations;
 mod retained_history_source;
 pub use retained_history_source::{RetainedHistorySource, deadlock_record_size};

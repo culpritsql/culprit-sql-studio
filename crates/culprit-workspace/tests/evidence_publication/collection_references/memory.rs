@@ -38,7 +38,7 @@ fn native_source_and_point_are_not_replaced_by_equal_resource_or_grant_identifie
             _ => panic!(),
         })
         .collect::<Vec<_>>();
-    let (_, result) = source.observation.focused_request_memory_result().unwrap();
+    let (_, result) = source.focused_request_memory_result().unwrap();
     let subject = grants.iter().find(|row| result.is_subject(row)).unwrap();
     let peer = grants.iter().find(|row| result.is_peer(row)).unwrap();
     for changed in ["source", "point"] {

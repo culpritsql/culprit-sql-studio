@@ -1,8 +1,7 @@
 //! SQL Server native performance-counter declaration and validation.
 use culprit_model::{Result, StateSourceCoverage, native_counters::*, profile::Profile, time::canonical_time};
+use culprit_mssql_portable::reports::performance::PerformanceCounterFamily;
 use culprit_protocol::CollectionStop;
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 mod database;
 mod governor;
@@ -69,29 +68,6 @@ impl PerformanceCounterInstances {
             Self::Any => true,
         }
     }
-}
-
-/// Families describe native populations. They do not declare the selected database or a causal owner.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub enum PerformanceCounterFamily {
-    Compilation,
-    Connections,
-    BufferCache,
-    WorkspaceMemory,
-    PlanCache,
-    TemporaryTables,
-    TransactionLog,
-    LocalSsdCache,
-    WorkloadGroup,
-    ResourcePool,
-    Transactions,
-    Concurrency,
-    Errors,
-    AccessMethods,
-    Locks,
 }
 
 pub struct PerformanceCounterSpec {

@@ -1,5 +1,6 @@
 use super::*;
 use culprit_model::{plan::digest, valid_digest};
+use culprit_mssql_portable::reports::performance::MssqlResourceGovernorCounterContext;
 use culprit_protocol::NativeReadContext;
 
 pub const MSSQL_RESOURCE_GOVERNOR_COUNTER_KIND: &str = "sql-server-resource-governor-counters";
@@ -12,16 +13,6 @@ pub fn counter_object_family(kind: MssqlResourceGovernorCounterKind) -> &'static
         MssqlResourceGovernorCounterKind::WorkloadGroup => "Workload Group Stats",
         MssqlResourceGovernorCounterKind::ResourcePool => "Resource Pool Stats",
     }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub struct MssqlResourceGovernorCounterContext {
-    pub kind: MssqlResourceGovernorCounterKind,
-    pub native_group_id: Option<String>,
-    pub native_pool_id: Option<String>,
-    /// Native DMV local time, independently from the performance counter's unknown reset boundary.
-    pub statistics_started_without_offset: Option<String>,
 }
 
 pub fn resource_governor_counter_set(sample: &NativeCounterSet) -> bool {
