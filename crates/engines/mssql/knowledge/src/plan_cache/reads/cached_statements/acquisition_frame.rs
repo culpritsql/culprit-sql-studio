@@ -1,16 +1,16 @@
 //! One native role point at payload-batch start. It does not establish uninterrupted role coverage.
-use crate::{read::database_writable, value::Rec};
+use crate::row::{NativeRow, database_writable};
 use culprit_model::Result;
 use culprit_protocol::CollectionStop;
 
 #[derive(Clone, Copy)]
-pub(crate) enum Projection {
+pub enum Projection {
     Statement,
     AcquisitionFrame,
 }
 
 impl Projection {
-    pub(crate) fn context_columns(self, cache: &str, text: &str, database: &str) -> String {
+    pub fn context_columns(self, cache: &str, text: &str, database: &str) -> String {
         match self {
             Self::Statement => super::context_columns_from(cache, text, database),
             Self::AcquisitionFrame => format!(
@@ -20,7 +20,7 @@ impl Projection {
         }
     }
 
-    pub(crate) fn batch(self, statement: String) -> String {
+    pub fn batch(self, statement: String) -> String {
         match self {
             Self::Statement => statement,
             Self::AcquisitionFrame => format!(
@@ -30,11 +30,11 @@ impl Projection {
     }
 }
 
-pub(crate) fn require_role(row: &Rec, expected: Option<bool>) -> Result<()> {
+pub fn require_role(row: &NativeRow, expected: Option<bool>) -> Result<()> {
     require_writable(database_writable(row)?, expected)
 }
 
-pub(crate) fn require_writable(actual: Option<bool>, expected: Option<bool>) -> Result<()> {
+pub fn require_writable(actual: Option<bool>, expected: Option<bool>) -> Result<()> {
     let (Some(expected), Some(actual)) = (expected, actual) else {
         return Err(CollectionStop::SourceUnavailable.error());
     };

@@ -1,7 +1,10 @@
 //! Native declaration/binding qualification is confined to a nonce-named disposable loopback database.
 use super::*;
+use crate::read::Parameter;
 #[cfg(test)]
 use crate::read::SqlServerSession;
+#[cfg(test)]
+use crate::value::Rec;
 use crate::{
     cached_definitions,
     conn::{MsClient, Pool, SessionKind},
@@ -14,9 +17,12 @@ use crate::{read::ReadResult, test_support::config};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable, RelationalInputKind};
 use culprit_model::plan::{PlanInsights, PlanNode, PlanViewContext};
 #[cfg(test)]
+use culprit_mssql_knowledge::plan_cache::definitions::MssqlModuleParameters;
+#[cfg(test)]
 use culprit_mssql_knowledge::plan_cache::definitions::{
     MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaExt, MssqlCurrentTypeSchemaStatus,
 };
+use culprit_mssql_knowledge::plan_cache::runtime::CachedStatementContext;
 use culprit_mssql_knowledge::{
     plan_cache::definitions::MssqlCachedDefinition,
     plan_capture::{self, CachedInputContext, MssqlPlan, PlanInputOrigin, parse_cached_statement},
