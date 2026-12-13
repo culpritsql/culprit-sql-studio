@@ -1,6 +1,7 @@
-use super::{CollectionDescription, SourceContinuity, StateSnapshotDescription};
 use crate::telemetry::NativeDataset;
+use crate::telemetry::{CollectionDescription, StateSnapshotDescription};
 use crate::telemetry::{ExportedRecord, SnapshotDataset, SourceObservation, TelemetryRecord};
+use culprit_model::SourceContinuity;
 use culprit_model::{CaptureIdentity, StateSourceCoverage};
 use culprit_mssql::operations::cdc::{
     MSSQL_CDC_ERRORS_SOURCE, MSSQL_CDC_SCANS_SOURCE, MSSQL_CDC_STATUS_SOURCE, MssqlCdcData, MssqlCdcError,

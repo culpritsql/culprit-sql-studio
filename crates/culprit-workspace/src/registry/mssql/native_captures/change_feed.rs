@@ -1,6 +1,7 @@
 //! Check the sealed native change-feed snapshots and the distinct coverage of each population.
 
 use culprit_core::telemetry::NativeDataset;
+use culprit_mssql::operations::change_capture::ChangeCapturePoint;
 use culprit_mssql::operations::change_feed::MssqlChangeFeedData;
 
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -69,7 +70,7 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Coll
             Ok(row)
         })
         .collect::<Result<Vec<_>>>()?;
-    let report = culprit_core::telemetry::change_feed_from_original(source, &rows, true)?;
+    let report = culprit_core::telemetry::change_feed_from_original(source, rows.iter().copied(), true)?;
     // Preserve the authoritative original before asserting native availability and independent original population checks.
     save_cost_receipt(
         directory,
@@ -109,7 +110,7 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Coll
                 | culprit_model::coverage::SourceState::Partial
         )
         || report.entries.len() + 1 != capture.records.len()
-        || !rows.iter().all(|row| matches!(&row.body,culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlChangeFeed(p))) if culprit_core::telemetry::change_feed_point_fits_source(p, source)))
+        || !rows.iter().all(|row| matches!(&row.body,culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlChangeFeed(p))) if source.accepts_change_capture_point(ChangeCapturePoint::ChangeFeed(p))))
         || source.target.database().is_none_or(|db| db.database != fixture.database() || db.incarnation.is_some())
         || !source.is_partition_qualified()
         || source.continuity != SourceContinuity::Unverified

@@ -83,17 +83,15 @@ impl NativeDataset {
         row: &crate::Observation,
         source: &CollectionDescription,
     ) -> Result<Option<bool>> {
-        use crate::ObservationBody;
+        use culprit_mssql::operations::change_capture::ChangeCaptureSample;
 
         let Self::Mssql(dataset) = self else { return Ok(None) };
         let accepted = match dataset.unscoped_read(&source.target, true) {
             UnscopedRead::Refused => false,
             UnscopedRead::Processor(read) => source.accepts_processor_row(read, row),
-            UnscopedRead::ChangeCapture(family) => {
-                matches!(&row.body, ObservationBody::Engine(fact)
-                    if fact.change_capture_family() == Some(family))
-                    && super::unscoped_operational_row_fits(row, source)?
-            }
+            UnscopedRead::ChangeCapture(family) => row
+                .change_capture_point()
+                .is_some_and(|point| point.family() == family && source.accepts_change_capture_point(point)),
             UnscopedRead::Standard => super::unscoped_operational_row_fits(row, source)?,
         };
         Ok(Some(accepted))
