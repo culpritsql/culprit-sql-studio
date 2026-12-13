@@ -4,7 +4,7 @@ pub(crate) use crate::read::scripted_input::{Call, traced};
 use crate::value::{Rec, Val};
 
 pub(crate) fn replace(row: &Rec, values: &[(&str, Val)]) -> Rec {
-    Rec::from_native(crate::read::scripted_input::replace(row, values))
+    crate::read::scripted_input::replace(row, values)
 }
 pub(crate) fn row(at: &str) -> Rec {
     Rec::of(&[

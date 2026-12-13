@@ -2,7 +2,7 @@
 use crate::{
     probe::{Probe, QueryStoreProbe, server_info},
     resources::test_support::{FakeRead, replace},
-    value::{Rec, Val},
+    value::Val,
 };
 use culprit_model::{Coverage, Environment, UtcInstant};
 use culprit_mssql_knowledge::{
@@ -38,7 +38,7 @@ pub async fn operational_scan_acquisition(
         ]),
         Ok(vec![crate::operations::native::test_support::temp_space_row()]),
         Ok(vec![]),
-        Ok(vec![Rec::from_native(suspect_row)]),
+        Ok(vec![suspect_row]),
     ];
     let mut io = FakeRead::new(responses);
     let probe = Probe {

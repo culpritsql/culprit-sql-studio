@@ -5,7 +5,6 @@ use crate::{
     read::integer,
     sql_time::native_time_matches,
     test_support::owned_case,
-    value::Rec,
 };
 use culprit_model::{NativeActivityIdentity, Result};
 use culprit_protocol::CollectionStop;
@@ -96,7 +95,7 @@ async fn read_counts(
     let [row] = rows.as_slice() else {
         return Err(invalid("worker readiness returned no counts"));
     };
-    let row = Rec::from_row(row);
+    let row = crate::value::from_tds(row);
     Ok(TaskCounts {
         parallel: integer(&row, "parallel_workers")?,
         locked: integer(&row, "locked_workers")?,

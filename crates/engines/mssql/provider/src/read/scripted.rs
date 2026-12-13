@@ -59,9 +59,7 @@ pub fn provider_in_environment(
     generation: Option<u64>,
     replies: Vec<std::result::Result<Vec<NativeRow>, ReadError>>,
 ) -> Result<(MssqlProvider, Arc<ReadTrace>)> {
-    let rows =
-        replies.into_iter().map(|reply| reply.map(|rows| rows.into_iter().map(Rec::from_native).collect())).collect();
-    let reader = FakeRead::new(rows);
+    let reader = FakeRead::new(replies);
     let reader = match generation {
         Some(generation) => reader.with_generation(generation),
         None => reader,
@@ -147,7 +145,7 @@ impl NativeRead for RoutedRead {
         if shutdown == Some(SourceShutdown::Unconfirmed) {
             self.shutdown = SourceShutdown::Unconfirmed;
         }
-        result.map(|rows| rows.into_iter().map(Rec::from_native).collect())
+        result
     }
 
     fn queries(&self) -> u32 {
@@ -414,10 +412,6 @@ mod tests {
         NativeRow::of(&[("payload", Val::Text(value.into()))])
     }
 
-    fn text_rec(value: &str) -> Rec {
-        Rec::from_native(text_row(value))
-    }
-
     fn stop_of<T>(result: ReadResult<T>) -> CollectionStop {
         match result {
             Err(ReadError::Stopped(stop)) => stop,
@@ -648,9 +642,9 @@ mod tests {
             batches: VecDeque::from([
                 (
                     Duration::from_millis(60),
-                    Ok(ReadBatch { rows: vec![text_rec("first"), text_rec("second")], complete: false }),
+                    Ok(ReadBatch { rows: vec![text_row("first"), text_row("second")], complete: false }),
                 ),
-                (Duration::from_millis(60), Ok(ReadBatch { rows: vec![text_rec("third")], complete: true })),
+                (Duration::from_millis(60), Ok(ReadBatch { rows: vec![text_row("third")], complete: true })),
             ]),
             closed: closed.clone(),
         };
@@ -682,7 +676,7 @@ mod tests {
     async fn scripted_stream_records_read_metrics_and_honors_profile_ensure_active() {
         let sql = "SELECT /* culprit */ 1 AS payload";
         let rows = vec![text_row("alpha"), text_row("beta")];
-        let expected_bytes: usize = rows.iter().map(|row| value_bytes(&Rec::from_native(row.clone()))).sum();
+        let expected_bytes: usize = rows.iter().map(value_bytes).sum();
         let script = StreamScript {
             generation: Some(1),
             batches: vec![Ok(culprit_read::ReadBatch { rows, complete: true })],

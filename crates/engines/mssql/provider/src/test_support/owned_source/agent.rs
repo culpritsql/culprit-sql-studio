@@ -274,7 +274,7 @@ SELECT /* culprit fixture */ @job AS job_id;"#,
         self.queries += 1;
         let result = tokio::time::timeout(CONTROL_TIMEOUT, async {
             let results = query.query(&mut client).await.map_err(map_error)?.into_results().await.map_err(map_error)?;
-            let rows = results.into_iter().flatten().map(|row| Rec::from_row(&row)).collect::<Vec<_>>();
+            let rows = results.into_iter().flatten().map(|row| crate::value::from_tds(&row)).collect::<Vec<_>>();
             if rows.len() > MAX_CONTROL_ROWS
                 || rows.iter().map(crate::read::value_bytes).sum::<usize>() > MAX_CONTROL_BYTES
             {

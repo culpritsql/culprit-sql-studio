@@ -104,7 +104,7 @@ pub async fn verify_actor_count(
             .map_err(crate::conn::map_error)?;
         let [rows] = results.as_slice() else { return Err(crate::read::invalid_data()) };
         let [row] = rows.as_slice() else { return Err(crate::read::invalid_data()) };
-        crate::read::integer(&crate::value::Rec::from_row(row), "original_actor")
+        crate::read::integer(&crate::value::from_tds(row), "original_actor")
     }
     .await;
     // Always retire this original verifier, preserving the first error before any close failure.

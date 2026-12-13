@@ -1,6 +1,5 @@
 //! Only this owned fixture executes application SQL or changes Query Store options.
 use super::*;
-use crate::value::Rec;
 use crate::{
     conn::{Pool, SessionKind},
     query_store::{Reader, catalog_sql, decode, definitions},
@@ -37,7 +36,7 @@ async fn qualify_runtime_plan(client: &mut crate::conn::MsClient, window: &super
     let mut plans = 0;
     for result in rows {
         for row in result {
-            let row = Rec::from_row(&row);
+            let row = crate::value::from_tds(&row);
             for (_, value) in row.columns() {
                 let crate::value::Val::Text(xml) = value else { continue };
                 if !xml.contains("<ShowPlanXML") {

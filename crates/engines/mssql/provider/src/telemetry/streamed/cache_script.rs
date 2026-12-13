@@ -1,6 +1,6 @@
 //! Native cache frames and physical calls used by the installed SQL Server binding's conformance tests.
 use super::fixture_stream;
-use crate::{local_source::Context, read::scripted_input::FakeRead, value::Rec};
+use crate::{local_source::Context, read::scripted_input::FakeRead};
 use culprit_mssql_knowledge::{
     plan_capture::cache::CacheRead,
     row::{NativeRow, Val},
@@ -9,36 +9,35 @@ use culprit_protocol::NativeReadContext;
 
 pub const DATABASE_PREDICATE: &str = crate::cached_statements::DATABASE_PREDICATE;
 pub fn grant_authority(at: &str) -> NativeRow {
-    crate::grants::fixture::authority(at).into_native()
+    crate::grants::fixture::authority(at)
 }
 pub fn grant_platform() -> NativeRow {
-    crate::grants::fixture::platform().into_native()
+    crate::grants::fixture::platform()
 }
 pub fn grant_columns(available: bool) -> NativeRow {
-    crate::grants::fixture::columns(available).into_native()
+    crate::grants::fixture::columns(available)
 }
 pub fn grant_statistics(row: NativeRow) -> culprit_mssql_knowledge::plan_cache::grants::StatementGrantStatistics {
-    crate::grants::decode(&Rec::from_native(row), &crate::grants::fixture::layout()).unwrap()
+    crate::grants::decode(&row, &crate::grants::fixture::layout()).unwrap()
 }
 pub fn binding_sql() -> &'static str {
     crate::relational_inputs::binding_check_sql()
 }
 pub fn feature(visible: i64, present: i64) -> NativeRow {
-    crate::retained_definitions::fixture::feature(visible, present).into_native()
+    crate::retained_definitions::fixture::feature(visible, present)
 }
 pub fn pressure() -> NativeRow {
-    fixture_stream::pressure().into_native()
+    fixture_stream::pressure()
 }
 pub fn spill_columns() -> Vec<NativeRow> {
-    crate::cached_runtime::fixture::spill_columns().into_iter().map(Rec::into_native).collect()
+    crate::cached_runtime::fixture::spill_columns()
 }
 pub fn frame(read: CacheRead, writable: Option<bool>) -> NativeRow {
     let base = match read {
         CacheRead::Runtime => crate::cached_runtime::fixture::row(),
         CacheRead::StatementGrants => crate::grants::fixture::row(),
         CacheRead::Definitions | CacheRead::RetainedPlans => crate::cached_definitions::fixture::row(),
-    }
-    .into_native();
+    };
     match writable {
         Some(writable) => with_role(&base, writable),
         None => base,
@@ -54,16 +53,16 @@ pub fn with_role(base: &NativeRow, writable: bool) -> NativeRow {
     )
 }
 pub fn module_row(sql: &str, xml: &str) -> NativeRow {
-    crate::cached_definitions::fixture::module_row(sql, xml).into_native()
+    crate::cached_definitions::fixture::module_row(sql, xml)
 }
 pub fn statement_context(row: NativeRow) -> culprit_mssql_knowledge::plan_cache::runtime::CachedStatementContext {
-    crate::cached_statements::context(&Rec::from_native(row)).unwrap()
+    crate::cached_statements::context(&row).unwrap()
 }
 pub fn binding_row(row: NativeRow) -> NativeRow {
-    crate::relational_inputs::fixture::binding_row(&statement_context(row)).into_native()
+    crate::relational_inputs::fixture::binding_row(&statement_context(row))
 }
 pub async fn original_owner(metadata: NativeRow, epoch: NativeRow, authority: NativeRow) -> NativeReadContext {
-    let replies = [metadata, epoch, authority].into_iter().map(|row| Ok(vec![Rec::from_native(row)])).collect();
+    let replies = [metadata, epoch, authority].into_iter().map(|row| Ok(vec![row])).collect();
     let mut probe = FakeRead::new(replies);
     let owner = Context::read(&mut probe, "fixture.invalid", 1433).await.unwrap();
     owner.completed(&owner).unwrap()

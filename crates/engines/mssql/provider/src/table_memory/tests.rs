@@ -1,15 +1,9 @@
-pub(crate) use super::fixture::selection;
+pub(crate) use super::fixture::{row, selection, target_row};
 use super::*;
 use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-pub(crate) fn target_row() -> Rec {
-    Rec::from_native(super::fixture::target_row())
-}
-pub(crate) fn row() -> Rec {
-    Rec::from_native(super::fixture::row())
-}
 #[test]
 fn one_selected_metadata_relation_preserves_exact_ids_native_units_and_fixed_layout_witness() {
     for memory in [false, true] {

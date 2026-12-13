@@ -20,19 +20,18 @@ pub fn row(read: CatalogRead) -> NativeRow {
         CatalogRead::Objects => crate::recorded::fixture::row(),
         CatalogRead::Triggers => crate::triggers::fixture::row(),
     }
-    .into_native()
 }
 pub fn without_full_text(availability: i64) -> NativeRow {
-    crate::tables::fixture::without_full_text(availability).into_native()
+    crate::tables::fixture::without_full_text(availability)
 }
 pub fn index_operation_layout() -> NativeRow {
-    crate::index_operations::fixture::layout_row(true, &[]).into_native()
+    crate::index_operations::fixture::layout_row(true, &[])
 }
 pub fn clock(at: &str) -> NativeRow {
-    fixture_stream::clock(at).into_native()
+    fixture_stream::clock(at)
 }
 pub fn pressure() -> NativeRow {
-    fixture_stream::pressure().into_native()
+    fixture_stream::pressure()
 }
 impl StreamScript {
     pub fn catalog(

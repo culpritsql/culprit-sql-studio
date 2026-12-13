@@ -785,7 +785,7 @@ async fn read(
                     continue;
                 }
                 budget.row_started().map_err(|error| ReadError::Stopped(CollectionStop::from_error(&error)))?;
-                let mut row = Rec::from_row(&row);
+                let mut row = crate::value::from_tds(&row);
                 if let Some(decoder) = &plan_decoder {
                     decoder.decode(&mut row)?;
                 }
