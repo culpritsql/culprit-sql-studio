@@ -1537,6 +1537,39 @@ async fn settings_decline_ties_at_either_selected_endpoint_but_preserve_earlier_
 }
 
 #[tokio::test]
+async fn a_settings_primary_requires_its_receipt_even_if_a_tie_withholds_the_comparison() {
+    use crate::retained_synthesis::checks_synthesis::{BUILTIN_RULES_VERSION, ChecksSynthesizer};
+    use culprit_evidence::original_projection::SelectedOriginals;
+    use culprit_model::derived_diagnosis::DerivedContextIssue;
+    use culprit_protocol::SynthesisProjection;
+
+    let (source, _) = captures::orders_history();
+    let first = settings_interval(source.target.clone(), 10, 482).await;
+    let second = settings_interval(source.target.clone(), 10, 483).await;
+    let latest = settings_interval(source.target, 11, 484).await;
+    let first = first.verified_original().unwrap();
+    let second = second.verified_original().unwrap();
+    let latest = latest.verified_original().unwrap();
+    let pipeline = Arc::new(culprit_core::analysis::Pipeline::builtin());
+    let analyzer = ChecksSynthesizer::new(pipeline, BUILTIN_RULES_VERSION).unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
+
+    let mut primary = BorrowedProjection::from_proof(&latest);
+    let inputs: [&dyn OriginalProjection<NativeProjection>; 3] = [&primary, &first, &second];
+    let plan = analyzer.prepare(SelectedOriginals::check(&inputs).unwrap(), &roster).unwrap();
+    assert!(plan.change_evaluations().unwrap().is_empty());
+    assert!(plan.context_issues().contains(&DerivedContextIssue::AmbiguousCatalog));
+    drop(plan);
+
+    let row = &latest.records()[0];
+    primary.rows.as_mut().unwrap()[0] =
+        crate::evidence::OriginalProjectionRecord::new(row.row(), row.row_ordinal(), digest(b"unrelated settings"));
+    let inputs: [&dyn OriginalProjection<NativeProjection>; 3] = [&primary, &first, &second];
+    let rejected = analyzer.prepare(SelectedOriginals::check(&inputs).unwrap(), &roster);
+    assert_eq!(rejected.err().and_then(|error| error.detail), DeliveryProblem::Integrity.error().detail);
+}
+
+#[tokio::test]
 async fn borrowed_settings_require_receipts_for_direct_analysis_and_both_comparison_endpoints() {
     use crate::retained_synthesis::checks_synthesis::{BUILTIN_RULES_VERSION, ChecksSynthesizer};
     use culprit_evidence::original_projection::SelectedOriginals;
