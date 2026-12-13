@@ -188,7 +188,7 @@ impl DiagnosticScope {
     pub fn same_member(&self, other: &Self) -> bool {
         self.is_valid()
             && other.is_valid()
-            && self.target.telemetry_id().ok() == other.target.telemetry_id().ok()
+            && self.target.same_resource(&other.target)
             && self.source == other.source
             && self.partition.same_member(&other.partition)
     }
@@ -272,7 +272,7 @@ impl DiagnosticRecoveryProof {
             || self.capture() != capture
             || !self.qualifies(&episode.first)
             || !episode.scope.is_valid()
-            || source.target.telemetry_id().ok() != episode.scope.target.telemetry_id().ok()
+            || !source.target.same_resource(&episode.scope.target)
             || source.captured_range().ok().map(|range| range.scope_id).as_deref()
                 != Some(capture.source_scope_id.as_str())
         {

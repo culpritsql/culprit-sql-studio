@@ -1,5 +1,6 @@
 //! Diagnose variable recorded executions without assigning their aggregate waits to the tail.
 
+use crate::refine::{TableCatalogIndex, WriteSuccessorIndex};
 use culprit_check_kit::{
     CheckDecl, Contributed, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan,
     ScoreBasis, Tense, Verdict, Wording, Words,
@@ -11,31 +12,26 @@ use culprit_check_kit::{
     workload_finding::{number, query_impact, rate_per_day_of},
 };
 use culprit_model::{
-    CheckId, EngineOwners, EngineRefusal, Fix, Profile, Result, Severity, Unit, WorkloadKind,
+    CheckId, EngineId, EngineRefusal, Fix, Profile, Result, Severity, Unit, WorkloadKind,
     catalog::{ForeignKey, Setting},
     finding::{Category, Confidence, FindingRole, QueryRef, Subject, SubjectKind},
     format, key, t,
     workload::{QueryStat, ScanSpan, Workload},
 };
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 
 mod recorded;
+mod writes;
 use recorded::Recorded;
 
-#[derive(Clone, EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct WriteReading {
-    pub keys: Vec<ForeignKey>,
-    pub key_index: Option<String>,
-    pub same_key: bool,
-    pub ignores_conflicts_on_one_row: bool,
-    pub io_ms: Option<f64>,
-    pub successor: Option<usize>,
-}
+/// An entry for every selected application statement. Only an independently admitted plan
+/// with the same owner at the same workload position can supply write evidence.
+type PlanOwners = BTreeMap<usize, Option<EngineId>>;
 
 pub struct UnstableDiagnosis {
     decl: CheckDecl,
-    readings: Contributed<BTreeMap<usize, Option<WriteReading>>>,
+    plan_owners: Contributed<PlanOwners>,
     handle: fn(&QueryStat) -> Handle,
     capture_waits: CaptureWords,
     wait_source: fn(WaitSource, &str) -> String,
@@ -46,7 +42,7 @@ pub struct UnstableDiagnosis {
 impl UnstableDiagnosis {
     pub fn bind(
         id: CheckId,
-        readings: Contributed<BTreeMap<usize, Option<WriteReading>>>,
+        plan_owners: Contributed<PlanOwners>,
         handle: fn(&QueryStat) -> Handle,
         capture_waits: CaptureWords,
         wait_source: fn(WaitSource, &str) -> String,
@@ -58,7 +54,7 @@ impl UnstableDiagnosis {
         decl.requires = &[Requirement::Observed(|scan| {
             assesses_all_queries(scan, None, |query| query.stddev_time_ms.is_some() && query.max_time_ms.is_some())
         })];
-        Self { decl, readings, handle, capture_waits, wait_source, local_waits, history }
+        Self { decl, plan_owners, handle, capture_waits, wait_source, local_waits, history }
     }
 }
 
@@ -68,7 +64,7 @@ impl Diagnosis for UnstableDiagnosis {
         &self.decl
     }
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        Ok(cases(scan, scan.contribution(&self.readings)?, self.history)?.into_iter().map(decision).collect())
+        Ok(cases(scan, scan.contribution(&self.plan_owners)?, self.history)?.into_iter().map(decision).collect())
     }
     fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
         Verdict {
@@ -197,7 +193,7 @@ pub struct UnstableQuery<'s> {
 
 fn cases<'s>(
     scan: &Scan<'s>,
-    readings: &BTreeMap<usize, Option<WriteReading>>,
+    plan_owners: &PlanOwners,
     history: IntervalHistoryPolicy,
 ) -> Result<Vec<UnstableQuery<'s>>> {
     let fields = scan.base().fields();
@@ -205,17 +201,24 @@ fn cases<'s>(
         return Ok(Vec::new());
     };
     let complete = complete_workload(workload, &fields.sources);
-    let inputs = readings
+    let inputs = plan_owners
         .iter()
-        .map(|(position, read)| {
-            let query = workload.queries.get(*position).ok_or(EngineRefusal::InvalidSource)?;
-            Ok((query, read.as_ref()))
+        .map(|(&position, owner)| {
+            let q = workload.queries.get(position).ok_or(EngineRefusal::InvalidSource)?;
+            let plan = owner
+                .as_ref()
+                .map(|owner| q.plan.as_ref().filter(|plan| &plan.engine == owner).ok_or(EngineRefusal::InvalidSource))
+                .transpose()?;
+            Ok((position, q, plan))
         })
         .collect::<Result<Vec<_>>>()?;
     let profile = scan.engine().spec();
+    let catalog = OnceCell::new();
+    let active = OnceCell::new();
     Ok(inputs
-        .into_iter()
-        .filter_map(|(q, read)| {
+        .iter()
+        .copied()
+        .filter_map(|(_, q, plan)| {
             if q.workload_plans().len() > 1 {
                 return None;
             }
@@ -229,9 +232,20 @@ fn cases<'s>(
             // A visible values-only write narrows the diagnostic possibilities. Waits, triggers and constraints
             // can do work absent from this plan, so it does not prove that every slow run was waiting.
             let stopped = query_stopped(workload, q, complete).is_some();
-            let waited = read
-                .filter(|_| profile.abilities().sessions)
-                .map(|read| WriteWaits::read(read, workload, q, stopped, excess));
+            let waited =
+                plan.filter(|plan| profile.abilities().sessions && writes::writes_without_reading(plan)).map(|plan| {
+                    let grammar = profile.grammar();
+                    let catalog = catalog.get_or_init(|| TableCatalogIndex::build(&fields.tables, grammar));
+                    let target = catalog.write_target(q, Some(plan), grammar).ok().flatten();
+                    let successor = target.filter(|_| stopped).and_then(|target| {
+                        active
+                            .get_or_init(|| {
+                                WriteSuccessorIndex::build(catalog, grammar, workload, complete, inputs.iter().copied())
+                            })
+                            .find_for(target, q, workload)
+                    });
+                    WriteWaits::read(scan.base(), grammar, target, q, stopped, excess, successor)
+                });
             Some(UnstableQuery {
                 query: q,
                 workload,
@@ -383,10 +397,10 @@ pub fn verify_new_runs(workload: &Workload, profile: &Profile, history: Interval
 struct WriteWaits<'a> {
     /// Its foreign keys, when it inserts: each new row is checked against the referenced row, which is read and
     /// share-locked.
-    keys: Vec<ForeignKey>,
+    keys: Vec<&'a ForeignKey>,
     /// The unique index whose columns its column list names (the primary key first): every run looks its key up there
     /// before it writes, a read its plan doesn't show.
-    key_index: Option<String>,
+    key_index: Option<&'a str>,
     /// Whether another transaction can insert the key it inserts: the table has a unique index whose columns its
     /// column list names (a key the database generates, an identity or a sequence, never repeats). Unknown is true.
     same_key: bool,
@@ -411,28 +425,6 @@ struct WriteWaits<'a> {
 const SMALL_RECORDED_IO: f64 = 0.1;
 
 impl<'a> WriteWaits<'a> {
-    fn read(evidence: &WriteReading, workload: &'a Workload, q: &QueryStat, stopped: bool, excess: f64) -> Self {
-        let rows = q.rows_handled_per_execution();
-        WriteWaits {
-            keys: evidence.keys.clone(),
-            key_index: evidence.key_index.clone(),
-            same_key: evidence.same_key,
-            inserted_nothing: rows
-                .filter(|rows| evidence.ignores_conflicts_on_one_row && *rows < 0.5)
-                .map(|rows| 1.0 - rows),
-            io_ms: evidence.io_ms.filter(|io| *io < excess * SMALL_RECORDED_IO),
-            excess,
-            fewest_slow: q.max_time_ms.map(|max| excess / (max - q.mean_time_ms).max(1.0)),
-            mean_ms: q.mean_time_ms,
-            stopped,
-            successor: if stopped {
-                evidence.successor.and_then(|position| workload.queries.get(position))
-            } else {
-                None
-            },
-        }
-    }
-
     /// The tables its foreign keys check, as a sentence names them: "apps", "apps and users".
     fn parents(&self) -> String {
         let mut names: Vec<String> = Vec::new();
@@ -461,7 +453,7 @@ impl<'a> WriteWaits<'a> {
                 (false, false) => t!("check.unstable_query.checks.many", columns = columns, parents = parents),
             }
         });
-        let mut said = vec![match (self.key_index.as_deref(), checks) {
+        let mut said = vec![match (self.key_index, checks) {
             (None, None) => t!("check.unstable_query.reads.none"),
             (None, Some(checks)) => t!("check.unstable_query.reads.checks", checks = checks),
             (Some(index), None) => t!("check.unstable_query.reads.key", index = index),

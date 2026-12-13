@@ -1457,6 +1457,15 @@ fn retained_deadlock_synthesis_classifies_once_and_strips_database_qualifiers() 
             &culprit_portable_roster::builtin_roster(),
         )
         .unwrap();
+    let reference = db_basis.reference(0).unwrap();
+    assert_eq!(incident_explanation.affected.len(), 1);
+    assert_eq!(incident_explanation.candidates.len(), 1);
+    assert!(incident_explanation.culprits.is_empty());
+    for participant in incident_explanation.affected.iter().chain(&incident_explanation.candidates) {
+        assert_eq!(participant.evidence.as_slice(), std::slice::from_ref(&reference));
+        assert!(participant.sql.is_available());
+        assert!(participant.causal_role.is_none());
+    }
     let victim_summary =
         incident_explanation.victim_summary.as_ref().map(|message| message.render()).unwrap_or_default();
     assert!(victim_summary.contains("….dbo.Orders"), "incident explanation lost placeholder table: {victim_summary}");

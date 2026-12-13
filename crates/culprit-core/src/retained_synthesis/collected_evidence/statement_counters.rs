@@ -6,6 +6,7 @@ use super::{
 };
 use crate::evidence::{NativeProjection, NativeRange};
 use crate::{WorkloadNative, telemetry::*};
+use culprit_evidence::original_projection::analysis::report_limitations;
 use culprit_evidence::original_projection::finding::StatementEvidence;
 use culprit_evidence::original_projection::references::verified_range;
 use culprit_evidence::original_projection::{OriginalProjection, state::complete_catalog};
@@ -15,6 +16,7 @@ use culprit_postgres_knowledge::synthesis::statement_counters::{
     Companion, CompanionSelection, CounterPoint, CounterRow, Definition, Definitions, Population, QueryEvidence,
     StatementWindows, project_population,
 };
+use culprit_protocol::derived_diagnosis::DerivedFindingScope;
 use culprit_protocol::derived_diagnosis::DerivedQuery;
 use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 use culprit_protocol::{CollectionTarget, NativeReadContext, StatementQueryMetrics};
@@ -67,7 +69,7 @@ pub fn analyze_statement_counters_in(
         return Ok(StatementCounterOutcome::CounterOnly { limitations: counter_only });
     };
     let windows = select_windows(primary, point, &definitions, originals)?;
-    let Population { workload, mut limitations, partial, evidence } =
+    let Population { workload, limitations: observations, partial, evidence } =
         project_population(point, &definitions, windows, |identity| {
             primary.source().scoped_id("collected-statement-entry-v1", identity)
         })?;
@@ -82,9 +84,8 @@ pub fn analyze_statement_counters_in(
     };
     let mut snapshot = super::snapshot(primary, database.clone(), workload, partial, &policy, engine)?;
     catalogs.apply(&mut snapshot);
-    if catalogs.settings_complete() {
-        limitations.retain(|limitation| limitation.reason != CollectedAnalysisLimit::MissingSettings);
-    }
+    let mut limitations = report_limitations(&DerivedFindingScope::StatementCounters, catalogs.settings_complete());
+    limitations.extend(observations);
     let report =
         finish_retained_report(engine.run(pipeline, snapshot)?, AnalysisOrigin::RetainedInput, &mut limitations);
 

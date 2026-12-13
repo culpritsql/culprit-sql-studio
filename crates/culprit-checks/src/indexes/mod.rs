@@ -19,6 +19,7 @@ mod duplicate;
 pub mod filter_groups;
 pub mod filtered_scan;
 pub mod foreign_keys;
+pub(crate) mod insert;
 pub mod notes;
 pub mod overindexed;
 mod overlap;

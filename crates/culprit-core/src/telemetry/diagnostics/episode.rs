@@ -167,7 +167,7 @@ impl DiagnosticEpisode {
             && self.scope.source == focus.participant().source
             && self.scope.native_epoch.as_deref() == Some(focus.participant().epoch.as_str())
             && self.scope.partition == focus.participant().partition
-            && self.scope.target.telemetry_id().ok() == focus.participant().target.telemetry_id().ok()
+            && self.scope.target.same_resource(&focus.participant().target)
             && self.first.source_scope_id == focus.participant().parent.source_scope_id
             && ObservationBounds::new(&self.first_seen_at, &self.last_seen_at)
                 .is_some_and(|bounds| bounds.contains(&focus.participant().original_observed_at))
@@ -227,7 +227,7 @@ impl DiagnosticEpisode {
             && self.scope.source == focus.source
             && self.scope.native_epoch.as_deref() == Some(focus.epoch.as_str())
             && self.scope.partition == focus.partition
-            && self.scope.target.telemetry_id().ok() == focus.target.telemetry_id().ok()
+            && self.scope.target.same_resource(&focus.target)
             && self.first.source_scope_id == focus.parent.source_scope_id
             && ObservationBounds::new(&self.first_seen_at, &self.last_seen_at)
                 .is_some_and(|bounds| bounds.contains(&focus.original_observed_at))

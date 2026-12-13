@@ -24,9 +24,7 @@ pub use crate::derived_diagnosis::{
 };
 pub use crate::observation::{Observation, ObservationBody};
 use culprit_model::error::{Error, Result};
-use culprit_protocol::{
-    CollectionBudget, CollectionReadFields, SourceCompletionFields, SourceShutdown, TelemetryStream,
-};
+use culprit_protocol::{CollectionReadFields, SourceCompletionFields, SourceShutdown, TelemetryStream};
 
 #[doc(hidden)]
 pub mod publication;

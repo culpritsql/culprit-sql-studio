@@ -1,7 +1,7 @@
 use super::{
     EngineAccess, Finding, HeavyDiagnosis, HeavyQueryCheck, Observations, QueryProof, QueryStat, ReadUnit, Readings,
     ResolvedSnapshot, Scan, StatementKind, bind, find_lock_holder_in, heavy_query, idle_time, kind_of_with_plan,
-    late_filter_rewrite_in, query_handle_of, slow_log_only, statement_kind,
+    late_filter_rewrite_in, slow_log_only, statement_kind,
 };
 use crate::SnapshotDraft as Snapshot;
 use culprit_checks::heavy_query as portable;
@@ -54,23 +54,9 @@ fn with_context<T>(
     let scan = Scan::open(base, access.resolved(), &supplied).unwrap();
     let source = ResolvedSnapshot::resolve(&draft, &roster).unwrap();
     let diagnosis = bind(source, base);
-    let support = Readings {
-        snapshot,
-        access,
-        plans: crate::CheckEngines::Admitted(&roster).plans(),
-        policies: crate::engines::builtin_analysis_policies(),
-    };
-    let cx = Context {
-        snapshot: base.fields(),
-        profile: access.profile(),
-        support: &support,
-        handle: query_handle_of,
-        wait_source: super::super::recorded_waits::wait_source_label,
-        history: crate::native_spec(access.resolved()).interval_history_policy(),
-        complete: snapshot.workload_absence_problem().is_none(),
-    };
+    let cx = diagnosis.context(base.fields(), access.profile(), snapshot.workload_absence_problem().is_none());
     let q = &base.fields().workload.as_ref().unwrap().queries[position];
-    test(&cx, &diagnosis, &scan, q, support.read_query(position, query))
+    test(&cx, &diagnosis, &scan, q, cx.read(position, q))
 }
 
 fn fix_for_scan(snapshot: &Snapshot, query: &QueryStat) -> Fix {
@@ -99,21 +85,8 @@ fn verify_line(snapshot: &Snapshot, q: &QueryStat, expect: Expect) -> String {
     let pair = snapshot.checked_pair().unwrap();
     let roster = culprit_portable_roster::builtin_roster();
     let access = test_access(snapshot);
-    let support = Readings {
-        snapshot,
-        access,
-        plans: crate::CheckEngines::Admitted(&roster).plans(),
-        policies: crate::engines::builtin_analysis_policies(),
-    };
-    let cx = Context {
-        snapshot: pair.base().fields(),
-        profile: access.profile(),
-        support: &support,
-        handle: query_handle_of,
-        wait_source: super::super::recorded_waits::wait_source_label,
-        history: crate::native_spec(access.resolved()).interval_history_policy(),
-        complete: snapshot.workload_absence_problem().is_none(),
-    };
+    let diagnosis = bind(ResolvedSnapshot::resolve(snapshot, &roster).unwrap(), pair.base());
+    let cx = diagnosis.context(pair.base().fields(), access.profile(), snapshot.workload_absence_problem().is_none());
     portable::verify_line(&cx, expect, culprit_model::sql::is_session_statement(&q.text))
 }
 
@@ -1526,6 +1499,28 @@ fn with_triggers(mut s: Snapshot, triggers: &[&str]) -> Snapshot {
         ..Default::default()
     });
     s
+}
+
+#[test]
+fn a_write_never_inherits_a_trigger_from_a_same_named_table_in_another_schema() {
+    let mut snapshot =
+        with_triggers(pg_update_with("UPDATE public.products SET price = $1", |q| q.plan = None), &["live_audit:U"]);
+    let mut archive = snapshot.tables.iter().find(|table| table.name == "products").unwrap().clone();
+    archive.schema = "archive".into();
+    archive.storage.as_mut().unwrap().options = vec!["trigger=archive_audit:U".into()];
+    snapshot.tables.push(archive);
+    for (target, live, archived) in
+        [("archive.products", false, true), ("public.products", true, false), ("products", false, false)]
+    {
+        query_mut(&mut snapshot, UPDATE_ID).text = format!("UPDATE {target} SET price = $1");
+        for _ in 0..2 {
+            let query = snapshot.workload.as_ref().unwrap().query(UPDATE_ID).unwrap();
+            let finding = worded_query(&snapshot, query);
+            assert_eq!(finding.summary.contains("live_audit"), live, "{target}: {}", finding.summary);
+            assert_eq!(finding.summary.contains("archive_audit"), archived, "{target}: {}", finding.summary);
+            snapshot.tables.reverse();
+        }
+    }
 }
 
 fn slow_log(mut s: Snapshot) -> Snapshot {

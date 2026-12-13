@@ -1,15 +1,13 @@
 //! Bind admitted statement plans and catalog evidence for the run-variation check.
 
-use super::{
-    Category, CheckInfo, Finding, NodeKind, QueryStat, check_query_plan, first_verb, inserted_unique_key,
-    log_lock_waits, main_statement, names_table, query_handle_of, squeeze, t, write_targets_with,
-};
+use super::{Category, CheckInfo, Finding, QueryStat, check_query_plan, log_lock_waits, query_handle_of, t};
+#[cfg(test)]
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_check_kit::{Contributed, Scan};
-use culprit_checks::unstable_query::{UnstableDiagnosis, WriteReading};
-use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_checks::unstable_query::UnstableDiagnosis;
+use culprit_model::{CheckPlans, EngineId};
 
 const ID: &str = "unstable-query";
 
@@ -32,15 +30,14 @@ check!(
 
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &culprit_model::SnapshotBase) -> UnstableDiagnosis {
     let snapshot = source.wire();
-    let access = culprit_model::engine_access::EngineAccess::admitted(source.engine());
     let plans = crate::CheckEngines::Admitted(source.roster()).plans();
-    let readings = crate::analysis::portable::application_query_positions(source)
+    let plan_owners = crate::analysis::portable::application_query_positions(source)
         .into_iter()
-        .map(|position| (position, write_reading(snapshot, &snapshot.queries()[position], access, plans)))
+        .map(|position| (position, admitted_plan_owner(&snapshot.queries()[position], plans)))
         .collect();
     UnstableDiagnosis::bind(
         culprit_model::CheckId::parse(ID).expect("declared check ID"),
-        Contributed::new(crate::analysis::portable::scan_origin(source, base), readings),
+        Contributed::new(crate::analysis::portable::scan_origin(source, base), plan_owners),
         query_handle_of,
         log_lock_waits,
         super::recorded_waits::wait_source_label,
@@ -58,101 +55,13 @@ pub(crate) fn unstable_query(snapshot: &Snapshot) -> Vec<Finding> {
     crate::analysis::checks::test_kit_run(&UnstableQueryCheck, snapshot)
 }
 
-fn write_reading(
-    snapshot: &Snapshot,
-    query: &QueryStat,
-    access: culprit_model::engine_access::EngineAccess,
-    plans: culprit_model::engine_access::CheckPlans<'_>,
-) -> Option<WriteReading> {
-    let plan = check_query_plan(query, Some(plans)).map(|input| input.wire())?;
-    if !access.profile().abilities().sessions || !writes_without_reading(plan) {
-        return None;
-    }
-    let table = write_targets_with(query, Some(plan), || access.grammar())
-        .into_iter()
-        .find_map(|object| snapshot.tables.iter().find(|table| names_table(&object, &table.schema, &table.name)));
-    let verb = first_verb(main_statement(&query.text)).map(|(_, verb)| verb);
-    let keys = match table {
-        Some(table) if verb == Some("insert") => snapshot
-            .foreign_keys
-            .iter()
-            .filter(|key| key.schema.eq_ignore_ascii_case(&table.schema) && key.table.eq_ignore_ascii_case(&table.name))
-            .cloned()
-            .collect(),
-        _ => Vec::new(),
-    };
-    let (same_key, key_index) = match (table, verb) {
-        (Some(table), Some("insert")) if snapshot.indexes_on(&table.schema, &table.name).next().is_some() => {
-            let key = inserted_unique_key(snapshot, query, table);
-            (key.is_some(), key.map(|key| key.name.clone()))
-        }
-        _ => (true, None),
-    };
-    let squeezed = squeeze(&query.text);
-    let skips_existing = (squeezed.contains(" on conflict") && squeezed.contains(" do nothing"))
-        || squeezed.starts_with("insert ignore ");
-    let io_ms = query
-        .waits
-        .iter()
-        .filter(|wait| wait.category == "IO")
-        .filter_map(|wait| wait.measured_wait_ms())
-        .reduce(|a, b| a + b);
-    let successor = crate::analysis::query_stopped(snapshot, query)
-        .is_some()
-        .then(|| {
-            let successor =
-                crate::analysis::refine::query_successor_in(snapshot, query, access.profile(), Some(plans))?;
-            snapshot.queries().iter().position(|row| std::ptr::eq(row, successor))
-        })
-        .flatten();
-    Some(WriteReading {
-        keys,
-        key_index,
-        same_key,
-        ignores_conflicts_on_one_row: skips_existing && values_rows(main_statement(&query.text)) == Some(1),
-        io_ms,
-        successor,
-    })
-}
-
-/// How many rows an INSERT's VALUES list gives: its parenthesized groups, `None` without a VALUES list.
-fn values_rows(text: &str) -> Option<usize> {
-    let lower = text.to_ascii_lowercase();
-    let at = lower.find("values")?;
-    let (mut depth, mut rows, mut quote) = (0i32, 0usize, false);
-    for c in lower[at + "values".len()..].chars() {
-        match c {
-            '\'' => quote = !quote,
-            _ if quote => {}
-            '(' => {
-                if depth == 0 {
-                    rows += 1;
-                }
-                depth += 1;
-            }
-            ')' => depth -= 1,
-            // Past the list: what it does on a conflict, or what it returns.
-            _ if depth == 0 && !matches!(c, ',' | ' ' | '\n' | '\t' | '\r') => break,
-            _ => {}
-        }
-    }
-    (rows > 0).then_some(rows)
-}
-
-/// Whether the visible plan writes supplied values without a table/index read. Triggers, constraints and called
-/// functions can do additional work that an estimated plan does not show; this narrows possibilities, not the cause.
-fn writes_without_reading(plan: &Plan) -> bool {
-    let nodes = plan.nodes();
-    nodes.iter().any(|n| n.kind == NodeKind::Modify)
-        && !nodes.iter().any(|n| matches!(n.kind, NodeKind::Scan | NodeKind::Seek | NodeKind::Lookup))
+fn admitted_plan_owner(query: &QueryStat, plans: CheckPlans<'_>) -> Option<EngineId> {
+    check_query_plan(query, Some(plans)).map(|plan| plan.wire().engine.clone())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        Contributed, Finding, ID, UnstableDiagnosis, WriteReading, log_lock_waits, query_handle_of, unstable_query,
-        values_rows, write_reading,
-    };
+    use super::{Finding, admitted_plan_owner, bind, unstable_query};
     use crate::SnapshotDraft as Snapshot;
 
     fn fixture(name: &str) -> Snapshot {
@@ -170,11 +79,8 @@ mod tests {
             plan.engine = culprit_portable_roster::engine_ids::MYSQL
         });
         let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
-        let access = culprit_model::engine_access::EngineAccess::admitted(
-            roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap(),
-        );
         let plans = crate::CheckEngines::Admitted(&roster).plans();
-        assert!(write_reading(&snapshot, &snapshot.queries()[0], access, plans).is_none());
+        assert!(admitted_plan_owner(&snapshot.queries()[0], plans).is_none());
         snapshot.workload.as_mut().unwrap().queries[0].plan = None;
         let findings = unstable_query(&snapshot);
         assert_eq!(findings.len(), 1);
@@ -192,27 +98,7 @@ mod tests {
         q.text = text.into();
         (q.executions, q.mean_time_ms, q.total_time_ms) = (runs, mean, mean * runs);
         (q.stddev_time_ms, q.max_time_ms, q.rows) = (Some(variance.sqrt()), Some(5_000.0), Some(runs * 0.25));
-        // A plan states its facts; these state nothing is known beyond the plan's shape.
-        let (plan_facts, node_facts) = (
-            serde_json::to_value(culprit_model::plan::facts::PlanFacts::default()).unwrap(),
-            serde_json::to_value(culprit_model::plan::facts::PlanNodeFacts::default()).unwrap(),
-        );
-        q.plan = Some(
-            serde_json::from_value(serde_json::json!({
-                "plan_version": 1, "engine": "postgres", "kind": "generic", "total_cost": 0.01, "warnings": [], "index_hints": [],
-                "props": {}, "facts": plan_facts,
-                "root": {
-                    "id": 0, "op": "ModifyTable", "kind": "modify", "object": "public.order_items",
-                    "detail": "Insert", "est_rows": 0.0, "est_executions": 1.0, "subtree_cost": 0.01,
-                    "self_cost": 0.0, "warnings": [], "props": {"Conflict Resolution": "NOTHING"}, "facts": node_facts.clone(),
-                    "children": [{
-                        "id": 1, "op": "Result", "kind": "compute", "est_rows": 1.0, "est_executions": 1.0,
-                        "subtree_cost": 0.01, "self_cost": 0.01, "warnings": [], "props": {}, "facts": node_facts, "children": []
-                    }]
-                }
-            }))
-            .expect("plan"),
-        );
+        q.plan = Some(values_plan(&s.server.engine, "public.order_items"));
         let total: f64 = s.workload.as_ref().unwrap().queries.iter().map(|q| q.total_time_ms).sum();
         s.workload.as_mut().unwrap().total_time_ms = total;
         let pkey = s.indexes.iter().find(|i| i.name == "order_items_pkey").cloned().expect("demo index");
@@ -226,6 +112,28 @@ mod tests {
             derived_index
         });
         s
+    }
+
+    fn values_plan(engine: &culprit_model::EngineId, target: &str) -> culprit_portable_roster::BuiltinPlan {
+        // A plan states its facts; these state nothing is known beyond the plan's shape.
+        let (plan_facts, node_facts) = (
+            serde_json::to_value(culprit_model::plan::facts::PlanFacts::default()).unwrap(),
+            serde_json::to_value(culprit_model::plan::facts::PlanNodeFacts::default()).unwrap(),
+        );
+        serde_json::from_value(serde_json::json!({
+                "plan_version": 1, "engine": engine, "kind": "generic", "total_cost": 0.01, "warnings": [], "index_hints": [],
+                "props": {}, "facts": plan_facts,
+                "root": {
+                    "id": 0, "op": "ModifyTable", "kind": "modify", "object": target,
+                    "detail": "Insert", "est_rows": 0.0, "est_executions": 1.0, "subtree_cost": 0.01,
+                    "self_cost": 0.0, "warnings": [], "props": {"Conflict Resolution": "NOTHING"}, "facts": node_facts.clone(),
+                    "children": [{
+                        "id": 1, "op": "Result", "kind": "compute", "est_rows": 1.0, "est_executions": 1.0,
+                        "subtree_cost": 0.01, "self_cost": 0.01, "warnings": [], "props": {}, "facts": node_facts, "children": []
+                    }]
+                }
+            }))
+            .expect("plan")
     }
 
     fn unstable(s: Snapshot) -> Finding {
@@ -262,32 +170,17 @@ mod tests {
             query.max_time_ms = Some(5_000.0);
             query.plans.truncate(1);
             workload.total_time_ms = query.total_time_ms;
-            let source_key = snapshot.foreign_keys[0].clone();
+            snapshot.foreign_keys.truncate(1);
+            let source_key = &snapshot.foreign_keys[0];
+            let target = format!("{}.{}", source_key.schema, source_key.table);
+            query.text = format!("INSERT INTO {target} ({}) VALUES (1)", source_key.columns[0]);
+            query.plan = Some(values_plan(&engine, &target));
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
             let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
             let inputs = crate::analysis::portable::ScanInputs::new(admitted).unwrap();
             let contributions = culprit_check_kit::Contributions::default();
             let scan = inputs.scan(&contributions).unwrap();
-            let evidence = WriteReading {
-                keys: vec![source_key],
-                key_index: None,
-                same_key: false,
-                ignores_conflicts_on_one_row: false,
-                io_ms: None,
-                successor: None,
-            };
-            let diagnosis = UnstableDiagnosis::bind(
-                culprit_model::CheckId::parse(ID).unwrap(),
-                Contributed::new(
-                    crate::analysis::portable::scan_origin(admitted, scan.base()),
-                    [(0, Some(evidence))].into_iter().collect(),
-                ),
-                query_handle_of,
-                log_lock_waits,
-                super::super::recorded_waits::wait_source_label,
-                crate::native_spec(admitted.engine()).local_wait_words(),
-                crate::native_spec(admitted.engine()).interval_history_policy(),
-            );
+            let diagnosis = bind(admitted, scan.base());
             let finding = culprit_model::i18n::scope("en", || {
                 crate::analysis::checks::findings_from_diagnosis(admitted, &scan, &diagnosis)
             })
@@ -360,6 +253,18 @@ mod tests {
             "INSERT INTO order_items (order_id, product_id, quantity) VALUES ($1, $2, $3), ($4, $5, $6) ON CONFLICT DO NOTHING",
         ));
         assert!(!f.summary.contains("inserted nothing"), "two rows a run: {}", f.summary);
+    }
+
+    #[test]
+    fn insert_values_and_comments_cannot_supply_a_conflict_clause() {
+        for text in [
+            "INSERT INTO order_items (order_id, product_id, quantity) VALUES ($1, $2, 'x ON CONFLICT DO NOTHING')",
+            "INSERT INTO order_items (order_id, product_id, quantity) VALUES ($1, $2, $3) /* ON CONFLICT DO NOTHING */",
+            "INSERT INTO order_items (order_id, product_id, quantity) VALUES ($1, $2, $3), ($4, $5, $6) ON CONFLICT DO NOTHING",
+        ] {
+            let finding = unstable(unstable_insert(text));
+            assert!(!finding.summary.contains("inserted nothing"), "{}", finding.summary);
+        }
     }
 
     // The aptabase reading: "Find what the slow runs wait for while they happen (Live…)" for slow runs that may number
@@ -568,13 +473,6 @@ mod tests {
             assert!(fix.sql.is_none());
             assert!(fix.cost.is_none());
         }
-    }
-
-    #[test]
-    fn a_values_list_counts_its_rows() {
-        assert_eq!(values_rows("INSERT INTO t (a, b) VALUES ($1, $2) ON CONFLICT DO NOTHING"), Some(1));
-        assert_eq!(values_rows("INSERT INTO t (a, b) VALUES ($1, '(x)'), ($3, $4)"), Some(2));
-        assert_eq!(values_rows("INSERT INTO t (a) SELECT a FROM u"), None);
     }
 
     #[test]

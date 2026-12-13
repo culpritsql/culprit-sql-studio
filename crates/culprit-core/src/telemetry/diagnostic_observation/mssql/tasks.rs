@@ -84,7 +84,7 @@ fn validate_previous(
         || previous.is_some_and(|previous| {
             !previous.is_valid()
                 || previous.controller_version != DIAGNOSTIC_CONTROLLER_VERSION
-                || previous.target.telemetry_id().ok() != source.target.telemetry_id().ok()
+                || !previous.target.same_resource(&source.target)
         })
     {
         return Err(culprit_model::locate_error!(invalid()));

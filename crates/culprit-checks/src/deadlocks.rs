@@ -1,6 +1,8 @@
 //! Derive findings from database-scoped deadlock graphs or an observed counter.
 use std::collections::BTreeMap;
 
+pub mod incident;
+
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, ImpactEvidence, MetricEvidence, MetricValue, Scan, ScoreBasis,
     Tense, Verdict, Wording, Words,
