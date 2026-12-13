@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 
 use crate::{
     docdb::NodeResourceRow,
-    evidence::{MemoryLimit, NodeResource, YsqlTerminationObservation},
+    evidence::YsqlTerminationObservation,
     row::{Columns, invalid},
 };
 use culprit_model::{
@@ -13,6 +13,7 @@ use culprit_model::{
     waits::ActivityEvent,
 };
 use culprit_protocol::NativeRow;
+use culprit_yugabyte_portable::reports::{MemoryLimit, NodeResource};
 
 pub struct OperationalHeader {
     pub target: DatabaseIdentity,

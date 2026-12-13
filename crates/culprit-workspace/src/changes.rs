@@ -6,8 +6,6 @@ use culprit_core::{Changes, engines::PlanView};
 pub use culprit_model::changes::{ChangeRequest, iso, resolve};
 use culprit_model::{ResolvedEngine, Roster, error::Result, t, workload::TimelineSource};
 use culprit_plans::ChangeKind;
-#[cfg(test)]
-use culprit_portable_roster::engine_ids;
 
 /// "orders: Index Seek (ix_orders) → Index Scan (ix_orders)" from Culprit's comparison of the two plans.
 fn what_differs(a: PlanView<'_>, b: PlanView<'_>, roster: &Roster) -> culprit_model::error::Result<Option<String>> {
@@ -90,10 +88,7 @@ pub(crate) async fn describe_switches(
 
 #[cfg(test)]
 mod tests {
-    use culprit_model::{
-        changes::{ChangeRequest, resolve},
-        t,
-    };
+    use culprit_model::changes::{ChangeRequest, resolve};
     use culprit_portable_roster::engine_ids;
 
     use super::*;

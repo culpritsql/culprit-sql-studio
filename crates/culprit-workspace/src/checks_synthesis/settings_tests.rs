@@ -4,12 +4,12 @@ use super::*;
 use culprit_core::SnapshotDraft;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::ObjectRecoveryReader;
+use culprit_model::plan::digest;
 use culprit_model::{
     MeasurementScope,
     check_evidence::CheckStatus,
     coverage::StateSourceCoverage,
     derived_diagnosis::{DerivedContextIssue, DerivedDisplayContext, DerivedGuidance, DerivedOutputCoverage},
-    format,
     identity::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     platform::Platform,
     time::SourceContinuity,

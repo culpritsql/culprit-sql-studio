@@ -6,6 +6,7 @@ use crate::capture_fixtures::{
 };
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::telemetry::MssqlQuestion;
+use culprit_model::plan::digest;
 use culprit_model::{
     coverage::StateSourceCoverage,
     derived_diagnosis::DerivedAttributionStatus,

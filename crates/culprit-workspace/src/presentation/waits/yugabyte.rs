@@ -2,12 +2,10 @@
 
 use std::{collections::BTreeMap, fmt::Write};
 
-use culprit_core::{
-    NodeResource, NodeResources, QueryTermination, ResolvedSnapshot, SnapshotDraft, TerminationHistory,
-    facts::yugabyte, source_id,
-};
+use culprit_core::{ResolvedSnapshot, SnapshotDraft, facts::yugabyte, source_id};
 use culprit_model::{format, t, wire_name};
 use culprit_portable_roster::engine_ids;
+use culprit_yugabyte_portable::reports::{NodeResource, NodeResources, QueryTermination, TerminationHistory};
 use serde_json::{Value, json};
 
 const DISPLAY_ROWS: usize = 12;
@@ -107,9 +105,9 @@ impl<'a> ClusterWaits<'a> {
                 )
             )
             .expect("writing to a String");
-            let limit = |limit: Option<culprit_core::MemoryLimit>| match limit {
-                Some(culprit_core::MemoryLimit::Unlimited) => t!("cli.waits.unlimited"),
-                Some(culprit_core::MemoryLimit::Bytes(n)) => format::bytes(n),
+            let limit = |limit: Option<culprit_yugabyte_portable::reports::MemoryLimit>| match limit {
+                Some(culprit_yugabyte_portable::reports::MemoryLimit::Unlimited) => t!("cli.waits.unlimited"),
+                Some(culprit_yugabyte_portable::reports::MemoryLimit::Bytes(n)) => format::bytes(n),
                 None => t!("cli.unknown"),
             };
             for node in shown_nodes(resources) {

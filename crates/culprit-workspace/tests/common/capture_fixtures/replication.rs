@@ -6,8 +6,6 @@ use super::{
     ReplicationObservation, ReplicationSnapshot, SnapshotDataset, SourceObservation, StateSnapshotDescription,
     TelemetryRecord,
 };
-#[cfg(test)]
-use culprit_model::plan::digest;
 use culprit_model::{DatabaseIdentity, ErrorCode, MeasurementScope};
 use culprit_model::{
     NativeActivityIdentity,
@@ -19,8 +17,6 @@ use culprit_model::{
     runtime_measurement::MeasurementValue,
     time::SourceContinuity,
 };
-#[cfg(test)]
-use culprit_protocol::TelemetryStream;
 use culprit_protocol::{NativeReadContext, SourcePartition};
 
 #[derive(Clone, Copy, Debug)]

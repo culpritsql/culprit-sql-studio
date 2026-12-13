@@ -1,10 +1,10 @@
 use super::inspection;
-use culprit_model::{ActivityScopeBasis, Result};
+use culprit_model::Result;
 use culprit_pgwire::rows::Row;
 use culprit_pgwire_host::QueryRead;
 use culprit_protocol::{
-    CollectionBudget, CollectionStop,
-    activity::{ActivityBlockingStatus, ActivityWaitOwner, BlockingClosureStatus, TransactionWaitOwner},
+    CollectionStop,
+    activity::{ActivityBlockingStatus, ActivityWaitOwner, TransactionWaitOwner},
 };
 use inspection::{ActivityFrame, live_blocking::*};
 fn invalid() -> culprit_model::Error {

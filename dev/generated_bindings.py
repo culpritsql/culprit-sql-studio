@@ -41,7 +41,10 @@ NATIVE_PLAN = {
         PlanPageServerIo PlanPageServerIoIssue PlanPageServerMetric
     """.split()),
     "mysql": frozenset({"RuntimeDistributionExplanation.ts", "RuntimeDistributionReport.ts"}),
-    "yugabyte": frozenset({"DocdbMetrics.ts", "StatementRetryCounts.ts", "YugabytePlanFacts.ts"}),
+    "yugabyte": frozenset(name + ".ts" for name in """
+        DocdbMetrics StatementRetryCounts YugabytePlanFacts MemoryLimit NodeResource NodeResources ProcessMemory
+        QueryTermination TerminationHistory TerminationReason
+    """.split()),
     "clickhouse": frozenset({"ClickHouseOperatorShape.ts", "ClickHousePlanFacts.ts"}),
     "postgres": frozenset({"PostgresFailureKind.ts"}),
 }
@@ -251,8 +254,7 @@ def binding_owners():
             RetentionSnapshot RetentionSourceCoverage RetentionTransactionContext
         """.split()),
         "yugabyte-knowledge": frozenset(name + ".ts" for name in """
-            DocdbIndex DocdbTable DocdbStatementMetrics MemoryLimit NodeResource NodeResources ProcessMemory QueryTermination
-            TerminationHistory TerminationReason YsqlIndexBuildProgress YsqlMaintenanceProgressObservation
+            DocdbIndex DocdbTable DocdbStatementMetrics YsqlIndexBuildProgress YsqlMaintenanceProgressObservation
             YsqlStorageOperation YsqlStorageRequest YsqlTerminationObservation YugabyteFact
         """.split()),
         "clickhouse-knowledge": frozenset(name + ".ts" for name in """

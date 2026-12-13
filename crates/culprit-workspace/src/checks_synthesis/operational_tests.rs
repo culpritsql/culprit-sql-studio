@@ -5,6 +5,7 @@ use crate::collected_evidence::RetainedEvidenceFixture as Fixture;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
 use culprit_core::evidence::ObjectRecoveryReader;
+use culprit_model::plan::digest;
 use culprit_model::{
     CaptureIdentity, CaptureRevision, FileKind, MeasurementScope, Severity,
     check_evidence::CheckStatus,
@@ -12,7 +13,6 @@ use culprit_model::{
     derived_diagnosis::{DerivedAttributionStatus, DerivedDisplayContext, DerivedGuidance, DerivedOutputCoverage},
     error::ErrorCode,
     identity::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind},
-    key,
     native_counters::{CounterUnit, NativeCounterSample},
     resources::FileScope,
     time::{ResetMarker, SourceContinuity},

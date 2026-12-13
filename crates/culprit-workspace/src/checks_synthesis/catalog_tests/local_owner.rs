@@ -3,6 +3,7 @@
 use super::*;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
+use culprit_model::plan::digest;
 use culprit_model::{
     coverage::StateSourceCoverage,
     derived_diagnosis::{DerivedCatalogTime, DerivedContextIssue, DerivedInputRole},

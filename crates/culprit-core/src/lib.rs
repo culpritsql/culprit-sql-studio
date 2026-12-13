@@ -152,9 +152,6 @@ pub use crate::memory_participants::{
     MemoryParticipantsReport,
 };
 pub use crate::observation::{Observation, ObservationBody};
-pub use crate::operations::{
-    MemoryLimit, NodeResource, NodeResources, ProcessMemory, QueryTermination, TerminationHistory, TerminationReason,
-};
 pub use crate::provider::{Provider, ServerStatement, SnapshotOptIn, TelemetryProvider, TelemetryRequest};
 pub use crate::provider_observation::{
     MAX_PROVIDER_ACQUISITION_BYTES, MAX_PROVIDER_READERS, ProviderAcquisitionSummary, ProviderAttempt, ProviderCall,

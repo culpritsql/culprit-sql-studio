@@ -15,6 +15,7 @@ use crate::capture_fixtures::{
 };
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::telemetry::MssqlDataset;
+use culprit_model::plan::digest;
 use culprit_model::wait_resources::WaitResourceKind;
 use culprit_model::{
     NativeActivityIdentity,

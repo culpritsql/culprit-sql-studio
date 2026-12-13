@@ -1,11 +1,8 @@
 use super::*;
 use culprit_model::{
-    ComponentVersion,
-    derived_diagnosis::{DerivedCheckEvaluation, DerivedOutputCoverage},
-    error_detail::CollectionStop,
-    limits::OperationGuard,
+    ComponentVersion, derived_diagnosis::DerivedOutputCoverage, error_detail::CollectionStop, limits::OperationGuard,
 };
-use culprit_protocol::derived_diagnosis::{DerivedFindingAssessment, DerivedFindingEvaluations, DerivedFindingScope};
+use culprit_protocol::derived_diagnosis::DerivedFindingEvaluations;
 
 struct ScopedAssessment {
     observer: QueueAnalysis,

@@ -1,9 +1,10 @@
 use super::*;
 use culprit_core::evidence::ObjectRecoveryReader;
+use culprit_model::plan::digest;
 use culprit_model::{
     error::{ErrorDetail, Result},
     error_detail::{CollectionStop, DeliveryProblem},
-    key, t,
+    t,
 };
 use culprit_protocol::{
     CollectionTarget, DiagnosticCaptureRef, PublishedResourceCoverage, PublishedResourceGap, PublishedResourcePosition,

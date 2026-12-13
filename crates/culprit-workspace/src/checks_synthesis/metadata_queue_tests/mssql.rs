@@ -4,6 +4,7 @@ use super::*;
 use crate::capture_fixtures::mssql_metadata_queue::MssqlMetadataQueueCase as Case;
 use crate::capture_fixtures::mssql_metadata_queue::mssql_metadata_queue_evidence;
 use culprit_core::blocking::{MetadataQueueResource, NativeLockEvidence};
+use culprit_model::plan::digest;
 use culprit_model::{
     CaptureIdentity,
     blocking::{MetadataQueueIssue, MetadataQueueStatus},

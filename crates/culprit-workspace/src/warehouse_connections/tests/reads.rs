@@ -2,7 +2,7 @@ use super::*;
 use culprit_auth::CredentialResolver;
 use culprit_core::evidence::ObjectRecoveryReader;
 use culprit_model::{
-    error::{self, ErrorDetail, Result},
+    error::{ErrorDetail, Result},
     error_detail::{CollectionStop, DeliveryProblem},
 };
 use culprit_protocol::{

@@ -4,11 +4,11 @@ use culprit_model::identity::NativeIdentity;
 use culprit_protocol::NativeReadContext;
 
 use crate::facts::EngineFact;
-use crate::operations::{NodeResources, TerminationHistory};
 use crate::telemetry::*;
 use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot, source_id};
 use culprit_model::MeasurementScope;
 use culprit_model::waits::ActivityHistory;
+use culprit_yugabyte_portable::reports::{NodeResources, TerminationHistory};
 
 pub use culprit_yugabyte_knowledge::evidence::YugabyteFact;
 

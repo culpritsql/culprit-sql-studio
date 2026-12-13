@@ -4,6 +4,7 @@ use super::*;
 use crate::collected_evidence::RetainedEvidenceFixture as Fixture;
 use culprit_core::SnapshotDraft;
 use culprit_core::evidence::EvidenceCapture;
+use culprit_model::plan::digest;
 use culprit_model::{
     ActivityScopeBasis, JobExecutionLabelOrigin, JobExecutionStatus,
     coverage::SourceState,

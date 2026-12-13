@@ -11,8 +11,6 @@ use super::{
 };
 use culprit_core::telemetry::MssqlExecutionRelationalInputs;
 use culprit_model::plan::{DefinitionPayload, digest};
-#[cfg(test)]
-use culprit_protocol::DiagnosticEvidenceRef;
 
 /// The selected XML/header input was acquired under the same current point, with no positive variable-input type.
 /// This exercises the metadata carrier and its real validator, rather than substituting a readiness Boolean.

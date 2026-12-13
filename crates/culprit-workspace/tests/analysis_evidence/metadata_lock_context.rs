@@ -1,5 +1,4 @@
 use culprit_core::analysis::focused_blocking::*;
-use culprit_core::blocking::*;
 use culprit_core::{reports::blocking_report::BlockingReport, telemetry::*};
 use culprit_model::{
     CaptureIdentity, CaptureRevision,

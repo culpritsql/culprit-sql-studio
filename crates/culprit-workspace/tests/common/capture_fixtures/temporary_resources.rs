@@ -12,10 +12,6 @@ use crate::capture_fixtures::{
 };
 use culprit_core::telemetry::MssqlQuestion;
 use culprit_model::{plan::digest, time::SourceContinuity};
-#[cfg(test)]
-use culprit_protocol::DiagnosticAnalysisStatus;
-#[cfg(test)]
-use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, SourcePartition};
 
 pub fn temporary_resource_basis() -> (CollectionDescription, Vec<TelemetryRecord>) {

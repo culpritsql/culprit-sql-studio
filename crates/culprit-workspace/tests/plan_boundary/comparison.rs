@@ -1,10 +1,7 @@
-use culprit_model::{
-    plan::{NodeKind, PlanNode, PlanWarning},
-    t,
-};
+use culprit_model::t;
 use culprit_plans::verify_hypothetical_index_in;
 use culprit_plans::{ChangeKind, HypotheticalIndexVerification, PlanDiff, plan_diff::plan_cost_basis};
-use culprit_portable_roster::{AnyNativePlan, BuiltinPlan as Plan, engine_ids as ids};
+use culprit_portable_roster::BuiltinPlan as Plan;
 
 fn fixture_diff(a: &Plan, b: &Plan) -> PlanDiff {
     crate::fixture_admission::fixture_plan_diff(

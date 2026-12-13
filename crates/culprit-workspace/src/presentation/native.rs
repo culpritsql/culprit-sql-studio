@@ -874,7 +874,6 @@ mod tests {
         use culprit_check_kit::replication::{
             ReplicationEntry, ReplicationField, ReplicationFieldGroup, ReplicationReference,
         };
-        use culprit_core::telemetry::*;
         use culprit_protocol::{NativeReadContext, ObservationReadContext, SourcePartition};
         culprit_core::ReplicationReport {
             context: ObservationReadContext::Native {

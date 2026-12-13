@@ -1,6 +1,6 @@
 use super::*;
 use culprit_core::evidence::RecoveryRecords;
-use culprit_model::{CaptureIdentity, error_detail::CollectionStop, plan::digest};
+use culprit_model::{CaptureIdentity, plan::digest};
 use culprit_protocol::TelemetryStream;
 
 #[tokio::test]

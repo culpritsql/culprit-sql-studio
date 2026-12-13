@@ -123,7 +123,7 @@ fn observation_envelope_and_engine_facts_round_trip_with_distinct_wire_tags() {
                 query_id: None,
                 started_at: None,
                 ended_at: "2026-11-30T00:00:00Z".into(),
-                reason: crate::operations::TerminationReason::Sigkill,
+                reason: culprit_yugabyte_portable::reports::TerminationReason::Sigkill,
                 history_complete: true,
             }))),
         ),

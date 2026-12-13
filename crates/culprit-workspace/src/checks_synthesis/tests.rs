@@ -9,7 +9,7 @@ use culprit_model::{
     check_evidence::CheckStatus,
     coverage::StateSourceCoverage,
     derived_diagnosis::{DerivedAttributionStatus, DerivedContextIssue, DerivedOutputCoverage, DerivedOutputGap},
-    error::{self, ErrorDetail, Result},
+    error::{ErrorDetail, Result},
     error_detail::DeliveryProblem,
     plan::ActivityClient,
     time::canonical_time,

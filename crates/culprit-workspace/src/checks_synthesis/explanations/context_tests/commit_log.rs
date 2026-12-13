@@ -6,6 +6,7 @@ use culprit_core::telemetry::StorageRead;
 use culprit_core::{
     CommitPipelineCounterKind, CommitPipelineFact, CommitPipelineIncrease, CommitPipelineReport, CommitPipelineStage,
 };
+use culprit_model::plan::digest;
 use culprit_model::time::ResetMarker;
 use culprit_model::{
     MeasurementScope,

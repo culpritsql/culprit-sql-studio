@@ -7,7 +7,6 @@ use culprit_model::{
     coverage::StateSourceCoverage,
     derived_diagnosis::{DerivedDisplayContext, DerivedOutputCoverage, DerivedOutputGap},
     identity::NativeQueryIdentity,
-    key,
     plan::{DefinitionPayload, PayloadUnavailable},
     runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit},
     time::{ResetMarker, canonical_time},

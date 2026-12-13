@@ -22,8 +22,6 @@ use culprit_model::{
 use culprit_protocol::CollectionStop;
 #[cfg(test)]
 use culprit_protocol::CollectionTarget;
-#[cfg(test)]
-use culprit_protocol::SourcePartition;
 use culprit_protocol::activity::ActivityCounters;
 use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticEvidenceRef};
 

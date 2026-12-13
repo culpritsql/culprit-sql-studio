@@ -7,8 +7,6 @@ use super::{
 };
 use crate::capture_fixtures::{assert_operational_capture, fixture};
 use culprit_core::telemetry::MssqlDataset;
-#[cfg(test)]
-use culprit_model::plan::REDACTION_VERSION;
 use culprit_model::{EngineId, MeasurementScope, SourceState};
 use culprit_model::{
     catalog::{CatalogExpression, MAX_CATALOG_EXPRESSION_BYTES, NativeCatalogDefinition},
