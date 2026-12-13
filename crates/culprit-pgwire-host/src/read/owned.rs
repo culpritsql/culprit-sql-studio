@@ -100,7 +100,10 @@ impl ReadTask {
                 outcome.failed = result.is_err();
                 outcome.timed_out |= timed_out;
                 outcome.unconfirmed = !confirmed;
-                return TaskResult { result, confirmed, interrupted: false, outcome };
+                let interrupted=result.as_ref().err().is_some_and(|error|
+                    error.sql_state.as_ref()==Some(&tokio_postgres::error::SqlState::QUERY_CANCELED)
+                );
+                return TaskResult { result, confirmed, interrupted, outcome };
             }
         };
         retention.discard();

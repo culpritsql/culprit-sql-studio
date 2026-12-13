@@ -74,3 +74,84 @@ fn native_telemetry_constructor_keeps_its_original_budget_and_no_normal_observer
     assert_eq!(reader.queries, 0);
     assert!(reader.client.is_none());
 }
+
+async fn reply(socket: &mut tokio::io::DuplexStream, error: Option<&[u8]>) {
+    use culprit_pgwire::wire_fixture::message;
+    use tokio::io::AsyncReadExt;
+    assert_eq!(socket.read_u8().await.unwrap(), b'Q');
+    let len = socket.read_u32().await.unwrap() as usize;
+    socket.read_exact(&mut vec![0; len - 4]).await.unwrap();
+    match error {
+        Some(body) => message(socket, b'E', body).await,
+        None => message(socket, b'C', b"SELECT 0\0").await,
+    }
+    message(socket, b'Z', b"I").await;
+}
+
+#[tokio::test]
+async fn successful_reads_reuse_the_held_transport_and_shutdown_releases_it() {
+    let (client, driver, mut socket) = culprit_pgwire::wire_fixture::connected_peer().await;
+    let mut reader = ReadSession::new(connector(), CollectionBudget::default());
+    reader.client = Some(client);
+    reader.connection_generation = 1;
+    let commands = async {
+        reply(&mut socket, None).await; // Setup
+        reply(&mut socket, None).await;
+        reply(&mut socket, None).await;
+    };
+    let reads = async {
+        assert!(reader.query("SELECT 1 WHERE FALSE", 1).await.unwrap().is_empty());
+        assert_eq!(reader.connection_generation(), Some(1));
+        assert!(reader.query("SELECT 2 WHERE FALSE", 1).await.unwrap().is_empty());
+    };
+    tokio::join!(commands, reads);
+    assert_eq!(reader.queries, 3);
+    assert_eq!(reader.connection_generation(), Some(1));
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    assert_eq!(reader.connection_generation(), None);
+    drop(socket);
+    driver.await.unwrap();
+}
+
+#[tokio::test]
+async fn a_server_cancelled_statement_is_drained_but_never_replaced() {
+    let (client, driver, mut socket) = culprit_pgwire::wire_fixture::connected_peer().await;
+    let mut reader = ReadSession::new(connector(), CollectionBudget::default());
+    reader.client = Some(client);
+    reader.connection_generation = 1;
+    reader.initialized = true;
+    let cancelled = b"SERROR\0C57014\0Mcancelled\0\0";
+    let (result, ()) = tokio::join!(reader.query("SELECT 1", 1), reply(&mut socket, Some(cancelled)));
+    assert_eq!(result.err().unwrap().code, culprit_model::ErrorCode::Timeout);
+    assert_no_replacement(&mut reader).await;
+    drop(socket);
+    driver.await.unwrap();
+}
+
+async fn assert_no_replacement(reader: &mut ReadSession) {
+    assert_eq!(reader.connection_generation(), None);
+    assert_eq!(CollectionStop::from_error(&reader.admit().unwrap_err()), CollectionStop::SourceChanged);
+    let next = reader.query("SELECT 2", 1).await.err().unwrap();
+    assert_eq!(CollectionStop::from_error(&next), CollectionStop::SourceChanged);
+    assert_eq!(reader.queries, 1);
+    assert_eq!(reader.connection_generation, 1);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn confirmed_local_interruption_never_reopens_a_telemetry_or_application_session() {
+    for mut reader in [
+        ReadSession::new(connector(), CollectionBudget::default()),
+        ReadSession::application(connector(), crate::connect::COLLECTOR, ApplicationReadScope::new()),
+    ] {
+        reader.connection_generation = 1;
+        reader.queries = 1;
+        reader.initialized = true;
+        reader.active = Some(tokio::spawn(async {
+            CompletedRead { client: None, result: Err(CollectionStop::Cancelled.error().into()), confirmed: true }
+        }));
+        let cancelled = reader.finish_active().await.err().unwrap();
+        assert_eq!(CollectionStop::from_error(&cancelled.error), CollectionStop::Cancelled);
+        assert_no_replacement(&mut reader).await;
+    }
+}
