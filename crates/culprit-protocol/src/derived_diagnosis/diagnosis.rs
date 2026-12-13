@@ -70,6 +70,7 @@ impl<Session: Serialize, Cached: CachedStatementEvidence, F: RecordedFinding, Id
             || !self.incidents.iter().all(|row| row.fits_description(&self.description))
             || !self.findings.iter().all(|row| row.fits_description(&self.description))
             || !self.changes.iter().all(|row| row.fits_description(&self.description))
+            || !self.description.complete_job_events(&self.changes)
             || !unique(self.incidents.iter().map(DerivedIncident::key))
             || !unique(self.findings.iter().map(DerivedFinding::key))
             || !unique(self.changes.iter().map(DerivedChange::key))
