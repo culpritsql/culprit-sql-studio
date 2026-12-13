@@ -816,6 +816,68 @@ mod tests {
         assert!(!c.verify.iter().any(|v| v.contains("becomes a seek") || v.contains("share of database time drops")));
     }
 
+    fn prepared_lookup(snapshot: &Snapshot) -> (super::Plan, culprit_plans::insights::PlanInsight) {
+        let mut plan = snapshot.queries()[0].plan.clone().unwrap();
+        let mut insight = read(snapshot).items.remove(0);
+        let mut seek = plan.root.clone();
+        seek.id = 401;
+        seek.index = Some(snapshot.indexes[0].name.clone());
+        crate::analysis::plan_fixture::edit(&mut plan, |plan| {
+            plan.root.children.push(seek);
+            plan.root.id = 400;
+            plan.root.kind = NodeKind::Lookup;
+            plan.root.op = "Key Lookup".into();
+            plan.root.facts_mut().output_columns = Some(vec!["customer_id".into()]);
+        });
+        insight.nodes = vec![400, 401];
+        (plan, insight)
+    }
+
+    fn lookup_sql(snapshot: &Snapshot, plan: &super::Plan, mut insight: culprit_plans::insights::PlanInsight) -> bool {
+        let access = crate::analysis::test_engine_access(snapshot);
+        lookup_advice(
+            snapshot,
+            &snapshot.queries()[0],
+            plan,
+            &mut insight,
+            Some(access),
+            access.resolved().plan_policy(),
+        );
+        insight.fix_sql.is_some()
+    }
+
+    #[test]
+    fn only_a_seek_on_the_same_typed_relation_can_authorize_covering_sql() {
+        let snapshot = indexed_with_payload();
+        let (original, insight) = prepared_lookup(&snapshot);
+        assert!(lookup_sql(&snapshot, &original, insight.clone()));
+        for target in ["archive.orders", "shop.other", "other_db.shop.orders", ""] {
+            let mut plan = original.clone();
+            crate::analysis::plan_fixture::edit(&mut plan, |plan| {
+                plan.root.children[0].names.relation = crate::analysis::plan_fixture::relation(target);
+            });
+            assert!(!lookup_sql(&snapshot, &plan, insight.clone()), "{target}");
+        }
+        let mut alias = original;
+        crate::analysis::plan_fixture::edit(&mut alias, |plan| {
+            plan.root.children[0].names.alias = Some(culprit_model::SqlIdent::new("other_reference").unwrap());
+        });
+        assert!(!lookup_sql(&snapshot, &alias, insight));
+    }
+
+    #[test]
+    fn ambiguous_lookup_index_definitions_never_authorize_covering_sql_in_either_order() {
+        let mut snapshot = indexed_with_payload();
+        let (plan, insight) = prepared_lookup(&snapshot);
+        assert!(lookup_sql(&snapshot, &plan, insight.clone()));
+        let mut conflicting = snapshot.indexes[0].clone();
+        conflicting.columns = vec!["another_key".into()];
+        snapshot.indexes.push(conflicting);
+        assert!(!lookup_sql(&snapshot, &plan, insight.clone()));
+        snapshot.indexes.reverse();
+        assert!(!lookup_sql(&snapshot, &plan, insight));
+    }
+
     #[test]
     fn lookup_projection_uses_typed_columns_never_the_display_list() {
         let original: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();

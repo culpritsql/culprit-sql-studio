@@ -364,6 +364,36 @@ fn missing_parallel_or_contradictory_native_populations_cannot_lend_parameter_ad
 }
 
 #[test]
+fn ordinary_lookup_advice_cannot_name_an_unrelated_siblings_index() {
+    let mut plan = lookup_plan();
+    plan.facts_mut().parameter_context = None;
+    crate::plan_boundary::fixture::edit(&mut plan, |plan| {
+        plan.root.children[1].facts_mut().output_columns = Some(vec!["customer".into()]);
+    });
+    let original = lookup_insight(&plan);
+    assert_eq!(original.nodes, vec![2, 1]);
+    assert!(original.detail.to_string().contains("ix_customer"));
+    for case in ["schema", "catalog", "alias", "unknown-relation", "unknown-index"] {
+        let mut changed = plan.clone();
+        crate::plan_boundary::fixture::edit(&mut changed, |plan| {
+            let input = &mut plan.root.children[0];
+            match case {
+                "schema" => input.names.relation = crate::plan_boundary::fixture::relation("archive.orders"),
+                "catalog" => input.names.relation = crate::plan_boundary::fixture::relation("remote.dbo.orders"),
+                "alias" => input.names.alias = Some(culprit_model::SqlIdent::new("different_reference").unwrap()),
+                "unknown-relation" => input.names.relation = None,
+                "unknown-index" => input.names.index = None,
+                _ => unreachable!(),
+            }
+        });
+        let insight = lookup_insight(&changed);
+        assert_eq!(insight.nodes, vec![2], "{case}");
+        assert!(!insight.detail.to_string().contains("ix_customer"), "{case}");
+        assert!(!insight.fix.to_string().contains("ix_customer"), "{case}");
+    }
+}
+
+#[test]
 fn another_relation_alias_scope_or_duplicate_node_cannot_supply_the_lookup_relationship() {
     for case in [
         "different-object",
