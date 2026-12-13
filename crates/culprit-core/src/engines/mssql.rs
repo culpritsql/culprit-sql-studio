@@ -273,6 +273,10 @@ impl NativeEngineSpec for Mssql {
         )
     }
 
+    fn legacy_setting_projection(&self) -> Option<super::LegacySettingProjection> {
+        Some(crate::telemetry::SettingObservation::to_mssql_setting)
+    }
+
     fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
         Box::new(catalogs::SqlServerRelations::default())
     }

@@ -1,5 +1,5 @@
 //! Source-declared native Settings interpretation; public labels never establish its private read owner.
-use super::{Deserialize, Serialize, SettingNature, SettingObservation, TS};
+use super::{Deserialize, Serialize, SettingObservation, TS};
 use crate::engines::retained_settings_product_id;
 use culprit_model::{EngineId, ServerInfo, catalog::Setting};
 
@@ -49,18 +49,6 @@ impl NativeSettingsContext {
                 observation.mysql_global_setting(self.format.mysql_flavor()?)
             }
             NativeSettingsFormat::MssqlSettings | NativeSettingsFormat::AzureSqlManagedInstanceSettings => {
-                if !observation.is_valid()
-                    || observation.nature == SettingNature::Unknown
-                    || !matches!(
-                        observation.namespace.as_str(),
-                        "sys.databases"
-                            | "sys.database_scoped_configurations"
-                            | "sys.configurations"
-                            | "sys.database_query_store_options"
-                    )
-                {
-                    return None;
-                }
                 observation.to_mssql_setting()
             }
         }

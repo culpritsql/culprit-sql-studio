@@ -131,6 +131,12 @@ pub trait NativeEngineSpec: Send + Sync {
         Default::default()
     }
 
+    /// Headerless settings require an explicit owner. Current captures use the
+    /// acquisition's native format or a declared read before considering this path.
+    fn legacy_setting_projection(&self) -> Option<super::LegacySettingProjection> {
+        None
+    }
+
     /// Create the native projector for one authenticated set of retained catalogs.
     fn retained_catalog(&self) -> Box<dyn crate::retained_synthesis::collected_evidence::catalogs::CatalogProjection> {
         Box::new(crate::retained_synthesis::collected_evidence::catalogs::SettingsOnly)

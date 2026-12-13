@@ -1,8 +1,9 @@
 //! Install the owner-projected catalog into the concrete snapshot, retaining native extensions.
-use crate::telemetry::SettingObservation;
+use crate::telemetry::{SettingNature, SettingObservation};
 use crate::{IndexStat, TableStat};
 use culprit_model::catalog::Setting;
 use culprit_mssql::catalog::projection::MssqlIndexPresentation;
+use culprit_mssql::catalog::settings::SettingsCatalog;
 use culprit_mssql::catalog::{indexes::MssqlIndexSnapshot, tables::MssqlTableSnapshot};
 
 use culprit_mssql::catalog::projection::{CatalogRows, ProjectedIndex, ProjectedTable};
@@ -85,11 +86,16 @@ impl IndexStat {
 }
 
 impl SettingObservation {
+    pub(crate) fn mssql_settings_catalog(&self) -> Option<SettingsCatalog> {
+        if !self.is_valid() || self.nature == SettingNature::Unknown {
+            return None;
+        }
+        SettingsCatalog::recorded(&self.source, &self.namespace, self.scope)
+    }
+
     /// SQL Server native settings distinguish configured and effective server values.
     pub fn to_mssql_setting(&self) -> Option<Setting> {
-        culprit_mssql::catalog::settings::application(
-            &self.namespace,
-            self.scope,
+        self.mssql_settings_catalog()?.application(
             &self.name,
             self.value.as_deref(),
             self.value_in_use.as_deref(),

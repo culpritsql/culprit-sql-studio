@@ -130,7 +130,8 @@ fn settings<'s>(base: &'s SnapshotBase, input: &MssqlConfigInput) -> Vec<Case<'s
 
     if let Some(level) = value(base, &["compatibility_level"]).and_then(|v| v.parse::<u32>().ok()) {
         let latest = latest_compat(&fields.server);
-        if level + 20 <= latest {
+        const MINIMUM_COMPATIBILITY_GAP: u32 = 20;
+        if latest.saturating_sub(level) >= MINIMUM_COMPATIBILITY_GAP {
             let cloud =
                 fields.server.cloud.as_deref().filter(|_| fields.server.platform().is_some_and(|p| p.is_azure()));
             out.push(Case::CompatibilityLevel { level, latest, cloud });
@@ -575,7 +576,7 @@ fn latest_compat(server: &ServerInfo) -> u32 {
         return 160;
     }
     let major: u32 = server.version.split('.').next().and_then(|v| v.parse().ok()).unwrap_or(16);
-    (major * 10).clamp(100, 170)
+    major.saturating_mul(10).clamp(100, 170)
 }
 
 pub enum MssqlConfigCase<'s> {
