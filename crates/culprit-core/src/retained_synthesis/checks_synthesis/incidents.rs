@@ -34,6 +34,9 @@ fn validate_contributing_originals(
     revisions: &ReferencedRows<'_, DiagnosticRevision>,
     originals: &IncidentReferences<'_>,
 ) -> Result<()> {
+    // Historical revisions often carry the same answer unchanged. Verify the
+    // full response once, never reusing that result for a changed claim.
+    let mut verified = std::collections::HashMap::new();
     for (revision, _) in revisions.entries() {
         let episode = &revision.episode;
         if let Some(report) = &episode.report
@@ -43,7 +46,11 @@ fn validate_contributing_originals(
             return Err(locate_error!(invalid()));
         }
         for (focus, answer) in explanations::source_answers::answered_stages(episode) {
-            explanations::source_answers::has_original(originals, focus, answer)?;
+            let capture = &answer.result().capture;
+            if verified.get(capture) != Some(&(focus, answer)) {
+                explanations::source_answers::verify_answer(originals, focus, answer)?;
+                verified.insert(capture, (focus, answer));
+            }
         }
         let references = revision.inputs.iter().chain([&episode.first, &episode.latest]).chain(episode.peak.iter());
         for reference in references {

@@ -1,18 +1,21 @@
 //! SQL Server history and retained task-space context, derived from the same qualified answer.
 use super::{TemporaryResourceAnswer, TemporaryResourceContribution, TemporaryResourceMechanism};
-use crate::request_work::task_space::report::{TaskAllocationActivity, TaskSpaceReport};
+use crate::request_work::{
+    participant::RequestParticipant,
+    task_space::{
+        TaskSpaceObservation,
+        report::{TaskAllocationActivity, TaskSpaceReport, TaskSpaceRequest},
+    },
+};
 use culprit_model::SourceState;
+use culprit_model::{Result, error_detail::DeliveryProblem};
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
 };
+use culprit_protocol::derived_diagnosis::explanation::IncidentExplanation;
 
 const MAX_RETAINED_TASK_EXPLANATIONS: usize = 8;
-
-pub struct TemporaryResourceExplanation {
-    pub mechanism: Option<Message>,
-    pub action: Option<Message>,
-}
 
 impl TemporaryResourceAnswer {
     pub fn incident_history_words(&self) -> Vec<Message> {
@@ -52,7 +55,19 @@ impl TemporaryResourceAnswer {
         reasons
     }
 
-    pub fn retained_explanation(&self, report: &TaskSpaceReport) -> TemporaryResourceExplanation {
+    /// Each selected point is an independently authenticated row from this answer.
+    /// A sparse read may omit a candidate, but cannot supply an unchecked request.
+    pub fn retained_explanation<'a, R: TaskSpaceRequest + 'a>(
+        &self,
+        report: TaskSpaceReport,
+        tasks: impl IntoIterator<Item = (usize, &'a TaskSpaceObservation<R>)>,
+    ) -> Result<IncidentExplanation<(usize, RequestParticipant<'a, R>)>> {
+        let mut answer = IncidentExplanation::default();
+        for (index, task) in tasks {
+            let (_, request) = task.reported_task(&report)?;
+            let request = request.ok_or_else(|| DeliveryProblem::Integrity.error())?;
+            answer.candidates.push((index, request));
+        }
         let mut mechanisms = Vec::new();
         let mut actions = Vec::new();
         for entry in report
@@ -80,10 +95,10 @@ impl TemporaryResourceAnswer {
         if mechanisms.is_empty() && report.entries.is_empty() && self.source_state != SourceState::Collected {
             mechanisms.push(report.summary.message());
         }
-        TemporaryResourceExplanation {
-            mechanism: (!mechanisms.is_empty()).then(|| Message::sequence(mechanisms, "\n\n")),
-            action: (!actions.is_empty()).then(|| Message::sequence(actions, "\n\n")),
-        }
+        answer.mechanism = (!mechanisms.is_empty()).then(|| Message::sequence(mechanisms, "\n\n"));
+        answer.action = (!actions.is_empty()).then(|| Message::sequence(actions, "\n\n"));
+        answer.add_limits(report.limitations);
+        Ok(answer)
     }
 }
 
