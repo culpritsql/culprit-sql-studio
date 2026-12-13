@@ -14,9 +14,7 @@ use tokio_postgres::types::Type;
 
 use crate::{
     connect::{AdmittedSession, Connector, EXECUTION, INTERACTIVE, SessionLimits, map_error, sql_state},
-    generic,
-    helpers::leading_keyword,
-    results,
+    generic, results,
     rows::{query, query_one},
     trust,
 };
@@ -323,7 +321,8 @@ pub async fn run_in_transaction(client: &WireClient, statement: &str, limit: usi
     let types: Vec<Type> = prepared.columns().iter().map(|c| c.type_().clone()).collect();
     let cursor_friendly = cursor
         && !columns.is_empty()
-        && leading_keyword(statement).is_some_and(|k| matches!(k.as_str(), "select" | "with" | "values" | "table"));
+        && culprit_model::sql::leading_keyword(statement)
+            .is_some_and(|k| matches!(k.as_str(), "select" | "with" | "values" | "table"));
 
     let query = if cursor_friendly {
         client

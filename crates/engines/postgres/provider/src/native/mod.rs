@@ -22,32 +22,10 @@ pub(crate) mod statements;
 pub(crate) mod transaction_metadata;
 use crate::{read::QueryRead, rows::Row};
 use culprit_model::Result;
-use culprit_protocol::CollectionStop;
-
-pub(crate) fn invalid() -> culprit_model::Error {
-    CollectionStop::InvalidPage.error()
-}
-pub(crate) fn text(row: &Row, field: &str) -> Result<String> {
-    row.text(field).filter(|value| !value.is_empty()).ok_or_else(invalid)
-}
-/// PostgreSQL serializes native oid fields as JSON strings. Require their exact positive
-/// 32-bit representation; coercion would hide a different projection or malformed identity.
-pub(crate) fn json_oid<'a>(values: &'a serde_json::Value, field: &str) -> Result<&'a str> {
-    values
-        .get(field)
-        .and_then(serde_json::Value::as_str)
-        .filter(|value| value.parse::<u32>().is_ok_and(|oid| oid > 0 && oid.to_string() == *value))
-        .ok_or_else(invalid)
-}
-pub(crate) async fn one<R: QueryRead>(reader: &mut R, sql: &str) -> Result<Row> {
-    let mut rows = reader.query(sql, 2).await?;
-    if rows.len() != 1 {
-        return Err(invalid());
-    }
-    Ok(rows.remove(0))
-}
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) use culprit_postgres_knowledge::family::iso_micros as iso;
+pub(crate) use culprit_postgres_knowledge::family::row_helpers::{invalid, json_oid, one, text};
+use culprit_protocol::CollectionStop;
 
 pub(crate) mod readable_secondary_recovery;
 

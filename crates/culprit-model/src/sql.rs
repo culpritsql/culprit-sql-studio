@@ -8,7 +8,7 @@ mod editor;
 pub use editor::{CapturedEditorQuery, PreparedEditorSql, prepare_captured_query, prepare_editor_sql};
 
 mod statement;
-pub use statement::{main_statement, statement_body, without_parameter_list};
+pub use statement::{leading_keyword, main_statement, statement_body, without_parameter_list};
 
 pub mod fingerprint;
 mod inspect;

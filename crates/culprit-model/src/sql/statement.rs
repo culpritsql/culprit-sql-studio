@@ -109,3 +109,22 @@ mod tests {
         assert_eq!(main_statement("/* unfinished"), "/* unfinished");
     }
 }
+
+/// Leading ASCII keyword after common SQL comments and opening parentheses.
+/// A cursor or plan hint only. Admission requires the full statement scanner.
+pub fn leading_keyword(text: &str) -> Option<String> {
+    let mut rest = text.trim_start();
+    loop {
+        if let Some(after) = rest.strip_prefix("--") {
+            rest = after.split_once('\n').map(|(_, r)| r).unwrap_or("").trim_start();
+        } else if let Some(after) = rest.strip_prefix("/*") {
+            rest = after.split_once("*/").map(|(_, r)| r).unwrap_or("").trim_start();
+        } else if let Some(after) = rest.strip_prefix('(') {
+            rest = after.trim_start();
+        } else {
+            break;
+        }
+    }
+    let word: String = rest.chars().take_while(|c| c.is_ascii_alphabetic()).collect();
+    (!word.is_empty()).then(|| word.to_ascii_lowercase())
+}

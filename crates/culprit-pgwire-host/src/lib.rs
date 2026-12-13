@@ -5,7 +5,6 @@ pub mod catalog;
 pub mod connect;
 pub mod executor;
 pub mod generic;
-pub mod helpers;
 pub mod policy;
 pub mod read;
 pub mod results;

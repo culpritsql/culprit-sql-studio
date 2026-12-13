@@ -160,4 +160,4 @@ pub mod operational;
 pub mod plan_capture;
 pub mod plan_tables;
 pub mod probe;
-pub(crate) mod row_helpers;
+pub(crate) use family::row_helpers;

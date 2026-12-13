@@ -10,10 +10,10 @@ use culprit_model::{
     catalog::{ColumnInfo, ForeignKey, Setting},
 };
 
-use culprit_pgwire_host::helpers::invalid;
 use culprit_postgres_knowledge::family::catalog::{
     self as family_catalog, DefinitionKind, DefinitionRead, DefinitionText,
 };
+use culprit_postgres_knowledge::family::row_helpers::invalid;
 
 pub async fn tables(client: &mut impl QueryRead, version_num: u32) -> Result<Vec<TableStat>> {
     use culprit_postgres_knowledge::catalog_scan::{SizeRead, table_query};
