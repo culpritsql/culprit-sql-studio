@@ -3,6 +3,7 @@ use super::{ResolvedEngine, ScanHistory, Snapshot};
 use crate::{ContentionBaseline, EscalationBaseline, SizeBaseline, operations};
 use culprit_checks::history::baselines::{CounterWindow, MAX_COUNTER_READS, UnchangedCounters};
 use culprit_model::period::epoch;
+use std::borrow::Cow;
 
 const MAX_BASELINE_READS: usize = 32;
 
@@ -97,7 +98,9 @@ pub fn apply_operations(
         .filter(|p| p.same_database(snapshot))
         .filter_map(|p| Some((window.age(&p.taken_at, false)?, p)));
 
-    let candidates = immediate.into_iter().map(|(age, p)| (age, p.clone())).chain(saved);
+    // The immediate scan can include every retained plan and query. Only disk reads need owned snapshots.
+    let candidates =
+        immediate.into_iter().map(|(age, p)| (age, Cow::Borrowed(p))).chain(saved.map(|(age, p)| (age, Cow::Owned(p))));
     let Some(baselines) = window.choose(
         candidates,
         |prior| {
