@@ -16,10 +16,6 @@ use culprit_model::{
 use culprit_mssql::workload_advice::{RecommendedIndex, tuning as owner};
 use owner::{Measurements, QueryImpact, TuningCheck};
 
-pub(crate) use owner::{
-    create_index_finding_id as tuning_create_index_finding_id, drop_index_finding_id as tuning_drop_index_finding_id,
-};
-
 pub fn tuning_advice_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
     let _ = engines;
     CheckInfo {

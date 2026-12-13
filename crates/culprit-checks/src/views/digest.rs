@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_check_kit::statement_handle::query_handle;
+use culprit_model::reports::advice::IndexAdvice;
 use culprit_model::reports::digest::{
     Digest, DigestChanges, DigestCounts, DigestDay, DigestDeadlockPattern, DigestDeadlocks, DigestFinding,
     DigestIndexAdvice, DigestIndexCreate, DigestIndexDrop, DigestTopQuery, PlanBaseline,
@@ -214,18 +215,49 @@ pub fn heaviest_queries<P, C, V, W>(
         .collect()
 }
 
-/// Cap index creation and drop lists at `top`, preserving total counts before truncation.
+/// Native recommendations follow the advisor’s ranked lists. Count every recommendation before capping each list.
 pub fn compose_index_advice(
-    mut create: Vec<DigestIndexCreate>,
-    mut drop: Vec<DigestIndexDrop>,
-    counters: String,
-    notes: Vec<String>,
+    advice: IndexAdvice,
+    native_creates: Vec<DigestIndexCreate>,
+    native_drops: Vec<DigestIndexDrop>,
     top: usize,
 ) -> DigestIndexAdvice {
-    let (create_total, drop_total) = (create.len() as u32, drop.len() as u32);
-    create.truncate(top);
-    drop.truncate(top);
-    DigestIndexAdvice { create, create_total, drop, drop_total, counters, notes }
+    let create_total = (advice.candidates.len() + native_creates.len()) as u32;
+    let drop_total = (advice.cleanups.len() + native_drops.len()) as u32;
+    let create = advice
+        .candidates
+        .into_iter()
+        .map(|candidate| DigestIndexCreate {
+            table: format!("{}.{}", candidate.schema, candidate.table),
+            keys: candidate.keys,
+            include: candidate.include,
+            source: culprit_model::wire_name(&candidate.source),
+            reason: candidate.reason,
+            db_time_share: candidate.db_time_share,
+            sql: candidate.sql,
+            finding: candidate.finding_id,
+        })
+        .chain(native_creates)
+        .take(top)
+        .collect();
+    let drop = advice
+        .cleanups
+        .into_iter()
+        .map(|cleanup| DigestIndexDrop {
+            kind: culprit_model::wire_name(&cleanup.kind),
+            table: format!("{}.{}", cleanup.schema, cleanup.table),
+            index: cleanup.index,
+            keys: cleanup.keys,
+            other: cleanup.other,
+            size_bytes: cleanup.size_bytes,
+            reason: cleanup.reason,
+            sql: cleanup.sql,
+            finding: cleanup.finding_id,
+        })
+        .chain(native_drops)
+        .take(top)
+        .collect();
+    DigestIndexAdvice { create, create_total, drop, drop_total, counters: advice.counters, notes: advice.notes }
 }
 
 pub fn pattern_name(p: DeadlockPattern) -> &'static str {
