@@ -93,13 +93,7 @@ fn local_or_unknown_usage_is_unassessed_and_cannot_authorize_advisor_disable_sql
             let report: &crate::Report = &report;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            crate::analysis::index_advice_in(
-                report,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
+            crate::analysis::index_advice_in(&crate::ResolvedReport::resolve(report, &roster).unwrap())
         };
         let unused = advice.cleanups.iter().filter(|cleanup| cleanup.kind == CleanupKind::Unused).collect::<Vec<_>>();
         assert_eq!(unused.len(), usize::from(qualified));
@@ -129,7 +123,6 @@ fn both_unused_requires_observed_zero_and_a_full_week_for_both_indexes_in_either
     let owner = roster.require(&snapshot.server.engine).unwrap();
     let mut report = crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
     let access = culprit_model::engine_access::EngineAccess::admitted(owner);
-    let plans = crate::CheckEngines::Admitted(&roster).plans();
     for exact in [true, false] {
         let mut keeper = narrow.clone();
         keeper.name = "ix_keeper".into();
@@ -147,7 +140,8 @@ fn both_unused_requires_observed_zero_and_a_full_week_for_both_indexes_in_either
             covered.created_at_latest = created.map(str::to_owned);
             report.snapshot.indexes = vec![covered, keeper.clone()];
             for _ in 0..2 {
-                let advice = crate::analysis::index_advice_in(&report, access, plans).unwrap();
+                let advice =
+                    crate::analysis::index_advice_in(&crate::ResolvedReport::resolve(&report, &roster).unwrap());
                 let action = advice.cleanups.iter().find(|action| action.index == narrow.name).unwrap();
                 assert_eq!(action.other.as_deref(), Some(keeper.name.as_str()));
                 assert_eq!(action.kind, expected, "exact {exact}, reads {reads:?}, latest creation {created:?}");
@@ -191,11 +185,9 @@ fn overlapping_index_identity_includes_schema_and_table_in_either_catalog_order(
     }
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
     let owner = roster.require(&snapshot.server.engine).unwrap();
-    let access = culprit_model::engine_access::EngineAccess::admitted(owner);
-    let plans = crate::CheckEngines::Admitted(&roster).plans();
     for _ in 0..2 {
         let report = crate::analysis::analyze_admitted(snapshot.clone(), &[], &roster, owner).unwrap();
-        let advice = crate::analysis::index_advice_in(&report, access, plans).unwrap();
+        let advice = crate::analysis::index_advice_in(&crate::ResolvedReport::resolve(&report, &roster).unwrap());
         let overlaps: Vec<_> = advice.cleanups.iter().filter(|action| action.kind == CleanupKind::Overlap).collect();
         assert_eq!(overlaps.len(), identities.len());
         let mut linked = std::collections::BTreeSet::new();
@@ -233,13 +225,7 @@ fn local_zero_or_rare_usage_cannot_fall_through_to_overlapping_index_disable_adv
             };
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            crate::analysis::index_advice_in(
-                report,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
+            crate::analysis::index_advice_in(&crate::ResolvedReport::resolve(report, &roster).unwrap())
         };
         assert!(qualified.cleanups.iter().any(|cleanup| {
             cleanup.index == "ix_scope_probe"
@@ -269,13 +255,7 @@ fn local_zero_or_rare_usage_cannot_fall_through_to_overlapping_index_disable_adv
                     let roster =
                         culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                             .unwrap();
-                    let owner = roster.require(&report.snapshot.server.engine).unwrap();
-                    crate::analysis::index_advice_in(
-                        report,
-                        culprit_model::engine_access::EngineAccess::admitted(owner),
-                        crate::CheckEngines::Admitted(&roster).plans(),
-                    )
-                    .unwrap()
+                    crate::analysis::index_advice_in(&crate::ResolvedReport::resolve(report, &roster).unwrap())
                 }
                 .cleanups
                 .is_empty()
@@ -303,13 +283,7 @@ fn incomplete_usage_does_not_remove_catalog_proven_duplicate_cleanup() {
         };
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        crate::analysis::index_advice_in(
-            report,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        crate::analysis::index_advice_in(&crate::ResolvedReport::resolve(report, &roster).unwrap())
     };
     assert_eq!(advice.cleanups.len(), 1);
     assert_eq!(advice.cleanups[0].kind, CleanupKind::Duplicate);
@@ -353,13 +327,7 @@ fn current_member_totals_with_old_epochs_do_not_authorize_global_cleanup_after_h
             let report: &crate::Report = &report;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            crate::analysis::index_advice_in(
-                report,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
+            crate::analysis::index_advice_in(&crate::ResolvedReport::resolve(report, &roster).unwrap())
         }
         .cleanups
         .is_empty()

@@ -25,7 +25,7 @@ fn main() {
         let report = culprit_workspace::reading::open_in(&path, &roster).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(&report, &roster).unwrap();
         let engine = admitted.snapshot().engine();
-        let dashboard = culprit_workspace::dashboard_report_in(&admitted).unwrap();
+        let dashboard = culprit_workspace::dashboard_report_in(&admitted);
         let Some(captured) =
             recorded.get(&report.snapshot.connection).or_else(|| recorded.get(&engine.id().to_string()))
         else {

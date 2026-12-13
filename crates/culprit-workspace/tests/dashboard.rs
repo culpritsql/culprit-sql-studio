@@ -68,7 +68,7 @@ fn dashboard() -> Dashboard {
     let report: Report = serde_json::from_str(include_str!("../../../fixtures/pg-demo.report.json")).unwrap();
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
     let admitted = culprit_workspace::resolve_report(&report, &roster).unwrap();
-    let mut dashboard = culprit_workspace::dashboard_report_in(&admitted).unwrap();
+    let mut dashboard = culprit_workspace::dashboard_report_in(&admitted);
     dashboard.connection = "replayed".into();
     dashboard.report_id = CHOSEN_REPORT.into();
     dashboard.coverage = Some("The selected report's coverage".into());
@@ -513,8 +513,6 @@ fn browser_live_views_are_the_shared_backend_assessment_for_each_recorded_state(
     for (name, cases) in samples {
         let report = culprit_workspace::reading::open_in(&root.join(format!("{name}.report.json")), &roster).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(&report, &roster).unwrap();
-        let access = culprit_model::engine_access::EngineAccess::admitted(admitted.snapshot().engine());
-        let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
         for (key, sample) in cases {
             let result = if key == "unavailable" {
                 Err(Error::new(ErrorCode::PermissionDenied, "Session visibility was denied"))
@@ -523,7 +521,7 @@ fn browser_live_views_are_the_shared_backend_assessment_for_each_recorded_state(
             };
             let current = culprit_core::analysis::dashboard::refresh(
                 admitted.snapshot().engine().spec(),
-                culprit_core::analysis::dashboard_in(admitted.wire(), access, plans).unwrap(),
+                culprit_workspace::dashboard_report_in(&admitted),
                 result,
             );
             crate::invariants::assert_browser_json(

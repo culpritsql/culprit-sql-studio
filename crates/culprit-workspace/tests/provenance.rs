@@ -72,7 +72,7 @@ fn saved_readers_replay_original_input_and_keep_collection_without_rewriting_the
     assert_eq!(reading::open_in(&path, ws.roster()).unwrap().snapshot.tables.len(), expected_tables);
     let fresh = culprit_core::analysis::analyze_admitted(collected, &[], &roster, engine).unwrap();
     let admitted = culprit_workspace::resolve_report(&fresh, &roster).unwrap();
-    let expected = culprit_workspace::index_advice_in(&admitted).unwrap();
+    let expected = culprit_workspace::index_advice_in(&admitted);
     assert_eq!(
         serde_json::to_value(ws.reports().index_advice_for_report(report).unwrap()).unwrap(),
         serde_json::to_value(expected).unwrap()

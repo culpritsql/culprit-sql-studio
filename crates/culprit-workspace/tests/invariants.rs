@@ -3,7 +3,7 @@
 //! later scan can show, …). A new rule adds a test here that iterates over [`demo_reports`].
 
 use culprit_core::{CheckEngines, Report, ResolvedSnapshot};
-use culprit_model::{Counter, engine_access::EngineAccess, workload::StatementTemporaryWork};
+use culprit_model::{Counter, workload::StatementTemporaryWork};
 use culprit_portable_roster::engine_ids;
 use culprit_workspace::resolve_report;
 
@@ -165,12 +165,12 @@ fn browser_demo_outputs_match_current_analysis() {
         );
         assert_browser_json(
             &dashboards[connection],
-            &browser_value(&admitted, &culprit_workspace::dashboard_report_in(&admitted).unwrap()),
+            &browser_value(&admitted, &culprit_workspace::dashboard_report_in(&admitted)),
             &context,
         );
         assert_browser_json(
             &advice[connection],
-            &browser_value(&admitted, &culprit_workspace::index_advice_in(&admitted).unwrap()),
+            &browser_value(&admitted, &culprit_workspace::index_advice_in(&admitted)),
             &context,
         );
         let by_query: serde_json::Map<String, serde_json::Value> = current
@@ -444,7 +444,7 @@ fn this_index_is_said_only_beside_sql_that_creates_it() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = resolve_report(&report, &roster).unwrap();
-        for c in culprit_workspace::index_advice_in(&admitted).unwrap().candidates {
+        for c in culprit_workspace::index_advice_in(&admitted).candidates {
             if c.write_cost.as_deref().is_some_and(|w| w.contains("this index")) {
                 assert!(c.sql.is_some(), "{name} {}.{}({:?}): {:?}", c.schema, c.table, c.keys, c.write_cost);
             }
@@ -974,7 +974,7 @@ fn absence_on_counters_that_may_be_reset_waits_a_week_of_their_own() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = resolve_report(&report, &roster).unwrap();
-        let advice = culprit_workspace::index_advice_in(&admitted).unwrap();
+        let advice = culprit_workspace::index_advice_in(&admitted);
         assert!(
             advice.notes.iter().any(|n| n.contains("performance_schema's statements")),
             "{name}: {:?}",
@@ -2274,13 +2274,11 @@ fn no_surface_contains_nan_inf_or_broken_placeholders() {
             let brief = culprit_core::analysis::agent_brief_in(&admitted, f).unwrap();
             check_text(&format!("brief:{}", f.id), &brief);
         }
-        let advice_json = serde_json::to_string(&culprit_workspace::index_advice_in(&admitted).unwrap()).unwrap();
+        let advice_json = serde_json::to_string(&culprit_workspace::index_advice_in(&admitted)).unwrap();
         check_text("index_advice", &advice_json);
-        let dash_json = serde_json::to_string(&culprit_workspace::dashboard_report_in(&admitted).unwrap()).unwrap();
+        let dash_json = serde_json::to_string(&culprit_workspace::dashboard_report_in(&admitted)).unwrap();
         check_text("dashboard", &dash_json);
-        let access = EngineAccess::admitted(admitted.snapshot().engine());
-        let plans = CheckEngines::Admitted(&roster).plans();
-        let digest = culprit_core::analysis::digest_in(&report, None, 100, 10, access, plans).unwrap();
+        let digest = culprit_core::analysis::digest_in(&admitted, None, 100, 10).unwrap();
         let digest_json = serde_json::to_string(&digest).unwrap();
         check_text("digest", &digest_json);
     }
@@ -2297,7 +2295,7 @@ fn index_advice_and_findings_never_contradict_each_other() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = resolve_report(&report, &roster).unwrap();
-        let advice = culprit_workspace::index_advice_in(&admitted).unwrap();
+        let advice = culprit_workspace::index_advice_in(&admitted);
         // No index flagged as Unused is used by any captured query plan in the snapshot.
         let used_in_plans: HashSet<String> = report
             .snapshot
@@ -2454,11 +2452,10 @@ fn adversarial_and_nan_mutated_snapshots_never_panic_or_emit_nan() {
         let admitted = resolve_report(&analyzed, &roster).unwrap();
         let json = serde_json::to_string(&analyzed).expect("valid JSON without NaN/Infinity");
         assert!(!json.contains("NaN") && !json.contains("Infinity"), "{name}: NaN/Infinity in JSON");
-        let _ = culprit_workspace::index_advice_in(&admitted).unwrap();
-        let access = EngineAccess::admitted(owner);
-        let plans = CheckEngines::Admitted(&roster).plans();
-        let _ = culprit_core::analysis::digest_in(&analyzed, Some(&report), 100, 10, access, plans).unwrap();
-        let _ = culprit_workspace::dashboard_report_in(&admitted).unwrap();
+        let _ = culprit_workspace::index_advice_in(&admitted);
+        let baseline = resolve_report(&report, &roster).unwrap();
+        let _ = culprit_core::analysis::digest_in(&admitted, Some(&baseline), 100, 10).unwrap();
+        let _ = culprit_workspace::dashboard_report_in(&admitted);
         for f in &analyzed.findings {
             let brief = culprit_core::analysis::agent_brief_in(&admitted, f).unwrap();
             assert!(!brief.contains("NaN") && !brief.contains("inf%"), "{name} {}: {brief}", f.id);

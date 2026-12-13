@@ -50,6 +50,7 @@ pub(crate) use unused_index::{UnusedIndexCheck, invalid_index_finding_id, unused
 pub(crate) const CHECKS: &[super::BuiltinCheck] =
     &[&MissingIndexCheck, &FilteredScanCheck, &UnusedIndexCheck, &DuplicateIndexCheck, &UnindexedFkCheck];
 
+#[cfg(test)]
 use culprit_check_kit::index_remedy::ExistingIndexAdvice;
 
 /// The one way Culprit widens an existing index: rebuild it with `include` added to its included columns, keeping
@@ -68,36 +69,21 @@ use culprit_check_kit::index_remedy::ExistingIndexAdvice;
 /// insight that wants an index to cover a lookup can use it too.
 #[cfg(test)]
 pub(crate) fn widen_index(snapshot: &Snapshot, existing: &IndexStat, include: &[String]) -> ExistingIndexAdvice {
-    widen_index_in(snapshot, crate::analysis::test_engine_access(snapshot), existing, include)
-}
-
-pub(crate) fn widen_index_in(
-    snapshot: &Snapshot,
-    access: culprit_model::engine_access::EngineAccess,
-    existing: &IndexStat,
-    include: &[String],
-) -> ExistingIndexAdvice {
     crate::engines::builtin_analysis_policies().modify_existing_index(
         &snapshot.server,
-        access.resolved(),
+        crate::analysis::test_engine_access(snapshot).resolved(),
         &existing.base,
         include,
     )
 }
 
-/// [`widen_index`] as a fix: the statement, or, where none is safe, the sentence that says why and no SQL.
 #[cfg(test)]
 pub(crate) fn widen_fix(snapshot: &Snapshot, existing: &IndexStat, include: &[String]) -> Fix {
-    widen_fix_in(snapshot, crate::analysis::test_engine_access(snapshot), existing, include)
+    widen_index(snapshot, existing, include).into_fix()
 }
 
-pub(crate) fn widen_fix_in(
-    snapshot: &Snapshot,
-    access: culprit_model::engine_access::EngineAccess,
-    existing: &IndexStat,
-    include: &[String],
-) -> Fix {
-    widen_index_in(snapshot, access, existing, include).into_fix()
+pub(crate) fn widen_fix_in(source: crate::ResolvedSnapshot<'_>, existing: &IndexStat, include: &[String]) -> Fix {
+    source.policies().modify_existing_index(&source.wire().server, source.engine(), &existing.base, include).into_fix()
 }
 
 /// A heavy statement needs only its own admitted plan. The catalog scan groups

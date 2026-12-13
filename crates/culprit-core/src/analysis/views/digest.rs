@@ -2,45 +2,40 @@
 
 use std::borrow::Cow;
 
-use crate::{Finding, Report};
+use crate::{Finding, Report, ResolvedReport};
 use culprit_checks::views::digest::{
     self as portable, DigestBaseline, DigestComposeInput, DigestFindingInput, DigestQueryCandidate,
 };
 use culprit_model::Profile;
 #[cfg(test)]
 use culprit_model::Severity;
-use culprit_model::engine_access::{CheckPlans, EngineAccess};
 #[cfg(test)]
 use culprit_model::finding::SubjectKind;
 use culprit_model::reports::advice::IndexAdvice;
 use culprit_model::reports::digest::{Digest, DigestDeadlocks, DigestFinding, DigestTopQuery};
 
 pub fn digest_in(
-    report: &Report,
-    previous: Option<&Report>,
+    source: &ResolvedReport<'_>,
+    previous: Option<&ResolvedReport<'_>>,
     top: usize,
     top_queries: usize,
-    engine: EngineAccess,
-    plans: CheckPlans<'_>,
 ) -> culprit_model::error::Result<Digest> {
-    DigestView::original(report).digest(previous.map(DigestView::original).as_ref(), top, top_queries, engine, plans)
+    DigestView::original(source).digest(previous.map(DigestView::original).as_ref(), top, top_queries)
 }
 
 pub fn digest_since_in(
-    report: &Report,
+    source: &ResolvedReport<'_>,
     previous: &Digest,
     top: usize,
     top_queries: usize,
-    engine: EngineAccess,
-    plans: CheckPlans<'_>,
 ) -> culprit_model::error::Result<Digest> {
-    DigestView::original(report).since(previous, top, top_queries, engine, plans)
+    DigestView::original(source).since(previous, top, top_queries)
 }
 
 /// Decision evidence and display fields for the same scan. Redaction never changes
 /// eligibility, ranking, absence evidence, event baselines, or the findings chosen.
 pub struct DigestView<'a> {
-    report: &'a Report,
+    source: ResolvedReport<'a>,
     snapshot: Cow<'a, crate::SnapshotDraft>,
     findings: Cow<'a, [Finding]>,
     headline: Cow<'a, str>,
@@ -48,9 +43,10 @@ pub struct DigestView<'a> {
 }
 
 impl<'a> DigestView<'a> {
-    fn original(report: &'a Report) -> Self {
+    fn original(source: &ResolvedReport<'a>) -> Self {
+        let report = source.wire();
         Self {
-            report,
+            source: *source,
             snapshot: Cow::Borrowed(&report.snapshot),
             findings: Cow::Borrowed(&report.findings),
             headline: Cow::Borrowed(&report.summary.headline),
@@ -61,7 +57,7 @@ impl<'a> DigestView<'a> {
     /// Keep private join keys until the publisher can issue scoped public IDs.
     /// The intermediate view is deliberately not serializable.
     pub fn for_publication(
-        source: &crate::ResolvedReport<'a>,
+        source: &ResolvedReport<'a>,
         project_advice_messages: fn(&mut IndexAdvice),
     ) -> culprit_model::error::Result<Self> {
         let report = source.wire();
@@ -83,7 +79,7 @@ impl<'a> DigestView<'a> {
             })
             .unwrap_or_else(|| culprit_model::REDACTED_PLACEHOLDER.into());
         Ok(Self {
-            report,
+            source: *source,
             snapshot: Cow::Owned(snapshot),
             findings: Cow::Owned(findings),
             headline: Cow::Owned(headline),
@@ -100,7 +96,7 @@ impl<'a> DigestView<'a> {
     }
 
     fn inputs(&self) -> impl Iterator<Item = DigestFindingInput<'_, crate::FindingFacts>> {
-        self.report.findings.iter().zip(self.findings()).map(|(raw, display)| DigestFindingInput {
+        self.source.wire().findings.iter().zip(self.findings()).map(|(raw, display)| DigestFindingInput {
             evidence: &raw.base,
             display_title: &display.title,
             display_impact: &display.impact.label,
@@ -114,31 +110,25 @@ impl<'a> DigestView<'a> {
         previous: Option<&Self>,
         top: usize,
         top_queries: usize,
-        engine: EngineAccess,
-        plans: CheckPlans<'_>,
     ) -> culprit_model::error::Result<Digest> {
         let baseline = previous
-            .filter(|p| p.report.snapshot.report_comparison(&self.report.snapshot).allows_comparison())
+            .filter(|p| p.source.wire().snapshot.report_comparison(&self.source.wire().snapshot).allows_comparison())
             .map(|p| {
-                DigestBaseline::from_scan(culprit_model::identity::ScanReference::of(&p.report.snapshot), p.inputs())
+                DigestBaseline::from_scan(
+                    culprit_model::identity::ScanReference::of(&p.source.wire().snapshot),
+                    p.inputs(),
+                )
             });
-        build(self, baseline, top, top_queries, engine, plans)
+        build(self, baseline, top, top_queries)
     }
 
-    pub fn since(
-        &self,
-        previous: &Digest,
-        top: usize,
-        top_queries: usize,
-        engine: EngineAccess,
-        plans: CheckPlans<'_>,
-    ) -> culprit_model::error::Result<Digest> {
+    pub fn since(&self, previous: &Digest, top: usize, top_queries: usize) -> culprit_model::error::Result<Digest> {
         let baseline = self
             .snapshot()
             .digest_comparison(previous)
             .allows_comparison()
             .then(|| DigestBaseline::published(previous));
-        build(self, baseline, top, top_queries, engine, plans)
+        build(self, baseline, top, top_queries)
     }
 }
 
@@ -147,16 +137,15 @@ fn build(
     baseline: Option<DigestBaseline>,
     top: usize,
     top_queries: usize,
-    engine: EngineAccess,
-    plans: CheckPlans<'_>,
 ) -> culprit_model::error::Result<Digest> {
-    let report = view.report;
-    let mut advice = crate::analysis::index_advice_in(report, engine, plans)?;
+    let report = view.source.wire();
+    let profile = view.source.snapshot().engine().spec();
+    let mut advice = crate::analysis::index_advice_in(&view.source);
     (view.project_advice_messages)(&mut advice);
     let finding_inputs: Vec<_> = view.inputs().collect();
     let previous_at = baseline.as_ref().and_then(DigestBaseline::observed_at);
     let paired = view.snapshot.checked_pair()?;
-    let top_queries = heaviest_queries(view, &finding_inputs, top_queries, engine.profile())?;
+    let top_queries = heaviest_queries(view, &finding_inputs, top_queries, profile)?;
     let (native_creates, native_drops) = report
         .snapshot
         .tuning
@@ -166,7 +155,7 @@ fn build(
         })
         .unwrap_or_default();
     let index_advice = portable::compose_index_advice(advice, native_creates, native_drops, top);
-    let deadlocks = deadlocks(view, previous_at.as_ref().map(culprit_model::UtcInstant::as_str), top, engine.profile());
+    let deadlocks = deadlocks(view, previous_at.as_ref().map(culprit_model::UtcInstant::as_str), top, profile);
 
     Ok(portable::compose(
         DigestComposeInput {
@@ -202,7 +191,7 @@ fn heaviest_queries(
     n: usize,
     profile: &Profile,
 ) -> culprit_model::error::Result<Vec<DigestTopQuery>> {
-    let s = &view.report.snapshot;
+    let s = &view.source.wire().snapshot;
     let Some(w) = &s.workload else { return Ok(Vec::new()) };
     let mut candidates = Vec::new();
     for (position, q) in crate::analysis::support::indexed_app_queries(s, profile) {
@@ -237,7 +226,7 @@ fn deadlocks(view: &DigestView<'_>, previous_at: Option<&str>, top: usize, profi
     });
     portable::projected_deadlocks(
         s.deadlocks.as_ref(),
-        view.report.snapshot.deadlocks.as_ref(),
+        view.source.wire().snapshot.deadlocks.as_ref(),
         missing_note.flatten(),
         previous_at,
         top,
@@ -327,16 +316,7 @@ mod tests {
             let report: &crate::Report = &r;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            crate::analysis::digest_in(
-                report,
-                None,
-                3,
-                5,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
+            crate::analysis::digest_in(&crate::ResolvedReport::resolve(report, &roster).unwrap(), None, 3, 5).unwrap()
         };
         let active = r.findings.iter().filter(|f| f.is_actionable()).count() as u32;
         assert_eq!(d.counts.active, active);
@@ -437,16 +417,7 @@ mod tests {
             let report: &crate::Report = &r;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            crate::analysis::digest_in(
-                report,
-                None,
-                3,
-                5,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
+            crate::analysis::digest_in(&crate::ResolvedReport::resolve(report, &roster).unwrap(), None, 3, 5).unwrap()
         };
         assert_eq!(d.top.len(), 3);
         assert_eq!(d.top[0].id, r.findings[a].id.as_str());
@@ -466,14 +437,11 @@ mod tests {
             let report: &crate::Report = &now;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
             crate::analysis::digest_in(
-                report,
-                Some(&before),
+                &crate::ResolvedReport::resolve(report, &roster).unwrap(),
+                Some(&crate::ResolvedReport::resolve(&before, &roster).unwrap()),
                 10,
                 5,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
         }
@@ -483,30 +451,18 @@ mod tests {
             let report: &crate::Report = &before;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            crate::analysis::digest_in(
-                report,
-                None,
-                3,
-                5,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
+            crate::analysis::digest_in(&crate::ResolvedReport::resolve(report, &roster).unwrap(), None, 3, 5).unwrap()
         };
         assert_eq!(previous.findings.len(), before.findings.iter().filter(|f| f.is_actionable()).count());
         let from_digest = {
             let report: &crate::Report = &now;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
             crate::analysis::digest_since_in(
-                report,
+                &crate::ResolvedReport::resolve(report, &roster).unwrap(),
                 &previous,
                 10,
                 5,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
         }
@@ -544,14 +500,11 @@ mod tests {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                         .unwrap();
-                let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 crate::analysis::digest_in(
-                    report,
-                    Some(&previous),
+                    &crate::ResolvedReport::resolve(report, &roster).unwrap(),
+                    Some(&crate::ResolvedReport::resolve(&previous, &roster).unwrap()),
                     10,
                     5,
-                    culprit_model::engine_access::EngineAccess::admitted(owner),
-                    crate::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
             };
@@ -562,30 +515,24 @@ mod tests {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                         .unwrap();
-                let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 crate::analysis::digest_since_in(
-                    report,
+                    &crate::ResolvedReport::resolve(report, &roster).unwrap(),
                     &{
                         let report: &crate::Report = &previous;
                         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(
                             &report.snapshot.server.engine,
                         ))
                         .unwrap();
-                        let owner = roster.require(&report.snapshot.server.engine).unwrap();
                         crate::analysis::digest_in(
-                            report,
+                            &crate::ResolvedReport::resolve(report, &roster).unwrap(),
                             None,
                             10,
                             5,
-                            culprit_model::engine_access::EngineAccess::admitted(owner),
-                            crate::CheckEngines::Admitted(&roster).plans(),
                         )
                         .unwrap()
                     },
                     10,
                     5,
-                    culprit_model::engine_access::EngineAccess::admitted(owner),
-                    crate::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
             };
@@ -603,14 +550,11 @@ mod tests {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&current.snapshot.server.engine))
                         .unwrap();
-                let owner = roster.require(&current.snapshot.server.engine).unwrap();
                 crate::analysis::digest_in(
-                    current,
-                    Some(&report()),
+                    &crate::ResolvedReport::resolve(current, &roster).unwrap(),
+                    Some(&crate::ResolvedReport::resolve(&report(), &roster).unwrap()),
                     10,
                     5,
-                    culprit_model::engine_access::EngineAccess::admitted(owner),
-                    crate::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
             }
@@ -657,14 +601,11 @@ mod tests {
             let report: &crate::Report = &current;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
             crate::analysis::digest_in(
-                report,
-                Some(&previous),
+                &crate::ResolvedReport::resolve(report, &roster).unwrap(),
+                Some(&crate::ResolvedReport::resolve(&previous, &roster).unwrap()),
                 10,
                 5,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
         };
@@ -674,16 +615,7 @@ mod tests {
             let report: &crate::Report = &previous;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            crate::analysis::digest_in(
-                report,
-                None,
-                10,
-                5,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
+            crate::analysis::digest_in(&crate::ResolvedReport::resolve(report, &roster).unwrap(), None, 10, 5).unwrap()
         };
         assert!(
             {
@@ -691,14 +623,11 @@ mod tests {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                         .unwrap();
-                let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 crate::analysis::digest_since_in(
-                    report,
+                    &crate::ResolvedReport::resolve(report, &roster).unwrap(),
                     &prior_digest,
                     10,
                     5,
-                    culprit_model::engine_access::EngineAccess::admitted(owner),
-                    crate::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
             }
@@ -715,14 +644,11 @@ mod tests {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                         .unwrap();
-                let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 crate::analysis::digest_in(
-                    report,
-                    Some(&another_parent),
+                    &crate::ResolvedReport::resolve(report, &roster).unwrap(),
+                    Some(&crate::ResolvedReport::resolve(&another_parent, &roster).unwrap()),
                     10,
                     5,
-                    culprit_model::engine_access::EngineAccess::admitted(owner),
-                    crate::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
             }
@@ -738,14 +664,11 @@ mod tests {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                         .unwrap();
-                let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 crate::analysis::digest_in(
-                    report,
-                    Some(&previous),
+                    &crate::ResolvedReport::resolve(report, &roster).unwrap(),
+                    Some(&crate::ResolvedReport::resolve(&previous, &roster).unwrap()),
                     10,
                     5,
-                    culprit_model::engine_access::EngineAccess::admitted(owner),
-                    crate::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
             }
@@ -777,16 +700,7 @@ mod tests {
             let report: &crate::Report = &r;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            crate::analysis::digest_in(
-                report,
-                None,
-                3,
-                2,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
+            crate::analysis::digest_in(&crate::ResolvedReport::resolve(report, &roster).unwrap(), None, 3, 2).unwrap()
         };
         assert_eq!(d.top_queries.len(), 2);
         assert!(d.top_queries[0].total_ms >= d.top_queries[1].total_ms);
@@ -826,16 +740,8 @@ mod tests {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                         .unwrap();
-                let owner = roster.require(&report.snapshot.server.engine).unwrap();
-                crate::analysis::digest_in(
-                    report,
-                    None,
-                    3,
-                    0,
-                    culprit_model::engine_access::EngineAccess::admitted(owner),
-                    crate::CheckEngines::Admitted(&roster).plans(),
-                )
-                .unwrap()
+                crate::analysis::digest_in(&crate::ResolvedReport::resolve(report, &roster).unwrap(), None, 3, 0)
+                    .unwrap()
             }
             .top_queries
             .is_empty()
@@ -849,28 +755,13 @@ mod tests {
             let report: &crate::Report = &r;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            crate::analysis::index_advice_in(
-                report,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
+            crate::analysis::index_advice_in(&crate::ResolvedReport::resolve(report, &roster).unwrap())
         };
         let d = {
             let report: &crate::Report = &r;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            crate::analysis::digest_in(
-                report,
-                None,
-                1,
-                5,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
+            crate::analysis::digest_in(&crate::ResolvedReport::resolve(report, &roster).unwrap(), None, 1, 5).unwrap()
         }
         .index_advice
         .expect("advice");
@@ -924,16 +815,7 @@ mod tests {
             let report: &crate::Report = &report;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            crate::analysis::digest_in(
-                report,
-                None,
-                10,
-                5,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
+            crate::analysis::digest_in(&crate::ResolvedReport::resolve(report, &roster).unwrap(), None, 10, 5).unwrap()
         }
         .index_advice
         .expect("advice");
@@ -961,16 +843,7 @@ mod tests {
             let report: &crate::Report = &report;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            crate::analysis::digest_in(
-                report,
-                None,
-                10,
-                5,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
+            crate::analysis::digest_in(&crate::ResolvedReport::resolve(report, &roster).unwrap(), None, 10, 5).unwrap()
         }
         .index_advice
         .unwrap();
@@ -1062,16 +935,7 @@ mod tests {
             let report: &crate::Report = &r;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            crate::analysis::digest_in(
-                report,
-                None,
-                5,
-                5,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
+            crate::analysis::digest_in(&crate::ResolvedReport::resolve(report, &roster).unwrap(), None, 5, 5).unwrap()
         }
         .deadlocks
         .expect("deadlocks");
@@ -1093,16 +957,7 @@ mod tests {
             let report: &crate::Report = &r;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            crate::analysis::digest_in(
-                report,
-                None,
-                5,
-                5,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
+            crate::analysis::digest_in(&crate::ResolvedReport::resolve(report, &roster).unwrap(), None, 5, 5).unwrap()
         };
         previous.taken_at = "2026-10-11T10:00:00Z".into();
         assert_eq!(
@@ -1111,14 +966,11 @@ mod tests {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                         .unwrap();
-                let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 crate::analysis::digest_since_in(
-                    report,
+                    &crate::ResolvedReport::resolve(report, &roster).unwrap(),
                     &previous,
                     5,
                     5,
-                    culprit_model::engine_access::EngineAccess::admitted(owner),
-                    crate::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
             }
@@ -1134,16 +986,8 @@ mod tests {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                         .unwrap();
-                let owner = roster.require(&report.snapshot.server.engine).unwrap();
-                crate::analysis::digest_in(
-                    report,
-                    None,
-                    1,
-                    5,
-                    culprit_model::engine_access::EngineAccess::admitted(owner),
-                    crate::CheckEngines::Admitted(&roster).plans(),
-                )
-                .unwrap()
+                crate::analysis::digest_in(&crate::ResolvedReport::resolve(report, &roster).unwrap(), None, 1, 5)
+                    .unwrap()
             }
             .deadlocks
             .expect("deadlocks")
@@ -1167,16 +1011,7 @@ mod tests {
             let report: &crate::Report = &r;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            crate::analysis::digest_in(
-                report,
-                None,
-                5,
-                5,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
+            crate::analysis::digest_in(&crate::ResolvedReport::resolve(report, &roster).unwrap(), None, 5, 5).unwrap()
         }
         .deadlocks
         .expect("deadlocks");
@@ -1191,16 +1026,7 @@ mod tests {
             let report: &crate::Report = &r;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            crate::analysis::digest_in(
-                report,
-                None,
-                5,
-                5,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
+            crate::analysis::digest_in(&crate::ResolvedReport::resolve(report, &roster).unwrap(), None, 5, 5).unwrap()
         }
         .deadlocks
         .expect("deadlocks");
@@ -1213,16 +1039,8 @@ mod tests {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                         .unwrap();
-                let owner = roster.require(&report.snapshot.server.engine).unwrap();
-                crate::analysis::digest_in(
-                    report,
-                    None,
-                    5,
-                    5,
-                    culprit_model::engine_access::EngineAccess::admitted(owner),
-                    crate::CheckEngines::Admitted(&roster).plans(),
-                )
-                .unwrap()
+                crate::analysis::digest_in(&crate::ResolvedReport::resolve(report, &roster).unwrap(), None, 5, 5)
+                    .unwrap()
             }
             .deadlocks
             .expect("deadlocks")
@@ -1252,14 +1070,11 @@ mod tests {
             let report: &crate::Report = &now;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
             crate::analysis::digest_in(
-                report,
-                Some(&before),
+                &crate::ResolvedReport::resolve(report, &roster).unwrap(),
+                Some(&crate::ResolvedReport::resolve(&before, &roster).unwrap()),
                 10,
                 5,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
         }
@@ -1285,16 +1100,7 @@ mod tests {
             let report: &crate::Report = &before;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            crate::analysis::digest_in(
-                report,
-                None,
-                100,
-                0,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
+            crate::analysis::digest_in(&crate::ResolvedReport::resolve(report, &roster).unwrap(), None, 100, 0).unwrap()
         };
         assert_eq!(previous.findings[0].check, "team:policy");
         let mut after = before.clone();
@@ -1321,14 +1127,11 @@ mod tests {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                         .unwrap();
-                let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 crate::analysis::digest_since_in(
-                    report,
+                    &crate::ResolvedReport::resolve(report, &roster).unwrap(),
                     &previous,
                     100,
                     0,
-                    culprit_model::engine_access::EngineAccess::admitted(owner),
-                    crate::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
             }
@@ -1345,14 +1148,11 @@ mod tests {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                         .unwrap();
-                let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 crate::analysis::digest_since_in(
-                    report,
+                    &crate::ResolvedReport::resolve(report, &roster).unwrap(),
                     &previous,
                     100,
                     0,
-                    culprit_model::engine_access::EngineAccess::admitted(owner),
-                    crate::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
             }

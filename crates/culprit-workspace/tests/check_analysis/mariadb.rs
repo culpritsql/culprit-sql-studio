@@ -63,13 +63,7 @@ fn findings_use_mariadb_words_and_syntax() {
         let report: &culprit_core::Report = &report;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::index_advice_in(
-            report,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        culprit_core::analysis::index_advice_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
     };
     assert!(advice.notes.iter().any(|n| n.starts_with("MariaDB doesn't record missing-index requests")));
 }

@@ -47,13 +47,7 @@ fn unavailable_index_usage_never_claims_a_counter_period() {
             };
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            culprit_core::analysis::index_advice_in(
-                report,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                culprit_core::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
+            culprit_core::analysis::index_advice_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
         };
         assert!(advice.counters.is_empty(), "{name}: {}", advice.counters);
     }
@@ -97,13 +91,7 @@ fn postgres_tables_read_in_full_are_flagged_and_advised() {
         let report: &culprit_core::Report = &report;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::index_advice_in(
-            report,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        culprit_core::analysis::index_advice_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
     };
     let table =
         advice.tables.iter().find(|t| t.kind == TableAdviceKind::ScanHeavy && t.table == "audit_log").expect("advised");
@@ -154,13 +142,7 @@ fn the_advisor_lists_a_table_read_in_full_only_with_its_finding() {
         let report: &culprit_core::Report = &report;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::index_advice_in(
-            report,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        culprit_core::analysis::index_advice_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
     };
     let table =
         advice.tables.iter().find(|t| t.kind == TableAdviceKind::ScanHeavy && t.table == "events").expect("listed");
@@ -182,13 +164,7 @@ fn the_advisor_lists_a_table_read_in_full_only_with_its_finding() {
             let report: &culprit_core::Report = &report;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            culprit_core::analysis::index_advice_in(
-                report,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                culprit_core::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
+            culprit_core::analysis::index_advice_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
         }
         .tables
         .iter()
@@ -280,13 +256,7 @@ fn overlapping_and_over_indexed_tables_on_every_engine() {
             let report: &culprit_core::Report = &report;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            culprit_core::analysis::index_advice_in(
-                report,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                culprit_core::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
+            culprit_core::analysis::index_advice_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
         };
         assert!(
             advice.cleanups.iter().any(|c| c.kind == CleanupKind::Overlap
@@ -853,13 +823,7 @@ fn a_missing_index_names_the_query_that_asked_for_it() {
         let report: &culprit_core::Report = &report;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::index_advice_in(
-            report,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        culprit_core::analysis::index_advice_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
     };
     let c = advice.candidates.iter().find(|c| c.table == "support_tickets" && c.keys.len() == 2).expect("to create");
     assert_eq!(c.queries.iter().map(|q| q.id.as_str()).collect::<Vec<_>>(), ["4242"]);
@@ -919,13 +883,7 @@ fn a_filtered_index_missed_through_a_parameter_is_a_rewrite_not_a_new_index() {
         let report: &culprit_core::Report = &report;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::index_advice_in(
-            report,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        culprit_core::analysis::index_advice_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
     };
     assert!(!advice.candidates.iter().any(|c| c.table == "support_tickets" && c.keys.len() == 2));
 
@@ -1018,13 +976,7 @@ fn a_filtered_index_that_only_partly_serves_the_request_leaves_a_filtered_index_
         let report: &culprit_core::Report = &report;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::index_advice_in(
-            report,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        culprit_core::analysis::index_advice_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
     };
     let c = advice.candidates.iter().find(|c| c.finding_id.as_deref() == Some(id)).expect("to create");
     assert_eq!(c.keys, ["priority", "customer_id", "due_at"]);
@@ -1038,16 +990,8 @@ fn a_filtered_index_that_only_partly_serves_the_request_leaves_a_filtered_index_
         let report: &culprit_core::Report = &report;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::digest_in(
-            report,
-            None,
-            10,
-            5,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        culprit_core::analysis::digest_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap(), None, 10, 5)
+            .unwrap()
     };
     let create = digest.index_advice.unwrap().create;
     let listed = create.iter().find(|c| c.finding.as_deref() == Some(id)).expect("in the digest");
@@ -1226,13 +1170,7 @@ fn a_request_one_column_past_an_existing_index_widens_it() {
         let report: &culprit_core::Report = &report;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::index_advice_in(
-            report,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        culprit_core::analysis::index_advice_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
     };
     let c = advice.candidates.iter().find(|c| c.finding_id.as_deref() == Some(id)).expect("advised");
     assert_eq!(c.widens.as_deref(), Some("ix_support_tickets_priority_customer"));
@@ -1341,13 +1279,7 @@ fn a_table_too_small_for_an_index_gets_none() {
             let report: &culprit_core::Report = &report;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            culprit_core::analysis::index_advice_in(
-                report,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                culprit_core::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
+            culprit_core::analysis::index_advice_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
         }
         .candidates
         .iter()
@@ -1434,13 +1366,7 @@ fn a_widen_is_verified_on_the_index_it_rebuilds() {
         let report: &culprit_core::Report = &report;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::index_advice_in(
-            report,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        culprit_core::analysis::index_advice_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
     };
     let c = advice.candidates.iter().find(|c| c.widens.as_deref() == Some("ix_support_tickets_open")).expect("advised");
     assert!(

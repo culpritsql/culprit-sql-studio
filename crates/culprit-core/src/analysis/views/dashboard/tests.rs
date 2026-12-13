@@ -113,13 +113,7 @@ fn capability_actions_are_facts_and_their_sentences_stay_intact() {
         let report: &crate::Report = &report;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        crate::analysis::dashboard_in(
-            report,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        crate::analysis::dashboard_in(&crate::ResolvedReport::resolve(report, &roster).unwrap())
     };
     let tile = dashboard.tile(TileKey::Statistics).unwrap();
     assert_eq!(
@@ -142,13 +136,7 @@ fn capability_actions_are_facts_and_their_sentences_stay_intact() {
             };
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            crate::analysis::dashboard_in(
-                report,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
+            crate::analysis::dashboard_in(&crate::ResolvedReport::resolve(report, &roster).unwrap())
         }
         .tile(TileKey::Statistics)
         .unwrap()
@@ -331,14 +319,13 @@ fn admitted_dashboard_and_digest_match_saved_entry_output() {
     };
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     let owner = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
-    let access = culprit_model::engine_access::EngineAccess::admitted(owner);
-    let plans = crate::CheckEngines::Admitted(&roster).plans();
-    let admitted = dashboard_in(&report, access, plans).unwrap();
+    let source = crate::ResolvedReport::resolve(&report, &roster).unwrap();
+    let admitted = dashboard_in(&source);
     assert_eq!(
         culprit_model::plan::digest(&serde_json::to_vec(&admitted).unwrap()),
         "839560f97a8d169bb5de71acef6bb9220f68c9dde67f537c02f0186f61bfa19b"
     );
-    let admitted = crate::analysis::digest_in(&report, None, 5, 5, access, plans).unwrap();
+    let admitted = crate::analysis::digest_in(&source, None, 5, 5).unwrap();
     assert_eq!(
         culprit_model::plan::digest(&serde_json::to_vec(&admitted).unwrap()),
         "2705e68daef2f129f286474c3837bdf39825e495bf3c39399ef5819db28d44b8"
@@ -358,17 +345,15 @@ fn admitted_clickhouse_dashboard_distinguishes_empty_replication_from_unreadable
         serde_json::from_str(include_str!("../../../../../../fixtures/clickhouse-demo.json")).unwrap();
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::CLICKHOUSE]).unwrap();
     let engine = roster.require(&culprit_portable_roster::engine_ids::CLICKHOUSE).unwrap();
-    let access = culprit_model::engine_access::EngineAccess::admitted(engine);
-    let plans = crate::CheckEngines::Admitted(&roster).plans();
     let mut report = crate::analysis::analyze_admitted(snapshot, &[], &roster, engine).unwrap();
-    let dashboard = dashboard_in(&report, access, plans).unwrap();
+    let dashboard = dashboard_in(&crate::ResolvedReport::resolve(&report, &roster).unwrap());
     let replication = dashboard.tiles.iter().find(|tile| tile.key == TileKey::Replication).unwrap();
     assert_eq!(replication.status, TileStatus::Info);
     assert_eq!(replication.takeaway, t!("provider.clickhouse.replication.empty"));
 
     report.snapshot.sources.iter_mut().find(|source| source.source == "system.replicas").unwrap().state =
         culprit_model::coverage::SourceState::Unavailable;
-    let dashboard = dashboard_in(&report, access, plans).unwrap();
+    let dashboard = dashboard_in(&crate::ResolvedReport::resolve(&report, &roster).unwrap());
     let replication = dashboard.tiles.iter().find(|tile| tile.key == TileKey::Replication).unwrap();
     assert_eq!(replication.status, TileStatus::Unavailable);
     assert_eq!(
@@ -387,8 +372,6 @@ fn query_store_capacity_warning_requires_the_settings_owner() {
     for (id, warns) in [(MSSQL, true), (POSTGRES, false)] {
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
         let owner = roster.require(&id).unwrap();
-        let access = culprit_model::engine_access::EngineAccess::admitted(owner);
-        let plans = crate::CheckEngines::Admitted(&roster).plans();
         let snapshot = crate::analysis::waits::snapshot_with(id);
         let mut report = crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
         report.findings.clear();
@@ -402,7 +385,7 @@ fn query_store_capacity_warning_requires_the_settings_owner() {
                 scope: "database".into(),
             })
             .collect();
-        let dashboard = dashboard_in(&report, access, plans).unwrap();
+        let dashboard = dashboard_in(&crate::ResolvedReport::resolve(&report, &roster).unwrap());
         let statistics = dashboard.tiles.iter().find(|tile| tile.key == TileKey::Statistics).unwrap();
         assert_eq!(statistics.takeaway == warning, warns, "{}", report.snapshot.server.product);
     }
@@ -457,15 +440,15 @@ fn refused_plan_dashboard_tile_matches_missing_plan() {
         reason: Some(culprit_model::LocalizedText::raw("Catalog unavailable")),
     });
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
-    let access = culprit_model::engine_access::EngineAccess::admitted(
-        roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
-    );
+    assert!(crate::ResolvedReport::resolve(&r, &roster).is_err());
+    let all = culprit_portable_roster::builtin_roster();
     let plans = crate::CheckEngines::Admitted(&roster).plans();
     let queries = r.snapshot.queries();
     assert!(crate::analysis::support::check_query_plan(&queries[0], Some(plans)).is_some());
     assert!(crate::analysis::support::check_query_plan(&queries[1], Some(plans)).is_none());
     let tile = |r: &Report| {
-        let d = dashboard_in(r, access, plans).unwrap();
+        let admitted = crate::ResolvedReport::resolve(r, &all).unwrap();
+        let d = super::dashboard_with_plans(&admitted, plans);
         let plans = d.tiles.iter().find(|tile| tile.key == TileKey::Plans).unwrap();
         let stats = d.tile(TileKey::Statistics).unwrap();
         assert_eq!(stats.metric("plans").unwrap().value, Some(1.0));

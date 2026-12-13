@@ -10,7 +10,7 @@ use crate::{
     deadlocks,
     reporting::Reports,
 };
-use culprit_core::{CheckEngines, LiveState, Report, ResolvedSnapshot, SessionActionRequest, engines::PlanView};
+use culprit_core::{LiveState, Report, ResolvedSnapshot, SessionActionRequest, engines::PlanView};
 use culprit_model::{
     PlanPolicy, SessionAction,
     deadlock::DeadlockReport,
@@ -226,7 +226,7 @@ impl Execution<'_> {
                 return Err(crate::store::connection_not_found(name));
             };
             let report = self.reports.latest(name, options)?.ok_or_else(|| crate::reporting::no_saved_report(name))?;
-            let mut dashboard = crate::dashboard_report_in(&crate::resolve_report(&report, self.reports.roster)?)?;
+            let mut dashboard = crate::dashboard_report_in(&crate::resolve_report(&report, self.reports.roster)?);
             dashboard.connection = name.into();
             return Ok((dashboard, None));
         };
@@ -1205,11 +1205,9 @@ fn saved_dashboard(
             },
         )?;
     let engine = reports.roster.require(&route.stored.engine)?;
-    let mut dashboard = culprit_core::analysis::dashboard_in(
-        &report,
-        EngineAccess::admitted(engine),
-        CheckEngines::Admitted(reports.roster).plans(),
-    )?;
+    EngineAccess::admitted(engine).require_owner(&report.snapshot.server.engine)?;
+    let admitted = crate::resolve_report(&report, reports.roster)?;
+    let mut dashboard = crate::dashboard_report_in(&admitted);
     dashboard.connection = route.name.clone();
     let identities = crate::presentation::dashboard::DashboardIdentities::from_report(&report);
     Ok(PreparedDashboard { engine, dashboard, identities })

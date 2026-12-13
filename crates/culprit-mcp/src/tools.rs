@@ -1275,7 +1275,7 @@ impl CulpritMcp {
                 let source = self.start_agent_read(&connections, &a.connection)?;
                 let report = self.report_for(&source, &a.connection, None, None)?;
                 let admitted = culprit_workspace::resolve_report(&report, self.roster())?;
-                let mut advice = culprit_workspace::index_advice_in(&admitted)?;
+                let mut advice = culprit_workspace::index_advice_in(&admitted);
                 let masker = IdentityMasker::for_report(&report);
                 let policy = self.publication_sql(&source, &a.connection)?;
                 culprit_workspace::presentation::disclosure::index_advice(

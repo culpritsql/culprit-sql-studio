@@ -165,14 +165,11 @@ fn explicit_information_stays_visible_without_an_opportunity_or_digest_alert() {
         let report: &culprit_core::Report = &r;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::digest_in(
-            report,
+            &culprit_core::ResolvedReport::resolve(report, &roster).unwrap(),
             None,
             100,
             10,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
     };
@@ -417,13 +414,9 @@ fn an_old_index_request_is_context_even_when_its_query_still_runs() {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                         .unwrap();
-                let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 culprit_core::analysis::index_advice_in(
-                    report,
-                    culprit_model::engine_access::EngineAccess::admitted(owner),
-                    culprit_core::CheckEngines::Admitted(&roster).plans(),
+                    &culprit_core::ResolvedReport::resolve(report, &roster).unwrap(),
                 )
-                .unwrap()
             }
             .candidates
             .iter()
@@ -455,14 +448,11 @@ fn a_digest_cannot_call_missing_cumulative_evidence_fixed() {
         let report: &culprit_core::Report = &before;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::digest_in(
-            report,
+            &culprit_core::ResolvedReport::resolve(report, &roster).unwrap(),
             None,
             100,
             0,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
     };
@@ -470,14 +460,11 @@ fn a_digest_cannot_call_missing_cumulative_evidence_fixed() {
         let report: &culprit_core::Report = &after;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::digest_since_in(
-            report,
+            &culprit_core::ResolvedReport::resolve(report, &roster).unwrap(),
             &previous,
             100,
             0,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
     };

@@ -3997,14 +3997,11 @@ fn a_single_recovered_plan_verifies_against_the_retained_baseline() {
         let report: &culprit_core::Report = &before;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::digest_in(
-            report,
+            &culprit_core::ResolvedReport::resolve(report, &roster).unwrap(),
             None,
             100,
             0,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
     };
@@ -4032,14 +4029,11 @@ fn a_single_recovered_plan_verifies_against_the_retained_baseline() {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                         .unwrap();
-                let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 culprit_core::analysis::digest_in(
-                    report,
-                    Some(&before),
+                    &culprit_core::ResolvedReport::resolve(report, &roster).unwrap(),
+                    Some(&culprit_core::ResolvedReport::resolve(&before, &roster).unwrap()),
                     100,
                     0,
-                    culprit_model::engine_access::EngineAccess::admitted(owner),
-                    culprit_core::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
             }
@@ -4050,14 +4044,11 @@ fn a_single_recovered_plan_verifies_against_the_retained_baseline() {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                         .unwrap();
-                let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 culprit_core::analysis::digest_since_in(
-                    report,
+                    &culprit_core::ResolvedReport::resolve(report, &roster).unwrap(),
                     &previous,
                     100,
                     0,
-                    culprit_model::engine_access::EngineAccess::admitted(owner),
-                    culprit_core::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
             }
@@ -4081,14 +4072,11 @@ fn a_single_recovered_plan_verifies_against_the_retained_baseline() {
                     let roster =
                         culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                             .unwrap();
-                    let owner = roster.require(&report.snapshot.server.engine).unwrap();
                     culprit_core::analysis::digest_since_in(
-                        report,
+                        &culprit_core::ResolvedReport::resolve(report, &roster).unwrap(),
                         &previous,
                         100,
                         0,
-                        culprit_model::engine_access::EngineAccess::admitted(owner),
-                        culprit_core::CheckEngines::Admitted(&roster).plans(),
                     )
                     .unwrap()
                 }

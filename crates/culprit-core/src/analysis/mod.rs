@@ -61,7 +61,7 @@ pub use advisor::index_advice_in;
 pub use brief::{
     agent_brief_in, finding_step_in, finding_step_share_in, gone_after_rescan, metric_text, metric_text_in, query_share,
 };
-pub use dashboard::{dashboard_in, dashboard_with_policies};
+pub use dashboard::dashboard_in;
 pub use digest::{DigestView, digest_in, digest_since_in};
 pub use drift::{drift_in, drift_with_policies};
 pub use pipeline::{Pipeline, Prepare, PrepareContext, Refine};
@@ -196,12 +196,12 @@ mod tests {
             let plans = CheckEngines::Admitted(&roster).plans();
             let report = analyze_admitted(snapshot, &[], &roster, owner).unwrap();
             assert_eq!(report.snapshot.server.engine, engine);
-            let _ = dashboard_in(&report, access, plans).unwrap();
-            let _ = index_advice_in(&report, access, plans).unwrap();
+            let admitted = ResolvedReport::resolve(&report, &roster).unwrap();
+            let _ = dashboard_in(&admitted);
+            let _ = index_advice_in(&admitted);
             let _ = waits::explain_in(&report.snapshot, access);
-            let _ = digest_in(&report, None, 5, 5, access, plans).unwrap();
+            let _ = digest_in(&admitted, None, 5, 5).unwrap();
             if let Some(finding) = report.findings.first() {
-                let admitted = ResolvedReport::resolve(&report, &roster).unwrap();
                 let _ = agent_brief_in(&admitted, finding).unwrap();
             }
             let _ = lint_sql_in(
