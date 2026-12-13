@@ -1,16 +1,11 @@
 //! Core fixture tests for portable query refinement rules in `culprit_checks::refine::queries`.
 
-use super::{Finding, PolicyRule, RefineFixture, Severity, SubjectKind, support, with_context};
+use super::{Finding, RefineFixture, Severity, SubjectKind, support, with_context};
 use crate::SnapshotDraft as Snapshot;
-use culprit_checks::refine::RefinePolicy;
+pub(super) use culprit_checks::refine::RefinePolicy::Queries as Rule;
 pub(super) use culprit_checks::refine::queries::{Policy, add_metrics};
 use culprit_model::finding::{FindingPlanChange, FindingRole};
 use culprit_model::key;
-
-#[allow(non_snake_case)]
-pub(super) fn Rule(policy: Policy) -> PolicyRule {
-    PolicyRule(RefinePolicy::Queries(policy))
-}
 
 fn timeline(
     s: &Snapshot,

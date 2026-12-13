@@ -1,18 +1,15 @@
 //! Core adapter binding `SnapshotDraft` and native proofs to `culprit_checks::refine`.
 
-use std::sync::Arc;
-
 use crate::{Finding, FindingFacts, QueryStat, SnapshotDraft as Snapshot};
 use culprit_check_kit::evidence::{self, complete_workload};
 use culprit_check_kit::maintenance::RetentionSlotProof;
 use culprit_checks::refine::{
-    BUILTIN_POLICIES, PortableFacts, RefinableFinding, RefineContext, RefineHost, RefinePolicy, RefineQueryCosts,
-    RefineSnapshot, RefineTable, RefinementInputs,
+    PortableFacts, RefinableFinding, RefineContext, RefineHost, RefineQueryCosts, RefineSnapshot, RefineTable,
+    RefinementInputs,
 };
 #[cfg(test)]
 use culprit_model::finding::{FindingCause, SubjectKind};
 
-use crate::analysis::pipeline::Refine;
 use crate::analysis::support;
 
 #[cfg(test)]
@@ -201,26 +198,8 @@ pub(super) fn with_context<R>(
     f(&cx)
 }
 
-pub(super) struct PolicyRule(pub(super) RefinePolicy);
-
-impl Refine for PolicyRule {
-    fn name(&self) -> &str {
-        self.0.label()
-    }
-
-    fn refine_traced_in(
-        &self,
-        s: &Snapshot,
-        findings: &mut Vec<Finding>,
-        engine: culprit_model::engine_access::EngineAccess,
-        engines: crate::CheckEngines<'_>,
-    ) -> Vec<culprit_model::refinement::RefinementDecision> {
-        with_context(s, engine.profile(), Some(engine), Some(engines.plans()), |cx| self.0.apply(cx, findings))
-    }
-}
-
 #[cfg(test)]
-trait RefineFixture: Refine {
+trait RefineFixture {
     fn refine_fixture(&self, snapshot: &Snapshot, findings: &mut Vec<Finding>) {
         self.refine_fixture_traced(snapshot, findings);
     }
@@ -229,24 +208,22 @@ trait RefineFixture: Refine {
         &self,
         snapshot: &Snapshot,
         findings: &mut Vec<Finding>,
-    ) -> Vec<culprit_model::refinement::RefinementDecision> {
-        let roster = culprit_portable_roster::builtin_roster();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        self.refine_traced_in(
-            snapshot,
-            findings,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster),
-        )
-    }
+    ) -> Vec<culprit_model::refinement::RefinementDecision>;
 }
 
 #[cfg(test)]
-impl<T: Refine + ?Sized> RefineFixture for T {}
-
-/// The built-in rules, in the order they run.
-pub(crate) fn rules() -> Vec<Arc<dyn Refine>> {
-    BUILTIN_POLICIES.iter().map(|&policy| Arc::new(PolicyRule(policy)) as Arc<dyn Refine>).collect()
+impl RefineFixture for culprit_checks::refine::RefinePolicy {
+    fn refine_fixture_traced(
+        &self,
+        snapshot: &Snapshot,
+        findings: &mut Vec<Finding>,
+    ) -> Vec<culprit_model::refinement::RefinementDecision> {
+        let roster = culprit_portable_roster::builtin_roster();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        let engine = culprit_model::engine_access::EngineAccess::admitted(owner);
+        let plans = crate::CheckEngines::Admitted(&roster).plans();
+        with_context(snapshot, engine.profile(), Some(engine), Some(plans), |cx| self.apply(cx, findings))
+    }
 }
 
 pub(crate) fn query_stopped<'q>(snapshot: &Snapshot, q: &'q QueryStat) -> Option<(f64, &'q str)> {
@@ -314,13 +291,8 @@ mod merge {
 
 #[cfg(test)]
 mod writes {
-    use super::{PolicyRule, RefinePolicy};
+    pub(super) use culprit_checks::refine::RefinePolicy::Writes as Rule;
     pub(super) use culprit_checks::refine::writes::Policy;
-
-    #[allow(non_snake_case)]
-    pub(super) fn Rule(policy: Policy) -> PolicyRule {
-        PolicyRule(RefinePolicy::Writes(policy))
-    }
 }
 
 #[cfg(test)]

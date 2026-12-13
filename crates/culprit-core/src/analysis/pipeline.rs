@@ -28,6 +28,7 @@ use culprit_checks::pipeline::{
     MeasurementDecision, apply_check_evidence, evaluate_measurement_context, finalize_and_rank_findings,
     finalize_check_assessments, invalidate_inflated_lock_waits, missing_capabilities_assessment, prepare_index_state,
 };
+use culprit_checks::refine::{BUILTIN_POLICIES, refine_all};
 use culprit_model::t;
 
 mod configured_log_rates;
@@ -223,7 +224,7 @@ fn lock_time_that_counts_the_run(snapshot: &mut Snapshot, engine: culprit_model:
 pub struct Pipeline {
     prepare: Vec<Arc<dyn Prepare>>,
     checks: Vec<RegisteredCheck>,
-    refine: Vec<Arc<dyn Refine>>,
+    refine_extensions: Vec<Arc<dyn Refine>>,
     extensions: Vec<culprit_model::analysis_provenance::AnalysisExtension>,
     policies: Option<Arc<culprit_check_kit::engine_policy::AnalysisPolicies>>,
 }
@@ -234,7 +235,7 @@ impl Pipeline {
         Pipeline {
             prepare: preparation(),
             checks: crate::analysis::all(),
-            refine: crate::analysis::refine::rules(),
+            refine_extensions: Vec::new(),
             extensions: Vec::new(),
             policies: None,
         }
@@ -290,7 +291,7 @@ impl Pipeline {
             id: rule.name().into(),
             version: rule.version().map(str::to_string),
         });
-        self.refine.push(rule);
+        self.refine_extensions.push(rule);
         self
     }
 
@@ -363,7 +364,11 @@ impl Pipeline {
             pipeline: culprit_model::analysis_provenance::PipelineProvenance {
                 prepare: self.prepare.iter().map(|s| s.name().into()).collect(),
                 checks: Vec::new(),
-                refine: self.refine.iter().map(|r| r.name().into()).collect(),
+                refine: BUILTIN_POLICIES
+                    .iter()
+                    .map(|policy| policy.label().to_owned())
+                    .chain(self.refine_extensions.iter().map(|rule| rule.name().to_owned()))
+                    .collect(),
             },
             extensions: self.extensions.clone(),
             origin: culprit_model::analysis_provenance::AnalysisOrigin::Snapshot,
@@ -438,8 +443,14 @@ impl Pipeline {
             roster.admit_value(&emitted)?;
             findings.extend(emitted);
         }
-        let mut refinement = Vec::new();
-        for rule in &self.refine {
+        let mut refinement = crate::analysis::refine::with_context(
+            &snapshot,
+            engine.profile(),
+            Some(engine),
+            Some(engines.plans()),
+            |cx| refine_all(cx, &mut findings, roster),
+        )?;
+        for rule in &self.refine_extensions {
             let decisions = rule.refine_traced_in(&snapshot, &mut findings, engine, engines);
             roster.admit_value(&(&findings, &decisions))?;
             refinement.extend(decisions);

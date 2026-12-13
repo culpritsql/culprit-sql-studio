@@ -88,10 +88,22 @@ fn excluded_check_and_refine_output_stop_before_the_next_consumer() {
         serde_json::to_value(roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap_err()).unwrap();
     let engines = CheckEngines::Admitted(&roster);
 
+    let observed = Arc::new(AtomicBool::new(false));
+    let admitted = Pipeline::builtin()
+        .without_checks()
+        .with_check_in(Arc::new(FixedFinding(report.findings[0].clone())), engines)
+        .with_refine(Arc::new(Observe(observed.clone())))
+        .run_admitted(report.snapshot.clone(), &roster, owner)
+        .unwrap();
+    assert!(observed.load(Ordering::Relaxed));
+    let provenance = admitted.provenance.as_ref().unwrap();
+    let mut labels: Vec<_> = culprit_checks::refine::BUILTIN_POLICIES.iter().map(|policy| policy.label()).collect();
+    labels.push("observe callback output");
+    assert_eq!(provenance.pipeline.refine, labels);
+
     for from_check in [true, false] {
         let observed = Arc::new(AtomicBool::new(false));
         let mut pipeline = Pipeline::builtin().without_checks();
-        pipeline.refine.clear();
         let mut finding = report.findings[0].clone();
         if from_check {
             finding.facts.statement_grant = Some(grant_reference());

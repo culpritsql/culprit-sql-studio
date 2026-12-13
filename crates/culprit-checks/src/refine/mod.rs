@@ -722,13 +722,15 @@ impl RefinePolicy {
     }
 }
 
-/// Run every built-in refinement policy in canonical order and return the full trace.
+/// Run the built-in policies over one immutable set of observations. Each rule's findings
+/// and decisions must be admitted together before the next rule can consume them.
 pub fn refine_all<F, P, C, V, W, Tb>(
     cx: &RefineContext<'_, F, P, C, V, W, Tb>,
     findings: &mut Vec<F>,
-) -> Vec<RefinementDecision>
+    roster: &culprit_model::Roster,
+) -> culprit_model::Result<Vec<RefinementDecision>>
 where
-    F: RefinableFinding,
+    F: RefinableFinding + culprit_model::EngineOwners<culprit_model::EngineId>,
     P: RefinePlan,
     C: RefineQueryCosts,
     V: RefinePlanVariant,
@@ -736,9 +738,11 @@ where
 {
     let mut trace = Vec::new();
     for &policy in BUILTIN_POLICIES {
-        trace.extend(policy.apply(cx, findings));
+        let decisions = policy.apply(cx, findings);
+        roster.admit_value(&(&*findings, &decisions))?;
+        trace.extend(decisions);
     }
-    trace
+    Ok(trace)
 }
 
 /// Findings that do not explain elapsed time: observed runtime differences measure statement populations without

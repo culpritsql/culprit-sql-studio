@@ -1,14 +1,9 @@
 //! Core fixture tests for portable presentation refinement rules in `culprit_checks::refine::presentation`.
 
-use super::{Finding, PolicyRule, RefineFixture};
+use super::{Finding, RefineFixture};
 use crate::SnapshotDraft as Snapshot;
-use culprit_checks::refine::RefinePolicy;
+use culprit_checks::refine::RefinePolicy::Presentation as Rule;
 use culprit_checks::refine::presentation::Policy;
-
-#[allow(non_snake_case)]
-fn Rule(policy: Policy) -> PolicyRule {
-    PolicyRule(RefinePolicy::Presentation(policy))
-}
 
 pub(super) fn caveats_repeat_nothing(s: &Snapshot, findings: &mut Vec<Finding>) {
     Rule(Policy::Caveats).refine_fixture(s, findings);
