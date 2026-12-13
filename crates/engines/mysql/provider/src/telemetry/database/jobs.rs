@@ -1,5 +1,6 @@
 use super::*;
 use crate::{native::scheduled_events::test_support::*, read::test_support::Read};
+use culprit_mysql_knowledge::{jobs::event_budget as bounded_budget, reads::capture::database::ScheduledEvents};
 use culprit_protocol::{CollectionReadFields, CollectionStop, TelemetryStream};
 use culprit_read::FrozenStream;
 
@@ -21,10 +22,11 @@ pub(crate) fn connector() -> std::sync::Arc<Connector> {
 fn budget() -> CollectionBudget {
     bounded_budget(&CollectionBudget { page_rows: 1, ..Default::default() })
 }
-fn reader() -> Reader<Read> {
+fn reader() -> Reader<Read, ScheduledEvents> {
     let mut rows = replies(vec![event("first"), event("second")]);
     rows.extend(context("2026-11-20T12:00:03Z"));
     Reader {
+        query: ScheduledEvents,
         io: Read::with(rows).with_query_budget(budget().max_queries, 7).with_native_phases(),
         connector: connector(),
         context: None,
@@ -33,7 +35,7 @@ fn reader() -> Reader<Read> {
 }
 #[tokio::test]
 async fn actual_event_source_constructor_is_idle_and_frozen_pages_keep_one_original_native_owner() {
-    let mut original = source(connector(), &budget());
+    let mut original = source(connector(), ScheduledEvents, &budget());
     assert_eq!(original.query_count(), 0);
     assert_eq!(original.close().await, SourceShutdown::Quiescent);
     let mut reader = reader();

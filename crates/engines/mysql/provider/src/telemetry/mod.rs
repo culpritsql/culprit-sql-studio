@@ -3,7 +3,12 @@ mod activity;
 mod blocking;
 #[cfg(feature = "native-test-support")]
 pub use blocking::acquire_blocking_fixture;
-mod events;
+mod database;
+use culprit_mysql_knowledge::reads::capture::{
+    database::ScheduledEvents, events::DeadlockHistory, runtime_distributions::RuntimeDistributions,
+};
+#[cfg(test)]
+use culprit_mysql_knowledge::reads::capture::{events, runtime_distributions};
 mod instance;
 #[cfg(test)]
 mod native_tests;
@@ -12,22 +17,21 @@ use culprit_mysql_knowledge::reads::capture::{
     recipes,
 };
 mod resources;
-mod runtime_distributions;
 mod settings_profile;
 mod snapshot_io;
 use crate::{
     connect::{Connector, Scope},
-    native::{
-        self,
-        metadata::{self, Metadata},
-    },
+    native,
     read::ReadSession,
     rows::Rec,
 };
-use culprit_model::{Error, ErrorCode, Result};
+#[cfg(test)]
+use culprit_model::Error;
+use culprit_model::{ErrorCode, Result};
 use culprit_mysql_knowledge::paged_capture::{
     MysqlPagedHeader, MysqlSettingsFrame, MysqlSnapshotKind, MysqlSnapshotRow,
 };
+use culprit_mysql_knowledge::reads::capture::profile::CaptureHost;
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use culprit_read::{ClientReadMetrics, NativePagedCapture, ReadBatch, SnapshotRecheck, SnapshotRecord, SnapshotScope};
 use std::{
@@ -65,11 +69,13 @@ pub(crate) fn open_capture(
 
     let reader = match selection {
         CaptureSelection::Activity => activity::native_source(connector, budget),
-        CaptureSelection::DeadlockHistory { from, until } => events::native_source(connector, budget, from, until),
+        CaptureSelection::DeadlockHistory { from, until } => {
+            database::source(connector, DeadlockHistory { from, until }, budget)
+        }
         CaptureSelection::Blocking(request) => blocking::native_source(connector, *request, budget),
         CaptureSelection::CurrentRequestWork(request) => crate::progress::native_source(connector, *request, budget),
-        CaptureSelection::RuntimeDistributions => runtime_distributions::source(connector, budget),
-        CaptureSelection::Jobs => crate::jobs::source(connector, budget),
+        CaptureSelection::RuntimeDistributions => database::source(connector, RuntimeDistributions, budget),
+        CaptureSelection::Jobs => database::source(connector, ScheduledEvents, budget),
         CaptureSelection::Instance { identity, read } => instance::source(connector, identity, read, budget)?,
         CaptureSelection::Paged(kind) => {
             return Ok(MysqlNativeSource::Paged(paged_native_source(connector, kind, budget)));
@@ -138,7 +144,7 @@ impl<R: snapshot_io::SnapshotIo> NativePagedCapture for MysqlSnapshotReader<R> {
             if !matches!(self.read.recipes(), [Recipe::Settings]) {
                 return Err(native::invalid());
             }
-            settings_profile::verify_metadata(&meta, self.connector.profile())?;
+            settings_profile::verify_metadata(&meta, CaptureHost::profile(self.connector.as_ref()))?;
             let generation = self
                 .io
                 .connection_generation()

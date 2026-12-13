@@ -8,7 +8,6 @@ pub use safety::compiled_read_signature;
 mod connect;
 use culprit_mysql_knowledge::reads::acquire::deadlocks;
 pub use culprit_mysql_knowledge::reads::acquire::fingerprint;
-mod jobs;
 #[cfg(test)]
 use culprit_mysql_knowledge::reads::acquire::native_failures;
 use culprit_mysql_knowledge::reads::native;
