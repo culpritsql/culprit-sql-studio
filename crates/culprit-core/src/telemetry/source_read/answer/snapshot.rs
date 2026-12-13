@@ -51,7 +51,7 @@ impl SourceReadFocus {
         if !self.matches_original(original_source, original)
             || !source.partition_is_consistent()
             || header.focus_key != self.key()?
-            || !capture.is_source_result_for(&self.basis)
+            || !capture.follows_native_read(self.target.engine(), &self.basis, &basis_context, &header.execution)
             || source.captured_range()?.scope_id != capture.source_scope_id
         {
             return Err(culprit_model::locate_error!(invalid()));
