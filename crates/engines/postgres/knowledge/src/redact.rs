@@ -66,7 +66,7 @@ impl<Setting, Row, Focus, Actor, Original, Conflicts, Replay>
         Row: SchedulerRow,
     {
         match self {
-            Self::TimescaleJobs { snapshot, .. } => visit_snapshot(snapshot, visit),
+            Self::TimescaleJobs { snapshot, .. } => visit_scheduler_snapshot(snapshot, visit),
             Self::LogFailures(evidence) => visit_log_failures(evidence, visit),
             _ => {}
         }
@@ -83,7 +83,7 @@ impl<Setting, Row, Focus, Actor, Original, Conflicts, Replay>
     {
         match self {
             Self::TimescaleJobs { snapshot, read_complete } => {
-                if redact_snapshot(snapshot, *read_complete, lookup).is_err() {
+                if redact_scheduler_snapshot(snapshot, *read_complete, lookup).is_err() {
                     return FactShareDisposition::DropAndRecordUnavailable {
                         order: 3,
                         source: TIMESCALE_JOBS_SOURCE,
@@ -155,7 +155,7 @@ pub trait SharedSchedulerRow: SchedulerRow {
     fn redact_scheduler_row(&mut self, lookup: &StampLookup<'_>) -> Result<()>;
 }
 
-fn visit_snapshot<Row: SchedulerRow>(
+pub fn visit_scheduler_snapshot<Row: SchedulerRow>(
     snapshot: &TimescaleJobsSnapshot<Row>,
     visit: &mut dyn FnMut(SensitiveKind, &str),
 ) {
@@ -171,7 +171,7 @@ fn visit_snapshot<Row: SchedulerRow>(
 }
 
 /// A rewritten key must never repair an invalid input or leave a stale key behind.
-fn redact_snapshot<Row: SharedSchedulerRow>(
+pub fn redact_scheduler_snapshot<Row: SharedSchedulerRow>(
     snapshot: &mut TimescaleJobsSnapshot<Row>,
     read_complete: bool,
     lookup: &StampLookup<'_>,
