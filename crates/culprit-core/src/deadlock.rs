@@ -1,36 +1,18 @@
 //! Deadlock engine-policy wrappers over `culprit_model::deadlock`.
 
-use culprit_model::deadlock::{Deadlock, classify_in, redact_in};
+use culprit_model::deadlock::{Deadlock, classify_in};
 
-/// Retained event identity comes from its validated position and graph ordinal. A
-/// timestamp plus graph-local session labels would collapse simultaneous events.
-pub(crate) fn from_capture(
+/// The native union binds the declared event source to its registered engine and partition.
+pub(crate) fn retained(
     source: &crate::telemetry::CollectionDescription,
-    event: &culprit_protocol::DeadlockEvent,
     owner: culprit_model::ResolvedEngine,
-) -> culprit_model::error::Result<Deadlock> {
-    if source.target.engine() != owner.id() || !source.is_partition_qualified() {
-        return Err(culprit_model::error::Error::invalid(culprit_model::t!("collection.invalid_source")));
+) -> culprit_model::Result<culprit_evidence::original_projection::deadlocks::History<'_>> {
+    let invalid = || culprit_model::error::Error::invalid(culprit_model::t!("collection.invalid_source"));
+    if !source.is_partition_qualified() {
+        return Err(invalid());
     }
-    from_event(&source.source, source.target.measurement_scope(), event, owner)
-}
-
-pub(crate) fn from_event(
-    source: &str,
-    scope: culprit_model::MeasurementScope,
-    event: &culprit_protocol::DeadlockEvent,
-    owner: culprit_model::ResolvedEngine,
-) -> culprit_model::error::Result<Deadlock> {
-    if !event.is_valid() {
-        return Err(culprit_model::error::Error::invalid(culprit_model::t!("collection.invalid_source")));
-    }
-    let mut graph = Deadlock::new(source, Some(event.at.clone()), event.processes.clone(), event.resources.clone());
-    graph.id = culprit_model::plan::digest(
-        format!("retained-deadlock-v1:{}:{}", event.position, event.graph_ordinal).as_bytes(),
-    );
-    culprit_model::deadlock::classify_retained_in(owner.spec(), &mut graph, scope);
-    redact_in(&mut graph, owner.spec());
-    Ok(graph)
+    let history = source.observation.events().ok_or_else(invalid)?;
+    culprit_evidence::original_projection::deadlocks::History::bind(&source.source, &source.target, history, owner)
 }
 
 /// Classify a deadlock decoded from the native Showplan format.
@@ -646,7 +628,7 @@ Both took a shared lock to read, then asked for an exclusive lock to write. A sh
             pattern: graph.pattern,
         };
         let project = |event: &culprit_protocol::DeadlockEvent| {
-            super::from_event("system_health", culprit_model::MeasurementScope::Unknown, event, owner)
+            event.graph("system_health", culprit_model::MeasurementScope::Unknown, owner)
         };
         let first = project(&event).unwrap();
         event.redact_in(owner.spec());
