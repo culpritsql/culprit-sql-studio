@@ -4,7 +4,7 @@ use ts_rs::TS;
 
 mod native;
 pub use native::{NativeCatalogCounters, NativeCatalogDefinition};
-mod options;
+pub mod options;
 pub use options::{StorageParameter, TableOptions};
 mod expression;
 pub use expression::{CatalogExpression, MAX_CATALOG_EXPRESSION_BYTES};

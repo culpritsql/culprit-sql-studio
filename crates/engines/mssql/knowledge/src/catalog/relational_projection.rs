@@ -5,6 +5,7 @@ use super::{
     partitions::MssqlPartitionBoundary,
     triggers::MssqlDmlTrigger,
 };
+use culprit_model::catalog::options;
 use culprit_model::catalog::{ConstraintIssue, ConstraintKind, ForeignKey};
 
 /// Fields selected by the scan's native issue predicate. Retained callers qualify original flags first.
@@ -91,7 +92,7 @@ impl MssqlDmlTrigger {
     }
     /// Only the active base-table prefix belongs in TableStorage. Unknown event flags remain unknown.
     pub fn table_storage_option(&self) -> Option<String> {
-        (!self.disabled && self.parent_type == "U").then(|| format!("trigger={}:{}", self.name, self.event_codes()))
+        (!self.disabled && self.parent_type == "U").then(|| options::trigger(&self.name, &self.event_codes()))
     }
 }
 impl MssqlPartitionBoundary {
@@ -104,6 +105,6 @@ impl MssqlPartitionBoundary {
         let id = self.boundary_id?;
         let value = display_value?;
         let comparison = if self.boundary_on_right { "LESS THAN" } else { "LESS THAN OR EQUAL" };
-        Some(format!("partition_bound=VALUES {comparison} ({value}):p{id}"))
+        Some(options::partition_bound(format_args!("VALUES {comparison} ({value}):p{id}")))
     }
 }
