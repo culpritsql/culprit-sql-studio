@@ -95,8 +95,11 @@ impl SharedDetail {
                 Ok(coverage)
             }
             Self::CounterRatios(item) => {
-                let mut coverage =
-                    DetailCoverage::titled(&item.title, crate::analysis::counter_ratios::REPORT_TITLE, saved)?;
+                let mut coverage = DetailCoverage::titled(
+                    &item.title,
+                    culprit_mssql::resources::performance::ratios::REPORT_TITLE,
+                    saved,
+                )?;
                 coverage.record(
                     saved,
                     source_id::PERFORMANCE_COUNTERS,

@@ -40,7 +40,7 @@ async fn captured_counter_ratios_reuse_the_scan_view_and_preserve_original_exact
             reason: None,
         };
         // The SDK may add its source failure reason; the typed rows and all explanation values share one pure view.
-        let expected = culprit_core::analysis::counter_ratios::explain(&samples, Some(&outcome), true).unwrap();
+        let expected = culprit_mssql::resources::performance::ratios::explain(&samples, Some(&outcome), true).unwrap();
         assert_eq!(
             serde_json::to_value(&analysis.report.entries).unwrap(),
             serde_json::to_value(expected.entries).unwrap()

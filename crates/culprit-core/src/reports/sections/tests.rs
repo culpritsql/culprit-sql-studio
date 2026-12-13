@@ -8,7 +8,7 @@ fn counters(state: SourceState, reason: LocalizedText) -> ReportSection {
         state,
         reason: Some(reason),
     };
-    let report = crate::analysis::counter_ratios::explain(&[], Some(&source), true).unwrap();
+    let report = culprit_mssql::resources::performance::ratios::explain(&[], Some(&source), true).unwrap();
     SharedDetail::CounterRatios(Box::new(report)).bind(origin()).unwrap()
 }
 

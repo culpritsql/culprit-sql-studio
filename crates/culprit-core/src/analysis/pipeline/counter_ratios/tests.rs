@@ -1,15 +1,17 @@
-use super::{
-    CounterRatioIssue, CounterRatioKind, MAX_COUNTER_RATIO_ENTRIES, NativeCounterRatio, NativeCounterSet,
-    SourceOutcome, SourceState, explain, t,
-};
 use crate::SnapshotDraft as Snapshot;
 use culprit_model::MeasurementScope;
 use culprit_model::time::ResetMarker;
+use culprit_model::{
+    SourceOutcome, SourceState,
+    native_counters::{CounterRatioIssue, CounterRatioKind, NativeCounterRatio, NativeCounterSet},
+    t,
+};
 use culprit_model::{
     identity::NativeIdentity,
     native_counters::{CounterNature, CounterRatioGap, CounterRatioSupport, CounterUnit, NativeCounterSample},
     runtime_measurement::MeasurementValue,
 };
+use culprit_mssql::resources::performance::ratios::{MAX_COUNTER_RATIO_ENTRIES, explain};
 
 fn sample() -> NativeCounterSet {
     let counters = [
@@ -134,6 +136,8 @@ fn presentation_limit_does_not_turn_independent_native_populations_into_a_single
     assert_eq!(report.presented_ratios, MAX_COUNTER_RATIO_ENTRIES as u32);
     assert!(report.entries_limited);
     assert_eq!(report.entries.len(), MAX_COUNTER_RATIO_ENTRIES);
+    let late_duplicate = samples.iter().chain(samples.first());
+    assert!(explain(late_duplicate, None, true).is_err());
 }
 
 #[test]
