@@ -823,6 +823,38 @@ fn retained_deadlocks_refuse_repeated_graphs_and_events_outside_the_qualified_wi
 }
 
 #[test]
+fn retained_deadlock_groups_do_not_borrow_other_objects_event_receipts() {
+    let source = complete_deadlock_history("2020-01-01T11:56:00Z").source;
+    let TelemetryRecord::Deadlock(mut other) = sample_deadlock_record() else { unreachable!() };
+    let mut repeat = other.clone();
+    other.graph_ordinal = 1;
+    repeat.graph_ordinal = 2;
+    for resource in &mut other.resources {
+        resource.object = Some("dbo.Invoices".into());
+    }
+    other.redact_in(crate::fixture_admission::fixture_engine(engine_ids::MSSQL).spec());
+    let capture = DeadlockCaptureBuffer::new(
+        source,
+        "distinct-deadlock-groups",
+        vec![sample_deadlock_record(), TelemetryRecord::Deadlock(other), TelemetryRecord::Deadlock(repeat)],
+    );
+    let original = capture.projection();
+    let gold = policy().analyze_originals(&[&original], RECORDED_AT, &display(), vec![]).unwrap();
+    gold.validate().unwrap();
+    let links = gold
+        .findings
+        .iter()
+        .filter(|row| row.finding.check == "deadlocks")
+        .map(|row| row.inputs.as_slice())
+        .collect::<Vec<_>>();
+    assert_eq!(links.len(), 2);
+    let invoices = [original.reference(1).unwrap()];
+    let orders = [original.reference(0).unwrap(), original.reference(2).unwrap()];
+    assert!(links.contains(&invoices.as_slice()));
+    assert!(links.contains(&orders.as_slice()));
+}
+
+#[test]
 fn retained_deadlocks_keep_observed_graphs_without_claiming_a_complete_count_over_a_gap() {
     let buffer = complete_deadlock_history("2020-01-01T11:56:00Z");
     let mut proof = buffer.projection();

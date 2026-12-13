@@ -442,3 +442,28 @@ fn serde_key(pattern: DeadlockPattern) -> &'static str {
         DeadlockPattern::Cycle => "cycle",
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Deadlock, DeadlockReport, cases, decision};
+    use culprit_model::MeasurementScope;
+
+    #[test]
+    fn deadlock_group_keys_distinguish_delimiters_and_the_unnamed_group() {
+        let graph = |names: &[&str]| {
+            let mut graph = Deadlock::new("source", None, vec![], vec![]);
+            graph.objects = names.iter().map(|name| (*name).to_owned()).collect();
+            graph
+        };
+        let report = DeadlockReport {
+            scope: Some(MeasurementScope::Database),
+            deadlocks: vec![graph(&["shop.a+shop.b"]), graph(&["shop.a", "shop.b"]), graph(&[]), graph(&["unknown"])],
+            ..Default::default()
+        };
+        let keys = cases(Some(&report), "2026-03-25T12:00:00Z", false)
+            .into_iter()
+            .map(|case| decision(case, "shop").subject_key)
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(keys.len(), 4);
+    }
+}
