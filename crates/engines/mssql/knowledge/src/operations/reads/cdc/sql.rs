@@ -1,6 +1,6 @@
 //! Published DMV/catalog columns only. TOP caps output; it does not claim bounded internal engine work.
-use crate::change_capture::layout;
-pub(super) fn status() -> String {
+use crate::operations::reads::change_capture::layout;
+pub fn status() -> String {
     let scan = layout(
         "sys.dm_cdc_log_scan_sessions",
         &[
@@ -50,7 +50,7 @@ pub(super) fn status() -> String {
         select("NULL")
     ))
 }
-pub(super) const SCANS: &str = r#"SELECT TOP (@P1) /* culprit */ DB_ID() AS database_id,
+pub const SCANS: &str = r#"SELECT TOP (@P1) /* culprit */ DB_ID() AS database_id,
  CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at,session_id,
  CONVERT(varchar(40),CAST(start_time AS datetime2),126) AS started,
  CONVERT(varchar(40),CAST(end_time AS datetime2),126) AS ended,scan_phase,duration,error_count,
@@ -58,7 +58,7 @@ pub(super) const SCANS: &str = r#"SELECT TOP (@P1) /* culprit */ DB_ID() AS data
  CONVERT(varchar(40),CAST(last_commit_time AS datetime2),126) AS last_commit,
  CONVERT(varchar(40),CAST(last_commit_cdc_time AS datetime2),126) AS last_cdc_commit,
  start_lsn,current_lsn,end_lsn FROM sys.dm_cdc_log_scan_sessions OPTION(MAXDOP 1)"#;
-pub(super) const ERRORS: &str = r#"SELECT TOP (@P1) /* culprit */ DB_ID() AS database_id,
+pub const ERRORS: &str = r#"SELECT TOP (@P1) /* culprit */ DB_ID() AS database_id,
  CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at,session_id,phase_number,
  CONVERT(varchar(40),CAST(entry_time AS datetime2),126) AS entered,
  error_number,error_severity,error_state,start_lsn,begin_lsn,sequence_value

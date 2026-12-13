@@ -121,11 +121,12 @@ async fn source_caller_total_reserves_setup_and_cannot_fund_the_final_native_gua
     let native = FakeRead::new(native_replies()).with_query_limit(budget.max_queries);
     let mut reader = ChangeCaptureReader {
         io: Reader { native, trace: trace.clone(), generation: Some(1) },
-        host: "fixture.invalid".into(),
-        port: 1433,
-        limit: bounded_budget(&requested).max_snapshot_rows as usize,
-        context: None,
-        family: MssqlChangeCaptureFamily::ChangeFeed,
+        capture: Capture::new(
+            MssqlChangeCaptureFamily::ChangeFeed,
+            bounded_budget(&requested).max_snapshot_rows,
+            "fixture.invalid".into(),
+            1433,
+        ),
     };
     reader.observe().await.unwrap();
     assert!(reader.verify().await.is_err());

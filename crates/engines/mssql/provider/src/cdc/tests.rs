@@ -1,6 +1,10 @@
-use super::*;
 use crate::read::SqlServerSession;
+use crate::value::Rec;
 use crate::value::Val;
+use culprit_mssql_knowledge::operations::{
+    cdc::MssqlCdcData,
+    reads::cdc::{errors, scans, sql},
+};
 
 pub(crate) fn status_row() -> Rec {
     Rec::of(&[

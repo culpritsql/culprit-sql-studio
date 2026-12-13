@@ -1,19 +1,20 @@
 //! Database-local change-feed progress and errors. No feature configuration or private error text is read.
-use crate::{
-    change_capture::{local_time, native_id, native_lsn},
-    local_source::Context,
-    read::{
-        NativeRead, Parameter, ReadError, integer, invalid_data, optional_boolean, optional_counter, optional_integer,
-        optional_signed_integer, optional_text, text,
-    },
-    value::Rec,
+use crate::local_source::Context;
+use crate::operations::change_feed::*;
+use crate::operations::reads::change_capture::{local_time, native_id, native_lsn};
+use crate::row::NativeRow;
+use crate::row::{
+    integer, invalid_data, optional_boolean, optional_counter, optional_integer, optional_signed_integer,
+    optional_text, text,
 };
-use culprit_model::{Result, time::canonical_time};
-use culprit_mssql_knowledge::operations::change_feed::*;
+use crate::session::{ReadError, SqlServerSession};
+use crate::sql_parameter::SqlParameter;
+use culprit_model::Result;
+use culprit_model::time::canonical_time;
 use culprit_protocol::{CollectionStop, NativeReadContext};
-mod sql;
+pub mod sql;
 
-pub(crate) type Point = crate::change_capture::TimedChange<MssqlChangeFeedData>;
+pub type Point = crate::operations::reads::change_capture::TimedChange<MssqlChangeFeedData>;
 impl Point {
     pub fn bind(self, context: &NativeReadContext, position: u32) -> MssqlChangeFeedObservation {
         MssqlChangeFeedObservation {
@@ -26,7 +27,7 @@ impl Point {
         }
     }
 }
-pub(crate) async fn availability(reader: &mut impl NativeRead, context: &Context) -> Result<Point> {
+pub async fn availability(reader: &mut impl SqlServerSession, context: &Context) -> Result<Point> {
     let rows = reader.query(&sql::availability(), vec![], 2).await.map_err(ReadError::into_error)?;
     let [row] = rows.as_slice() else { return Err(invalid_data()) };
     point(
@@ -37,14 +38,14 @@ pub(crate) async fn availability(reader: &mut impl NativeRead, context: &Context
             native_edition: context.activity.edition,
             has_database_state: optional_boolean(row, "has_database_state")?,
             has_database_performance_state: optional_boolean(row, "has_database_performance_state")?,
-            scan_layout_available: crate::read::boolean(row, "scan_layout")?,
-            error_layout_available: crate::read::boolean(row, "error_layout")?,
+            scan_layout_available: crate::row::boolean(row, "scan_layout")?,
+            error_layout_available: crate::row::boolean(row, "error_layout")?,
         }),
     )
 }
-pub(crate) async fn scans(reader: &mut impl NativeRead, database_id: u32, limit: usize) -> Result<Vec<Point>> {
+pub async fn scans(reader: &mut impl SqlServerSession, database_id: u32, limit: usize) -> Result<Vec<Point>> {
     let rows = reader
-        .query(sql::SCANS, vec![Parameter::Integer(limit as i64 + 1)], limit + 1)
+        .query(sql::SCANS, vec![SqlParameter::Integer(limit as i64 + 1)], limit + 1)
         .await
         .map_err(ReadError::into_error)?;
     rows.iter()
@@ -76,9 +77,9 @@ pub(crate) async fn scans(reader: &mut impl NativeRead, database_id: u32, limit:
         })
         .collect()
 }
-pub(crate) async fn errors(reader: &mut impl NativeRead, database_id: u32, limit: usize) -> Result<Vec<Point>> {
+pub async fn errors(reader: &mut impl SqlServerSession, database_id: u32, limit: usize) -> Result<Vec<Point>> {
     let rows = reader
-        .query(sql::ERRORS, vec![Parameter::Integer(limit as i64 + 1)], limit + 1)
+        .query(sql::ERRORS, vec![SqlParameter::Integer(limit as i64 + 1)], limit + 1)
         .await
         .map_err(ReadError::into_error)?;
     rows.iter()
@@ -109,10 +110,10 @@ pub(crate) async fn errors(reader: &mut impl NativeRead, database_id: u32, limit
         })
         .collect()
 }
-fn optional_id(row: &Rec, name: &str) -> Result<Option<u32>> {
+fn optional_id(row: &NativeRow, name: &str) -> Result<Option<u32>> {
     optional_integer(row, name)?.map(|v| v.try_into().map_err(|_| invalid_data())).transpose()
 }
-fn point(row: &Rec, database_id: u32, data: MssqlChangeFeedData) -> Result<Point> {
+fn point(row: &NativeRow, database_id: u32, data: MssqlChangeFeedData) -> Result<Point> {
     if !data.is_valid() {
         return Err(invalid_data());
     }
@@ -121,5 +122,3 @@ fn point(row: &Rec, database_id: u32, data: MssqlChangeFeedData) -> Result<Point
     }
     Ok(Point { database_id, observed_at: canonical_time(&text(row, "observed_at")?)?, data })
 }
-#[cfg(test)]
-pub(crate) mod tests;

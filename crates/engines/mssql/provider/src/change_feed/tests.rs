@@ -1,7 +1,11 @@
-use super::*;
+use crate::value::Rec;
 use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
+};
+use culprit_mssql_knowledge::operations::{
+    change_feed::MssqlChangeFeedData,
+    reads::change_feed::{errors, scans, sql},
 };
 pub(crate) fn availability_row() -> Rec {
     Rec::of(&[

@@ -19,9 +19,14 @@ mod cached_payload;
 mod cached_runtime;
 mod cached_statements;
 pub(crate) use culprit_mssql_knowledge::catalog::reads::{constraints, visibility as catalog_visibility};
-mod cdc;
-mod change_capture;
-mod change_feed;
+#[cfg(test)]
+mod cdc {
+    pub(crate) mod tests;
+}
+#[cfg(test)]
+mod change_feed {
+    pub(crate) mod tests;
+}
 mod check_constraints;
 mod collect;
 mod columns;
