@@ -71,7 +71,7 @@ fn output_blocking_for_owner(
 ) -> Result<OutputBlockingEvidence> {
     let mut issues = BTreeSet::new();
     let mut cases = Vec::new();
-    let Some(result) = frame.source().observation.activity_blocking_result() else {
+    let Some(result) = frame.source().activity_blocking_result() else {
         return Err(invalid_output());
     };
     if result.binding != FocusedRequestBinding::Matched

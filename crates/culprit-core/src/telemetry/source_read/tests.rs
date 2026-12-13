@@ -767,7 +767,6 @@ fn exact_closed_gateway_prerequisite_cannot_be_missing_foreign_or_rebound_to_a_s
     assert!(
         foreign
             .prerequisite_source
-            .observation
             .focused_compilation_admission()
             .unwrap()
             .matches_report(rebound.prerequisite.compilation_admission().unwrap(), prerequisite_rows(&foreign),)

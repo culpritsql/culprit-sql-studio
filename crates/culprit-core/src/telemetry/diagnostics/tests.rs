@@ -374,7 +374,7 @@ fn recorded_disappearance()
 fn focused_recovery_requires_the_original_page_dataset_and_exact_native_window() {
     let (episode, source, capture, proof) = recorded_disappearance();
     assert!(source.observation.covers_request());
-    assert!(source.observation.focused_page_wait().is_some());
+    assert!(source.focused_page_wait().is_some());
     assert!(proof.matches_source(&episode, &source, &capture));
     // A coordinator can disappear during the second check, leaving its one recorded point.
     let mut rechecked = source.clone();
@@ -397,7 +397,7 @@ fn focused_recovery_requires_the_original_page_dataset_and_exact_native_window()
         }
         assert!(snapshot.is_valid(), "{field}");
         assert!(!changed.observation.covers_request(), "{field}");
-        assert!(changed.observation.focused_page_wait().is_none(), "{field}");
+        assert!(changed.focused_page_wait().is_none(), "{field}");
         assert!(!proof.matches_source(&episode, &changed, &capture), "{field}");
     }
 }

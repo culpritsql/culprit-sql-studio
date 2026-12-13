@@ -15,7 +15,7 @@ pub(super) async fn authenticate_episode(
         return Err(locate_error!(invalid(), "delivery.diagnostic_task_holder.episode.signal_variant"));
     };
     let (original, page_source, point) = originals(store, contract, parent, page).await?;
-    if !matches!(page_source.observation.page_wait_targets().and_then(|capture| capture.original_activity), Some(activity) if *activity == parent.capture_ref()
+    if !matches!(page_source.page_wait_targets().and_then(|capture| capture.original_activity), Some(activity) if *activity == parent.capture_ref()
     ) {
         return Err(locate_error!(invalid(), "delivery.diagnostic_task_holder.episode.original_activity_matches"));
     }
@@ -61,7 +61,7 @@ async fn originals(
         return Err(locate_error!(invalid(), "delivery.diagnostic_task_holder.originals.activity_family"));
     }
     let recovered = load_diagnostic_evidence(store, page).await?;
-    let Some(original_activity) = recovered.source().observation.page_wait_targets() else {
+    let Some(original_activity) = recovered.source().page_wait_targets() else {
         return Err(locate_error!(invalid(), "delivery.diagnostic_task_holder.originals.page_wait_capture_present"));
     };
     if original_activity.original_activity.is_some_and(|activity| *activity != parent.capture_ref()) {

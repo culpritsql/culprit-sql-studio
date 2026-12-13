@@ -271,7 +271,7 @@ impl LocalCaptureFixture {
 
 /// Reproduce the original typed selection for a capture fixture, including scoped snapshots.
 pub fn fixture_collection_selection(source: &CollectionDescription) -> CollectionSelection {
-    if let Some((_, header, result)) = source.observation.metadata_lock_context() {
+    if let Some((_, header, result)) = source.metadata_lock_context() {
         return CollectionSelection::SourceRead {
             focus: Box::new(SourceReadFocus::for_metadata_lock_request(result.request.focus.clone()).unwrap()),
             execution: Box::new(
@@ -286,7 +286,7 @@ pub fn fixture_collection_selection(source: &CollectionDescription) -> Collectio
     if let Some((_, result)) = source.observation.focused_blocking_result() {
         return CollectionSelection::focused_blocking(Box::new(result.focus.clone()));
     }
-    if let Some((_, result)) = source.observation.focused_request_memory_result() {
+    if let Some((_, result)) = source.focused_request_memory_result() {
         return CollectionSelection::focused_request_snapshot(
             SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
             Box::new(result.focus.clone()),

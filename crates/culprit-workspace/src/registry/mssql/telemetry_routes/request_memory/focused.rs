@@ -52,7 +52,7 @@ async fn focused_memory_exports_exact_native_participation_once_with_the_origina
     let mut source = focused_source(&request, false);
     let description = source.describe().await.unwrap();
     assert!(description.matches_request(&request).is_ok());
-    let Some((snapshot, result)) = description.observation.focused_request_memory_result() else {
+    let Some((snapshot, result)) = description.focused_request_memory_result() else {
         panic!("expected focused request memory result")
     };
     assert_eq!(result.focus, focus);

@@ -57,7 +57,7 @@ pub struct MetadataQueueEvidence {
 }
 
 pub fn metadata_queue(frame: &ActivityFrameEvidence<'_>) -> Result<MetadataQueueEvidence> {
-    if let Some((_, _, result)) = frame.source().observation.metadata_lock_context() {
+    if let Some((_, _, result)) = frame.source().metadata_lock_context() {
         return candidates::explain(frame, result);
     }
     let mut issues = BTreeSet::new();

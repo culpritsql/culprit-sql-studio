@@ -246,11 +246,9 @@ impl MssqlPrerequisite {
             Self::CompilationAdmission { report } => report,
             _ => return false,
         };
-        let (Ok(original), Some(result), TelemetryRecord::Activity(actor)) = (
-            original_source.activity_read_context(),
-            source.observation.focused_compilation_admission(),
-            &original_row.record,
-        ) else {
+        let (Ok(original), Some(result), TelemetryRecord::Activity(actor)) =
+            (original_source.activity_read_context(), source.focused_compilation_admission(), &original_row.record)
+        else {
             return false;
         };
         let Ok(execution) = SourceReadExecutionScope::from_context(focus.question, &original) else { return false };

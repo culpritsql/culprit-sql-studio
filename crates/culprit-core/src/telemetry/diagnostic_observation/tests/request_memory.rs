@@ -118,7 +118,7 @@ fn captured(
         partition: focus.partition.clone(),
         source: value.source.clone(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::focused_request_memory(
+        observation: crate::facts::mssql::focused_request_memory(
             StateSnapshotDescription {
                 dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
                 observed_from: value.observed_at.clone(),
@@ -377,7 +377,7 @@ fn focused_grant_receipts_cannot_claim_a_position_outside_their_read() {
 fn peer_only_missing_duplicate_foreign_clock_source_or_resource_cannot_close_a_focused_input() {
     let baseline = observe(&memory_frame(1, vec![memory_actor()], true), None);
     let (source, _, rows) = with_peers(focus(&baseline), 1);
-    let (_, result) = source.observation.focused_request_memory_result().unwrap();
+    let (_, result) = source.focused_request_memory_result().unwrap();
     assert!(result.matches_observations(rows.iter().map(|(_, row)| row)));
     assert!(!result.matches_observations([&rows[0].1]));
     assert!(!result.matches_observations([&rows[1].1]));
@@ -430,7 +430,7 @@ fn a_grant_with_another_generation_or_statement_cannot_bind_even_with_the_same_s
     let roster = culprit_portable_roster::builtin_roster();
     let observed = observe(&memory_frame(1, vec![memory_actor()], true), None);
     let (source, input, rows) = captured(focus(&observed), RequestMemoryMembership::Observed);
-    let (_, result) = source.observation.focused_request_memory_result().unwrap();
+    let (_, result) = source.focused_request_memory_result().unwrap();
     for changed in ["session", "request", "statement", "database", "scope", "clock"] {
         let mut value = rows[0].1.clone();
         match changed {

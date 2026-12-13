@@ -37,7 +37,7 @@ async fn authenticated_compiler_context_reuses_scan_explanation_and_keeps_exact_
         })
         .collect::<Vec<_>>();
     let mut scan: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
-    let database = source.observation.focus().unwrap().target.database().unwrap().clone();
+    let database = source.focus().unwrap().target.database().unwrap().clone();
     scan.server.database = database.database.clone();
     culprit_core::facts::mssql::set_compiler_admission(
         &mut scan,

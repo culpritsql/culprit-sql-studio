@@ -92,7 +92,7 @@ impl SourceReadPrerequisite {
     ) -> Result<Option<&'a ActivityRequestFocus>> {
         match self {
             Self::Postgres(proof) => proof.activity_participant(source),
-            _ => source.observation.focus().map(Some).ok_or_else(|| culprit_model::locate_error!(invalid())),
+            _ => source.focus().map(Some).ok_or_else(|| culprit_model::locate_error!(invalid())),
         }
     }
 

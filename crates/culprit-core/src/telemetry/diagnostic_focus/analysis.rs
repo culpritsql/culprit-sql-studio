@@ -93,19 +93,19 @@ impl FocusedAnalysis {
     }
 }
 
-impl SourceObservation {
+impl CollectionDescription {
     pub fn focused_analysis(&self) -> Option<FocusedAnalysis> {
-        if self.focused_blocking_result().is_some() {
+        if self.observation.focused_blocking_result().is_some() {
             return Some(FocusedAnalysis::database(blocking, PriorEpisode::Optional));
         }
-        if let Some((_, _, result)) = self.current_request_work_result() {
+        if let Some((_, _, result)) = self.observation.current_request_work_result() {
             let mut analysis = FocusedAnalysis::database(current_work, PriorEpisode::Required);
             analysis.admits_database =
                 result.focus.as_deref().is_some_and(ActivityRequestFocus::is_current_request_work_focus);
             return Some(analysis);
         }
-        match self {
-            Self::Snapshot { header: None, scope: Some(scope), .. } => scope.focused_analysis(),
+        match &self.observation {
+            SourceObservation::Snapshot { header: None, scope: Some(scope), .. } => scope.focused_analysis(),
             _ => None,
         }
     }

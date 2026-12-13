@@ -1,14 +1,17 @@
 //! SQL Server diagnostic observation admission and cleanup-horizon recovery checks.
 use super::RetainedDiagnosticRoute;
-use crate::telemetry::SourceObservation;
+use crate::telemetry::{CollectionDescription, SourceObservation};
 
 mod tasks;
 pub use tasks::observe_diagnostic_page_task;
 
-impl SourceObservation {
+impl CollectionDescription {
     pub fn retained_diagnostic_route(&self) -> Option<RetainedDiagnosticRoute<'_>> {
         use crate::facts::{EngineFact, MssqlFact};
-        let Self::Snapshot { header: None, scope: Some(EngineFact::Mssql(fact)), .. } = self else { return None };
+        let SourceObservation::Snapshot { header: None, scope: Some(EngineFact::Mssql(fact)), .. } = &self.observation
+        else {
+            return None;
+        };
         Some(match fact {
             MssqlFact::PageWaitWritersScope { .. } | MssqlFact::PageTaskHoldersScope { .. } => {
                 RetainedDiagnosticRoute::VerifyPageParents

@@ -13,7 +13,7 @@ async fn memory_focus_publication_retains_only_its_key_state_coverage_and_safe_i
     let published = culprit_evidence::analytical::publication::input(&catalog, &range).unwrap();
     let public = published_observation(&published);
     assert_eq!(public["kind"], "focused-request-memory-context");
-    let Some((_, result)) = source.observation.focused_request_memory_result() else { panic!() };
+    let Some((_, result)) = source.focused_request_memory_result() else { panic!() };
     assert_eq!(public["data"]["focus_key"], result.focus.key().unwrap());
     assert_eq!(public["data"]["membership"], "observed");
     assert_eq!(public["data"]["source"], "matched");

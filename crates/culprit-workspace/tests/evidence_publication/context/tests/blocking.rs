@@ -61,7 +61,7 @@ async fn selected_ticket_context_projects_only_opaque_focus_execution_and_bounde
     );
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     let published = culprit_evidence::analytical::publication::input(&catalog, &range).unwrap();
-    let Some((_, header, result)) = source.observation.metadata_lock_context() else { panic!() };
+    let Some((_, header, result)) = source.metadata_lock_context() else { panic!() };
     let public = published_observation(&published);
     assert_eq!(public["kind"], "metadata-lock-context");
     assert_eq!(public["data"]["focus_key"], header.focus_key);

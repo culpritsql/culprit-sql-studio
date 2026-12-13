@@ -192,7 +192,7 @@ async fn analyze_input(
         outbox.commit_diagnostics(*input, update).await?;
         return Ok(true);
     }
-    if let Some(focus) = input.source.observation.focus()
+    if let Some(focus) = input.source.focus()
         && !verify_focus_parent(outbox, &input.connection, focus, recovery, cancellation).await?
     {
         return Ok(false);

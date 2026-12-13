@@ -698,7 +698,7 @@ fn bind_mysql_blocking(read: BlockingCapture, request: &CollectionRequest) -> Re
     let rows =
         participants.iter().map(|row| ActivityFrameRow { observation: row, reference: None }).collect::<Vec<_>>();
     let frame = ActivityFrameEvidence::new(&description, &rows, true)?;
-    if !description.observation.accepts_blocking_frame(&frame) {
+    if !description.accepts_blocking_frame(&frame) {
         return Err(CollectionStop::InvalidPage.error());
     }
     Ok(FrozenObservation { description, records: participants.into_iter().map(TelemetryRecord::from).collect() })

@@ -30,7 +30,7 @@ fn qualify_writer_question(
     recipes: &[RecipeDescriptor],
     update: &mut DiagnosticUpdate,
 ) -> Result<()> {
-    let Some(result) = input.source.observation.focused_page_wait() else {
+    let Some(result) = input.source.focused_page_wait() else {
         return Ok(());
     };
     if !input.rows.iter().any(|row| {

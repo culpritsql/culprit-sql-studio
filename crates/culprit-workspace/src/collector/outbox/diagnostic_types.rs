@@ -136,7 +136,7 @@ pub(crate) fn controller_target<'a>(
     source: &'a CollectionDescription,
     investigation: Option<&'a DiagnosticInvestigationLineage>,
 ) -> Result<&'a CollectionTarget> {
-    if !eligible_source(source, investigation)? && source.observation.page_wait_targets().is_none() {
+    if !eligible_source(source, investigation)? && source.page_wait_targets().is_none() {
         return Err(locate_error!(problem(OutboxProblem::Integrity)));
     }
     Ok(match &source.observation {

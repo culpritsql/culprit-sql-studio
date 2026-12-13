@@ -16,7 +16,7 @@ impl CollectionDescription {
         &self,
         rows: impl IntoIterator<Item = (&'r DiagnosticEvidenceRef, &'r ExecutionGrantObservation)>,
     ) -> Result<(&ActivityRequestMemoryFocusResult, Option<GrantReceipts<'r>>)> {
-        let Some((snapshot, result)) = self.observation.focused_request_memory_result() else {
+        let Some((snapshot, result)) = self.focused_request_memory_result() else {
             return Err(culprit_model::locate_error!(invalid()));
         };
         let count = snapshot.records as usize;

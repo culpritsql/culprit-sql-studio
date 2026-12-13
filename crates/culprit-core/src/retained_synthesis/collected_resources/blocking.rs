@@ -8,7 +8,7 @@ pub fn blocking_in(capture: &EvidenceCapture, roster: &Roster) -> Result<Collect
 }
 
 fn blocking_with(capture: &EvidenceCapture, roster: &Roster) -> Result<CollectedBlockingAnalysis> {
-    if capture.source().observation.activity_blocking_result().is_none() {
+    if capture.source().activity_blocking_result().is_none() {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
     let activity = super::activity::CapturedActivity::new(capture)?;

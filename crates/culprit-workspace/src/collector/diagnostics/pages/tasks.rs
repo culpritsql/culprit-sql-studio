@@ -64,8 +64,7 @@ pub(super) fn analyze(
     original: &DiagnosticInput,
     analyzed_at: &str,
 ) -> Result<DiagnosticUpdate> {
-    let Some(activity) = input.source.observation.page_wait_targets().and_then(|capture| capture.original_activity)
-    else {
+    let Some(activity) = input.source.page_wait_targets().and_then(|capture| capture.original_activity) else {
         return Err(locate_error!(CollectionStop::InvalidPage.error()));
     };
     if original.parent != *activity {

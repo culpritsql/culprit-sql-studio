@@ -35,7 +35,7 @@ impl DiagnosticReport {
         let integrity = || DeliveryProblem::Integrity.error();
         let evidence = match self {
             Self::PageWait { blocking_contexts, .. } => {
-                let focus = &source.observation.focused_page_wait().ok_or_else(integrity)?.focus.participant;
+                let focus = &source.focused_page_wait().ok_or_else(integrity)?.focus.participant;
                 let page = record.operational().and_then(|row| row.body.page_wait()).ok_or_else(integrity)?;
                 ReportActivityEvidence {
                     activity: &focus.parent,
@@ -44,7 +44,7 @@ impl DiagnosticReport {
                 }
             }
             Self::PageWaitWriters { blocking_contexts, .. } => {
-                let focus = source.observation.page_wait_writer_focus().ok_or_else(integrity)?;
+                let focus = source.page_wait_writer_focus().ok_or_else(integrity)?;
                 ReportActivityEvidence {
                     activity: &focus.waiter.participant().parent,
                     related: Some(&focus.page),
@@ -52,7 +52,7 @@ impl DiagnosticReport {
                 }
             }
             Self::PageTaskHolders { .. } => {
-                let focus = source.observation.page_task_holder_focus().ok_or_else(integrity)?;
+                let focus = source.page_task_holder_focus().ok_or_else(integrity)?;
                 ReportActivityEvidence {
                     activity: &focus.participant.parent,
                     related: Some(&focus.page),

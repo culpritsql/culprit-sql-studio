@@ -235,7 +235,7 @@ pub fn metadata_lock_context_result(
     assert!(source.partition_is_consistent(), "{case:?}");
     let borrowed = rows.iter().map(|observation| ActivityFrameRow { observation, reference: None }).collect::<Vec<_>>();
     let frame = ActivityFrameEvidence::new(&source, &borrowed, true).unwrap();
-    let (_, _, result) = source.observation.metadata_lock_context().unwrap();
+    let (_, _, result) = source.metadata_lock_context().unwrap();
     assert!(result.accepts_frame(&frame), "{case:?}");
     (source, rows.into_iter().map(TelemetryRecord::from).collect())
 }
@@ -325,7 +325,7 @@ pub fn assert_metadata_lock_context_capture(
     assert!(capture.is_read_complete());
     let actual = capture.records().iter().map(|row| row.row().record.clone()).collect::<Vec<_>>();
     assert_eq!(&actual, records);
-    let (_, _, result) = capture.source().observation.metadata_lock_context().unwrap();
+    let (_, _, result) = capture.source().metadata_lock_context().unwrap();
     let rows = actual
         .iter()
         .map(|record| match record {
