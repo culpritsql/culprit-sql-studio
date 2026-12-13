@@ -6,14 +6,12 @@ use super::{
 use crate::evidence::NativeProjection;
 use crate::telemetry::DiagnosticRevision;
 use crate::telemetry::MssqlDiagnosticSignal;
-use culprit_model::i18n::Message;
 use culprit_protocol::{
     DiagnosticEvidenceRef, IncidentDatabaseSelector, TelemetryRange, derived_diagnosis::DerivedDiagnosisDescription,
 };
 
 use culprit_evidence::original_projection::{OriginalProjection, references::ReferencedRows};
 use culprit_model::locate_error;
-use culprit_protocol::derived_diagnosis::explanation::ExplainedIncident;
 
 pub(super) struct Batch<'a> {
     revisions: ReferencedRows<'a, DiagnosticRevision>,
@@ -139,7 +137,6 @@ pub(super) fn project(
     for entry in history.entries {
         let original = entry.original.as_ref().ok_or_else(|| locate_error!(invalid()))?;
         let revision = revisions.resolve(original)?;
-        let revision_reference = original.clone();
         let episode = &revision.episode;
         let affected_queries = affected(&explanations.originals, episode)?;
         let explanation = explanations.for_replay(replay, episode)?;
@@ -153,30 +150,8 @@ pub(super) fn project(
             ) if native.query_history().is_some() => Some(interval.clone()),
             _ => None,
         };
-        let ExplainedIncident { entry, messages, affected: affected_queries, culprits, candidates, attribution_status } =
-            explanation.finish(entry, affected_queries, description)?;
-        let caller = match affected_queries.as_slice() {
-            [only] => only.caller.clone(),
-            _ => None,
-        };
-        let mut incident = DerivedIncident {
-            analysis_id: description.analysis_id.clone(),
-            database: database.clone(),
-            display: description.display.clone(),
-            revision_reference,
-            victim_summary: messages.victim_summary.render(),
-            original_interval,
-            affected_queries,
-            culprit_queries: culprits,
-            attribution_status,
-            candidate_queries: candidates,
-            mechanism: messages.mechanism.as_ref().map(Message::render),
-            developer_action: messages.developer_action.render(),
-            verification: messages.verification.render(),
-            caller,
-            entry,
-            messages,
-        };
+        let mut incident =
+            explanation.finish(entry, affected_queries, description, database.clone(), original_interval)?;
         incident.redact_for_grammar(replay.engine.owner().grammar())?;
         budget.admit(&incident)?;
         output.push(incident);
