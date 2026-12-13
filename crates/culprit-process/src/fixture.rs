@@ -4,12 +4,15 @@ mod home;
 mod interaction;
 mod isolation;
 
+#[cfg(test)]
+mod tests;
+
 pub use captured::CapturedChild;
 pub use home::{Home, home};
 pub use interaction::Interaction;
 pub(super) use isolation::TEST_RUNTIME_ENV;
 
-use crate::{BASE_ENV, Command, command_with_env_sets, run_output_within};
+use crate::{BASE_ENV, Command, OwnedChild, command_with_env_sets, run_output_within};
 use std::ffi::OsStr;
 use std::io;
 use std::path::Path;
@@ -97,18 +100,32 @@ impl Fixture {
         self.0.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         blocking(move |runtime| {
             runtime.block_on(async move {
-                let mut child = self.0.0.kill_on_drop(true).spawn()?;
-                match tokio::time::timeout(FIXTURE_TIMEOUT, child.wait()).await {
-                    Ok(status) => status,
-                    Err(_) => {
-                        tokio::time::timeout(crate::REAP_TIMEOUT, child.kill())
-                            .await
-                            .map_err(|_| io::ErrorKind::TimedOut)??;
-                        Err(io::ErrorKind::TimedOut.into())
-                    }
-                }
+                // The caller already owns the process tree containing this test.
+                let mut child = OwnedChild::spawn_with_group(self.0, |_| {})?;
+                let (status, timed_out) = child.wait_for_fixture(FIXTURE_TIMEOUT).await?;
+                if timed_out { Err(io::ErrorKind::TimedOut.into()) } else { Ok(status) }
             })
         })
+    }
+}
+
+impl OwnedChild {
+    async fn wait_for_fixture(&mut self, timeout: Duration) -> io::Result<(ExitStatus, bool)> {
+        match tokio::time::timeout(timeout, self.child.wait()).await {
+            Ok(Ok(status)) => {
+                self.finished = true;
+                Ok((status, false))
+            }
+            Ok(Err(error)) => {
+                self.terminate_and_reap().await?;
+                Err(error)
+            }
+            Err(_) => Ok((self.stop_fixture().await?, true)),
+        }
+    }
+
+    async fn stop_fixture(&mut self) -> io::Result<ExitStatus> {
+        self.terminate_and_reap().await?.ok_or_else(|| io::ErrorKind::TimedOut.into())
     }
 }
 

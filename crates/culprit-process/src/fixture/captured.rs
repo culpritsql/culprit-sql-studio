@@ -39,20 +39,7 @@ impl CapturedChild {
     }
 
     pub async fn wait(&mut self, timeout: Duration) -> io::Result<(Output, bool)> {
-        let (status, timed_out) = match tokio::time::timeout(timeout, self.child.child.wait()).await {
-            Ok(Ok(status)) => {
-                self.child.finished = true;
-                (status, false)
-            }
-            Ok(Err(error)) => {
-                self.child.terminate_and_reap().await?;
-                return Err(error);
-            }
-            Err(_) => {
-                let status = self.child.terminate_and_reap().await?.ok_or(io::ErrorKind::TimedOut)?;
-                (status, true)
-            }
-        };
+        let (status, timed_out) = self.child.wait_for_fixture(timeout).await?;
         Ok((
             Output {
                 status,

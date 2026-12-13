@@ -255,8 +255,17 @@ pub struct OwnedChild {
 }
 
 impl OwnedChild {
-    #[allow(clippy::disallowed_types, reason = "culprit-process is the sole child-process spawn wrapper")]
     pub fn spawn(command: Command) -> std::io::Result<Self> {
+        Self::spawn_with_group(command, |wrapped| {
+            #[cfg(unix)]
+            wrapped.wrap(ProcessGroup::leader());
+            #[cfg(windows)]
+            wrapped.wrap(JobObject);
+        })
+    }
+
+    #[allow(clippy::disallowed_types, reason = "culprit-process is the sole child-process spawn wrapper")]
+    fn spawn_with_group(command: Command, configure_group: impl FnOnce(&mut CommandWrap)) -> std::io::Result<Self> {
         let command = command.0;
         #[cfg(windows)]
         let command = {
@@ -266,10 +275,7 @@ impl OwnedChild {
         };
         let mut command = CommandWrap::from(command);
         command.wrap(KillOnDrop);
-        #[cfg(unix)]
-        command.wrap(ProcessGroup::leader());
-        #[cfg(windows)]
-        command.wrap(JobObject);
+        configure_group(&mut command);
         Ok(Self { child: command.spawn()?, finished: false })
     }
 
@@ -457,7 +463,7 @@ mod tests {
     use std::process::Stdio;
     use std::time::Duration;
 
-    use crate::fixture::{TEST_RUNTIME_ENV, test_process_command as test_child};
+    use crate::fixture::{Fixture, TEST_RUNTIME_ENV, test_process_command};
 
     #[tokio::test]
     async fn output_limits_are_enforced_while_reading() {
@@ -482,13 +488,21 @@ mod tests {
                 assert!(input.is_empty());
                 println!("CLI stdin reached EOF");
             }
+            Ok("interactive") => {
+                use std::io::Read;
+                println!("\nAWAITING_INPUT");
+                let mut input = Vec::new();
+                std::io::stdin().read_to_end(&mut input).unwrap();
+                assert_eq!(input, b"fixture input");
+                println!("INPUT_CONFIRMED");
+                eprintln!("fixture diagnostic");
+            }
             Ok("wrapper") => {
-                let mut cmd = test_child("tests::child_fixture").0.into_std();
-                cmd.env("CULPRIT_TEST_PROCESS_CHILD", "wait");
-                if let Some(marker) = std::env::var_os("CULPRIT_TEST_PROCESS_MARKER") {
-                    cmd.env("CULPRIT_TEST_PROCESS_MARKER", marker);
-                }
-                let _ = cmd.spawn().unwrap().wait();
+                Fixture::test("tests::child_fixture")
+                    .env("CULPRIT_TEST_PROCESS_CHILD", "wait")
+                    .env("CULPRIT_TEST_PROCESS_MARKER", std::env::var_os("CULPRIT_TEST_PROCESS_MARKER").unwrap())
+                    .run_in_parent_group()
+                    .unwrap();
             }
             Ok("wait") => {
                 let path = std::path::PathBuf::from(std::env::var("CULPRIT_TEST_PROCESS_MARKER").unwrap());
@@ -543,7 +557,7 @@ mod tests {
     }
 
     fn child(kind: &str) -> Command {
-        let mut cmd = test_child("tests::child_fixture");
+        let mut cmd = test_process_command("tests::child_fixture");
         cmd.env("CULPRIT_TEST_PROCESS_CHILD", kind);
         cmd
     }

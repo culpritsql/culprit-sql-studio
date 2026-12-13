@@ -50,15 +50,10 @@ pub mod capture_files {
 #[cfg(test)]
 async fn run_crash_case(module: &str, name: &str, prepare: impl FnOnce(&mut culprit_process::Command)) {
     const DURABLE_BOUNDARY_EXIT: i32 = 73;
-    const TEST_LINKER_ENV: &[&str] = &["LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"];
     let (_, module) = module.split_once("::").expect("child fixture is inside the collector module");
     let case = format!("{module}::{name}");
-    let home = tempfile::tempdir().unwrap();
-    let mut child = culprit_process::command_with_env_sets(
-        std::env::current_exe().unwrap(),
-        &[culprit_process::BASE_ENV, TEST_LINKER_ENV],
-    );
-    child.args(["--exact", &case, "--nocapture"]).env("CULPRIT_HOME", home.path()).env("CULPRIT_KEYCHAIN", "off");
+    let home = culprit_process::fixture::home("collector-crash");
+    let mut child = home.test_process_command(&case);
     prepare(&mut child);
     let output = culprit_process::run_output(child).await.unwrap();
     assert_eq!(
