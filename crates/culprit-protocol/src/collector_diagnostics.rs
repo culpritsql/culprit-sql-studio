@@ -4,9 +4,6 @@ use crate::DiagnosticCaptureRef;
 use culprit_model::Result;
 
 pub trait DiagnosticDomain: Sized {
-    const CONTROLLER_VERSION: u32;
-    const MAX_INPUTS: u32;
-
     type CounterPredecessor;
     type ReplicationPredecessor;
     type Source;
@@ -58,17 +55,4 @@ pub enum RetainedRoute<'a> {
     AnalyzeTasks(&'a DiagnosticCaptureRef),
     AttachContext,
     QualifyQuestions,
-}
-
-/// One queue owned by the host. A successful turn has committed its input and result together.
-pub trait DiagnosticQueue<Domain: DiagnosticDomain> {
-    type Input: Send;
-
-    fn next(
-        &mut self,
-        controller_version: u32,
-    ) -> impl std::future::Future<Output = Result<Option<Self::Input>>> + Send;
-
-    /// False leaves the current input pending because a prerequisite or cancellation prevented the commit.
-    fn process(&mut self, input: Box<Self::Input>) -> impl std::future::Future<Output = Result<bool>> + Send;
 }

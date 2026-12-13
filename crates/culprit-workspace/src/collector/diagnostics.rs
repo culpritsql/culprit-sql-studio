@@ -34,7 +34,7 @@ use culprit_model::error_detail::{CollectionStop, DeliveryProblem, OutboxProblem
 use culprit_model::locate_error;
 use culprit_model::{Error, ErrorCode, ErrorDetail, Result};
 use culprit_protocol::collector_diagnostics::{
-    DiagnosticAnalysis, DiagnosticAnalysisInput, DiagnosticDomain, DiagnosticQueue, RetainedRoute,
+    DiagnosticAnalysis, DiagnosticAnalysisInput, DiagnosticDomain, RetainedRoute,
 };
 use culprit_protocol::{CollectionSubject, collector_fleet::ActivityPolicy};
 use culprit_protocol::{DiagnosticEvidenceRef, TelemetryStream};
@@ -126,9 +126,8 @@ impl DiagnosticPolicies {
     }
 }
 
-use culprit_collector::diagnostics::{analyze_pending_in, drain_pending_in};
+use culprit_collector::diagnostics::{DiagnosticQueue, analyze_pending_in, drain_pending_in};
 
-// The existing Outbox owns the concrete commit witness until its domain-parameterized entry is assembled.
 struct NativeQueue<'a> {
     outbox: &'a mut Outbox,
     policies: &'a DiagnosticPolicies,
@@ -136,15 +135,16 @@ struct NativeQueue<'a> {
     cancellation: &'a CollectionCancellation,
 }
 
-impl DiagnosticQueue<NativeDiagnostics> for NativeQueue<'_> {
+impl DiagnosticQueue for NativeQueue<'_> {
+    const MAX_INPUTS: u32 = MAX_DIAGNOSTIC_INPUTS as u32;
     type Input = DiagnosticInput;
 
-    fn next(&mut self, controller_version: u32) -> impl Future<Output = Result<Option<Self::Input>>> + Send {
-        self.outbox.next_diagnostic_input(controller_version)
+    fn next(&mut self) -> impl Future<Output = Result<Option<Self::Input>>> + Send {
+        self.outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION)
     }
 
-    fn process(&mut self, input: Box<Self::Input>) -> impl Future<Output = Result<bool>> + Send {
-        analyze_input(self.outbox, input, self.policies, self.recovery, self.cancellation)
+    fn process(&mut self, input: Self::Input) -> impl Future<Output = Result<bool>> + Send {
+        Box::pin(analyze_input(self.outbox, Box::new(input), self.policies, self.recovery, self.cancellation))
     }
 }
 
@@ -156,7 +156,7 @@ pub async fn analyze_pending(
     recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
 ) -> Result<u32> {
     let mut queue = NativeQueue { outbox, policies, recovery, cancellation };
-    analyze_pending_in::<NativeDiagnostics>(&mut queue, cancellation, limit).await
+    analyze_pending_in(&mut queue, cancellation, limit).await
 }
 
 pub async fn drain_pending(
@@ -166,7 +166,7 @@ pub async fn drain_pending(
     recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
 ) -> Result<()> {
     let mut queue = NativeQueue { outbox, policies, recovery, cancellation };
-    drain_pending_in::<NativeDiagnostics>(&mut queue, cancellation).await
+    drain_pending_in(&mut queue, cancellation).await
 }
 
 /// One selected input retains its original evidence and commits before the bounded queue advances.

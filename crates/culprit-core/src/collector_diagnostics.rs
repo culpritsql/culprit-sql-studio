@@ -16,9 +16,6 @@ use std::collections::BTreeMap;
 pub struct NativeDiagnostics;
 
 impl DiagnosticDomain for NativeDiagnostics {
-    const CONTROLLER_VERSION: u32 = DIAGNOSTIC_CONTROLLER_VERSION;
-    const MAX_INPUTS: u32 = MAX_DIAGNOSTIC_INPUTS as u32;
-
     type Source = CollectionDescription;
     type Intent = DiagnosticInvestigationIntent;
     type State = DiagnosticCheckpoint;
