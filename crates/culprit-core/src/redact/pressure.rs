@@ -1,58 +1,15 @@
-//! A portable pressure reading may mix measurements, native status words and arbitrary
-//! labels. Only the admitted source's vocabulary can make a status word public.
-use super::labels::DetachedLabels;
-use culprit_model::redact::keep_declared;
-use culprit_model::resources::{FileIo, Pressure, Replica, Signal, signal_id};
-use culprit_model::{Profile, REDACTED_PLACEHOLDER, SensitiveKind, StampLookup};
+//! Only an admitted native vocabulary can make a status word or explanation public.
+use culprit_model::redact::{PressureLabels, keep_declared};
+use culprit_model::resources::{Pressure, Replica, Signal};
+use culprit_model::{Profile, StampLookup};
 
-pub(super) fn visit(p: &Pressure, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    if let Some(transaction) = &p.oldest_transaction {
-        visit(transaction.holder.sensitive_kind(), &transaction.session);
-        if let Some(database) = &transaction.database {
-            visit(SensitiveKind::DatabaseName, database);
-        }
-    }
-    for signal in &p.signals {
-        if !signal_id::is_declared(&signal.key) {
-            visit(SensitiveKind::MetricName, &signal.key);
-        }
-    }
-    for file in &p.files {
-        file.visit_sensitive(visit);
-    }
-    for replica in &p.replicas {
-        visit(SensitiveKind::Replica, &replica.name);
-        if let Some(database) = &replica.database {
-            visit(SensitiveKind::DatabaseName, database);
-        }
-    }
+/// Apply the same label and explanation rules to live samples as to saved signals.
+pub fn redact_pressure_signal(signal: &mut Signal, profile: &Profile, lookup: &StampLookup<'_>) {
+    signal.redact_label(lookup, |key, scope| profile.scoped_signal_label(key, scope));
+    redact_health(signal, profile);
 }
 
-/// Apply the same projection to live samples and saved pressure signals. A translated
-/// label is rendered from the sanitized message, never from its cached display string.
-pub fn redact_pressure_signal(signal: &mut Signal, profile: &Profile, lookup: &StampLookup<'_>) {
-    if !signal_id::is_declared(&signal.key) {
-        signal.key = lookup.mask(SensitiveKind::MetricName, &signal.key);
-    }
-    // Older reports stored the scope selector as free text. Only the admitted
-    // profile may rebuild it from the measurement, including server vs instance.
-    if signal.measurement_scope == Some(culprit_model::MeasurementScope::Server)
-        && let Some(message) = profile.scoped_signal_label(&signal.key, signal.scope)
-    {
-        signal.label_message = message;
-    } else {
-        culprit_model::redact::redact_message_with(&mut signal.label_message, &mut |_, _| {
-            REDACTED_PLACEHOLDER.to_owned()
-        });
-    }
-    if signal.label_message.is_translatable() {
-        signal.label = signal.label_message.render();
-    } else {
-        if !signal.label.is_empty() {
-            signal.label = "…".into();
-        }
-        signal.label_message = signal.label.clone().into();
-    }
+fn redact_health(signal: &mut Signal, profile: &Profile) {
     if let Some(healthy) = &mut signal.healthy
         && !healthy.is_empty()
     {
@@ -63,11 +20,6 @@ pub fn redact_pressure_signal(signal: &mut Signal, profile: &Profile, lookup: &S
             .and_then(|rule| rule.explain);
         *healthy = explanation.map_or_else(|| "…".into(), |key| culprit_model::i18n::t(key, &[]));
     }
-}
-
-fn transaction_state(state: &mut Option<String>, profile: &Profile) {
-    let states = crate::engines::native_spec_for_id(profile.id).transaction_states();
-    keep_declared(state, states);
 }
 
 fn replica_status(replica: &mut Replica, profile: &Profile) {
@@ -82,62 +34,21 @@ fn replica_status(replica: &mut Replica, profile: &Profile) {
     }
 }
 
-/// Keep foreign databases apart from the selected database and from one another.
-/// With no workspace key, report-local row numbers keep distinct log files from
-/// being combined. They are never custody keys or evidence of cross-scan equality.
-pub(super) struct PressureLabels<'a, 's> {
-    selected: &'a str,
-    lookup: &'a StampLookup<'s>,
-    detached: DetachedLabels,
-}
-
-impl PressureLabels<'_, '_> {
-    pub(super) fn distinct(&mut self, kind: SensitiveKind, label: &str) -> String {
-        if kind == SensitiveKind::DatabaseName && label.eq_ignore_ascii_case(self.selected) {
-            return self.lookup.mask(kind, self.selected);
-        }
-        self.detached.distinct(kind, label, self.lookup)
-    }
-
-    fn database(&mut self, label: &mut Option<String>) {
-        if let Some(name) = label {
-            *name = self.distinct(SensitiveKind::DatabaseName, name);
-        }
-    }
-
-    fn file(&mut self, file: &mut FileIo) {
-        file.redact_labels(self.selected, |kind, raw| {
-            if kind == SensitiveKind::FilePath || (kind == SensitiveKind::DatabaseName && raw == self.selected) {
-                self.lookup.mask(kind, raw)
-            } else {
-                self.distinct(kind, raw)
-            }
-        });
-    }
-}
-
 pub(super) fn redact<'a, 's>(
     p: &mut Pressure,
     selected: &'a str,
     profile: &Profile,
     lookup: &'a StampLookup<'s>,
 ) -> PressureLabels<'a, 's> {
-    let mut labels = PressureLabels { selected, lookup, detached: DetachedLabels::default() };
+    let labels = p.redact_labels(selected, lookup, |key, scope| profile.scoped_signal_label(key, scope));
     if let Some(transaction) = &mut p.oldest_transaction {
-        transaction.program = None;
-        transaction.session = labels.distinct(transaction.holder.sensitive_kind(), &transaction.session);
-        labels.database(&mut transaction.database);
-        transaction_state(&mut transaction.state, profile);
+        let states = crate::engines::native_spec_for_id(profile.id).transaction_states();
+        keep_declared(&mut transaction.state, states);
     }
     for signal in &mut p.signals {
-        redact_pressure_signal(signal, profile, lookup);
-    }
-    for file in &mut p.files {
-        labels.file(file);
+        redact_health(signal, profile);
     }
     for replica in &mut p.replicas {
-        replica.name = labels.distinct(SensitiveKind::Replica, &replica.name);
-        labels.database(&mut replica.database);
         replica_status(replica, profile);
     }
     labels
@@ -145,7 +56,7 @@ pub(super) fn redact<'a, 's>(
 
 #[cfg(test)]
 mod tests {
-    use super::{redact, visit};
+    use super::redact;
     use culprit_model::resources::{Pressure, Replica, ReplicaRole, Signal, signal_id};
     use culprit_model::{
         FileKind,
@@ -264,7 +175,7 @@ mod tests {
             ..Default::default()
         };
         let mut visited = Vec::new();
-        visit(&p, &mut |kind, value| {
+        p.visit_sensitive(&mut |kind, value| {
             if value == marker {
                 visited.push(kind)
             }
