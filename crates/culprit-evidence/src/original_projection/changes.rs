@@ -1,7 +1,6 @@
 //! Bind interpreted changes to authenticated rows before applying the common disclosure and output budget.
 use super::{
-    ExportProjection, OriginalProjection, OriginalProjectionTypes, invalid, settings::Comparison,
-    state::SnapshotEnvelope,
+    ExportProjection, OriginalProjection, SelectedOriginals, invalid, settings::Comparison, state::SnapshotEnvelope,
 };
 use culprit_model::{
     Result,
@@ -13,32 +12,96 @@ use culprit_model::{
 use culprit_protocol::{
     DiagnosticEvidenceRef, IncidentDatabaseSelector, NativeRecordIdentity, RetainedRecord,
     derived_diagnosis::{DerivedChange, DerivedChangeEvaluation, DerivedDiagnosisDescription},
+    replication_pressure::ReplicationSource,
     synthesis_output_budget::OutputBudget,
 };
 use std::collections::BTreeMap;
 mod replication;
-pub use replication::ReplicationComparison;
+use replication::ReplicationComparison;
+
+/// A settings projection keeps its authenticated pair even if the interpreter observed no changes.
+pub struct SettingChanges<'a, Row: RetainedRecord, Identity> {
+    pub comparison: Comparison<'a, ExportProjection<Row>>,
+    pub events: Vec<ChangeEvent<Identity>>,
+}
+
+enum ChangeInput<'a, Row: RetainedRecord, Identity> {
+    Settings(SettingChanges<'a, Row, Identity>),
+    Replication(ReplicationComparison<'a, Row>),
+    Jobs(JobChanges<'a, Row, Identity>),
+}
+
+/// Evaluations and published rows walk the same ordered set of qualified originals.
+pub struct ChangePlan<'a, Row: RetainedRecord, Identity> {
+    inputs: Vec<ChangeInput<'a, Row, Identity>>,
+}
+
+impl<'a, Row: RetainedRecord, Identity: NativeJobIdentity> ChangePlan<'a, Row, Identity>
+where
+    Row::Source: SnapshotEnvelope + ReplicationSource<Record = Row>,
+{
+    pub fn select<Time, Diagnostics>(
+        selection: &SelectedOriginals<'a, ExportProjection<Row>>,
+        settings: Option<SettingChanges<'a, Row, Identity>>,
+        jobs: Option<JobExecutionProjection<Identity, Time, Diagnostics>>,
+    ) -> Result<Self> {
+        let mut inputs = Vec::new();
+        if let Some(settings) = settings {
+            inputs.push(ChangeInput::Settings(settings));
+        }
+        if let Some(pair) = ReplicationComparison::select(selection)? {
+            inputs.push(ChangeInput::Replication(pair));
+        }
+        if let Some(projection) = jobs {
+            inputs.push(ChangeInput::Jobs(JobChanges {
+                original: selection.primary(),
+                assessment: projection.assessment,
+                events: projection.events,
+            }));
+        }
+        Ok(Self { inputs })
+    }
+
+    pub fn evaluations(&self) -> Vec<DerivedChangeEvaluation> {
+        self.inputs
+            .iter()
+            .map(|input| match input {
+                ChangeInput::Settings(settings) => settings.comparison.evaluation(),
+                ChangeInput::Replication(pair) => pair.evaluation(),
+                ChangeInput::Jobs(jobs) => {
+                    DerivedChangeEvaluation::JobExecutions { input: 0, assessment: jobs.assessment.clone() }
+                }
+            })
+            .collect()
+    }
+
+    pub fn project(
+        self,
+        description: &DerivedDiagnosisDescription,
+        grammar: &GrammarProfile,
+        budget: &mut OutputBudget,
+    ) -> Result<Vec<DerivedChange<Identity>>> {
+        let mut rows = ChangeRows { description, grammar, budget, changes: Vec::new() };
+        for input in self.inputs {
+            match input {
+                ChangeInput::Settings(settings) => rows.settings(settings)?,
+                ChangeInput::Replication(pair) => pair.project(&mut rows)?,
+                ChangeInput::Jobs(jobs) => rows.jobs(jobs)?,
+            }
+        }
+        Ok(rows.changes)
+    }
+}
 
 /// The job interpreter has already selected actual UTC events. Keep its assessment and the
 /// original together so publication cannot use an identical job key on a different capture.
-pub struct JobChanges<'a, Row: RetainedRecord, Identity> {
+struct JobChanges<'a, Row: RetainedRecord, Identity> {
     original: &'a dyn OriginalProjection<ExportProjection<Row>>,
     assessment: JobExecutionAssessment,
     events: Vec<ChangeEvent<Identity>>,
 }
 
-impl<'a, Row: RetainedRecord, Identity> JobChanges<'a, Row, Identity> {
-    pub fn from_primary<Time, Diagnostics>(
-        primary: &'a dyn OriginalProjection<ExportProjection<Row>>,
-        projection: JobExecutionProjection<Identity, Time, Diagnostics>,
-    ) -> Self {
-        Self { original: primary, assessment: projection.assessment, events: projection.events }
-    }
-
-    pub fn evaluation(&self) -> DerivedChangeEvaluation {
-        DerivedChangeEvaluation::JobExecutions { input: 0, assessment: self.assessment.clone() }
-    }
-
+impl<Row: RetainedRecord, Identity> JobChanges<'_, Row, Identity> {
     fn positions(&self) -> Result<BTreeMap<String, BTreeMap<String, usize>>> {
         let mut positions = BTreeMap::<_, BTreeMap<_, _>>::new();
         for (position, row) in self.original.records().iter().enumerate() {
@@ -54,30 +117,19 @@ impl<'a, Row: RetainedRecord, Identity> JobChanges<'a, Row, Identity> {
 }
 
 /// Each family binds its own evidence. Labels, disclosure, and admission are identical for every row.
-pub struct ChangeRows<'a, Identity> {
+struct ChangeRows<'a, Identity> {
     description: &'a DerivedDiagnosisDescription,
     grammar: &'a GrammarProfile,
     budget: &'a mut OutputBudget,
-    rows: Vec<DerivedChange<Identity>>,
+    changes: Vec<DerivedChange<Identity>>,
 }
 
-impl<'a, Identity: NativeJobIdentity> ChangeRows<'a, Identity> {
-    pub fn new(
-        description: &'a DerivedDiagnosisDescription,
-        grammar: &'a GrammarProfile,
-        budget: &'a mut OutputBudget,
-    ) -> Self {
-        Self { description, grammar, budget, rows: Vec::new() }
-    }
-
-    pub fn settings<D: OriginalProjectionTypes>(
-        &mut self,
-        comparison: &Comparison<'_, D>,
-        events: impl IntoIterator<Item = ChangeEvent<Identity>>,
-    ) -> Result<()>
+impl<Identity: NativeJobIdentity> ChangeRows<'_, Identity> {
+    fn settings<Row: RetainedRecord>(&mut self, settings: SettingChanges<'_, Row, Identity>) -> Result<()>
     where
-        D::Source: SnapshotEnvelope,
+        Row::Source: SnapshotEnvelope,
     {
+        let SettingChanges { comparison, events } = settings;
         let database = comparison.database()?;
         for event in events {
             let inputs = comparison.references(event.object.as_deref())?;
@@ -86,7 +138,7 @@ impl<'a, Identity: NativeJobIdentity> ChangeRows<'a, Identity> {
         Ok(())
     }
 
-    pub fn jobs<Row: RetainedRecord>(&mut self, jobs: JobChanges<'_, Row, Identity>) -> Result<()>
+    fn jobs<Row: RetainedRecord>(&mut self, jobs: JobChanges<'_, Row, Identity>) -> Result<()>
     where
         Row::Source: SnapshotEnvelope,
     {
@@ -119,11 +171,7 @@ impl<'a, Identity: NativeJobIdentity> ChangeRows<'a, Identity> {
         };
         row.redact_for_grammar(self.grammar);
         self.budget.admit(&row)?;
-        self.rows.push(row);
+        self.changes.push(row);
         Ok(())
-    }
-
-    pub fn finish(self) -> Vec<DerivedChange<Identity>> {
-        self.rows
     }
 }

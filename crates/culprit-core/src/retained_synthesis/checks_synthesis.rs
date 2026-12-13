@@ -16,9 +16,8 @@ use crate::retained_synthesis::collected_evidence::settings::SettingsProjection;
 use culprit_evidence::original_projection::{
     OriginalProjection, SelectedOriginals,
     catalog::{CatalogSource, selection::CatalogInputs},
-    changes::{ChangeRows, JobChanges, ReplicationComparison},
+    changes::ChangePlan,
     finding::FindingRows,
-    settings::ComparisonPlan,
 };
 use std::sync::Arc;
 mod catalog_findings;
@@ -123,10 +122,13 @@ impl ChecksSynthesizer {
             }
             culprit_protocol::synthesis_catalog::CatalogRole::Companion => (None, context),
         };
-        let changes = catalog.changes.compare(&engine.id());
+        let settings = catalog.changes.compare(&engine.id());
         let primary_settings = catalog.primary_settings.map(SettingsProjection::prepare).transpose()?.map(Box::new);
-        let job_executions = changes::jobs(primary)?;
-        let replication = ReplicationComparison::select(&selection)?;
+        let changes = changes::plan(
+            &selection,
+            settings.comparison,
+            self.pipeline.policies().non_config_settings_for(engine.owner()),
+        )?;
         Ok(NativeReplay {
             selection,
             revisions,
@@ -137,9 +139,7 @@ impl ChecksSynthesizer {
             primary_settings,
             catalogs,
             changes,
-            non_config_settings: self.pipeline.policies().non_config_settings_for(engine.owner()),
-            job_executions,
-            replication,
+            change_issues: settings.issues,
         })
     }
 }
@@ -167,10 +167,8 @@ pub struct NativeReplay<'a> {
     standalone_catalog: Option<Box<RetainedCatalogAnalysis>>,
     primary_settings: Option<Box<SettingsProjection<'a>>>,
     catalogs: CatalogContext,
-    changes: ComparisonPlan<'a, NativeProjection>,
-    non_config_settings: &'static [&'static str],
-    job_executions: Option<JobChanges<'a, TelemetryRecord, crate::JobExecutionIdentity>>,
-    replication: Option<ReplicationComparison<'a, TelemetryRecord>>,
+    changes: ChangePlan<'a, TelemetryRecord, crate::JobExecutionIdentity>,
+    change_issues: Vec<DerivedContextIssue>,
 }
 
 impl SynthesisProjection for NativeReplay<'_> {
@@ -184,22 +182,14 @@ impl SynthesisProjection for NativeReplay<'_> {
             self.standalone_catalog.as_ref().map_or(self.catalogs.issues(), |catalog| catalog.issues.as_slice());
         catalogs
             .iter()
-            .chain(&self.changes.issues)
+            .chain(&self.change_issues)
             .copied()
             .chain(self.primary_settings.as_deref().and_then(SettingsProjection::role_limitation))
             .collect()
     }
 
     fn change_evaluations(&self) -> Result<Vec<DerivedChangeEvaluation>> {
-        let mut evaluations = Vec::new();
-        evaluations.extend(self.changes.comparison.as_ref().map(|settings| settings.evaluation()));
-        if let Some(comparison) = &self.replication {
-            evaluations.push(comparison.evaluation());
-        }
-        if let Some(plan) = &self.job_executions {
-            evaluations.push(plan.evaluation());
-        }
-        Ok(evaluations)
+        Ok(self.changes.evaluations())
     }
 
     fn project(
@@ -220,9 +210,7 @@ impl SynthesisProjection for NativeReplay<'_> {
             primary_settings,
             catalogs,
             changes,
-            non_config_settings,
-            job_executions,
-            replication,
+            change_issues: _,
         } = self;
         let primary = selection.primary();
         let originals = selection.all();
@@ -243,17 +231,8 @@ impl SynthesisProjection for NativeReplay<'_> {
             settings::findings(*projection, &mut context)?;
         }
         let findings = context.evaluated.then(|| context.rows.finish());
-        let mut rows = ChangeRows::new(description, engine.owner().grammar(), budget);
-        if let Some(settings) = changes.comparison {
-            changes::settings(settings, non_config_settings, &mut rows)?;
-        }
-        if let Some(comparison) = replication {
-            comparison.project(&mut rows)?;
-        }
-        if let Some(jobs) = job_executions {
-            rows.jobs(jobs)?;
-        }
-        Ok(ProjectedEvidence { incidents, findings, changes: rows.finish() })
+        let changes = changes.project(description, engine.owner().grammar(), budget)?;
+        Ok(ProjectedEvidence { incidents, findings, changes })
     }
 }
 
