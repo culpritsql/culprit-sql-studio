@@ -8,10 +8,10 @@ use crate::retained_synthesis::collected_evidence::{groups, limit};
 use crate::{QueryStat, WaitStat};
 use culprit_model::derived_diagnosis::CollectedAnalysisLimitation;
 use culprit_model::derived_diagnosis::runtime::CapturedTotals;
+use culprit_model::derived_diagnosis::runtime::window::{admit_limit, combine_disjoint};
 use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedQueryInput};
 use culprit_model::{identity::NativeIdentity, runtime_measurement::StatementReferences};
 use culprit_model::{locate_error, workload::Spread};
-use culprit_synthesis::runtime_window::{admit_limit, combine_disjoint};
 mod native;
 
 struct QueryParts {
