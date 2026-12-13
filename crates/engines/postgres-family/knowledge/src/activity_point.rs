@@ -14,11 +14,11 @@ use culprit_protocol::{
 
 pub type BackendPoint = ActivityPoint<BackendSample, std::convert::Infallible>;
 
-/// Backend metadata bound to the exact observed session. Owner admission belongs
-/// to the host's session union, where the member of this family is known.
+/// Backend metadata shared by PostgreSQL and YSQL. Only the enclosing session
+/// can establish which engine supplied it.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
 #[serde(deny_unknown_fields)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, validate = Self::validate_admission_context)]
 pub struct BackendSample {
     #[serde(deserialize_with = "Option::deserialize")]
     pub database_oid: Option<String>,
@@ -29,6 +29,17 @@ pub struct BackendSample {
 }
 
 impl BackendSample {
+    pub fn fits_engine(engine: &culprit_model::EngineId) -> bool {
+        matches!(engine.as_str(), "postgres" | "yugabyte")
+    }
+
+    fn validate_admission_context(
+        &self,
+        visitor: &mut culprit_model::OwnerVisitor<'_, culprit_model::EngineId>,
+    ) -> culprit_model::OwnerWalkResult {
+        visitor.check_context(Self::fits_engine)
+    }
+
     pub fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)) {
         culprit_model::redact::visit_database_name(self.database_name.as_deref(), visit);
     }
