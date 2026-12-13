@@ -86,6 +86,20 @@ pub struct AdmittedCatalog<'a> {
     available: bool,
 }
 
+impl filter_groups::ScanCatalog for AdmittedCatalog<'_> {
+    fn database(&self) -> &str {
+        &self.base.fields().server.database
+    }
+
+    fn table_rows(&self, schema: &str, table: &str) -> Option<f64> {
+        self.base.table(schema, table)?.rows
+    }
+
+    fn indexes(&self) -> impl Iterator<Item = SearchIndex<'_>> {
+        self.review.rows.iter().copied()
+    }
+}
+
 impl<'a> AdmittedCatalog<'a> {
     pub fn admit(scan: &Scan<'a>, contribution: &Contributed<CatalogFacts<'a>>) -> Result<Self> {
         let facts = scan.contribution(contribution)?;
@@ -105,7 +119,7 @@ impl<'a> AdmittedCatalog<'a> {
         Ok(Self { base, review: Arc::new(review), reading: facts.reading, available: facts.catalog_available })
     }
 
-    fn require_scan(&self, scan: &Scan<'_>) -> Result<&'static culprit_model::Profile> {
+    pub(crate) fn require_scan(&self, scan: &Scan<'_>) -> Result<&'static culprit_model::Profile> {
         let profile = scan.engine().spec();
         if std::ptr::eq(scan.base(), self.base) && std::ptr::eq(profile, self.review.profile) {
             Ok(profile)
