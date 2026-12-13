@@ -54,8 +54,7 @@ CommitPipelineOriginal.ts CommitPipelineProducerActor.ts CommitPipelineReport.ts
 CompilationAdmissionMembership.ts CompilationAdmissionReport.ts
 CompilationSnapshot.ts
 CompilerAdmissionSnapshot.ts
-CompletedSpillEntry.ts CompletedSpillReference.ts
-CompletedSpillReport.ts CompletedSpillState.ts CompletedSpillStatementBinding.ts Confidence.ts
+Confidence.ts
 ConnectionOutcomeSnapshot.ts ConnectionReview.ts
 ConnectionSecurity.ts ConnectionSecurityInfo.ts ContentionBaseline.ts CountBaseline.ts
 CurrentExecutionPrerequisite.ts
@@ -212,9 +211,6 @@ StoragePointRef.ts StorageRead.ts
 Subject.ts SubjectKind.ts Summary.ts SuspectPageRow.ts SuspectPagesScope.ts
 TableAdvice.ts TableAdviceKind.ts TableDdl.ts TableDdlItem.ts
 TableStat.ts TableStorage.ts
-TaskAllocationActivity.ts
-TaskSpaceCurrentRequest.ts TaskSpaceExplanation.ts
-TaskSpaceReport.ts
 TelemetryRange.ts TelemetryRecord.ts
 TemporaryWorkExplanation.ts
 Tile.ts TileItem.ts TileKey.ts TileMetric.ts TileStatus.ts TimescaleContinuousAggregate.ts

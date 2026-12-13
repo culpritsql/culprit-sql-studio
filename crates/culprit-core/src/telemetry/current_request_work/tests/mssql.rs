@@ -5,11 +5,11 @@ use super::{
 };
 use crate::telemetry::MssqlCurrentRequestWorkObservation;
 use crate::telemetry::{
-    CachedStatementContext, CachedStatementIdentity, MssqlCurrentPlanUnavailable, MssqlCurrentRequestPlan,
-    MssqlCurrentRequestWork, mssql_request_statement_identity, mssql_request_work_fits_source,
-    mssql_request_work_observation,
+    CachedStatementContext, MssqlCurrentPlanUnavailable, MssqlCurrentRequestPlan, MssqlCurrentRequestWork,
+    mssql_request_statement_identity, mssql_request_work_fits_source, mssql_request_work_observation,
 };
 use culprit_model::workload::StatementOrigin;
+use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 
 fn mssql_row(input: &CurrentRequestWorkSnapshot) -> &MssqlCurrentRequestWorkObservation {
     match &input.observations[0].body {

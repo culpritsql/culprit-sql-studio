@@ -19,7 +19,7 @@ impl ColumnstoreTargetProbe {
             index_id: integer(row, "index_id")?.try_into().map_err(|_| invalid_data())?,
             partition_number: target.partition_number,
         };
-        if observed != target.with_schema(schema)? {
+        if observed != with_schema(target, schema)? {
             return Err(CollectionStop::SourceChanged.error());
         }
         let can_view_definition = optional_boolean(row, "can_view_definition")?;
@@ -59,19 +59,17 @@ impl ColumnstoreTargetProbe {
     }
 }
 
-impl MssqlColumnstoreTarget {
-    pub fn with_schema(&self, schema: SqlIdent) -> Result<ColumnstoreTarget> {
-        Ok(ColumnstoreTarget {
-            schema,
-            table: MssqlObjectIdentity {
-                created_without_offset: normalize_native_clock(&self.table.created_without_offset, "1753")?,
-                ..self.table.clone()
-            },
-            table_modified_without_offset: normalize_native_clock(&self.table_modified_without_offset, "1753")?,
-            index_id: self.index_id,
-            partition_number: self.partition_number,
-        })
-    }
+pub(super) fn with_schema(target: &MssqlColumnstoreTarget, schema: SqlIdent) -> Result<ColumnstoreTarget> {
+    Ok(ColumnstoreTarget {
+        schema,
+        table: MssqlObjectIdentity {
+            created_without_offset: normalize_native_clock(&target.table.created_without_offset, "1753")?,
+            ..target.table.clone()
+        },
+        table_modified_without_offset: normalize_native_clock(&target.table_modified_without_offset, "1753")?,
+        index_id: target.index_id,
+        partition_number: target.partition_number,
+    })
 }
 impl ColumnstoreRowgroup {
     pub fn decode(row: &NativeRow, target: &MssqlColumnstoreTarget, index_type: u8) -> Result<Self> {

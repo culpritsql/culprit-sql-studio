@@ -2,10 +2,10 @@
 //! allocation counters do not become current-task or version-retention evidence.
 
 use super::*;
-use culprit_core::TaskSpaceReport;
 use culprit_model::{cleanup_report::CleanupMechanism, coverage::SourceState};
 use culprit_model::{cleanup_report::CleanupReport, coverage::SourceOutcome, error::Result};
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
 use culprit_protocol::CollectionStatus;
 
 async fn read_only_snapshot(fixture: &mut Fixture, cancellation: &CollectionCancellation) -> Result<serde_json::Value> {

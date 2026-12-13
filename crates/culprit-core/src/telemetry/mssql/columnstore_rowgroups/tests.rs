@@ -1,14 +1,16 @@
 use super::{
-    CollectionDescription, MssqlColumnstoreRowgroup, MssqlColumnstoreTarget, NativeReadContext, SnapshotDataset,
-    SourceContinuity, SourceObservation, StateSnapshotDescription, StateSourceCoverage, columnstore_point_fits_source,
+    CollectionDescription, MssqlColumnstoreRowgroup, NativeReadContext, SnapshotDataset, SourceContinuity,
+    SourceObservation, StateSnapshotDescription, StateSourceCoverage, columnstore_point_fits_source,
 };
 use crate::telemetry::MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE;
 use crate::telemetry::{
     CollectionRequest, CollectionSelection, ExportedRecord, FocusedRecipeKind, RecipeSelector, TelemetryRecord,
 };
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use culprit_mssql::columnstore_rowgroups::ColumnstoreSelection;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use culprit_mssql_portable::reports::columnstore::MssqlColumnstoreTarget;
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition};
 
 pub(super) fn target() -> MssqlColumnstoreTarget {

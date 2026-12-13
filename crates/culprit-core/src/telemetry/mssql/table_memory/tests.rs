@@ -1,6 +1,6 @@
 use super::{
-    CollectionDescription, MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory, MssqlTableMemoryMetadata, SnapshotDataset,
-    table_memory_context, table_memory_point_fits_source,
+    CollectionDescription, MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory, SnapshotDataset, table_memory_context,
+    table_memory_point_fits_source,
 };
 use crate::telemetry::CollectionSelection;
 use crate::telemetry::{
@@ -15,6 +15,7 @@ use culprit_model::{
 use culprit_model::{error_detail::DeliveryProblem, plan::digest};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use culprit_mssql_portable::reports::table_memory::MssqlTableMemoryMetadata;
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionTarget, SourcePartition};
 use culprit_protocol::{CollectionSubject, DiagnosticCaptureRef};
 fn target() -> MssqlObjectIdentity {

@@ -11,7 +11,7 @@ use culprit_model::{
 use culprit_mysql_portable::reports::RuntimeDistributionReport;
 
 #[cfg(test)]
-use culprit_core::TaskSpaceReport;
+use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
 
 const OBSERVATION_DETAIL_CHARS: usize = 1024;
 #[cfg(test)]
@@ -292,7 +292,7 @@ pub fn tuning(report: &culprit_core::TuningReport) -> String {
     )
 }
 
-pub fn statement_grants(report: &culprit_core::StatementGrantReport) -> String {
+pub fn statement_grants(report: &culprit_mssql_portable::reports::statements::StatementGrantReport) -> String {
     let title = report.title.render();
     let summary = report.summary.render();
     let limitations = report.limitations.iter().map(|message| message.render()).collect::<Vec<_>>();
@@ -796,6 +796,8 @@ fn append_native_sources(text: &mut String, sources: &[SourceOutcome]) {
 
 #[cfg(test)]
 mod tests {
+    use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
+
     use crate::reports::mssql::CompilationReport;
 
     use culprit_model::{
@@ -1263,11 +1265,11 @@ mod tests {
                 "task incarnations and allocating statements remain unresolved",
             )],
             entries: (0..8)
-                .map(|index| culprit_core::TaskSpaceExplanation {
-                    activity: culprit_core::TaskAllocationActivity::Unknown,
+                .map(|index| culprit_mssql_portable::reports::task_space::TaskSpaceExplanation {
+                    activity: culprit_mssql_portable::reports::task_space::TaskAllocationActivity::Unknown,
                     current_request: None,
                     observation_key: format!("private-proof-{index}"),
-                    task: culprit_core::telemetry::TaskSpaceIdentity {
+                    task: culprit_mssql_portable::reports::task_space::TaskSpaceIdentity {
                         session_id: "42".into(),
                         request_id: "0".into(),
                         execution_context_id: index.to_string(),

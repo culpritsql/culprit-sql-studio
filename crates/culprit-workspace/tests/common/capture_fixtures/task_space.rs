@@ -1,6 +1,6 @@
 use super::{
     CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TaskRequestCheck,
-    TaskRequestState, TaskSpaceIdentity, TaskSpaceObservation, TelemetryRecord,
+    TaskRequestState, TaskSpaceObservation, TelemetryRecord,
 };
 use crate::capture_fixtures::{activity_sample, assert_operational_capture, fixture};
 use culprit_model::{
@@ -9,6 +9,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable},
 };
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::task_space::TaskSpaceIdentity;
 
 /// One native task point per execution context. Counter sizes, SQL and later check outcomes never form identity.
 pub fn task_space_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {

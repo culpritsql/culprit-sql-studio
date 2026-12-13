@@ -1,6 +1,6 @@
 //! Only the local owner adds a stable authenticated entry reference to the same curated report projection.
+use crate::reports::mssql::TableMemoryReport;
 use crate::{LocalSnapshotAnalysis, presentation::mask::IdentityMasker};
-use culprit_core::reports::mssql::TableMemoryReport;
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::error::Result;
 use serde_json::{Value, json};

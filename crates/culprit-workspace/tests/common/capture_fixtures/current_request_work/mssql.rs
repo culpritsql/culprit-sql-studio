@@ -7,8 +7,8 @@ use super::{
 use crate::capture_fixtures::investigations::compiler_admission::compiler_admission_investigation_fixture;
 use culprit_core::telemetry::MssqlCurrentRequestWorkObservation;
 use culprit_core::telemetry::{
-    CachedStatementContext, CachedStatementIdentity, MssqlCurrentPlanUnavailable, MssqlCurrentRequestPlan,
-    MssqlCurrentRequestWork, mssql_request_statement_identity,
+    CachedStatementContext, MssqlCurrentPlanUnavailable, MssqlCurrentRequestPlan, MssqlCurrentRequestWork,
+    mssql_request_statement_identity,
 };
 use culprit_model::CaptureIdentity;
 use culprit_model::workload::StatementOrigin;
@@ -19,6 +19,7 @@ use culprit_model::{
     plan::{DefinitionPayload, digest},
     time::SourceContinuity,
 };
+use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticEvidenceRef};
 #[derive(Clone, Copy)]
 pub enum MssqlWorkCase {

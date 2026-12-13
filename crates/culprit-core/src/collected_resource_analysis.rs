@@ -22,9 +22,10 @@ pub struct CollectedTableFullTextAnalysis {
 }
 
 use crate::{
-    MemoryParticipantsReport, PageWaitReport, RetainedFailureReport, StatementWorkReport, TaskSpaceReport,
+    MemoryParticipantsReport, PageWaitReport, RetainedFailureReport, StatementWorkReport,
     collected_analysis::CollectedEvidenceContext,
 };
+use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
 use culprit_mysql_portable::reports::RuntimeDistributionReport;
 use serde::Serialize;
 use ts_rs::TS;
@@ -114,7 +115,7 @@ pub struct CollectedStatementWorkAnalysis {
 #[ts(export)]
 pub struct CollectedStatementGrantAnalysis {
     pub context: CollectedEvidenceContext,
-    pub report: crate::StatementGrantReport,
+    pub report: culprit_mssql_portable::reports::statements::StatementGrantReport,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]
@@ -232,7 +233,7 @@ pub struct CollectedJobsAnalysis {
 pub struct CollectedCompletedSpillAnalysis {
     pub context: CollectedEvidenceContext,
     pub definition_context: Option<CollectedEvidenceContext>,
-    pub report: crate::CompletedSpillReport,
+    pub report: culprit_mssql::plan_cache::runtime::spills_report::CompletedSpillReport,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]
@@ -296,7 +297,7 @@ pub struct CollectedCdcAnalysis {
 #[ts(export)]
 pub struct CollectedColumnstoreRowgroupAnalysis {
     pub context: CollectedEvidenceContext,
-    pub report: Box<crate::ColumnstoreRowgroupReport>,
+    pub report: Box<culprit_mssql::columnstore_rowgroups::ColumnstoreRowgroupReport>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, ts_rs::TS)]

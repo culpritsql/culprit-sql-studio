@@ -253,6 +253,7 @@ pub fn bind_compiler_gateway(sample: culprit_mssql::request_work::compiler::Gate
 
 #[cfg(test)]
 mod tests {
+
     use super::{bind_statement_grants, bind_wait_counters};
     use crate::source_id;
     use culprit_model::{

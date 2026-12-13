@@ -40,13 +40,13 @@ async fn ordinary_user_allocation_without_current_context_cannot_borrow_a_peer_s
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
     let analysis = collected_resources::task_space_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
     let ordinary = analysis.report.entries.iter().find(|entry| entry.task == original.task).unwrap();
-    assert_eq!(ordinary.activity, culprit_core::TaskAllocationActivity::UserObjects);
+    assert_eq!(ordinary.activity, culprit_mssql_portable::reports::task_space::TaskAllocationActivity::UserObjects);
     assert!(
         ordinary.current_request.is_none(),
         "the same raw session/request IDs on another checked task cannot supply this row's missing generation/context"
     );
     let quiet = analysis.report.entries.iter().find(|entry| entry.task.execution_context_id == "0").unwrap();
-    assert_eq!(quiet.activity, culprit_core::TaskAllocationActivity::NoRecordedActivity);
+    assert_eq!(quiet.activity, culprit_mssql_portable::reports::task_space::TaskAllocationActivity::NoRecordedActivity);
     assert!(quiet.current_request.is_some(), "a real peer context stays on its own original row");
     assert_eq!(analysis.report.source_state, Some(SourceState::Partial));
     assert_eq!(analysis.context.source, source);

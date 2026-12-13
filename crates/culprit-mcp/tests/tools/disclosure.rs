@@ -1986,13 +1986,12 @@ impl Provider for CanarySweepProvider {
         &self,
         request: &culprit_protocol::RetainedActualPlanRequest,
     ) -> Result<culprit_core::telemetry::RetainedActualPlan> {
-        use culprit_core::telemetry::{
-            CachedStatementContext, CachedStatementIdentity, RetainedActualPlan, RetainedPlanProvenance,
-        };
+        use culprit_core::telemetry::{CachedStatementContext, RetainedActualPlan, RetainedPlanProvenance};
         use culprit_model::{
             identity::{NativeIdentity, NativeQueryIdentity, SharedResourceIdentity, SharedResourceKind},
             workload::StatementOrigin,
         };
+        use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
         use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
         request.validate()?;
         let mut plan =

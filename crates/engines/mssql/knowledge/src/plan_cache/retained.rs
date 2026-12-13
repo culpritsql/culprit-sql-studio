@@ -1,4 +1,5 @@
 //! Native point and statement provenance for SQL Server's retained actual Showplan.
+
 use super::runtime::CachedStatementContext;
 use culprit_model::{NativePlanIdentity, NativeQueryIdentity};
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};

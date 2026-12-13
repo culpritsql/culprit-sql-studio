@@ -1,6 +1,7 @@
 use super::*;
 use crate::capture_fixtures::full_text_populations::FullTextPopulationCase;
 use crate::capture_fixtures::full_text_populations::full_text_population_evidence;
+use crate::reports::mssql::FullTextPopulationReport;
 use culprit_core::telemetry::TelemetryRecord;
 fn report(case: FullTextPopulationCase) -> FullTextPopulationReport {
     let (source, records) = full_text_population_evidence(case);

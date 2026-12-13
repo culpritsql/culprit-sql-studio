@@ -1,6 +1,8 @@
 //! Execute the exact selected catalog contracts in the provider's admitted read session.
+
 use crate::read::{NativeRead, Parameter, ReadError, invalid_data};
 use culprit_model::Result;
+use culprit_mssql_knowledge::columnstore_rowgroups::ColumnstoreSelection;
 use culprit_mssql_knowledge::columnstore_rowgroups::{
     ColumnstoreRowgroup, ColumnstoreTargetProbe, MAX_ROWS, MssqlColumnstoreTarget, ROWGROUPS, TARGET,
 };

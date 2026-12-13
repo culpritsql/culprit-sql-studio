@@ -70,7 +70,7 @@ pub(super) fn explained_page_waits(
 pub(super) fn explained_task_space(
     snapshot: &mut Snapshot,
     access: culprit_model::engine_access::EngineAccess,
-) -> Option<crate::TaskSpaceReport> {
+) -> Option<culprit_mssql_portable::reports::task_space::TaskSpaceReport> {
     let captured = crate::facts::mssql::task_space(snapshot)?;
     let source = snapshot.sources.iter().find(|source| *source.source == *captured.source);
     let result = if captured.is_valid_for_database(&snapshot.server.database) {

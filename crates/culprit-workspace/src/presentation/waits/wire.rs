@@ -596,12 +596,15 @@ pub fn page_waits_value_with(
     })
 }
 
-pub fn task_space_value(tasks: &culprit_core::TaskSpaceReport, policy: SqlDisclosure) -> Value {
+pub fn task_space_value(
+    tasks: &culprit_mssql_portable::reports::task_space::TaskSpaceReport,
+    policy: SqlDisclosure,
+) -> Value {
     task_space_value_with(tasks, policy, &IdentityMasker::unstamped())
 }
 
 pub fn task_space_value_with(
-    tasks: &culprit_core::TaskSpaceReport,
+    tasks: &culprit_mssql_portable::reports::task_space::TaskSpaceReport,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
 ) -> Value {

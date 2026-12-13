@@ -1,5 +1,11 @@
 //! SQL Server telemetry capture scope, selection target, and row-admission helpers.
 
+use culprit_mssql::columnstore_rowgroups::ColumnstoreSelection;
+use culprit_mssql::operations::full_text_populations::FullTextSelection;
+use culprit_mssql::operations::table_memory::TableMemoryCoverage;
+
+use culprit_mssql_portable::reports::{columnstore::MssqlColumnstoreTarget, full_text::MssqlFullTextPopulationTarget};
+
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use crate::telemetry::MssqlDiagnosticFocus;

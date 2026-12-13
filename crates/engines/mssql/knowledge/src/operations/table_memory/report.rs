@@ -8,31 +8,12 @@ use culprit_model::{
 };
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::NativeReadContext;
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub struct TableMemoryReport {
-    /// One indivisible original scope/target/clock; sharing withdraws it rather than manufacturing a masked owner.
-    pub original: Option<TableMemoryOrigin>,
-    pub source: SourceOutcome,
-    pub read_complete: bool,
-    pub native_rows: Option<u32>,
-    pub observed_rows: u32,
-    pub title: String,
-    pub summary: String,
-    pub metrics: Vec<Metric>,
-    pub limitations: Vec<String>,
-}
+pub type TableMemoryReport =
+    culprit_mssql_portable::reports::table_memory::TableMemoryReport<culprit_protocol::NativeReadContext>;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct TableMemoryOrigin {
-    pub context: NativeReadContext,
-    pub target: MssqlObjectIdentity,
-    pub metadata: MssqlTableMemoryMetadata,
-}
+pub type TableMemoryOrigin =
+    culprit_mssql_portable::reports::table_memory::TableMemoryOrigin<culprit_protocol::NativeReadContext>;
 
 /// A table-memory source with its requested table generation and qualified original coverage.
 pub struct TableMemoryRead<'a> {

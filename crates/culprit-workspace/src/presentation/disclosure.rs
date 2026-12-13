@@ -11,11 +11,10 @@ use crate::reports::mssql::{CompilationExplanation, CompilationReport};
 use culprit_core::page_server_read_report::{
     PageServerReadEntry, PageServerReadEntryIdentity, PageServerReadExplanation, PageServerReadReport,
 };
-use culprit_core::telemetry::TaskSpaceIdentity;
 use culprit_core::{
     NativeDetail, PageWaitActivityReference, PageWaitBlockingContext, PageWaitBlockingParticipation,
     PageWaitExplanation, PageWaitReport, PageWaitTaskReference, Report, ReportSection, ResolvedReport, SectionSet,
-    SharedDetail, TaskSpaceCurrentRequest, TaskSpaceExplanation, TaskSpaceReport,
+    SharedDetail,
 };
 use culprit_model::catalog::{TableDdl, TableDdlItem};
 use culprit_model::disclosure::SqlDisclosure;
@@ -31,6 +30,8 @@ use culprit_model::{
     refinement::{RefinementDecision, RefinementOutcome},
     wait_resources::ObservedWaitResource,
 };
+use culprit_mssql_portable::reports::task_space::TaskSpaceIdentity;
+use culprit_mssql_portable::reports::task_space::{TaskSpaceCurrentRequest, TaskSpaceExplanation, TaskSpaceReport};
 
 use crate::presentation::findings::{self, FixSql};
 use crate::presentation::mask::{

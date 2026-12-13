@@ -386,8 +386,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
     use culprit_core::{
         MaintenanceProgressEntry, MaintenanceProgressReport, PageWaitActivityReference, PageWaitBlockingBasis,
         PageWaitBlockingParticipation, PageWaitExplanation, PageWaitRecordedIncident, PageWaitRecordedRequest,
-        PageWaitReport, ReplicationReport, ReportEvidence, StatementWorkReport, TaskAllocationActivity,
-        TaskSpaceCurrentRequest, TaskSpaceExplanation, TaskSpaceReport,
+        PageWaitReport, ReplicationReport, ReportEvidence, StatementWorkReport,
     };
     use culprit_model::{
         ActivityKey, NativeActivityIdentity, NativeIdentity, NativeQueryIdentity, StateSourceCoverage,
@@ -403,6 +402,9 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         coverage::{SourceOutcome, SourceState},
         identity::{BaselinePurpose, BaselineReference, DatabaseIdentity, ScanReference},
         wait_resources::{ObservedWaitResource, WaitResourceKind},
+    };
+    use culprit_mssql_portable::reports::task_space::{
+        TaskAllocationActivity, TaskSpaceCurrentRequest, TaskSpaceExplanation, TaskSpaceReport,
     };
     use culprit_mssql_portable::reports::{
         capacity::PoolSettingsReport,
@@ -1334,8 +1336,7 @@ fn redacted_report_masks_generic_sections_finding_identities_facts_and_refinemen
 fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapshot_canaries() {
     use culprit_core::{
         PageWaitActivityReference, PageWaitBlockingContext, PageWaitBlockingParticipation, PageWaitExplanation,
-        PageWaitReport, PageWaitTaskReference, TaskAllocationActivity, TaskSpaceCurrentRequest, TaskSpaceExplanation,
-        TaskSpaceReport,
+        PageWaitReport, PageWaitTaskReference,
     };
     use culprit_model::CaptureIdentity;
     use culprit_model::catalog::{TableDdl, TableDdlItem};
@@ -1351,6 +1352,9 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
         check_evidence::{CheckAssessment, CheckStatus},
         coverage::SourceState,
         wait_resources::{ObservedWaitResource, WaitResourceKind},
+    };
+    use culprit_mssql_portable::reports::task_space::{
+        TaskAllocationActivity, TaskSpaceCurrentRequest, TaskSpaceExplanation, TaskSpaceReport,
     };
     use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity, TelemetryStream};
     use culprit_workspace::export::{ExportOptions, report_html_in, report_markdown_in};

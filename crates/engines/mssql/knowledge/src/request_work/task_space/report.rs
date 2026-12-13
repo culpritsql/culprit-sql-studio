@@ -7,80 +7,20 @@ use culprit_model::{
 use std::collections::BTreeSet;
 
 use culprit_model::{
-    ActivityKey, Error, NativeActivityIdentity, Result, SourceOutcome, SourceState,
+    Error, NativeActivityIdentity, Result, SourceOutcome, SourceState,
     dialect::GrammarProfile,
     locate_error,
     plan::{ActivityClient, DefinitionPayload},
     t,
 };
 use culprit_protocol::{CollectionStop, activity::ActivityFrameParticipant};
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
-use super::{MAX_TASK_SPACE_OBSERVATIONS, TaskRequestContext, TaskSpaceIdentity, TaskSpaceObservation};
+use super::{MAX_TASK_SPACE_OBSERVATIONS, TaskRequestContext, TaskSpaceObservation};
 use crate::request_work::participant::RequestObservation;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct TaskSpaceReport {
-    pub source_state: Option<SourceState>,
-    pub source_reason: Option<String>,
-    pub title: ReportText,
-    pub summary: ReportText,
-    pub limitations: Vec<ReportText>,
-    pub entries: Vec<TaskSpaceExplanation>,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct TaskSpaceExplanation {
-    pub observation_key: String,
-    pub task: TaskSpaceIdentity,
-    pub activity: TaskAllocationActivity,
-    /// Qualified current request sampled between its native checks, never the allocating statement.
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub current_request: Option<TaskSpaceCurrentRequest>,
-    pub title: ReportText,
-    pub explanation: ReportText,
-    pub investigation: ReportText,
-    pub verify: ReportText,
-}
-
-/// Current-at-capture request context. Its independent check interval does not date the task counters,
-/// establish task continuity, identify the allocating statement or assign a module or temporary-space cause.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct TaskSpaceCurrentRequest {
-    pub request: ActivityKey,
-    pub observed_from: String,
-    pub observed_until: String,
-    pub statement: DefinitionPayload,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub client: Option<ActivityClient>,
-}
-
-/// Positive allocation or deallocation counters identify observed native object classes, not current footprint,
-/// spilled operators or allocating statements. A single positive class never establishes the other class's absence.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub enum TaskAllocationActivity {
-    UserObjects,
-    InternalObjects,
-    Mixed,
-    /// Every native allocation/deallocation counter was measured as zero at this point, not throughout a period.
-    NoRecordedActivity,
-    /// No positive counter was recorded and at least one native counter was unavailable.
-    Unknown,
-}
+pub use culprit_mssql_portable::reports::task_space::{
+    TaskAllocationActivity, TaskSpaceCurrentRequest, TaskSpaceExplanation, TaskSpaceReport,
+};
 
 pub trait TaskSpaceRequest: RequestObservation {
     fn has_session_generation_authority(&self) -> bool;
@@ -304,6 +244,7 @@ fn invalid() -> Error {
 mod tests {
     use super::*;
     use culprit_model::SourceId;
+    use culprit_mssql_portable::reports::task_space::TaskSpaceIdentity;
 
     fn row() -> crate::request_work::task_space::NativeTaskSpace {
         TaskSpaceObservation {

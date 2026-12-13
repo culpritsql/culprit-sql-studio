@@ -1,4 +1,5 @@
 //! Whole native cache objects are independent of statement execution, grant and compilation memory.
+
 pub mod report;
 pub use report::{
     CacheEntryContextDifference, CacheEntryMemoryExplanation, CacheEntryMemoryReport, CacheEntryPopulationComparison,

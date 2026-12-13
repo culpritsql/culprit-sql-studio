@@ -1,4 +1,5 @@
 //! One selected native runtime reader. It never starts indexing, scans user data or walks population ranges.
+
 use crate::{
     read::{
         NativeRead, Parameter, ReadError, integer, invalid_data, optional_boolean, optional_integer,
@@ -7,6 +8,7 @@ use crate::{
     value::{Rec, Val},
 };
 use culprit_model::{Error, ErrorCode, Result, StateSourceCoverage, time::canonical_time};
+use culprit_mssql_knowledge::operations::full_text_populations::FullTextSelection;
 use culprit_mssql_knowledge::operations::full_text_populations::{
     MAX_FULL_TEXT_POPULATIONS, MSSQL_FULL_TEXT_POPULATIONS_SOURCE, MssqlFullTextPopulation,
     MssqlFullTextPopulationMetadata, MssqlFullTextPopulationTarget,

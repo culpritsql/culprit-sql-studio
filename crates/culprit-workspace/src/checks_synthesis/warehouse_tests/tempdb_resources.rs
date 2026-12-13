@@ -17,7 +17,7 @@ use crate::capture_fixtures::{
 };
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
-use culprit_core::{TaskAllocationActivity, source_id};
+use culprit_core::source_id;
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::plan::digest;
@@ -29,6 +29,7 @@ use culprit_model::{
     time::SourceContinuity,
 };
 use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_mssql_portable::reports::task_space::TaskAllocationActivity;
 use culprit_protocol::EvidenceGapReason;
 use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition, SourceReadHeader};
 

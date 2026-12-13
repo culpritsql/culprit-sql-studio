@@ -76,7 +76,7 @@ pub use change_feed::{
 pub use cleanup::{CleanupSnapshot, MAX_CLEANUP_OBSERVATIONS};
 pub(crate) use columnstore_rowgroups::qualified_columnstore_original;
 pub use columnstore_rowgroups::{
-    MAX_COLUMNSTORE_ROWGROUPS, MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE, MssqlColumnstoreRowgroup, MssqlColumnstoreTarget,
+    MAX_COLUMNSTORE_ROWGROUPS, MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE, MssqlColumnstoreRowgroup,
     columnstore_point_fits_source, columnstore_rowgroup_context, columnstore_rowgroup_header_is_valid,
 };
 pub use compilation::{
@@ -136,8 +136,8 @@ pub use database_properties::{
 pub use full_text_populations::full_text_point_fits_source;
 pub use full_text_populations::{
     MAX_FULL_TEXT_POPULATIONS, MSSQL_FULL_TEXT_POPULATIONS_SOURCE, MssqlFullTextPopulation,
-    MssqlFullTextPopulationMetadata, MssqlFullTextPopulationTarget, full_text_population_context,
-    full_text_population_header_is_valid, full_text_populations_from_capture, full_text_populations_from_original,
+    full_text_population_context, full_text_population_header_is_valid, full_text_populations_from_capture,
+    full_text_populations_from_original,
 };
 pub use hyperscale_log_components::{
     HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent, HyperscaleLogComponentRead,
@@ -203,8 +203,8 @@ pub use suspect_pages::{
 };
 pub use table_memory::table_memory_point_fits_source;
 pub use table_memory::{
-    MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory, MssqlTableMemoryMetadata, table_memory_context,
-    table_memory_from_capture, table_memory_from_original, table_memory_header_is_valid,
+    MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory, table_memory_context, table_memory_from_capture,
+    table_memory_from_original, table_memory_header_is_valid,
 };
 pub use tempdb_metadata_memory::{
     MAX_MSSQL_TEMPDB_METADATA_CONSUMERS, MSSQL_TEMPDB_METADATA_CONSUMER_KIND, MSSQL_TEMPDB_METADATA_CONSUMERS,

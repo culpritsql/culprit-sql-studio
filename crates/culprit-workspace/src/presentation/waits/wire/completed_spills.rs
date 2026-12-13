@@ -2,7 +2,8 @@
 
 use crate::presentation::mask::IdentityMasker;
 use crate::presentation::waits::{self, CompletedSpillsUnavailable};
-use culprit_core::{CompletedSpillEntry, CompletedSpillReference, Report};
+use crate::reports::mssql::{CompletedSpillEntry, CompletedSpillReference};
+use culprit_core::Report;
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
 use culprit_model::{coverage::SourceOutcome, error::Result};
 use culprit_model::{error_detail::DeliveryProblem, plan::digest};
@@ -29,12 +30,12 @@ pub(super) fn attach(response: &mut Value, report: &Report, policy: SqlDisclosur
     }
 }
 
-pub fn value(view: &culprit_core::CompletedSpillReport, policy: SqlDisclosure) -> Result<Value> {
+pub fn value(view: &crate::reports::mssql::CompletedSpillReport, policy: SqlDisclosure) -> Result<Value> {
     value_with(view, policy, &IdentityMasker::unstamped())
 }
 
 pub fn value_with(
-    view: &culprit_core::CompletedSpillReport,
+    view: &crate::reports::mssql::CompletedSpillReport,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
 ) -> Result<Value> {
@@ -80,17 +81,13 @@ pub(crate) fn entry_details(entry: &CompletedSpillEntry) -> Value {
     })
 }
 
-fn is_hex_digest(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-
 fn reference(reference: &CompletedSpillReference, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Result<Value> {
-    if !reference.is_valid() {
+    if !reference.is_valid_with(culprit_protocol::DiagnosticEvidenceRef::is_valid) {
         return Err(DeliveryProblem::Integrity.error());
     }
     Ok(match reference {
         CompletedSpillReference::NativeRead { read_key, observation_key } => {
-            let obs_ref = if policy.allows_original() || is_hex_digest(observation_key) {
+            let obs_ref = if policy.allows_original() || culprit_model::valid_digest(observation_key) {
                 observation_key.clone()
             } else {
                 masker.mask(SensitiveKind::ObservationId, observation_key)
