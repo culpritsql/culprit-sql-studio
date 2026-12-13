@@ -11,16 +11,16 @@ use culprit_model::{
     NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
 use culprit_model::{i18n::Message, message};
-use culprit_mssql::replication::samples::{AVAILABILITY_STATE_SOURCE, AvailabilityMovement};
+use culprit_mssql::replication::samples::{AvailabilityMovement, AvailabilityReplicaSample};
 #[cfg(test)]
 use culprit_protocol::SourcePartition;
-use culprit_protocol::TelemetryStream;
+use culprit_protocol::{NativeRecordIdentity, TelemetryStream};
 #[cfg(test)]
 use {
     crate::telemetry::{DiagnosticOriginalCondition, SnapshotDataset, SourceObservation, StateSnapshotDescription},
     culprit_mssql::replication::{
         MSSQL_REPLICATION_STATE_SOURCE,
-        samples::{AvailabilityReplicaSample, MssqlReplicaDatabaseProgress},
+        samples::{AVAILABILITY_STATE_SOURCE, MssqlReplicaDatabaseProgress},
     },
 };
 mod gtids;
@@ -57,7 +57,7 @@ impl ReplicationIncident {
         }
         match (family, &row.fact) {
             (ProviderIncidentSource::PostgresSlots, ReplicationFact::Native(point))
-                if row.source == "pg_replication_slots" =>
+                if row.source == culprit_postgres_knowledge::replication::slot_source() =>
             {
                 let data = &point.measurements;
                 let slot = point.slot_name.as_ref()?;
@@ -106,13 +106,17 @@ impl ReplicationIncident {
             Self::MovementSuspended { .. } => ProviderIncidentSource::AvailabilityGroups,
         }
     }
-    pub(super) fn native_source(&self) -> &'static str {
+    pub(super) fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
+        let NativeRecordIdentity::Replication { source, .. } = identity else { return false };
         match self {
-            Self::SlotLost { .. } => "pg_replication_slots",
-            Self::ChannelStopped { .. } => culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE,
-            Self::MovementSuspended { .. } => AVAILABILITY_STATE_SOURCE,
+            Self::SlotLost { .. } => source == culprit_postgres_knowledge::replication::slot_source(),
+            Self::ChannelStopped { .. } => source == culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE,
+            Self::MovementSuspended { group, database, replica, .. } => {
+                AvailabilityReplicaSample::matches_replica(group, database, replica, identity)
+            }
         }
     }
+
     pub(super) fn valid(&self) -> bool {
         match self {
             Self::SlotLost { slot, reason } => valid_key(slot) && reason.as_deref().is_none_or(valid_key),
@@ -120,7 +124,7 @@ impl ReplicationIncident {
                 culprit_mysql_knowledge::incidents::valid_channel_failure(channel, *receiver, *applier)
             }
             Self::MovementSuspended { group, database, replica, reason } => {
-                [group, database, replica].into_iter().all(|s| crate::telemetry::replication::native_guid(s))
+                AvailabilityReplicaSample::valid_replica(group, database, replica)
                     && reason.as_deref().is_none_or(valid_key)
             }
         }

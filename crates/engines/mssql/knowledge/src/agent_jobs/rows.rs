@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::authority::{native_datetime, native_guid};
-use culprit_protocol::CollectionStop;
+use culprit_protocol::{CollectionStop, NativeRecordIdentity};
 
 pub const MAX_LABEL_BYTES: usize = 1024;
 pub const MAX_SERVICES: usize = 3;
@@ -126,15 +126,28 @@ pub struct MssqlAgentHistory {
     pub reported_server: Option<String>,
 }
 impl MssqlAgentHistory {
+    pub fn valid_run(job: &str, instance: &str) -> bool {
+        agent_guid(job) && positive_i32(instance)
+    }
+
+    pub(super) fn instance_key(instance: &str) -> String {
+        digest(instance.as_bytes())
+    }
+
+    /// The history instance identifies the row independently of the visible job name.
+    pub fn matches_run(instance: &str, identity: &NativeRecordIdentity) -> bool {
+        matches!(identity, NativeRecordIdentity::Operational { source, key }
+            if source == HISTORY && *key == Self::instance_key(instance))
+    }
+
     pub fn key(&self) -> Result<String> {
         self.is_valid()
-            .then(|| digest(self.instance_id.as_bytes()))
+            .then(|| Self::instance_key(&self.instance_id))
             .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
     }
 
     pub fn is_valid(&self) -> bool {
-        agent_guid(&self.job_id)
-            && positive_i32(&self.instance_id)
+        Self::valid_run(&self.job_id, &self.instance_id)
             && nonnegative_i32(&self.step_id)
             && self.stored_step_name.as_ref().is_none_or(|value| native_text(value, MAX_LABEL_BYTES))
             && [self.run_date.as_str(), &self.run_time, &self.run_duration, &self.retries_attempted]
