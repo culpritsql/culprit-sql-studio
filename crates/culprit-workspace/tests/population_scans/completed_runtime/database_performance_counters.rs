@@ -52,7 +52,7 @@ fn selected(report: &Report) -> &PerformanceCounterReport {
         .unwrap()
 }
 fn original(report: &Report) -> &CapturedOperationalRead {
-    let Some(RecordedPerformanceCounters::Captured { read }) =
+    let Some(RecordedOperationalRead::Captured { read }) =
         culprit_core::facts::mssql::database_performance_counters(&report.snapshot)
     else {
         panic!("the exact captured original must remain retained")
@@ -240,7 +240,7 @@ async fn conflict_or_unconfirmed_scan_shutdown_cannot_publish_a_counter_attachme
         if conflict {
             culprit_core::facts::mssql::set_database_performance_counters(
                 &mut batch.requested,
-                Some(RecordedPerformanceCounters::Unavailable {
+                Some(RecordedOperationalRead::Unavailable {
                     reason: culprit_model::message!("view.performance_counters.invalid"),
                 }),
             );
@@ -276,7 +276,7 @@ async fn sharing_keeps_an_independent_typed_database_gap_and_the_shared_populati
     .unwrap();
     assert!(matches!(
         culprit_core::facts::mssql::database_performance_counters(&shared),
-        Some(RecordedPerformanceCounters::Unavailable { .. })
+        Some(RecordedOperationalRead::Unavailable { .. })
     ));
     let reparsed: Snapshot = serde_json::from_slice(&serde_json::to_vec(&shared).unwrap()).unwrap();
     let replay = culprit_core::analysis::analyze_admitted(reparsed, &[], roster, owner).unwrap();

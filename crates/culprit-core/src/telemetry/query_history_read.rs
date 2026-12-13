@@ -1,6 +1,6 @@
 //! One closed original-history carrier for native runtime and wait fragments; no live-source authority.
 #[cfg(test)]
-export_bindings!(QueryHistoryFragment, CapturedQueryHistoryRow, CapturedQueryHistoryRead, RecordedQueryHistoryRead,);
+export_bindings!(QueryHistoryFragment, CapturedQueryHistoryRow, CapturedQueryHistoryRead,);
 
 use super::{
     CapturedReadRef, CapturedRecordReference, CollectionDescription, Deserialize, ExportedRecord, Result,
@@ -166,10 +166,5 @@ impl CapturedReadRef {
         Ok(selected)
     }
 }
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-pub enum RecordedQueryHistoryRead {
-    Captured { read: Box<CapturedQueryHistoryRead> },
-    Unavailable { reason: culprit_model::i18n::Message },
-}
+
+pub type RecordedQueryHistoryRead = culprit_protocol::capture_history::RecordedRead<CapturedQueryHistoryRead>;

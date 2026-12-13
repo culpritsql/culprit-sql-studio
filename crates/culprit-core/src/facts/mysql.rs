@@ -23,7 +23,7 @@ use culprit_mysql_knowledge::galera::ClusterHealth;
 
 /// Bind the owner's native catalog to the host's record, receipt and selected request carriers.
 pub type MysqlFact =
-    culprit_mysql_knowledge::facts::MysqlFact<Observation, RecordedOperationalRead, ActivityBlockingFocusResult>;
+    culprit_mysql_knowledge::facts::MysqlFact<Observation, CapturedOperationalRead, ActivityBlockingFocusResult>;
 
 /// Operations that bind the MySQL catalog to the host's authenticated capture and report unions.
 pub(super) trait MysqlRecords: Sized {

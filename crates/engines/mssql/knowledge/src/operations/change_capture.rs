@@ -15,16 +15,26 @@ use culprit_model::{Result, SourceState, StateSourceCoverage, locate_error};
 use culprit_protocol::{CollectionStop, NativeReadContext};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod history;
 mod presentation;
 pub use presentation::ChangeCaptureReports;
 
 pub use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
-pub trait ChangeCaptureSource: Sized {
+pub trait ChangeCaptureSource: Copy {
     fn dataset(self) -> MssqlDataset;
     fn source(self) -> &'static str;
     fn sources(self) -> [&'static str; 3];
     fn maximum(self, population: usize) -> usize;
     fn has_valid_coverage(self, coverage: &[StateSourceCoverage]) -> bool;
+
+    fn accepts_header<D: From<MssqlDataset> + PartialEq>(
+        self,
+        header: &culprit_protocol::StateSnapshotDescription<culprit_protocol::DatasetFields<D>>,
+    ) -> bool {
+        header.dataset == culprit_protocol::DatasetFields::Native(self.dataset().into())
+            && header.is_valid()
+            && self.has_valid_coverage(&header.sources)
+    }
 }
 
 impl ChangeCaptureSource for MssqlChangeCaptureFamily {

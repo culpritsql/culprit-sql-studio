@@ -714,9 +714,7 @@ impl EngineFact {
 
     pub(crate) fn withdraw_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) -> FactShareDisposition {
         match self {
-            Self::Mssql(fact) => {
-                fact.withdraw_for_sharing(crate::telemetry::RecordedChangeCaptureHistories::withdraw_for_sharing)
-            }
+            Self::Mssql(fact) => fact.withdraw_for_sharing(),
             Self::Postgres(fact) => fact.withdraw_for_sharing(),
             Self::Mysql(fact) => fact.withdraw_for_sharing(),
             Self::Yugabyte(fact) => fact.snapshot_disposition(),

@@ -1,7 +1,7 @@
 //! Saved Settings keep their original stream and use the common immutable snapshot receipt owner.
 use culprit_protocol::settings::SettingObservation;
 #[cfg(test)]
-export_bindings!(CapturedPoolSettingsRead, RecordedPoolSettingsRead,);
+export_bindings!(CapturedPoolSettingsRead,);
 
 use super::mssql_pool_settings_membership;
 use crate::telemetry::{CapturedSnapshotOrigin, CapturedSnapshotPosition, CollectionDescription, TelemetryRecord};
@@ -66,13 +66,7 @@ impl CapturedPoolSettingsRead {
 }
 
 /// One explicitly selected original, or its withdrawal. The original remains independently retained in Outbox.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-pub enum RecordedPoolSettingsRead {
-    Captured { read: Box<CapturedPoolSettingsRead> },
-    Unavailable { reason: culprit_model::i18n::Message },
-}
+pub type RecordedPoolSettingsRead = culprit_protocol::capture_history::RecordedRead<CapturedPoolSettingsRead>;
 
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()

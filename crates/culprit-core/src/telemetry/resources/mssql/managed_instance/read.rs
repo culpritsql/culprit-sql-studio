@@ -1,6 +1,6 @@
 //! One selected original resource-history read; native history never becomes an Operational snapshot.
 #[cfg(test)]
-export_bindings!(CapturedManagedInstanceResourceRead, RecordedManagedInstanceResourceRead,);
+export_bindings!(CapturedManagedInstanceResourceRead,);
 
 use super::{CollectionDescription, SourceObservation};
 use crate::telemetry::{CapturedSnapshotOrigin, CapturedSnapshotPosition, TelemetryRecord};
@@ -74,13 +74,8 @@ impl CapturedManagedInstanceResourceRead {
 }
 
 /// A single explicitly selected history original, or complete withdrawal of that original when sharing.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-pub enum RecordedManagedInstanceResourceRead {
-    Captured { read: Box<CapturedManagedInstanceResourceRead> },
-    Unavailable { reason: culprit_model::i18n::Message },
-}
+pub type RecordedManagedInstanceResourceRead =
+    culprit_protocol::capture_history::RecordedRead<CapturedManagedInstanceResourceRead>;
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
 }
