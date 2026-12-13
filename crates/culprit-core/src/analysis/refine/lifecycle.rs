@@ -146,6 +146,56 @@ mod tests {
     }
 
     #[test]
+    fn only_a_proven_missing_local_relation_for_every_statement_can_withhold_a_fix() {
+        let (mut snapshot, mut finding) = scenario();
+        let withholds_fix = |snapshot: &Snapshot, finding: &Finding| {
+            let mut selected = vec![finding.clone()];
+            Rule(Policy::Gone).refine_fixture(snapshot, &mut selected);
+            let gone = selected[0].facts.base.nothing_to_check == Some(NothingToCheck::Gone);
+            assert_eq!(selected[0].fix.as_ref().unwrap().sql.is_none(), gone);
+            gone
+        };
+        let mut first = snapshot.queries()[0].clone();
+        let plan = first.plan.take().unwrap();
+        for (target, gone) in [
+            ("shop.gone_table", true),
+            ("[culprit_demo].[shop].[gone_table]", true),
+            ("[other].[shop].[gone_table]", false),
+            ("[shop].[orders]", false),
+        ] {
+            first.text = format!("UPDATE {target} SET x=1");
+            snapshot.workload.as_mut().unwrap().queries = vec![first.clone()];
+            assert_eq!(withholds_fix(&snapshot, &finding), gone, "{target}");
+        }
+
+        first.text = "UPDATE shop.gone_table SET x=1".into();
+        let mut second = first.clone();
+        second.id = "other".into();
+        finding.queries.push(QueryRef { id: second.id.clone(), plan_node: None, note: None });
+        for (statement, gone) in [("SELECT 1", false), ("UPDATE shop.another_old_table SET x=1", true)] {
+            second.text = statement.into();
+            snapshot.workload.as_mut().unwrap().queries = vec![first.clone(), second.clone()];
+            assert_eq!(withholds_fix(&snapshot, &finding), gone, "{statement}");
+        }
+
+        let mut wire = plan.portable().clone();
+        wire.root.kind = culprit_model::plan::NodeKind::Modify;
+        wire.root.object = Some("shop.gone_table".into());
+        wire.root.children.clear();
+        for (relation, gone) in [
+            (crate::analysis::plan_fixture::relation("shop.gone_table"), true),
+            (crate::analysis::plan_fixture::relation("other.shop.gone_table"), false),
+            (None, false),
+        ] {
+            wire.root.names.relation = relation.clone();
+            first.plan =
+                Some(culprit_portable_roster::BuiltinPlan::from_parts(wire.clone(), plan.native().cloned()).unwrap());
+            snapshot.workload.as_mut().unwrap().queries = vec![first.clone(), second.clone()];
+            assert_eq!(withholds_fix(&snapshot, &finding), gone, "{relation:?}");
+        }
+    }
+
+    #[test]
     fn history_is_decided_and_applied_before_any_words_change() {
         let (s, f) = scenario();
         let mut findings = vec![f.clone()];
