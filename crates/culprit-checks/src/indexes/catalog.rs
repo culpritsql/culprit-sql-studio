@@ -93,7 +93,7 @@ impl<'a> SearchIndex<'a> {
     pub(super) fn leads_with(&self, equality: &[String], wanted: &[String]) -> bool {
         self.columns.len() >= wanted.len()
             && self.layout.can_seek(equality)
-            && same_key_set(self.keys().take(wanted.len()), wanted)
+            && culprit_check_kit::index_findings::same_key_set(self.keys().take(wanted.len()), wanted)
     }
 
     pub(super) fn leads_foreign_key(&self, fk: &ForeignKey) -> bool {
@@ -181,12 +181,6 @@ impl<'a> SearchIndex<'a> {
                     .any(|held| held.eq_ignore_ascii_case(column))
             })
     }
-}
-
-/// Compare borrowed key names without allocating sorted copies of both sets.
-pub(super) fn same_key_set<'a>(left: impl Iterator<Item = &'a str> + Clone, right: &[String]) -> bool {
-    left.clone().all(|l| right.iter().any(|r| r.eq_ignore_ascii_case(l)))
-        && right.iter().all(|r| left.clone().any(|l| l.eq_ignore_ascii_case(r)))
 }
 
 /// Scope and age of the index counters, supplied by the admitted owner.

@@ -26,7 +26,7 @@ pub struct CreateIndex<'s> {
     r: &'s TuningRecommendation,
     ix: &'s RecommendedIndex,
     /// The statements the scan captured that compare every key with a value, the heaviest first.
-    filtering: Vec<&'s QueryStat>,
+    filtering: Vec<TableRead<'s>>,
     rows: Option<f64>,
     /// The included columns left out for their large values, and the indexes area's sentence saying so.
     large: Vec<String>,
@@ -66,22 +66,66 @@ struct Leading<'s> {
     instead: Option<(&'s str, Vec<String>)>,
 }
 
-pub(super) fn create_index_advice<'s>(
+pub(super) fn cases<'s>(input: &ScanInput<'s, '_>) -> impl Iterator<Item = TuningFinding<'s>> {
+    let optimizer = std::cell::OnceCell::new();
+    input.tuning.recommendations.iter().filter(|r| waiting(r)).filter_map(move |recommendation| {
+        let (action, index) = recommendation.index_action()?;
+        match action {
+            IndexAction::Create => {
+                if index.columns.is_empty() {
+                    return None;
+                }
+                let candidates = optimizer.get_or_init(|| {
+                    crate::optimizer_requests::merge_candidates(
+                        input
+                            .fields
+                            .missing_indexes
+                            .iter()
+                            .filter(|request| input.evidence.can_change_index(&request.schema, &request.table)),
+                    )
+                });
+                // The missing-index finding already includes a matching Azure recommendation.
+                if candidates.iter().any(|candidate| {
+                    matches_create(
+                        index,
+                        &candidate.schema,
+                        &candidate.table,
+                        candidate.equality.iter().chain(&candidate.inequality).map(String::as_str),
+                    )
+                }) {
+                    return None;
+                }
+                create_index_advice(input, recommendation, index).map(TuningFinding::CreateIndex)
+            }
+            IndexAction::Drop => drop_index_advice(input, recommendation, index).map(TuningFinding::DropIndex),
+        }
+    })
+}
+
+fn compared_reads<'a>(input: &ScanInput<'a, '_>, index: &RecommendedIndex) -> Vec<TableRead<'a>> {
+    if unpartitioned_workload(input.fields).is_none() {
+        return Vec::new();
+    }
+    let mut reads = input.evidence.application_reads(&index.schema, &index.table);
+    reads.retain(|row| {
+        let text = &row.query.text;
+        !culprit_model::sql::is_session_statement(text)
+            && index.columns.iter().all(|column| {
+                crate::index_filter::compares_to_value(input.server.engine().grammar(), text, &index.table, column)
+            })
+    });
+    reads.sort_by(|a, b| b.query.total_time_ms.total_cmp(&a.query.total_time_ms));
+    reads
+}
+
+fn create_index_advice<'s>(
     input: &ScanInput<'s, '_>,
     r: &'s TuningRecommendation,
     ix: &'s RecommendedIndex,
 ) -> Option<CreateIndex<'s>> {
-    if ix.columns.is_empty() {
-        return None;
-    }
-    // The optimizer asks for the same index: the missing-index finding says Azure recommends it too.
-    if input.evidence.covered_create(ix) {
-        return None;
-    }
     // The statements behind it, where the scan captured them: those that compare every key with a value. One heavy
     // enough, and measured reading pages for nothing, is evidence of its own that the index would pay.
-    let filtering =
-        unpartitioned_workload(input.fields).map(|_| input.evidence.compared_queries(ix)).unwrap_or_default();
+    let filtering = compared_reads(input, ix);
     let table = input
         .fields
         .tables
@@ -128,7 +172,10 @@ pub(super) fn create_index_advice<'s>(
     // statement behind the recommendation runs fast on average, nothing is slow for the index to speed up.
     let fast = (conditional && same_keys.is_none() && picked.is_none() && !filtering.is_empty())
         .then(|| {
-            filtering.iter().map(|q| q.mean_time_ms).fold((f64::MAX, 0.0f64), |(lo, hi), t| (lo.min(t), hi.max(t)))
+            filtering
+                .iter()
+                .map(|row| row.query.mean_time_ms)
+                .fold((f64::MAX, 0.0f64), |(lo, hi), t| (lo.min(t), hi.max(t)))
         })
         .filter(|(_, slowest)| *slowest < SLOW_RUN_MS);
     let advice = match (same_keys, picked.as_ref().filter(|_| low.is_some())) {
@@ -152,7 +199,7 @@ pub(super) fn create_index_advice<'s>(
         (None, None) => Advice::Create(leading_with_some(&input.fields.indexes, ix).map(|(index, keys)| {
             // The heavy statement's plan says which index it reads the table through: the engine's own choice.
             let instead = heavy.as_ref().and_then(|h| {
-                let used = indexes_read_through(input.evidence.plan(h.query), &ix.schema, &ix.table);
+                let used = indexes_read_through(h.plan, &ix.schema, &ix.table);
                 (!used.is_empty() && !used.iter().any(|u| u.eq_ignore_ascii_case(&index.name)))
                     .then_some((h.query.id.as_str(), used))
             });
@@ -195,12 +242,7 @@ fn returns(rows: f64) -> &'static str {
     if rows <= 0.0 { "nothing" } else { "less_than_a_row" }
 }
 
-pub(super) fn create_index_words<'a>(
-    c: &CreateIndex<'a>,
-    taken_at: &str,
-    evidence: &dyn Measurements<'a>,
-    server: ResolvedServer<'_>,
-) -> Words {
+pub(super) fn create_index_words<'a>(c: &CreateIndex<'a>, taken_at: &str, server: ResolvedServer<'_>) -> Words {
     let CreateIndex { r, ix, filtering, large, heavy, picked, low, advice, .. } = c;
     let table_name = format!("{}.{}", ix.schema, ix.table);
     let columns = format::list(&ix.columns);
@@ -217,7 +259,7 @@ pub(super) fn create_index_words<'a>(
         0 => t!("check.tuning_advice.create.summary.behind_none", keys = &keys),
         1 => t!(
             "check.tuning_advice.create.summary.behind_one",
-            statement = evidence.handle(filtering[0]).words(),
+            statement = handle(filtering[0].query).words(),
             keys = &keys
         ),
         n if n <= LISTED => {
@@ -252,7 +294,7 @@ pub(super) fn create_index_words<'a>(
         (Some(s), Some(h)) => Some(t!(
             "check.tuning_advice.create.rated_but_heavy",
             score = format!("{s:.0}"),
-            statement = evidence.handle(h.query).words(),
+            statement = handle(h.query).words(),
             query = &h.query.id,
             share = format::percent(h.share),
             pages = format::count(h.pages),
@@ -362,7 +404,7 @@ pub(super) fn create_index_words<'a>(
         Advice::Create(leading) => {
             if let Some(Leading { index, keys: leading_keys, instead }) = leading {
                 let (filtered, filter) = match index.filter.as_deref() {
-                    Some(filter) => ("yes", evidence.readable_filter(filter)),
+                    Some(filter) => ("yes", culprit_check_kit::index_filter::readable_filter(filter)),
                     None => ("no", String::new()),
                 };
                 let (keys, count, total) =
@@ -447,6 +489,7 @@ const NOTHING_READS: f64 = 100.0;
 /// A statement behind a recommendation measured heavy and reading for nothing.
 struct HeavyReader<'a> {
     query: &'a QueryStat,
+    plan: Option<&'a PortablePlan>,
     share: f64,
     pages: f64,
     rows: f64,
@@ -456,14 +499,16 @@ struct HeavyReader<'a> {
 /// reads at least [`NOTHING_READS`] pages a run to return less than a row: its filter keeps nothing of what it reads, so
 /// an index on its keys finds its rows directly (the share kept is far under `INDEX_KEEPS_AT_MOST`). What the runs
 /// measured outweighs Azure's estimate.
-fn heavy_reader<'a>(fields: &SnapshotBaseFields, statements: &[&'a QueryStat]) -> Option<HeavyReader<'a>> {
+fn heavy_reader<'a>(fields: &SnapshotBaseFields, statements: &[TableRead<'a>]) -> Option<HeavyReader<'a>> {
     let workload = unpartitioned_workload(fields)?;
-    statements.iter().find_map(|&q| {
+    statements.iter().find_map(|read| {
+        let q = read.query;
         // A heavy query's share as every surface states it (`Workload::statement_share`).
         let share = workload.statement_share(q);
         let (pages, rows) = (q.reads_per_execution()?, q.rows_per_execution()?);
         (!q.writes_rows() && share >= HEAVY_SHARE && pages >= NOTHING_READS && rows < 1.0).then_some(HeavyReader {
             query: q,
+            plan: read.plan,
             share,
             pages,
             rows,
@@ -492,7 +537,7 @@ fn picked_elsewhere<'a>(
     ix: &RecommendedIndex,
     h: &HeavyReader<'a>,
 ) -> Option<PickedElsewhere<'a>> {
-    let plan = input.evidence.plan(h.query)?;
+    let plan = h.plan?;
     let seek = first_seek(plan, &ix.schema, &ix.table)?;
     let used = seek.names.index.as_ref()?.as_str().to_owned();
     let estimate = seek.est_rows_total();
@@ -509,7 +554,15 @@ fn picked_elsewhere<'a>(
         .iter()
         .filter(|i| i.schema.eq_ignore_ascii_case(&ix.schema) && i.table.eq_ignore_ascii_case(&ix.table))
         .filter(|i| !i.is_disabled && !i.name.eq_ignore_ascii_case(&used))
-        .filter(|i| input.evidence.matches_filter(i, h.query))
+        .filter(|i| {
+            culprit_check_kit::index_filter::fits_index_filter_parts(
+                input.server.engine().grammar(),
+                &i.table,
+                i.filter.as_deref(),
+                i.filter_facts.as_ref(),
+                &[(h.query.id.as_str(), h.query.text.as_str())],
+            )
+        })
         .filter(|i| i.key_names().first().is_some_and(|k| recommended(k) && !is_sought(k)))
         .map(|i| {
             let keys: Vec<String> =
@@ -595,7 +648,7 @@ pub struct DropIndex<'s> {
     period: CounterPeriod,
 }
 
-pub(super) fn drop_index_advice<'s>(
+fn drop_index_advice<'s>(
     input: &ScanInput<'s, '_>,
     r: &'s TuningRecommendation,
     ix: &'s RecommendedIndex,
@@ -678,7 +731,7 @@ pub(super) fn create_index_evidence(c: &CreateIndex<'_>) -> Decision<()> {
     let mut result = tuning_decision(create_index_subject_key(&target, &c.ix.columns), SubjectKind::Table, target);
     let score = c.r.score.filter(|score| score.is_finite());
     result.evidence.impact.score = ScoreBasis::Explicit(base_score(c.severity) + score.unwrap_or_default() / 10.0);
-    result.evidence.queries = query_refs(&c.filtering.iter().take(LISTED).copied().collect::<Vec<_>>());
+    result.evidence.queries = query_refs(c.filtering.iter().take(LISTED).map(|row| row.query));
     if let Some(score) = score {
         result.evidence.metrics.push(metric(key!("check.tuning_advice.metric.azure_score"), score, Unit::Count));
     }

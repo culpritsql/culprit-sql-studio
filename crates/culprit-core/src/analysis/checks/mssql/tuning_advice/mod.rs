@@ -1,19 +1,16 @@
 //! Attach the SQL Server owner's tuning diagnosis to the paired scan.
 use crate::analysis::checks::indexes;
 use crate::analysis::evidence::Requirement as Evidence;
-use crate::analysis::support::{self, query_handle_of};
+use crate::analysis::support;
 use crate::{CheckEngines, Finding, ResolvedSnapshot};
 use culprit_check_kit::counter_period::CounterPeriod;
-use culprit_check_kit::statement_handle::Handle;
 use culprit_checks::indexes::AdmittedCatalog;
 use culprit_model::catalog::IndexStat as PortableIndex;
 use culprit_model::engine_access::{CheckPlans, EngineAccess};
 use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::plan::{PlanNode, PortablePlan};
-use culprit_model::workload::QueryStat as PortableQuery;
 use culprit_model::{Capability, Result, t};
-use culprit_mssql::workload_advice::{RecommendedIndex, tuning as owner};
-use owner::{Measurements, QueryImpact, TuningCheck};
+use culprit_mssql::workload_advice::tuning::{Measurements, TableRead, TuningCheck};
 
 pub fn tuning_advice_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
     let _ = engines;
@@ -62,36 +59,10 @@ struct PairedMeasurements<'a> {
     catalog: AdmittedCatalog<'a>,
 }
 
-impl<'a> PairedMeasurements<'a> {
-    fn native_query(&self, query: &PortableQuery) -> Option<&'a crate::QueryStat> {
-        let index =
-            self.catalog.base().fields().workload.as_ref()?.queries.iter().position(|row| std::ptr::eq(row, query))?;
-        self.snapshot.queries().get(index)
-    }
-
-    fn native_index(&self, index: &PortableIndex) -> Option<&'a crate::IndexStat> {
-        let position = self.catalog.base().fields().indexes.iter().position(|row| std::ptr::eq(row, index))?;
-        self.snapshot.indexes.get(position)
-    }
-}
-
 impl<'a> Measurements<'a> for PairedMeasurements<'a> {
-    fn handle(&self, query: &PortableQuery) -> Handle {
-        query_handle_of(query)
-    }
-
-    fn impact(&self, query: &PortableQuery) -> Option<QueryImpact> {
-        let query = self.native_query(query)?;
-        let impact = support::query_impact(self.snapshot, &[query])?;
-        Some(QueryImpact {
-            share: impact.share,
-            per_day_ms: impact.per_day_ms,
-            severity: support::severity_for_impact(self.snapshot, &[query], &impact),
-        })
-    }
-
-    fn plan(&self, query: &PortableQuery) -> Option<&'a PortablePlan> {
-        let plan = support::check_query_plan(self.native_query(query)?, Some(self.plans))?.wire();
+    fn plan(&self, position: usize) -> Option<&'a PortablePlan> {
+        let query = self.snapshot.queries().get(position)?;
+        let plan = support::check_query_plan(query, Some(self.plans))?.wire();
         (plan.engine == self.access.id()).then(|| plan.portable())
     }
 
@@ -129,51 +100,17 @@ impl<'a> Measurements<'a> for PairedMeasurements<'a> {
         self.catalog.base().fields().indexes.get(position)
     }
 
-    fn compared_queries(&self, index: &RecommendedIndex) -> Vec<&'a PortableQuery> {
-        let value = |text: &str| owner::is_index_comparison_value(text, culprit_check_kit::index_filter::is_literal);
-        let mut queries = support::check_queries_touching(
-            self.snapshot,
-            &index.schema,
-            &index.table,
-            self.access.grammar(),
-            Some(self.plans),
-        )
-        .filter(|row| {
-            row.plan.is_none_or(|plan| plan.wire().engine == self.access.id())
-                && !support::check_monitoring_query(row.query, row.plan)
-                && !culprit_model::sql::is_session_statement(&row.query.text)
-        })
-        .filter(|row| {
-            let query = row.query;
-            index.columns.iter().all(|column| {
-                culprit_check_kit::index_filter::compared_to(
-                    self.access.grammar(),
-                    &query.text,
-                    &index.table,
-                    column,
-                    value,
-                )
+    fn application_reads(&self, schema: &str, table: &str) -> Vec<TableRead<'a>> {
+        let queries = self.catalog.base().queries();
+        support::check_queries_touching(self.snapshot, schema, table, self.access.grammar(), Some(self.plans))
+            .filter(|row| {
+                row.plan.is_none_or(|plan| plan.wire().engine == self.access.id())
+                    && !support::check_monitoring_query(row.query, row.plan)
             })
-        })
-        .filter_map(|row| self.catalog.base().queries().get(row.position))
-        .collect::<Vec<_>>();
-        queries.sort_by(|a, b| b.total_time_ms.total_cmp(&a.total_time_ms));
-        queries
-    }
-
-    fn matches_filter(&self, index: &PortableIndex, query: &PortableQuery) -> bool {
-        self.native_index(index)
-            .zip(self.native_query(query))
-            .is_some_and(|(index, query)| indexes::fits_index_filter(self.access.grammar(), index, &[query]))
-    }
-
-    fn covered_create(&self, index: &RecommendedIndex) -> bool {
-        indexes::merge_candidates_in(self.snapshot, self.access.id()).iter().any(|candidate| {
-            candidate.schema.eq_ignore_ascii_case(&index.schema)
-                && candidate.table.eq_ignore_ascii_case(&index.table)
-                && culprit_check_kit::index_findings::lower_set(&candidate.keys())
-                    == culprit_check_kit::index_findings::lower_set(&index.columns)
-        })
+            .filter_map(|row| {
+                Some(TableRead { query: queries.get(row.position)?, plan: row.plan.map(|plan| plan.wire().portable()) })
+            })
+            .collect()
     }
 
     fn covered_drop(&self, position: usize) -> Option<bool> {
@@ -186,10 +123,6 @@ impl<'a> Measurements<'a> for PairedMeasurements<'a> {
 
     fn can_change_index(&self, schema: &str, table: &str) -> bool {
         indexes::permits_table_index_advice_in(self.snapshot, self.access.id(), schema, table)
-    }
-
-    fn readable_filter(&self, predicate: &str) -> String {
-        culprit_check_kit::index_filter::readable_filter(predicate)
     }
 
     fn index_counter_period(&self) -> CounterPeriod {

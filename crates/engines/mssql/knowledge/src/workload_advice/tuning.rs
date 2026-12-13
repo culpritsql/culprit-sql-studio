@@ -40,29 +40,28 @@ pub const SOURCE: &str = "tuning";
 static DECLARATION: LazyLock<CheckDecl> =
     LazyLock::new(|| declaration(ID, FindingRole::TuningAdvice, &[Requirement::Source(SOURCE)]));
 
-#[derive(Clone, Copy)]
-pub struct QueryImpact {
-    pub share: f64,
-    pub per_day_ms: Option<f64>,
-    pub severity: Severity,
+struct QueryImpact {
+    share: f64,
+    per_day_ms: Option<f64>,
+    severity: Severity,
 }
 
-/// Cross-check evidence supplied by the host from the same paired scan. These are shared catalog,
-/// workload, and SQL projections. The SQL Server owner selects and words the recommendation.
+/// A statement and only the plan admitted for it on the same scan.
+pub struct TableRead<'a> {
+    pub query: &'a QueryStat,
+    pub plan: Option<&'a PortablePlan>,
+}
+
+/// The host pairs native plans, catalog layouts and read scope to this scan.
 pub trait Measurements<'a>: Send + Sync {
-    fn handle(&self, query: &QueryStat) -> Handle;
-    fn impact(&self, query: &QueryStat) -> Option<QueryImpact>;
-    fn plan(&self, query: &QueryStat) -> Option<&'a PortablePlan>;
+    fn plan(&self, position: usize) -> Option<&'a PortablePlan>;
     fn plan_target(&self, node: &PlanNode) -> Option<(String, String)>;
     fn scan_rows(&self, node: &PlanNode, schema: &str, table: &str) -> Option<f64>;
     fn leading_index(&self, schema: &str, table: &str, equality: &[String], keys: &[String]) -> Option<&'a IndexStat>;
-    fn compared_queries(&self, index: &RecommendedIndex) -> Vec<&'a QueryStat>;
-    fn matches_filter(&self, index: &IndexStat, query: &QueryStat) -> bool;
-    fn covered_create(&self, index: &RecommendedIndex) -> bool;
+    fn application_reads(&self, schema: &str, table: &str) -> Vec<TableRead<'a>>;
     fn covered_drop(&self, position: usize) -> Option<bool>;
     fn all_index_read_members(&self) -> bool;
     fn can_change_index(&self, schema: &str, table: &str) -> bool;
-    fn readable_filter(&self, predicate: &str) -> String;
     fn index_counter_period(&self) -> CounterPeriod;
 }
 
@@ -87,6 +86,22 @@ struct ScanInput<'a, 'm> {
     correcting: Option<bool>,
     read_write: bool,
     manage: Option<&'a QueryStoreScope>,
+}
+
+impl ScanInput<'_, '_> {
+    fn impact(&self, query: &QueryStat) -> Option<QueryImpact> {
+        use culprit_check_kit::workload_finding::{query_impact, severity_for_impact};
+        let impact = query_impact(self.workload?, &[query])?;
+        Some(QueryImpact {
+            share: impact.share,
+            per_day_ms: impact.per_day_ms,
+            severity: severity_for_impact(self.workload, &[query], &impact),
+        })
+    }
+}
+
+fn handle(query: &QueryStat) -> Handle {
+    culprit_check_kit::statement_handle::query_handle_of_with(query, crate::statistics_maintenance_table)
 }
 
 impl<'a, M: Measurements<'a>> Diagnosis for TuningCheck<'a, M> {
@@ -135,7 +150,7 @@ impl<'a, M: Measurements<'a>> Diagnosis for TuningCheck<'a, M> {
     }
 
     fn word(&self, wording: &Wording<'_>, case: &Self::Case<'_>) -> Words {
-        case.words(wording.taken_at().as_str(), &self.measurements)
+        case.words(wording.taken_at().as_str())
     }
 }
 
@@ -202,20 +217,25 @@ pub fn recommended_create<'a>(
 ) -> Option<&'a TuningRecommendation> {
     tuning.recommendations.iter().find(|r| {
         let Some((IndexAction::Create, index)) = r.index_action() else { return false };
-        waiting(r)
-            && index.schema.eq_ignore_ascii_case(schema)
-            && index.table.eq_ignore_ascii_case(table)
-            && !index.columns.is_empty()
-            && case_insensitive_set(&index.columns) == case_insensitive_set(keys)
+        waiting(r) && matches_create(index, schema, table, keys.iter().map(String::as_str))
     })
 }
 
-fn case_insensitive_set(values: &[String]) -> BTreeSet<String> {
-    values.iter().map(|value| value.to_ascii_lowercase()).collect()
+/// The optimizer and Azure describe the same request in either direction.
+fn matches_create<'a>(
+    index: &RecommendedIndex,
+    schema: &str,
+    table: &str,
+    keys: impl Clone + Iterator<Item = &'a str>,
+) -> bool {
+    !index.columns.is_empty()
+        && index.schema.eq_ignore_ascii_case(schema)
+        && index.table.eq_ignore_ascii_case(table)
+        && culprit_check_kit::index_findings::same_key_set(keys, &index.columns)
 }
 
-fn query_refs(queries: &[&QueryStat]) -> Vec<QueryRef> {
-    queries.iter().map(|query| QueryRef { id: query.id.clone(), plan_node: None, note: None }).collect()
+fn query_refs<'a>(queries: impl IntoIterator<Item = &'a QueryStat>) -> Vec<QueryRef> {
+    queries.into_iter().map(|query| QueryRef { id: query.id.clone(), plan_node: None, note: None }).collect()
 }
 
 fn score_for_share(share: f64) -> f64 {
@@ -302,24 +322,12 @@ fn waiting(r: &TuningRecommendation) -> bool {
 
 fn tuning_cases<'s>(input: &ScanInput<'s, '_>) -> Vec<TuningCase<'s>> {
     let ScanInput { tuning, workload, .. } = *input;
-    let mut out = Vec::new();
-
-    for r in tuning.recommendations.iter().filter(|r| waiting(r)) {
-        let Some((action, index)) = r.index_action() else { continue };
-        match action {
-            IndexAction::Create => {
-                out.extend(index_advice::create_index_advice(input, r, index).map(TuningFinding::CreateIndex))
-            }
-            IndexAction::Drop => {
-                out.extend(index_advice::drop_index_advice(input, r, index).map(TuningFinding::DropIndex))
-            }
-        }
-    }
+    let mut out: Vec<_> = index_advice::cases(input).collect();
 
     for r in tuning.recommendations.iter().filter(|r| waiting(r)) {
         let (Some(query_id), Some(plan_id)) = (&r.query_id, &r.recommended_plan_id) else { continue };
         let query = workload.and_then(|w| w.query(query_id));
-        let impact = query.and_then(|q| input.evidence.impact(q));
+        let impact = query.and_then(|q| input.impact(q));
         out.push(TuningFinding::ForcePlan(ForcePlan {
             r,
             query_id,
@@ -356,7 +364,8 @@ fn tuning_cases<'s>(input: &ScanInput<'s, '_>) -> Vec<TuningCase<'s>> {
     // Forced plans that apply: SQL Server runs each as it is, also after an index is added or the data grows.
     let mut kept: Vec<Forced<'_>> = Vec::new();
     for p in tuning.forced_plans.iter().filter(|p| p.failures == 0.0) {
-        let q = workload.and_then(|w| w.query(&p.query_id));
+        let indexed = workload.and_then(|w| w.queries.iter().enumerate().find(|(_, query)| query.id == p.query_id));
+        let q = indexed.map(|(_, query)| query);
         let applied = tuning.recommendations.iter().find(|r| {
             r.query_id.as_deref() == Some(p.query_id.as_str())
                 && r.recommended_plan_id.as_deref() == Some(p.plan_id.as_str())
@@ -369,7 +378,9 @@ fn tuning_cases<'s>(input: &ScanInput<'s, '_>) -> Vec<TuningCase<'s>> {
             false if p.forcing.as_deref().is_some_and(|f| f.eq_ignore_ascii_case("MANUAL")) => Forcing::Hand,
             false => Forcing::Unknown,
         };
-        match q.and_then(|q| forced_plans::seekable_scan(input, q, &p.plan_id).map(|scan| (q, scan))) {
+        match indexed
+            .and_then(|(position, q)| forced_plans::seekable_scan(input, position, q, &p.plan_id).map(|scan| (q, scan)))
+        {
             Some((q, scan)) => out.push(TuningFinding::ForcedScan(ForcedScan::of(input, p, q, how, forced_at, scan))),
             None => kept.push(Forced {
                 plan: p,
@@ -443,8 +454,8 @@ fn tuning_cases<'s>(input: &ScanInput<'s, '_>) -> Vec<TuningCase<'s>> {
 }
 
 /// A query's handle, or "query 123" for one that isn't among the window's statements.
-fn statement(evidence: &dyn Measurements<'_>, query: Option<&QueryStat>, id: &str) -> String {
-    query.map(|query| evidence.handle(query).words()).unwrap_or_else(|| t!("check.tuning_advice.query", query = id))
+fn statement(query: Option<&QueryStat>, id: &str) -> String {
+    query.map(|query| handle(query).words()).unwrap_or_else(|| t!("check.tuning_advice.query", query = id))
 }
 
 /// The statement isn't in the window and hasn't run for a day: most likely a deploy replaced it, and the advice is
@@ -484,7 +495,7 @@ fn force_plan_decision(p: &ForcePlan<'_>) -> Decision<()> {
         cpu_saved_share: r.estimated_gain.filter(|gain| gain.is_finite()),
     });
     if let Some(query) = p.query {
-        d.evidence.queries = query_refs(&[query]);
+        d.evidence.queries = query_refs([query]);
     } else if let Some((_, last)) = p.gone {
         let score = p.impact.as_ref().map_or_else(|| base_score(p.severity), |impact| score_for_share(impact.share));
         gone_decision(&mut d, last, score);
@@ -496,12 +507,7 @@ fn verification_command(sql: AdviceSql) -> Option<String> {
     sql.render(AdviceDisclosure::Granted, PROFILE.dialect(), PROFILE.grammar()).ok()
 }
 
-fn force_plan_words(
-    p: &ForcePlan<'_>,
-    evidence: &dyn Measurements<'_>,
-    sql: Option<AdviceSql>,
-    undo: Option<AdviceSql>,
-) -> Words {
+fn force_plan_words(p: &ForcePlan<'_>, sql: Option<AdviceSql>, undo: Option<AdviceSql>) -> Words {
     let ForcePlan { r, query_id, plan_id, query, .. } = p;
     let gain = r.estimated_gain.filter(|gain| gain.is_finite());
     // SQL Server's gain compares the two plans' average CPU per run, not their duration.
@@ -509,7 +515,7 @@ fn force_plan_words(
         title: t!(
             "check.tuning_advice.force.title",
             plan = *plan_id,
-            statement = statement(evidence, *query, query_id),
+            statement = statement(*query, query_id),
             gained = if gain.is_some() { "yes" } else { "no" },
             gain = gain.map(format::percent).unwrap_or_default()
         ),
@@ -570,14 +576,14 @@ fn forcing_fails_decision(failing: &ForcingFails<'_>) -> Decision<()> {
         text_metric(key!("check.tuning_advice.metric.last_reason"), p.last_failure_reason.clone().unwrap_or_default()),
     ];
     if let Some(query) = failing.query {
-        d.evidence.queries = query_refs(&[query]);
+        d.evidence.queries = query_refs([query]);
     } else if let Some((_, last)) = failing.gone {
         gone_decision(&mut d, last, score);
     }
     d
 }
 
-fn forcing_fails_words(failing: &ForcingFails<'_>, evidence: &dyn Measurements<'_>, sql: Option<AdviceSql>) -> Words {
+fn forcing_fails_words(failing: &ForcingFails<'_>, sql: Option<AdviceSql>) -> Words {
     use culprit_model::i18n::{Message, MessageValue};
 
     let p = failing.plan;
@@ -589,7 +595,7 @@ fn forcing_fails_words(failing: &ForcingFails<'_>, evidence: &dyn Measurements<'
     let count = format::count(p.failures);
     let title_message = culprit_model::message!(
         "check.tuning_advice.forcing_fails.title",
-        statement = statement(evidence, failing.query, &p.query_id),
+        statement = statement(failing.query, &p.query_id),
         n = p.failures,
         count = MessageValue::Count(p.failures),
         reason = reason_value.clone()
@@ -796,27 +802,21 @@ impl<'a> TuningCase<'a> {
         }
     }
 
-    fn words(&self, taken_at: &str, evidence: &dyn Measurements<'a>) -> Words {
+    fn words(&self, taken_at: &str) -> Words {
         let mut words = match &self.finding {
-            TuningFinding::CreateIndex(create) => {
-                index_advice::create_index_words(create, taken_at, evidence, self.server)
-            }
+            TuningFinding::CreateIndex(create) => index_advice::create_index_words(create, taken_at, self.server),
             TuningFinding::DropIndex(drop) => index_advice::drop_index_words(drop, taken_at),
             TuningFinding::ForcePlan(plan) => force_plan_words(
                 plan,
-                evidence,
                 self.command(PlanCommand::Force, plan.query_id, plan.plan_id),
                 self.command(PlanCommand::Unforce, plan.query_id, plan.plan_id),
             ),
-            TuningFinding::ForcingFails(plan) => forcing_fails_words(
-                plan,
-                evidence,
-                self.command(PlanCommand::Unforce, &plan.plan.query_id, &plan.plan.plan_id),
-            ),
+            TuningFinding::ForcingFails(plan) => {
+                forcing_fails_words(plan, self.command(PlanCommand::Unforce, &plan.plan.query_id, &plan.plan.plan_id))
+            }
             TuningFinding::ForcedScan(plan) => forced_plans::forced_scan_words(
                 plan,
                 taken_at,
-                evidence,
                 self.command(PlanCommand::Unforce, &plan.plan.query_id, &plan.plan.plan_id),
                 self.command(PlanCommand::Force, &plan.plan.query_id, &plan.plan.plan_id),
             ),
@@ -829,7 +829,7 @@ impl<'a> TuningCase<'a> {
                     .map(|statement| AdviceSql::from_fragment(sql::COMMENT).concat(statement));
                 let sql = AdviceSql::join(commands, sql::NEWLINE)
                     .map(|statements| AdviceSql::from_fragment(sql::FORCED_PLAN_GUIDANCE).concat(statements));
-                forced_plans::forced_plans_words(plans, taken_at, evidence, sql)
+                forced_plans::forced_plans_words(plans, taken_at, sql)
             }
             TuningFinding::HintFails(hint) => hint_fails_words(hint, self.read_write),
             TuningFinding::CorrectionNotRunning(plan) => {
@@ -854,9 +854,4 @@ impl<'a> TuningCase<'a> {
         }
         words
     }
-}
-
-/// SQL Server plans can parameterize an equality or use a national string literal.
-pub fn is_index_comparison_value(text: &str, is_literal: impl FnOnce(&str) -> bool) -> bool {
-    (text.len() > 1 && text.starts_with('@')) || is_literal(text) || text.starts_with("n'")
 }
