@@ -11,25 +11,30 @@ use crate::{
     },
 };
 use culprit_model::{Result, Roster, derived_diagnosis::DerivedContextIssue as Issue, locate_error};
-use culprit_protocol::{CatalogHeads, DatasetFields, RetainedRecord, StateSnapshotDescription};
+use culprit_protocol::{
+    CatalogHeads, DatasetFields, RetainedRecord, StateSnapshotDescription, synthesis_catalog::CatalogRole,
+};
 
 type Original<'a, Row> = &'a dyn OriginalProjection<ExportProjection<Row>>;
 
-struct Candidate<'a, Row: RetainedRecord<Source: CatalogSource>> {
+struct Candidate<'a, Row: RetainedRecord, Dataset> {
     input: usize,
     original: Original<'a, Row>,
-    header: &'a StateSnapshotDescription<<Row::Source as SnapshotEnvelope>::Dataset>,
+    header: &'a StateSnapshotDescription<Dataset>,
 }
 
-pub struct CatalogInputs<'a, D: EvidenceDomain<Source: CatalogSource>> {
+pub struct CatalogInputs<'a, D: EvidenceDomain> {
     primary: Original<'a, D::Row>,
     originals: &'a [Original<'a, D::Row>],
-    standalone: Option<<D::Source as SnapshotEnvelope>::Dataset>,
+    role: CatalogRole,
 }
 
-impl<'a, D: EvidenceDomain<Source: CatalogSource>> CatalogInputs<'a, D> {
+impl<'a, D: EvidenceDomain> CatalogInputs<'a, D>
+where
+    D::Source: CatalogSource,
+{
     pub fn companions(primary: Original<'a, D::Row>, originals: &'a [Original<'a, D::Row>]) -> Self {
-        Self { primary, originals, standalone: None }
+        Self { primary, originals, role: CatalogRole::Companion }
     }
 
     /// Check the entire supplied catalog population before looking up installed engines.
@@ -39,7 +44,7 @@ impl<'a, D: EvidenceDomain<Source: CatalogSource>> CatalogInputs<'a, D> {
         if originals.first().is_some_and(|head| head.original() != primary.original()) {
             return Err(locate_error!(invalid()));
         }
-        let inputs = Self { primary, originals, standalone: Some(header.dataset) };
+        let inputs = Self { primary, originals, role: CatalogRole::Primary };
         let requested = Candidate { input: 0, original: primary, header };
         for candidate in std::iter::once(requested).chain(inputs.candidates()) {
             let source = candidate.original.source();
@@ -63,7 +68,7 @@ impl<'a, D: EvidenceDomain<Source: CatalogSource>> CatalogInputs<'a, D> {
         Ok(())
     }
 
-    fn candidates(&self) -> impl Iterator<Item = Candidate<'a, D::Row>> + '_ {
+    fn candidates(&self) -> impl Iterator<Item = Candidate<'a, D::Row, <D::Source as SnapshotEnvelope>::Dataset>> + '_ {
         self.originals
             .iter()
             .copied()
@@ -76,15 +81,17 @@ impl<'a, D: EvidenceDomain<Source: CatalogSource>> CatalogInputs<'a, D> {
     }
 
     pub fn select(self, policy: CatalogPolicy, roster: &Roster) -> Result<CatalogSelection<'a, D::Row>> {
-        let mut heads = if let Some(dataset) = self.standalone {
-            roster.admit_value(self.primary.source())?;
-            CatalogHeads::with_primary(self.primary, dataset, self.primary.collected_until())?
-        } else {
-            CatalogHeads::as_of(self.primary.collected_from())?
+        let mut heads = match self.role {
+            CatalogRole::Primary => {
+                let header = self.primary.source().catalog_snapshot().ok_or_else(|| locate_error!(invalid()))?;
+                roster.admit_value(self.primary.source())?;
+                CatalogHeads::with_primary(self.primary, header.dataset, self.primary.collected_until())?
+            }
+            CatalogRole::Companion => CatalogHeads::as_of(self.primary.collected_from())?,
         };
         for Candidate { input, original, header } in self.candidates() {
             let source = original.source();
-            if self.standalone.is_some() {
+            if matches!(self.role, CatalogRole::Primary) {
                 roster.admit_value(source)?;
             }
             let eligible = heads.consider(
@@ -94,7 +101,7 @@ impl<'a, D: EvidenceDomain<Source: CatalogSource>> CatalogInputs<'a, D> {
                 original.collected_until(),
                 policy.qualify(self.primary.source(), source).is_some(),
             )?;
-            if eligible && self.standalone.is_none() {
+            if eligible && matches!(self.role, CatalogRole::Companion) {
                 Self::authenticate(original)?;
             }
         }
@@ -123,7 +130,10 @@ pub struct CatalogSelection<'a, Row: RetainedRecord> {
     issues: Vec<Issue>,
 }
 
-impl<'a, Row: RetainedRecord<Source: CatalogSource>> CatalogSelection<'a, Row> {
+impl<'a, Row: RetainedRecord> CatalogSelection<'a, Row>
+where
+    Row::Source: CatalogSource,
+{
     pub fn originals(&self) -> &[(u16, Original<'a, Row>)] {
         &self.originals
     }
