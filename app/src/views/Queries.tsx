@@ -56,6 +56,23 @@ const COLUMNS: { key: ColumnKey; optional?: boolean }[] = [
   { key: "reads", optional: true },
 ];
 
+function SortHeader({ field, selected, onSort, label, title, optional }: {
+  field: ColumnKey | "share";
+  selected: SortKey;
+  onSort: (field: SortKey) => void;
+  label: string;
+  title?: string;
+  optional?: boolean;
+}) {
+  const active = selected === field;
+  return (
+    <th scope="col" aria-sort={active ? "descending" : undefined}
+      className={`sortable ${field === "share" ? "" : "r"} ${active ? "sorted" : ""} ${optional ? "col-optional" : ""}`}>
+      <button type="button" onClick={() => onSort(field)} title={title}>{label}</button>
+    </th>
+  );
+}
+
 /** A column heading reflects the native measurements present in this workload. */
 function columnLabel(key: ColumnKey, storageEntries: boolean): string {
   switch (key) {
@@ -182,23 +199,17 @@ export function Queries({ report }: { report: Report }) {
           <table className="grid">
             <thead>
               <tr>
-                <th className={`sortable ${sort === "share" ? "sorted" : ""}`} onClick={() => setSort("share")}>
-                  {t("ui.queries.col.share")}
-                </th>
+                <SortHeader field="share" selected={sort} onSort={setSort} label={t("ui.queries.col.share")} />
                 <th className="col-query">{t("ui.queries.col.query")}</th>
                 <th className="col-trend" title={t("ui.queries.col.trend_title")}>
                   {t("ui.queries.col.trend")}
                 </th>
-                {resourceSort && <th className="r">{resourceLabel(resourceSort)}</th>}
+                {resourceSort && <th scope="col" aria-sort="descending" className="r">{resourceLabel(resourceSort)}</th>}
                 {COLUMNS.map((c) => (
-                  <th
-                    key={c.key}
-                    className={`r sortable ${sort === c.key ? "sorted" : ""} ${c.optional ? "col-optional" : ""}`}
-                    onClick={() => setSort(c.key)}
+                  <SortHeader key={c.key} field={c.key} optional={c.optional} selected={sort} onSort={setSort}
+                    label={columnLabel(c.key, storageEntries)}
                     title={c.key === "reads" && storageEntries ? t("ui.queries.col.entries_title") : c.key === "runs" && !rates.perDay ? t("ui.queries.col.runs_title", { suffix: rates.suffix }) : undefined}
-                  >
-                    {columnLabel(c.key, storageEntries)}
-                  </th>
+                  />
                 ))}
               </tr>
             </thead>

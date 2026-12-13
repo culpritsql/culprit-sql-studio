@@ -17,6 +17,7 @@ import type { WaitsTab } from "./Waits";
 import type { Engine } from "../gen/Engine";
 import { EngineBoundary } from "./EngineBoundary";
 import { can, engineFacts, serverName, waitHistoryExplanation, waitSampling } from "../lib/engines";
+import { useFocusTrap } from "../lib/focus";
 import { t, useLanguage } from "../lib/i18n";
 import { slot, withElements } from "../lib/message-parts";
 import { queryHistoryEmptyState } from "../lib/query-history";
@@ -58,6 +59,7 @@ function WaitsContents({ report, initialTab, initialCategory, onClose, Health, w
   const [loaded, setLoaded] = useState<Loaded>({ status: "loading" });
   const [selected, setSelected] = useState<string | undefined>(initialCategory);
   const sheet = useRef<HTMLDivElement>(null);
+  useFocusTrap(sheet, true, onClose);
   const sampleOwner = useRef(new LatestRequest()).current;
   const [sampleFailure, setSampleFailure] = useState<{ error: ApiError; nativeDetail: string } | null>(null);
   useEffect(() => {

@@ -46,3 +46,18 @@ test("independent native wait totals remain visible without contribution percent
     await row.screenshot({ path: info.outputPath(`wait-metadata-${language}.png`) });
   }
 });
+
+test("The waits sheet keeps navigation local and returns focus to the dashboard", async ({ page }) => {
+  await openConnection(page, "mssql-demo");
+  const trigger = page.locator('[data-tile="waits"]');
+  await trigger.press("Enter");
+  const dialog = page.locator(".waits-sheet");
+  await expect(dialog).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(dialog.locator(":focus")).toHaveCount(1);
+  await page.keyboard.press("Tab");
+  await expect(dialog.locator(":focus")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
+});

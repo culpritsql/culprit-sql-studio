@@ -1,7 +1,8 @@
 import { Copy, ExternalLink } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { DeviceCodePrompt } from "../gen/DeviceCodePrompt";
-import { api } from "../lib/api";
+import { api, errorMessage } from "../lib/api";
+import { useFocusTrap } from "../lib/focus";
 import { t } from "../lib/i18n";
 import { toast } from "../lib/store";
 import { copyAndTell } from "../lib/clipboard";
@@ -17,6 +18,19 @@ function remaining(until: number): string {
 export function SignInDialog() {
   const [dialog, setDialog] = useState<Dialog>({ status: "closed" });
   const [, tick] = useState(0);
+  const panel = useRef<HTMLDivElement>(null);
+  const action = useRef<HTMLButtonElement>(null);
+
+  const close = () => {
+    setDialog({ status: "closed" });
+    if (dialog.status === "code") {
+      api().then((client) => client.cancelSignIn()).catch((error) => toast(errorMessage(error).message));
+    }
+  };
+  useFocusTrap(panel, dialog.status !== "closed", close);
+  useEffect(() => {
+    if (dialog.status !== "closed") action.current?.focus();
+  }, [dialog.status]);
 
   useEffect(() => {
     let unsubscribe: (() => void) | undefined;
@@ -24,6 +38,7 @@ export function SignInDialog() {
     api()
       .then((client) =>
         client.onSignIn((event) => {
+          if (gone) return;
           if (event.state === "code") setDialog({ status: "code", prompt: event.prompt, until: Date.now() + event.prompt.expires_in_secs * 1000 });
           if (event.state === "done") {
             setDialog({ status: "closed" });
@@ -35,7 +50,8 @@ export function SignInDialog() {
       .then((off) => {
         if (gone) off();
         else unsubscribe = off;
-      });
+      })
+      .catch((error) => { if (!gone) toast(errorMessage(error).message); });
     return () => {
       gone = true;
       unsubscribe?.();
@@ -49,14 +65,14 @@ export function SignInDialog() {
   }, [dialog.status]);
 
   if (dialog.status === "closed") return null;
-  const cancel = async () => {
-    setDialog({ status: "closed" });
-    await (await api()).cancelSignIn();
-  };
 
   return (
-    <div className="overlay" onKeyDown={(e) => e.key === "Escape" && cancel()}>
-      <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="sign-in-title">
+    <div className="overlay">
+      <div ref={panel} className="dialog" role="dialog" aria-modal="true" aria-labelledby="sign-in-title"
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === "Escape") close();
+        }}>
         <h2 id="sign-in-title">{t("ui.sign_in_dialog.title")}</h2>
         {dialog.status === "code" ? (
           <>
@@ -68,10 +84,10 @@ export function SignInDialog() {
               </button>
             </div>
             <div className="actions">
-              <button type="button" className="btn primary" autoFocus onClick={async () => (await api()).openSignInPage()}>
+              <button type="button" className="btn primary" ref={action} onClick={() => api().then((client) => client.openSignInPage()).catch((error) => toast(errorMessage(error).message))}>
                 <ExternalLink size={13} /> {t("ui.sign_in_dialog.open", { site: dialog.prompt.verification_uri.replace("https://", "") })}
               </button>
-              <button type="button" className="btn ghost" onClick={cancel}>
+              <button type="button" className="btn ghost" onClick={close}>
                 {t("ui.common.cancel")}
               </button>
             </div>
@@ -83,7 +99,7 @@ export function SignInDialog() {
           <>
             <p>{dialog.message}</p>
             <div className="actions">
-              <button type="button" className="btn" autoFocus onClick={() => setDialog({ status: "closed" })}>
+              <button type="button" className="btn" ref={action} onClick={close}>
                 {t("ui.common.close")}
               </button>
             </div>
