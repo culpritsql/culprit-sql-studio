@@ -29,7 +29,10 @@ where
         scope: &'a DiagnosticScope<Episode::Source>,
         input: &'a DiagnosticCaptureRef,
         analyzed_at: &'a str,
-    ) -> Result<Self> {
+    ) -> Result<Self>
+    where
+        Episode::Signal: 'a,
+    {
         if !input.is_valid()
             || parse_utc_instant(analyzed_at).is_err()
             || previous.is_some_and(|checkpoint| {
