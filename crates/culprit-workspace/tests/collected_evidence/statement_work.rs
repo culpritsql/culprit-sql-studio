@@ -338,10 +338,11 @@ async fn archived_statement_retries_preserve_the_exact_node_population_and_separ
             counter.total = MeasurementValue::Integer("9007199254740993".into());
         }
     }
-    let counts = native.statement_retries(&native_source, &mixed).unwrap();
+    let (counts, metrics) = native.statement_retries(&native_source, &mixed).unwrap();
+    assert_eq!(metrics.len(), 1);
     assert_eq!(
-        (counts.total, counts.conflicts, counts.read_restarts.as_deref()),
-        (None, None, Some("9007199254740993"))
+        (counts.total, counts.conflicts, counts.read_restarts),
+        (None, None, Some(culprit_model::Counter::new(9_007_199_254_740_993)))
     );
 
     let fixture = Fixture::new(source, rows).await;
@@ -351,8 +352,12 @@ async fn archived_statement_retries_preserve_the_exact_node_population_and_separ
     assert_eq!(entry.reset, ResetMarker::Unknown);
     let counts = entry.outcomes.retries.as_ref().unwrap();
     assert_eq!(
-        (counts.total.as_deref(), counts.conflicts.as_deref(), counts.read_restarts.as_deref()),
-        (Some("1352"), Some("1220"), Some("132"))
+        (counts.total, counts.conflicts, counts.read_restarts),
+        (
+            Some(culprit_model::Counter::new(1352)),
+            Some(culprit_model::Counter::new(1220)),
+            Some(culprit_model::Counter::new(132))
+        )
     );
     assert_eq!(entry.outcome_metrics.len(), 3);
     assert!(report.limitations.contains(&culprit_model::t!("view.statement_work.limit.retries")));

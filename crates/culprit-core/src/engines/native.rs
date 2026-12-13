@@ -288,24 +288,18 @@ pub trait NativeEngineSpec: Send + Sync {
         None
     }
 
-    /// Additional native retry counts from a qualified statement row. Engines without this evidence leave it absent.
+    /// Only a native measurement owner can publish a retry breakdown and its associated metrics.
     fn statement_retries(
         &self,
         _source: &str,
         _sample: &culprit_protocol::StatementCounterSample,
-    ) -> Option<culprit_yugabyte_portable::reports::StatementRetryCounts> {
+    ) -> Option<(crate::StatementRetryCounts, Vec<culprit_model::Metric>)> {
         None
     }
 
-    /// Retry accounting for a recorded query population with a native identity.
-    fn query_retries(
-        &self,
-        _query: &crate::QueryStat,
-    ) -> Option<(
-        culprit_model::identity::SharedResourceIdentity,
-        culprit_yugabyte_portable::reports::StatementRetryCounts,
-    )> {
-        None
+    /// A reason count alone cannot establish that the overall retry count was measured.
+    fn has_statement_retry_total(&self, _query: &crate::QueryStat) -> bool {
+        false
     }
 
     /// Optional explanation and next step for one qualified, direct blocking edge.

@@ -1405,8 +1405,8 @@ mod tests {
         report.entries[1].identity.query_id = report.entries[0].identity.query_id.clone();
         report.entries[1].identity.qualifiers.insert("schema".into(), "another_schema".into());
         report.entries[0].outcomes = culprit_core::StatementOutcomeCounts {
-            errors: Some("9007199254740993".into()),
-            warnings: Some("0".into()),
+            errors: Some(culprit_model::Counter::new(9_007_199_254_740_993)),
+            warnings: Some(culprit_model::Counter::new(0)),
             ..Default::default()
         };
         report.entries[0].outcome_metrics = vec![

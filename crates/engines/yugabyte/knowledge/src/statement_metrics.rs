@@ -1,11 +1,10 @@
 //! Native statement instrumentation shared by grouped scans and node-local counter captures.
-use crate::{retries::RetryCounts, row::Columns, statements};
+use crate::{retries::StatementRetryCounts, row::Columns, statements};
 use culprit_model::{
     MeasurementScope, NativeQueryIdentity, Result, SharedResourceIdentity,
     runtime_measurement::{RuntimeMetricKey, RuntimeMetricUnit},
 };
 use culprit_protocol::NativeRow;
-use culprit_yugabyte_portable::reports::StatementRetryCounts;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -103,8 +102,12 @@ pub const METRICS: &[Metric] = &[
     RESTARTS,
 ];
 
-pub(crate) fn retry_counts(row: &Columns<'_>) -> Result<RetryCounts> {
-    RetryCounts::from_native(row.value(RETRIES.column)?, row.value(CONFLICTS.column)?, row.value(RESTARTS.column)?)
+pub(crate) fn retry_counts(row: &Columns<'_>) -> Result<StatementRetryCounts> {
+    StatementRetryCounts::from_native(
+        row.value(RETRIES.column)?,
+        row.value(CONFLICTS.column)?,
+        row.value(RESTARTS.column)?,
+    )
 }
 
 /// Interpret only an original node-local point using the same metric declarations as the capture.
@@ -123,9 +126,10 @@ pub fn statement_retries(
         let key = metric.point_key();
         let point =
             sample.totals.iter().find(|counter| counter.key == key && counter.unit == RuntimeMetricUnit::Count)?;
-        point.total.integer().map(|value| value.to_string())
+        point.total.integer().map(culprit_model::Counter::new)
     };
-    StatementRetryCounts::recorded(count(RETRIES), count(CONFLICTS), count(RESTARTS))
+    StatementRetryCounts { total: count(RETRIES), conflicts: count(CONFLICTS), read_restarts: count(RESTARTS) }
+        .recorded()
 }
 
 impl Instruments {
@@ -183,13 +187,16 @@ impl DocdbStatementMetrics {
         &self,
         query_id: &str,
         identity: &NativeQueryIdentity,
-    ) -> Option<(SharedResourceIdentity, RetryCounts)> {
+    ) -> Option<(SharedResourceIdentity, StatementRetryCounts)> {
         if query_id != identity.query_id {
             return None;
         }
         let member = statements::counter_member(identity)?;
-        let counts =
-            RetryCounts { total: self.retries, conflicts: self.conflict_retries, read_restarts: self.read_restarts };
-        Some((member, counts))
+        let counts = StatementRetryCounts {
+            total: self.retries,
+            conflicts: self.conflict_retries,
+            read_restarts: self.read_restarts,
+        };
+        Some((member, counts.recorded()?))
     }
 }

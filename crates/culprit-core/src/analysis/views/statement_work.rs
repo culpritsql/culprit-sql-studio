@@ -17,10 +17,9 @@ pub(crate) fn explain_read(read: &StatementCounterRead<'_>, engine: EngineAccess
     if let Some(context) = read.context() {
         engine.require_owner(context.target.engine())?;
     }
+    let owner = crate::native_spec(engine.resolved());
     culprit_checks::views::statement_work::explain(read, |sample| {
-        let counts = crate::native_spec(engine.resolved()).statement_retries(&read.coverage().source, sample)?;
-        let metrics = culprit_yugabyte_knowledge::retries::outcome_metrics(&counts);
-        Some((counts, metrics))
+        owner.statement_retries(&read.coverage().source, sample)
     })
 }
 

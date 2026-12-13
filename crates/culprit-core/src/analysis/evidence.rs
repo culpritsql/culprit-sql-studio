@@ -33,8 +33,7 @@ impl culprit_check_kit::evidence::requirements::EvidenceContribution<Snapshot> f
             .workload
             .as_ref()
             .and_then(|w| w.query(query_id))
-            .and_then(|q| self.0.query_retries(q))
-            .is_some_and(|(_, retries)| retries.total.is_some())
+            .is_some_and(|query| self.0.has_statement_retry_total(query))
     }
 }
 

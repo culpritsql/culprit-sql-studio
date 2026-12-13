@@ -86,7 +86,9 @@ impl StatementCounterSample {
         }
         let total = |key| match self.totals.iter().find(|counter| counter.key == key).map(|counter| &counter.total) {
             None => Ok(None),
-            Some(MeasurementValue::Integer(value)) => Ok(Some(value.clone())),
+            Some(MeasurementValue::Integer(value)) => {
+                culprit_model::Counter::from_native_decimal(value).map(Some).ok_or_else(crate::invalid_page)
+            }
             Some(MeasurementValue::Real(_)) => Err(crate::invalid_page()),
         };
         Ok(StatementOutcomeCounts {

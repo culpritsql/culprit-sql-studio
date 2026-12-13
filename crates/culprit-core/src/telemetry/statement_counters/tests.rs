@@ -74,15 +74,15 @@ fn source_declared_error_and_warning_totals_preserve_large_zero_and_missing_valu
     assert_eq!(
         point.outcomes(None::<()>).unwrap(),
         culprit_model::reports::statement_outcomes::StatementOutcomeCounts {
-            errors: Some("9007199254740993".into()),
-            warnings: Some("0".into()),
+            errors: Some(culprit_model::Counter::new(9_007_199_254_740_993)),
+            warnings: Some(culprit_model::Counter::new(0)),
             ..Default::default()
         }
     );
     assert!(point.outcomes(None::<()>).unwrap().is_recorded());
     let missing = sample(None, Some(&u64::MAX.to_string()));
     assert_eq!(missing.outcomes(None::<()>).unwrap().errors, None);
-    assert_eq!(missing.outcomes(None::<()>).unwrap().warnings.as_deref(), Some("18446744073709551615"));
+    assert_eq!(missing.outcomes(None::<()>).unwrap().warnings, Some(culprit_model::Counter::new(u64::MAX)));
     assert!(!sample(None, None).outcomes(None::<()>).unwrap().is_recorded());
 }
 
@@ -185,7 +185,7 @@ fn typed_node_membership_survives_opaque_sharing_without_reparsing_private_nativ
     let crate::ObservationBody::StatementCounters(point) = &retained.observations[0].body else { panic!() };
     assert_eq!(retained.context.as_ref().unwrap().target.database().unwrap().database, database_token);
     assert!(point.identity.qualifiers["schema"].starts_with("redacted-"));
-    assert_eq!(point.outcomes(None::<()>).unwrap().errors.as_deref(), Some("9007199254740993"));
+    assert_eq!(point.outcomes(None::<()>).unwrap().errors, Some(culprit_model::Counter::new(9_007_199_254_740_993)));
     assert_eq!(point.reset, ResetMarker::Unknown);
     let json = serde_json::to_string(retained).unwrap();
     for private in [

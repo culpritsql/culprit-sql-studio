@@ -222,7 +222,7 @@ mod tests {
         let ObservationBody::StatementCounters(point) = &bound.observations[0].body else { panic!("native outcome") };
         assert_eq!(point.reset, ResetMarker::Unknown);
         let counts = point.outcomes(None::<()>).unwrap();
-        assert_eq!(counts.errors.as_deref(), Some("9007199254740993"));
+        assert_eq!(counts.errors, Some(culprit_model::Counter::new(9_007_199_254_740_993)));
         assert_eq!(counts.warnings, None);
     }
 }

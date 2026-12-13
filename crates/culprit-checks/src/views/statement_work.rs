@@ -121,7 +121,7 @@ fn outcome_metrics<Retries>(outcomes: &StatementOutcomeCounts<Retries>) -> Vec<M
         (key!("view.statement_work.outcome.warnings"), outcomes.warnings.as_ref()),
     ]
     .into_iter()
-    .filter_map(|(label, value)| Some(Metric::said_text(label, format::digits(value?.clone()))))
+    .filter_map(|(label, value)| Some(Metric::said_text(label, format::digits(value?.to_string()))))
     .collect()
 }
 

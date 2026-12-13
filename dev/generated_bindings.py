@@ -95,7 +95,7 @@ NATIVE_PLAN = {
     """.split()),
     "mysql": frozenset({"RuntimeDistributionExplanation.ts", "RuntimeDistributionReport.ts"}),
     "yugabyte": frozenset(name + ".ts" for name in """
-        DocdbMetrics StatementRetryCounts YugabytePlanFacts MemoryLimit NodeResource NodeResources ProcessMemory
+        DocdbMetrics YugabytePlanFacts MemoryLimit NodeResource NodeResources ProcessMemory
         QueryTermination TerminationHistory TerminationReason
     """.split()),
     "clickhouse": frozenset({"ClickHouseOperatorShape.ts", "ClickHousePlanFacts.ts"}),
@@ -393,7 +393,7 @@ def binding_owners():
             RetentionSnapshot RetentionSourceCoverage RetentionTransactionContext
         """.split()),
         "yugabyte-knowledge": frozenset(name + ".ts" for name in """
-            DocdbIndex DocdbTable DocdbStatementMetrics YsqlIndexBuildProgress YsqlMaintenanceProgressObservation
+            DocdbIndex DocdbTable DocdbStatementMetrics StatementRetryCounts YsqlIndexBuildProgress YsqlMaintenanceProgressObservation
             YsqlStorageOperation YugabyteDiagnosticIncident YsqlStorageRequest YsqlTerminationObservation YugabyteFact
         """.split()),
         "clickhouse-knowledge": frozenset(name + ".ts" for name in """
