@@ -74,8 +74,8 @@ fn append_actions(report: &mut CurrentExecutionProfileReport, kinds: BTreeSet<Ex
             ),
             ExecutionTaskWaitKind::ExchangeSynchronization => continue,
         };
-        report.investigation = Message::sequence(vec![report.investigation.message(), action], "\n\n").into();
-        report.verify = Message::sequence(vec![report.verify.message(), verify], "\n\n").into();
+        report.investigation.append_paragraph(action);
+        report.verify.append_paragraph(verify);
     }
 }
 

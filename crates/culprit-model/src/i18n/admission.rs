@@ -95,6 +95,41 @@ mod tests {
     }
 
     #[test]
+    fn selects_and_plurals_require_declared_branches_and_finite_numbers() {
+        let scope = |scope: MessageValue| crate::message!("view.incident_history.native_scope", scope = scope);
+        let explicit = scope(MessageValue::keyword("database"));
+        assert!(explicit.is_catalog_message());
+        let ordinary_text = scope(MessageValue::from("database"));
+        assert!(!ordinary_text.is_catalog_message());
+        let fallback = scope(MessageValue::keyword("other"));
+        let unknown = scope(MessageValue::keyword("undeclared"));
+        assert_eq!(fallback.render(), unknown.render());
+        assert!(fallback.is_catalog_message());
+        assert!(!unknown.matches_rendering(&fallback.render()));
+
+        let count = |n: MessageValue| crate::message!("common.noun.index_change", n = n);
+        assert!(count(MessageValue::Number(1.0)).is_catalog_message());
+        assert!(!count(MessageValue::Number(f64::NAN)).is_catalog_message());
+        assert!(!count(MessageValue::from("1")).is_catalog_message());
+    }
+
+    #[test]
+    fn long_lists_and_many_sections_retain_their_arguments_without_excessive_depth() {
+        let names = (0..64).map(|id| format!("column{id}")).collect::<Vec<_>>();
+        let recipe = crate::message!("common.list.pair", first = MessageValue::list(&names), last = "tail");
+        let english = LanguageContext::new("en");
+        let rendered = recipe.render_in(&english);
+        assert_eq!(rendered, format!("{} and column63 and tail", names[..63].join(", ")));
+        assert!(recipe.matches_rendering(&rendered));
+
+        let paragraph =
+            crate::message!("view.incident_history.native_scope", scope = MessageValue::keyword("database"));
+        let sections = (1..64).fold(paragraph.clone(), |all, _| Message::append_section(all, paragraph.clone()));
+        assert!(sections.is_catalog_message());
+        assert_eq!(sections.render().split("\n\n").count(), 64);
+    }
+
+    #[test]
     fn paragraphs_reject_unknown_punctuation_or_raw_fragments_at_any_depth() {
         let message = crate::message!("common.list.pair", first = "one", last = "two");
         assert!(Message::paragraph(vec![message.clone()]).is_catalog_message());
