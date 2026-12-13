@@ -9,6 +9,25 @@ pub fn server(probe: &Probe) -> culprit_model::ServerInfo {
     probe.server()
 }
 
+/// A virtual index must be created and removed in a dedicated backend.
+pub async fn require_virtual_index_session(reader: &mut impl culprit_protocol::text_query::QueryRead) -> Result<()> {
+    let backend = culprit_protocol::text_query::query_one(reader, crate::probe::BACKEND_TYPE_SQL).await?;
+    if !crate::probe::decode_is_client_backend(backend.as_ref()) {
+        return Err(Error::new(
+            culprit_model::ErrorCode::Unsupported,
+            t!("provider.yugabyte.error.pooled_virtual_indexes"),
+        )
+        .with_hint(t!("provider.yugabyte.error.pooled_virtual_indexes_hint")));
+    }
+    Ok(())
+}
+
+pub async fn server_info(
+    reader: &mut impl culprit_protocol::text_query::QueryRead,
+) -> Result<culprit_model::ServerInfo> {
+    read_from(reader).await.map(|probe| server(&probe))
+}
+
 pub async fn require_all_stats_from(reader: &mut impl culprit_protocol::text_query::QueryRead) -> Result<()> {
     if culprit_protocol::text_query::query_one(reader, &crate::probe::require_all_stats_sql())
         .await?
