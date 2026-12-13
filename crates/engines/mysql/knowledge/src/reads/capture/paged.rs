@@ -46,6 +46,42 @@ impl MysqlSnapshotKind {
 }
 
 impl MysqlPagedHeader {
+    pub fn kind(&self) -> MysqlSnapshotKind {
+        self.kind
+    }
+
+    pub fn database(&self) -> &culprit_model::DatabaseIdentity {
+        &self.database
+    }
+
+    pub fn observed_from(&self) -> &str {
+        &self.observed_from
+    }
+
+    pub fn execution(&self) -> Option<&culprit_protocol::NativeReadContext> {
+        self.execution.as_deref()
+    }
+
+    pub fn settings(&self) -> Option<&MysqlSettingsFrame> {
+        self.settings.as_ref()
+    }
+
+    /// A profiled settings read has a local execution witness, but the
+    /// configuration remains database-scoped. Digests and channels belong
+    /// to the exact observed member only when that owner was available.
+    pub fn partition(&self) -> culprit_protocol::SourcePartition {
+        use culprit_protocol::SourcePartition;
+        match (self.kind, self.execution()) {
+            (MysqlSnapshotKind::Settings, _) | (_, None) => SourcePartition::Target,
+            (_, Some(execution)) => execution.partition.clone(),
+        }
+    }
+
+    pub fn capture_source(&self) -> Result<String> {
+        let source = self.sources().next().ok_or_else(native::invalid)?;
+        Ok(crate::incidents::telemetry_source(source))
+    }
+
     pub fn sources(&self) -> impl Iterator<Item = &'static str> + '_ {
         self.recipes.iter().map(|recipe| recipe.source())
     }
@@ -242,6 +278,11 @@ impl PagedRead {
         execution: Option<culprit_protocol::NativeReadContext>,
         acquired: bool,
     ) -> Result<MysqlPagedHeader> {
+        if meta.connection.database.engine != crate::ID
+            || meta.connection.database.database != meta.connection.database_name
+        {
+            return Err(native::invalid());
+        }
         if self.declared.iter().any(|recipe| matches!(recipe, Recipe::Statements | Recipe::Definitions)) {
             if !meta.connection.performance_schema {
                 return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));

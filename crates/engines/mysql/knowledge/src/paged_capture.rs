@@ -18,12 +18,12 @@ pub enum MysqlSnapshotKind {
 }
 
 pub struct MysqlPagedHeader {
-    pub kind: MysqlSnapshotKind,
-    pub database: DatabaseIdentity,
-    pub observed_from: String,
+    pub(crate) kind: MysqlSnapshotKind,
+    pub(crate) database: DatabaseIdentity,
+    pub(crate) observed_from: String,
     pub(crate) recipes: std::sync::Arc<[crate::reads::capture::paged::Recipe]>,
-    pub execution: Option<Box<NativeReadContext>>,
-    pub settings: Option<MysqlSettingsFrame>,
+    pub(crate) execution: Option<Box<NativeReadContext>>,
+    pub(crate) settings: Option<MysqlSettingsFrame>,
 }
 
 #[derive(Clone)]

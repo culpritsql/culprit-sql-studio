@@ -315,12 +315,12 @@ async fn capture(
     }
     let complete = reader.recheck().await.unwrap();
     assert!(complete.unchanged);
-    assert!(ObservationBounds::new(&initial.observed_from, &complete.observed_until).is_some());
+    assert!(ObservationBounds::new(initial.observed_from(), &complete.observed_until).is_some());
     assert_eq!(
         initial.sources().collect::<std::collections::BTreeSet<_>>(),
         complete.scopes.iter().map(SnapshotScope::source).collect()
     );
-    assert_eq!(initial.database.engine, ID);
+    assert_eq!(initial.database().engine, ID);
     assert!(records.iter().all(|row| {
         complete
             .scopes

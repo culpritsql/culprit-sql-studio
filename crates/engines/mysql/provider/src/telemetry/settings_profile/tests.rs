@@ -209,7 +209,10 @@ async fn settings_uses_eighteen_actual_phases_with_native_member_and_no_instrume
                 let (mut reader, _) = reader(&budget, maria, instrumented, writable).await;
                 let before = reader.describe().await.unwrap();
                 assert_eq!(reader.query_count(), 12);
-                assert!(before.database.incarnation.is_none());
+                assert!(before.database().incarnation.is_none());
+                assert_eq!(before.partition(), culprit_protocol::SourcePartition::Target);
+                assert!(before.execution().unwrap().has_qualified_local_owner());
+                assert!(before.settings().is_some());
                 let rows = drain(&mut reader).await.unwrap();
                 assert_eq!(reader.query_count(), 13);
                 assert_eq!(rows.len(), 2);
@@ -219,7 +222,7 @@ async fn settings_uses_eighteen_actual_phases_with_native_member_and_no_instrume
                 let context = complete.execution.unwrap();
                 assert!(context.has_qualified_local_owner());
                 assert_eq!(context.database_writable, Some(writable));
-                assert!(context.completes_read(before.execution.as_deref().unwrap()));
+                assert!(context.completes_read(before.execution().unwrap()));
                 let settings = complete.settings_context.unwrap();
                 assert!(settings.flavor == if maria { crate::Flavor::Mariadb } else { crate::Flavor::Mysql });
                 let MysqlSnapshotRow::Setting(missing) = &rows[1].record else { panic!("native setting") };

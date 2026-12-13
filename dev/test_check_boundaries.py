@@ -5749,7 +5749,8 @@ class SemanticBoundaryTests(unittest.TestCase):
             (knowledge + "/reads/capture/paged.rs", "kind: self.kind,", "kind: other,"),
             (knowledge + "/reads/capture/paged.rs", "recipes: self.declared.clone()", "recipes: other.clone()"),
             (host, "if !header.accepts(&row.source, &row.record)", "if !other.accepts(&row.source, &row.record)"),
-            (host, "dataset: header.kind.dataset()", "dataset: SnapshotDataset::Settings"),
+            (knowledge + "/reads/capture/paged.rs", "        self.kind\n", "        MysqlSnapshotKind::Settings\n"),
+            (host, "dataset: header.kind().dataset()", "dataset: SnapshotDataset::Settings"),
             (driver, "paged_native_source(connector, kind, budget)", "paged_native_source(connector, other, budget)"),
             (driver, "read: PagedRead::new(kind, budget)", "read: PagedRead::new(other, budget)"),
         ))
