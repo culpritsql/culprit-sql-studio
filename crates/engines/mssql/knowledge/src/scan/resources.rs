@@ -13,7 +13,7 @@ use crate::{
     sources,
 };
 use culprit_model::{Capability, Coverage, Result};
-use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
+use culprit_protocol::{CollectionBudget, CollectionStop};
 
 #[derive(Default)]
 pub struct ResourcePart {
@@ -63,8 +63,5 @@ pub(super) async fn collect(sessions: &impl ScanSessions, probe: &Probe) -> Resu
 }
 pub async fn snapshot_from<R: SqlServerSession>(io: &mut R) -> Result<Vec<Sample>> {
     let result = retained(io).await.map_err(ReadError::into_error);
-    if io.close().await == SourceShutdown::Unconfirmed {
-        return Err(CollectionStop::CancellationUnconfirmed.error());
-    }
-    result
+    crate::session::finish(io, result).await
 }
