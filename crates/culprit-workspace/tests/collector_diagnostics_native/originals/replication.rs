@@ -330,13 +330,21 @@ async fn sustained_channel_lag_survives_delayed_analysis_and_replays_positive_re
             else {
                 panic!("missing recovery receipt")
             };
-            assert_eq!((&point.value, &point.reference.capture), (&"4".to_string(), capture));
+            assert_eq!((point.value.get(), &point.reference.capture), (4, capture));
             assert_eq!(observed_at, "2020-01-01T12:00:13Z");
             assert!(revision.inputs.contains(&point.reference));
             assert_eq!(revision.episode.lifecycle, DiagnosticLifecycle::Resolved);
             assert!(revision.is_valid());
             assert_eq!(revision.inputs.first(), Some(&revision.episode.latest));
+            let mut premature = revision.episode.clone();
+            let Some(DiagnosticRecoveryProof::ReplicationGaugeReturned { observed_at, .. }) = &mut premature.recovery
+            else {
+                unreachable!()
+            };
+            *observed_at = culprit_model::UtcInstant::parse("2019-12-31T23:59:59Z").unwrap();
+            assert!(!premature.is_valid(), "a saved recovery predating the last observation is invalid");
             let trigger = revision.episode.signal.replication_pressure().unwrap();
+            verify_pressure_recovery(trigger, point);
             let measurements = trigger.points().into_iter().chain([point.as_ref()]);
             for measurement in measurements {
                 let mut missing = revision.clone();
@@ -378,6 +386,31 @@ async fn sustained_channel_lag_survives_delayed_analysis_and_replays_positive_re
         assert_eq!(restored.checkpoint(), &checkpoint);
     }
     assert_eq!(harness.calls.counts(), [captures.len() as u32; 4]);
+}
+
+fn verify_pressure_recovery(
+    trigger: &culprit_core::telemetry::ReplicationPressureTrigger,
+    point: &culprit_core::telemetry::ReplicationPressurePoint,
+) {
+    use culprit_core::telemetry::ReplicationPressurePoint;
+    assert!(trigger.accepts_recovery(point));
+    assert!(!trigger.accepts_recovery(&trigger.baseline), "an opening capture cannot close the episode");
+    let mut other = point.clone();
+    other.reference.source_scope_id = "f".repeat(64);
+    assert!(!trigger.accepts_recovery(&other));
+    let mut elevated = point.clone();
+    elevated.value = culprit_model::Counter::new(trigger.baseline.value.get() + 1);
+    assert!(!trigger.accepts_recovery(&elevated), "a smaller increase is not proof of recovery");
+
+    let mut wide = point.clone();
+    wide.value = culprit_model::Counter::new(9_007_199_254_740_993);
+    let mut wire = serde_json::to_value(&wide).unwrap();
+    assert_eq!(wire["value"], "9007199254740993");
+    assert_eq!(serde_json::from_value::<ReplicationPressurePoint>(wire.clone()).unwrap(), wide);
+    for invalid in [serde_json::json!("04"), serde_json::json!("18446744073709551616"), serde_json::json!(4)] {
+        wire["value"] = invalid;
+        assert!(serde_json::from_value::<ReplicationPressurePoint>(wire.clone()).is_err());
+    }
 }
 
 mod conflicts;

@@ -1,16 +1,18 @@
 //! Words render the one native dependency interpreter; no new detector or client/network diagnosis.
-use super::{ActivityFrameEvidence, Result, t};
-use crate::{OutputBlockingReport, blocking::OutputBlockingDependency};
+use culprit_model::t;
 use culprit_model::{
     blocking::{OutputBlockingIssue, OutputBlockingStatus},
-    reports::blocking_explanations::OutputBlockingExplanation,
+    reports::blocking_explanations::BlockingExplanation,
 };
 use culprit_model::{
     i18n::{Message, ReportText},
     message,
 };
-pub(super) fn explain(frame: &ActivityFrameEvidence<'_>) -> Result<OutputBlockingReport> {
-    let evidence = crate::blocking::output_blocking(frame)?;
+use culprit_protocol::{
+    blocking::output::{OutputBlockingDependency, OutputBlockingEvidence},
+    reports::blocking::OutputBlockingReport,
+};
+pub fn report<Relation>(evidence: OutputBlockingEvidence<Relation>) -> OutputBlockingReport<Relation> {
     let summary = match evidence.status {
         OutputBlockingStatus::Observed => t!("view.output_blocking.summary.observed"),
         OutputBlockingStatus::NotEstablished => t!("view.output_blocking.summary.not_established"),
@@ -28,7 +30,7 @@ pub(super) fn explain(frame: &ActivityFrameEvidence<'_>) -> Result<OutputBlockin
                     ReportText::from(message!("view.output_blocking.mechanism.relation"))
                 }
             };
-            OutputBlockingExplanation {
+            BlockingExplanation {
                 key: case.key.clone(),
                 victim_summary: ReportText::from(message!("view.output_blocking.victim")),
                 mechanism,
@@ -69,5 +71,5 @@ pub(super) fn explain(frame: &ActivityFrameEvidence<'_>) -> Result<OutputBlockin
             limitations.push(ReportText::from(Message::catalog(key, &[])));
         }
     }
-    Ok(OutputBlockingReport { evidence, summary, explanations, limitations })
+    OutputBlockingReport { evidence, summary, explanations, limitations }
 }

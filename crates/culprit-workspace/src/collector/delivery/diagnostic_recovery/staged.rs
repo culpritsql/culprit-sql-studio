@@ -254,11 +254,7 @@ impl<'a> StagedDiagnostics<'a> {
                 authenticate_investigation_intent(store, &capture.contract, intent, authenticated).await?;
                 authorize_shared_owner(shared_references, intent)?;
             }
-            let matches_source = match &intent {
-                Some(intent) => proof.matches_source_with_intent(&episode, &capture.source, proof.capture(), intent),
-                None => proof.matches_source(&episode, &capture.source, proof.capture()),
-            };
-            if !matches_source {
+            if !episode.accepts_recovery(proof, &capture.source, proof.capture(), intent.as_ref()) {
                 return Err(locate_error!(invalid(), "delivery.staged_diagnostics.recovery_proof_matches_source"));
             }
             if matches!(episode.signal, DiagnosticSignal::OriginalObservation { .. }) {

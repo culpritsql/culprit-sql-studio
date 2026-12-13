@@ -1,4 +1,5 @@
 use super::support::*;
+use culprit_core::telemetry::PostgresReplicationGauge;
 use culprit_core::telemetry::*;
 use culprit_model::resources::ReplicaRole;
 use culprit_model::{replication::NativeReplicationSample, runtime_measurement::MeasurementValue};
@@ -104,11 +105,14 @@ async fn real_streaming_sender_receiver_and_slot_share_native_identity_across_sc
                     .flat_map(|row| ReplicationGaugeSample::from_record(description, &row.record))
                     .collect::<Vec<_>>();
                 assert!(
-                    gauges
-                        .iter()
-                        .any(|sample| sample.gauge == ReplicationGauge::RetainedWal && &sample.subject == slot_name)
+                    gauges.iter().any(|sample| sample.gauge
+                        == ReplicationGauge::Postgres(PostgresReplicationGauge::RetainedWal)
+                        && &sample.subject == slot_name)
                 );
-                assert!(gauges.iter().any(|sample| sample.gauge == ReplicationGauge::SenderReplayBytes));
+                assert!(
+                    gauges.iter().any(|sample| sample.gauge
+                        == ReplicationGauge::Postgres(PostgresReplicationGauge::SenderReplayBytes))
+                );
             }
             let captured =
                 ReplicationSnapshot::from_source(manifest.description.as_ref().unwrap(), rows(&records)).unwrap();

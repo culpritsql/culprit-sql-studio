@@ -87,40 +87,42 @@ impl DiagnosticEpisode {
 
     fn recovery_is_consistent(&self) -> bool {
         match (&self.lifecycle, &self.recovery) {
-            (DiagnosticLifecycle::Resolved, Some(proof)) => {
-                self.scope.partition.is_qualified()
-                    && proof.qualifies(&self.first)
-                    && self.replication_recovered(proof)
-                    && self.subject_recovered(proof)
-            }
+            (DiagnosticLifecycle::Resolved, Some(proof)) => self.accepts_recovery_receipt(proof),
             (DiagnosticLifecycle::Active | DiagnosticLifecycle::Uncertain, None) => true,
             _ => false,
         }
     }
 
-    fn replication_recovered(&self, proof: &DiagnosticRecoveryProof) -> bool {
-        match (self.signal.replication_pressure(), proof) {
-            (Some(trigger), DiagnosticRecoveryProof::ReplicationGaugeReturned { point, .. }) => {
-                trigger.gauge.accepts_identity(&point.reference.native_key)
-                    && point
-                        .value
-                        .parse::<u64>()
-                        .ok()
-                        .zip(trigger.baseline.value.parse::<u64>().ok())
-                        .is_some_and(|(now, baseline)| now <= baseline)
-            }
-            (Some(_), _) | (None, DiagnosticRecoveryProof::ReplicationGaugeReturned { .. }) => false,
-            (None, _) => true,
+    /// The saved episode and a reopened source must agree on what can end this incident.
+    pub(super) fn accepts_recovery_receipt(&self, proof: &DiagnosticRecoveryProof) -> bool {
+        if self.signal.is_capture_point()
+            || !self.scope.partition.is_qualified()
+            || !proof.qualifies(&self.first)
+            || proof.capture().capture == self.latest.capture
+            || self.peak.as_ref().is_some_and(|peak| proof.capture().capture == peak.capture)
+        {
+            return false;
         }
-    }
-
-    fn subject_recovered(&self, proof: &DiagnosticRecoveryProof) -> bool {
-        match (self.signal.generation_bound_subject(), proof) {
-            (Some(subject), DiagnosticRecoveryProof::ObservedHealthySubject { observation, observed_at, .. }) => {
-                subject == &observation.native_key && ObservationBounds::new(&self.last_seen_at, observed_at).is_some()
+        let has_native_epoch = self.scope.native_epoch.is_some();
+        match proof {
+            DiagnosticRecoveryProof::ObservedHealthySubject { observation, observed_at, .. } => {
+                self.signal.generation_bound_subject() == Some(&observation.native_key)
+                    && ObservationBounds::new(&self.last_seen_at, observed_at).is_some()
             }
-            (Some(_), _) | (None, DiagnosticRecoveryProof::ObservedHealthySubject { .. }) => false,
-            (None, _) => self.scope.native_epoch.is_some(),
+            DiagnosticRecoveryProof::ReplicationGaugeReturned { point, observed_at, .. } => {
+                has_native_epoch
+                    && ObservationBounds::new(&self.last_seen_at, observed_at).is_some()
+                    && self.signal.replication_pressure().is_some_and(|trigger| trigger.accepts_recovery(point))
+            }
+            DiagnosticRecoveryProof::CompleteScope { .. } => {
+                has_native_epoch
+                    && self.signal.generation_bound_subject().is_none()
+                    && self.signal.replication_pressure().is_none()
+            }
+            DiagnosticRecoveryProof::FocusedParticipantGone { .. } => {
+                has_native_epoch
+                    && matches!(self.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait { .. }))
+            }
         }
     }
 

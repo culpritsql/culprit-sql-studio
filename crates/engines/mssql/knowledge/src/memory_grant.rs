@@ -1,13 +1,18 @@
 //! Decide whether a qualified SQL Server cache entry records disproportionate memory grants.
 
-use std::{collections::BTreeSet, sync::LazyLock};
+use crate::plan_cache::grants::{GrantEntry, RetainedGrantRead, StatementGrantStatistics};
+use culprit_mssql_portable::reports::statements::StatementGrantReference;
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::LazyLock,
+};
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Tense,
     Verdict, Wording, Words, evidence::Requirement, workload_finding::number,
 };
 use culprit_model::{
-    CheckId, Fix, Metric, MetricKey, Result, Severity, SourceState, Unit,
+    CaptureIdentity, CheckId, Fix, Metric, MetricKey, Result, SectionProvenance, Severity, SourceState, Unit,
     finding::{
         Actionability, Category, Confidence, FindingFacts, Subject, SubjectKind, VerificationBasis, WorkloadDependency,
     },
@@ -22,47 +27,29 @@ const STATEMENT_TITLE_CHARACTERS: usize = 160;
 const MAX_RECORDED_IMBALANCES: usize = 5;
 
 #[derive(Clone, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct GrantCounters {
-    pub executions: Option<String>,
-    pub total_grant_kibibytes: Option<String>,
-    pub total_used_kibibytes: Option<String>,
-    pub last_grant_kibibytes: Option<String>,
-    pub last_used_kibibytes: Option<String>,
-    pub min_grant_kibibytes: Option<String>,
-    pub min_used_kibibytes: Option<String>,
-    pub max_grant_kibibytes: Option<String>,
-    pub max_used_kibibytes: Option<String>,
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+struct RetainedEntry<'a> {
+    snapshot_key: String,
+    capture: &'a CaptureIdentity,
+    entry_key: String,
+    grant: GrantEntry<'a>,
+    qualified: bool,
+    state: SourceState,
+    outcome: Option<SourceState>,
 }
 
-pub fn grant_counters(row: &crate::plan_cache::grants::StatementGrantStatistics) -> GrantCounters {
-    GrantCounters {
-        executions: row.executions.clone(),
-        total_grant_kibibytes: row.total_grant_kibibytes.clone(),
-        total_used_kibibytes: row.total_used_kibibytes.clone(),
-        last_grant_kibibytes: row.last_grant_kibibytes.clone(),
-        last_used_kibibytes: row.last_used_kibibytes.clone(),
-        min_grant_kibibytes: row.min_grant_kibibytes.clone(),
-        min_used_kibibytes: row.min_used_kibibytes.clone(),
-        max_grant_kibibytes: row.max_grant_kibibytes.clone(),
-        max_used_kibibytes: row.max_used_kibibytes.clone(),
+impl RetainedEntry<'_> {
+    fn reference(&self) -> StatementGrantReference {
+        StatementGrantReference {
+            snapshot_key: self.snapshot_key.clone(),
+            observation_key: self.grant.observation_key.clone(),
+            capture: self.capture.clone(),
+            identity: self.grant.row.context.identity.clone(),
+        }
     }
 }
 
-#[derive(Clone, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct RetainedEntry {
-    pub receipt_index: usize,
-    pub clocks_key: String,
-    pub entry_key: String,
-    pub counters: GrantCounters,
-    pub statement: DefinitionPayload,
-    pub qualified: bool,
-    pub source_known: bool,
-    pub states: Vec<SourceState>,
-}
-
-pub struct GrantWords {
+pub(crate) struct GrantWords {
     pub title: Message,
     pub explanation: Message,
     pub metrics: Vec<Metric>,
@@ -80,25 +67,58 @@ pub fn declaration() -> CheckDecl {
 static OWNERS: [culprit_model::EngineId; 1] = [crate::ID];
 static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(declaration);
 
-pub struct MemoryGrantDiagnosis(Contributed<Vec<RetainedEntry>>);
+pub struct MemoryGrantDiagnosis<'a>(Contributed<Vec<RetainedEntry<'a>>>);
 
-impl MemoryGrantDiagnosis {
-    pub fn bind(entries: Contributed<Vec<RetainedEntry>>) -> Self {
-        Self(entries)
+impl<'a> MemoryGrantDiagnosis<'a> {
+    pub fn bind(
+        origin: SectionProvenance,
+        reads: impl IntoIterator<Item = RetainedGrantRead<'a>>,
+        outcome: Option<SourceState>,
+    ) -> Self {
+        // A replay receipt must identify exactly one original read. Keep other independent captures
+        // even when one key is ambiguous, including when a later copy has unusable rows.
+        let mut captures = HashMap::new();
+        for read in reads {
+            captures.entry(read.snapshot_key.clone()).and_modify(|slot| *slot = None).or_insert(Some(read));
+        }
+        let entries =
+            captures.into_values().flatten().filter_map(|read| retained_entries(read, outcome)).flatten().collect();
+        Self(Contributed::new(origin, entries))
     }
 
-    pub fn run_with_receipts(&self, scan: &Scan<'_>) -> Result<Vec<(culprit_check_kit::Finding, usize)>> {
-        culprit_check_kit::run_diagnosis_with(self, scan, |case| case.entry.receipt_index)
+    pub fn run_with_receipts(
+        &self,
+        scan: &Scan<'_>,
+    ) -> Result<Vec<(culprit_check_kit::Finding, StatementGrantReference)>> {
+        culprit_check_kit::run_diagnosis_with(self, scan, |case| case.entry.reference())
     }
 }
 
-pub struct RecordedImbalance {
-    entry: RetainedEntry,
+fn retained_entries<'a>(read: RetainedGrantRead<'a>, outcome: Option<SourceState>) -> Option<Vec<RetainedEntry<'a>>> {
+    read.entries(true)?
+        .into_iter()
+        .filter(|entry| !entry.row.context.origin.is_culprit())
+        .map(|entry| {
+            Some(RetainedEntry {
+                snapshot_key: read.snapshot_key.clone(),
+                capture: read.capture,
+                entry_key: entry.entry_key(&read.scope_key).ok()?,
+                grant: entry,
+                qualified: read.qualified,
+                state: read.coverage.state,
+                outcome,
+            })
+        })
+        .collect()
+}
+
+pub struct RecordedImbalance<'a> {
+    entry: RetainedEntry<'a>,
     averages: GrantAverages,
 }
 
-impl Diagnosis for MemoryGrantDiagnosis {
-    type Case<'s> = RecordedImbalance;
+impl<'a> Diagnosis for MemoryGrantDiagnosis<'a> {
+    type Case<'s> = RecordedImbalance<'a>;
 
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
@@ -108,7 +128,7 @@ impl Diagnosis for MemoryGrantDiagnosis {
         let entries = scan.contribution(&self.0)?;
         let mut cases = entries
             .iter()
-            .filter_map(|entry| match usage(&entry.counters) {
+            .filter_map(|entry| match usage(entry.grant.row) {
                 GrantUse::RecordedImbalance(averages) => Some((entry, averages)),
                 _ => None,
             })
@@ -116,7 +136,7 @@ impl Diagnosis for MemoryGrantDiagnosis {
         cases.sort_by(|(left, a), (right, b)| {
             (b.granted_kibibytes - b.used_kibibytes)
                 .total_cmp(&(a.granted_kibibytes - a.used_kibibytes))
-                .then_with(|| (&left.entry_key, &left.clocks_key).cmp(&(&right.entry_key, &right.clocks_key)))
+                .then_with(|| (&left.entry_key, &left.snapshot_key).cmp(&(&right.entry_key, &right.snapshot_key)))
         });
         let mut unique = BTreeSet::new();
         Ok(cases
@@ -126,7 +146,7 @@ impl Diagnosis for MemoryGrantDiagnosis {
             .map(|(entry, averages)| {
                 let subject_key = entry.entry_key.clone();
                 let subject = Subject { kind: SubjectKind::Query, name: subject_key.clone() };
-                let metrics = metrics(&entry.counters, averages);
+                let metrics = metrics(entry.grant.row, averages);
                 let case = RecordedImbalance { entry: entry.clone(), averages };
                 let facts = FindingFacts {
                     focuses_plan_view: true,
@@ -159,8 +179,9 @@ impl Diagnosis for MemoryGrantDiagnosis {
 
     fn word(&self, _: &Wording<'_>, case: &Self::Case<'_>) -> Words {
         let entry = &case.entry;
-        let render = grant_words(&entry.counters, &entry.statement, GrantUse::RecordedImbalance(case.averages));
-        let caveats = limitations(entry.qualified, entry.source_known, &entry.states);
+        let render = grant_words(entry.grant.row, GrantUse::RecordedImbalance(case.averages));
+        let states = std::iter::once(entry.state).chain(entry.outcome).collect::<Vec<_>>();
+        let caveats = limitations(entry.qualified, entry.outcome.is_some(), &states);
         let (metric_labels, metric_texts) =
             render.metrics.into_iter().map(|metric| (metric.label, metric.text)).unzip();
         Words {
@@ -178,7 +199,7 @@ impl Diagnosis for MemoryGrantDiagnosis {
     }
 }
 
-fn metrics(row: &GrantCounters, averages: GrantAverages) -> Vec<MetricEvidence> {
+fn metrics(row: &StatementGrantStatistics, averages: GrantAverages) -> Vec<MetricEvidence> {
     let mut metrics = vec![
         number(key!("check.memory_grant.metric.reserved"), averages.granted_kibibytes * 1024.0, Unit::Bytes),
         number(key!("check.memory_grant.metric.used"), averages.used_kibibytes * 1024.0, Unit::Bytes),
@@ -198,7 +219,7 @@ fn metrics(row: &GrantCounters, averages: GrantAverages) -> Vec<MetricEvidence> 
     metrics
 }
 
-impl GrantCounters {
+impl StatementGrantStatistics {
     fn extrema(&self) -> [(&'static str, &Option<String>); 8] {
         [
             (key!("view.statement_grants.metric.total_grant"), &self.total_grant_kibibytes),
@@ -218,19 +239,19 @@ const MIN_AVERAGE_GRANT_KIBIBYTES: u128 = 50 * 1024;
 const LOW_USE_DENOMINATOR: u128 = 4;
 
 #[derive(Clone, Copy)]
-pub struct GrantAverages {
-    pub granted_kibibytes: f64,
-    pub used_kibibytes: f64,
+pub(crate) struct GrantAverages {
+    granted_kibibytes: f64,
+    used_kibibytes: f64,
 }
 
 #[derive(Clone, Copy)]
-pub enum GrantUse {
+pub(crate) enum GrantUse {
     RecordedImbalance(GrantAverages),
     RecordedUse(GrantAverages),
     CountersUnavailable,
 }
 
-pub fn usage(row: &GrantCounters) -> GrantUse {
+pub(crate) fn usage(row: &StatementGrantStatistics) -> GrantUse {
     let Some((executions, granted, used)) = measured_totals(row) else { return GrantUse::CountersUnavailable };
     let averages = GrantAverages {
         granted_kibibytes: granted as f64 / executions as f64,
@@ -247,13 +268,13 @@ pub fn usage(row: &GrantCounters) -> GrantUse {
     }
 }
 
-fn measured_totals(row: &GrantCounters) -> Option<(u64, u64, u64)> {
+fn measured_totals(row: &StatementGrantStatistics) -> Option<(u64, u64, u64)> {
     let executions = row.executions.as_deref()?.parse().ok().filter(|count| *count > 0)?;
     let granted = row.total_grant_kibibytes.as_deref()?.parse().ok()?;
     let used = row.total_used_kibibytes.as_deref()?.parse().ok()?;
     Some((executions, granted, used))
 }
-pub fn limitations(qualified: bool, source_known: bool, states: &[SourceState]) -> Vec<Message> {
+pub(crate) fn limitations(qualified: bool, source_known: bool, states: &[SourceState]) -> Vec<Message> {
     let mut limitations = vec![
         message!("view.statement_grants.limit.history"),
         message!("view.statement_grants.limit.attribution"),
@@ -277,7 +298,7 @@ pub fn limitations(qualified: bool, source_known: bool, states: &[SourceState]) 
     limitations
 }
 
-pub fn grant_words(row: &GrantCounters, statement: &DefinitionPayload, usage: GrantUse) -> GrantWords {
+pub(crate) fn grant_words(row: &StatementGrantStatistics, usage: GrantUse) -> GrantWords {
     let mut metrics = Vec::new();
     let mut explanation = vec![match usage {
         GrantUse::RecordedImbalance(averages) | GrantUse::RecordedUse(averages) => {
@@ -312,7 +333,7 @@ pub fn grant_words(row: &GrantCounters, statement: &DefinitionPayload, usage: Gr
     if row.last_grant_kibibytes.is_some() || row.last_used_kibibytes.is_some() {
         explanation.push(message!("view.statement_grants.entry.last"));
     }
-    let title = match statement {
+    let title = match &row.statement {
         DefinitionPayload::Available { text, .. } => {
             let prefix = culprit_model::sql::scanner::template_prefix(
                 text,
@@ -333,4 +354,4 @@ pub fn grant_words(row: &GrantCounters, statement: &DefinitionPayload, usage: Gr
     }
 }
 
-culprit_check_kit::diagnose!(MemoryGrantDiagnosis);
+culprit_check_kit::diagnose!(MemoryGrantDiagnosis<'_>);

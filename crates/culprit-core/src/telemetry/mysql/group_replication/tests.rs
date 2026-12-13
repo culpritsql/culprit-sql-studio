@@ -2,6 +2,7 @@ use super::{
     CollectionDescription, SnapshotDataset, StateSnapshotDescription, group_point_fits_source,
     group_replication_context,
 };
+use crate::telemetry::MysqlReplicationGauge;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::ReplicationGaugeSample;
 use crate::telemetry::SourceObservation;
@@ -108,7 +109,10 @@ fn recorded_group_gauges_require_the_original_source_key_and_clock() {
     let samples = ReplicationGaugeSample::from_record(&source, &record);
     assert_eq!(
         samples.iter().map(|sample| (sample.gauge, sample.value)).collect::<Vec<_>>(),
-        [(ReplicationGauge::CertificationQueue, 0), (ReplicationGauge::ApplierQueue, 3)]
+        [
+            (ReplicationGauge::Mysql(MysqlReplicationGauge::CertificationQueue), 0),
+            (ReplicationGauge::Mysql(MysqlReplicationGauge::ApplierQueue), 3)
+        ]
     );
 
     let mut wrong_key = record.clone();

@@ -19,7 +19,7 @@ fn project(row: &ChannelObservation<'_>) -> Option<ChannelReading> {
             let binding = slot_binding(row, slot)?;
             (binding, slot, ChannelMeasurement::RetainedWalBytes((row.gauge)("kept", CounterUnit::Bytes, &["kept"])?))
         }
-        "pg_stat_replication" if row.identity.id == row.source && row.property("state") == Some("streaming") => {
+        super::PRIMARY if row.identity.id == row.source && row.property("state") == Some("streaming") => {
             let generation = row.identity.qualifiers.get("backend_start")?;
             if row.property("backend_start") != Some(generation) {
                 return None;

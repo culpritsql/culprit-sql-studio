@@ -15,6 +15,18 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[ts(export)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct StatementGrantReference {
+    pub snapshot_key: String,
+    pub observation_key: String,
+    /// Read and native tuple locate a unique original row; consumers do not recreate the opaque hashes.
+    pub capture: culprit_model::CaptureIdentity,
+    pub identity: CachedStatementIdentity,
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
 pub struct StatementGrantReport {

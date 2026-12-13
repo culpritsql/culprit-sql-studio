@@ -32,7 +32,7 @@ pub mod publication;
 mod primitives;
 use culprit_model::error_detail::CollectionStop;
 pub use primitives::{ConfiguredConnectionIdentityExt, DatabaseIdentityExt};
-pub(crate) use primitives::{exact_counter, valid_key, valid_utc_instant};
+pub(crate) use primitives::{valid_key, valid_utc_instant};
 
 mod activity;
 mod activity_census;
@@ -276,10 +276,10 @@ pub use recipes::{
 pub use replication::{ReplicationFact, ReplicationObservation, mysql_channel_observation};
 pub use replication_snapshot::{ReplicationReadContext, ReplicationSnapshot};
 pub use replication_trends::{
-    REPLICATION_PRESSURE_CAPTURE_COUNT, ReplicationGauge, ReplicationGaugeKey, ReplicationGaugeReading,
-    ReplicationGaugeSample, ReplicationHistory, ReplicationHistoryBoundary, ReplicationPressureConfirmation,
-    ReplicationPressurePoint, ReplicationPressureTrigger, ReplicationReadings, replication_scope_complete,
-    replication_trend_context,
+    MysqlReplicationGauge, PostgresReplicationGauge, REPLICATION_PRESSURE_CAPTURE_COUNT, ReplicationGauge,
+    ReplicationGaugeKey, ReplicationGaugeReading, ReplicationGaugeSample, ReplicationHistory,
+    ReplicationHistoryBoundary, ReplicationPressureConfirmation, ReplicationPressurePoint, ReplicationPressureTrigger,
+    ReplicationReadings, replication_scope_complete, replication_trend_context,
 };
 pub use resources::{
     CapturedManagedInstanceResourceRead, MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, NativeResourceReplicaRole,

@@ -66,15 +66,29 @@ pub fn explain_in(
             Ok(LocalSnapshotReport::Jobs { report: Box::new(report), section: Box::new(section) })
         }
         LocalCaptureAnalysisKind::StatementWork => {
-            let native = StatementCounterSnapshot::from_source(source, read.observations.clone())?;
-            Ok(LocalSnapshotReport::StatementWork(Box::new(culprit_core::analysis::statement_work::explain_in(
-                &native,
+            let native = StatementCounterSnapshot::retained_read(
+                source,
+                read.observations.iter().map(crate::Observation::statement_point),
                 read.read_complete,
-                access,
+            )?;
+            Ok(LocalSnapshotReport::StatementWork(Box::new(crate::analysis::statement_work::explain_read(
+                &native, access,
             )?)))
         }
-        LocalCaptureAnalysisKind::CurrentRequestWork => current_request_work(read),
-        LocalCaptureAnalysisKind::MaintenanceProgress => maintenance_progress(read),
+        LocalCaptureAnalysisKind::CurrentRequestWork => Ok(LocalSnapshotReport::CurrentRequestWork(Box::new(
+            culprit_core::analysis::current_request_work::explain_recorded(
+                source,
+                &read.observations,
+                read.read_complete,
+            )?,
+        ))),
+        LocalCaptureAnalysisKind::MaintenanceProgress => Ok(LocalSnapshotReport::MaintenanceProgress(Box::new(
+            culprit_core::analysis::maintenance_progress::explain_recorded(
+                source,
+                &read.observations,
+                read.read_complete,
+            )?,
+        ))),
         LocalCaptureAnalysisKind::Storage => {
             Ok(LocalSnapshotReport::Storage(Box::new(culprit_core::analysis::storage::explain_captured(read)?)))
         }
@@ -102,53 +116,6 @@ fn single_source(read: &CapturedOperationalRead) -> Result<(&StateSourceCoverage
     let header = read.description.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
     let [coverage] = header.sources.as_slice() else { return Err(locate_error!(invalid())) };
     Ok((coverage, rows_for(read, coverage)))
-}
-
-fn current_request_work(read: &CapturedOperationalRead) -> Result<LocalSnapshotReport> {
-    let source = &read.description;
-    let Some((profile, header, result)) = source.observation.current_request_work_result() else {
-        return Err(locate_error!(invalid()));
-    };
-    if !result.is_valid_source(source, header) {
-        return Err(locate_error!(invalid()));
-    }
-    let (coverage, rows) = single_source(read)?;
-    let observations = rows.into_iter().cloned().collect::<Vec<_>>();
-    let snapshot = CurrentRequestWorkSnapshot {
-        profile,
-        source: coverage.source.clone(),
-        context: result.read_context(source, header),
-        coverage: coverage.clone(),
-        result: result.clone(),
-        observations,
-    };
-    Ok(LocalSnapshotReport::CurrentRequestWork(Box::new(culprit_core::analysis::current_request_work::explain(
-        &snapshot,
-        read.read_complete,
-    )?)))
-}
-
-fn maintenance_progress(read: &CapturedOperationalRead) -> Result<LocalSnapshotReport> {
-    let source = &read.description;
-    let Some((header, result)) = source.observation.maintenance_progress_result() else {
-        return Err(locate_error!(invalid()));
-    };
-    if !result.is_valid_source(source, header) {
-        return Err(locate_error!(invalid()));
-    }
-    let (coverage, rows) = single_source(read)?;
-    let observations = rows.into_iter().cloned().collect::<Vec<_>>();
-    let snapshot = MaintenanceProgressSnapshot {
-        source: coverage.source.clone(),
-        context: result.read_context(source, header),
-        coverage: coverage.clone(),
-        result: result.clone(),
-        observations,
-    };
-    Ok(LocalSnapshotReport::MaintenanceProgress(Box::new(culprit_core::analysis::maintenance_progress::explain(
-        &snapshot,
-        read.read_complete,
-    )?)))
 }
 
 fn invalid() -> Error {

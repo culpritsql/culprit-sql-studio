@@ -1,5 +1,6 @@
 //! Native resource work has no inferred elapsed share, allocating operator or required memory limit.
-use culprit_model::{Counter, Unit, catalog_key, t, workload::StatementTemporaryWork};
+use culprit_model::{Counter, Metric, Unit, catalog_key, format, t, workload::StatementTemporaryWork};
+use culprit_protocol::reports::statement_work_report::TemporaryWorkExplanation;
 
 pub struct TemporaryWorkEvidence<'a>(&'a StatementTemporaryWork);
 
@@ -88,3 +89,26 @@ pub fn words(evidence: &TemporaryWorkEvidence<'_>) -> (String, String, Vec<Strin
     };
     (title, summary, vec![qualification, t!("view.temporary_work.limit.cause")])
 }
+
+pub fn explain(work: &StatementTemporaryWork) -> Option<TemporaryWorkExplanation> {
+    let evidence = evidence(work)?;
+    let (title, summary, limitations) = words(&evidence);
+    let metrics = measurements(&evidence)
+        .into_iter()
+        .map(|(key, value)| match value {
+            Measurement::Count(count) => Metric::said_text(key, format::digits(count.get().to_string())),
+            Measurement::Number(value, unit) => Metric::said(key, value, unit),
+        })
+        .collect();
+    Some(TemporaryWorkExplanation {
+        title,
+        summary,
+        metrics,
+        limitations,
+        investigation: t!("view.temporary_work.investigation"),
+        verify: t!("view.temporary_work.verify"),
+    })
+}
+
+#[cfg(test)]
+mod tests;

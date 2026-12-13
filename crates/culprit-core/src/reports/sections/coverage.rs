@@ -110,7 +110,7 @@ impl SharedDetail {
             }
             Self::StatementWork(item) => {
                 let mut coverage =
-                    DetailCoverage::titled(&item.title, crate::analysis::statement_work::REPORT_TITLE, saved)?;
+                    DetailCoverage::titled(&item.title, culprit_checks::views::statement_work::REPORT_TITLE, saved)?;
                 coverage.record(saved, &item.source, item.source_state, item.source_reason.as_ref())?;
                 Ok(coverage)
             }
@@ -121,9 +121,12 @@ impl SharedDetail {
                 Ok(coverage)
             }
             Self::MaintenanceProgress(item) => {
-                let mut coverage =
-                    DetailCoverage::titled(&item.title, crate::analysis::maintenance_progress::REPORT_TITLE, saved)?
-                        .measured(item.observed_rows);
+                let mut coverage = DetailCoverage::titled(
+                    &item.title,
+                    culprit_checks::views::maintenance_progress::REPORT_TITLE,
+                    saved,
+                )?
+                .measured(item.observed_rows);
                 coverage.record(saved, &item.source, item.source_state, item.source_reason.as_ref())?;
                 Ok(coverage)
             }

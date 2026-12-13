@@ -5,14 +5,9 @@ export_bindings!(StatementCounterSnapshot,);
 use super::{
     CollectionDescription, Deserialize, PagedCaptureHeader, Serialize, SnapshotDataset, SourceObservation, TS,
 };
-use crate::telemetry::valid_key;
-use culprit_model::{
-    coverage::StateSourceCoverage,
-    error_detail::CollectionStop,
-    runtime_measurement::{MeasurementValue, RuntimeMetricKey},
-    time::ObservationBounds,
-};
-use culprit_protocol::{CollectionBudget, NativeReadContext};
+use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop, time::ObservationBounds};
+use culprit_protocol::{NativeReadContext, StatementCounterRead, StatementPoint};
+use std::borrow::Cow;
 #[cfg(test)]
 use {
     culprit_model::identity::{NativeQueryIdentity, SharedResourceIdentity, SharedResourceKind},
@@ -25,7 +20,6 @@ use culprit_protocol::StatementCounterSample;
 
 pub trait StatementCounterEvidence {
     fn fits_source_scope(&self, source: &CollectionDescription) -> bool;
-    fn outcomes(&self) -> culprit_model::error::Result<crate::StatementOutcomeCounts>;
 }
 impl StatementCounterEvidence for StatementCounterSample {
     /// Storage admission binds typed membership and the native point clock to the original source header.
@@ -52,27 +46,6 @@ impl StatementCounterEvidence for StatementCounterSample {
                 && ObservationBounds::new(&context.observed_from, &context.observed_until)
                     .is_some_and(|bounds| bounds.contains(&self.observed_at))
                 && self.matches_population(&context)
-        })
-    }
-
-    /// Only source-declared semantic keys are interpreted. Native names and engine identity grant no meaning.
-    fn outcomes(&self) -> culprit_model::error::Result<crate::StatementOutcomeCounts> {
-        if !self.is_valid() {
-            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-        }
-        let total = |key: &RuntimeMetricKey| -> culprit_model::error::Result<Option<String>> {
-            match self.totals.iter().find(|counter| &counter.key == key).map(|counter| &counter.total) {
-                None => Ok(None),
-                Some(MeasurementValue::Integer(value)) => Ok(Some(value.clone())),
-                Some(MeasurementValue::Real(_)) => {
-                    Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
-                }
-            }
-        };
-        Ok(crate::StatementOutcomeCounts {
-            errors: total(&RuntimeMetricKey::Errors)?,
-            warnings: total(&RuntimeMetricKey::Warnings)?,
-            retries: None,
         })
     }
 }
@@ -103,29 +76,44 @@ impl StatementCounterSnapshot {
         source: &CollectionDescription,
         observations: Vec<crate::Observation>,
     ) -> culprit_model::error::Result<Self> {
-        let frame = source
-            .observation
-            .snapshot()
-            .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?;
-        if frame.dataset != SnapshotDataset::StatementCounters
-            || frame.sources.len() != 1
+        let read = Self::retained_read(source, observations.iter().map(crate::Observation::statement_point), false)?;
+        Ok(Self {
+            source: read.coverage().source.clone(),
+            context: read.context().cloned().map(Box::new),
+            coverage: read.coverage().clone(),
+            observations,
+        })
+    }
+
+    pub(crate) fn retained_read<'a>(
+        source: &'a CollectionDescription,
+        points: impl ExactSizeIterator<Item = Option<StatementPoint<'a>>>,
+        read_complete: bool,
+    ) -> culprit_model::Result<StatementCounterRead<'a>> {
+        let invalid = || culprit_model::locate_error!(CollectionStop::InvalidPage.error());
+        let header = source.observation.snapshot().ok_or_else(invalid)?;
+        let [coverage] = header.sources.as_slice() else { return Err(invalid()) };
+        if header.dataset != SnapshotDataset::StatementCounters
+            || !header.is_valid()
             || !source.partition_is_consistent()
         {
-            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(invalid());
         }
-        let snapshot = Self {
-            source: frame.sources[0].source.clone(),
-            context: Some(Box::new(match source.observation.snapshot_acquisition_context() {
-                Some(context) => context.clone(),
-                None => source.snapshot_read_context()?,
-            })),
-            coverage: frame.sources[0].clone(),
-            observations,
+        let context = match source.observation.snapshot_acquisition_context() {
+            Some(context) => Cow::Borrowed(context),
+            None => Cow::Owned(source.snapshot_read_context()?),
         };
-        snapshot
-            .is_valid_read(false)
-            .then_some(snapshot)
-            .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
+        StatementCounterRead::admit(&coverage.source, Some(context), coverage, points, read_complete)
+    }
+
+    pub(crate) fn read(&self, read_complete: bool) -> culprit_model::Result<StatementCounterRead<'_>> {
+        StatementCounterRead::admit(
+            &self.source,
+            self.context.as_deref().map(Cow::Borrowed),
+            &self.coverage,
+            self.observations.iter().map(crate::Observation::statement_point),
+            read_complete,
+        )
     }
 
     pub fn is_valid(&self) -> bool {
@@ -133,49 +121,6 @@ impl StatementCounterSnapshot {
     }
 
     pub fn is_valid_read(&self, read_complete: bool) -> bool {
-        let limit = CollectionBudget::upper_limits().max_snapshot_rows as usize;
-        if !valid_key(&self.source)
-            || !self.coverage.is_valid()
-            || self.coverage.source != self.source
-            || self.coverage.records as usize > limit
-            || self.observations.len() > self.coverage.records as usize
-            || read_complete && self.observations.len() != self.coverage.records as usize
-        {
-            return false;
-        }
-        let Some(context) = self.context.as_deref() else {
-            return self.observations.is_empty()
-                && !self.coverage.complete_scope
-                && matches!(
-                    self.coverage.state,
-                    culprit_model::coverage::SourceState::Partial
-                        | culprit_model::coverage::SourceState::Unavailable
-                        | culprit_model::coverage::SourceState::NotApplicable
-                );
-        };
-        if !context.is_valid()
-            || context.target.database().is_none()
-            || self.coverage.complete_scope && !context.partition.is_qualified()
-        {
-            return false;
-        }
-        let Some(bounds) = ObservationBounds::new(&context.observed_from, &context.observed_until) else {
-            return false;
-        };
-        let mut keys = std::collections::BTreeSet::new();
-        self.observations.iter().all(|row| {
-            if !row.is_valid()
-                || row.source != self.source
-                || !keys.insert(&row.key)
-                || !matches!(
-                    self.coverage.state,
-                    culprit_model::coverage::SourceState::Collected | culprit_model::coverage::SourceState::Partial
-                )
-            {
-                return false;
-            }
-            let crate::ObservationBody::StatementCounters(sample) = &row.body else { return false };
-            bounds.contains(&sample.observed_at) && sample.matches_population(context)
-        })
+        self.read(read_complete).is_ok()
     }
 }

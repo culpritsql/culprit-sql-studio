@@ -245,7 +245,8 @@ impl DiagnosticOriginalEvidence {
                 _,
             ) => DiagnosticRecoveryProof::ReplicationGaugeReturned {
                 capture: self.parent.clone(),
-                observed_at: self.source.observation.snapshot()?.observed_until.clone(),
+                observed_at: culprit_model::UtcInstant::parse(&self.source.observation.snapshot()?.observed_until)
+                    .ok()?,
                 point: Box::new(self.pressure.as_ref()?.recovery(trigger)?),
             },
             (DiagnosticOriginalCondition::Mssql(native), NativeRecordIdentity::Operational { source, .. })
@@ -257,7 +258,8 @@ impl DiagnosticOriginalEvidence {
                 DiagnosticRecoveryProof::ObservedHealthySubject {
                     observation: Box::new(self.healthy_subjects.get(native_key)?.clone()),
                     capture: self.parent.clone(),
-                    observed_at: self.source.observation.snapshot()?.observed_until.clone(),
+                    observed_at: culprit_model::UtcInstant::parse(&self.source.observation.snapshot()?.observed_until)
+                        .ok()?,
                 }
             }
             (DiagnosticOriginalCondition::Provider { .. }, _) if self.healthy_subjects.contains_key(native_key) => {
@@ -265,7 +267,7 @@ impl DiagnosticOriginalEvidence {
             }
             _ => return None,
         };
-        proof.matches_source(episode, &self.source, &self.parent).then_some(proof)
+        episode.accepts_recovery(&proof, &self.source, &self.parent, None).then_some(proof)
     }
 
     pub fn can_resolve(&self, episode: &DiagnosticEpisode) -> bool {

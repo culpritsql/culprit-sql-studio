@@ -82,8 +82,8 @@ impl SnapshotReader for Reader {
     async fn next_batch(&mut self) -> Result<ReadBatch<SnapshotRecord>> {
         self.records.as_mut().ok_or_else(invalid)?.next_batch()
     }
-    fn decode(&self, row: &SnapshotRecord, _: &CollectionDescription) -> Result<SnapshotRecord> {
-        Ok(row.clone())
+    fn decode(&self, row: SnapshotRecord, _: &CollectionDescription) -> Result<SnapshotRecord> {
+        Ok(row)
     }
     async fn recheck(&mut self, _: &CollectionDescription) -> Result<SnapshotRecheck> {
         Ok(SnapshotRecheck {

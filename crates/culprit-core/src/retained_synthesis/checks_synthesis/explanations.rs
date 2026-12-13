@@ -10,7 +10,7 @@ use mssql::agent_steps;
 mod job_history;
 use super::IncidentReferences;
 use super::{
-    ActivityFrameRow, BlockingReport, CapturedOperationalRead, DerivedCaller, DerivedIncidentQuery, DiagnosticEpisode,
+    BlockingReport, CapturedOperationalRead, DerivedCaller, DerivedIncidentQuery, DiagnosticEpisode,
     DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal, IncidentHistoryEvidence, ResolvedEngine, Result,
     RetainedAccess, Roster, SnapshotDataset, SourceOutcome, TelemetryRecord, invalid,
 };
@@ -72,7 +72,7 @@ impl<'a> IncidentExplanations<'a> {
                 match report {
                     DiagnosticReport::Blocking { .. } => culprit_core::analysis::focused_blocking::validate(
                         original.source(),
-                        &blocking_rows(original),
+                        &super::queries::activity_rows(original)?,
                         original.is_read_complete(),
                     )?,
                     DiagnosticReport::OriginalObservation { .. }
@@ -172,6 +172,17 @@ fn source(read: &CapturedOperationalRead, name: &str) -> Result<SourceOutcome> {
     let rows = read.observations.iter().filter(|row| row.source == name).count();
     culprit_model::coverage::read_outcome(coverage, rows, read.read_complete)
 }
+fn operational_point(
+    original: &dyn OriginalProjection<NativeProjection>,
+    position: usize,
+) -> Result<&crate::Observation> {
+    original
+        .records()
+        .get(position)
+        .and_then(|row| row.row().record.operational())
+        .ok_or_else(|| locate_error!(invalid()))
+}
+
 pub fn current_work(
     original: &dyn OriginalProjection<NativeProjection>,
     position: usize,
@@ -179,9 +190,7 @@ pub fn current_work(
     roster: &Roster,
 ) -> Result<Explanation> {
     let read = native_rows(original)?;
-    let TelemetryRecord::Operational(point) = &original.records()[position].row().record else {
-        return Err(locate_error!(invalid()));
-    };
+    let point = operational_point(original, position)?;
     let LocalSnapshotReport::CurrentRequestWork(report) = crate::retained_synthesis::operational_reports::explain_in(
         Kind::CurrentRequestWork,
         &read,
@@ -192,14 +201,7 @@ pub fn current_work(
     else {
         return Err(locate_error!(invalid()));
     };
-    let mut explanation = report
-        .entries
-        .iter()
-        .find(|entry| entry.observation_key == point.key)
-        .map(|entry| Explanation::words(&entry.explanation, &entry.investigation, &entry.verify))
-        .unwrap_or_default();
-    explanation.add_limits(report.limitations);
-    Ok(explanation)
+    Ok(culprit_checks::views::current_request_work::incident(*report, &point.key))
 }
 
 pub fn blocking_in(original: &dyn OriginalProjection<NativeProjection>, roster: &Roster) -> Result<Explanation> {
@@ -212,22 +214,11 @@ pub fn blocking_in(original: &dyn OriginalProjection<NativeProjection>, roster: 
     blocking_impl(original, RetainedAccess::resolve(roster, source.target.engine())?)
 }
 
-fn blocking_rows(original: &dyn OriginalProjection<NativeProjection>) -> Vec<ActivityFrameRow<'_>> {
-    original
-        .records()
-        .iter()
-        .filter_map(|row| match &row.row().record {
-            TelemetryRecord::Activity(point) => Some(ActivityFrameRow { observation: point, reference: None }),
-            _ => None,
-        })
-        .collect()
-}
-
 fn blocking_impl(
     original: &dyn OriginalProjection<NativeProjection>,
     engine: RetainedAccess<'_>,
 ) -> Result<Explanation> {
-    let rows = blocking_rows(original);
+    let rows = super::queries::activity_rows(original)?;
     let source = original.source();
     let complete = original.is_read_complete();
     let report = culprit_core::analysis::focused_blocking::explain_in_roster(source, &rows, complete, engine.roster())?;

@@ -1,7 +1,10 @@
 //! Typed capture framing and session settlement over portable model values.
 
 mod statement_counters;
-pub use statement_counters::{StatementCounter, StatementCounterSample, StatementDistribution, StatementQueryMetrics};
+pub use statement_counters::{
+    StatementCounter, StatementCounterRead, StatementCounterSample, StatementDistribution, StatementPoint,
+    StatementQueryMetrics,
+};
 mod sample_history;
 pub use sample_history::{SampleHistoryDescription, SampleHistoryHeader};
 
@@ -47,7 +50,8 @@ mod diagnostic_capture;
 mod diagnostic_inputs;
 pub use diagnostic_capture::{
     CheckpointEpisode, DiagnosticAnalysisStatus, DiagnosticCaptureDescription, DiagnosticCheckpoint,
-    DiagnosticCheckpointPart, DiagnosticInputIneligibility, DiagnosticLifecycle, DiagnosticScopeKey,
+    DiagnosticCheckpointPart, DiagnosticInputIneligibility, DiagnosticLifecycle, DiagnosticRecoveryProof,
+    DiagnosticScopeKey,
 };
 pub use diagnostic_inputs::{DiagnosticInputs, MAX_DIAGNOSTIC_INPUTS};
 mod diagnostic_restore;
@@ -87,6 +91,7 @@ mod retained_plan;
 pub use retained_plan::RetainedActualPlanRequest;
 pub mod query_definitions;
 mod query_history;
+pub mod query_progress;
 pub use query_history::{
     QueryExecutionPopulation, QueryHistoryDescription, QueryHistoryPopulationBinding,
     QueryHistoryPopulationBindingEntry,
@@ -210,6 +215,7 @@ mod custody_tests;
 mod tests;
 
 pub mod replication_membership;
+pub mod replication_pressure;
 
 /// Upper bound for original replication observations in a single capture.
 pub const MAX_REPLICATION_OBSERVATIONS: usize = CollectionBudget::upper_limits().max_snapshot_rows as usize;

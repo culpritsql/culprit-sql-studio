@@ -98,7 +98,7 @@ pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
                     .queries
                     .iter()
                     .map(|r| {
-                        let plan = admitted_query_plan(s.query(&r.id)?, cx.plans)?;
+                        let plan = admitted_query_plan(s.statements.query(&r.id)?, cx.plans)?;
                         let hint = plan.index_hints.iter().find(|h| {
                             h.target.as_ref().and_then(|name| relation_target_in(&s.server.database, name)).is_some_and(
                                 |(schema, relation)| {
@@ -123,7 +123,9 @@ pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
                     .map(|into| Action::Move { into, missing_plan_node: false })
             }
             Policy::AutomaticForeignKey if f_facts.cause == Some(FindingCause::AutomaticIndex) => {
-                let Some(positions) = f.queries.iter().map(|r| s.position(&r.id)).collect::<Option<Vec<_>>>() else {
+                let Some(positions) =
+                    f.queries.iter().map(|r| s.statements.position(&r.id)).collect::<Option<Vec<_>>>()
+                else {
                     continue;
                 };
                 let built: Vec<_> = f
@@ -131,21 +133,25 @@ pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
                     .iter()
                     .zip(&positions)
                     .filter_map(|(r, &position)| {
-                        let plan = admitted_query_plan(&s.queries()[position], cx.plans)?;
-                        let b = culprit_plans::insights::engine_built_indexes(plan)
-                            .into_iter()
-                            .find(|b| Some(b.node) == r.plan_node)?;
-                        Some((
-                            r.id.clone(),
-                            b.table.clone(),
-                            b.keys.iter().map(|k| k.to_ascii_lowercase()).collect::<Vec<_>>(),
-                        ))
+                        let plan = admitted_query_plan(&s.statements.queries()[position], cx.plans)?;
+                        let node = plan.nodes().into_iter().find(|node| Some(node.id) == r.plan_node)?;
+                        let (target, keys) = node.automatic_index_target()?;
+                        let table = cx.catalog().plan_relation(&s.server.database, target, grammar)?;
+                        Some((r.id.clone(), table, keys))
                     })
                     .collect();
-                let serves = |g: &F, table: &str, keys: &[String]| {
+                let serves = |g: &F, position: &usize, keys: &[String]| {
                     let g_facts = g.facts();
+                    let row = &tables[*position];
+                    let mut owners = g_facts.catalog_refs.iter().filter_map(|owner| match owner {
+                        culprit_model::finding::CatalogObjectRef::Table { schema, table } => {
+                            Some((schema.as_str(), table.as_str()))
+                        }
+                        _ => None,
+                    });
                     !g_facts.index_keys.is_empty()
-                        && same_table(tables, table, &g.finding().subject.name)
+                        && owners.next() == Some((row.schema(), row.name()))
+                        && owners.next().is_none()
                         && keys.len() >= g_facts.index_keys.len()
                         && keys.iter().zip(&g_facts.index_keys).all(|(a, b)| a.eq_ignore_ascii_case(b))
                 };

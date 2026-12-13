@@ -3,8 +3,8 @@
 use culprit_model::{i18n::ReportText, message};
 pub mod copy;
 
-use culprit_check_kit::request_work::{RequestWorkDetails, counter_metrics};
-use culprit_model::{Metric, format, key, t};
+use culprit_check_kit::request_work::{RequestWorkDetails, RequestWorkGuidance, counter_metrics};
+use culprit_model::{Metric, format, key};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -112,16 +112,14 @@ impl PostgresCopyProgress {
     }
 }
 
-pub fn not_observed() -> String {
-    t!("view.current_request_work.copy.summary.not_observed")
-}
-
-pub fn limitations() -> [ReportText; 3] {
-    [
+pub fn guidance() -> RequestWorkGuidance {
+    let mut guidance = RequestWorkGuidance::new(message!("view.current_request_work.copy.summary.not_observed"));
+    guidance.scope = vec![
         ReportText::from(message!("view.current_request_work.copy.limit.total")),
         ReportText::from(message!("view.current_request_work.copy.limit.counters")),
         ReportText::from(message!("view.current_request_work.copy.limit.scope")),
-    ]
+    ];
+    guidance
 }
 
 pub fn details(progress: &PostgresCopyProgress) -> RequestWorkDetails {

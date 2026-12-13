@@ -16,13 +16,13 @@ use crate::table_catalog::{TableCatalogIndex, TableMatch};
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use culprit_check_kit::evidence::{complete_workload, query_is_history};
+use crate::workload_evidence::RecordedStatements;
+use culprit_check_kit::evidence::query_is_history;
 use culprit_check_kit::maintenance::RetentionSlotProof;
 use culprit_check_kit::settings::parse_epoch_seconds;
 use culprit_check_kit::statement_handle::{
     Handle, first_verb, is_monitoring_with, statement_handle_of, write_target_in,
 };
-use culprit_check_kit::workload_finding::query_impact;
 use culprit_model::catalog::{ColumnInfo, TableStat};
 use culprit_model::dialect::GrammarProfile;
 use culprit_model::finding::{
@@ -514,9 +514,7 @@ pub struct RefineSnapshot<
     columns: &'a [ColumnInfo],
     sizes_before: Option<&'a SizeBaseline>,
     taken_at: &'a str,
-    workload: Option<&'a Workload<P, C, V, W>>,
-    workload_complete: bool,
-    positions: OnceCell<HashMap<&'a str, usize>>,
+    statements: RecordedStatements<'a, P, C, V, W>,
 }
 
 impl<'a> RefineSnapshot<'a> {
@@ -548,50 +546,17 @@ impl<'a, P: RefinePlan, C, V, W, Tb: RefineTable> RefineSnapshot<'a, P, C, V, W,
         workload: Option<&'a Workload<P, C, V, W>>,
         sources: &[culprit_model::SourceOutcome],
     ) -> Self {
-        Self {
-            server,
-            tables,
-            columns,
-            sizes_before,
-            taken_at,
-            workload,
-            workload_complete: workload.is_some_and(|w| complete_workload(w, sources)),
-            positions: OnceCell::new(),
-        }
-    }
-
-    fn queries(&self) -> &'a [QueryStat<P, C, V, W>] {
-        self.workload.map_or(&[], |workload| workload.queries.as_slice())
-    }
-
-    /// Keep the first observation for a repeated ID, as Workload::query does.
-    /// Deferred until a rule actually follows a finding's statement reference.
-    fn position(&self, id: &str) -> Option<usize> {
-        let queries = self.queries();
-        let positions = self.positions.get_or_init(|| {
-            let mut first = HashMap::with_capacity(queries.len());
-            for (position, query) in queries.iter().enumerate() {
-                first.entry(query.id.as_str()).or_insert(position);
-            }
-            first
-        });
-        positions.get(id).copied()
-    }
-
-    fn query(&self, id: &str) -> Option<&'a QueryStat<P, C, V, W>> {
-        self.queries().get(self.position(id)?)
+        Self { server, tables, columns, sizes_before, taken_at, statements: RecordedStatements::new(workload, sources) }
     }
 
     fn complete_queries(&self, finding: &impl RefinableFinding) -> LinkedQueries<'a, QueryStat<P, C, V, W>> {
-        self.workload?;
-        finding.finding().queries.iter().map(|reference| self.query(&reference.id)).collect()
+        self.statements.linked(finding.finding().queries.iter().map(|q| q.id.as_str()))
     }
 
     /// The finding's stated share only when its listed statements account for it.
     fn share_of_listed(&self, finding: &impl RefinableFinding) -> Option<f64> {
         let share = finding.finding().impact.db_time_share?;
-        let listed = self.complete_queries(finding)?;
-        let theirs = query_impact(self.workload?, &listed)?.share;
+        let theirs = self.statements.share(finding.finding().queries.iter().map(|q| q.id.as_str()))?;
         ((theirs - share).abs() <= 0.0005).then_some(share)
     }
 }
@@ -676,7 +641,7 @@ impl<'a, F, P: RefinePlan, C, V, W, Tb: RefineTable> RefineContext<'a, F, P, C, 
     }
 
     fn successor(&self, query: &QueryStat<P, C, V, W>) -> SuccessorResult<'a, QueryStat<P, C, V, W>> {
-        let Some(workload) = self.snapshot.workload else { return Ok(None) };
+        let Some(workload) = self.snapshot.statements.workload else { return Ok(None) };
         let target =
             self.catalog().write_target(query, admitted_query_plan(query, self.plans), self.profile.grammar())?;
         let Some(target) = target else { return Ok(None) };
@@ -884,6 +849,22 @@ impl TableCatalogIndex {
         self.lookup(schema, normalized_refine_ident(name, *quoted, grammar))
     }
 
+    /// A plan supplies decoded identifiers. Do not split dots inside a quoted component.
+    pub(crate) fn plan_relation(
+        &self,
+        database: &str,
+        name: &culprit_model::PlanRelationName,
+        grammar: &GrammarProfile,
+    ) -> Option<usize> {
+        if name.catalog.as_ref().is_some_and(|catalog| catalog.as_str() != database || name.schema.is_none()) {
+            return None;
+        }
+        let schema = name.schema.as_ref().map(|schema| normalized_catalog_ident(schema.as_str(), grammar));
+        let table = normalized_catalog_ident(name.relation.as_str(), grammar);
+        let TableMatch::Unique(position) = self.lookup(schema, table)? else { return None };
+        Some(position)
+    }
+
     fn find_target(&self, raw: &str, grammar: &GrammarProfile) -> Option<usize> {
         if raw.len() > MAX_REFINE_TABLE_NAME_BYTES {
             return None;
@@ -970,9 +951,10 @@ impl<P: RefinePlan, C, V, W, Tb: RefineTable> RefineSnapshot<'_, P, C, V, W, Tb>
         plans: Option<CheckPlans<'_>>,
         is_monitoring_text: fn(&str) -> bool,
     ) -> WriteSuccessorIndex {
-        let Some(workload) = self.workload else { return WriteSuccessorIndex::default() };
+        let Some(workload) = self.statements.workload else { return WriteSuccessorIndex::default() };
         let policy = (profile.unqualified_monitoring_relations(), profile.grammar());
         let inputs = self
+            .statements
             .queries()
             .iter()
             .enumerate()
@@ -980,7 +962,7 @@ impl<P: RefinePlan, C, V, W, Tb: RefineTable> RefineSnapshot<'_, P, C, V, W, Tb>
                 q.text.len() <= MAX_REFINE_SQL_BYTES && !is_monitoring_with(&q.text, is_monitoring_text, || policy)
             })
             .map(|(position, q)| (position, q, admitted_query_plan(q, plans)));
-        WriteSuccessorIndex::build(catalog, profile.grammar(), workload, self.workload_complete, inputs)
+        WriteSuccessorIndex::build(catalog, profile.grammar(), workload, self.statements.complete, inputs)
     }
 }
 
@@ -1104,7 +1086,7 @@ pub(crate) fn try_table_gone_indexed<P: RefinePlan, C, V, W, Tb: RefineTable>(
     Ok(!table_index.is_empty()
         && !exists
         && !statements.is_empty()
-        && statements.iter().all(|q| query_is_history(snapshot.workload, q, snapshot.workload_complete)))
+        && statements.iter().all(|q| snapshot.statements.is_history(q)))
 }
 
 #[cfg(test)]
@@ -1315,11 +1297,17 @@ mod tests {
         third.id = "q2".into();
         workload.queries.push(third);
         let snapshot: RefineSnapshot = RefineSnapshot::new(&server, &[], &[], None, "", Some(&workload), &[]);
-        assert!(snapshot.positions.get().is_none());
-        assert_eq!(snapshot.position("q1"), Some(0));
-        assert_eq!(snapshot.position("q2"), Some(2));
-        assert_eq!(snapshot.query("q1").unwrap().text, workload.query("q1").unwrap().text);
-        assert!(snapshot.query("q3").is_none());
+        assert!(!snapshot.statements.is_indexed());
+        assert_eq!(snapshot.statements.position("q1"), Some(0));
+        assert_eq!(snapshot.statements.position("q2"), Some(2));
+        assert_eq!(snapshot.statements.query("q1").unwrap().text, workload.query("q1").unwrap().text);
+        assert!(snapshot.statements.query("q3").is_none());
+        assert_eq!(snapshot.statements.linked(["q1", "q2"].into_iter()).unwrap().len(), 2);
+        for ids in [["q1", "q3"], ["q3", "q2"]] {
+            assert!(snapshot.statements.linked(ids.into_iter()).is_none());
+            assert!(snapshot.statements.share(ids.into_iter()).is_none());
+            assert!(!snapshot.statements.has_index_work(ids.into_iter()));
+        }
     }
 
     #[test]

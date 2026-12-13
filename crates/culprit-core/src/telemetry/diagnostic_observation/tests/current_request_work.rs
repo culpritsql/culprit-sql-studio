@@ -361,7 +361,7 @@ fn missing_changed_unverified_and_partial_points_preserve_the_incident_and_analy
             capture: captured.1.clone(),
             parent: Box::new(focus.parent.clone()),
         };
-        assert!(!proof.matches_source(next, &captured.0, &captured.1));
+        assert!(!next.accepts_recovery(&proof, &captured.0, &captured.1, None));
     }
 }
 

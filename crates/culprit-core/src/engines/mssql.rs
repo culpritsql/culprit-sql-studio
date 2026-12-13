@@ -35,6 +35,10 @@ pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnaly
     };
 
 impl NativeEngineSpec for Mssql {
+    fn explain_request_pages(&self, pages: &str) -> culprit_model::Result<crate::actual::RequestPageReport> {
+        culprit_mssql::query_store::page_server_reads::report::explain_request(pages)
+    }
+
     fn apply_native_baselines(
         &self,
         current: &mut crate::SnapshotDraft,
@@ -127,7 +131,7 @@ impl NativeEngineSpec for Mssql {
             Box::new(last_page_insert::bind(source, base)),
             Box::new(log_reuse_blocked::bind(source, base)),
             Box::new(storage_capacity::bind(source, base)),
-            Box::new(memory_grant::bind(source, base).0),
+            Box::new(memory_grant::bind(source, base)),
             Box::new(memory_queue::bind(source, base)),
             Box::new(hot_rows::bind(source, base)),
             Box::new(lock_escalations::bind(source, base)),

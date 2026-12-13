@@ -346,7 +346,9 @@ fn a_completed_gateway_answer_and_quiet_symptom_keep_separate_finite_source_debt
     let collecting = enrolled.transition_source_read(&original.focus, SourceReadStageState::Collecting).unwrap();
     let mut quiet = collecting.clone();
     quiet.lifecycle = DiagnosticLifecycle::Resolved;
-    quiet.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: original.focus.basis.capture_ref() });
+    quiet.recovery = Some(DiagnosticRecoveryProof::CompleteScope {
+        capture: crate::test_support::captures::empty_inventory_after(&original.focus.basis),
+    });
     assert!(quiet.is_valid());
     assert!(quiet.retained_in_checkpoint());
     let result = result_capture(&original);

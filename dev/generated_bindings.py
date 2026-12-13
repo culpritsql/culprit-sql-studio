@@ -57,6 +57,7 @@ NATIVE_PLAN = {
         CachedStatementIdentity CompletedSpillEntry CompletedSpillReference CompletedSpillReport
         CompletedSpillState CompletedSpillStatementBinding StatementGrantExplanation StatementGrantRead
         StatementGrantReport
+        StatementGrantReference
         FullTextPopulationEntry FullTextPopulationOrigin FullTextPopulationReport MssqlFullTextPopulationMetadata
         MssqlFullTextPopulationTarget
         ColumnstoreRowgroupEntry ColumnstoreRowgroupReport MssqlColumnstoreTarget
@@ -163,7 +164,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     AnalysisStage AnalysisExtension PipelineProvenance AnalysisOrigin CollectionProvenance AnalysisProvenance
     FixWithholdingBasis HistoryBasis PresentationAspect RefinementDecision RefinementOutcome
     EventKind EventSource EventAction EventLink ChangeRequest ChangeStatus PlanSwitch QueryChange
-    MetadataQueueExplanation OutputBlockingExplanation SourceNativeIntervalExplanation SourceConnectionExplanation
+    BlockingExplanation SourceNativeIntervalExplanation SourceConnectionExplanation
     ReadWorkExplanation ProviderReaderExplanation OriginalProbeResult ProbeOutcome
     JobAcquisitionReference JobExecutionKind JobExecutionPlacement JobExecutionSourceCoverage JobExecutionAssessment
     ChangeEvent Changes JobExecutionReference JobExecutionEvent JobExecution JobExecutionProjection
@@ -183,6 +184,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     MaintenanceReference MaintenanceRelationIssue MaintenanceReport
     ActivityCaptureHeader DiagnosticAnalysisStatus DiagnosticCaptureDescription DiagnosticCheckpoint DiagnosticCheckpointPart
     DiagnosticLifecycle FocusedSnapshotHeader PagedCaptureHeader PagedSnapshotDescription
+    DiagnosticRecoveryProof
     QueryHistoryDescription QueryHistoryPopulationBinding QueryHistoryPopulationBindingEntry
     SampleHistoryHeader SnapshotCaptureHeader SourceReadHeader StateSnapshotDescription TelemetryCollection
     NativeRuntimePopulation NativeRuntimePopulationCatalog
@@ -227,6 +229,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     CurrentRequestWorkEntry CurrentRequestWorkReport
     SessionCensusField SessionCensusEntry SessionCensusReport SessionClientGroupKey SessionCensusClientGroup
     MaintenanceProgressEntry MaintenanceProgressReport
+    ReplicationPressurePoint ReplicationPressureTrigger
     ReplicationReport
     SessionCensusClientGroups SessionClientDatabase RecentClientPopulationCoverage SessionCensusRecentClients
     DerivedDiagnosisDescription DerivedFindingAssessment DerivedFindingEvaluations DerivedFindingScope
@@ -252,7 +255,8 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     BlockNode BlockingChain Blocking
     ActivityBlockingFocusResult
     FocusedRequestResult
-    SnapshotSelectionFocus SchedulerSnapshot
+    SnapshotSelectionFocus SchedulerSnapshot StatementEstimate
+    QueryProgress
     ReadableSecondaryRecoveryReport
     CollectionSelection SnapshotInput
     RecordedRead
@@ -263,6 +267,11 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     ProviderReaderSummary ProviderAcquisitionSummary
     CollectedQueryAnalysis CollectedQueryAnalysisResult
     DiagnosticScope DiagnosticPopulation
+    OutputBlockingDependency OutputBlockingCase OutputBlockingEvidence OutputBlockingReport
+    MetadataQueueCascade MetadataQueueEvidence MetadataQueueReport
+    CapturedReadRef CapturedStreamRows CapturedPosition CapturedRecordReference CapturedSnapshotOrigin
+    CapturedSnapshotPosition BlockingReport MaintenanceBlockingReport
+    StatementWorkReport StatementWorkEntry TemporaryWorkExplanation
     HeadKind
 """.split())
 
@@ -368,7 +377,7 @@ def binding_owners():
             PostgresCopyIo PostgresCopyProgress PostgresIndexBuildProgress PostgresIndexBuildWait
             PostgresIndexWaitPhase PostgresLogDeadlock PostgresLogDeadlockProcess
             PostgresLogDeadlockResource PostgresLogFailureObservation PostgresLogFailuresSnapshot
-            PostgresMaintenanceProgressObservation PostgresMaintenanceWork PostgresRecoveryConflictKind PostgresReplicationError PostgresSubscriptionConflict
+            PostgresReplicationGauge PostgresMaintenanceProgressObservation PostgresMaintenanceWork PostgresRecoveryConflictKind PostgresReplicationError PostgresSubscriptionConflict
             PostgresVacuumProgress RecoveryConflictChange RecoveryConflictDeltaGap RetentionCoverage
             RetentionHorizon RetentionObservation RetentionQueryContext RetentionQueryRelationship
             RetentionSnapshot RetentionSourceCoverage RetentionTransactionContext
@@ -397,7 +406,7 @@ def binding_owners():
             ExecutionGrantObservation ExecutionGrantQueue ExecutionGrantResourceObservation ExecutionGrantState MssqlStoredTempdbDataLimits MssqlWorkloadGroupTempdbObservation RequestGrantAssociation RequestMemorySnapshot
             TaskRequestCheck TaskRequestContext TaskRequestState TaskSpaceObservation TaskSpaceSnapshot
             MssqlWorkerRequest MssqlWorkerStarvationPoint MssqlWorkerBinding MssqlWorkerTask MssqlWorkerWait WorkerContribution WorkerContributionKind WorkerBlockingContribution WorkerStarvationEvidence WorkerStarvationReport
-            CompilerWaiterObservation MssqlDiagnosticReport MssqlDiagnosticSignal
+            CompilerWaiterObservation MssqlDiagnosticReport MssqlDiagnosticSignal MssqlOriginalCondition
             ReadPhaseAccounting MssqlQualificationReadWork
             CurrentExecutionPrerequisite MssqlPrerequisite
             MssqlDiagnosticFocus
@@ -478,7 +487,7 @@ def binding_owners():
             MysqlFact MysqlEventsMetadata
             MysqlScheduledEvent MysqlEventCatalogLayout MysqlEventStatus MysqlEventType MysqlEventSchedulerSetting
             EventStartIdentity EventLocalTime
-            MysqlGroupMember MysqlGroupReplicationMetadata MysqlGroupReplicationPoint MysqlGroupStatistics
+            MysqlReplicationGauge MysqlGroupMember MysqlGroupReplicationMetadata MysqlGroupReplicationPoint MysqlGroupStatistics
             ClusterHealth MariadbGaleraMetadata MariadbGaleraPoint InnodbPurgeBacklog InnodbPurgeReading
             InnodbWait InnodbWaitInterval InnodbWaitReading
         """.split()),

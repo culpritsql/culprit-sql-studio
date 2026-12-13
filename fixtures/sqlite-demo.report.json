@@ -2216,7 +2216,7 @@
                       "columns": [
                         "customer_id"
                       ],
-                      "table": "orders"
+                      "on_catalog_table": true
                     },
                     "columns_without_statistics": [],
                     "conditions": [],

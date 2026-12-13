@@ -3,7 +3,7 @@ import type { CurrentRequestWorkReport } from "../gen/CurrentRequestWorkReport";
 import type { LiveState } from "../gen/LiveState";
 import type { PageServerReadExplanation } from "../gen/PageServerReadExplanation";
 import type { Plan } from "../gen/Plan";
-import type { QueryProgress } from "../gen/QueryProgress";
+import type { QueryProgress } from "../lib/query-progress";
 import type { SessionProgressContext } from "../gen/SessionProgressContext";
 import { fromRust, partial } from "./fixtures";
 
@@ -18,7 +18,7 @@ export function progressObservation(overrides: Partial<QueryProgress> = {}): Que
     session: "42", engine: "mysql", taken_at: "2026-11-16T10:00:00Z", running: true,
     state: "executing", wait: null, wait_ms: null, elapsed_ms: 1500, cpu_ms: null, logical_reads: null,
     rows_examined: null, statement: "SELECT id FROM items WHERE state = ?", plan: null, nodes: [],
-    percent: null, percent_basis: null, hot_node: null, phase: null, phase_percent: null, phase_percent_basis: null, note: null,
+    estimate: null, hot_node: null, phase: null, phase_percent: null, phase_percent_basis: null, note: null,
     current_work: null, current_work_report: null, session_context: null, request_key: "native-request-a",
     ...overrides,
   };

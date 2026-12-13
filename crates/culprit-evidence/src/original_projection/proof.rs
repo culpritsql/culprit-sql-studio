@@ -135,7 +135,7 @@ pub trait OriginalProjectionTypes {
 pub struct ExportProjection<Row>(std::marker::PhantomData<fn() -> Row>);
 
 impl<Row: culprit_protocol::RetainedRecord> OriginalProjectionTypes for ExportProjection<Row> {
-    type Source = Row::Source;
+    type Source = <Row as culprit_protocol::CaptureExport>::Source;
     type Row = culprit_protocol::ExportedRecord<Row>;
 
     fn reference(

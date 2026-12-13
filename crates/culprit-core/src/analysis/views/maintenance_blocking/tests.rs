@@ -1,7 +1,7 @@
 use super::{
     ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, CollectionDescription, FocusedRequestResult,
     MaintenanceProgressEvidence, MaintenanceProgressSnapshot, SnapshotDataset, SourceObservation,
-    StateSnapshotDescription, TelemetryRecord, explain, t,
+    StateSnapshotDescription, TelemetryRecord, explain,
 };
 use crate::analysis::views::focused_blocking::tests::evidence;
 use crate::facts::{EngineFact, PostgresFact};
@@ -10,6 +10,7 @@ use culprit_model::{
     coverage::StateSourceCoverage,
     identity::{FocusedRequestBinding, FocusedRequestMembership},
     plan::digest,
+    t,
     time::SourceContinuity,
 };
 use culprit_postgres_knowledge::{
@@ -137,7 +138,7 @@ impl Pair {
     fn progress(&self, complete: bool) -> MaintenanceProgressEvidence<'_> {
         MaintenanceProgressEvidence {
             source: &self.source,
-            snapshot: &self.snapshot,
+            observations: &self.snapshot.observations,
             observation: (!self.snapshot.observations.is_empty()).then_some(&self.receipt),
             read_complete: complete,
         }

@@ -6,17 +6,7 @@ use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
 #[engine_owners(api = crate)]
-pub struct MetadataQueueExplanation {
-    pub key: String,
-    pub victim_summary: ReportText,
-    pub mechanism: ReportText,
-    pub investigation: ReportText,
-    pub verify: ReportText,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
-#[engine_owners(api = crate)]
-pub struct OutputBlockingExplanation {
+pub struct BlockingExplanation {
     pub key: String,
     pub victim_summary: ReportText,
     pub mechanism: ReportText,

@@ -283,13 +283,11 @@ fn recorded_reasons(revision: &DiagnosticRevision, predecessor_selected: bool) -
     let mut reasons = episode.signal.recorded_details();
     if let Some(trigger) = episode.signal.replication_pressure() {
         reasons.push(message!("incident.trend.sustained"));
-        if let Some(DiagnosticRecoveryProof::ReplicationGaugeReturned { observed_at, point, .. }) = &episode.recovery
-            && let Ok(value) = point.value.parse()
-        {
+        if let Some(DiagnosticRecoveryProof::ReplicationGaugeReturned { observed_at, point, .. }) = &episode.recovery {
             reasons.push(message!(
                 "incident.trend.recovered",
-                at = MessageValue::Timestamp(observed_at.clone()),
-                value = trigger.gauge.typed_value(value)
+                at = MessageValue::Timestamp(observed_at.to_string()),
+                value = trigger.gauge.typed_value(point.value.get())
             ));
         }
     }

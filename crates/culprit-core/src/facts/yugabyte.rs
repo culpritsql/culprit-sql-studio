@@ -28,7 +28,10 @@ pub(super) trait YugabyteEnvelope {
     -> bool;
     fn redact_maintenance_statement(&mut self, redact_fn: &dyn Fn(&mut NativeIdentity));
     fn maintenance_statement(&self) -> Option<&NativeIdentity>;
-    fn maintenance_progress_entry(&self) -> culprit_model::error::Result<crate::MaintenanceProgressEntry>;
+    fn maintenance_progress_entry(
+        &self,
+        limitations: &mut Vec<String>,
+    ) -> culprit_model::error::Result<crate::MaintenanceProgressEntry>;
 }
 
 impl YugabyteEnvelope for YugabyteFact<MaintenanceProgressSnapshot> {
@@ -79,12 +82,16 @@ impl YugabyteEnvelope for YugabyteFact<MaintenanceProgressSnapshot> {
         }
     }
 
-    fn maintenance_progress_entry(&self) -> culprit_model::Result<crate::MaintenanceProgressEntry> {
+    fn maintenance_progress_entry(
+        &self,
+        limitations: &mut Vec<String>,
+    ) -> culprit_model::Result<crate::MaintenanceProgressEntry> {
         use culprit_model::{Error, locate_error, t};
         let row = self
             .maintenance_point()
             .ok_or_else(|| locate_error!(Error::invalid(t!("view.maintenance_progress.invalid"))))?;
         let key = row.key()?;
+        Self::collect_maintenance_limitations([self], limitations);
         let (explanation, metrics) = culprit_yugabyte_knowledge::maintenance_progress::explain_work(&row.progress);
         Ok(crate::analysis::maintenance_progress::build_entry(
             key,
@@ -243,13 +250,4 @@ pub fn bind_progress(read: culprit_yugabyte_knowledge::interactive::YsqlProgress
         }
     }
     progress
-}
-
-impl super::MaintenanceLimitations for YugabyteFact<MaintenanceProgressSnapshot> {
-    fn collect_limitations<'a>(facts: impl IntoIterator<Item = &'a Self>, limitations: &mut Vec<String>)
-    where
-        Self: 'a,
-    {
-        Self::collect_maintenance_limitations(facts, limitations);
-    }
 }

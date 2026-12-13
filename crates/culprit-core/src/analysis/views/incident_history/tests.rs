@@ -79,7 +79,9 @@ fn next(before: &DiagnosticRevision, resolved: bool) -> DiagnosticRevision {
     episode.issue = Some(DiagnosticAnalysisIssue::EvidenceUnavailable);
     episode.lifecycle = if resolved { DiagnosticLifecycle::Resolved } else { DiagnosticLifecycle::Uncertain };
     if resolved {
-        episode.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: episode.first.capture_ref() });
+        episode.recovery = Some(DiagnosticRecoveryProof::CompleteScope {
+            capture: crate::test_support::captures::empty_inventory_after(&episode.first),
+        });
     }
     DiagnosticRevision::between(Some(&before.episode), episode, "2020-01-01T12:00:02Z").unwrap().unwrap()
 }

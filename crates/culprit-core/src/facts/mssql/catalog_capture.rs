@@ -63,22 +63,23 @@ where
             }),
         })
     }
-    fn record(&self, row: &CatalogRow, header: &CatalogHeader, _: &CollectionDescription) -> Result<SnapshotRecord> {
+    fn record(&self, row: CatalogRow, header: &CatalogHeader, _: &CollectionDescription) -> Result<SnapshotRecord> {
         if row.read() != header.read {
             return Err(CollectionStop::InvalidPage.error());
         }
         let source = header.read.source();
+        let complete_scope = row.complete_scope();
         let (key, fact) = match row {
-            CatalogRow::Table(v) => (Some(v.identity.key()?), MssqlFact::MssqlTable(v.clone())),
-            CatalogRow::Index(v) => (Some(v.key()?), MssqlFact::MssqlIndex(v.clone())),
-            CatalogRow::IndexOperations(v) => (Some(v.identity.key()?), MssqlFact::MssqlIndexOperations(v.clone())),
-            CatalogRow::Statistics(v) => (Some(v.key()?), MssqlFact::MssqlStatistics(v.clone())),
-            CatalogRow::Column(v) => (None, MssqlFact::MssqlColumn(v.clone())),
-            CatalogRow::CheckConstraint(v) => (None, MssqlFact::MssqlCheckConstraint(v.clone())),
-            CatalogRow::ForeignKey(v) => (None, MssqlFact::MssqlForeignKey(v.clone())),
-            CatalogRow::Object(v) => (None, MssqlFact::MssqlObject(v.clone())),
-            CatalogRow::Trigger(v) => (None, MssqlFact::MssqlDmlTrigger(v.clone())),
-            CatalogRow::Partition(v) => (None, MssqlFact::MssqlPartitionBoundary(v.clone())),
+            CatalogRow::Table(v) => (Some(v.identity.key()?), MssqlFact::MssqlTable(v)),
+            CatalogRow::Index(v) => (Some(v.key()?), MssqlFact::MssqlIndex(v)),
+            CatalogRow::IndexOperations(v) => (Some(v.identity.key()?), MssqlFact::MssqlIndexOperations(v)),
+            CatalogRow::Statistics(v) => (Some(v.key()?), MssqlFact::MssqlStatistics(v)),
+            CatalogRow::Column(v) => (None, MssqlFact::MssqlColumn(v)),
+            CatalogRow::CheckConstraint(v) => (None, MssqlFact::MssqlCheckConstraint(v)),
+            CatalogRow::ForeignKey(v) => (None, MssqlFact::MssqlForeignKey(v)),
+            CatalogRow::Object(v) => (None, MssqlFact::MssqlObject(v)),
+            CatalogRow::Trigger(v) => (None, MssqlFact::MssqlDmlTrigger(v)),
+            CatalogRow::Partition(v) => (None, MssqlFact::MssqlPartitionBoundary(v)),
         };
         let fact = EngineFact::Mssql(fact);
         let record = match key {
@@ -88,7 +89,7 @@ where
                 ObjectDefinitionFact::Engine(fact),
             )?),
         };
-        Ok(SnapshotRecord { source: source.into(), record, complete_scope: row.complete_scope() })
+        Ok(SnapshotRecord { source: source.into(), record, complete_scope })
     }
     fn settings(&self, settings: Infallible) -> Result<NativeSettingsContext> {
         match settings {}

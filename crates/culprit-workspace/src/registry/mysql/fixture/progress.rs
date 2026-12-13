@@ -87,5 +87,5 @@ fn live_mysql_stage_reports_only_phase_progress() {
     })
     .unwrap();
     assert_eq!(progress.phase_percent, Some(0.375));
-    assert!(progress.percent.is_none() && progress.percent_basis.is_none() && progress.request_key.is_none());
+    assert!(progress.estimate.is_none() && progress.request_key.is_none());
 }

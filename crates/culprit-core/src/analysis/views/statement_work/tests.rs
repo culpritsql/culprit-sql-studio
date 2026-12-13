@@ -1,5 +1,6 @@
-use super::{Result, SourceState, StatementCounterSnapshot, StatementWorkReport, t};
+use super::{Result, StatementCounterSnapshot, StatementWorkReport, t};
 use culprit_model::MeasurementScope;
+use culprit_model::SourceState;
 use culprit_model::{coverage::SourceOutcome, time::ResetMarker};
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -203,6 +204,24 @@ fn node_row(user: &str, top: &str) -> crate::Observation {
         sample.key().unwrap(),
         crate::ObservationBody::StatementCounters(Box::new(sample)),
     )
+}
+
+#[test]
+fn statement_points_cannot_cross_their_recorded_population_scope() {
+    let first = node_row("10", "true");
+    let mut other = node_row("11", "true");
+    other.scope = MeasurementScope::Database;
+    for rows in [[&first, &other], [&other, &first]] {
+        assert!(report_for(&node_context(), &rows, None).is_err());
+    }
+    assert_eq!(first.scope, MeasurementScope::Node);
+    assert!(!other.is_valid());
+
+    let mut database = row(RuntimeMetricKey::Errors, "1");
+    assert_eq!(database.scope, MeasurementScope::Database);
+    database.scope = MeasurementScope::Node;
+    assert!(!database.is_valid());
+    assert!(report_for(&context(), &[&database], None).is_err());
 }
 
 #[test]

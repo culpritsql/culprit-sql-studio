@@ -3,6 +3,7 @@ use super::{ReplicationGauge, ReplicationGaugeSample};
 use crate::telemetry::{CollectionDescription, TelemetryRecord};
 use culprit_model::{NativeIdentity, Result};
 use culprit_protocol::CollectionStop;
+use culprit_protocol::replication_pressure::ReplicationMeasurement;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug)]

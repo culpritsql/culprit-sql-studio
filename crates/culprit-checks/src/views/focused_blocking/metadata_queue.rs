@@ -1,27 +1,36 @@
 //! Shared wording of typed native queue evidence; no lock or SQL classification occurs in a consumer.
-use crate::blocking::MetadataQueueResource;
-use crate::{MetadataQueueReport, telemetry::ActivityFrameEvidence};
+use culprit_check_kit::lock_advice::MetadataTicket;
 use culprit_model::blocking::{MetadataQueueIssue, MetadataQueueStatus};
-use culprit_model::reports::blocking_explanations::MetadataQueueExplanation;
-use culprit_model::{Result, format, t};
+use culprit_model::reports::blocking_explanations::BlockingExplanation;
+use culprit_model::{format, t};
 use culprit_model::{
     i18n::{MessageValue, ReportText},
     message,
 };
-use culprit_mysql_knowledge::incident_history::{
-    MetadataLockWords, metadata_lock_candidate_summary, metadata_lock_candidate_words,
-};
-pub(super) fn explain(frame: &ActivityFrameEvidence<'_>) -> Result<MetadataQueueReport> {
-    let evidence = crate::blocking::metadata_queue(frame)?;
+use culprit_protocol::{blocking::queue::MetadataQueueEvidence, reports::blocking::MetadataQueueReport};
+
+/// The distinction affects the displayed reference and the verification instructions only.
+pub enum QueueTarget<'a> {
+    Object { database: u32, object: &'a str },
+    Relation { database: &'a str, relation: &'a str },
+}
+
+pub trait QueueResource {
+    fn target(&self) -> QueueTarget<'_>;
+}
+
+pub fn report<Resource: QueueResource, Candidate: MetadataTicket>(
+    evidence: MetadataQueueEvidence<Resource, Candidate>,
+) -> MetadataQueueReport<Resource, Candidate> {
     let summary = if !evidence.candidates.is_empty() {
-        metadata_lock_candidate_summary(evidence.candidates.len() as u32)
+        Candidate::summary(evidence.candidates.len() as u32)
     } else {
         match evidence.status {
             MetadataQueueStatus::Observed => {
                 if evidence
                     .cascades
                     .first()
-                    .is_some_and(|case| matches!(&case.resource, MetadataQueueResource::MssqlObject(_)))
+                    .is_some_and(|case| matches!(case.resource.target(), QueueTarget::Object { .. }))
                 {
                     t!("view.metadata_queue.summary.object_observed", count = evidence.cascades.len() as u32)
                 } else {
@@ -32,7 +41,7 @@ pub(super) fn explain(frame: &ActivityFrameEvidence<'_>) -> Result<MetadataQueue
             MetadataQueueStatus::Unavailable => t!("view.metadata_queue.summary.unavailable"),
         }
     };
-    let mut explanations: Vec<MetadataQueueExplanation> = evidence
+    let mut explanations: Vec<BlockingExplanation> = evidence
         .cascades
         .iter()
         .map(|case| {
@@ -40,34 +49,34 @@ pub(super) fn explain(frame: &ActivityFrameEvidence<'_>) -> Result<MetadataQueue
                 .object_label
                 .as_deref()
                 .map(|label| MessageValue::Text(format::escaped_preview(label, 256).text))
-                .unwrap_or_else(|| match &case.resource {
-                    MetadataQueueResource::MssqlObject(tag) => MessageValue::from(message!(
+                .unwrap_or_else(|| match case.resource.target() {
+                    QueueTarget::Object { database, object } => MessageValue::from(message!(
                         "view.metadata_queue.resource.native_object",
-                        database = &tag.database_id.to_string(),
-                        object = &tag.associated_entity_id
+                        database = &database.to_string(),
+                        object = object
                     )),
-                    MetadataQueueResource::PostgresRelation(tag) => MessageValue::from(message!(
+                    QueueTarget::Relation { database, relation } => MessageValue::from(message!(
                         "view.metadata_queue.resource.native_relation",
-                        database = &tag.database_oid,
-                        relation = &tag.relation_oid
+                        database = database,
+                        relation = relation
                     )),
                 });
-            MetadataQueueExplanation {
+            BlockingExplanation {
                 key: case.key.clone(),
                 victim_summary: ReportText::from(message!(
                     "view.metadata_queue.victim",
                     count = case.affected.len() as u32,
                     gate = &case.gatekeeper.session.id
                 )),
-                mechanism: match &case.resource {
-                    MetadataQueueResource::MssqlObject(_) => ReportText::from(message!(
+                mechanism: match case.resource.target() {
+                    QueueTarget::Object { .. } => ReportText::from(message!(
                         "view.metadata_queue.mechanism.object",
                         gate = &case.gatekeeper.session.id,
                         mode = &case.requested_mode,
                         resource = resource,
                         holders = case.holders.len() as u32
                     )),
-                    MetadataQueueResource::PostgresRelation(_) => ReportText::from(message!(
+                    QueueTarget::Relation { .. } => ReportText::from(message!(
                         "view.metadata_queue.mechanism",
                         gate = &case.gatekeeper.session.id,
                         mode = &case.requested_mode,
@@ -76,32 +85,14 @@ pub(super) fn explain(frame: &ActivityFrameEvidence<'_>) -> Result<MetadataQueue
                     )),
                 },
                 investigation: ReportText::from(message!("view.metadata_queue.investigation")),
-                verify: match &case.resource {
-                    MetadataQueueResource::MssqlObject(_) => {
-                        ReportText::from(message!("view.metadata_queue.verify.object"))
-                    }
-                    MetadataQueueResource::PostgresRelation(_) => {
-                        ReportText::from(message!("view.metadata_queue.verify"))
-                    }
+                verify: match case.resource.target() {
+                    QueueTarget::Object { .. } => ReportText::from(message!("view.metadata_queue.verify.object")),
+                    QueueTarget::Relation { .. } => ReportText::from(message!("view.metadata_queue.verify")),
                 },
             }
         })
         .collect();
-    for candidate in &evidence.candidates {
-        let MetadataLockWords { victim_summary, mechanism, investigation, verify } = metadata_lock_candidate_words(
-            &candidate.affected,
-            &candidate.resource,
-            candidate.pending_exclusive.len() as u32,
-            candidate.granted_holders.len() as u32,
-        );
-        explanations.push(MetadataQueueExplanation {
-            key: candidate.key.clone(),
-            victim_summary,
-            mechanism,
-            investigation,
-            verify,
-        });
-    }
+    explanations.extend(evidence.candidates.iter().map(MetadataTicket::explanation));
     let mut limitations = vec![
         ReportText::from(message!("view.metadata_queue.limit.scope")),
         ReportText::from(message!("view.metadata_queue.limit.sql")),
@@ -110,7 +101,7 @@ pub(super) fn explain(frame: &ActivityFrameEvidence<'_>) -> Result<MetadataQueue
     for issue in &evidence.issues {
         limitations.push(reason(*issue));
     }
-    Ok(MetadataQueueReport { evidence, summary, explanations, limitations })
+    MetadataQueueReport { evidence, summary, explanations, limitations }
 }
 fn reason(issue: MetadataQueueIssue) -> ReportText {
     match issue {

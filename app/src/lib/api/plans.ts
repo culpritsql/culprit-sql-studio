@@ -3,7 +3,7 @@ import type { ExportFile } from "../../gen/ExportFile";
 import type { ExportFormat } from "../../gen/ExportFormat";
 import type { ExportOptions } from "../../gen/ExportOptions";
 import type { Plan } from "../../gen/Plan";
-import type { QueryProgress } from "../../gen/QueryProgress";
+import type { QueryProgress } from "../query-progress";
 import type { PlanDiff } from "../../gen/PlanDiff";
 import type { Invoke } from "../owned-requests";
 import type { PlanSource } from "../plans";

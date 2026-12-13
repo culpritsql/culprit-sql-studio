@@ -136,6 +136,26 @@ fn row_receipt_identity_preserves_ordinal_generation_and_original_manifest() {
     assert!(!changed.is_valid());
 }
 #[test]
+fn a_positive_capture_cannot_also_prove_recovery_even_with_another_manifest() {
+    let mut episode = episode();
+    episode.latest = reference("most-recent");
+    episode.peak = Some(reference("most-expensive"));
+    episode.lifecycle = DiagnosticLifecycle::Resolved;
+    episode.recovery =
+        Some(DiagnosticRecoveryProof::CompleteScope { capture: reference("distinct-inventory").capture_ref() });
+    assert!(episode.is_valid());
+    for witness in [&episode.first, &episode.latest, episode.peak.as_ref().unwrap()] {
+        for manifest in [&witness.manifest_sha256, &digest(b"replacement")] {
+            let mut capture = witness.capture_ref();
+            capture.manifest_sha256 = manifest.clone();
+            let mut reused = episode.clone();
+            reused.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture });
+            assert!(!reused.is_valid(), "reused {} as the recovery inventory", witness.capture.observation_id);
+        }
+    }
+}
+
+#[test]
 fn resolution_and_analysis_are_independent_and_missing_scope_cannot_prove_recovery() {
     let mut episode = episode();
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Pending);
@@ -384,7 +404,7 @@ fn focused_recovery_requires_the_original_page_dataset_and_exact_native_window()
     let (episode, source, capture, proof) = recorded_disappearance();
     assert!(source.observation.covers_request());
     assert!(source.focused_page_wait().is_some());
-    assert!(proof.matches_source(&episode, &source, &capture));
+    assert!(episode.accepts_recovery(&proof, &source, &capture, None));
     // A coordinator can disappear during the second check, leaving its one recorded point.
     let mut rechecked = source.clone();
     let SourceObservation::Snapshot { snapshot, .. } = &mut rechecked.observation else { panic!() };
@@ -407,14 +427,14 @@ fn focused_recovery_requires_the_original_page_dataset_and_exact_native_window()
         assert!(snapshot.is_valid(), "{field}");
         assert!(!changed.observation.covers_request(), "{field}");
         assert!(changed.focused_page_wait().is_none(), "{field}");
-        assert!(!proof.matches_source(&episode, &changed, &capture), "{field}");
+        assert!(!episode.accepts_recovery(&proof, &changed, &capture, None), "{field}");
     }
 }
 
 #[test]
 fn only_matched_exact_focused_missing_can_resolve_a_participant_without_complete_inventory() {
     let (mut episode, source, capture, proof) = recorded_disappearance();
-    assert!(proof.matches_source(&episode, &source, &capture));
+    assert!(episode.accepts_recovery(&proof, &source, &capture, None));
     episode.lifecycle = DiagnosticLifecycle::Resolved;
     episode.recovery = Some(proof.clone());
     assert!(episode.is_valid());
@@ -430,7 +450,7 @@ fn only_matched_exact_focused_missing_can_resolve_a_participant_without_complete
         };
         result.source = state;
         result.request = PageWaitRequestState::Unverified;
-        assert!(!proof.matches_source(&episode, &changed, &capture));
+        assert!(!episode.accepts_recovery(&proof, &changed, &capture, None));
     }
     let mut changed = source.clone();
     let SourceObservation::Snapshot {
@@ -442,7 +462,7 @@ fn only_matched_exact_focused_missing_can_resolve_a_participant_without_complete
         panic!()
     };
     result.focus.participant_mut().epoch = "restarted".into();
-    assert!(!proof.matches_source(&episode, &changed, &capture));
+    assert!(!episode.accepts_recovery(&proof, &changed, &capture, None));
 }
 
 mod ancestry;

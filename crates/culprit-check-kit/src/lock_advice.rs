@@ -1,4 +1,4 @@
-//! Present one established way to observe a statement's next lock wait.
+//! Present established lock evidence separately from advice about observing a statement's next wait.
 
 use culprit_model::{
     Profile, ServerInfo,
@@ -8,6 +8,12 @@ use culprit_model::{
 };
 
 use crate::{evidence::LockAdvice, workload_finding::runs_of};
+
+/// The native ticket source supplies its own candidate wording. A ticket is not a proved queue edge.
+pub trait MetadataTicket {
+    fn summary(count: u32) -> String;
+    fn explanation(&self) -> culprit_model::reports::blocking_explanations::BlockingExplanation;
+}
 
 pub struct LockHolder {
     pub lead: String,

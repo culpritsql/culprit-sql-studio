@@ -268,7 +268,9 @@ fn recovery_retires_completed_partial_primary_without_faking_complete_analysis_o
     assert!(active.has_owed_question(), "the still-adverse primary is independent of its terminal child");
     let mut recovered = active.clone();
     recovered.lifecycle = DiagnosticLifecycle::Resolved;
-    recovered.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: original.focus.basis.capture_ref() });
+    recovered.recovery = Some(DiagnosticRecoveryProof::CompleteScope {
+        capture: crate::test_support::captures::empty_inventory_after(&original.focus.basis),
+    });
     let TelemetryRecord::Activity(actor) = &original.row.record else { panic!() };
     assert!(recovered.is_valid());
     assert_eq!(recovered.analysis, DiagnosticAnalysisStatus::Partial);
@@ -306,8 +308,9 @@ fn qualified_recovery_preserves_unperformed_primary_and_independently_admitted_h
     {
         let mut recovered = original.episode.clone();
         recovered.lifecycle = DiagnosticLifecycle::Resolved;
-        recovered.recovery =
-            Some(DiagnosticRecoveryProof::CompleteScope { capture: original.focus.basis.capture_ref() });
+        recovered.recovery = Some(DiagnosticRecoveryProof::CompleteScope {
+            capture: crate::test_support::captures::empty_inventory_after(&original.focus.basis),
+        });
         recovered.analysis = state;
         recovered.issue =
             (state == DiagnosticAnalysisStatus::Deferred).then_some(DiagnosticAnalysisIssue::CostUnqualified);
@@ -328,7 +331,9 @@ fn qualified_recovery_preserves_unperformed_primary_and_independently_admitted_h
         .unwrap();
     let mut recovered = collecting.clone();
     recovered.lifecycle = DiagnosticLifecycle::Resolved;
-    recovered.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: original.focus.basis.capture_ref() });
+    recovered.recovery = Some(DiagnosticRecoveryProof::CompleteScope {
+        capture: crate::test_support::captures::empty_inventory_after(&original.focus.basis),
+    });
     assert!(recovered.has_owed_question(), "an admitted native child still owes actual settlement");
     assert!(recovered.retained_in_checkpoint());
     assert!(recovered.needs_question(&DiagnosticFocus::SourceRead { focus: Box::new(original.focus.clone()) }));

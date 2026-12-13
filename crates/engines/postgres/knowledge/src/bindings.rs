@@ -25,6 +25,7 @@ fn export_engine_declarations() {
     crate::transaction_metadata::prerequisite::PostgresPrerequisite::<()>::export(&config).unwrap();
     crate::transaction_metadata::report::TransactionMetadataReport::export(&config).unwrap();
     crate::transaction_metadata::TransactionMetadataWait::export(&config).unwrap();
+    crate::replication::PostgresReplicationGauge::export(&config).unwrap();
     crate::diagnostic_signal::PostgresDiagnosticSignal::export(&config).unwrap();
     crate::transaction_metadata::PostgresSlruChange::export(&config).unwrap();
     crate::transaction_metadata::PostgresSlruChangeGap::export(&config).unwrap();
