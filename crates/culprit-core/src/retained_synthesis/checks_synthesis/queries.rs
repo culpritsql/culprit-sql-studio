@@ -5,7 +5,10 @@ use super::{
 use crate::evidence::{NativeProjection, NativeRange};
 use crate::telemetry::StatementCounterEvidence as _;
 use culprit_evidence::original_projection::{
-    OriginalProjection, finding::FindingEvidence, references::reference_at, window::history::index::HistoryInput,
+    OriginalProjection,
+    finding::FindingEvidence,
+    references::{reference_at, verified_range},
+    window::history::index::HistoryInput,
 };
 use culprit_model::locate_error;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
@@ -60,6 +63,26 @@ pub(super) fn findings(
     Ok(findings.finish())
 }
 
+/// A diagnostic receipt proves one payload. Only the original stream proves that
+/// waiter and owner came from distinct, in-range positions of the same capture.
+pub(super) fn activity_rows(original: &dyn OriginalProjection<NativeProjection>) -> Result<Vec<ActivityFrameRow<'_>>> {
+    let snapshot = original.source().observation.activity().ok_or_else(|| locate_error!(invalid()))?;
+    if original.captured_rows(culprit_protocol::TelemetryStream::ActivityObservations) != Some(snapshot.observations) {
+        return Err(locate_error!(invalid()));
+    }
+    verified_range::<NativeRange>(original)?;
+    original
+        .records()
+        .iter()
+        .map(|record| {
+            let TelemetryRecord::Activity(observation) = &record.row().record else {
+                return Err(locate_error!(invalid()));
+            };
+            Ok(ActivityFrameRow { observation, reference: None })
+        })
+        .collect()
+}
+
 pub fn from_record(
     original: &dyn OriginalProjection<NativeProjection>,
     position: usize,
@@ -68,14 +91,7 @@ pub fn from_record(
     match &record.row().record {
         TelemetryRecord::Activity(observation) => {
             let reference = reference_at(original, position)?;
-            let rows = original
-                .records()
-                .iter()
-                .filter_map(|row| match &row.row().record {
-                    TelemetryRecord::Activity(observation) => Some(ActivityFrameRow { observation, reference: None }),
-                    _ => None,
-                })
-                .collect::<Vec<_>>();
+            let rows = activity_rows(original)?;
             let frame = ActivityFrameEvidence::new(original.source(), &rows, original.is_read_complete())?;
             if !frame.has_session_generation_authority(&observation.key.session) {
                 return Ok(None);

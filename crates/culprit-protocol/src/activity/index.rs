@@ -142,6 +142,13 @@ impl<'a, Row: ActivityFrameEntry> ActivityIndex<'a, Row> {
         self.by_session.contains_key(identity) && !self.session_generation_is_disqualified(identity)
     }
 
+    /// A session edge can name one request only when its generation is authoritative
+    /// and no concurrent peer could be the participant.
+    pub fn sole_session_member(&self, identity: &NativeActivityIdentity) -> Option<&'a Row> {
+        let [row] = self.by_session.get(identity)?.as_slice() else { return None };
+        (!self.session_generation_is_disqualified(identity)).then_some(*row)
+    }
+
     pub fn session_generation_is_disqualified(&self, identity: &NativeActivityIdentity) -> bool {
         self.disqualified_sessions.contains(identity)
     }
@@ -184,6 +191,7 @@ mod tests {
         };
         let observed = ActivityIndex::new([&original]).unwrap();
         assert!(!observed.has_session_generation_authority(&original.key.session));
+        assert!(observed.sole_session_member(&original.key.session).is_none());
         let duplicate = ActivityIndex::new([&original, &original]).err().unwrap();
         assert_eq!(CollectionStop::from_error(&duplicate), CollectionStop::InvalidPage);
         let mut replacement = Row { key: original.key.clone(), established: true };
@@ -191,7 +199,19 @@ mod tests {
         let changed = ActivityIndex::new([&original, &replacement]).err().unwrap();
         assert_eq!(CollectionStop::from_error(&changed), CollectionStop::SourceChanged);
         original.established = true;
-        assert!(ActivityIndex::new([&original]).unwrap().has_session_generation_authority(&original.key.session));
+        let confirmed = ActivityIndex::new([&original]).unwrap();
+        assert!(confirmed.has_session_generation_authority(&original.key.session));
+        assert!(std::ptr::eq(confirmed.sole_session_member(&original.key.session).unwrap(), &original));
+        let peer = Row {
+            key: ActivityKey {
+                request: Some(NativeActivityIdentity { id: "2".into(), generation: "query".into() }),
+                ..original.key.clone()
+            },
+            established: true,
+        };
+        let concurrent = ActivityIndex::new([&original, &peer]).unwrap();
+        assert!(concurrent.has_session_generation_authority(&original.key.session));
+        assert!(concurrent.sole_session_member(&original.key.session).is_none());
     }
 
     #[test]

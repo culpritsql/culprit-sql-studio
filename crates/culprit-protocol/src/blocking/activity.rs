@@ -40,10 +40,7 @@ pub fn from_activity<S: ActivitySession, L: ActivityLock + Clone>(
     if context.has_qualified_local_owner() {
         for (owner, key) in &keys {
             let Some(identity) = owner.session() else { continue };
-            let Some(&[row]) = index.by_session().get(&identity).map(Vec::as_slice) else { continue };
-            if !index.has_session_generation_authority(&row.key.session) {
-                continue;
-            }
+            let Some(row) = index.sole_session_member(&identity) else { continue };
             sessions.insert(key.as_str(), session(row));
             if let Some([resource]) = row.wait.as_ref().and_then(|wait| wait.resources.as_deref()) {
                 lock_of.insert(key.as_str(), resource);

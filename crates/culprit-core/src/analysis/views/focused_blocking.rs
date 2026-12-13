@@ -100,7 +100,7 @@ fn explain_with(
     relationships_from: impl FnOnce(&ActivityFrameEvidence<'_>) -> Vec<BlockingObservation>,
 ) -> Result<BlockingReport> {
     let frame = ActivityFrameEvidence::new(source, rows, read_complete)?;
-    let (snapshot, result) = focused_membership(source, &frame)?;
+    let (_, result) = focused_membership(source, &frame)?;
     let owner = resolve_owner(source.target.engine())?;
     let relationships = relationships_from(&frame);
     let blocking = crate::blocking::analyze_activity_in(&frame, owner)?.map(Box::new);
