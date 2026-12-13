@@ -2,11 +2,11 @@ use std::io::Read;
 use std::path::PathBuf;
 
 use clap::{
-    Args, Subcommand, ValueEnum,
-    builder::{PossibleValue, PossibleValuesParser, TypedValueParser},
+    Args, Subcommand,
+    builder::{PossibleValue, TypedValueParser},
 };
 use culprit_core::{AuthKind, Environment, Error, ResolvedEngine, ResolvedServer, Roster, Secret};
-use culprit_workspace::{ImportSource, NewConnection, Workspace};
+use culprit_workspace::{Cloud, ImportSource, NewConnection, Workspace};
 
 use crate::output::Out;
 use crate::{agents, ssh};
@@ -38,20 +38,28 @@ pub(crate) enum ConnCommand {
     Import(ImportArgs),
 }
 
-#[derive(Clone, Copy, ValueEnum)]
-pub(crate) enum ImportFrom {
-    Auto,
-    Ads,
-    Vscode,
-    Dbeaver,
-    Datagrip,
+#[derive(Clone, Copy)]
+struct ImportSelection(Option<ImportSource>);
+
+fn import_sources() -> impl TypedValueParser<Value = ImportSelection> {
+    let automatic = std::iter::once(("auto", ImportSelection(None)));
+    let sources = ImportSource::ALL.map(|source| {
+        let name = match source {
+            ImportSource::Ads => "ads",
+            ImportSource::Vscode => "vscode",
+            ImportSource::Dbeaver => "dbeaver",
+            ImportSource::Datagrip => "datagrip",
+        };
+        (name, ImportSelection(Some(source)))
+    });
+    crate::arguments::choices(automatic.chain(sources))
 }
 
 #[derive(Args)]
 pub(crate) struct ImportArgs {
     /// Which tool to read. `auto` reads every tool found on this machine.
-    #[arg(long, value_enum, default_value = "auto")]
-    from: ImportFrom,
+    #[arg(long, value_parser = import_sources(), default_value = "auto")]
+    from: ImportSelection,
     /// Read this file instead of the tool's usual location (repeatable): settings.json, data-sources.json, dataSources.xml.
     #[arg(long = "file", value_name = "PATH")]
     files: Vec<PathBuf>,
@@ -63,17 +71,11 @@ pub(crate) struct ImportArgs {
     dry_run: bool,
 }
 
-#[derive(Clone, Copy, ValueEnum)]
-pub(crate) enum CloudArg {
-    Azure,
-    Aws,
-}
-
 #[derive(Args)]
 pub(crate) struct DiscoverArgs {
     /// Which cloud to search.
-    #[arg(long, value_enum, default_value = "azure")]
-    cloud: CloudArg,
+    #[arg(long, value_parser = crate::arguments::clouds(), default_value = "azure")]
+    cloud: Cloud,
     /// AWS region to search (repeatable). Defaults to every enabled region.
     #[arg(long = "region", value_name = "REGION")]
     regions: Vec<String>,
@@ -97,12 +99,12 @@ pub(crate) struct AddArgs {
     /// file's path.
     #[arg(long, value_parser = |text: &str| Ok::<_, std::convert::Infallible>(std::sync::Arc::new(Secret::from(text))))]
     pub(crate) url: std::sync::Arc<Secret>,
-    #[arg(long, value_enum, default_value = "development")]
-    pub(crate) env: EnvArg,
+    #[arg(long, value_parser = crate::arguments::environments(), default_value = "development")]
+    pub(crate) env: Environment,
     #[arg(long, value_parser = engine_choices())]
     pub(crate) engine: Option<culprit_model::EngineId>,
-    #[arg(long, value_enum)]
-    pub(crate) auth: Option<AuthArg>,
+    #[arg(long, value_parser = auth_choices())]
+    pub(crate) auth: Option<AuthKind>,
     #[arg(long)]
     pub(crate) database: Option<String>,
     #[arg(long)]
@@ -136,14 +138,6 @@ impl AddArgs {
     }
 }
 
-#[derive(Clone, Copy, ValueEnum)]
-pub(crate) enum EnvArg {
-    Production,
-    Staging,
-    Development,
-    Local,
-}
-
 fn engine_choices() -> impl TypedValueParser<Value = culprit_model::EngineId> {
     let choices: Vec<_> = culprit_portable_roster::builtin_roster()
         .engines()
@@ -154,22 +148,12 @@ fn engine_choices() -> impl TypedValueParser<Value = culprit_model::EngineId> {
             (name, engine.id())
         })
         .collect();
-    PossibleValuesParser::new(choices.iter().map(|(name, _)| name.clone())).map(move |selected| {
-        choices
-            .iter()
-            .find(|(name, _)| name.matches(&selected, false))
-            .expect("clap validated a registered engine name")
-            .1
-            .clone()
-    })
+    crate::arguments::choices(choices)
 }
 
-#[derive(Clone, Copy, ValueEnum)]
-pub(crate) enum AuthArg {
-    Password,
-    Entra,
-    AwsIam,
-    None,
+fn auth_choices() -> impl TypedValueParser<Value = AuthKind> {
+    static METHODS: [AuthKind; 4] = [AuthKind::PASSWORD, AuthKind::ENTRA, AuthKind::AWS_IAM, AuthKind::NONE];
+    crate::arguments::choices(METHODS.iter().map(|kind| (kind.as_str(), kind.clone())))
 }
 
 pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culprit_core::Result<u8> {
@@ -193,14 +177,14 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
         }
         ConnCommand::Discover(args) => {
             let found = match args.cloud {
-                CloudArg::Azure => {
+                Cloud::Azure => {
                     if !args.regions.is_empty() {
                         return Err(Error::invalid(culprit_core::t!("cli.discover.region_aws")));
                     }
                     out.progress(&culprit_core::t!("cli.discover.searching_azure"));
                     ws.connections().discover_azure(&args.terms).await?
                 }
-                CloudArg::Aws => {
+                Cloud::Aws => {
                     let message = if args.regions.is_empty() {
                         culprit_core::t!("cli.discover.searching_aws_all")
                     } else {
@@ -216,13 +200,7 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
             Ok(0)
         }
         ConnCommand::Import(args) => {
-            let source = match args.from {
-                ImportFrom::Auto => None,
-                ImportFrom::Ads => Some(ImportSource::Ads),
-                ImportFrom::Vscode => Some(ImportSource::Vscode),
-                ImportFrom::Dbeaver => Some(ImportSource::Dbeaver),
-                ImportFrom::Datagrip => Some(ImportSource::Datagrip),
-            };
+            let ImportSelection(source) = args.from;
             let (mut found, skipped) = if args.files.is_empty() {
                 let scan = ws.connections().scan_imports(source)?;
                 (scan.candidates, scan.skipped)
@@ -281,29 +259,18 @@ async fn run_add_command(
         return Err(Error::invalid(culprit_core::t!("engine.connection.name_taken", name = &args.name))
             .with_hint(culprit_core::t!("engine.connection.replace_hint")));
     }
-    let auth = args.auth.map(|a| match a {
-        AuthArg::Password => AuthKind::PASSWORD,
-        AuthArg::Entra => AuthKind::ENTRA,
-        AuthArg::AwsIam => AuthKind::AWS_IAM,
-        AuthArg::None => AuthKind::NONE,
-    });
     let mut new = NewConnection {
         security: None,
         name: args.name.clone(),
         input: std::sync::Arc::try_unwrap(args.url).unwrap_or_else(|shared| shared.copy_secret()),
-        environment: match args.env {
-            EnvArg::Production => Environment::Production,
-            EnvArg::Staging => Environment::Staging,
-            EnvArg::Development => Environment::Development,
-            EnvArg::Local => Environment::Local,
-        },
+        environment: args.env,
         engine,
         ssh: args.ssh.config(),
         database: args.database,
         user: args.user,
         password: None,
         password_env: args.password_env,
-        auth,
+        auth: args.auth,
     };
     if args.password_stdin {
         read_password_stdin_if_requested(ws, &mut new, true, stdin)?;
@@ -788,7 +755,7 @@ mod tests {
 
     #[tokio::test]
     async fn add_command_validates_draft_before_emitting_argv_password_warning() {
-        use super::{AddArgs, AuthArg, EnvArg, Workspace, ssh::SshArgs};
+        use super::{AddArgs, AuthKind, Environment, Workspace, ssh::SshArgs};
         use crate::output::Out;
         use culprit_core::{ErrorCode, Secret};
         use std::sync::{
@@ -804,12 +771,12 @@ mod tests {
             name: "mssql-none".into(),
             url: Arc::new(Secret::from("mssql://reader:pw@db.invalid:1433/shop")),
             engine: None,
-            env: EnvArg::Development,
+            env: Environment::Development,
             database: None,
             user: None,
             password_stdin: false,
             password_env: None,
-            auth: Some(AuthArg::None),
+            auth: Some(AuthKind::NONE),
             ssh: SshArgs { ssh: None, ssh_port: None, ssh_key: None },
             query_log: None,
             no_test: true,

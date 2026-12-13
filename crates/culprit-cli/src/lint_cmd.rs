@@ -5,7 +5,7 @@ use culprit_core::{Error, Severity};
 use culprit_workspace::Workspace;
 
 use crate::output::{Out, lint::LintPublication};
-use crate::{SeverityArg, fail_code, load};
+use crate::{fail_code, load};
 
 #[derive(Args)]
 pub(crate) struct LintSqlArgs {
@@ -24,8 +24,8 @@ pub(crate) struct LintSqlArgs {
     #[arg(long)]
     pub(crate) report: Option<PathBuf>,
     /// Exit with code 3 if any finding is at least this severe (for CI).
-    #[arg(long, value_enum)]
-    pub(crate) fail_on: Option<SeverityArg>,
+    #[arg(long, value_parser = crate::arguments::severities())]
+    pub(crate) fail_on: Option<Severity>,
 }
 
 pub(crate) fn run(ws: &Workspace, args: LintSqlArgs, out: &Out) -> culprit_core::Result<u8> {
