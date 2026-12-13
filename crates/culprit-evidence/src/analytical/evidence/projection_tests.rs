@@ -87,6 +87,25 @@ fn retained_context_preserves_receipts_and_recovery_work_when_the_body_has_a_gap
 }
 
 #[test]
+fn an_exact_reference_requires_one_row_or_a_gap_for_that_position() {
+    let mut capture = captured_point();
+    let reference = from_record(&capture, &capture.records[0]).unwrap();
+    capture.records.push(capture.records[0].clone());
+    assert!(selected_record(&capture, &reference).is_err());
+    capture.records.clear();
+    assert!(selected_record(&capture, &reference).is_err());
+    capture.gaps.push(EvidenceGap {
+        stream: Some(reference.stream),
+        batch_id: Some(reference.batch_id.clone()),
+        row_ordinal: Some(2),
+        reason: EvidenceGapReason::MissingRows,
+    });
+    assert!(selected_record(&capture, &reference).is_err());
+    capture.gaps[0].row_ordinal = Some(1);
+    assert!(selected_record(&capture, &reference).unwrap().is_none());
+}
+
+#[test]
 fn a_replaced_scope_manifest_or_row_cannot_answer_a_retained_reference() {
     let mut capture = captured_point();
     let reference = from_record(&capture, &capture.records[0]).unwrap();
