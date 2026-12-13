@@ -5,9 +5,10 @@ use super::{
 };
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::collected_evidence::{groups, limit};
-use crate::{PlanVariant, QueryStat, WaitStat};
+use crate::{QueryStat, WaitStat};
 use culprit_model::derived_diagnosis::CollectedAnalysisLimitation;
-use culprit_model::derived_diagnosis::runtime::{CapturedTotals, RuntimeSummary};
+use culprit_model::derived_diagnosis::runtime::CapturedTotals;
+use culprit_model::derived_diagnosis::runtime::window::{admit_limit, combine_disjoint};
 use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedQueryInput};
 use culprit_model::{identity::NativeIdentity, runtime_measurement::StatementReferences};
 use culprit_model::{locate_error, workload::Spread};
@@ -145,44 +146,23 @@ fn query(
     engine: RetainedAccess<'_>,
     limitations: &mut Vec<CollectedAnalysisLimitation>,
 ) -> Result<Option<QueryStat>> {
-    let Some(first) = group.queries.first() else { return Err(locate_error!(invalid())) };
-    if group.queries.iter().any(|query| {
-        query.native_identity != first.native_identity
-            || query.text != first.text
-            || query.variant_family != first.variant_family
-    }) {
-        return Err(locate_error!(invalid()));
-    }
-    let Some(stats) = RuntimeSummary::combine(group.queries.iter().map(|query| {
-        (
-            query.executions,
-            query.total_time_ms,
-            query.spread.as_ref().and_then(|spread| spread.min_ms),
-            query.max_time_ms,
-        )
-    })) else {
-        admit_limit(limitations, limit(Some(id.into()), CollectedAnalysisLimit::CounterPrecision));
-        return Ok(None);
-    };
-    let mut query = first.clone();
+    let Some(window) = combine_disjoint(id, &group.queries, limitations)? else { return Ok(None) };
+    let mut query = group.queries.first().ok_or_else(|| locate_error!(invalid()))?.clone();
     query.id = id.into();
-    let Some((executions, total_time_ms, mean_time_ms)) = stats.known_runtime() else { return Ok(None) };
+    let runtime = window.runtime;
+    let Some((executions, total_time_ms, mean_time_ms)) = runtime.stats.known_runtime() else { return Ok(None) };
     query.executions = executions;
     query.total_time_ms = total_time_ms;
     query.mean_time_ms = mean_time_ms;
-    query.max_time_ms = stats.max_ms;
-    query.spread = Some(Spread { min_ms: stats.min_ms, ..Default::default() });
-    query.cpu_time_ms = optional_sum(group.queries.iter().map(|query| query.cpu_time_ms));
-    query.rows = optional_sum(group.queries.iter().map(|query| query.rows));
-    query.first_seen = endpoint(group.queries.iter().map(|query| query.first_seen.as_deref()), true)?;
-    query.last_seen = endpoint(group.queries.iter().map(|query| query.last_seen.as_deref()), false)?;
-    if group.queries.len() > 1 {
-        query.stddev_time_ms = None;
-        admit_limit(limitations, limit(Some(id.into()), CollectedAnalysisLimit::MetricNotProjected));
-    }
+    query.max_time_ms = runtime.stats.max_ms;
+    query.spread = Some(Spread { min_ms: runtime.stats.min_ms, ..Default::default() });
+    query.cpu_time_ms = runtime.cpu;
+    query.rows = runtime.rows;
+    query.first_seen = runtime.first;
+    query.last_seen = runtime.last;
+    query.stddev_time_ms = runtime.stddev;
     query.temporary_work = runtime_temporary_space(native.runtime(id).iter().copied(), &source.source);
-    query.plans = plans(&group.queries, limitations)?;
-    query.plans.sort_by(|a, b| b.total_time_ms.total_cmp(&a.total_time_ms).then_with(|| a.id.cmp(&b.id)));
+    query.plans = window.plans;
     let selected = query.plans.first();
     query.plan_id = selected.map(|plan| plan.id.clone());
     query.native_plan_identity = selected.and_then(|plan| plan.native_identity.clone());
@@ -195,51 +175,6 @@ fn query(
     merge_waits(&mut query, &group.queries)?;
     Ok(Some(query))
 }
-fn plans(queries: &[QueryStat], limitations: &mut Vec<CollectedAnalysisLimitation>) -> Result<Vec<PlanVariant>> {
-    let mut selected = BTreeMap::<&str, Vec<&PlanVariant>>::new();
-    for query in queries {
-        for plan in &query.plans {
-            selected.entry(&plan.id).or_default().push(plan);
-        }
-    }
-    let mut output = Vec::new();
-    for (id, parts) in selected {
-        let first = parts.first().ok_or_else(|| locate_error!(invalid()))?;
-        if parts.iter().any(|plan| plan.native_identity != first.native_identity) {
-            return Err(locate_error!(invalid()));
-        }
-        let Some(total) = RuntimeSummary::combine(
-            parts.iter().map(|plan| (plan.executions, plan.total_time_ms, plan.min_time_ms, plan.max_time_ms)),
-        ) else {
-            admit_limit(limitations, limit(Some(id.into()), CollectedAnalysisLimit::CounterPrecision));
-            continue;
-        };
-        let mut plan = (**first).clone();
-        let Some((executions, total_time_ms, mean_time_ms)) = total.known_runtime() else { continue };
-        plan.executions = executions;
-        plan.total_time_ms = total_time_ms;
-        plan.mean_time_ms = mean_time_ms;
-        plan.min_time_ms = total.min_ms;
-        plan.max_time_ms = total.max_ms;
-        plan.cpu_time_ms = optional_sum(parts.iter().map(|plan| plan.cpu_time_ms));
-        plan.logical_reads = optional_sum(parts.iter().map(|plan| plan.logical_reads));
-        plan.first_seen = endpoint(parts.iter().map(|plan| plan.first_seen.as_deref()), true)?;
-        plan.last_seen = endpoint(parts.iter().map(|plan| plan.last_seen.as_deref()), false)?;
-        if parts.len() > 1 {
-            plan.stddev_time_ms = None;
-            plan.page_server_reads = None;
-            admit_limit(limitations, limit(Some(id.into()), CollectedAnalysisLimit::MetricNotProjected));
-        }
-        if parts.iter().any(|part| part.compiled != first.compiled) {
-            plan.compiled = None;
-        }
-        if parts.iter().any(|part| part.is_forced != first.is_forced) {
-            plan.is_forced = None;
-        }
-        output.push(plan);
-    }
-    Ok(output)
-}
 fn merge_waits(query: &mut QueryStat, parts: &[QueryStat]) -> Result<()> {
     let mut waits = BTreeMap::<culprit_model::waits::WaitClass, WaitStat>::new();
     for part in parts {
@@ -248,7 +183,13 @@ fn merge_waits(query: &mut QueryStat, parts: &[QueryStat]) -> Result<()> {
                 culprit_model::waits::WaitClass::from_label(&wait.category).ok_or_else(|| locate_error!(invalid()))?;
             if let Some(existing) = waits.get_mut(&class) {
                 existing.wait_ms = match (existing.wait_ms, wait.wait_ms) {
-                    (Some(left), Some(right)) => Some(finite(left, right).ok_or_else(|| locate_error!(invalid()))?),
+                    (Some(left), Some(right)) => {
+                        let total = left + right;
+                        if !total.is_finite() {
+                            return Err(locate_error!(invalid()));
+                        }
+                        Some(total)
+                    }
                     _ => None,
                 };
             } else {
@@ -264,27 +205,4 @@ fn merge_waits(query: &mut QueryStat, parts: &[QueryStat]) -> Result<()> {
         });
     }
     Ok(())
-}
-fn optional_sum(values: impl IntoIterator<Item = Option<f64>>) -> Option<f64> {
-    values.into_iter().try_fold(0.0, |sum, value| finite(sum, value?))
-}
-fn finite(a: f64, b: f64) -> Option<f64> {
-    let sum = a + b;
-    (a.is_finite() && b.is_finite() && sum.is_finite()).then_some(sum)
-}
-fn endpoint<'a>(values: impl IntoIterator<Item = Option<&'a str>>, minimum: bool) -> Result<Option<String>> {
-    let mut selected = None;
-    for value in values {
-        let Some(value) = value else { return Ok(None) };
-        let at = validation::time(value)?;
-        if selected.as_ref().is_none_or(|(known, _)| if minimum { at < *known } else { at > *known }) {
-            selected = Some((at, value.to_owned()));
-        }
-    }
-    Ok(selected.map(|(_, value)| value))
-}
-fn admit_limit(limits: &mut Vec<CollectedAnalysisLimitation>, next: CollectedAnalysisLimitation) {
-    if !limits.iter().any(|known| known.record_id == next.record_id && known.reason == next.reason) {
-        limits.push(next);
-    }
 }

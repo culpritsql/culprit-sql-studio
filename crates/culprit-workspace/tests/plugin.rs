@@ -1134,8 +1134,8 @@ impl culprit_cloud::PostureProvider for CloudPostureStub {
         _: &culprit_cloud::CloudConnection,
     ) -> Result<culprit_model::posture::PostureSnapshot> {
         if self.fail {
-            return Err(Error::new(ErrorCode::PermissionDenied, "ARM Resource Graph access denied")
-                .with_hint("Sign in with az login"));
+            return Err(Error::new(ErrorCode::PermissionDenied, "private-posture-error-781")
+                .with_hint("private-posture-hint-942"));
         }
         Ok(culprit_model::posture::PostureSnapshot {
             public_network_access: Some(true),
@@ -1144,6 +1144,16 @@ impl culprit_cloud::PostureProvider for CloudPostureStub {
             ..Default::default()
         })
     }
+}
+
+pub(super) fn assert_private_posture_diagnostic_absent(snapshot: &culprit_core::SnapshotDraft) {
+    let encoded = serde_json::to_string(snapshot).unwrap();
+    assert!(!encoded.contains("private-posture-error-781"));
+    assert!(!encoded.contains("private-posture-hint-942"));
+    let note = snapshot.notes.iter().find(|note| note.collector == culprit_model::POSTURE_SOURCE).unwrap();
+    let message = note.message.source().expect("a recorded cloud failure category");
+    assert!(message.is_catalog_message());
+    assert_eq!(note.message.text(), message.render());
 }
 
 struct DbPostureReplay;
@@ -1248,7 +1258,9 @@ async fn plugged_in_posture_provider_merges_with_db_posture_and_never_fails_scan
     })
     .await
     .expect("cloud posture failure must never fail a scan");
-    assert!(degraded.snapshot.notes.iter().any(|n| n.collector == culprit_model::posture::POSTURE_SOURCE));
+    assert_private_posture_diagnostic_absent(&degraded.snapshot);
+    let note = degraded.snapshot.notes.iter().find(|note| note.collector == culprit_model::POSTURE_SOURCE).unwrap();
+    assert!(degraded.snapshot.posture().unwrap().coverage_notes.contains(&note.message));
     assert!(
         degraded.findings.iter().any(|f| f.check == "unencrypted-connections"),
         "DB-observed posture findings still evaluate when cloud control-plane posture is denied"

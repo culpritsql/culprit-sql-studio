@@ -5,7 +5,7 @@ use culprit_model::cloud::{
 };
 use culprit_model::{
     error::{Error, ErrorCode, Result},
-    format, key, t,
+    format, key, message, t,
 };
 use serde_json::Value;
 
@@ -93,7 +93,7 @@ async fn cluster_member(client: &AwsCloud, region: &str, cluster: &str, reader: 
 
 async fn aws_json(client: &AwsCloud, args: &[&str]) -> Result<Value> {
     let bytes = client.commands.run(args).await.map_err(|e| match e.code {
-        ErrorCode::PermissionDenied => e.with_hint(t!("engine.cloud.rds.permissions_hint")),
+        ErrorCode::PermissionDenied => e.with_hint(message!("engine.cloud.rds.permissions_hint")),
         _ => e,
     })?;
     serde_json::from_slice(&bytes)
@@ -120,7 +120,7 @@ const RDS_METRICS: &[(&str, &str, &str)] = &[
 
 pub(crate) async fn rds_signals(client: &AwsCloud, resource: &Resource, start: f64, end: f64) -> Result<CloudSignals> {
     let (Some(region), Some(instance)) = (&resource.region, &resource.instance) else {
-        return Err(Error::internal(t!("engine.cloud.rds.incomplete_resource")));
+        return Err(Error::internal(message!("engine.cloud.rds.incomplete_resource")));
     };
     let period = period_for(end - start);
     let queries: Vec<Value> = RDS_METRICS

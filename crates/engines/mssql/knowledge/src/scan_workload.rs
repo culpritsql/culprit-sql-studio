@@ -20,10 +20,4 @@ impl QueryCosts {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct PlanVariant {
-    #[serde(flatten)]
-    pub runtime: workload::PlanVariant,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub page_server_reads: Option<Box<PageServerReadSummary>>,
-}
+pub type PlanVariant = workload::PlanVariant<PageServerReadSummary>;

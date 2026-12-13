@@ -1215,7 +1215,7 @@ impl<P, C, V, W, T> QueryStat<P, C, V, W, T> {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
 #[serde(deny_unknown_fields)]
 #[engine_owners(api = crate)]
-pub struct PlanVariant {
+pub struct PlanVariant<Remote = NoRemoteReads> {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub native_identity: Option<NativePlanIdentity>,
@@ -1236,14 +1236,24 @@ pub struct PlanVariant {
     /// slower plan does more work, or only waited longer while it ran.
     pub cpu_time_ms: Option<f64>,
     pub logical_reads: Option<f64>,
+    /// Remote-page statistics for this native plan and execution population, independent from local/physical
+    /// reads and runtime timing. Multiple fragments retain only explicitly derived statistics.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub page_server_reads: Option<Box<Remote>>,
 }
+
+/// A portable snapshot cannot contain a native remote-page observation.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum NoRemoteReads {}
 
 /// The part of a plan-variant row that establishes which captured plan it describes.
 pub trait VariantIdentity {
     fn id(&self) -> &str;
 }
 
-impl VariantIdentity for PlanVariant {
+impl<R> VariantIdentity for PlanVariant<R> {
     fn id(&self) -> &str {
         &self.id
     }

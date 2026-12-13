@@ -127,7 +127,10 @@ fn catalog_sample_does_not_publish_native_identifiers_or_open_properties() {
 fn sharing_projects_posture_coverage_without_provider_error_text() {
     let mut snapshot = mysql_snapshot();
     let posture = culprit_model::posture::PostureSnapshot {
-        coverage_notes: vec![format!("provider diagnostic includes {PRIVATE}")],
+        coverage_notes: vec![
+            format!("provider diagnostic includes {PRIVATE}").into(),
+            culprit_model::message!("engine.events.cloud_unavailable", error = PRIVATE).into(),
+        ],
         tls_enforced: Some(false),
         backup_retention_days: Some(0),
         ..Default::default()
@@ -137,7 +140,9 @@ fn sharing_projects_posture_coverage_without_provider_error_text() {
     let public = shared.posture().unwrap();
     assert_eq!(public.tls_enforced, Some(false));
     assert_eq!(public.backup_retention_days, Some(0));
-    assert!(!public.coverage_notes.is_empty());
+    let omitted = culprit_model::message!("core.redact.collection_omitted");
+    assert_eq!(public.coverage_notes.len(), 2);
+    assert!(public.coverage_notes.iter().all(|note| note.source() == Some(&omitted)));
     assert!(!serde_json::to_string(&shared).unwrap().contains(PRIVATE));
     assert_eq!(snapshot.posture(), Some(&posture));
     assert_eq!(share(&shared).posture(), Some(public));

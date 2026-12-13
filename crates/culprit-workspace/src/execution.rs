@@ -831,7 +831,10 @@ impl Execution<'_> {
                         return Err(error);
                     }
                     Err(error) => {
-                        live.notes.push(t!("engine.execution.no_lock_details", why = &error.message));
+                        live.notes.push(
+                            culprit_model::message!("engine.execution.no_lock_details", why = error.summary_message())
+                                .render(),
+                        );
                         Vec::new()
                     }
                 };

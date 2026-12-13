@@ -388,6 +388,7 @@ async fn session_and_optional_event_authentication_failures_invalidate_only_the_
                 .await
                 .unwrap();
             assert!(out.notes.iter().any(|n| n.contains("Database change events were unavailable")));
+            assert!(out.notes.iter().all(|note| !note.contains("test authentication failure")));
         } else {
             let request = ws
                 .execution()
@@ -587,7 +588,14 @@ async fn cloud_posture_success_and_failure_publish_registered_scan_outcomes() {
         .await
         .unwrap();
         let snapshot = &report.snapshot;
-        assert_eq!(snapshot.source_outcome(POSTURE_SOURCE).unwrap().state, state);
+        let outcome = snapshot.source_outcome(POSTURE_SOURCE).unwrap();
+        assert_eq!(outcome.state, state);
+        if fail {
+            crate::plugin::assert_private_posture_diagnostic_absent(snapshot);
+            assert!(outcome.reason.as_ref().and_then(culprit_model::LocalizedText::source).is_some());
+        } else {
+            assert!(outcome.reason.is_none());
+        }
         for outcome in &snapshot.sources {
             let id = outcome.source.as_str();
             assert!(

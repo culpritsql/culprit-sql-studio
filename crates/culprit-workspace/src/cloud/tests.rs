@@ -1,7 +1,33 @@
 use super::*;
 use culprit_cloud::{Cloud, DiscoveryProvider, DiscoveryRequest, DiscoveryResult};
-use culprit_model::error::Result;
+use culprit_model::error::{ErrorCode, Result};
 use std::sync::{Arc, Mutex};
+
+#[test]
+fn cloud_failure_notes_keep_only_complete_static_messages() {
+    let source = message!("engine.cloud.timeout");
+    let hint = message!("engine.cloud.timeout_hint");
+    let error = Error::new(ErrorCode::Timeout, source.clone()).with_hint(hint.clone());
+    let note = unavailable(&error);
+    assert_eq!(note, message!("engine.events.cloud_unavailable_hint", error = source, hint = hint));
+    let de = culprit_model::i18n::scope("de", || note.render());
+    assert_ne!(de, note.render());
+
+    let private = "private-cloud-response-146";
+    let class = message!("common.error.database.permission");
+    let expected = message!("engine.events.cloud_unavailable", error = class);
+    for input in [
+        Message::from(private),
+        Message::catalog(private, &[]),
+        message!("engine.cloud.azure.monitor_failed", error = private),
+        Message::paragraph(vec![message!("engine.cloud.timeout"), Message::from(private)]),
+    ] {
+        let failure = Error::new(ErrorCode::PermissionDenied, input.clone()).with_hint(input);
+        let note = unavailable(&failure);
+        assert_eq!(note, expected);
+        assert!(!serde_json::to_string(&note).unwrap().contains(private));
+    }
+}
 
 fn connection(host: &str) -> CloudConnection {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();

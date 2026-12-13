@@ -183,7 +183,7 @@ async fn original_runtime_identity_authorizes_definition_plan_and_same_populatio
     assert_eq!(query.native_identity.as_ref(), Some(&original));
     let original_plan = crate::query_store::decode::plan_identity(&summary_row()).unwrap().unwrap();
     assert_eq!(query.native_plan_identity.as_ref(), Some(&original_plan));
-    assert_eq!(query.plans[0].runtime.native_identity.as_ref(), Some(&original_plan));
+    assert_eq!(query.plans[0].native_identity.as_ref(), Some(&original_plan));
     let database = result.database.as_ref().expect("the same Query Store reader observed the database identity");
     assert_eq!(database.database, "culprit_demo");
     assert_eq!(database.identity("saved-alias.invalid", 1433).incarnation.as_deref(), Some("logical-database-guid"));
@@ -214,7 +214,7 @@ fn cache_aggregates_cannot_acquire_a_query_store_identity_from_a_shape_or_repres
     );
     assert!(stat.native_identity.is_none());
     assert!(stat.native_plan_identity.is_none());
-    assert!(stat.plans[0].runtime.native_identity.is_none());
+    assert!(stat.plans[0].native_identity.is_none());
     assert_eq!(stat.executions, 2.0);
     assert_eq!(stat.total_time_ms, 4.0);
 }
