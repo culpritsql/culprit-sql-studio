@@ -589,6 +589,79 @@ async fn healthy_psp_variants_covering_access_and_equal_integers_never_manufactu
 }
 
 #[tokio::test]
+async fn a_reopened_compilation_response_proves_its_own_counters_selection_and_coverage_without_runtime_history() {
+    use culprit_mssql::source_read::query_compilation::QueryCompilationSelection;
+
+    let basis = query_compilation_followup_original();
+    let focus = &basis.focus;
+    let (source, records) = query_compilation_followup_result(
+        &basis.source,
+        &basis.records,
+        focus,
+        &basis.execution,
+        QueryCompilationFollowupCase::Exact,
+    );
+    let (_, capture) = seal(
+        source,
+        records,
+        8_850_599,
+        EvidenceFamily::OperationalSamples,
+        "2020-01-01T12:00:02Z",
+        "2020-01-01T12:00:03Z",
+    )
+    .await;
+    let result = capture.verified_original().unwrap();
+    let [row] = result.records() else { panic!("expected exactly the selected native query") };
+    let receipt = result.reference(0).unwrap();
+    let observed = focus
+        .query_compilation_answer(
+            &basis.source,
+            &basis.original,
+            result.source(),
+            result.original(),
+            &[(&receipt, row.row())],
+        )
+        .unwrap();
+    let collecting = basis
+        .episode
+        .enroll_source_read(focus.clone())
+        .unwrap()
+        .transition_source_read(focus, SourceReadStageState::Collecting)
+        .unwrap();
+    let replay = |answer| {
+        let episode = collecting
+            .transition_source_read(
+                focus,
+                SourceReadStageState::Answered {
+                    answer: Box::new(SourceReadAnswer::Mssql(MssqlAnswer::QueryCompilation(Box::new(answer)))),
+                },
+            )
+            .unwrap();
+        explanations::IncidentExplanations::new(&[&result])
+            .for_episode_in(&episode, crate::fixture_admission::fixture_roster())
+    };
+
+    assert!(replay(observed.clone()).unwrap().mechanism.is_some());
+    let mut altered = observed.clone();
+    let QueryCompilationSelection::Observed { counters, .. } = &mut altered.selection else { panic!() };
+    counters.compilations.push('0');
+    assert!(altered.is_valid());
+    assert!(replay(altered).is_err(), "a correct native key does not attest a different count");
+
+    let mut omitted = observed.clone();
+    omitted.selection = QueryCompilationSelection::NotObserved;
+    assert!(replay(omitted).is_err(), "the reopened result contains the exact native query");
+
+    let mut changed = observed.clone();
+    changed.selection = QueryCompilationSelection::IncarnationChanged;
+    assert!(replay(changed).is_err(), "the reopened query has the original incarnation");
+
+    let mut downgraded = observed;
+    downgraded.source_state = culprit_model::SourceState::Partial;
+    assert!(replay(downgraded).is_err(), "the native source recorded complete coverage");
+}
+
+#[tokio::test]
 async fn recycled_incarnations_vanished_plans_and_compilation_followups_preserve_incidents_without_stale_attribution() {
     for (idx, (case, expected_reason)) in [
         (ScalarCase::IncarnationChanged, t!("view.relational_input_question.changed")),
