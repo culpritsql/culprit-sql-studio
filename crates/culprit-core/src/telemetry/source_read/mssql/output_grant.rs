@@ -4,16 +4,28 @@ use crate::telemetry::NativeDataset;
 use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
-    ActivityRequestFocus, CollectionDescription, DiagnosticEpisode, DiagnosticSignal, ExportedRecord, SnapshotDataset,
-    SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
+    ActivityRequestFocus, CollectionDescription, DiagnosticEpisode, ExportedRecord, SnapshotDataset, SourceReadFocus,
+    SourceReadPrerequisite, SourceReadQuestion,
 };
-use culprit_model::error::Result;
+use culprit_model::{error::Result, waits::WaitMechanism};
 use culprit_mssql::request_work::memory::MAX_REQUEST_MEMORY_OBSERVATIONS;
 use culprit_mssql::request_work::participant::MssqlRequestFocus;
 use culprit_mssql::source_read::output_grant::{OutputGrantRetentionAnswer, OutputRequest};
+use culprit_mssql::source_read::prerequisite::selection::ReadTrigger;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
+
+impl DiagnosticEpisode {
+    /// A shared result-output wait is evidence of delivery, not permission to inspect
+    /// another engine's memory grants. Check the question owner before nomination.
+    pub(in crate::telemetry::source_read) fn output_grant_question(&self) -> Option<SourceReadQuestion> {
+        let output = WaitMechanism::ClientResultOutput;
+        culprit_mssql::source_read::from_observed_wait(output.class(), Some(output))
+            .map(SourceReadQuestion::Mssql)
+            .filter(|question| question.admission_owner() == Some(self.scope.target.engine()))
+    }
+}
 
 fn output_wait_context(request: &ActivityRequestFocus) -> OutputRequest<'_> {
     OutputRequest {
@@ -44,8 +56,10 @@ impl SourceReadFocus {
         if !episode.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
+        let Some(trigger @ ReadTrigger::ClientOutput { .. }) = episode.mssql_read_trigger() else {
+            return Ok(None);
+        };
         if episode.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention)).is_some()
-            || !matches!(&episode.signal, DiagnosticSignal::ClientResultOutput { statement_identity: Some(_), .. })
             || reference != &episode.first
         {
             return Ok(None);
@@ -54,13 +68,15 @@ impl SourceReadFocus {
         if !request.is_output_memory_focus() {
             return Ok(None);
         }
+        let prerequisite = MssqlPrerequisite::ObservedClientOutputWait { request: Box::new(request) };
+        if !trigger.accepts(&prerequisite) {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
         let focus = Self {
             basis: Box::new(reference.clone()),
             target: source.target.clone(),
             question: SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention),
-            prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedClientOutputWait {
-                request: Box::new(request),
-            }),
+            prerequisite: SourceReadPrerequisite::Mssql(prerequisite),
         };
         if !focus.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
