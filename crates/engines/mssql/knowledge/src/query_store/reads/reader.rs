@@ -16,7 +16,7 @@ mod summaries;
 const MAX_RESULT_ROWS: usize = 10_000;
 // Synapse exposes placeholder count/context/memory values. Only these native SQL Server database profiles
 // own the query compilation measurements consumed here; an unknown edition never inherits that meaning.
-pub const COMPILATION_NATIVE_EDITIONS: &[i64] = &[2, 3, 4, 5, 8];
+pub const COMPILATION_NATIVE_EDITIONS: &[i64] = crate::platform::CATALOG_EDITIONS;
 
 pub struct Reader<R> {
     io: R,
