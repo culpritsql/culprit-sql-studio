@@ -163,35 +163,58 @@ impl BlockingClassifier for Profile {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct BlockNodeData<Native> {
+/// One blocked session (or the head) and who waits behind it.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct BlockNode<Native> {
+    /// Stable graph identity for algorithms and consumer keys. `session` is display data and is not unique across
+    /// unresolved/known generations or session/transaction owner roles in one retained frame.
     pub key: String,
     pub session: String,
+    /// Native session/transaction relationship when this graph comes from a typed retained Activity frame.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub owner: Option<ActivityWaitOwner>,
+    /// The captured session context qualified for this node. Hidden, repeated or known-unqualified identities
+    /// retain their topology without borrowing SQL, client details or action eligibility from an independent row.
     pub context: Option<Session>,
+    /// The lock this session waits for; `None` for the head.
     pub lock: Option<LockWait<Native>>,
+    /// That lock in words: "an update lock on shop.orders".
     pub waits_for: Option<String>,
-    pub children: Vec<BlockNodeData<Native>>,
+    pub children: Vec<BlockNode<Native>>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct BlockingChainData<Native> {
+/// Everyone waiting, directly or through others, on one head blocker.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct BlockingChain<Native> {
     pub head: String,
     pub head_kind: HeadKind,
+    /// How long the head has been idle (idle heads) or running (running heads).
     pub head_ms: Option<f64>,
+    /// Age of the head's open transaction.
     pub transaction_ms: Option<f64>,
+    /// Distinct session identities waiting behind the head, directly or through others.
     pub waiters: u32,
     pub longest_wait_ms: Option<f64>,
+    /// The wait most of the head's direct waiters report, e.g. `LCK_M_X` or `Lock: transactionid`.
     pub wait_type: Option<String>,
+    /// The lock most of the head's direct waiters want.
     pub lock: Option<LockWait<Native>>,
+    /// One sentence: who, for how long, how many wait, on what.
     pub headline: String,
+    /// What this kind of head usually means and what to do, in plain language.
     pub advice: String,
-    pub tree: BlockNodeData<Native>,
+    pub tree: BlockNode<Native>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct BlockingGraph<Native> {
-    pub chains: Vec<BlockingChainData<Native>>,
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct Blocking<Native> {
+    /// Biggest chain first.
+    pub chains: Vec<BlockingChain<Native>>,
+    /// Distinct session identities waiting on another session, across all chains.
     pub waiting: u32,
 }
 
@@ -200,9 +223,14 @@ pub fn analyze_graph_in<Native: Clone, C: BlockingClassifier + ?Sized>(
     sessions: &[Session],
     locks: &[LockWait<Native>],
     unqualified_owner_ids: &[String],
-) -> Option<BlockingGraph<Native>> {
-    let contexts = qualified_contexts(sessions, unqualified_owner_ids);
-    let lock_of: HashMap<&str, &LockWait<Native>> = locks.iter().map(|l| (l.session.as_str(), l)).collect();
+) -> Option<Blocking<Native>> {
+    let mut contexts = unique_by_session(sessions.iter().map(|row| (row.id.as_str(), row)));
+    for id in unqualified_owner_ids {
+        contexts.remove(id.as_str());
+    }
+    // A lock is independent evidence. Ambiguous resources lose only the object
+    // and lock details, never the observed wait edges or a qualified session.
+    let lock_of = unique_by_session(locks.iter().map(|lock| (lock.session.as_str(), lock)));
     let mut children: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for s in sessions {
         if let Some(blocker) = s.blocked_by.as_deref().filter(|b| *b != s.id) {
@@ -217,7 +245,7 @@ pub fn build_graph_in<'a, Native: Clone, C: BlockingClassifier + ?Sized>(
     children: &BTreeMap<&'a str, BTreeSet<&'a str>>,
     contexts: &HashMap<&str, &Session>,
     lock_of: &HashMap<&str, &LockWait<Native>>,
-) -> Option<BlockingGraph<Native>> {
+) -> Option<Blocking<Native>> {
     let has_parent = children.values().flat_map(|children| children.iter().copied()).collect::<BTreeSet<_>>();
     if children.is_empty() {
         return None;
@@ -237,7 +265,7 @@ pub fn build_graph_in<'a, Native: Clone, C: BlockingClassifier + ?Sized>(
         }
     }
 
-    let mut chains: Vec<BlockingChainData<Native>> = heads
+    let mut chains: Vec<BlockingChain<Native>> = heads
         .into_iter()
         .map(|head| {
             let mut seen = BTreeSet::new();
@@ -254,19 +282,15 @@ pub fn build_graph_in<'a, Native: Clone, C: BlockingClassifier + ?Sized>(
         .map(|node| node.key.as_str())
         .collect::<BTreeSet<_>>()
         .len() as u32;
-    Some(BlockingGraph { chains, waiting })
+    Some(Blocking { chains, waiting })
 }
 
-fn qualified_contexts<'a>(sessions: &'a [Session], unqualified_owner_ids: &[String]) -> HashMap<&'a str, &'a Session> {
+fn unique_by_session<'a, Row>(rows: impl Iterator<Item = (&'a str, &'a Row)>) -> HashMap<&'a str, &'a Row> {
     let mut unique = HashMap::new();
-    for session in sessions {
-        unique.entry(session.id.as_str()).and_modify(|context| *context = None).or_insert(Some(session));
+    for (id, row) in rows {
+        unique.entry(id).and_modify(|entry| *entry = None).or_insert(Some(row));
     }
-    unique
-        .into_iter()
-        .filter(|(id, _)| !unqualified_owner_ids.iter().any(|unqualified| unqualified.as_str() == *id))
-        .filter_map(|(id, context)| context.map(|session| (id, session)))
-        .collect()
+    unique.into_iter().filter_map(|(id, row)| row.map(|value| (id, value))).collect()
 }
 
 fn collect<'a>(id: &'a str, children: &BTreeMap<&'a str, BTreeSet<&'a str>>, placed: &mut BTreeSet<&'a str>) {
@@ -288,7 +312,7 @@ fn node<'a, Native: Clone, C: BlockingClassifier + ?Sized>(
     seen: &mut BTreeSet<&'a str>,
     ancestors: &mut BTreeSet<&'a str>,
     head: bool,
-) -> BlockNodeData<Native> {
+) -> BlockNode<Native> {
     let children_nodes = if seen.insert(id) {
         ancestors.insert(id);
         let kids =
@@ -314,7 +338,7 @@ fn node<'a, Native: Clone, C: BlockingClassifier + ?Sized>(
         };
         lock_phrase_in(classifier, wait_type, lock.as_ref())
     };
-    BlockNodeData {
+    BlockNode {
         key: id.to_string(),
         session: id.to_string(),
         owner: None,
@@ -325,7 +349,7 @@ fn node<'a, Native: Clone, C: BlockingClassifier + ?Sized>(
     }
 }
 
-fn descendants<Native>(node: &BlockNodeData<Native>) -> Vec<&BlockNodeData<Native>> {
+fn descendants<Native>(node: &BlockNode<Native>) -> Vec<&BlockNode<Native>> {
     let mut out = Vec::new();
     for child in &node.children {
         out.push(child);
@@ -334,7 +358,7 @@ fn descendants<Native>(node: &BlockNodeData<Native>) -> Vec<&BlockNodeData<Nativ
     out
 }
 
-fn most_common<T: Clone + Ord>(items: impl Iterator<Item = T>) -> Option<T> {
+fn most_common<T: Ord>(items: impl Iterator<Item = T>) -> Option<T> {
     let mut counts: BTreeMap<T, usize> = BTreeMap::new();
     for item in items {
         *counts.entry(item).or_default() += 1;
@@ -412,11 +436,22 @@ pub fn lock_phrase_in<Native, C: BlockingClassifier + ?Sized>(
     }
 }
 
+/// Link the most common resource to its recorded waiter. The most common wait
+/// is an independent aggregate and may describe another child entirely.
+fn lock_witness<Native>(direct: &[BlockNode<Native>]) -> Option<&BlockNode<Native>> {
+    let (object, mode, resource) = most_common(
+        direct.iter().filter_map(|node| node.lock.as_ref()).map(|lock| (&lock.object, &lock.mode, &lock.resource)),
+    )?;
+    direct.iter().find(|node| {
+        node.lock.as_ref().is_some_and(|lock| (&lock.object, &lock.mode, &lock.resource) == (object, mode, resource))
+    })
+}
+
 pub fn build_chain_in<Native: Clone, C: BlockingClassifier + ?Sized>(
     classifier: &C,
     head: &str,
-    tree: BlockNodeData<Native>,
-) -> BlockingChainData<Native> {
+    tree: BlockNode<Native>,
+) -> BlockingChain<Native> {
     let session = tree.context.as_ref();
     let kind = head_kind(classifier, session);
     let all = descendants(&tree);
@@ -430,22 +465,18 @@ pub fn build_chain_in<Native: Clone, C: BlockingClassifier + ?Sized>(
     } else {
         most_common(tree.children.iter().filter_map(|n| n.context.as_ref().and_then(|s| s.wait.clone())))
     };
-    let lock = most_common(
-        tree.children
-            .iter()
-            .filter_map(|n| n.lock.as_ref())
-            .map(|l| (l.object.clone(), l.mode.clone(), l.resource.clone())),
-    )
-    .and_then(|(object, mode, resource)| {
-        tree.children
-            .iter()
-            .filter_map(|n| n.lock.as_ref())
-            .find(|l| (&l.object, &l.mode, &l.resource) == (&object, &mode, &resource))
-            .cloned()
-    });
+    let witness = lock_witness(&tree.children);
+    let lock = witness.and_then(|node| node.lock.clone());
+    let lock_wait = match witness {
+        Some(node) if classifier.session_wait_reports_lock_type() => {
+            node.context.as_ref().and_then(|session| session.wait.as_deref())
+        }
+        Some(_) => None,
+        None => wait_type.as_deref(),
+    };
     let head_ms = session.and_then(|s| s.elapsed_ms);
     let transaction_ms = session.and_then(|s| s.transaction_ms);
-    let behind = match lock_phrase_in(classifier, wait_type.as_deref(), lock.as_ref()) {
+    let behind = match lock_phrase_in(classifier, lock_wait, lock.as_ref()) {
         Some(lock) => t!("core.blocking.behind_on", n = waiters, count = waiters.to_string(), lock = lock),
         None => t!("core.blocking.behind", n = waiters, count = waiters.to_string()),
     };
@@ -483,7 +514,7 @@ pub fn build_chain_in<Native: Clone, C: BlockingClassifier + ?Sized>(
         HeadKind::Unknown => t!("core.blocking.headline.unknown", head = head, behind = behind),
     };
     let advice = advice(classifier, kind, head, wait_type.as_deref());
-    BlockingChainData {
+    BlockingChain {
         head: head.to_string(),
         head_kind: kind,
         head_ms,
@@ -602,6 +633,49 @@ mod tests {
             sql: None,
             maintenance: None,
         }
+    }
+
+    fn table_lock(waiter: &str, object: &str) -> LockWait<()> {
+        LockWait {
+            session: waiter.into(),
+            mode: Some("CUSTOM_WRITE".into()),
+            resource: Some("TABLE".into()),
+            object: Some(object.into()),
+            index: None,
+            native: None,
+        }
+    }
+
+    #[test]
+    fn ambiguous_waiter_locks_cannot_choose_an_object_by_input_order() {
+        let sessions = [session("1", "busy", None, None), session("2", "waiting", Some("1"), Some("CUSTOM_READ_LOCK"))];
+        let mut locks = [table_lock("2", "shop.orders"), table_lock("2", "shop.users")];
+        let expected = analyze_graph_in::<(), _>(&SeventhEngineClassifier, &sessions, &[], &[]).unwrap();
+        for _ in 0..2 {
+            let graph = analyze_graph_in(&SeventhEngineClassifier, &sessions, &locks, &[]).unwrap();
+            assert_eq!(graph, expected);
+            locks.reverse();
+        }
+        let one = analyze_graph_in(&SeventhEngineClassifier, &sessions, &locks[..1], &["2".into()]).unwrap();
+        assert_eq!(one.chains[0].lock.as_ref(), Some(&locks[0]));
+        assert!(one.chains[0].tree.children[0].context.is_none());
+    }
+
+    #[test]
+    fn the_blocking_headline_pairs_an_object_only_with_its_own_waiter() {
+        let sessions = [
+            session("1", "busy", None, None),
+            session("2", "waiting", Some("1"), Some("CUSTOM_READ_LOCK")),
+            session("3", "waiting", Some("1"), Some("CUSTOM_READ_LOCK")),
+            session("4", "waiting", Some("1"), Some("OTHER_WAIT")),
+        ];
+        let graph =
+            analyze_graph_in(&SeventhEngineClassifier, &sessions, &[table_lock("4", "shop.orders")], &[]).unwrap();
+        let chain = &graph.chains[0];
+        assert_eq!(chain.wait_type.as_deref(), Some("CUSTOM_READ_LOCK"));
+        assert_eq!(chain.lock.as_ref().unwrap().session, "4");
+        assert!(chain.headline.contains("an exclusive table lock on shop.orders"), "{}", chain.headline);
+        assert!(chain.advice.contains("Enable snapshot readers on the custom engine."));
     }
 
     #[test]

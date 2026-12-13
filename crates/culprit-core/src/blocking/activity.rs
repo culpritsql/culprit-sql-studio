@@ -1,6 +1,6 @@
 //! All native owner edges feed the existing graph, without a first-request/session representative.
 
-use super::{BTreeMap, BTreeSet, BlockNode, Blocking, LockWait, Session, chain_in, format, graph_in, t};
+use super::{BTreeMap, BTreeSet, BlockNode, Blocking, LockWait, Session, format, t};
 use crate::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::{
@@ -8,6 +8,7 @@ use culprit_model::{
     error_detail::CollectionStop,
     plan::{DefinitionPayload, digest},
 };
+use culprit_protocol::blocking::{build_chain_in, build_graph_in};
 use culprit_protocol::{ActivityWaitOwner, TransactionWaitOwner};
 
 pub fn analyze_activity_in(
@@ -59,13 +60,13 @@ fn analyze_activity_with_profile(
     }
     let contexts = sessions.iter().map(|(key, session)| (*key, session)).collect();
     let lock_of = locks.iter().map(|(key, lock)| (*key, lock)).collect();
-    let Some(mut blocking) = graph_in(profile, &children, &contexts, &lock_of) else {
+    let Some(mut blocking) = build_graph_in(profile, &children, &contexts, &lock_of) else {
         return Ok(None);
     };
     for value in &mut blocking.chains {
         decorate(&mut value.tree, &owners);
         let head = value.tree.session.clone();
-        *value = chain_in(profile, &head, value.tree.clone());
+        *value = build_chain_in(profile, &head, value.tree.clone());
         if let Some(ActivityWaitOwner::Transaction { owner, .. }) = &value.tree.owner {
             value.headline = if *owner == TransactionWaitOwner::Prepared {
                 t!(

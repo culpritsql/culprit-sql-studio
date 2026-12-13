@@ -1,7 +1,7 @@
 //! Blocking chains: who holds the locks everyone else waits for, why, and what to do about it. A pure function of the
 //! sessions Live already reads plus the lock each waiter wants, so Live, the CLI and MCP tell the same story.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -22,117 +22,9 @@ pub use output_retention::{
 
 pub type LockWait = culprit_protocol::activity::LockWait<NativeLockEvidence>;
 
-use culprit_protocol::blocking::HeadKind;
-
-/// One blocked session (or the head) and who waits behind it.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct BlockNode {
-    /// Stable graph identity for algorithms and consumer keys. `session` is display data and is not unique across
-    /// unresolved/known generations or session/transaction owner roles in one retained frame.
-    pub key: String,
-    pub session: String,
-    /// Native session/transaction relationship when this graph comes from a typed retained Activity frame.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub owner: Option<culprit_protocol::ActivityWaitOwner>,
-    /// The captured session context qualified for this node. Hidden, repeated or known-unqualified identities
-    /// retain their topology without borrowing SQL, client details or action eligibility from an independent row.
-    pub context: Option<Session>,
-    /// The lock this session waits for; `None` for the head.
-    pub lock: Option<LockWait>,
-    /// That lock in words: "an update lock on shop.orders".
-    pub waits_for: Option<String>,
-    pub children: Vec<BlockNode>,
-}
-
-/// Everyone waiting, directly or through others, on one head blocker.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct BlockingChain {
-    pub head: String,
-    pub head_kind: HeadKind,
-    /// How long the head has been idle (idle heads) or running (running heads).
-    pub head_ms: Option<f64>,
-    /// Age of the head's open transaction.
-    pub transaction_ms: Option<f64>,
-    /// Distinct session identities waiting behind the head, directly or through others.
-    pub waiters: u32,
-    pub longest_wait_ms: Option<f64>,
-    /// The wait most of the head's direct waiters report, e.g. `LCK_M_X` or `Lock: transactionid`.
-    pub wait_type: Option<String>,
-    /// The lock most of the head's direct waiters want.
-    pub lock: Option<LockWait>,
-    /// One sentence: who, for how long, how many wait, on what.
-    pub headline: String,
-    /// What this kind of head usually means and what to do, in plain language.
-    pub advice: String,
-    pub tree: BlockNode,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct Blocking {
-    /// Biggest chain first.
-    pub chains: Vec<BlockingChain>,
-    /// Distinct session identities waiting on another session, across all chains.
-    pub waiting: u32,
-}
-
-impl From<culprit_protocol::blocking::BlockNodeData<NativeLockEvidence>> for BlockNode {
-    fn from(node: culprit_protocol::blocking::BlockNodeData<NativeLockEvidence>) -> Self {
-        Self {
-            key: node.key,
-            session: node.session,
-            owner: node.owner,
-            context: node.context,
-            lock: node.lock,
-            waits_for: node.waits_for,
-            children: node.children.into_iter().map(Self::from).collect(),
-        }
-    }
-}
-
-impl From<BlockNode> for culprit_protocol::blocking::BlockNodeData<NativeLockEvidence> {
-    fn from(node: BlockNode) -> Self {
-        Self {
-            key: node.key,
-            session: node.session,
-            owner: node.owner,
-            context: node.context,
-            lock: node.lock,
-            waits_for: node.waits_for,
-            children: node.children.into_iter().map(Self::from).collect(),
-        }
-    }
-}
-
-impl From<culprit_protocol::blocking::BlockingChainData<NativeLockEvidence>> for BlockingChain {
-    fn from(chain: culprit_protocol::blocking::BlockingChainData<NativeLockEvidence>) -> Self {
-        Self {
-            head: chain.head,
-            head_kind: chain.head_kind,
-            head_ms: chain.head_ms,
-            transaction_ms: chain.transaction_ms,
-            waiters: chain.waiters,
-            longest_wait_ms: chain.longest_wait_ms,
-            wait_type: chain.wait_type,
-            lock: chain.lock,
-            headline: chain.headline,
-            advice: chain.advice,
-            tree: chain.tree.into(),
-        }
-    }
-}
-
-impl From<culprit_protocol::blocking::BlockingGraph<NativeLockEvidence>> for Blocking {
-    fn from(graph: culprit_protocol::blocking::BlockingGraph<NativeLockEvidence>) -> Self {
-        Self { chains: graph.chains.into_iter().map(BlockingChain::from).collect(), waiting: graph.waiting }
-    }
-}
+pub type BlockNode = culprit_protocol::blocking::BlockNode<NativeLockEvidence>;
+pub type BlockingChain = culprit_protocol::blocking::BlockingChain<NativeLockEvidence>;
+pub type Blocking = culprit_protocol::blocking::Blocking<NativeLockEvidence>;
 
 pub fn analyze_in(
     profile: &culprit_model::Profile,
@@ -140,38 +32,7 @@ pub fn analyze_in(
     locks: &[LockWait],
     unqualified_owner_ids: &[String],
 ) -> Option<Blocking> {
-    culprit_protocol::blocking::analyze_graph_in(profile, sessions, locks, unqualified_owner_ids).map(Blocking::from)
-}
-
-fn graph_in<'a>(
-    profile: &culprit_model::Profile,
-    children: &BTreeMap<&'a str, BTreeSet<&'a str>>,
-    contexts: &HashMap<&str, &Session>,
-    lock_of: &HashMap<&str, &LockWait>,
-) -> Option<Blocking> {
-    culprit_protocol::blocking::build_graph_in(profile, children, contexts, lock_of).map(Blocking::from)
-}
-
-/// Plain-language lock description classified by the owning engine profile.
-pub fn lock_kind_in(
-    profile: &culprit_model::Profile,
-    wait_type: Option<&str>,
-    lock: Option<&LockWait>,
-) -> Option<String> {
-    culprit_protocol::blocking::lock_kind_in(profile, wait_type, lock)
-}
-
-/// Plain-language lock phrase combining the classified lock kind with the locked object, when known.
-pub fn lock_phrase_in(
-    profile: &culprit_model::Profile,
-    wait_type: Option<&str>,
-    lock: Option<&LockWait>,
-) -> Option<String> {
-    culprit_protocol::blocking::lock_phrase_in(profile, wait_type, lock)
-}
-
-fn chain_in(profile: &culprit_model::Profile, head: &str, tree: BlockNode) -> BlockingChain {
-    culprit_protocol::blocking::build_chain_in(profile, head, tree.into()).into()
+    culprit_protocol::blocking::analyze_graph_in(profile, sessions, locks, unqualified_owner_ids)
 }
 
 #[cfg(test)]
