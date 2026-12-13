@@ -88,8 +88,7 @@ fn exact_repeated_claims_remain_valid_but_unknown_attestation_and_cancellation_d
 fn exact_shared_row_byte_boundary_is_paid_once_and_cannot_be_renewed_for_another_original() {
     let budget = CompletedCaptureBudget { max_rows: 7, max_bytes: 100, timeout: Duration::from_secs(5) };
     let mut allowance = OriginalReadAllowance::new(budget, Instant::now()).unwrap();
-    let original =
-        CompletedOriginal { evidence: super::super::CapturedScanEvidence::Multiple(vec![]), rows: 7, bytes: 100 };
+    let original = CompletedOriginal { evidence: CapturedScanEvidence::batch(vec![]), rows: 7, bytes: 100 };
     allowance.charge(&original).unwrap();
     assert_eq!((allowance.rows, allowance.bytes), (0, 0));
     assert!(allowance.charge(&original).is_err());
