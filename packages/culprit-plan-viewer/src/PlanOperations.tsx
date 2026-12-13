@@ -132,6 +132,9 @@ export function PlanOperations({
       (c.key !== "runs" || hasRuns) &&
       (c.key !== "issues" || hasIssues),
   );
+  const sortBy = (key: SortKey) => {
+    setSort((current) => ({ key, desc: current.key === key ? !current.desc : true }));
+  };
   const move = (delta: number) => {
     const index = visible.findIndex((r) => r.node.id === selectedId);
     const next = visible[Math.min(visible.length - 1, Math.max(0, index + delta))];
@@ -176,10 +179,11 @@ export function PlanOperations({
                   className={`r sortable col-${c.key}`}
                   title={c.title()}
                   aria-sort={sort.key === c.key ? (sort.desc ? "descending" : "ascending") : "none"}
-                  onClick={() => setSort((s) => (s.key === c.key ? { key: c.key, desc: !s.desc } : { key: c.key, desc: true }))}
                 >
-                  {c.key === "read" && plan.kind !== "actual" ? t("ui.plan_operations.column.est_read") : c.label()}
-                  {sort.key === c.key && (sort.desc ? <ArrowDown size={11} /> : <ArrowUp size={11} />)}
+                  <button type="button" onClick={() => sortBy(c.key)}>
+                    {c.key === "read" && plan.kind !== "actual" ? t("ui.plan_operations.column.est_read") : c.label()}
+                    {sort.key === c.key && (sort.desc ? <ArrowDown aria-hidden size={11} /> : <ArrowUp aria-hidden size={11} />)}
+                  </button>
                 </th>
               ))}
             </tr>
