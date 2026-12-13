@@ -19,7 +19,6 @@ pub(in crate::redact) use culprit_protocol::redact::{redact_partition, redact_re
 
 mod catalog;
 mod connection_outcomes;
-mod labels;
 mod maintenance_progress;
 mod page_server_reads;
 mod plan;

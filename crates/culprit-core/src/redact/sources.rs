@@ -1,7 +1,7 @@
 //! Open provider source labels are data. Only registered terminology is public.
 //! A single projection keeps each coverage outcome joined to its notes and retained rows.
-use super::labels::DetachedLabels;
 use crate::Observation;
+use culprit_model::redact::DetachedLabels;
 use culprit_model::{CollectorNote, EngineId, coverage::SourceOutcome};
 use culprit_model::{SensitiveKind, SourceId, StampLookup};
 
@@ -36,10 +36,10 @@ impl<'a, 's> SourceLabels<'a, 's> {
         &mut self,
         project: impl FnOnce(&mut Self) -> culprit_model::error::Result<T>,
     ) -> culprit_model::error::Result<T> {
-        let start = self.detached.len();
+        let start = self.detached.checkpoint();
         let result = project(self);
         if result.is_err() {
-            self.detached.truncate(start);
+            self.detached.rollback(start);
         }
         result
     }
