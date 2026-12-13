@@ -86,26 +86,58 @@ fn column_operand(raw: &str) -> Option<String> {
     parts.into_iter().last()
 }
 
-pub fn is_literal(word: &str) -> bool {
-    let word = word.trim();
-    if word.parse::<f64>().is_ok() && !word.chars().any(char::is_whitespace) {
-        return true;
-    }
-    let quoted = word.strip_prefix(['n', 'N']).filter(|rest| rest.starts_with('\'')).unwrap_or(word);
-    quoted.starts_with('\'') && quoted_end(quoted.as_bytes(), 0, b'\'', false) == Ok(quoted.len())
+/// Normalize a decimal coefficient and its power of ten without rounding or expanding exponents.
+/// A string's case and spacing are evidence. The national prefix is independent of its contents.
+#[derive(PartialEq, Eq)]
+enum Literal<'a> {
+    Quoted(&'a str),
+    Decimal { negative: bool, digits: String, exponent: i64 },
 }
 
-/// Numeric equivalence and the string comparison used by the index advisor, without guessing parameters.
-pub fn same_literal(a: &str, b: &str) -> bool {
-    let plain = |v: &str| {
-        let v = strip_outer_parens(v);
-        v.strip_prefix(['n', 'N']).filter(|rest| rest.starts_with('\'')).unwrap_or(v).to_ascii_lowercase()
-    };
-    let (a, b) = (plain(a), plain(b));
-    match (a.parse::<f64>(), b.parse::<f64>()) {
-        (Ok(x), Ok(y)) => x == y,
-        _ => !a.is_empty() && a == b,
+impl<'a> Literal<'a> {
+    fn parse(value: &'a str) -> Option<Self> {
+        let value = value.trim();
+        let quoted = value.strip_prefix(['n', 'N']).filter(|rest| rest.starts_with('\'')).unwrap_or(value);
+        if quoted.starts_with('\'') {
+            return (quoted_end(quoted.as_bytes(), 0, b'\'', false) == Ok(quoted.len()))
+                .then_some(Self::Quoted(quoted));
+        }
+        Self::decimal(value)
     }
+
+    fn decimal(value: &str) -> Option<Self> {
+        let negative = value.starts_with('-');
+        let unsigned = value.strip_prefix(['+', '-']).unwrap_or(value);
+        let (mantissa, exponent) = match unsigned.split_once(['e', 'E']) {
+            Some((mantissa, power)) => (mantissa, power.parse::<i64>().ok()?),
+            None => (unsigned, 0),
+        };
+        let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+        if (whole.is_empty() && fraction.is_empty())
+            || !whole.bytes().chain(fraction.bytes()).all(|b| b.is_ascii_digit())
+        {
+            return None;
+        }
+        let mut digits: String = whole.chars().chain(fraction.chars()).skip_while(|c| *c == '0').collect();
+        if digits.is_empty() {
+            return Some(Self::Decimal { negative: false, digits, exponent: 0 });
+        }
+        let significant = digits.trim_end_matches('0').len();
+        let trailing = i64::try_from(digits.len() - significant).ok()?;
+        let scale = i64::try_from(fraction.len()).ok()?;
+        digits.truncate(significant);
+        let exponent = exponent.checked_add(trailing - scale)?;
+        Some(Self::Decimal { negative, digits, exponent })
+    }
+}
+
+pub fn is_literal(word: &str) -> bool {
+    Literal::parse(word).is_some()
+}
+
+pub fn same_literal(a: &str, b: &str) -> bool {
+    let Some(left) = Literal::parse(strip_outer_parens(a)) else { return false };
+    Literal::parse(strip_outer_parens(b)).is_some_and(|right| left == right)
 }
 
 /// Parameter and literal classification belongs to the requesting engine.
