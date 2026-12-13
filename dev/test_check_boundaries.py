@@ -4999,7 +4999,18 @@ class SemanticBoundaryTests(unittest.TestCase):
             paths[1].write_text("match requested { SnapshotDataset::Example => Err(unsupported()) }")
             with self.assertRaisesRegex(RuntimeError, "Example needs two provider owners"):
                 BOUNDARIES.verify_dataset_owners(root)
-            paths[1].write_text("TelemetryCollection::Snapshot(SnapshotDataset::Example)")
+            emission = "TelemetryCollection::Snapshot(SnapshotDataset::Example)"
+            for inactive in (
+                f"/* {emission} */", f'const LABEL: &str = r#"{emission}"#;',
+                f"#[cfg(test)] fn fixture() {{ {emission} }}",
+                f'#[cfg(feature = "native-test-support")] fn fixture() {{ {emission} }}',
+                f'const LINK: &str = "https://example"; {emission}',
+            ):
+                with self.subTest(inactive=inactive):
+                    paths[1].write_text(inactive)
+                    with self.assertRaisesRegex(RuntimeError, "Example needs two provider owners"):
+                        BOUNDARIES.verify_dataset_owners(root)
+            paths[1].write_text(emission)
             BOUNDARIES.verify_dataset_owners(root)
             paths[1].write_text("const DATASET: SnapshotDataset = SnapshotDataset::Example;")
             with self.assertRaisesRegex(RuntimeError, "Example needs two provider owners"):

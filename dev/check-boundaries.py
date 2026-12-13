@@ -1746,11 +1746,16 @@ def verify_dataset_owners(root, rust=None):
         for name in registered_capture_datasets(root, engine, provider_files, rust) & portable:
             owners[name].add(engine)
         for path in provider_files:
-            # This is a minimum. Giving a provider credit for a suffix discarded by the original
-            # rule could turn a one-owner rejection into a pass. Keep its exact evidence text.
-            for name in DATASET_EMISSION.findall(re.sub(r"//[^\n]*", "", rust.read(path).raw)):
-                if name in owners:
-                    owners[name].add(engine)
+            # Count only live selectors. Keep the historical line cutoff as a second
+            # constraint so a previously discarded suffix cannot supply the missing owner.
+            source = rust.read(path)
+            evidence = re.sub(r"//[^\n]*", lambda m: " " * len(m[0]), source.raw)
+            claimed = [m for m in DATASET_EMISSION.finditer(evidence) if m[1] in owners]
+            if claimed:
+                syntax = mask_tokens(without_doc_attributes(source.code), literals=True)
+                for match in claimed:
+                    if syntax[match.start(1):match.end(1)] == match[1]:
+                        owners[match[1]].add(engine)
     for name, engines in sorted(owners.items()):
         if len(engines) < 2:
             raise RuntimeError(f"shared SnapshotDataset::{name} needs two provider owners, found {sorted(engines)}")
