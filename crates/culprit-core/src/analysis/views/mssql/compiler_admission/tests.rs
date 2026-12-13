@@ -1,6 +1,5 @@
-use super::{CompilerAdmissionSnapshot, SourceOutcome, explain};
 use crate::telemetry::*;
-use culprit_model::coverage::SourceState;
+use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::{DatabaseIdentity, MeasurementScope, format, t};
 use culprit_model::{
     identity::NativeIdentity,
@@ -71,7 +70,7 @@ fn waiter() -> crate::Observation {
 #[test]
 fn raw_shared_counts_remain_exact_independent_gate_context_without_a_memory_total_or_owner_claim() {
     let raw = snapshot();
-    let report = explain(&raw, None).unwrap();
+    let report = raw.explain(None).unwrap();
     assert_eq!(report.gateways.len(), 2);
     assert!(report.waiters.is_empty());
     assert_eq!(report.gateways[0].observation_key, raw.observations[0].key);
@@ -107,7 +106,7 @@ fn an_exact_affected_request_is_retained_with_partial_source_coverage_and_never_
         state: SourceState::Partial,
         reason: Some(culprit_model::LocalizedText::raw("synthetic partial native read")),
     };
-    let report = explain(&raw, Some(&source)).unwrap();
+    let report = raw.explain(Some(&source)).unwrap();
     assert_eq!(report.source_state, Some(SourceState::Partial));
     assert_eq!(report.waiters.len(), 1);
     assert_eq!(report.waiters[0].observation_key, raw.observations[0].key);
@@ -120,16 +119,48 @@ fn an_exact_affected_request_is_retained_with_partial_source_coverage_and_never_
 }
 
 #[test]
+fn a_compiler_report_cannot_borrow_a_foreign_clock_or_an_unrelated_empty_source() {
+    let mut raw = snapshot();
+    let context = NativeReadContext {
+        target: DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::POSTGRES,
+            "app",
+            "synthetic.invalid",
+            5432,
+            None,
+        )
+        .into(),
+        partition: SourcePartition::Target,
+        observed_from: "2020-01-01T00:00:00Z".into(),
+        observed_until: "2020-01-01T00:00:01Z".into(),
+        database_writable: None,
+    };
+    assert!(context.is_valid());
+    raw.context = Some(context);
+    assert!(raw.explain(None).is_err());
+    raw.context = None;
+    raw.observations.clear();
+    let mut coverage = SourceOutcome {
+        source: culprit_model::SourceId::parse(&raw.source).unwrap(),
+        state: SourceState::Empty,
+        reason: None,
+    };
+    assert!(raw.explain(Some(&coverage)).is_ok());
+    coverage.source = culprit_model::SourceId::parse(crate::source_id::TASK_SPACE).unwrap();
+    assert!(raw.explain(Some(&coverage)).is_err());
+}
+
+#[test]
 fn invalid_schema_or_source_outcomes_withhold_the_explanation_but_not_the_original_facts() {
     let original = snapshot();
     for state in [SourceState::Empty, SourceState::Unavailable, SourceState::NotApplicable] {
         let source =
             SourceOutcome { source: culprit_model::SourceId::parse(&original.source).unwrap(), state, reason: None };
-        assert!(explain(&original, Some(&source)).is_err());
+        assert!(original.explain(Some(&source)).is_err());
     }
     let mut invalid = original.clone();
     invalid.observations.push(invalid.observations[0].clone());
-    assert!(explain(&invalid, None).is_err());
+    assert!(invalid.explain(None).is_err());
     assert_eq!(original.observations.len(), 2);
     assert!(original.context.is_none());
 }
