@@ -2,8 +2,8 @@
 
 use super::{
     Category, CheckInfo, Finding, LockHolder, QueryStat, check_query_plan, find_lock_holder_in, first_verb,
-    heavy_share, index_work_is_material, inserts_repeatable_key, is_monitoring_query_for_check, is_monitoring_query_in,
-    main_statement, names_table, query_handle, query_handle_of, since_phrase_in, squeeze, t, write_targets_with,
+    heavy_share, index_work_is_material, is_monitoring_query_for_check, is_monitoring_query_in, main_statement,
+    query_handle, query_handle_of, since_phrase_in, squeeze, t,
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::{
@@ -12,9 +12,7 @@ use crate::{
 };
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_check_kit::{Contributed, Scan};
-use culprit_checks::heavy_query::{
-    self as portable, HeavyDiagnosis, Observations, QueryProof, RewriteCatalog, TriggerEvent,
-};
+use culprit_checks::heavy_query::{self as portable, HeavyDiagnosis, Observations, QueryProof, RewriteCatalog};
 use culprit_model::{
     ReadUnit,
     engine_access::{CheckPlans, EngineAccess},
@@ -102,7 +100,6 @@ impl Readings<'_> {
             statistics_maintenance: statistics_maintenance_table(&query.text).is_some(),
             session_statement: culprit_model::sql::is_session_statement(&query.text),
             counter: super::chatty_query::counter_kind(query, profile),
-            triggers: (kind == StatementKind::Write).then(|| target_table_triggers(snapshot, query, profile)).flatten(),
             ..Default::default()
         };
         if let Some(input) = plan {
@@ -111,20 +108,6 @@ impl Readings<'_> {
             proof.key_lookups =
                 crate::analysis::plan_advice::working_lookup(snapshot, query, input, engine, self.policies);
             proof.material_index_work = index_work_is_material(snapshot, &[query]);
-        }
-        if kind == StatementKind::Write {
-            let targets = write_targets_with(query, plan.map(PlanInput::wire), || engine.grammar());
-            if let Some(table) = targets
-                .into_iter()
-                .find_map(|name| snapshot.tables.iter().find(|table| names_table(&name, &table.schema, &table.name)))
-            {
-                proof.repeats_insert_key = verb == Some("insert") && inserts_repeatable_key(snapshot, query, table);
-                proof.unused_indexes = snapshot
-                    .indexes_on(&table.schema, &table.name)
-                    .filter(|index| crate::analysis::indexes::is_unused_in(snapshot, index, profile))
-                    .map(|index| index.name.clone())
-                    .collect();
-            }
         }
         proof
     }
@@ -136,6 +119,12 @@ impl Observations for Readings<'_> {
     }
     fn lock_holder(&self, position: usize) -> LockHolder {
         find_lock_holder_in(self.snapshot, &self.snapshot.queries()[position], None, self.access.profile())
+    }
+    fn unused_index(&self, position: usize) -> bool {
+        self.snapshot
+            .indexes
+            .get(position)
+            .is_some_and(|index| crate::analysis::indexes::is_unused_in(self.snapshot, index, self.access.profile()))
     }
     fn index_epoch(&self) -> String {
         since_phrase_in(self.snapshot, self.access)
@@ -230,32 +219,4 @@ pub(crate) fn late_filter_rewrite_in(
 #[cfg(test)]
 pub(crate) fn slow_log_only(snapshot: &Snapshot) -> bool {
     snapshot.workload.as_ref().is_some_and(|w| w.kind() == Some(culprit_model::WorkloadKind::SlowLog))
-}
-
-fn target_table_triggers(
-    snapshot: &Snapshot,
-    q: &QueryStat,
-    profile: &culprit_model::Profile,
-) -> Option<(String, TriggerEvent, Vec<String>)> {
-    let verb = first_verb(main_statement(&q.text)).map(|(_, v)| v)?;
-    let (wanted, event): (&[char], TriggerEvent) = match verb {
-        "insert" => (&['I'], TriggerEvent::Insert),
-        "update" => (&['U'], TriggerEvent::Update),
-        "delete" => (&['D'], TriggerEvent::Delete),
-        "merge" | "replace" => (&['I', 'U', 'D'], TriggerEvent::Write),
-        _ => return None,
-    };
-    let target = culprit_model::sql::tables_in_for_grammar(&q.text, profile.grammar()).into_iter().next()?;
-    let leaf = target.rsplit('.').next().unwrap_or(&target);
-    let table = snapshot.tables.iter().find(|t| t.name.eq_ignore_ascii_case(leaf))?;
-    let storage = table.storage.as_ref()?;
-    let mut names: Vec<String> = storage
-        .parsed_options()
-        .triggers()
-        .filter(|(_, events)| events.is_empty() || wanted.iter().any(|w| events.contains(*w)))
-        .map(|(name, _)| name.to_string())
-        .collect();
-    names.sort();
-    names.dedup();
-    (!names.is_empty()).then_some((table.name.clone(), event, names))
 }

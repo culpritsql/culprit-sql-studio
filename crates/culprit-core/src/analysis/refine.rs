@@ -232,21 +232,6 @@ fn query_quiet<'q>(snapshot: &Snapshot, q: &'q QueryStat) -> Option<(f64, &'q st
     evidence::shared_silence(workload, &[q], complete_workload(workload, &snapshot.sources))
 }
 
-pub(crate) fn query_successor_in<'a>(
-    snapshot: &'a Snapshot,
-    q: &QueryStat,
-    profile: &culprit_model::Profile,
-    plans: Option<culprit_model::engine_access::CheckPlans<'_>>,
-) -> Option<&'a QueryStat> {
-    culprit_checks::refine::query_successor_in(
-        &core_snapshot(snapshot, None),
-        q,
-        profile,
-        plans,
-        support::is_monitoring_text,
-    )
-}
-
 pub(crate) fn query_is_history(snapshot: &Snapshot, q: &QueryStat) -> bool {
     let workload = snapshot.workload.as_ref();
     evidence::query_is_history(workload, q, workload.is_some_and(|w| complete_workload(w, &snapshot.sources)))
