@@ -1374,7 +1374,6 @@ mod tests {
     fn advisor_projects_the_entire_query_before_clipping_qualified_names() {
         let roster = culprit_portable_roster::builtin_roster();
         let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
-        let (engine, plans) = crate::reporting::scope(owner, &roster);
         let mut report: Report =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
         let statement = format!(
@@ -1386,7 +1385,7 @@ mod tests {
         assert!(!statement[..240].contains("[private_customer_database]"));
         let query = report.snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "9").unwrap();
         query.text = statement.clone();
-        let advice = culprit_core::analysis::index_advice_in(&report, engine, plans).unwrap();
+        let advice = crate::index_advice_in(&crate::resolve_report(&report, &roster).unwrap());
         let query_text = |advice: &culprit_model::reports::advice::IndexAdvice| {
             advice.candidates.iter().flat_map(|c| &c.queries).find(|q| q.id == "9").unwrap().text.clone()
         };

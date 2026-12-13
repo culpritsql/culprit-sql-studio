@@ -604,13 +604,7 @@ fn statements_unchanged_since_the_first_scan_may_have_stopped_long_before_it() {
             let report: &culprit_core::Report = report;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            culprit_core::analysis::dashboard_in(
-                report,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                culprit_core::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
+            culprit_core::analysis::dashboard_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
         };
         d.tile(culprit_model::reports::dashboard::TileKey::Findings).and_then(|t| t.detail.clone()).expect("a detail")
     };

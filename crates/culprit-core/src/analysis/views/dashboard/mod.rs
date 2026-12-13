@@ -51,21 +51,18 @@ fn operational_tiles(
     )
 }
 
-pub fn dashboard_in(
-    report: &Report,
-    engine: culprit_model::engine_access::EngineAccess,
-    plans: culprit_model::engine_access::CheckPlans<'_>,
-) -> culprit_model::error::Result<Dashboard> {
-    dashboard_with_policies(report, engine, plans, crate::engines::builtin_analysis_policies())
+pub fn dashboard_in(source: &crate::ResolvedReport<'_>) -> Dashboard {
+    dashboard_with_plans(source, source.snapshot().plans())
 }
 
-pub fn dashboard_with_policies(
-    report: &Report,
-    engine: culprit_model::engine_access::EngineAccess,
+fn dashboard_with_plans(
+    source: &crate::ResolvedReport<'_>,
     plans: culprit_model::engine_access::CheckPlans<'_>,
-    policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
-) -> culprit_model::error::Result<Dashboard> {
-    let advice = crate::analysis::advisor::index_advice_in(report, engine, plans)?;
+) -> Dashboard {
+    let report = source.wire();
+    let engine = source.snapshot().access();
+    let policies = source.policies();
+    let advice = super::advisor::index_advice_with(source, plans);
     let owner = engine.resolved();
     let profile = engine.profile();
     let s = &report.snapshot;
@@ -114,7 +111,7 @@ pub fn dashboard_with_policies(
         tiles,
     };
     portable::summarize(&mut d);
-    Ok(d)
+    d
 }
 
 /// Sessions right now: blocking first, then an idle open transaction, then what runs.

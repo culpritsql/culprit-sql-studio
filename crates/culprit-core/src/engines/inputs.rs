@@ -119,11 +119,20 @@ impl<'a> ResolvedSnapshot<'a> {
         self.engine
     }
 
+    pub(crate) fn access(&self) -> culprit_model::engine_access::EngineAccess {
+        culprit_model::engine_access::EngineAccess::admitted(self.engine)
+    }
+
+    pub(crate) fn plans(&self) -> culprit_model::engine_access::CheckPlans<'a> {
+        culprit_model::engine_access::CheckPlans::new(self.roster)
+    }
+
     pub fn server(&self) -> ResolvedServer<'a> {
         ResolvedServer::open(&self.wire.server, self.engine).expect("snapshot admission checked the server owner")
     }
 }
 
+#[derive(Clone, Copy)]
 pub struct ResolvedReport<'a> {
     wire: &'a Report,
     snapshot: ResolvedSnapshot<'a>,

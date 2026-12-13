@@ -64,13 +64,7 @@ fn storage_status_uses_file_identity_instead_of_ids_or_display_text() {
         let report: &culprit_core::Report = &r;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::dashboard_in(
-            report,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        culprit_core::analysis::dashboard_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
     };
     let statuses: Vec<_> = tile(&d, TileKey::Storage).items.iter().map(|item| item.status).collect();
     assert_eq!(
@@ -134,13 +128,7 @@ fn every_engine_gets_every_tile_with_a_takeaway() {
             let report: &culprit_core::Report = &report(name);
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            culprit_core::analysis::dashboard_in(
-                report,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                culprit_core::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
+            culprit_core::analysis::dashboard_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
         };
         assert_eq!(d.tiles.len(), 14, "{name}");
         for t in &d.tiles {
@@ -162,13 +150,7 @@ fn without_query_statistics_the_headline_says_how_to_turn_them_on() {
         let report: &culprit_core::Report = &report("mssql-demo-staging");
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::dashboard_in(
-            report,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        culprit_core::analysis::dashboard_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
     };
     assert_eq!(d.attention.first(), Some(&TileKey::Statistics), "{:?}", d.attention);
     assert_eq!(d.headline, tile(&d, TileKey::Statistics).takeaway);
@@ -181,13 +163,7 @@ fn without_query_statistics_the_statistics_tile_leads_with_the_fix() {
         let report: &culprit_core::Report = &r;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::dashboard_in(
-            report,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        culprit_core::analysis::dashboard_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
     };
     let stats = tile(&d, TileKey::Statistics);
     assert_eq!(stats.status, TileStatus::Bad);
@@ -213,13 +189,7 @@ fn postgres_says_why_there_are_no_waits() {
         let report: &culprit_core::Report = &r;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::dashboard_in(
-            report,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        culprit_core::analysis::dashboard_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
     };
     let waits = tile(&d, TileKey::Waits);
     assert_eq!(waits.status, TileStatus::Unavailable);
@@ -237,13 +207,7 @@ fn top_queries_and_plans_link_to_queries() {
         let report: &culprit_core::Report = &r;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::dashboard_in(
-            report,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        culprit_core::analysis::dashboard_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
     };
     let top = tile(&d, TileKey::TopQueries);
     assert!(
@@ -269,13 +233,7 @@ fn plans_tile_keeps_individual_assessment_notes_in_the_plan() {
         let report: &culprit_core::Report = &r;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::dashboard_in(
-            report,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        culprit_core::analysis::dashboard_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
     };
     let plans = tile(&d, TileKey::Plans);
     assert_eq!(plans.detail.as_deref(), Some("8 current queries have plans. 4 past or one-off queries are excluded."));
@@ -307,13 +265,7 @@ fn findings_count_by_severity_and_show_the_top_three() {
         let report: &culprit_core::Report = &r;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::dashboard_in(
-            report,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        culprit_core::analysis::dashboard_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
     };
     let f = tile(&d, TileKey::Findings);
     // The demo spends about 13 minutes a day running queries: its worst findings are Medium (a minute a day or more,
@@ -355,13 +307,7 @@ fn a_trend_compares_the_last_stretch_with_what_came_before() {
         let report: &culprit_core::Report = &r;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::dashboard_in(
-            report,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        culprit_core::analysis::dashboard_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
     };
     let db = tile(&d, TileKey::DbTime);
     assert_eq!(db.status, TileStatus::Bad);
@@ -386,13 +332,7 @@ fn deadlocks_are_grouped_and_postgres_only_counts_them() {
         let report: &culprit_core::Report = &r;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::dashboard_in(
-            report,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        culprit_core::analysis::dashboard_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
     };
     let t = tile(&d, TileKey::Deadlocks);
     assert_eq!(t.status, TileStatus::Info, "two historical events follow the check's Low assessment");
@@ -420,13 +360,7 @@ fn deadlocks_are_grouped_and_postgres_only_counts_them() {
         let report: &culprit_core::Report = &r;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::dashboard_in(
-            report,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        culprit_core::analysis::dashboard_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
     }
     .tile(TileKey::Deadlocks)
     .cloned()
@@ -450,13 +384,7 @@ fn deadlocks_are_grouped_and_postgres_only_counts_them() {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                         .unwrap();
-                let owner = roster.require(&report.snapshot.server.engine).unwrap();
-                culprit_core::analysis::dashboard_in(
-                    report,
-                    culprit_model::engine_access::EngineAccess::admitted(owner),
-                    culprit_core::CheckEngines::Admitted(&roster).plans(),
-                )
-                .unwrap()
+                culprit_core::analysis::dashboard_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
             },
             TileKey::Deadlocks
         )
@@ -470,12 +398,7 @@ fn postgres_dashboard() -> (Dashboard, &'static culprit_model::Profile) {
     let report = report("pg-demo");
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
     let owner = roster.require(&report.snapshot.server.engine).unwrap();
-    let board = culprit_core::analysis::dashboard_in(
-        &report,
-        culprit_model::engine_access::EngineAccess::admitted(owner),
-        culprit_core::CheckEngines::Admitted(&roster).plans(),
-    )
-    .unwrap();
+    let board = culprit_core::analysis::dashboard_in(&culprit_core::ResolvedReport::resolve(&report, &roster).unwrap());
     (board, owner.spec())
 }
 
@@ -573,13 +496,7 @@ fn mariadb_is_called_mariadb() {
         let report: &culprit_core::Report = &r;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::dashboard_in(
-            report,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        culprit_core::analysis::dashboard_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
     };
     let waits = tile(&d, TileKey::Waits);
     assert_eq!(waits.status, TileStatus::Unavailable);
@@ -625,13 +542,7 @@ fn slow_log_lock_time_is_not_called_where_time_goes() {
         let report: &culprit_core::Report = &r;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::dashboard_in(
-            report,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        culprit_core::analysis::dashboard_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
     };
     let waits = tile(&d, TileKey::Waits);
     assert!(waits.takeaway.starts_with("MariaDB logged 9 ms of native lock time"), "{}", waits.takeaway);
@@ -657,13 +568,7 @@ fn storage_connections_replication_and_failures_say_what_they_saw() {
         let report: &culprit_core::Report = &r;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::dashboard_in(
-            report,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        culprit_core::analysis::dashboard_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
     };
     assert_eq!(tile(&d, TileKey::Storage).takeaway, "This scan has no storage timings.");
     assert!(tile(&d, TileKey::Failures).takeaway.contains("doesn't count failed runs"));
@@ -678,13 +583,7 @@ fn storage_connections_replication_and_failures_say_what_they_saw() {
         let report: &culprit_core::Report = &r;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::dashboard_in(
-            report,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        culprit_core::analysis::dashboard_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
     };
     assert!(tile(&d, TileKey::Storage).takeaway.contains("track_io_timing"), "{}", tile(&d, TileKey::Storage).takeaway);
 
@@ -755,13 +654,7 @@ fn storage_connections_replication_and_failures_say_what_they_saw() {
         let report: &culprit_core::Report = &r;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::dashboard_in(
-            report,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        culprit_core::analysis::dashboard_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
     };
     let storage = tile(&d, TileKey::Storage);
     assert_eq!(
@@ -798,13 +691,7 @@ fn storage_connections_replication_and_failures_say_what_they_saw() {
         let report: &culprit_core::Report = &m;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::dashboard_in(
-            report,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        culprit_core::analysis::dashboard_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
     };
     let failures = tile(&d, TileKey::Failures);
     assert_eq!(failures.items.len(), 1);
@@ -826,13 +713,9 @@ fn storage_connections_replication_and_failures_say_what_they_saw() {
                     let roster =
                         culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                             .unwrap();
-                    let owner = roster.require(&report.snapshot.server.engine).unwrap();
                     culprit_core::analysis::dashboard_in(
-                        report,
-                        culprit_model::engine_access::EngineAccess::admitted(owner),
-                        culprit_core::CheckEngines::Admitted(&roster).plans(),
+                        &culprit_core::ResolvedReport::resolve(report, &roster).unwrap(),
                     )
-                    .unwrap()
                 },
                 TileKey::Failures
             )
@@ -855,13 +738,7 @@ fn the_top_share_is_the_same_number_as_the_findings_summary() {
             let report: &culprit_core::Report = &r;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            culprit_core::analysis::dashboard_in(
-                report,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                culprit_core::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
+            culprit_core::analysis::dashboard_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
         };
         let takeaway = &tile(&d, TileKey::Findings).takeaway;
         // Recompute the summary from the same findings: both must name the same share.
@@ -914,13 +791,7 @@ fn healthy_signals_are_shown_before_ungraded_ones() {
         let report: &culprit_core::Report = &r;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::dashboard_in(
-            report,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        culprit_core::analysis::dashboard_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
     };
     let health = tile(&d, TileKey::Health);
     let shown: Vec<&str> = health
@@ -1029,13 +900,7 @@ fn postgres_storage_waits_and_plan_counts_keep_their_own_meaning() {
         let report: &culprit_core::Report = &r;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::dashboard_in(
-            report,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        culprit_core::analysis::dashboard_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
     };
     let storage = tile(&d, TileKey::Storage);
     let coverage = storage.detail.as_ref().unwrap();

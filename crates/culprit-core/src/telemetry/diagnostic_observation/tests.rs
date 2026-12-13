@@ -922,9 +922,17 @@ fn export_refuses_checkpoint_and_revision_bindings_before_normalized_shape() {
     ));
     let checkpoint = TelemetryRecord::DiagnosticCheckpoint(part);
     assert!(
-        checkpoint.for_export(&source, crate::test_support::engine(&roster, &source.target.engine()).spec()).is_ok()
+        checkpoint
+            .clone()
+            .into_export(&source, crate::test_support::engine(&roster, &source.target.engine()).spec())
+            .is_ok()
     );
-    assert!(revision.for_export(&source, crate::test_support::engine(&roster, &source.target.engine()).spec()).is_ok());
+    assert!(
+        revision
+            .clone()
+            .into_export(&source, crate::test_support::engine(&roster, &source.target.engine()).spec())
+            .is_ok()
+    );
 
     let mut seen = std::collections::BTreeSet::new();
     for (record, source, expected) in [
@@ -938,7 +946,8 @@ fn export_refuses_checkpoint_and_revision_bindings_before_normalized_shape() {
         (&revision, &missing_scope, "telemetry.export.revision_scope_matches"),
     ] {
         let error = record
-            .for_export(source, crate::test_support::engine(&roster, &source.target.engine()).spec())
+            .clone()
+            .into_export(source, crate::test_support::engine(&roster, &source.target.engine()).spec())
             .err()
             .unwrap();
         let rule = error.diagnostic().unwrap().locator().unwrap();

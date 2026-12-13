@@ -270,13 +270,7 @@ fn rewrite_observation_is_shared_without_premature_index_sql() {
         let report: &crate::Report = &report;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        crate::analysis::index_advice_in(
-            report,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        crate::analysis::index_advice_in(&crate::ResolvedReport::resolve(report, &roster).unwrap())
     };
     assert!(advisor.notes.iter().any(|note| note.contains("Query rewrites to evaluate") && note.contains(&q.id)));
     // Larger tables keep the structural concern, without claiming that a rewrite has measured benefit.

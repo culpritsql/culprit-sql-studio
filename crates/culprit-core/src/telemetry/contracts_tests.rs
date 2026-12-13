@@ -340,7 +340,7 @@ fn validation_precedence_export_rejects_foreign_stream_before_reading_row_instan
     row.executions = "-1".into();
     let invalid_time = row.canonicalize_instants().unwrap_err();
     let error = TelemetryRecord::QueryRuntime(row)
-        .for_export(&source, crate::test_support::engine(&roster, &source.target.engine()).spec())
+        .into_export(&source, crate::test_support::engine(&roster, &source.target.engine()).spec())
         .err()
         .unwrap();
     assert_eq!(error.detail, CollectionStop::InvalidPage.error().detail);
@@ -464,7 +464,7 @@ fn export_refusals_distinguish_payload_identity_and_normalized_row() {
         (TelemetryRecord::QueryWaits(waits), &restricted_source, "telemetry.export.waits_measurement_matches"),
     ] {
         let error = record
-            .for_export(source, crate::test_support::engine(&roster, &source.target.engine()).spec())
+            .into_export(source, crate::test_support::engine(&roster, &source.target.engine()).spec())
             .err()
             .unwrap();
         let actual = error.diagnostic().unwrap().locator().unwrap();
@@ -540,7 +540,7 @@ fn export_checks_history_instants_before_native_history_membership() {
         (TelemetryRecord::from(sample), &sample_source, "telemetry.export.retained_resource_sample_in_bounds"),
     ] {
         let error = record
-            .for_export(source, crate::test_support::engine(&roster, &source.target.engine()).spec())
+            .into_export(source, crate::test_support::engine(&roster, &source.target.engine()).spec())
             .err()
             .unwrap();
         let actual = error.diagnostic().unwrap().locator().unwrap();

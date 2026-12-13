@@ -10,6 +10,7 @@ use crate::{
     },
 };
 use culprit_model::{ObservationBounds, Result, SourceState, locate_error};
+use culprit_protocol::source_read::SnapshotReceipts;
 use culprit_protocol::{
     CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, TelemetryStream,
 };
@@ -103,12 +104,8 @@ pub struct TemporaryResourceAnswer {
 impl TemporaryResourceAnswer {
     /// Interpret authenticated original receipts after the host has checked the exact full result roster.
     pub fn from_tasks<R: TaskSpaceRequest>(
-        basis: &DiagnosticEvidenceRef,
-        basis_context: NativeReadContext,
+        read: SnapshotReceipts,
         boundary: &MssqlCleanupHorizon,
-        result: &DiagnosticCaptureRef,
-        result_context: &NativeReadContext,
-        source_state: SourceState,
         tasks: &[(&DiagnosticEvidenceRef, &TaskSpaceObservation<R>)],
     ) -> Result<Self> {
         if tasks.len() > MAX_TEMPORARY_ANSWER_TASKS
@@ -117,13 +114,14 @@ impl TemporaryResourceAnswer {
         {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
+        let SnapshotReceipts { basis, basis_context, result, result_context, source_state } = read;
         let mut keys = BTreeSet::new();
         let bounds = ObservationBounds::new(&result_context.observed_from, &result_context.observed_until)
             .ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
         for (ordinal, (receipt, task)) in tasks.iter().enumerate() {
             if task.source != TASK_SPACE.id
                 || native_key(receipt, TASK_SPACE.id) != Some(task.key()?.as_str())
-                || !receipt.belongs_to(result)
+                || !receipt.belongs_to(&result)
                 || receipt.row_ordinal != ordinal as u32
                 || !task.is_valid()
                 || !task.within_bounds(&bounds)
@@ -148,12 +146,12 @@ impl TemporaryResourceAnswer {
             }
         }
         let contributions =
-            TemporaryResourceMechanism::ALL.iter().map(|&kind| kind.contribution(basis, boundary, tasks)).collect();
+            TemporaryResourceMechanism::ALL.iter().map(|&kind| kind.contribution(&basis, boundary, tasks)).collect();
         let answer = Self {
-            basis: basis.clone(),
+            basis,
             basis_context,
-            result: result.clone(),
-            result_context: result_context.clone(),
+            result,
+            result_context,
             source_state,
             contributions,
             observed_tasks: tasks.len() as u32,

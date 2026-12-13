@@ -28,10 +28,7 @@ pub fn transaction_metadata_fits_source(point: &PostgresTransactionMetadata, sou
         && snapshot.dataset == SnapshotDataset::Native(NativeDataset::Postgres(PostgresDataset::TransactionMetadata))
         && execution.target == source.target
         && source.partition == SourcePartition::Target
-        && point.matches_execution(execution)
-        && snapshot.coverage_state().is_ok_and(|state| {
-            state != culprit_model::coverage::SourceState::Collected || point.observation_is_complete()
-        })
+        && snapshot.coverage_state().is_ok_and(|state| point.matches_result(execution, state))
 }
 
 #[cfg(test)]

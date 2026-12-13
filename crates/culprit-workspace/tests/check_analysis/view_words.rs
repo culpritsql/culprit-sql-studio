@@ -185,13 +185,9 @@ fn optimizer_requests_say_what_they_said() {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                         .unwrap();
-                let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 culprit_core::analysis::index_advice_in(
-                    report,
-                    culprit_model::engine_access::EngineAccess::admitted(owner),
-                    culprit_core::CheckEngines::Admitted(&roster).plans(),
+                    &culprit_core::ResolvedReport::resolve(report, &roster).unwrap(),
                 )
-                .unwrap()
             },
             &["support_tickets"],
         )
@@ -363,13 +359,9 @@ fn cleanups_and_tables_say_what_they_said() {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                         .unwrap();
-                let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 culprit_core::analysis::index_advice_in(
-                    report,
-                    culprit_model::engine_access::EngineAccess::admitted(owner),
-                    culprit_core::CheckEngines::Admitted(&roster).plans(),
+                    &culprit_core::ResolvedReport::resolve(report, &roster).unwrap(),
                 )
-                .unwrap()
             },
             &[],
         ));
@@ -473,13 +465,7 @@ fn tables_read_in_full_and_engine_built_indexes_say_what_they_said() {
             };
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            culprit_core::analysis::index_advice_in(
-                report,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                culprit_core::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
+            culprit_core::analysis::index_advice_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
         },
         &["events"],
     ));
@@ -508,13 +494,7 @@ fn tables_read_in_full_and_engine_built_indexes_say_what_they_said() {
             };
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            culprit_core::analysis::index_advice_in(
-                report,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                culprit_core::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
+            culprit_core::analysis::index_advice_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
         },
         &[],
     ));
@@ -585,13 +565,9 @@ fn advisor_notes_say_what_they_said() {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                         .unwrap();
-                let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 culprit_core::analysis::index_advice_in(
-                    report,
-                    culprit_model::engine_access::EngineAccess::admitted(owner),
-                    culprit_core::CheckEngines::Admitted(&roster).plans(),
+                    &culprit_core::ResolvedReport::resolve(report, &roster).unwrap(),
                 )
-                .unwrap()
             },
             &[],
         ),

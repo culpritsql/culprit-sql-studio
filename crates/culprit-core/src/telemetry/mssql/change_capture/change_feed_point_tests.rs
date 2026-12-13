@@ -152,7 +152,7 @@ fn original_change_feed_cannot_borrow_cdc_dataset_other_vendor_member_reset_or_n
         };
         if mutation == "vendor" {
             let owner = roster.require(&s.target.engine()).unwrap();
-            let native = bad.for_export(&s, owner.spec()).expect_err(mutation);
+            let native = bad.clone().into_export(&s, owner.spec()).expect_err(mutation);
             assert_eq!(
                 native.diagnostic().unwrap().locator(),
                 Some("telemetry.export.mssql_operational_row_matches_dataset")

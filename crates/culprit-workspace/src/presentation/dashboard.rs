@@ -202,7 +202,7 @@ mod tests {
         let mut report =
             analyze_fixture(serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap());
         report.snapshot.redaction_stamps = None;
-        let mut dashboard = crate::dashboard_report_in(&admit_report(&report)).unwrap();
+        let mut dashboard = crate::dashboard_report_in(&admit_report(&report));
         let owner = fixture_engine(&dashboard.engine);
         let mut identities = DashboardIdentities::from_report(&report);
         identities.include_live_tile();
@@ -230,7 +230,7 @@ mod tests {
     fn public_dashboard_accepts_only_valid_capture_and_event_clocks() {
         let report =
             analyze_fixture(serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap());
-        let mut dashboard = crate::dashboard_report_in(&admit_report(&report)).unwrap();
+        let mut dashboard = crate::dashboard_report_in(&admit_report(&report));
         let owner = fixture_engine(&dashboard.engine);
         let policy = SqlDisclosure::redacted(owner);
         let masker = IdentityMasker::unstamped();
@@ -265,7 +265,7 @@ mod tests {
     fn only_a_producer_can_authorize_public_labels_and_numeric_formatting() {
         let report =
             analyze_fixture(serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap());
-        let mut dashboard = crate::dashboard_report_in(&admit_report(&report)).unwrap();
+        let mut dashboard = crate::dashboard_report_in(&admit_report(&report));
         let owner = fixture_engine(&dashboard.engine);
         let marker = "PRIVATE_dashboard_subject";
         dashboard.taken_at = marker.into();

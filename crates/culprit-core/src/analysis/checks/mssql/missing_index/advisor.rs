@@ -4,12 +4,11 @@ use super::{
     MISSING_INDEX_DECLARATION,
     candidates::{asking_queries, merge_candidates},
 };
-use crate::SnapshotDraft as Snapshot;
 use crate::analysis::indexes::{catalog, write_cost_in};
 use crate::analysis::support::{since_phrase_in, writes_per_day};
 use culprit_checks::views::advisor::advice_query;
 use culprit_model::FindingId;
-use culprit_model::engine_access::{CheckPlans, EngineAccess};
+use culprit_model::engine_access::CheckPlans;
 use culprit_model::reports::advice::IndexCandidate;
 use culprit_mssql::optimizer_index_check::advisor::{Evidence as OptimizerEvidence, Remedy};
 use culprit_mssql::optimizer_index_check::assessment::{Assessment, trim_includes};
@@ -17,24 +16,24 @@ use culprit_mssql::optimizer_requests::Candidate;
 use std::collections::HashSet;
 
 pub(crate) fn candidates(
-    snapshot: &Snapshot,
-    engine: EngineAccess,
+    source: crate::ResolvedSnapshot<'_>,
     plans: CheckPlans<'_>,
     findings: &HashSet<&FindingId>,
 ) -> Vec<IndexCandidate> {
-    merge_candidates(snapshot)
+    merge_candidates(source.wire())
         .into_iter()
-        .filter_map(|candidate| bind(snapshot, engine, plans, findings, candidate))
+        .filter_map(|candidate| bind(source, plans, findings, candidate))
         .collect()
 }
 
 fn bind(
-    snapshot: &Snapshot,
-    engine: EngineAccess,
+    source: crate::ResolvedSnapshot<'_>,
     plans: CheckPlans<'_>,
     findings: &HashSet<&FindingId>,
     mut candidate: Candidate,
 ) -> Option<IndexCandidate> {
+    let snapshot = source.wire();
+    let engine = source.access();
     let linked = asking_queries(snapshot.queries(), snapshot, &candidate, plans);
     let assessment = Assessment::measure(
         &candidate,
@@ -58,18 +57,11 @@ fn bind(
     let remedy = match filter {
         Some(filter) => {
             let remainder = filter.remainder(&candidate.include);
-            let sql = remainder_sql(snapshot, engine, &filter, &remainder)?;
+            let sql = remainder_sql(source, &filter, &remainder)?;
             Remedy::Filtered { filter, remainder, sql }
         }
         None => {
-            let fix = catalog::fix(
-                snapshot,
-                candidate.shape(),
-                snapshot.workload.as_ref(),
-                &linked,
-                engine,
-                crate::engines::builtin_analysis_policies(),
-            );
+            let fix = catalog::fix(source, candidate.shape(), snapshot.workload.as_ref(), &linked);
             let rebuilt = fix.rebuilt_row.map(|row| selected_index(row, &snapshot.indexes[row]));
             Remedy::Catalog { fix, rebuilt }
         }

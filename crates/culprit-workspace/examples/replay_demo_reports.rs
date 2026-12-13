@@ -22,8 +22,8 @@ struct BrowserViews {
 
 fn present_views(report: &ResolvedReport<'_>) -> culprit_model::error::Result<serde_json::Value> {
     let views = BrowserViews {
-        dashboard: culprit_workspace::dashboard_report_in(report)?,
-        indexes: culprit_workspace::index_advice_in(report)?,
+        dashboard: culprit_workspace::dashboard_report_in(report),
+        indexes: culprit_workspace::index_advice_in(report),
         waits: report.snapshot().waits(),
     };
     present_json_for_engine(&views, report.snapshot().engine(), report.snapshot().roster(), AdviceDisclosure::Granted)

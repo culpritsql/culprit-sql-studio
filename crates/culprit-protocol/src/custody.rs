@@ -223,6 +223,7 @@ impl<Row: Serialize> ExportedRecord<Row> {
 pub trait CaptureExport: Sized {
     type Source;
 
+    /// Verify the original producer and reconstruct the native row without issuing a new admission handle.
     fn export(source: &Self::Source, capture: &CaptureIdentity, record: Self) -> Result<ExportedRecord<Self>>;
     fn export_in(
         source: &Self::Source,
@@ -240,12 +241,6 @@ pub trait RetainedRecord:
     + PartialEq
     + Serialize
 {
-    /// Native reconstruction checks the original producer and must not issue a new admission handle.
-    fn reconstruct_export(
-        source: &Self::Source,
-        capture: &CaptureIdentity,
-        record: Self,
-    ) -> Result<ExportedRecord<Self>>;
     fn receipt_scope_id(source: &Self::Source) -> Result<String>;
     fn declared_population(source: &Self::Source) -> Option<crate::captured_snapshot::CapturedStreamRows>;
     fn source_owner(source: &Self::Source) -> culprit_model::EngineId;

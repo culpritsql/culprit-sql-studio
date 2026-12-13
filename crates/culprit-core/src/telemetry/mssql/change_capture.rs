@@ -132,7 +132,7 @@ fn raw_export_and_replay_require_a_position_inside_each_declared_change_capture_
         let family = row.change_capture_point().unwrap().family();
         let partial = source.change_capture_read(family, false).unwrap();
         assert!(partial.validate([&row]).is_ok());
-        assert!(TelemetryRecord::Operational(row.clone()).for_export(&source, engine.spec()).is_ok());
+        assert!(TelemetryRecord::Operational(row.clone()).into_export(&source, engine.spec()).is_ok());
         let ObservationBody::Engine(EngineFact::Mssql(fact)) = &mut row.body else { panic!() };
         row.key = match fact {
             MssqlFact::MssqlCdc(point) => {
@@ -156,6 +156,6 @@ fn raw_export_and_replay_require_a_position_inside_each_declared_change_capture_
             }
             _ => panic!(),
         }
-        assert!(TelemetryRecord::Operational(row).for_export(&source, engine.spec()).is_err());
+        assert!(TelemetryRecord::Operational(row).into_export(&source, engine.spec()).is_err());
     }
 }

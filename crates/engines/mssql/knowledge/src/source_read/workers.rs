@@ -1,4 +1,5 @@
 //! Worker answers require a native process scope and a single authenticated worker-queue point.
+use culprit_protocol::source_read::SnapshotReceipts;
 pub mod incident;
 
 use super::{SharedResourceReadScope, WORKER_QUEUE_SOURCE};
@@ -32,6 +33,28 @@ pub struct WorkerStarvationAnswer {
     pub evidence: WorkerStarvationEvidence<ActivityWaitOwner>,
 }
 impl WorkerStarvationAnswer {
+    pub fn from_point<Request: WorkerRequestObservation<BlockingOwner = ActivityWaitOwner>>(
+        read: SnapshotReceipts,
+        reference: &DiagnosticEvidenceRef,
+        point: &MssqlWorkerStarvationPoint<Request>,
+    ) -> Result<Self> {
+        if point.context != read.result_context {
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        let answer = Self {
+            basis: read.basis,
+            basis_context: read.basis_context,
+            result: read.result,
+            result_context: read.result_context,
+            point: reference.clone(),
+            worker_scope: point.worker_scope.clone(),
+            observed_at: point.observed_at.clone(),
+            source_state: read.source_state,
+            evidence: WorkerStarvationEvidence::from_point(point)?,
+        };
+        answer.is_valid().then_some(answer).ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))
+    }
+
     pub fn is_valid(&self) -> bool {
         self.result.follows_native_read(crate::ID, &self.basis, &self.basis_context, &self.result_context)
             && self.point.is_valid()

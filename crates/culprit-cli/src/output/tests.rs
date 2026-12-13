@@ -114,7 +114,7 @@ fn cli_drift_and_advice_keep_their_owning_reports_public_ids() {
 
     let selected = culprit_workspace::resolve_report(&left, ws.roster()).unwrap();
     let disclosed = disclosure::report(&selected).unwrap();
-    let advice = culprit_workspace::index_advice_in(&selected).unwrap();
+    let advice = culprit_workspace::index_advice_in(&selected);
     let projected = disclosure::index_advice(&advice, &left).unwrap();
     let links = projected
         .candidates
