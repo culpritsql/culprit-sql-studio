@@ -5,28 +5,26 @@ use super::super::{
     populations::{NativeRows, PopulationIndex},
     scope::QuerySource,
 };
-use super::{BoundDefinitions, Plan};
+use super::{BoundDefinitions, Plan, measurements::Measurements};
 use crate::{
     analytical::evidence::EvidenceDomain,
     original_projection::{ExportProjection, OriginalProjection, finding::FindingEvidence, references::verified_range},
 };
 use culprit_model::{
     Error, Result,
-    derived_diagnosis::CollectedQueryInput,
+    derived_diagnosis::{CollectedQueryInput, CollectedQueryPopulation},
     error_detail::DeliveryProblem,
     finding::QueryRef,
     identity::{DatabaseIdentity, NativeIdentity},
     locate_error,
-    runtime_measurement::{
-        NativeMeasurementKey, RuntimeMeasurement, RuntimePageStatistics, StatementReferences, WaitMeasurement,
-    },
+    runtime_measurement::{RuntimeMeasurement, RuntimePageStatistics, StatementReferences, WaitMeasurement},
 };
 use culprit_protocol::{
     CollectionTarget,
     derived_diagnosis::DerivedQuery,
     query_definitions::{DefinitionSource, PlanDefinition, QueryDefinition, StatementReferencesExt},
 };
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub trait HistoryDomain: EvidenceDomain<Source: DefinitionSource + 'static, Row: 'static> {
     type Pages: RuntimePageStatistics + 'static;
@@ -90,10 +88,10 @@ impl<'a, D: HistoryDomain> HistoryInput<'a, D> {
         let mut populations = PopulationIndex::new(self.source, population)?;
         let mut queries = BTreeMap::new();
         let mut plans = BTreeMap::new();
-        let mut measurements = HashMap::<_, Vec<_>>::new();
+        let mut measurements = Measurements::default();
         for (position, row) in self.original.records().iter().enumerate() {
             let exported = row.row();
-            let key = match D::history_row(&exported.record).ok_or_else(|| locate_error!(invalid()))? {
+            let (key, wait_category) = match D::history_row(&exported.record).ok_or_else(|| locate_error!(invalid()))? {
                 HistoryRow::Query(definition) => {
                     if queries.insert(definition.id.as_str(), (position, definition)).is_some() {
                         return Err(locate_error!(invalid()));
@@ -108,18 +106,14 @@ impl<'a, D: HistoryDomain> HistoryInput<'a, D> {
                 }
                 HistoryRow::Runtime(row) => {
                     populations.runtime(exported, row)?;
-                    &row.key
+                    (&row.key, None)
                 }
                 HistoryRow::Wait(row) => {
                     populations.wait(exported, row)?;
-                    &row.key
+                    (&row.key, Some(row.category.as_str()))
                 }
             };
-            // Unresolved definitions have no diagnostic reference. Keep their cost
-            // in the native population, without inventing a substitute proof.
-            if exported.record_id.is_some() {
-                measurements.entry(key).or_default().push(position);
-            }
+            measurements.include(key, wait_category, exported.record_id.as_ref().map(|_| position))?;
         }
         Ok(QueryHistory { input: self, populations, queries, plans, measurements })
     }
@@ -130,7 +124,7 @@ pub struct QueryHistory<'a, D: HistoryDomain> {
     populations: PopulationIndex<'a, D::Row, D::Pages>,
     queries: BTreeMap<&'a str, (usize, &'a QueryDefinition)>,
     plans: BTreeMap<&'a str, &'a PlanDefinition>,
-    measurements: HashMap<&'a NativeMeasurementKey, Vec<usize>>,
+    measurements: Measurements<'a>,
 }
 
 impl<'a, D: HistoryDomain> QueryHistory<'a, D> {
@@ -179,14 +173,24 @@ impl<'a, D: HistoryDomain> QueryHistory<'a, D> {
         Ok(self.join(references)?.query)
     }
 
-    pub fn finding(&self, population: &[CollectedQueryInput], queries: &[QueryRef]) -> Result<FindingEvidence> {
+    pub fn finding(
+        &self,
+        population: &CollectedQueryPopulation,
+        collected: &[CollectedQueryInput],
+        queries: &[QueryRef],
+    ) -> Result<FindingEvidence> {
         let ids = queries.iter().map(|query| query.id.as_str()).collect::<BTreeSet<_>>();
-        let inputs = population.iter().filter(|input| ids.contains(input.query_id.as_str())).collect::<Vec<_>>();
-        let positions = inputs
-            .iter()
-            .flat_map(|input| &input.measurements)
-            .flat_map(|key| self.measurements.get(key).into_iter().flatten().copied())
-            .collect::<BTreeSet<_>>();
+        let inputs = collected.iter().filter(|input| ids.contains(input.query_id.as_str())).collect::<Vec<_>>();
+        let mut positions = BTreeSet::new();
+        for input in &inputs {
+            let first = QuerySource::representative(input)?;
+            if self.source().group_key(first, population)? != input.query_id {
+                return Err(locate_error!(invalid()));
+            }
+            for key in &input.measurements {
+                self.measurements.positions(key, &mut positions)?;
+            }
+        }
         FindingEvidence::collect(
             queries,
             |_| match inputs.as_slice() {

@@ -1181,6 +1181,56 @@ async fn counter_only_replay_still_requires_the_issued_scope_positions_and_diges
 }
 
 #[tokio::test]
+async fn distinct_valid_positions_cannot_count_the_same_native_runtime_or_wait_twice() {
+    let (source, rows) = captures::orders_history();
+    let capture = ReadOnlyFixture::capture_selected(
+        source,
+        rows,
+        471,
+        "2020-01-01T12:00:00Z",
+        &[
+            EvidenceFamily::QueryDefinitions,
+            EvidenceFamily::PlanDefinitions,
+            EvidenceFamily::QueryRuntime,
+            EvidenceFamily::QueryWaits,
+        ],
+    )
+    .await;
+    let original = capture.verified_original().unwrap();
+    let pipeline = crate::analysis::Pipeline::builtin();
+    let roster = culprit_portable_roster::builtin_roster();
+    let analyze = |input: &BorrowedProjection<'_>| {
+        analyze_original_with_catalogs_in(
+            input,
+            capture.range_id(),
+            &pipeline,
+            &catalogs::CatalogContext::default(),
+            &roster,
+        )
+    };
+    let valid = analyze(&BorrowedProjection::from_proof(&original)).unwrap();
+    assert!(valid[0].runtime_totals.is_some());
+    let mut admitted = Vec::new();
+    for stream in [TelemetryStream::QueryRuntime, TelemetryStream::QueryWaits] {
+        let mut rows = original.records().iter().enumerate().filter(|(_, r)| r.row().record.stream() == stream);
+        let (_, first) = rows.next().unwrap();
+        let (position, next) = rows.next().unwrap();
+        assert_ne!(first.row_ordinal(), next.row_ordinal());
+        let mut replay = BorrowedProjection::from_proof(&original);
+        replay.rows.as_mut().unwrap()[position] = crate::evidence::OriginalProjectionRecord::new(
+            first.row(),
+            next.row_ordinal(),
+            first.native_payload_sha256().into(),
+        );
+        match analyze(&replay) {
+            Ok(_) => admitted.push(stream),
+            Err(error) => assert_eq!(error.detail, DeliveryProblem::Integrity.error().detail),
+        }
+    }
+    assert!(admitted.is_empty(), "counted duplicate native evidence in {admitted:?}");
+}
+
+#[tokio::test]
 async fn borrowed_query_analysis_requires_the_original_scope_runtime_receipts_and_positions() {
     let (source, rows) = captures::orders_history();
     let capture = ReadOnlyFixture::capture_selected(

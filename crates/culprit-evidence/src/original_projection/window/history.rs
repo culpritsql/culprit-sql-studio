@@ -26,6 +26,7 @@ use culprit_protocol::{
 use std::collections::{BTreeMap, BTreeSet};
 
 pub mod index;
+mod measurements;
 mod query;
 
 /// A present but empty counter does not establish a measured variant.
