@@ -8,8 +8,8 @@ ActivityReferenceCoverage.ts
 AdviceDisposition.ts AdviceFacts.ts
 ApplicationAdvice.ts AutomaticTuningOption.ts
 BlockingReport.ts
-CachedPlanEntry.ts CachedPlanIdentity.ts CachedPlanLimit.ts CachedPlanLimitation.ts
-CachedPlanPayload.ts CachedPlanReport.ts CachedRuntimeRead.ts CachedRuntimeReadOrigin.ts
+CachedPlanIdentity.ts
+CachedRuntimeRead.ts CachedRuntimeReadOrigin.ts
 CapturedManagedInstanceResourceRead.ts CapturedOperationalRead.ts CapturedPoolSettingsRead.ts
 CapturedPosition.ts CapturedQueryHistoryRead.ts CapturedQueryHistoryRow.ts CapturedReadRef.ts
 CapturedRecordReference.ts CapturedSnapshotOrigin.ts CapturedSnapshotPosition.ts CapturedSourceAcquisition.ts

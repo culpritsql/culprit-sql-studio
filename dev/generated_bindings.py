@@ -252,6 +252,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     ReadableSecondaryRecoveryReport
     CollectionSelection SnapshotInput
     RecordedRead
+    CachedPlanReport CachedPlanEntry CachedPlanLimit CachedPlanLimitation CachedPlanPayload
     HeadKind
 """.split())
 
