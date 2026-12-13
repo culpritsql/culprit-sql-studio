@@ -54,7 +54,7 @@ impl<'a, D: OriginalProjectionTypes, W, C> PopulationWindows<'a, D, W, C> {
             gaps.push(CollectedWindowGap::UnknownPopulation { original: receipt.clone() });
         }
         // Preserve the published ordering and keep unqualified or unknown populations isolated.
-        let qualified = source.qualified() && prepared.population != CollectedQueryPopulation::Unknown;
+        let qualified = source.qualifies_population(&prepared.population);
         let key = serde_json::to_vec(&(
             &receipt.source_scope_id,
             &prepared.population,
