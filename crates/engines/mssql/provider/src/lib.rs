@@ -15,6 +15,7 @@ mod advice;
 mod backup_history {
     pub(crate) mod tests;
 }
+#[cfg(test)]
 mod cache_entry_memory;
 #[cfg(test)]
 mod cache_summary;
@@ -107,9 +108,11 @@ pub use read_metrics::{ReaderWork, SourceReadMetrics};
 pub mod capture_recipes;
 #[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
 mod recorded;
+#[cfg(any(test, feature = "native-test-support"))]
 mod relational_inputs;
 #[cfg(test)]
 mod replica;
+#[cfg(test)]
 mod replication;
 #[cfg(test)]
 mod request_memory;

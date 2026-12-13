@@ -1,4 +1,5 @@
 //! One bounded native reader serves interactive replication advice and telemetry export.
+pub mod capture;
 use crate::replication::samples::{AvailabilityReplicaSample, GeoReplicationSample, OwnedSample, ReplicationPoint};
 use crate::row::{NativeRow, integer, invalid_data, optional_integer, optional_text, text};
 use crate::session::{ReadError, SqlServerSession};

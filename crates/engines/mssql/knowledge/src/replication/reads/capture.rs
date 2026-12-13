@@ -1,0 +1,87 @@
+//! Keep each replication frame and its optional Azure witness under one original owner.
+use crate::replication::ReplicationFrame;
+use crate::{
+    local_source::Context,
+    row::invalid_data,
+    session::{ReadError, SqlServerSession},
+};
+use culprit_model::{Result, time::ObservationBounds};
+use culprit_protocol::{CollectionBudget, CollectionStop};
+
+// Existing worst-case MI: 3 initial + 2 AG + 1 geo + 3 frame recheck + 3 final = 12 reader dispatches.
+// Azure HS: 2 initial + 1 pressure + 1 geo + 1 layout + 1 topology + 1 frame + 1 final + 1 topology final = 9 (+1 local-state data query when that native layout is available).
+const MAX_READER_QUERIES: u32 = 12;
+
+pub fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
+    caller.intersection(&CollectionBudget {
+        max_snapshot_rows: crate::replication::reads::MAX_REPLICAS as u32,
+        max_queries: MAX_READER_QUERIES,
+        statement_timeout_ms: 1_000,
+        total_timeout_ms: 5_000,
+        ..CollectionBudget::upper_limits()
+    })
+}
+
+pub struct Capture {
+    limit: usize,
+    host: String,
+    port: u16,
+    original: Option<(Context, Option<crate::replication::reads::authority::Witness>)>,
+}
+
+impl Capture {
+    pub fn new(limit: usize, host: String, port: u16) -> Self {
+        Self { limit, host, port, original: None }
+    }
+}
+#[async_trait::async_trait]
+impl crate::session::FrozenDeclaration for Capture {
+    type Frame = ReplicationFrame;
+    async fn observe<S: SqlServerSession>(&mut self, io: &mut S) -> Result<ReplicationFrame> {
+        self.original = None;
+        let before = Context::read(io, &self.host, self.port).await?;
+        // Azure keeps its native pressure fence. This source-specific route does not relax the generic state
+        // adapter's platform/role policy, and boxed SQL/MI never parse an Azure-only pressure view here.
+        if before.activity.edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE {
+            crate::resources::reads::admission::admit_resources(io).await.map_err(ReadError::into_error)?;
+        }
+        let mut observed = crate::replication::reads::read_selected(io, before.activity.edition, self.limit).await?;
+        let (scope, authority) = if before.activity.edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE {
+            let remaining = observed.remaining(self.limit);
+            let scope = crate::replication::reads::authority::scope(&before).ok();
+            let (parts, witness) =
+                crate::replication::reads::authority::selected(io, &before, scope.as_ref(), remaining).await?;
+            observed.parts.extend(parts);
+            (scope, witness)
+        } else {
+            (None, None)
+        };
+        let after = before.recheck(io, &self.host, self.port).await?;
+        let context = before.completed(&after)?;
+        let (rows, sources) = observed.into_records(
+            before.is_qualified() && after.is_qualified(),
+            before.qualification_error.or(after.qualification_error),
+        );
+        if authority
+            .as_ref()
+            .is_some_and(|witness| ObservationBounds::new(&witness.observed_at, &context.observed_until).is_none())
+        {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        self.original = Some((after, authority));
+        Ok(ReplicationFrame { context, scope, rows, sources })
+    }
+
+    async fn verify<S: SqlServerSession>(&self, io: &mut S) -> Result<bool> {
+        let (owner, authority) = self.original.as_ref().ok_or_else(invalid_data)?;
+        let after = owner.recheck(io, &self.host, self.port).await?;
+        match owner.completed(&after) {
+            Ok(_) => match authority {
+                Some(witness) => witness.verify(io, &after).await,
+                None => Ok(true),
+            },
+            Err(error) if CollectionStop::from_error(&error) == CollectionStop::SourceChanged => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+}

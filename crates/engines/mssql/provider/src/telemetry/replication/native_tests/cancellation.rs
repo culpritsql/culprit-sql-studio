@@ -36,8 +36,8 @@ pub(super) async fn observe<H: ReplicationQualificationHost>(
     };
     let profile_started = Instant::now();
     let mut reader = capture::open::<H>(fixture, budget.clone()).await?;
-    let scope = reader.io.scope().clone();
-    let observed = match reader.io.watch_template(template) {
+    let scope = reader.session().scope().clone();
+    let observed = match reader.fixture_session_mut().watch_template(template) {
         Ok(observed) => observed,
         Err(error) => {
             let _ = reader.close().await;
@@ -68,9 +68,9 @@ pub(super) async fn observe<H: ReplicationQualificationHost>(
     let shutdown = reader.close().await;
     let close_elapsed_ms = close_started.elapsed().as_secs_f64() * 1000.0;
     let source_elapsed_ms = source_started.elapsed().as_secs_f64() * 1000.0;
-    let quiet = reader.io.is_quiet().await?;
+    let quiet = reader.fixture_session_mut().is_quiet().await?;
     if shutdown == SourceShutdown::Unconfirmed {
-        assert_no_followup(&mut reader.io).await;
+        assert_no_followup(reader.fixture_session_mut()).await;
     }
     let metrics = reader.read_metrics().map(|work| work.client);
     let measured =
@@ -90,7 +90,7 @@ pub(super) async fn observe<H: ReplicationQualificationHost>(
         "source_returned_before_cancellation":completed.is_some(),
         "source_error":completed.as_ref().and_then(|result|result.as_ref().err()).map(|error|error.code),
         "shutdown":shutdown_state(shutdown),"independently_observed_quiet":quiet,
-        "published":false,"accounting":reader.io.report(),
+        "published":false,"accounting":reader.session().report(),
         "native_cpu_io_cost_qualified":false,"production_admission":"unqualified",
     }))
 }
