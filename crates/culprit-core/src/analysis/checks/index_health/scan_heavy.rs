@@ -4,7 +4,6 @@ use crate::SnapshotDraft as Snapshot;
 use crate::analysis::checks::indexes::{IndexWriteCost, diagnosis, index_write_cost};
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::analysis::support::{check_monitoring_query, check_queries_touching, query_handle_of};
-use culprit_check_kit::statement_handle::mentions_word;
 use culprit_checks::indexes::scan_heavy as portable;
 use culprit_model::catalog::TableStat as PortableTable;
 use culprit_model::t;
@@ -80,13 +79,10 @@ impl<'a> portable::Measurements<'a> for Measurements<'a> {
         check_queries_touching(self.snapshot, &table.schema, &table.name, grammar, Some(self.plans))
             .filter(|row| !check_monitoring_query(row.query, row.plan))
             .filter_map(|row| {
-                let query = row.query;
                 Some(portable::QueryTouch {
                     position: row.position,
                     query: self.base.queries().get(row.position)?,
-                    plan: row.plan.map(|plan| plan.wire().portable()),
-                    has_where: mentions_word(&query.text, "where"),
-                    single_table: culprit_model::sql::tables_in_for_grammar(&query.text, grammar).len() == 1,
+                    access: row.access,
                 })
             })
             .collect()

@@ -3,7 +3,7 @@ use crate::{QueryStat, SnapshotDraft as Snapshot};
 use culprit_model::dialect::grammar::GrammarProfile;
 use culprit_model::engine_access::CheckPlans;
 
-use culprit_check_kit::statement_handle::{Handle, TableTarget};
+use culprit_check_kit::statement_handle::{Handle, TableAccess, TableTarget};
 
 pub(crate) fn table_target(snapshot: &Snapshot, schema: &str, table: &str) -> TableTarget {
     let mut candidates = snapshot.tables.iter().filter(|row| row.name.eq_ignore_ascii_case(table));
@@ -17,6 +17,7 @@ pub(crate) struct TableQuery<'a> {
     pub position: usize,
     pub query: &'a QueryStat,
     pub plan: Option<PlanInput<'a>>,
+    pub access: TableAccess,
 }
 
 /// Like the saved table relation lookup, with excluded plans following its text branch.
@@ -30,7 +31,8 @@ pub(crate) fn check_queries_touching<'a, 'g, 'p>(
     let target = table_target(snapshot, schema, table);
     snapshot.queries().iter().enumerate().filter_map(move |(position, query)| {
         let plan = check_query_plan(query, plans);
-        target.touched_by(query, plan.map(PlanInput::wire), grammar).then_some(TableQuery { position, query, plan })
+        let access = target.access(&query.text, plan.map(|plan| plan.wire().portable()), grammar)?;
+        Some(TableQuery { position, query, plan, access })
     })
 }
 

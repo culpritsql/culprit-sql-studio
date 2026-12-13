@@ -191,6 +191,16 @@ impl PlanNode {
         }
     }
 
+    /// Join children in access order, only when this direct lookup identifies its source index.
+    pub fn direct_index_lookup(&self) -> Option<(&Self, &Self)> {
+        let [access, lookup] = self.children.as_slice() else { return None };
+        if self.kind != NodeKind::Join {
+            return None;
+        }
+        lookup.lookup_index_from(access)?;
+        Some((access, lookup))
+    }
+
     /// Only typed access on the lookup's own relation can identify an index worth covering.
     pub fn lookup_index_from<'a>(&self, access: &'a Self) -> Option<&'a crate::SqlIdent> {
         (self.kind == NodeKind::Lookup
