@@ -220,7 +220,7 @@ pub fn current_execution_profile_result(
             native_operator: "Table Scan".into(),
             object: Some("dbo.items".into()),
             index: None,
-            predicate: DefinitionPayload::sql_with_grammar(
+            predicate: DefinitionPayload::expression_with_grammar(
                 "[tenant]=(124)",
                 roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
             ),

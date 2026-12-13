@@ -106,7 +106,7 @@ fn same_hash(left: &str, right: &str) -> bool {
 fn predicate(text: Option<&str>, grammar: &GrammarProfile) -> DefinitionPayload {
     match text {
         Some(text) if text.len() <= MAX_EXECUTION_PROFILE_PREDICATE_BYTES => {
-            DefinitionPayload::sql_with_grammar(text, grammar)
+            DefinitionPayload::expression_with_grammar(text, grammar)
         }
         Some(_) => DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized },
         None => DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
