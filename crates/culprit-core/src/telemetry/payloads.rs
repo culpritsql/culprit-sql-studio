@@ -36,9 +36,15 @@ fn definition_reference<'a>(
 impl TelemetryRecord {
     pub fn definition_payloads(&self) -> impl Iterator<Item = DefinitionReference<'_>> {
         let payload = match self {
-            Self::QueryDefinition(row) => Some(sql_reference("/record/data/sql", &row.sql)),
-            Self::PlanDefinition(row) => Some(plan_reference("/record/data/plan", &row.plan)),
-            Self::Activity(row) => Some(sql_reference("/record/data/statement", &row.statement)),
+            Self::QueryDefinition(row) => {
+                Some(sql_reference(culprit_protocol::query_definitions::QueryDefinition::PAYLOAD_POINTER, &row.sql))
+            }
+            Self::PlanDefinition(row) => {
+                Some(plan_reference(culprit_protocol::query_definitions::PlanDefinition::PAYLOAD_POINTER, &row.plan))
+            }
+            Self::Activity(row) => {
+                Some(sql_reference(culprit_protocol::activity::ACTIVITY_STATEMENT_POINTER, &row.statement))
+            }
             Self::Operational(row) => return row.body.definition_fields().into_iter(),
             Self::Tuning(row) => return row.fact.definition_fields().into_iter(),
             Self::ObjectDefinition(row) => return row.fact.definition_fields().into_iter(),

@@ -13,6 +13,16 @@ pub fn cell(value: &(impl Serialize + ?Sized)) -> Result<Value> {
         .map_err(|_| locate_error!(DeliveryProblem::Integrity.error(), "evidence.projection.cell"))
 }
 
+/// Complete columns may still describe a native representation this reader cannot reconstruct.
+/// Missing cells are rejected by ReadCell before this point.
+fn decode_native<T: serde::de::DeserializeOwned>(data: Value) -> culprit_protocol::DecodedProjection<T> {
+    use culprit_protocol::{DecodedProjection as Decoded, EvidenceGapReason};
+    match serde_json::from_value(data) {
+        Ok(value) => Decoded::Record(Box::new(value)),
+        Err(_) => Decoded::Unavailable(EvidenceGapReason::NativeRepresentationRequired),
+    }
+}
+
 /// A complete projection supplies a cell for every declared column. A nullable value
 /// is explicit, so a missing producer cannot silently publish a null measurement.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
