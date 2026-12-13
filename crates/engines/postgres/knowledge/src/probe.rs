@@ -459,6 +459,36 @@ mod tests {
     }
 
     #[test]
+    fn managed_statement_advice_keeps_the_service_and_extension_together() {
+        let mut connection = probe(StatementsAccess::NotInstalled);
+        for (platform, key) in [
+            (Platform::AmazonRds, "model.platform.preload.parameter_group"),
+            (Platform::AmazonAurora, "model.platform.preload.parameter_group"),
+            (Platform::AzureDatabase, "model.platform.preload.azure_database"),
+            (Platform::GoogleAlloyDb, "model.platform.preload.google_alloydb"),
+            (Platform::TigerData, "model.platform.preload.tiger_data"),
+        ] {
+            connection.platform = Some(platform);
+            assert_eq!(connection.statements_fix(), Message::catalog(key, &[("library", "pg_stat_statements".into())]));
+        }
+        for (platform, label) in
+            [(Platform::GoogleCloudSql, "Google Cloud SQL"), (Platform::Neon, "Neon"), (Platform::Supabase, "Supabase")]
+        {
+            connection.platform = Some(platform);
+            let advice = connection.statements_fix();
+            assert_eq!(
+                advice,
+                culprit_model::message!(
+                    "model.platform.preload.preloaded",
+                    library = "pg_stat_statements",
+                    platform = label
+                )
+            );
+            assert!(advice.render().contains("CREATE EXTENSION"));
+        }
+    }
+
+    #[test]
     fn the_extension_action_requires_confirmed_preload_and_an_absent_extension() {
         for language in culprit_model::i18n::languages() {
             culprit_model::i18n::scope(&language.code, || {
