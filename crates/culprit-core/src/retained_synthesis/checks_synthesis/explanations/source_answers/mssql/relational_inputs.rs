@@ -1,6 +1,6 @@
 //! A later retained plan supplies context and candidates, never the affected request's executing plan.
 use super::super::{Explanation, Result, Roster, TelemetryRecord, invalid};
-use crate::retained_synthesis::checks_synthesis::IncidentReferences;
+use super::AnswerCapture;
 use crate::telemetry::ObjectDefinitionFact;
 use crate::{DerivedIncidentQuery, DerivedQueryIdentity};
 use culprit_model::locate_error;
@@ -12,22 +12,14 @@ use culprit_mssql::synthesis::relational_inputs::{MssqlParameterMechanism, expla
 use culprit_plans::insights::{RetainedParameterMechanism, retained_parameter_mechanism_in};
 
 pub fn append(
-    originals: &IncidentReferences<'_>,
+    result: &AnswerCapture<'_>,
     answer: &RelationalInputAnswer,
     roster: &Roster,
     explanation: &mut Explanation,
 ) -> Result<()> {
-    if !answer.is_valid() {
-        return Err(locate_error!(invalid()));
-    }
     let RelationalInputSelection::Observed { observation, input_proof, .. } = &answer.selection else { return Ok(()) };
-    let Some((original, position)) = originals.resolve(observation)? else { return Ok(()) };
-    if original.original() != &answer.result
-        || original.source().observation.execution_context() != Some(&answer.result_context)
-    {
-        return Err(locate_error!(invalid()));
-    }
-    let TelemetryRecord::ObjectDefinition(definition) = &original.records()[position].row().record else {
+    let Some(record) = result.record(observation)? else { return Ok(()) };
+    let TelemetryRecord::ObjectDefinition(definition) = record else {
         return Err(locate_error!(invalid()));
     };
     let ObjectDefinitionFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlRetainedPlan(
@@ -40,7 +32,7 @@ pub fn append(
         return Err(locate_error!(invalid()));
     }
     let entry = crate::retained_synthesis::collected_resources::explain_cached_plan_original_in(
-        original.source(),
+        result.projection().source(),
         definition,
         roster,
     )?;
@@ -48,12 +40,12 @@ pub fn append(
         explanation.add_limitation(limitation.explanation.into_message());
     }
     if let Some(proof) = input_proof
-        && !retained_relational_inputs_match(proof, original.source(), native)
+        && !retained_relational_inputs_match(proof, result.projection().source(), native)
     {
         return Err(locate_error!(invalid()));
     }
     if let Some(proof) = &native.parameter_context_proof
-        && !parameter_context_matches_source(proof, original.source(), native)
+        && !parameter_context_matches_source(proof, result.projection().source(), native)
     {
         return Err(locate_error!(invalid()));
     }

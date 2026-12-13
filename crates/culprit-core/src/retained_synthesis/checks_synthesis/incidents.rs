@@ -38,7 +38,7 @@ fn validate_contributing_originals(
     let mut verified = std::collections::HashMap::new();
     for (revision, _) in revisions.entries() {
         let episode = &revision.episode;
-        for (focus, answer) in explanations::source_answers::answered_stages(episode) {
+        for (focus, answer) in episode.source_reads.answers() {
             let capture = &answer.result().capture;
             if verified.get(capture) != Some(&(focus, answer)) {
                 explanations::source_answers::verify_answer(&explanations.originals, focus, answer)?;
@@ -62,8 +62,8 @@ impl explanations::IncidentExplanations<'_> {
         // A complete-scope recovery can legitimately have no rows. Its actual
         // native coverage and clock must still be able to settle this episode.
         if let Some(proof @ culprit_protocol::DiagnosticRecoveryProof::CompleteScope { capture }) = &episode.recovery
-            && let Some(original) = self.originals.capture(capture)?
-            && !episode.accepts_recovery(proof, original.source(), original.original(), None)
+            && let Some(result) = self.originals.capture(capture)?
+            && !episode.accepts_recovery(proof, result.projection().source(), capture, None)
         {
             return Err(locate_error!(invalid()));
         }
@@ -101,9 +101,9 @@ fn contributes_to_episode(
             && matches!(&row.record, TelemetryRecord::Activity(observation)
                 if &observation.key == key && observation.statement_identity.as_ref() == Some(statement_identity)));
     }
-    for (focus, answer) in explanations::source_answers::answered_stages(episode) {
+    for (focus, answer) in episode.source_reads.answers() {
         if answer.references().any(|evidence| evidence == reference) && answer.result() == &reference.capture_ref() {
-            return explanations::source_answers::matches_result(focus, answer, source);
+            return Ok(answer.retained_execution(focus, source)?.is_some());
         }
         if focus.basis.as_ref() == reference {
             return Ok(focus.matches_original_structure(source, row));

@@ -1,6 +1,6 @@
 //! Bind the qualified worker participants to the authenticated shared member and original point.
 use super::super::{Explanation, Result, TelemetryRecord, invalid};
-use crate::retained_synthesis::checks_synthesis::IncidentReferences;
+use super::AnswerCapture;
 use crate::retained_synthesis::checks_synthesis::causal_actors::actor;
 use crate::{DerivedCaller, DerivedIncidentQuery, DerivedQueryIdentity};
 use culprit_model::derived_diagnosis::DerivedCausalRoleKind;
@@ -10,23 +10,18 @@ use culprit_mssql::source_read::workers::incident::WorkerParticipant;
 use culprit_protocol::synthesis_output_budget::incident_queries::deduplicate;
 
 pub fn append(
-    originals: &IncidentReferences<'_>,
+    result: &AnswerCapture<'_>,
     answer: &WorkerStarvationAnswer,
     explanation: &mut Explanation,
 ) -> Result<()> {
-    let Some((original, position)) = originals.resolve(&answer.point)? else { return Ok(()) };
-    if original.original() != &answer.result
-        || original.source().observation.execution_context() != Some(&answer.result_context)
-    {
-        return Err(locate_error!(invalid()));
-    }
+    let Some(record) = result.record(&answer.point)? else { return Ok(()) };
     let TelemetryRecord::Operational(crate::Observation {
         body:
             crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlWorkerStarvation(
                 point,
             ))),
         ..
-    }) = &original.records()[position].row().record
+    }) = record
     else {
         return Err(locate_error!(invalid()));
     };

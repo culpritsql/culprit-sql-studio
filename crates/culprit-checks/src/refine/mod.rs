@@ -20,9 +20,7 @@ use crate::workload_evidence::RecordedStatements;
 use culprit_check_kit::evidence::query_is_history;
 use culprit_check_kit::maintenance::RetentionSlotProof;
 use culprit_check_kit::settings::parse_epoch_seconds;
-use culprit_check_kit::statement_handle::{
-    Handle, first_verb, statement_handle_of, write_destination, write_targets_for_portable,
-};
+use culprit_check_kit::statement_handle::{Handle, first_verb, statement_handle_of, write_destination};
 use culprit_model::catalog::{ColumnInfo, TableStat};
 use culprit_model::dialect::GrammarProfile;
 use culprit_model::finding::{
@@ -281,17 +279,6 @@ pub(crate) fn admitted_query_plan<'a, P: RefinePlan, C, V, W>(
     plans: Option<CheckPlans<'_>>,
 ) -> Option<&'a PortablePlan> {
     q.plan.as_ref()?.admitted_portable(plans)
-}
-
-pub(crate) fn write_targets_portable<'g, P, C, V, W>(
-    q: &QueryStat<P, C, V, W>,
-    plan: Option<&PortablePlan>,
-    grammar: impl FnOnce() -> &'g GrammarProfile,
-) -> Vec<String> {
-    if q.text.len() > MAX_REFINE_SQL_BYTES {
-        return Vec::new();
-    }
-    write_targets_for_portable(q, plan, grammar)
 }
 
 fn unescape_quoted_identifier(body: &str, close: char, backslash_escapes: bool) -> Option<String> {
@@ -835,10 +822,24 @@ impl TableCatalogIndex {
         )
     }
 
+    #[cfg(test)]
     fn find_parts(&self, parts: &[(String, bool)], grammar: &GrammarProfile) -> Option<TableMatch> {
         let ((name, quoted), prefix) = parts.split_last()?;
         let schema = prefix.last().map(|(schema, quoted)| normalized_refine_ident(schema, *quoted, grammar));
         self.lookup(schema, normalized_refine_ident(name, *quoted, grammar))
+    }
+
+    /// Return a local lookup key only when all supplied qualifiers identify this database.
+    fn local_key(
+        database: &str,
+        name: &culprit_model::PlanRelationName,
+        grammar: &GrammarProfile,
+    ) -> Option<(Option<String>, String)> {
+        if name.catalog.as_ref().is_some_and(|catalog| catalog.as_str() != database || name.schema.is_none()) {
+            return None;
+        }
+        let schema = name.schema.as_ref().map(|schema| normalized_catalog_ident(schema.as_str(), grammar));
+        Some((schema, normalized_catalog_ident(name.relation.as_str(), grammar)))
     }
 
     /// A plan supplies decoded identifiers. Do not split dots inside a quoted component.
@@ -848,13 +849,27 @@ impl TableCatalogIndex {
         name: &culprit_model::PlanRelationName,
         grammar: &GrammarProfile,
     ) -> Option<usize> {
-        if name.catalog.as_ref().is_some_and(|catalog| catalog.as_str() != database || name.schema.is_none()) {
-            return None;
-        }
-        let schema = name.schema.as_ref().map(|schema| normalized_catalog_ident(schema.as_str(), grammar));
-        let table = normalized_catalog_ident(name.relation.as_str(), grammar);
+        let (schema, table) = Self::local_key(database, name, grammar)?;
         let TableMatch::Unique(position) = self.lookup(schema, table)? else { return None };
         Some(position)
+    }
+
+    /// A missing catalog, an ambiguous match or a foreign database cannot prove absence.
+    fn missing_relation(
+        &self,
+        database: &str,
+        name: &culprit_model::PlanRelationName,
+        grammar: &GrammarProfile,
+    ) -> Result<Option<String>, RefineLimitation> {
+        let Some((schema, table)) = Self::local_key(database, name, grammar) else { return Ok(None) };
+        let label = culprit_model::plan::format_plan_relation_for_grammar(name, grammar);
+        if label.len() > MAX_REFINE_TABLE_NAME_BYTES {
+            return Err(RefineLimitation::TableNameTooLarge {
+                bytes: label.len(),
+                max_bytes: MAX_REFINE_TABLE_NAME_BYTES,
+            });
+        }
+        Ok((!self.is_empty() && self.lookup(schema, table).is_none()).then_some(label))
     }
 
     #[cfg(test)]
@@ -1065,28 +1080,6 @@ pub(crate) fn leaf(table: &str) -> &str {
     table.rsplit('.').next().unwrap_or(table)
 }
 
-/// Whether a table the statements behind a finding read is absent from the catalog and every linked statement is history.
-/// Schema-qualified targets match `(schema, table)` directly; unparseable targets fail cautiously (`false`).
-pub(crate) fn try_table_gone_indexed<P: RefinePlan, C, V, W, Tb: RefineTable>(
-    snapshot: &RefineSnapshot<'_, P, C, V, W, Tb>,
-    table_index: &TableCatalogIndex,
-    table: &str,
-    grammar: &GrammarProfile,
-    statements: &[&QueryStat<P, C, V, W>],
-) -> std::result::Result<bool, RefineLimitation> {
-    if table.len() > MAX_REFINE_TABLE_NAME_BYTES {
-        return Err(RefineLimitation::TableNameTooLarge { bytes: table.len(), max_bytes: MAX_REFINE_TABLE_NAME_BYTES });
-    }
-    let Some(parts) = refine_identifier_parts(table, grammar) else {
-        return Ok(false);
-    };
-    let exists = table_index.find_parts(&parts, grammar).is_some();
-    Ok(!table_index.is_empty()
-        && !exists
-        && !statements.is_empty()
-        && statements.iter().all(|q| snapshot.statements.is_history(q)))
-}
-
 #[cfg(test)]
 mod tests {
     use crate::test_grammar::{BACKTICK_GRAMMAR, BRACKET_GRAMMAR, DOUBLE_GRAMMAR, test_grammar};
@@ -1099,7 +1092,7 @@ mod tests {
 
     use super::{
         MAX_REFINE_SQL_BYTES, RefineSnapshot, TableCatalogIndex, creates_something, missing_index_serves_scan,
-        names_table_for_grammar, table_leaf_for_grammar, try_table_gone_indexed, without_database,
+        names_table_for_grammar, table_leaf_for_grammar, without_database,
     };
 
     #[test]
@@ -1152,7 +1145,12 @@ mod tests {
         let tables = [table];
         let snap = RefineSnapshot::new(&server, &tables, &[], None, "", Some(&workload), &[]);
         let index = TableCatalogIndex::build(snap.tables, &DOUBLE_GRAMMAR);
-        let gone = |table| try_table_gone_indexed(&snap, &index, table, &DOUBLE_GRAMMAR, &[query]).unwrap();
+        assert!(snap.statements.is_history(query));
+        let gone = |table: &str| {
+            let sql = format!("UPDATE {table} SET state = 1");
+            culprit_model::sql::write_relation_for_grammar(&sql, &DOUBLE_GRAMMAR)
+                .is_some_and(|name| index.missing_relation(&server.database, &name, &DOUBLE_GRAMMAR).unwrap().is_some())
+        };
         assert!(!gone("public.orders"));
         assert!(
             gone("archive.orders"),
@@ -1281,9 +1279,9 @@ mod tests {
         assert_eq!(index.find_target("orders", &DOUBLE_GRAMMAR), None);
         assert_eq!(index.find_target("public.orders", &DOUBLE_GRAMMAR), Some(0));
         assert_eq!(index.find_target("archive.orders", &DOUBLE_GRAMMAR), Some(1));
-        assert!(
-            !try_table_gone_indexed(&snapshot, &index, "orders", &DOUBLE_GRAMMAR, &[&workload.queries[0]]).unwrap()
-        );
+        assert!(snapshot.statements.is_history(&workload.queries[0]));
+        let target = culprit_model::sql::write_relation_for_grammar("DELETE FROM orders", &DOUBLE_GRAMMAR).unwrap();
+        assert_eq!(index.missing_relation(&server.database, &target, &DOUBLE_GRAMMAR), Ok(None));
     }
 
     #[test]
@@ -1374,7 +1372,15 @@ mod tests {
             RefineSnapshot::new(&server, &[], &[], None, "", None, &[]);
         let index = super::TableCatalogIndex::build(empty.tables, &DOUBLE_GRAMMAR);
         assert_eq!(
-            super::try_table_gone_indexed(&empty, &index, &huge_table, &DOUBLE_GRAMMAR, &[]),
+            index.missing_relation(
+                &server.database,
+                &culprit_model::PlanRelationName {
+                    catalog: None,
+                    schema: None,
+                    relation: culprit_model::SqlIdent::new(huge_table.clone()).unwrap()
+                },
+                &DOUBLE_GRAMMAR
+            ),
             Err(super::RefineLimitation::TableNameTooLarge {
                 bytes: huge_table.len(),
                 max_bytes: super::MAX_REFINE_TABLE_NAME_BYTES,

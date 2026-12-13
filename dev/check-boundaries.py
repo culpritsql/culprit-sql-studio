@@ -1922,7 +1922,7 @@ def installed_page_datasets(root, engine, rust, host, provider, catalog):
         re.search(r"\bCaptureSelection::Paged\(kind\)", prepare),
         re.search(r"\bCaptureSelection::Paged\(kind\)\s*=>\s*\{\s*return Ok\(\w+::Paged\(paged_native_source\(connector,\s*kind,\s*budget\)\)\)", provider),
         re.search(r"\bread:\s*PagedRead::new\(kind,\s*budget\)", rust_function_body(provider, "paged_native_source")),
-        re.search(r"\bPagedSnapshotDescription\s*\{\s*dataset:\s*header\.kind\.dataset\(\),", host),
+        re.search(r"\bPagedSnapshotDescription\s*\{\s*dataset:\s*header\.kind\(\)\.dataset\(\),", host),
         re.search(r"if\s+!header\.accepts\(&row\.source,\s*&row\.record\)\s*\{\s*return Err\(", host),
     )):
         return {}
@@ -1933,9 +1933,10 @@ def installed_page_datasets(root, engine, rust, host, provider, catalog):
     construction = catalog_method(syntax, "PagedRead", "new")
     description = catalog_method(syntax, "PagedRead", "describe")
     kind_type = re.search(r"\bfn new\(kind:\s*(\w+),", syntax)
-    if not kind_type or not all((
+    header = re.search(r"\b(\w+PagedHeader)\s*\{\s*kind:\s*self\.kind,", description)
+    if not kind_type or not header or not all((
         re.search(r"Self\s*\{\s*kind,\s*declared:\s*kind\.recipes\(\),", construction),
-        re.search(r"\w+PagedHeader\s*\{\s*kind:\s*self\.kind,", description),
+        catalog_method(syntax, header[1], "kind").strip() == "self.kind",
         re.search(r"\brecipes:\s*self\.declared\.clone\(\),", description),
     )):
         return {}

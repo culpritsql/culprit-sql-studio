@@ -1,20 +1,13 @@
 //! Keep archived replay metadata while any current checkpoint or original still requires it.
 use super::*;
+use culprit_protocol::CheckpointEpisode;
+use serde::de::DeserializeOwned;
 use std::collections::BTreeSet;
 
 pub fn release_archived_heads(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
-    let mut heads = tx
-        .db()
-        .prepare("SELECT controller_key FROM diagnostic_heads WHERE observation_id=?1")
-        .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
-    let keys = heads
-        .query_map([id], |row| row.get::<_, String>(0))
-        .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
-    for key in keys {
-        let key = key.map_err(|error| journal_failure(locate_error!(storage()), &error))?;
-        capture_journal::unpin_owner(tx, &format!("head:{key}"))?;
-    }
-    Ok(())
+    checkpoint::visit_heads(tx, "WHERE observation_id=?1", [id], |head| {
+        capture_journal::unpin_owner(tx, &format!("head:{}", head.scope))
+    })
 }
 
 /// This is called only in the transaction that records an exact verified archive/eviction receipt.
@@ -45,8 +38,8 @@ pub fn archived(tx: &CaptureTx<'_>, observation_id: &str) -> Result<()> {
 }
 
 /// The current checkpoint and every queued/native/focus owner remain authoritative, including Deferred work.
-pub fn compact(tx: &CaptureTx<'_>, protect: ProtectCheckpoint) -> Result<()> {
-    let mut protected = protected_captures(tx, protect)?;
+pub fn compact<E: CheckpointEpisode + DeserializeOwned>(tx: &CaptureTx<'_>) -> Result<()> {
+    let mut protected = protected_captures::<E>(tx)?;
     let steps = {
         let mut query = tx
             .db()
@@ -98,27 +91,17 @@ pub fn compact(tx: &CaptureTx<'_>, protect: ProtectCheckpoint) -> Result<()> {
     Ok(())
 }
 
-type ProtectCheckpoint = fn(&mut BTreeSet<String>, &str) -> Result<()>;
-fn protected_captures(conn: &JournalRead<'_>, protect: ProtectCheckpoint) -> Result<BTreeSet<String>> {
+fn protected_captures<E: CheckpointEpisode + DeserializeOwned>(conn: &JournalRead<'_>) -> Result<BTreeSet<String>> {
     let mut protected = capture_journal::pins::pinned_ids(conn)?;
     protected.extend(crate::outbox::repository::unsettled_capture_ids(conn)?);
-    let mut query = conn
-        .db()
-        .prepare("SELECT observation_id,checkpoint_json FROM diagnostic_heads")
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    let mut rows =
-        query.query([]).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    while let Some(row) =
-        rows.next().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
-    {
-        protected
-            .insert(row.get(0).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?);
-        let json: String =
-            row.get(1).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        if json.len() > MAX_CHECKPOINT_BYTES {
-            return Err(locate_error!(integrity()));
-        }
-        protect(&mut protected, &json)?;
-    }
+    checkpoint::visit_heads(conn, "", [], |head| {
+        let checkpoint = head.checkpoint::<E>()?;
+        protected.insert(head.receipt.capture.observation_id);
+        protected.insert(checkpoint.input.capture.observation_id.clone());
+        checkpoint.visit_episode_captures(|observation| {
+            protected.insert(observation.to_owned());
+            Ok(())
+        })
+    })?;
     Ok(protected)
 }

@@ -2,7 +2,7 @@
 //! must prove that every required prior observation already exists.
 use std::marker::PhantomData;
 
-use super::{ReadFocus, ReadQuestion, SourceReadStage, SourceReadStageState};
+use super::{ObservationOrdinal, ReadFocus, ReadQuestion, SourceReadStage, SourceReadStageState};
 use crate::{DiagnosticLifecycle, invalid_page};
 use culprit_model::Result;
 use serde::{Deserialize, Serialize};
@@ -68,6 +68,19 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStages<Focus, Answer> {
 
     pub fn iter(&self) -> impl ExactSizeIterator<Item = &SourceReadStage<Focus, Answer>> + DoubleEndedIterator {
         self.0.iter()
+    }
+
+    pub fn answers(&self) -> impl Iterator<Item = (&Focus, &Answer)> {
+        self.iter().filter_map(|stage| match &stage.state {
+            SourceReadStageState::Answered { answer } => Some((&stage.focus, answer.as_ref())),
+            _ => None,
+        })
+    }
+
+    /// The first response owns the initial interpretation. A continuation can
+    /// qualify that interpretation without becoming a second independent answer.
+    pub fn initial_answers(&self) -> impl Iterator<Item = (&Focus, &Answer)> {
+        self.answers().filter(|(focus, _)| focus.observation_ordinal() == ObservationOrdinal::Initial)
     }
 
     /// Reorder pending siblings without changing the saved order or granting a route.

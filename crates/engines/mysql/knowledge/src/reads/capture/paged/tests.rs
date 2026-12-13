@@ -69,6 +69,8 @@ fn digest_rows_must_belong_to_the_selected_database_and_native_question() {
     };
     let selected = header(MysqlSnapshotKind::StatementDefinitions);
     let counters = header(MysqlSnapshotKind::StatementCounters);
+    assert_eq!(counters.partition(), culprit_protocol::SourcePartition::Target);
+    assert!(matches!(counters.kind(), MysqlSnapshotKind::StatementCounters));
     let source = native::statements::SOURCE;
     assert!(selected.accepts(source, &definition("shop")));
     assert!(!selected.accepts(source, &definition("archive")));

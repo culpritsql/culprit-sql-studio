@@ -9,13 +9,14 @@ use culprit_model::dialect::GrammarProfile;
 use culprit_model::finding::{Actionability, FindingRole, FixActionKind, NothingToCheck};
 use culprit_model::refinement::{FixWithholdingBasis, HistoryBasis, RefinementDecision, RefinementOutcome};
 use culprit_model::sql::{creates_index_for_grammar, creates_unfiltered_index_for_grammar};
+use culprit_model::workload::QueryStat;
 use culprit_model::{Fix, Severity, format, t};
 
 use super::{
     MAX_REFINE_SQL_BYTES, PortableFacts, RefinableFinding, RefineContext, RefineLimitation, RefinePlan, RefineSnapshot,
-    RefineTable, about_queries, admitted_query_plan, try_creates_something_for, try_table_gone_indexed,
-    write_targets_portable,
+    RefineTable, about_queries, admitted_query_plan, try_creates_something_for,
 };
+use crate::table_catalog::StatementTables;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Policy {
@@ -75,7 +76,7 @@ pub struct Decision {
 
 fn successor_for<F, P: RefinePlan, C, V, W, Tb: RefineTable>(
     cx: &RefineContext<'_, F, P, C, V, W, Tb>,
-    statements: &[&culprit_model::workload::QueryStat<P, C, V, W>],
+    statements: &[&QueryStat<P, C, V, W>],
     at: usize,
     limitations: &mut Vec<(usize, RefineLimitation)>,
 ) -> Option<String> {
@@ -118,6 +119,34 @@ pub fn recommends_unfiltered_index_in<F: RefinableFinding, P: RefinePlan, C, V, 
                     && creates_unfiltered_index_for_grammar(text, grammar)
             }
         })
+}
+
+/// Absence is a claim about the full linked population. One unresolved
+/// statement or a missing qualification must leave the fix available.
+fn missing_tables<F, P: RefinePlan, C, V, W, Tb: RefineTable>(
+    cx: &RefineContext<'_, F, P, C, V, W, Tb>,
+    statements: &[&QueryStat<P, C, V, W>],
+) -> Result<Option<BTreeSet<String>>, RefineLimitation> {
+    if let Some(oversized) = statements.iter().find(|q| q.text.len() > MAX_REFINE_SQL_BYTES) {
+        return Err(RefineLimitation::SqlTooLarge { bytes: oversized.text.len(), max_bytes: MAX_REFINE_SQL_BYTES });
+    }
+    let snapshot = &cx.snapshot;
+    if !statements.iter().all(|q| snapshot.statements.is_history(q)) {
+        return Ok(None);
+    }
+    let mut missing = BTreeSet::new();
+    for query in statements {
+        let plan = admitted_query_plan(query, cx.plans);
+        let Some(tables) = StatementTables::resolve(&query.text, plan, cx.profile) else { return Ok(None) };
+        for name in tables.relations() {
+            let Some(label) = cx.catalog().missing_relation(&snapshot.server.database, name, cx.profile.grammar())?
+            else {
+                return Ok(None);
+            };
+            missing.insert(label);
+        }
+    }
+    Ok((!missing.is_empty()).then_some(missing))
 }
 
 pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
@@ -195,41 +224,10 @@ pub fn decide_with_limitations<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: 
             }
             Policy::Gone if about_queries(f_entry) => {
                 let Some(statements) = s.complete_queries(f_entry) else { continue };
-                if let Some(oversized) = statements.iter().find(|q| q.text.len() > MAX_REFINE_SQL_BYTES) {
-                    limitations.push((
-                        at,
-                        RefineLimitation::SqlTooLarge { bytes: oversized.text.len(), max_bytes: MAX_REFINE_SQL_BYTES },
-                    ));
-                    continue;
-                }
-                let tables: BTreeSet<String> = statements
-                    .iter()
-                    .flat_map(|q| {
-                        let plan = admitted_query_plan(q, cx.plans);
-                        let targets = write_targets_portable(q, plan, || grammar);
-                        if !targets.is_empty() {
-                            return targets;
-                        }
-                        plan.into_iter().flat_map(|p| p.nodes()).filter_map(|n| n.object.clone()).collect()
-                    })
-                    .collect();
-                let mut all_gone = !tables.is_empty();
-                for t in &tables {
-                    match try_table_gone_indexed(s, cx.catalog(), t, grammar, &statements) {
-                        Ok(true) => {}
-                        Ok(false) => {
-                            all_gone = false;
-                            break;
-                        }
-                        Err(limitation) => {
-                            limitations.push((at, limitation));
-                            all_gone = false;
-                            break;
-                        }
-                    }
-                }
-                if all_gone {
-                    push(at, Change::Gone, tables.into_iter().collect());
+                match missing_tables(cx, &statements) {
+                    Ok(Some(tables)) => push(at, Change::Gone, tables.into_iter().collect()),
+                    Ok(None) => {}
+                    Err(limitation) => limitations.push((at, limitation)),
                 }
             }
             Policy::Creation if f.inactive && s.statements.workload.is_some() => {

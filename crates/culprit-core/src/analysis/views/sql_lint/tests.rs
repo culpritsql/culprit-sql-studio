@@ -2858,7 +2858,7 @@ fn lint_workload_matching_ignores_opaque_names() {
                 let engine_id = culprit_portable_roster::engine_ids::CLICKHOUSE;
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();
-                culprit_check_kit::statement_handle::write_target_in(sql, owner.grammar())
+                culprit_model::sql::write_relation_for_grammar(sql, owner.grammar())
             },
             None,
             "{sql}"
@@ -2869,12 +2869,12 @@ fn lint_workload_matching_ignores_opaque_names() {
             let engine_id = culprit_portable_roster::engine_ids::CLICKHOUSE;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
-            culprit_check_kit::statement_handle::write_target_in(
+            culprit_model::sql::write_relation_for_grammar(
                 "INSERT INTO sample.records SELECT “a//b” FROM other",
                 owner.grammar(),
             )
         },
-        Some("sample.records".into()),
+        Some(crate::analysis::plan_fixture::relation("sample.records").unwrap()),
     );
 }
 

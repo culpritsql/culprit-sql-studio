@@ -38,6 +38,17 @@ pub struct CompilationCoverage {
 }
 
 impl CompilationCoverage {
+    pub(crate) fn source_limitation(source: Option<SourceState>) -> Option<Message> {
+        match source {
+            None => Some(message!("view.compilation.limit.source_unknown")),
+            Some(SourceState::Partial) => Some(message!("view.compilation.limit.source_partial")),
+            Some(SourceState::Unavailable | SourceState::NotApplicable) => {
+                Some(message!("view.compilation.limit.source_unavailable"))
+            }
+            Some(SourceState::Collected | SourceState::Empty) => None,
+        }
+    }
+
     pub fn limitations(self, explicit_policy: bool) -> Vec<ReportText> {
         let mut limitations = vec![
             ReportText::from(message!("view.compilation.limit.lifetime")),
@@ -57,16 +68,7 @@ impl CompilationCoverage {
         if self.statement_unavailable {
             limitations.push(ReportText::from(message!("view.compilation.limit.statement")));
         }
-        match self.source {
-            None => limitations.push(ReportText::from(message!("view.compilation.limit.source_unknown"))),
-            Some(SourceState::Partial) => {
-                limitations.push(ReportText::from(message!("view.compilation.limit.source_partial")))
-            }
-            Some(SourceState::Unavailable | SourceState::NotApplicable) => {
-                limitations.push(ReportText::from(message!("view.compilation.limit.source_unavailable")))
-            }
-            Some(SourceState::Collected | SourceState::Empty) => {}
-        }
+        limitations.extend(Self::source_limitation(self.source).map(ReportText::from));
         limitations
     }
 }

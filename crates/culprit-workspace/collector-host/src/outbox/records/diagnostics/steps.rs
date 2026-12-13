@@ -100,17 +100,6 @@ pub fn pending_step(conn: &JournalRead<'_>, id: &str) -> Result<PendingStep> {
         .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     Ok(PendingStep { input_id, scope, expected, update, update_digest })
 }
-pub fn require_head(conn: &JournalRead<'_>, scope: &str, expected: Option<String>) -> Result<()> {
-    let current: Option<String> = conn
-        .db()
-        .query_row("SELECT observation_id FROM diagnostic_heads WHERE controller_key=?1", [scope], |row| row.get(0))
-        .optional()
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    if current != expected {
-        return Err(locate_error!(DeliveryProblem::Conflict.error()));
-    }
-    Ok(())
-}
 pub fn complete_step(tx: &CaptureTx<'_>, input_id: &str, version: u32, result: &DiagnosticCaptureRef) -> Result<()> {
     let acknowledged = tx.db()
         .execute(

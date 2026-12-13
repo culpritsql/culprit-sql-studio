@@ -1,6 +1,5 @@
 //! A missing, cached and pending input have different authority even with identical bodies.
 use super::*;
-use culprit_model::valid_digest;
 struct StoredDiagnosticInput {
     parent: String,
     source: String,
@@ -86,24 +85,6 @@ pub fn contents(conn: &JournalRead<'_>, id: &str) -> Result<Option<DiagnosticInp
                 )
                 .optional()
                 .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
-}
-pub fn active_checkpoint(conn: &JournalRead<'_>, key: &str) -> Result<Option<(String, String)>> {
-    conn.db()
-        .query_row(
-            "SELECT observation_id,checkpoint_json FROM diagnostic_heads WHERE controller_key=?1",
-            [key],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
-}
-pub fn saved_checkpoint(conn: &JournalRead<'_>, key: &str) -> Result<Option<(String, String)>> {
-    conn.db()
-        .query_row("SELECT capture_json,checkpoint_json FROM diagnostic_heads WHERE controller_key=?1", [key], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })
-        .optional()
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
 }
 fn retained_input(conn: &JournalRead<'_>, id: &str) -> Result<Option<StoredDiagnosticInput>> {
     conn.db().query_row(
@@ -222,59 +203,4 @@ fn insert_restored(
         )
         .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
     Ok(())
-}
-
-pub struct CheckpointPage<E> {
-    pub checkpoints: Vec<DiagnosticCheckpoint<E>>,
-    pub next_cursor: Option<String>,
-}
-pub fn checkpoint_page<E: CheckpointEpisode + serde::de::DeserializeOwned>(
-    conn: &JournalRead<'_>,
-    version: u32,
-    cursor: Option<&str>,
-    limit: u32,
-) -> Result<CheckpointPage<E>> {
-    if version == 0 || !(1..=128).contains(&limit) {
-        return Err(locate_error!(problem(OutboxProblem::InvalidLimits)));
-    }
-    let after = match cursor {
-        Some(value) if valid_digest(value) => value,
-        None => "",
-        _ => return Err(locate_error!(integrity())),
-    };
-
-    let mut query = conn.db()
-                .prepare(
-                    "SELECT controller_key,checkpoint_json FROM diagnostic_heads WHERE controller_key>?1 AND controller_version=?3 ORDER BY controller_key LIMIT ?2",
-                )
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    let mut rows = query
-        .query(params![after, limit + 1, version])
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    let mut checkpoints = Vec::new();
-    let mut last = None;
-    let mut more = false;
-    while let Some(row) =
-        rows.next().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
-    {
-        let key: String =
-            row.get(0).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        let json: String =
-            row.get(1).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        let checkpoint: DiagnosticCheckpoint<E> =
-            serde_json::from_str(&json).map_err(|_| locate_error!(integrity()))?;
-        if json.len() > MAX_CHECKPOINT_BYTES || !checkpoint.is_valid() || checkpoint.key()? != key {
-            return Err(locate_error!(integrity()));
-        }
-        if checkpoints.len() == limit as usize {
-            more = true;
-            break;
-        }
-        last = Some(key);
-        if checkpoint.controller_version != version {
-            return Err(locate_error!(integrity()));
-        }
-        checkpoints.push(checkpoint);
-    }
-    Ok(CheckpointPage { checkpoints, next_cursor: if more { last } else { None } })
 }

@@ -1,12 +1,39 @@
 //! Presentation uses the persisted answer; it never rebinds a query or infers a failed execution's cause.
 use super::{QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection};
-use culprit_model::coverage::SourceState;
+use crate::pressure_checks::compilation_policy::CompilationCoverage;
+use crate::query_store::compilation::report::CompilationReport;
+use culprit_model::{Result, SourceState, locate_error};
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
 };
+use culprit_protocol::{CollectionStop, derived_diagnosis::explanation::IncidentExplanation};
 
 impl QueryCompilationAnswer {
+    /// Reuse the qualified report for the exact saved incarnation. A missing or
+    /// recycled query contributes only the read's independently observed limits.
+    pub fn retained_explanation<Q>(
+        &self,
+        report: CompilationReport,
+        coverage: SourceState,
+    ) -> Result<IncidentExplanation<Q>> {
+        let QueryCompilationSelection::Observed { counters, .. } = &self.selection else {
+            let mut incident = IncidentExplanation::default();
+            incident.limitations.extend(CompilationCoverage::source_limitation(Some(coverage)));
+            return Ok(incident);
+        };
+        let entry = report
+            .entries
+            .iter()
+            .find(|entry| entry.observation_key == counters.observation_key)
+            .ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
+        let mut incident = IncidentExplanation::words(&entry.explanation, &entry.investigation, &entry.verify);
+        for limitation in report.limitations {
+            incident.add_limitation(limitation.into_message());
+        }
+        Ok(incident)
+    }
+
     pub fn incident_history_words(&self) -> Vec<Message> {
         let mut reasons = Vec::new();
         reasons.push(match &self.selection {
@@ -28,13 +55,7 @@ impl QueryCompilationAnswer {
             original_from = MessageValue::Timestamp(self.original_interval.from.clone()),
             original_until = MessageValue::Timestamp(self.original_interval.until.clone())
         ));
-        match self.source_state {
-            SourceState::Partial => reasons.push(message!("view.compilation.limit.source_partial")),
-            SourceState::Unavailable | SourceState::NotApplicable => {
-                reasons.push(message!("view.compilation.limit.source_unavailable"))
-            }
-            SourceState::Collected | SourceState::Empty => (),
-        }
+        reasons.extend(CompilationCoverage::source_limitation(Some(self.source_state)));
         reasons.extend(self.unresolved.iter().map(|gap| match gap {
             QueryCompilationGap::ActualExecutionPlan => message!("view.incident_history.compilation.gap.actual_plan"),
             QueryCompilationGap::RuntimeInputs => message!("view.incident_history.compilation.gap.inputs"),

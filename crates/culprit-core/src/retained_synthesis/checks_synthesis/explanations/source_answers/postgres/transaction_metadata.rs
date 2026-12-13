@@ -1,5 +1,5 @@
 //! Bind the selected PostgreSQL answer and authenticated continuation to their native owner.
-use super::{DiagnosticEpisode, Explanation, PostgresAnswer, Result};
+use super::{AnswerCapture, DiagnosticEpisode, Explanation, PostgresAnswer, Result};
 use crate::analysis::transaction_metadata::comparison::endpoints;
 use crate::retained_synthesis::checks_synthesis::{IncidentReferences, invalid};
 use crate::telemetry::{
@@ -19,12 +19,13 @@ mod postgres;
 use postgres::{resolved_point, slru_inputs};
 
 pub fn append(
+    result: &AnswerCapture<'_>,
     originals: &IncidentReferences<'_>,
     episode: &DiagnosticEpisode,
     answer: &TransactionMetadataAnswer,
     explanation: &mut Explanation,
 ) -> Result<()> {
-    let point = resolved_point(originals, answer)?;
+    let point = resolved_point(result, answer)?;
     let followup = continuation(originals, episode)?;
     let inputs = slru_inputs(originals)?;
     let endpoints = endpoints(&inputs)?;
@@ -67,7 +68,7 @@ fn continuation<'a>(originals: &IncidentReferences<'_>, episode: &'a DiagnosticE
     let SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(later)) = answer.as_ref() else {
         return Err(locate_error!(invalid()));
     };
-    if !super::super::has_original(originals, &stage.focus, answer)? {
+    if super::super::select_originals(originals, &stage.focus, answer)?.is_none() {
         return Ok(CounterFollowup::Pending);
     }
     Ok(CounterFollowup::Recorded(later))

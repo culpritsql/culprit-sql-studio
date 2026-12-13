@@ -30,6 +30,7 @@ pub struct BriefInput<'a, P, C, V, W> {
     pub taken_at: &'a str,
     pub workload: Option<&'a Workload<P, C, V, W>>,
     pub foreign_keys: &'a [ForeignKey],
+    pub table_target: &'a dyn Fn(&str, &str) -> culprit_check_kit::statement_handle::TableTarget,
     pub profile: &'a Profile,
     pub owner: Option<ResolvedEngine>,
     pub owner_rules: &'a BriefRules,

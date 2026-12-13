@@ -71,28 +71,21 @@ fn complete_step(tx: &CaptureTx<'_>, capture: &capture_journal::Capture, validat
     {
         return Err(locate_error!(integrity()));
     }
-    stored::require_head(tx, &scope, expected)?;
-    validate_transition(tx, &scope, &update)?;
+    let current = stored::saved_checkpoint::<DiagnosticEpisode>(tx, &scope)?;
+    if current.as_ref().map(|(receipt, _)| &receipt.capture.observation_id) != expected.as_ref() {
+        return Err(locate_error!(DeliveryProblem::Conflict.error()));
+    }
+    validate_transition(current.as_ref().map(|(_, checkpoint)| checkpoint), &update)?;
     let head_owner = format!("head:{scope}");
     capture_journal::unpin_owner(tx, &head_owner)?;
-    for reference in checkpoint_references(checkpoint) {
-        pin(tx, &head_owner, &reference.capture.observation_id)?;
-    }
-    for episode in &checkpoint.episodes {
-        if let Some(recovery) = &episode.recovery {
-            pin(tx, &head_owner, &recovery.capture().capture.observation_id)?;
-        }
-        for result in episode.source_read_captures() {
-            pin(tx, &head_owner, &result.capture.observation_id)?;
-        }
-    }
+    checkpoint.visit_episode_captures(|observation| pin(tx, &head_owner, observation))?;
     pin(tx, &head_owner, &capture.identity.observation_id)?;
     let result = DiagnosticCaptureRef {
         capture: capture.identity.clone(),
         manifest_sha256: validated.manifest_sha.clone(),
         source_scope_id: validated.range()?.scope_id,
     };
-    replace_checkpoint(tx, &scope, checkpoint, &result)?;
+    stored::replace_checkpoint(tx, &scope, checkpoint, &result)?;
     super::original_history::record_original_groups(tx, &capture.identity, &update.revisions)?;
     let derived_owner = format!("derived:{}", capture.identity.observation_id);
     capture_journal::pins::transfer(tx, &format!("original-history:{input_id}"), &derived_owner)?;
@@ -116,18 +109,8 @@ fn complete_step(tx: &CaptureTx<'_>, capture: &capture_journal::Capture, validat
     super::retirement::compact(tx)
 }
 
-pub(super) fn replace_checkpoint(
-    tx: &CaptureTx<'_>,
-    scope: &str,
-    checkpoint: &DiagnosticCheckpoint,
-    receipt: &DiagnosticCaptureRef,
-) -> Result<()> {
-    stored::replace_checkpoint(tx, scope, checkpoint, |episode| &episode.revision, receipt)
-}
-
 pub(super) fn validate_transition(
-    tx: &crate::collector::outbox::repository::JournalRead<'_>,
-    scope: &str,
+    previous_checkpoint: Option<&DiagnosticCheckpoint>,
     update: &DiagnosticUpdate,
 ) -> Result<()> {
     if !update.checkpoint.is_valid()
@@ -136,17 +119,11 @@ pub(super) fn validate_transition(
     {
         return Err(locate_error!(integrity()));
     }
-    let mut previous = BTreeMap::new();
-    for (id, json) in stored::episodes(tx, scope)? {
-        let episode: DiagnosticEpisode = decode(&json)?;
-        if !episode.is_valid()
-            || episode.id != id
-            || previous.insert(id, episode).is_some()
-            || previous.len() > MAX_DIAGNOSTIC_EPISODES
-        {
-            return Err(locate_error!(integrity()));
-        }
-    }
+    let mut previous: BTreeMap<_, _> = previous_checkpoint
+        .into_iter()
+        .flat_map(|checkpoint| &checkpoint.episodes)
+        .map(|episode| (episode.id.as_str(), episode))
+        .collect();
     for episode in &update.historical_episodes {
         if !episode.is_valid()
             || episode.original_group_key()?.is_none()
@@ -157,11 +134,11 @@ pub(super) fn validate_transition(
         {
             return Err(locate_error!(integrity()));
         }
-        match previous.get(&episode.id) {
+        match previous.get(episode.id.as_str()).copied() {
             Some(current) if current != episode => return Err(locate_error!(DeliveryProblem::Conflict.error())),
             Some(_) => (),
             None => {
-                previous.insert(episode.id.clone(), episode.clone());
+                previous.insert(episode.id.as_str(), episode);
             }
         }
     }
@@ -173,7 +150,7 @@ pub(super) fn validate_transition(
         {
             return Err(locate_error!(integrity()));
         }
-        let prior = previous.get(&revision.episode.id);
+        let prior = previous.get(revision.episode.id.as_str()).copied();
         revision.check_predecessor(prior).map_err(|error| match error {
             culprit_protocol::diagnostic_revision::TransitionViolation::PreviousRevision => {
                 locate_error!(DeliveryProblem::Conflict.error())
@@ -181,21 +158,17 @@ pub(super) fn validate_transition(
             _ => locate_error!(integrity()),
         })?;
         if revision.episode.retained_in_checkpoint() {
-            previous.insert(revision.episode.id.clone(), revision.episode.clone());
+            previous.insert(revision.episode.id.as_str(), &revision.episode);
         } else {
-            previous.remove(&revision.episode.id);
+            previous.remove(revision.episode.id.as_str());
         }
     }
     let next: BTreeMap<_, _> =
-        update.checkpoint.episodes.iter().map(|episode| (episode.id.clone(), episode.clone())).collect();
+        update.checkpoint.episodes.iter().map(|episode| (episode.id.as_str(), episode)).collect();
     if previous != next {
         return Err(locate_error!(integrity()));
     }
     Ok(())
-}
-
-pub(super) fn checkpoint_references(checkpoint: &DiagnosticCheckpoint) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
-    checkpoint.episodes.iter().flat_map(episode_references)
 }
 
 /// The same authenticated prior inventory applies to active checkpoints and reconciled terminal history.

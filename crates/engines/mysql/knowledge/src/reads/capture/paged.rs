@@ -1,24 +1,26 @@
 //! Every paged native source is selected and decoded from the same declaration.
+use super::profile::CaptureHost;
 use crate::{
     paged_capture::{MysqlPagedHeader, MysqlSettingsFrame, MysqlSnapshotKind, MysqlSnapshotRow},
     reads::{
         Flavor,
-        native::{
-            self,
-            metadata::{self, Metadata},
-        },
-        session::{QueryRead, Rec, Target, Value},
+        native::{self, metadata::Metadata},
+        session::{QueryRead, Rec, Value},
         variables::VariableSet,
     },
 };
 use culprit_model::{Error, ErrorCode, Result};
-use culprit_protocol::CollectionBudget;
+use culprit_protocol::{CollectionBudget, SnapshotScope};
+
+mod context;
+mod streams;
+use streams::NativeStreams;
 
 #[cfg(test)]
 mod tests;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Recipe {
+pub(crate) enum Recipe {
     Settings,
     Statements,
     Definitions,
@@ -46,6 +48,42 @@ impl MysqlSnapshotKind {
 }
 
 impl MysqlPagedHeader {
+    pub fn kind(&self) -> MysqlSnapshotKind {
+        self.kind
+    }
+
+    pub fn database(&self) -> &culprit_model::DatabaseIdentity {
+        &self.database
+    }
+
+    pub fn observed_from(&self) -> &str {
+        &self.observed_from
+    }
+
+    pub fn execution(&self) -> Option<&culprit_protocol::NativeReadContext> {
+        self.execution.as_deref()
+    }
+
+    pub fn settings(&self) -> Option<&MysqlSettingsFrame> {
+        self.settings.as_ref()
+    }
+
+    /// A profiled settings read has a local execution witness, but the
+    /// configuration remains database-scoped. Digests and channels belong
+    /// to the exact observed member only when that owner was available.
+    pub fn partition(&self) -> culprit_protocol::SourcePartition {
+        use culprit_protocol::SourcePartition;
+        match (self.kind, self.execution()) {
+            (MysqlSnapshotKind::Settings, _) | (_, None) => SourcePartition::Target,
+            (_, Some(execution)) => execution.partition.clone(),
+        }
+    }
+
+    pub fn capture_source(&self) -> Result<String> {
+        let source = self.sources().next().ok_or_else(native::invalid)?;
+        Ok(crate::incidents::telemetry_source(source))
+    }
+
     pub fn sources(&self) -> impl Iterator<Item = &'static str> + '_ {
         self.recipes.iter().map(|recipe| recipe.source())
     }
@@ -78,7 +116,7 @@ impl Recipe {
             _ => false,
         }
     }
-    pub fn source(self) -> &'static str {
+    fn source(self) -> &'static str {
         match self {
             Self::Settings => VariableSet::Configuration.source(),
             Self::Replication => native::replication::SOURCE,
@@ -138,34 +176,29 @@ impl Recipe {
         }
     }
 
-    pub fn accepts_partial(self, code: ErrorCode) -> bool {
+    fn accepts_partial(self, code: ErrorCode) -> bool {
         matches!(self, Self::Operational(_) | Self::Catalog(native::catalog::Kind::Histograms))
             && code == ErrorCode::PermissionDenied
     }
 
-    pub fn complete_scope(self, meta: &Metadata) -> bool {
+    fn complete_scope(self, meta: &Metadata) -> bool {
         !matches!(self, Self::Catalog(_)) || meta.database_wide
     }
 
-    pub fn availability(self, meta: &Metadata) -> Availability {
+    fn scope(self, meta: &Metadata) -> SnapshotScope {
+        let source = self.source().into();
         if matches!(self, Self::Catalog(native::catalog::Kind::Histograms))
             && meta.connection.flavor == Flavor::Mysql
             && !culprit_model::version_at_least(&meta.connection.version, [8, 0, 0])
         {
-            Availability::NotApplicable
+            SnapshotScope::NotApplicable { source }
         } else if matches!(self, Self::Operational(kind) if kind.requires_instrumentation() && !meta.connection.performance_schema)
         {
-            Availability::Unavailable(ErrorCode::Unsupported)
+            SnapshotScope::Unavailable { source, error_code: ErrorCode::Unsupported }
         } else {
-            Availability::Available
+            SnapshotScope::Available { source, complete: self.complete_scope(meta), error_code: None }
         }
     }
-}
-
-pub enum Availability {
-    Available,
-    NotApplicable,
-    Unavailable(ErrorCode),
 }
 
 pub struct Statement {
@@ -174,92 +207,64 @@ pub struct Statement {
     pub row_limit: usize,
 }
 
-pub struct Recheck {
-    pub unchanged: bool,
-    pub complete: bool,
-}
-
 /// Observations, layout and budget stay together for the entire paged read. The driver owns the stream.
 pub struct PagedRead {
     kind: MysqlSnapshotKind,
     declared: std::sync::Arc<[Recipe]>,
     metadata: Option<Metadata>,
+    generation: Option<u64>,
+    streams: Option<NativeStreams>,
     layout: Option<native::statements::Layout>,
     budget: CollectionBudget,
 }
 
 impl PagedRead {
     pub fn new(kind: MysqlSnapshotKind, budget: &CollectionBudget) -> Self {
-        Self { kind, declared: kind.recipes(), metadata: None, layout: None, budget: budget.clone() }
-    }
-
-    pub fn recipes(&self) -> &[Recipe] {
-        &self.declared
-    }
-
-    pub fn metadata(&self) -> Result<&Metadata> {
-        self.metadata.as_ref().ok_or_else(native::invalid)
-    }
-
-    pub fn binds_instance_owner(&self) -> bool {
-        // Setup, native metadata at both ends and the data read. Digest captures also recheck
-        // their Performance Schema layout. Smaller budgets can still return raw observations.
-        const CHANNEL_QUERIES: u32 = 17;
-        const DIGEST_QUERIES: u32 = 24;
-        let required = match self.declared.as_ref() {
-            [Recipe::Replication] => CHANNEL_QUERIES,
-            [Recipe::Statements | Recipe::Definitions] => DIGEST_QUERIES,
-            _ => return false,
-        };
-        self.budget.max_queries >= required
-    }
-    pub async fn read_metadata(
-        &self,
-        reader: &mut impl QueryRead,
-        target: Target<'_>,
-        acquired: bool,
-    ) -> Result<Metadata> {
-        if acquired {
-            metadata::settings(reader, target).await
-        } else if self
-            .declared
-            .iter()
-            .any(|recipe| matches!(recipe, Recipe::Operational(native::operational::Kind::Status)))
-        {
-            metadata::operational(reader, target).await
-        } else if self.binds_instance_owner() && self.metadata.as_ref().is_none_or(|before| before.member.is_some()) {
-            metadata::instance_snapshot(reader, target, self.metadata.as_ref().and_then(|before| before.started_second))
-                .await
-        } else {
-            metadata::read(reader, target).await
+        Self {
+            kind,
+            declared: kind.recipes(),
+            metadata: None,
+            generation: None,
+            streams: None,
+            layout: None,
+            budget: budget.clone(),
         }
     }
 
-    pub async fn describe(
-        &mut self,
-        reader: &mut impl QueryRead,
-        meta: Metadata,
-        execution: Option<culprit_protocol::NativeReadContext>,
-        acquired: bool,
-    ) -> Result<MysqlPagedHeader> {
+    fn metadata(&self) -> Result<&Metadata> {
+        self.metadata.as_ref().ok_or_else(native::invalid)
+    }
+
+    pub async fn describe(&mut self, reader: &mut impl QueryRead, host: &impl CaptureHost) -> Result<MysqlPagedHeader> {
+        if self.metadata.is_some() {
+            return Err(native::invalid());
+        }
+        host.check_profile()?;
+        let opening = reader.connection_generation();
+        let profile = host.profile();
+        let meta = self.read_metadata(reader, host.target(), profile.is_some()).await?;
+        if meta.connection.database.engine != crate::ID
+            || meta.connection.database.database != meta.connection.database_name
+        {
+            return Err(native::invalid());
+        }
+        let execution = self.bind_owner(&meta, profile, opening, reader.connection_generation())?;
         if self.declared.iter().any(|recipe| matches!(recipe, Recipe::Statements | Recipe::Definitions)) {
             if !meta.connection.performance_schema {
                 return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
             }
-            let layout = native::statements::Layout::read(reader).await?;
+            let layout = self.read_layout(reader).await?;
             layout.require()?;
             self.layout = Some(layout);
         }
+        host.check_profile()?;
         let header = MysqlPagedHeader {
             kind: self.kind,
             database: meta.connection.database.clone(),
             observed_from: meta.connection.at.clone(),
             recipes: self.declared.clone(),
             execution: execution.map(Box::new),
-            settings: acquired.then(|| MysqlSettingsFrame {
-                flavor: meta.connection.flavor,
-                version: meta.connection.version.clone(),
-            }),
+            settings: profile.map(|_| MysqlSettingsFrame::from(&meta)),
         };
         self.metadata = Some(meta);
         Ok(header)
@@ -269,7 +274,7 @@ impl PagedRead {
         self.declared.contains(&recipe).then_some(()).ok_or_else(native::invalid)
     }
 
-    pub fn statement(&self, recipe: Recipe) -> Result<Statement> {
+    fn statement(&self, recipe: Recipe) -> Result<Statement> {
         self.require_selected(recipe)?;
         let meta = self.metadata()?;
         let scoped = matches!(recipe, Recipe::Statements | Recipe::Definitions | Recipe::Catalog(_))
@@ -279,27 +284,5 @@ impl PagedRead {
             parameters: if scoped { native::statements::parameters(&meta.connection.database_name) } else { vec![] },
             row_limit: self.budget.max_snapshot_rows as usize + 1,
         })
-    }
-
-    pub fn decode(
-        &self,
-        recipe: Recipe,
-        row: &Rec,
-        grammar: &culprit_model::GrammarProfile,
-    ) -> Result<MysqlSnapshotRow> {
-        self.require_selected(recipe)?;
-        recipe.decode(row, self.metadata()?, self.layout.as_ref(), &self.budget, grammar)
-    }
-
-    pub async fn recheck(&self, reader: &mut impl QueryRead, after: &Metadata) -> Result<Recheck> {
-        let layout_after =
-            if self.layout.is_some() { Some(native::statements::Layout::read(reader).await?) } else { None };
-        let compatible_layout = self.layout.as_ref().zip(layout_after.as_ref()).is_none_or(|(a, b)| {
-            a.columns == b.columns && a.cpu_enabled == b.cpu_enabled && a.digest_enabled == b.digest_enabled
-        });
-        let complete = self.layout.as_ref().is_none_or(|layout| layout.overflow_calls == 0)
-            && layout_after.as_ref().is_none_or(|layout| layout.overflow_calls == 0);
-
-        Ok(Recheck { unchanged: self.metadata()?.same_source(after) && compatible_layout, complete })
     }
 }
