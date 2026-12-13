@@ -1421,6 +1421,7 @@ dependencies = [
 name = "culprit-mysql-knowledge"
 version = "0.6.5"
 dependencies = [
+ "async-trait",
  "chrono",
  "culprit-check-kit",
  "culprit-model",
@@ -1450,7 +1451,6 @@ dependencies = [
  "culprit-model",
  "culprit-mysql-knowledge",
  "culprit-mysql-portable",
- "culprit-plans",
  "culprit-protocol",
  "culprit-read",
  "futures-util",
