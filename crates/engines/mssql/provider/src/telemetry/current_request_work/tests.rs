@@ -12,7 +12,7 @@ use std::sync::atomic::Ordering;
 fn with_io(io: Io, origin: NativeRequestOrigin, budget: &CollectionBudget) -> Reader<Io> {
     let options = ReadOptions { budget: bounded_budget(budget), identity: IdentityDetail::Endpoint };
     let activity = ActivityReader::new(io, options, "fixture.invalid".into(), 1433);
-    Reader { activity, origin, observed: false }
+    Reader::new(activity, origin)
 }
 
 fn default_budget() -> CollectionBudget {
