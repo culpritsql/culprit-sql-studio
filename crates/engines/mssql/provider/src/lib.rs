@@ -9,6 +9,7 @@ compile_error!(
 
 mod activity;
 mod actual;
+#[cfg(test)]
 mod advice;
 mod backup_history;
 mod cache_entry_memory;

@@ -81,8 +81,19 @@ pub trait SqlServerSession: Send {
 const APPLICATION_ROWS: usize = 10_000;
 
 pub async fn rows<R: SqlServerSession>(reader: &mut R, sql: &str) -> Result<Vec<NativeRow>> {
-    let rows = reader.query(sql, vec![], APPLICATION_ROWS + 1).await.map_err(ReadError::into_error)?;
-    if rows.len() > APPLICATION_ROWS {
+    bounded_rows(reader, sql, vec![], APPLICATION_ROWS).await
+}
+
+/// Reserve one lookahead row so that a partial result is never published as a complete read.
+pub async fn bounded_rows(
+    reader: &mut impl SqlServerSession,
+    sql: &str,
+    parameters: Vec<SqlParameter>,
+    limit: usize,
+) -> Result<Vec<NativeRow>> {
+    let lookahead = limit.checked_add(1).ok_or_else(|| CollectionStop::RowLimit.error())?;
+    let rows = reader.query(sql, parameters, lookahead).await.map_err(ReadError::into_error)?;
+    if rows.len() > limit {
         return Err(CollectionStop::RowLimit.error());
     }
     Ok(rows)
