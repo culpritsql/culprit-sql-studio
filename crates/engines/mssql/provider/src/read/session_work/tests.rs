@@ -14,8 +14,8 @@ use culprit_mssql_knowledge::resources::session_read::{
 };
 use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_mssql_portable::reports::page_reads::PageServerReadAvailability;
+use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
-use culprit_read::ClientReadMetrics;
 use std::sync::Arc;
 
 fn authority(at: u32) -> Context {

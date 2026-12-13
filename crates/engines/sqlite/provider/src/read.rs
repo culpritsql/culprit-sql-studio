@@ -4,8 +4,9 @@ use crate::{map_error, task_stopped};
 pub(crate) use accounting::FileAccounting;
 use culprit_model::GrammarProfile;
 use culprit_model::{Result, limits};
+use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{CollectionStop, ReadConnectionOutcome, ReadConnectionStage, SourceShutdown};
-use culprit_read::{ClientReadMetrics, ReadFence, StatementSettlement};
+use culprit_read::{ReadFence, StatementSettlement};
 
 use rusqlite::{Connection, OpenFlags};
 use std::{

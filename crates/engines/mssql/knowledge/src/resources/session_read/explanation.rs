@@ -5,6 +5,7 @@ use super::{
 };
 use culprit_model::reports::source_overhead::SourceNativeIntervalExplanation;
 use culprit_model::{format, t};
+use culprit_protocol::read_metrics::NativeSummary;
 
 impl NativeSessionReadSummary {
     /// Only a settled observation can present native deltas. A provisional clock remains visible.

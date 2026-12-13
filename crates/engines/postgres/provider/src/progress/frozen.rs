@@ -3,8 +3,9 @@ use super::{pid, reader};
 use culprit_model::{GrammarProfile, Result};
 use culprit_pgwire_host::{Connector, NativeRead, ReadSession};
 use culprit_postgres_knowledge::request_work::acquisition::{FocusedProgress, ProgressRead};
+use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{CollectionBudget, SourceShutdown, request_work::NativeRequestOrigin};
-use culprit_read::{ClientReadMetrics, NativeFrozenCapture, NativeProfileGuard};
+use culprit_read::{NativeFrozenCapture, NativeProfileGuard};
 
 pub struct ProgressReader<R = ReadSession> {
     io: R,

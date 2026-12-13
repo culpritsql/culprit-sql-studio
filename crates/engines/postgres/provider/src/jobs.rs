@@ -6,8 +6,9 @@ use crate::{
 };
 use culprit_model::Result;
 use culprit_postgres_knowledge::timescale::jobs::acquisition::{JobRead, SettledJobs};
+use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{CollectionBudget, SourceShutdown};
-use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
+use culprit_read::NativeFrozenCapture;
 
 pub(crate) use culprit_postgres_knowledge::reads::freshness::FreshnessObjectives;
 

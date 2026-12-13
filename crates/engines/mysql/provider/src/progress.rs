@@ -12,8 +12,9 @@ use culprit_mysql_knowledge::{
     reads::capture::progress::{MAX_LIVE_QUERIES, bounded, current_request, interactive},
     request_work::MysqlProgress,
 };
+use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{CollectionBudget, NativeReadContext, SourceShutdown, request_work::NativeRequestOrigin};
-use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
+use culprit_read::NativeFrozenCapture;
 use std::sync::Arc;
 
 #[cfg(any(test, feature = "native-test-support"))]

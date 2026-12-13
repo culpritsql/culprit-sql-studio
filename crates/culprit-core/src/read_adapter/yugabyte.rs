@@ -10,7 +10,8 @@ use super::{PageBinding, SnapshotRecord};
 use crate::{Observation, ObservationBody, telemetry::*};
 use culprit_model::{error::Result, error_detail::CollectionStop, plan::DefinitionPayload, time::SourceContinuity};
 use culprit_protocol::SourcePartition;
-use culprit_read::{ClientReadMetrics, NativePagedCapture};
+use culprit_protocol::read_metrics::ClientReadMetrics;
+use culprit_read::NativePagedCapture;
 use culprit_yugabyte_knowledge::paged_capture::{
     CatalogEvidence, PLAN_CACHE, PageHeader, PageRead, PageRow, PlanBody, RetainedPlanRow, SchemaRead,
 };

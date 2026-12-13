@@ -1,10 +1,11 @@
-use super::{ReadWorkMetrics, SourceWorkState};
+use crate::telemetry::ReadWorkMetrics;
 use crate::telemetry::{MssqlQualificationReadWork, MssqlSessionReadWork, NativeSessionReadWork, ReadPhaseAccounting};
 use culprit_model::NativeActivityIdentity;
 use culprit_model::plan::digest;
 use culprit_mssql::resources::session_read::{
     MssqlSessionReadInterval, MssqlSessionReadPoint, NativeReadSettlement, NativeReadWorkIssue,
 };
+use culprit_protocol::SourceWorkState;
 use culprit_protocol::{CollectionBudget, CollectionStop};
 use culprit_protocol::{MAX_READ_CONNECTION_ATTEMPTS, MAX_READ_CONNECTION_PHASES};
 use culprit_protocol::{ReadConnectionAttempt, ReadConnectionOutcome, ReadConnectionStage, ReadConnectionUse};

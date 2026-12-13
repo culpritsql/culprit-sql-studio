@@ -1,7 +1,8 @@
 use super::*;
 use crate::fixture as engine_ids;
 use culprit_protocol::connection::ConnectionSpec;
-use culprit_read::{ClientReadMetrics, ReaderObservation, ReaderObserver};
+use culprit_protocol::read_metrics::ClientReadMetrics;
+use culprit_read::{ReaderObservation, ReaderObserver};
 use std::sync::{Arc, Mutex};
 fn connector() -> Connector {
     let roster = crate::fixture::roster();

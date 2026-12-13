@@ -6,9 +6,10 @@ use crate::connect::{Connector, SessionLimits};
 pub use application::ApplicationReadScope;
 use culprit_model::Result;
 use culprit_pgwire::{WireClient, rows::Row};
+use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
-use culprit_read::{ClientReadMetrics, ReadMetricsRecorder, ReaderObservation};
 use culprit_read::{ReadBatch, RowOutput, SettledSession, StreamingCursor, next_stream_batch};
+use culprit_read::{ReadMetricsRecorder, ReaderObservation};
 use response::{ReadOutput, ReadRows};
 use std::{
     sync::atomic::{AtomicBool, Ordering},
@@ -95,7 +96,7 @@ pub trait NativeRead: culprit_protocol::text_query::MeteredQuery {
 #[cfg(feature = "native-test-support")]
 #[async_trait::async_trait]
 impl NativeRead for culprit_protocol::text_query::scripted::Reader {
-    fn metrics(&self) -> Option<culprit_read::ClientReadMetrics> {
+    fn metrics(&self) -> Option<culprit_protocol::read_metrics::ClientReadMetrics> {
         None
     }
     async fn close(&mut self) -> SourceShutdown {

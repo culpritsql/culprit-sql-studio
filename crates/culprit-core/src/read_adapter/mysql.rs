@@ -37,8 +37,9 @@ use culprit_mysql_knowledge::{
     thread_pool::MARIADB_THREAD_POOL_GROUPS,
 };
 use culprit_protocol::SnapshotRecord;
+use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{CollectionTarget, SourcePartition};
-use culprit_read::{ClientReadMetrics, NativePagedCapture};
+use culprit_read::NativePagedCapture;
 
 pub fn prepare_mysql_capture(
     request: &CollectionRequest,

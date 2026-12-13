@@ -11,6 +11,7 @@ use culprit_mssql::resources::session_read::{
 };
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::ReadQueryMetrics;
+use culprit_protocol::read_metrics::{NativeSummary, NativeWork};
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 pub(super) fn work() -> NativeSessionReadWork {

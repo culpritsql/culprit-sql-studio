@@ -2,10 +2,11 @@
 use culprit_model::Result;
 use culprit_pgwire_host::{Connector, NativeRead, ReadSession};
 use culprit_postgres_knowledge::{family::activity_point::BackendPoint, reads::activity::capture};
+use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{
     CollectionBudget, NativeReadContext, SourceShutdown, activity::ActivityFrame, text_query::ReadBinding,
 };
-use culprit_read::{ClientReadMetrics, NativeFrozenCapture, NativeProfileGuard};
+use culprit_read::{NativeFrozenCapture, NativeProfileGuard};
 
 pub struct ActivityReader<R = ReadSession> {
     io: R,

@@ -134,8 +134,10 @@ fn verify_input(
         );
     }
     assert!(
-        metrics.is_valid(culprit_read::ClientReadMetrics::is_valid, culprit_read::ClientReadMetrics::task_count)
-            && !metrics.has_unconfirmed_work(culprit_read::ClientReadMetrics::has_unconfirmed_work)
+        metrics.is_valid(
+            culprit_protocol::read_metrics::ClientReadMetrics::is_valid,
+            culprit_protocol::read_metrics::ClientReadMetrics::task_count
+        ) && !metrics.has_unconfirmed_work(culprit_protocol::read_metrics::ClientReadMetrics::has_unconfirmed_work)
     );
     assert_eq!(metrics.client.untracked_tasks, 0);
     assert_eq!(read.native_rows, raw_rows.len());

@@ -10,8 +10,9 @@ use culprit_model::Result;
 use culprit_mysql_knowledge::jobs::{
     EventAcquisition, MysqlEventSchedulerSetting, MysqlEventStatus, MysqlEventType, MysqlScheduledEvent, event_budget,
 };
+use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown, connection::ConnectionSpec};
-use culprit_read::{ClientReadMetrics, cancellation::CollectionCancellation};
+use culprit_read::cancellation::CollectionCancellation;
 use std::sync::Arc;
 
 // Eight owned database-session setup statements plus seventeen guarded fixture/control phases.

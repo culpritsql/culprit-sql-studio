@@ -123,7 +123,7 @@ pub async fn channel_fixture_witness(
 pub struct ShowWitness {
     pub rows: Result<Vec<culprit_model::native_counters::NativeCounterSet>>,
     pub native: Vec<NativeFields>,
-    pub metrics: Option<culprit_read::ClientReadMetrics>,
+    pub metrics: Option<culprit_protocol::read_metrics::ClientReadMetrics>,
 }
 
 /// A held reader observes the existing SHOW, with no second query for the raw oracle fields.

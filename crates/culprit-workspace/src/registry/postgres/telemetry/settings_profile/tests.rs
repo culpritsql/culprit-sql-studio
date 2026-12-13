@@ -84,7 +84,7 @@ impl culprit_protocol::text_query::MeteredQuery for Read {
 
 #[async_trait::async_trait]
 impl NativeRead for Read {
-    fn metrics(&self) -> Option<culprit_read::ClientReadMetrics> {
+    fn metrics(&self) -> Option<culprit_protocol::read_metrics::ClientReadMetrics> {
         None
     }
     async fn close(&mut self) -> SourceShutdown {
