@@ -1,6 +1,6 @@
 use super::*;
 use crate::capture_fixtures::cdc::{CdcCase, cdc_evidence};
-use crate::reports::fixtures::ReportFixture;
+use crate::reports::fixtures::{ReportFixture, set_section};
 use culprit_core::{
     Report, SourceState,
     reports::mssql::{CdcReport, ChangeFeedReport},
@@ -98,9 +98,7 @@ fn the_explicit_family_group_preserves_absent_and_empty_children_without_legacy_
     let engine = roster.require(&snapshot.server.engine).unwrap();
     let mut report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, engine).unwrap();
     report.put_native_fixture(culprit_core::NativeDetail::Cdc(vec![]));
-    report.sections.retain_mut(|s| {
-        !matches!(s, culprit_core::ReportSection::Native { detail: culprit_core::NativeDetail::ChangeFeed(_), .. })
-    });
+    set_section!(report, Native::ChangeFeed, None);
     let mut response = json!({});
     let engine = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
     super::super::write_prepared(&mut response, &report.sections, SqlDisclosure::redacted(engine));

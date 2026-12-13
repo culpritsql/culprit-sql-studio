@@ -1,5 +1,5 @@
 use super::*;
-use crate::reports::fixtures::ReportFixture;
+use crate::reports::fixtures::{ReportFixture, set_section};
 use culprit_core::{SourceOutcome, SourceState, telemetry::*};
 
 fn data(count: usize) -> Box<Report> {
@@ -8,9 +8,7 @@ fn data(count: usize) -> Box<Report> {
         "/../../fixtures/mssql-demo.report.json"
     )))
     .unwrap();
-    data.sections.retain_mut(|s| {
-        !matches!(s, culprit_core::ReportSection::Native { detail: culprit_core::NativeDetail::PageServerReads(_), .. })
-    });
+    set_section!(data, Native::PageServerReads, None);
     let workload = data.snapshot.workload.as_mut().unwrap();
     workload.source = "private-source-password-canary".into();
     workload.queries.truncate(1);
@@ -191,9 +189,7 @@ fn sharing_then_reanalysis_preserves_exact_facts_and_an_invalid_body_marker_with
     let roster = culprit_portable_roster::builtin_roster();
     let admitted = crate::resolve_snapshot(&data.snapshot, &roster).unwrap();
     data.snapshot = culprit_core::redact::redact_snapshot_in(&admitted).unwrap();
-    data.sections.retain_mut(|s| {
-        !matches!(s, culprit_core::ReportSection::Native { detail: culprit_core::NativeDetail::PageServerReads(_), .. })
-    });
+    set_section!(data, Native::PageServerReads, None);
     let value = compact(&data);
     assert!(value.get("page_server_reads").is_none());
     assert_eq!(value["page_server_reads_unavailable"]["raw_evidence_present"], false);
