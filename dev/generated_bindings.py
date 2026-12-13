@@ -76,6 +76,7 @@ NATIVE_PLAN = {
         CacheEntryPopulationComparison CacheEntryRetainedChange
         CompilerAdmissionReport CompilerGatewayExplanation CompilerWaiterExplanation GrantStatementRelationship
         DatabasePropertiesReport DatabasePropertyField IndexConfigurationEntry IndexConfigurationField
+        IndexConfigurationReport
         IndexedViewIndexEntry IndexedViewsReport MssqlCatalogAvailability MssqlIndexParentKind MssqlIndexUsage
         MssqlIndexUsageCounters PartitionConfigurationEntry TableFullTextEntry TableFullTextReport
         TableTemporalEntry TableTemporalField TableTemporalReport
