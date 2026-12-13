@@ -104,17 +104,16 @@ impl ReadMetricsRecorder {
             .templates
             .iter()
             .map(|(id, value)| {
-                let mut statement = value.statement.clone();
-                let size = serde_json::to_vec(&statement).ok().map(|bytes| bytes.len());
-                match size {
-                    Some(size)
-                        if preview_bytes + size
-                            <= MAX_READ_TEMPLATE_PREVIEW_BYTES - MAX_READ_TEMPLATES * UNAVAILABLE_PREVIEW_ALLOWANCE =>
-                    {
-                        preview_bytes += size
+                let available = MAX_READ_TEMPLATE_PREVIEW_BYTES
+                    - MAX_READ_TEMPLATES * UNAVAILABLE_PREVIEW_ALLOWANCE
+                    - preview_bytes;
+                let statement = match culprit_model::serialization::json_size(&value.statement, available) {
+                    Ok(size) => {
+                        preview_bytes += size;
+                        value.statement.clone()
                     }
-                    _ => statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized },
-                }
+                    Err(_) => DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized },
+                };
                 ReadQueryMetrics {
                     template_id: id.clone(),
                     statement,

@@ -7,7 +7,7 @@ use ts_rs::TS;
 
 use crate::{
     CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_DIAGNOSTIC_EPISODES, NativeRecordIdentity,
-    SourcePartition, canonical_time, custody::digest_value, diagnostic_revision::RevisionEvidence, invalid_page,
+    SourcePartition, canonical_time, capture_digest, diagnostic_revision::RevisionEvidence, invalid_page,
     replication_pressure::ReplicationPressurePoint,
 };
 
@@ -237,7 +237,7 @@ impl<Scope: DiagnosticScopeKey> DiagnosticCaptureDescription<Scope> {
             && self.scope_bindings.iter().all(|(key, scope)| scope.scope_key().is_ok_and(|expected| &expected == key))
     }
     pub fn work_key(&self) -> Result<String> {
-        digest_value(&(&self.parent, self.controller_version, &self.step_id))
+        capture_digest(&(&self.parent, self.controller_version, &self.step_id))
     }
 }
 
@@ -285,7 +285,7 @@ impl<Episode: CheckpointEpisode> DiagnosticCheckpoint<Episode> {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
-        digest_value(&("diagnostic-checkpoint-v1", self.target.telemetry_id()?, self.controller_version))
+        capture_digest(&("diagnostic-checkpoint-v1", self.target.telemetry_id()?, self.controller_version))
     }
 }
 
@@ -319,7 +319,7 @@ impl<Episode: CheckpointEpisode> DiagnosticCheckpointPart<Episode> {
         Ok(self.id.clone())
     }
     pub fn expected_id(&self) -> Result<String> {
-        digest_value(&(
+        capture_digest(&(
             "diagnostic-checkpoint-part-v1",
             self.target.telemetry_id()?,
             self.controller_version,

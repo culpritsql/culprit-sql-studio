@@ -15,7 +15,6 @@ use culprit_model::{
     ActivityKey,
     error_detail::CollectionStop,
     identity::{FocusedRequestBinding, NativeIdentity},
-    plan::digest,
     time::ObservationBounds,
     valid_digest,
 };
@@ -247,7 +246,7 @@ impl DiagnosticSignal {
         {
             return key;
         }
-        digest_value(&("diagnostic-signal-v1", self))
+        culprit_protocol::capture_digest(&("diagnostic-signal-v1", self))
     }
     pub fn activity_key(&self) -> Option<&ActivityKey> {
         match self {
@@ -594,9 +593,6 @@ pub type DiagnosticCheckpointPart = culprit_protocol::DiagnosticCheckpointPart<D
 
 pub(super) fn positive(value: &str) -> Option<u64> {
     value.parse::<u64>().ok().filter(|parsed| *parsed > 0 && parsed.to_string() == value)
-}
-pub(super) fn digest_value(value: &impl Serialize) -> Result<String> {
-    serde_json::to_vec(value).map(|bytes| digest(&bytes)).map_err(|_| culprit_model::locate_error!(invalid()))
 }
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()

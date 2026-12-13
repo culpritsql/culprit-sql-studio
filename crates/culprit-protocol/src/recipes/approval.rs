@@ -1,7 +1,7 @@
 //! The template fingerprint binds built-in safety to one exact declared read.
 use super::{RecipeAdmission, RecipeDescriptor, RecipeSelection};
 use crate::{CollectionBudget, RecipePurpose, valid_key};
-use culprit_model::{Result, error_detail::CollectionStop, plan::digest, valid_digest};
+use culprit_model::{Result, error_detail::CollectionStop, valid_digest};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -90,9 +90,7 @@ impl<S: RecipeSelection> BuiltinRecipeSafety<S> {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
-        serde_json::to_vec(&("builtin-recipe-safety-v1", self))
-            .map(|bytes| digest(&bytes))
-            .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
+        crate::capture_digest(&("builtin-recipe-safety-v1", self))
     }
 }
 

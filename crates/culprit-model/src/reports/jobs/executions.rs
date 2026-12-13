@@ -2,10 +2,7 @@
 use super::{
     JobAcquisitionReference, JobExecutionAssessment, JobExecutionKind, JobExecutionPlacement, valid_job_label as label,
 };
-use crate::{
-    JobExecutionLabel, JobExecutionStatus, error_detail::CollectionStop, events::ChangeEvent, plan::digest,
-    valid_digest,
-};
+use crate::{JobExecutionLabel, JobExecutionStatus, error_detail::CollectionStop, events::ChangeEvent, valid_digest};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -59,7 +56,7 @@ impl<Identity: NativeJobIdentity> JobExecutionReference<Identity> {
             return Err(CollectionStop::InvalidPage.error());
         }
         let subject = self.native.subject().ok_or_else(|| CollectionStop::InvalidPage.error())?;
-        serde_json::to_vec(&(
+        crate::Digest::json(&(
             "job-execution-reference-v1",
             &self.acquisition.target_id,
             &self.acquisition.member_id,
@@ -68,7 +65,7 @@ impl<Identity: NativeJobIdentity> JobExecutionReference<Identity> {
             &self.source,
             &self.native,
         ))
-        .map(|bytes| (digest(&bytes), subject))
+        .map(|digest| (digest.into_string(), subject))
         .map_err(|_| CollectionStop::InvalidPage.error())
     }
 }

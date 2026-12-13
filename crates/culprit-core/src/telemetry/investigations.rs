@@ -9,7 +9,7 @@ use super::{
 };
 use crate::telemetry::valid_key;
 use culprit_model::ComponentVersion;
-use culprit_model::{error_detail::CollectionStop, plan::digest, valid_digest};
+use culprit_model::{error_detail::CollectionStop, valid_digest};
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::{CollectionBudget, CollectionTarget, DiagnosticCaptureRef};
 mod admission;
@@ -75,7 +75,7 @@ impl DiagnosticInvestigationIntent {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        hash(&("diagnostic-investigation-intent-v1", self))
+        culprit_protocol::capture_digest(&("diagnostic-investigation-intent-v1", self))
     }
 
     /// New baselines, recipe versions and revisions cannot create competing outstanding work for this same stage.
@@ -115,22 +115,27 @@ pub(super) fn question_stage_key(
         return Err(culprit_model::locate_error!(invalid()));
     }
     match question {
-        QuestionStage::Native(selector) => {
-            hash(&("diagnostic-question-stage-v3", episode_id, selector, target.telemetry_id()?))
-        }
+        QuestionStage::Native(selector) => culprit_protocol::capture_digest(&(
+            "diagnostic-question-stage-v3",
+            episode_id,
+            selector,
+            target.telemetry_id()?,
+        )),
         QuestionStage::SourceRead { question, observation } => match observation {
-            source_read::ObservationOrdinal::Initial => {
-                hash(&("diagnostic-source-question-stage-v1", episode_id, question, target.telemetry_id()?))
-            }
-            source_read::ObservationOrdinal::Continuation => {
-                hash(&("diagnostic-source-question-continuation-v1", episode_id, question, target.telemetry_id()?))
-            }
+            source_read::ObservationOrdinal::Initial => culprit_protocol::capture_digest(&(
+                "diagnostic-source-question-stage-v1",
+                episode_id,
+                question,
+                target.telemetry_id()?,
+            )),
+            source_read::ObservationOrdinal::Continuation => culprit_protocol::capture_digest(&(
+                "diagnostic-source-question-continuation-v1",
+                episode_id,
+                question,
+                target.telemetry_id()?,
+            )),
         },
     }
-}
-
-fn hash(value: &impl Serialize) -> Result<String> {
-    serde_json::to_vec(value).map(|bytes| digest(&bytes)).map_err(|_| culprit_model::locate_error!(invalid()))
 }
 
 fn invalid() -> Error {
@@ -150,6 +155,11 @@ impl RecipeSelector {
         if !self.requires_original_population() || !original.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        hash(&("diagnostic-activity-population-stage-v1", original, self, execution_target.telemetry_id()?))
+        culprit_protocol::capture_digest(&(
+            "diagnostic-activity-population-stage-v1",
+            original,
+            self,
+            execution_target.telemetry_id()?,
+        ))
     }
 }

@@ -3,7 +3,7 @@
 use super::{
     CollectionDescription, CollectionTarget, DIAGNOSTICS_SOURCE, Deserialize, DiagnosticEpisode, DiagnosticReport,
     DiagnosticRevision, DiagnosticScope, DiagnosticSignal, NativeRecordIdentity, ObservationBounds, Result, Serialize,
-    SourcePartition, TS, TelemetryRecord, diagnostic_baseline_can_resolve, digest_value, invalid,
+    SourcePartition, TS, TelemetryRecord, diagnostic_baseline_can_resolve, invalid,
 };
 use crate::telemetry::NativeDataset;
 use culprit_model::{
@@ -193,14 +193,14 @@ impl DiagnosticOriginalCondition {
 
     pub(super) fn group_digest(&self) -> Option<Result<String>> {
         if let Some(trigger) = self.replication_pressure() {
-            return Some(digest_value(&(
+            return Some(culprit_protocol::capture_digest(&(
                 "diagnostic-replication-pressure-v1",
                 trigger.gauge,
                 &trigger.binding,
                 trigger.database_writable,
             )));
         }
-        self.group_namespace().map(|namespace| digest_value(&(namespace, self)))
+        self.group_namespace().map(|namespace| culprit_protocol::capture_digest(&(namespace, self)))
     }
 
     pub(super) fn has_current_lifecycle(&self) -> bool {
@@ -421,7 +421,7 @@ impl DiagnosticSignal {
         if !matches!(self, Self::OriginalObservation { .. }) || !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        digest_value(&("diagnostic-original-group-v1", scope.key()?, self.key()?))
+        culprit_protocol::capture_digest(&("diagnostic-original-group-v1", scope.key()?, self.key()?))
     }
 }
 

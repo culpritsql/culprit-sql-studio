@@ -10,7 +10,6 @@ use culprit_model::error::ErrorCode;
 use culprit_model::{
     CaptureIdentity,
     error_detail::CollectionStop,
-    plan::digest,
     time::{ObservationBounds, canonical_time},
     valid_digest,
 };
@@ -134,7 +133,7 @@ impl CollectorConnectionObservation {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        Ok(digest(&serde_json::to_vec(self).map_err(|_| culprit_model::locate_error!(invalid()))?))
+        crate::capture_digest(self)
     }
     pub fn matches_attempt(&self, header: &CollectorConnectionDescription) -> bool {
         header.is_valid()

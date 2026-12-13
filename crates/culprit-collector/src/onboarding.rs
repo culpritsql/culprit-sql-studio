@@ -74,7 +74,7 @@ pub struct PlannedShard {
     pub shard: String,
     pub monitoring: MonitoringPolicy,
     pub connections: BTreeMap<String, OnboardedConnection>,
-    pub inventory: FleetInventory<DatasetFields<()>, CollectionSubject>,
+    pub inventory: FleetInventory<DatasetFields<()>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -188,7 +188,7 @@ fn plan_inventory_with(
     #[derive(Default)]
     struct ShardAssignment {
         connections: BTreeMap<String, OnboardedConnection>,
-        targets: Vec<FleetTarget<DatasetFields<()>, CollectionSubject>>,
+        targets: Vec<FleetTarget<DatasetFields<()>>>,
     }
     let mut assignments = BTreeMap::<String, ShardAssignment>::new();
     let mut total_targets = 0u32;

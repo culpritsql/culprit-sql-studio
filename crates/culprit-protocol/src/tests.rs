@@ -592,9 +592,9 @@ fn export_protocol_declarations() {
     wait_semantics::WaitCounterObservation::export(&config).unwrap();
     wait_semantics::snapshot::WaitCounterSnapshot::<()>::export(&config).unwrap();
     ActivityPolicy::export(&config).unwrap();
-    FleetInventory::<(), ()>::export(&config).unwrap();
+    FleetInventory::<()>::export(&config).unwrap();
     FleetSchedule::<()>::export(&config).unwrap();
-    FleetTarget::<(), ()>::export(&config).unwrap();
+    FleetTarget::<()>::export(&config).unwrap();
     IntervalDiscoveryPage::export(&config).unwrap();
     IntervalDiscoveryRequest::export(&config).unwrap();
     MonitoringPolicy::export(&config).unwrap();
