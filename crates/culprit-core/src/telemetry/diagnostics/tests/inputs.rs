@@ -1,4 +1,4 @@
-use super::{DiagnosticRevision, digest, episode, reference};
+use super::{DiagnosticReport, DiagnosticRevision, NativeRecordIdentity, digest, episode, reference};
 
 const ANALYZED_AT: &str = "2026-11-14T08:03:00Z";
 
@@ -62,6 +62,37 @@ fn supplemental_receipts_preserve_recorded_order_but_must_be_unique_and_canonica
     let mut malformed = restored;
     malformed.inputs[0].batch_id = digest(b"not the capture batch");
     assert!(!replay(malformed).is_valid());
+}
+
+#[test]
+fn report_and_revision_inputs_cannot_reassign_a_capture_position_or_record() {
+    let revision = revision_with_distinct_observations();
+    let observation = revision.episode.latest.clone();
+    let mut participant = observation.clone();
+    let NativeRecordIdentity::Activity(actor) = &mut participant.native_key else { panic!() };
+    actor.session.id = "43".into();
+    participant.row_ordinal += 1;
+    participant.record_id = digest(b"other member");
+    participant.payload_sha256 = digest(b"other payload");
+
+    let admitted = |peer, expected| {
+        let report = DiagnosticReport::Blocking { observation: observation.clone(), participants: vec![peer] };
+        let mut revision = revision.clone();
+        revision.inputs = report.references().cloned().collect();
+        assert_eq!(revision.inputs.len(), 2);
+        assert!(revision.inputs.iter().all(|input| input.is_valid()));
+        assert_eq!(report.is_valid(), expected);
+        assert_eq!(replay(revision).is_valid(), expected);
+    };
+    admitted(participant.clone(), true);
+
+    let mut shifted = participant.clone();
+    shifted.row_ordinal = observation.row_ordinal;
+    admitted(shifted, false);
+
+    let mut reassigned = participant;
+    reassigned.record_id = observation.record_id.clone();
+    admitted(reassigned, false);
 }
 
 #[test]
