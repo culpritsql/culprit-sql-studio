@@ -3,19 +3,16 @@
 use crate::evidence::EvidenceCapture;
 use crate::evidence::NativeProjection;
 use crate::{SNAPSHOT_FORMAT, SnapshotDraft as Snapshot, Workload, collected_analysis::*, source_id};
-use culprit_evidence::original_projection::OriginalProjection;
+use culprit_evidence::original_projection::{OriginalProjection, coverage::RetainedCoverage};
 use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation};
 use culprit_model::{
-    CollectorNote, Environment,
+    Environment,
     analysis_provenance::AnalysisOrigin,
     coverage::{SourceOutcome, SourceState},
     locate_error,
     plan::{JsonSizeError, json_size},
 };
-use culprit_model::{
-    MissingCapability, Result, Roster, ServerInfo, derived_diagnosis::runtime::CapturedTotals,
-    error_detail::DeliveryProblem,
-};
+use culprit_model::{Result, Roster, derived_diagnosis::runtime::CapturedTotals, error_detail::DeliveryProblem};
 
 pub mod catalog_findings;
 pub mod catalogs;
@@ -223,66 +220,14 @@ fn snapshot(
     policy: &AnalysisPolicy<'_>,
     engine: RetainedAccess<'_>,
 ) -> Result<Snapshot> {
-    let have_plans =
-        workload.as_ref().is_some_and(|workload| workload.queries.iter().any(|query| query.plan.is_some()));
-    let reason = culprit_model::message!("engine.collected_analysis.not_captured");
-    let mut sources = policy
-        .pipeline
-        .archive_placeholder_sources(engine.owner())
-        .iter()
-        .map(|source| {
-            Ok(SourceOutcome {
-                source: culprit_model::SourceId::parse(source)?,
-                state: SourceState::Unavailable,
-                reason: Some(culprit_model::LocalizedText::new(reason.clone())),
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let mut record = |id: &str, partial: bool| -> Result<()> {
-        let state = if partial { SourceState::Partial } else { SourceState::Collected };
-        let reason = partial.then(|| culprit_model::message!("engine.collected_analysis.partial_workload").into());
-        if let Some(source) = sources.iter_mut().find(|source| source.source == id) {
-            source.state = state;
-            source.reason = reason;
-        } else {
-            sources.push(SourceOutcome { source: culprit_model::SourceId::parse(id)?, state, reason });
-        }
-        Ok(())
-    };
-    if workload.is_some() {
-        record(culprit_model::coverage::sources::WORKLOAD, partial)?;
-    }
-    if let Some(workload) = &workload
-        && workload.queries.iter().any(|query| query.waits_coverage.is_some())
-    {
-        let complete = workload.queries.iter().all(|query| {
-            query.waits_coverage.as_ref().is_some_and(|coverage| coverage.complete && coverage.is_valid())
-        });
-        record(culprit_model::coverage::sources::QUERY_WAITS, !complete)?;
-    }
-    if have_plans && let Some(source) = crate::native_spec(engine.owner()).archive_retained_plan_source() {
-        record(source.name, true)?;
-    }
-    let roster = engine.roster();
-    let capabilities = policy.pipeline.required_capabilities(roster);
-    let server = ServerInfo {
-        engine: database.engine.clone(),
-        database: database.database.clone(),
-        product: String::new(),
-        version: String::new(),
-        edition: None,
-        cloud: None,
-        platform: None,
-        database_size_bytes: None,
-        started_at: None,
-        read_only_session: false,
-        capabilities: if have_plans { vec![culprit_model::Capability::QueryPlans] } else { vec![] },
-        missing: capabilities
-            .into_iter()
-            .filter(|capability| !have_plans || *capability != culprit_model::Capability::QueryPlans)
-            .map(|capability| MissingCapability::new(capability, reason.clone()))
-            .collect(),
-    };
+    let RetainedCoverage { server, sources, note } = RetainedCoverage::for_analysis(
+        &database,
+        workload.as_ref(),
+        partial,
+        policy.pipeline.archive_placeholder_sources(engine.owner()),
+        crate::native_spec(engine.owner()).archive_retained_plan_source(),
+        policy.pipeline.required_capabilities(engine.roster()),
+    )?;
     Ok(Snapshot {
         suspect_pages: None,
         format: SNAPSHOT_FORMAT,
@@ -304,7 +249,7 @@ fn snapshot(
         waits: vec![],
         resources: vec![],
         settings: vec![],
-        notes: vec![CollectorNote::recorded("collected-evidence", reason)],
+        notes: vec![note],
         pressure: None,
         options: None,
         query_families: vec![],
