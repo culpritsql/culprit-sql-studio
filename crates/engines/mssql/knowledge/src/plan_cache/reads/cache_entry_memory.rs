@@ -1,4 +1,5 @@
 //! Explicit statement selectors observe whole native cache entries through the caller's one bounded reader.
+pub mod capture;
 pub mod sql;
 use crate::plan_cache::memory::{
     CacheEntryMemoryFocus, CacheEntryStatement, CacheKeyAttribute, MAX_CACHE_ENTRY_STATEMENTS,

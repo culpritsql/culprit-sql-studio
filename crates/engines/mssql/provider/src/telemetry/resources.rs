@@ -11,13 +11,12 @@ use culprit_model::{Result, SharedResourceKind};
 use culprit_mssql_knowledge::resources::history::ResourceHistoryInventory;
 use culprit_mssql_knowledge::resources::history::{ResourceHistoryHeader, ResourceHistoryPage, ResourceHistorySample};
 pub use culprit_mssql_knowledge::resources::reads::history::capture::ResourceHistorySelection;
-use culprit_mssql_knowledge::resources::reads::history::{
-    Window,
-    capture::{DatabaseScope, PoolScope, ResourceReader as ResourceRead, ResourceScope},
+use culprit_mssql_knowledge::resources::reads::history::capture::{
+    DatabaseScope, PoolScope, ResourceReader as ResourceRead, ResourceScope,
 };
-use culprit_protocol::{
-    CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, SourceShutdown, TelemetryStream,
-};
+use culprit_protocol::{CollectionBudget, SourceShutdown, TelemetryStream};
+#[cfg(test)]
+use culprit_protocol::{CollectionStop, CollectionSubject, CollectionTarget};
 use culprit_read::NativeHistoryCapture;
 use std::sync::Arc;
 mod discovery;
