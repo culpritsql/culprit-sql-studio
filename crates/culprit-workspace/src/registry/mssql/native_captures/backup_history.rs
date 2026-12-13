@@ -42,7 +42,7 @@ async fn owned_copy_only_backup_is_original_registered_history_and_empty_does_no
         {
             return Err(invalid_data());
         }
-        let command = culprit_core::facts::mssql::bind_reader_work(fixture.backup_once(&cancellation).await?);
+        let command = culprit_core::telemetry::ReadWorkMetrics::from(fixture.backup_once(&cancellation).await?);
         if command.has_unconfirmed_work() {
             return Err(CollectionStop::CancellationUnconfirmed.error());
         }

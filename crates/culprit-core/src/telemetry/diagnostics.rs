@@ -1,6 +1,6 @@
 //! Durable diagnostic state references immutable native evidence. Lifecycle and analysis are independent facts.
 #[cfg(test)]
-export_bindings!(DiagnosticScope, DiagnosticRecoveryProof, DiagnosticSignal, DiagnosticEpisode, DiagnosticReport,);
+export_bindings!(DiagnosticRecoveryProof, DiagnosticSignal, DiagnosticEpisode, DiagnosticReport,);
 
 use super::captured_snapshot::exported_bytes_end_with_record;
 use super::{
@@ -11,7 +11,6 @@ use super::{
     TelemetryRecord, exact_counter, replication_scope_complete,
 };
 use crate::telemetry::RequestFocusPolicy;
-use crate::telemetry::valid_key;
 use culprit_model::coverage::SourceState;
 use culprit_model::{
     ActivityKey,
@@ -151,58 +150,19 @@ pub(super) fn validate_canonical_record(
     Ok(())
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-pub struct DiagnosticScope {
-    pub target: CollectionTarget,
-    pub partition: SourcePartition,
-    pub source: String,
-    pub population: DiagnosticPopulation,
-    pub measurement_scope: culprit_model::MeasurementScope,
-    /// A verified native generation, never a collector epoch or a fabricated uptime identity.
-    pub native_epoch: Option<String>,
-}
-impl DiagnosticScope {
-    pub fn is_valid(&self) -> bool {
-        self.partition.is_valid_for(&self.target)
-            && self.population.is_valid()
-            && valid_key(&self.source)
-            && self.native_epoch.as_deref().is_none_or(valid_key)
-            && match &self.partition {
-                SourcePartition::Target => true,
-                SourcePartition::InstanceLocal { epoch, .. } => epoch == &self.native_epoch,
-            }
-    }
-    pub fn key(&self) -> Result<String> {
-        if !self.is_valid() {
+pub type DiagnosticScope = culprit_protocol::diagnostic_scope::DiagnosticScope<DiagnosticSourceKind>;
+impl CollectionDescription {
+    pub fn diagnostic_scope(&self) -> Result<DiagnosticScope> {
+        if !self.partition_is_consistent() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        let native =
-            (self.target.telemetry_id()?, &self.source, &self.native_epoch, &self.population, self.measurement_scope);
-        match &self.partition {
-            SourcePartition::Target => digest_value(&native),
-            partition => digest_value(&(partition, native)),
-        }
-    }
-    pub fn same_member(&self, other: &Self) -> bool {
-        self.is_valid()
-            && other.is_valid()
-            && self.target.same_resource(&other.target)
-            && self.source == other.source
-            && self.partition.same_member(&other.partition)
-    }
-    pub fn from_source(source: &CollectionDescription) -> Result<Self> {
-        if !source.partition_is_consistent() {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        let Some(frame) = source.observation.activity().filter(|frame| frame.is_valid()) else {
-            return originals::scope(source);
+        let Some(frame) = self.observation.activity().filter(|frame| frame.is_valid()) else {
+            return originals::scope(self);
         };
-        let value = Self {
-            target: source.target.clone(),
-            partition: source.partition.clone(),
-            source: source.source.clone(),
+        let value = DiagnosticScope {
+            target: self.target.clone(),
+            partition: self.partition.clone(),
+            source: self.source.clone(),
             native_epoch: frame.epoch.clone(),
             population: DiagnosticPopulation::Activity { population: frame.population },
             measurement_scope: frame.scope,
@@ -215,12 +175,6 @@ impl DiagnosticScope {
 }
 
 use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticLifecycle};
-
-impl culprit_protocol::DiagnosticScopeKey for DiagnosticScope {
-    fn scope_key(&self) -> Result<String> {
-        self.key()
-    }
-}
 
 use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;
 
@@ -302,8 +256,7 @@ impl DiagnosticRecoveryProof {
             Self::CompleteScope { .. } => source.observation.activity().is_some_and(|snapshot| {
                 snapshot.is_valid()
                     && ObservationBounds::new(&episode.last_seen_at, &snapshot.at).is_some()
-                    && DiagnosticScope::from_source(source)
-                        .is_ok_and(|scope| scope.key().ok() == episode.scope.key().ok())
+                    && source.diagnostic_scope().is_ok_and(|scope| scope.same_scope(&episode.scope))
                     && diagnostic_baseline_can_resolve(
                         &episode.scope,
                         snapshot.coverage.state,

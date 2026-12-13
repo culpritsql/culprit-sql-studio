@@ -9,6 +9,7 @@ use crate::{
 use culprit_model::error::Result;
 use culprit_model::time::SourceContinuity;
 use culprit_mssql::query_store::snapshot::{QueryPlanFrame, QueryPlanPoint, QueryPlanRows};
+use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 
 fn bind_frame(frame: QueryPlanFrame, request: &CollectionRequest) -> Result<FrozenObservation> {
     let (point, records) = match frame.rows {
@@ -40,12 +41,11 @@ fn bind_frame(frame: QueryPlanFrame, request: &CollectionRequest) -> Result<Froz
     })
 }
 
-pub fn bind_query_plan_capture<W: Send + 'static>(
-    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = QueryPlanFrame, Work = W>>,
+pub fn bind_query_plan_capture(
+    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = QueryPlanFrame, Work = SourceReadMetrics>>,
     point: QueryPlanPoint,
     request: &CollectionRequest,
-    work: fn(W) -> ReadWorkMetrics,
-) -> Result<FrozenSource<BoundFrozenReader<QueryPlanFrame, W>>> {
+) -> Result<FrozenSource<BoundFrozenReader<QueryPlanFrame, SourceReadMetrics>>> {
     request.validate()?;
     request.subject.require_database()?;
     if request.selection
@@ -53,5 +53,5 @@ pub fn bind_query_plan_capture<W: Send + 'static>(
     {
         return Err(culprit_mssql::row::invalid_data());
     }
-    FrozenSource::with_envelope(BoundFrozenReader::new(reader, bind_frame, work), request, super::STATE_RECORD_ENVELOPE)
+    FrozenSource::with_envelope(BoundFrozenReader::new(reader, bind_frame), request, super::STATE_RECORD_ENVELOPE)
 }

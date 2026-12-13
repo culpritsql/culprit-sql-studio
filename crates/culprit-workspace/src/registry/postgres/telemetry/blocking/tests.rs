@@ -157,7 +157,7 @@ fn source(
     >,
 > {
     let reader = FocusedReader::from_fixture(io, selected(request).unwrap(), request.budget.clone(), None, Ok(None));
-    FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_blocking, Into::into), request).unwrap()
+    FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_blocking), request).unwrap()
 }
 #[tokio::test]
 async fn original_native_member_and_request_bind_all_owner_roles_through_one_frozen_capture() {

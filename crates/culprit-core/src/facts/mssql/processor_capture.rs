@@ -1,6 +1,7 @@
 //! Bind the independently observed CPU/NUMA populations and the original instance epoch.
 
 use crate::telemetry::NativeDataset;
+use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use crate::{
@@ -12,12 +13,11 @@ use culprit_model::error::Result;
 use culprit_model::time::SourceContinuity;
 use culprit_mssql::resources::processor_capture::{ProcessorFrame, ProcessorPopulation, ProcessorRead};
 
-pub fn bind_processor_capture<W: Send + 'static>(
-    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = ProcessorFrame, Work = W>>,
+pub fn bind_processor_capture(
+    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = ProcessorFrame, Work = SourceReadMetrics>>,
     point: ProcessorRead,
     request: &CollectionRequest,
-    work: fn(W) -> ReadWorkMetrics,
-) -> Result<FrozenSource<BoundFrozenReader<ProcessorFrame, W>>> {
+) -> Result<FrozenSource<BoundFrozenReader<ProcessorFrame, SourceReadMetrics>>> {
     request.validate()?;
     if request.selection
         != CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(point.dataset())))
@@ -25,11 +25,7 @@ pub fn bind_processor_capture<W: Send + 'static>(
         return Err(culprit_mssql::row::invalid_data());
     }
     let request = CollectionRequest { budget: point.budget(&request.budget), ..request.clone() };
-    FrozenSource::with_envelope(
-        BoundFrozenReader::new(reader, bind_frame, work),
-        &request,
-        super::STATE_RECORD_ENVELOPE,
-    )
+    FrozenSource::with_envelope(BoundFrozenReader::new(reader, bind_frame), &request, super::STATE_RECORD_ENVELOPE)
 }
 fn bind_frame(frame: ProcessorFrame, request: &CollectionRequest) -> Result<FrozenObservation> {
     let point = match request.collection() {

@@ -576,10 +576,10 @@ fn validate_new_episode(
         else {
             return Err(locate_error!(integrity()));
         };
-        if !episode.matches_focus(&focus) || episode.scope != DiagnosticScope::from_source(frame.source())? {
+        if !episode.matches_focus(&focus) || episode.scope != frame.source().diagnostic_scope()? {
             return Err(locate_error!(integrity()));
         }
-    } else if episode.scope != DiagnosticScope::from_source(&input.source)? {
+    } else if episode.scope != input.source.diagnostic_scope()? {
         return Err(locate_error!(integrity()));
     }
     Ok(())

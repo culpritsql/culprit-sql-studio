@@ -1,6 +1,7 @@
 //! Bind a whole-cache-entry point to the exact statement selection that the installed reader observed.
 
 use crate::telemetry::NativeDataset;
+use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::{EngineFact, MssqlFact};
@@ -65,11 +66,10 @@ fn bind_frame(frame: CacheEntryFrame, request: &CollectionRequest) -> Result<Fro
         },
     })
 }
-pub fn bind_cache_entry_capture<W: Send + 'static>(
-    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = CacheEntryFrame, Work = W>>,
+pub fn bind_cache_entry_capture(
+    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = CacheEntryFrame, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-    work: fn(W) -> ReadWorkMetrics,
-) -> Result<FrozenSource<BoundFrozenReader<CacheEntryFrame, W>>> {
+) -> Result<FrozenSource<BoundFrozenReader<CacheEntryFrame, SourceReadMetrics>>> {
     cache_entry_focus(request)?;
-    FrozenSource::new(BoundFrozenReader::new(reader, bind_frame, work), request)
+    FrozenSource::new(BoundFrozenReader::new(reader, bind_frame), request)
 }

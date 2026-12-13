@@ -168,7 +168,7 @@ async fn task_point_incident_uses_its_authenticated_activity_parent_for_the_vict
     let parent = original.reference(0).unwrap();
     let page_reference = page.reference(0).unwrap();
     let episode = DiagnosticEpisode::start(
-        DiagnosticScope::from_source(original.source()).unwrap(),
+        original.source().diagnostic_scope().unwrap(),
         DiagnosticSignal::PageTaskWait {
             key: waiter.key.clone(),
             statement_identity: waiter.statement_identity.clone().unwrap(),

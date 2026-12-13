@@ -42,7 +42,7 @@ impl ReplicationQualificationHost for WorkspaceReplicationHost {
     }
 
     fn read_work(work: SourceReadMetrics) -> MeasurementReceipt {
-        let bound = culprit_core::facts::mssql::bind_reader_work(work);
+        let bound = culprit_core::telemetry::ReadWorkMetrics::from(work);
         MeasurementReceipt { valid: bound.is_valid(), metrics: json!(bound) }
     }
 

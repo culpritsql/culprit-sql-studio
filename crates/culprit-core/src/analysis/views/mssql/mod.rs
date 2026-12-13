@@ -6,7 +6,6 @@ pub(super) use crate::telemetry::StorageRead;
 pub(crate) mod agent_jobs;
 pub mod backup_history;
 pub mod cache_entry_memory;
-pub(crate) mod cleanup_points;
 pub mod columnstore_rowgroups;
 pub mod compilation;
 pub mod compiler_admission;

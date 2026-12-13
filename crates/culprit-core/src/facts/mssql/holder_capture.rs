@@ -2,6 +2,7 @@
 
 use crate::telemetry::NativeDataset;
 use crate::telemetry::SnapshotInput;
+use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::{MssqlFact, bind_activity_point};
@@ -110,10 +111,9 @@ fn bind_holder_read(read: HolderRead, request: &CollectionRequest) -> Result<Fro
     Ok(FrozenObservation { description, records: vec![record] })
 }
 
-pub fn bind_holder_capture<W: Send + 'static>(
-    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = HolderRead, Work = W>>,
+pub fn bind_holder_capture(
+    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = HolderRead, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-    work: fn(W) -> ReadWorkMetrics,
-) -> Result<FrozenSource<BoundFrozenReader<HolderRead, W>>> {
-    FrozenSource::new(BoundFrozenReader::new(reader, bind_holder_read, work), request)
+) -> Result<FrozenSource<BoundFrozenReader<HolderRead, SourceReadMetrics>>> {
+    FrozenSource::new(BoundFrozenReader::new(reader, bind_holder_read), request)
 }

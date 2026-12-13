@@ -3,6 +3,7 @@
 use crate::telemetry::NativeDataset;
 use crate::telemetry::SnapshotInput;
 use culprit_mssql::request_work::participant::MssqlRequestFocus;
+use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::{CompilationAdmissionMembership, FocusSourceState};
 
@@ -112,10 +113,9 @@ fn bind_compiler_capture_read(read: CompilerRead, request: &CollectionRequest) -
     Ok(FrozenObservation { description, records })
 }
 
-pub fn bind_compiler_capture<W: Send + 'static>(
-    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = CompilerRead, Work = W>>,
+pub fn bind_compiler_capture(
+    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = CompilerRead, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-    work: fn(W) -> ReadWorkMetrics,
-) -> Result<FrozenSource<BoundFrozenReader<CompilerRead, W>>> {
-    FrozenSource::new(BoundFrozenReader::new(reader, bind_compiler_capture_read, work), request)
+) -> Result<FrozenSource<BoundFrozenReader<CompilerRead, SourceReadMetrics>>> {
+    FrozenSource::new(BoundFrozenReader::new(reader, bind_compiler_capture_read), request)
 }

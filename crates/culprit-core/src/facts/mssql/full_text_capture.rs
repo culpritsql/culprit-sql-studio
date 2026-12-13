@@ -7,6 +7,7 @@ use culprit_model::error::Result;
 use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mssql::operations::full_text_populations::MSSQL_FULL_TEXT_POPULATIONS_SOURCE;
 use culprit_mssql::operations::full_text_populations::{FullTextPopulationFrame, FullTextPopulationOrigin};
+use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql::row::invalid_data;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::full_text::MssqlFullTextPopulationTarget;
@@ -60,11 +61,10 @@ fn bind_frame(frame: FullTextPopulationFrame, request: &CollectionRequest) -> Re
     super::selected_snapshot::bounded_observation(description, records, &request.budget)
 }
 
-pub fn bind_full_text_capture<W: Send + 'static>(
-    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = FullTextPopulationFrame, Work = W>>,
+pub fn bind_full_text_capture(
+    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = FullTextPopulationFrame, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-    work: fn(W) -> ReadWorkMetrics,
-) -> Result<FrozenSource<BoundFrozenReader<FullTextPopulationFrame, W>>> {
+) -> Result<FrozenSource<BoundFrozenReader<FullTextPopulationFrame, SourceReadMetrics>>> {
     full_text_target(request)?;
-    FrozenSource::new(BoundFrozenReader::new(reader, bind_frame, work), request)
+    FrozenSource::new(BoundFrozenReader::new(reader, bind_frame), request)
 }

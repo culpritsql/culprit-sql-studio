@@ -2,8 +2,8 @@
 use super::{
     ActivityEvidence, ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, CollectionDescription,
     DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocus, DiagnosticFocusPlan,
-    DiagnosticRecoveryProof, DiagnosticRevision, DiagnosticScope, DiagnosticSignal, Error, ReferencedObservation,
-    Result, TelemetryRecord, diagnostic_baseline_can_resolve,
+    DiagnosticRecoveryProof, DiagnosticRevision, DiagnosticSignal, Error, ReferencedObservation, Result,
+    TelemetryRecord, diagnostic_baseline_can_resolve,
 };
 use culprit_model::wait_resources::WaitResourceKind;
 use culprit_model::{ActivityScopeBasis, error_detail::CollectionStop, time::ObservationBounds, waits::WaitMechanism};
@@ -66,7 +66,7 @@ pub fn observe_diagnostic_activity(
     {
         return Err(culprit_model::locate_error!(invalid()));
     }
-    let scope = DiagnosticScope::from_source(source)?;
+    let scope = source.diagnostic_scope()?;
     let scope_key = scope.key()?;
     if let Some(previous) = previous
         && (!previous.is_valid()

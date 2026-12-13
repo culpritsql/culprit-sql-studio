@@ -334,7 +334,7 @@ async fn synthesize_scalar_episode(case: ScalarCase, seq_base: u64) -> DerivedDi
     )
     .await;
     let mut episode = DiagnosticEpisode::start(
-        DiagnosticScope::from_source(activity.source()).unwrap(),
+        activity.source().diagnostic_scope().unwrap(),
         fixture.episode.signal,
         fixture.episode.first_seen_at,
         basis.clone(),

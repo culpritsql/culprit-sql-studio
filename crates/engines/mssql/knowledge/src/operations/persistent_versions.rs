@@ -84,28 +84,42 @@ impl MssqlPersistentVersionStore {
     fn values_have_native_columns(&self) -> bool {
         let present = |column: &str| self.available_columns.iter().any(|value| value == column);
         (self.filegroup_id.is_none() || present("pvs_filegroup_id"))
-            && [
-                (&self.off_row_kibibytes, "persistent_version_store_size_kb"),
-                (&self.online_index_kibibytes, "online_index_version_store_size_kb"),
-                (&self.aborted_transactions, "current_aborted_transaction_count"),
-                (&self.oldest_active_transaction_id, "oldest_active_transaction_id"),
-                (&self.oldest_aborted_transaction_id, "oldest_aborted_transaction_id"),
-                (&self.minimum_transaction_timestamp, "min_transaction_timestamp"),
-                (&self.online_index_minimum_timestamp, "online_index_min_transaction_timestamp"),
-                (&self.secondary_low_water_mark, "secondary_low_water_mark"),
-                (&self.off_row_cleanup.started_without_offset, "offrow_version_cleaner_start_time"),
-                (&self.off_row_cleanup.ended_without_offset, "offrow_version_cleaner_end_time"),
-                (&self.aborted_cleanup.started_without_offset, "aborted_version_cleaner_start_time"),
-                (&self.aborted_cleanup.ended_without_offset, "aborted_version_cleaner_end_time"),
-                (&self.pages_skipped_for_secondaries, "pvs_off_row_page_skipped_low_water_mark"),
-                (&self.pages_skipped_for_aborted_transactions, "pvs_off_row_page_skipped_transaction_not_cleaned"),
-                (&self.pages_skipped_for_oldest_active_transaction, "pvs_off_row_page_skipped_oldest_active_xdesid"),
-                (&self.pages_skipped_for_long_snapshot_scan, "pvs_off_row_page_skipped_min_useful_xts"),
-                (&self.pages_skipped_for_online_index_rebuild, "pvs_off_row_page_skipped_oldest_snapshot"),
-                (&self.pages_skipped_for_oldest_aborted_transaction, "pvs_off_row_page_skipped_oldest_aborted_xdesid"),
-            ]
-            .into_iter()
-            .all(|(value, column)| value.is_none() || present(column))
+            && self.recorded_columns().all(|(column, _)| present(column))
+    }
+
+    /// The field names used for provenance checks are the names shown on the original measurements.
+    pub(crate) fn recorded_columns(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        [
+            ("persistent_version_store_size_kb", self.off_row_kibibytes.as_deref()),
+            ("online_index_version_store_size_kb", self.online_index_kibibytes.as_deref()),
+            ("current_aborted_transaction_count", self.aborted_transactions.as_deref()),
+            ("oldest_active_transaction_id", self.oldest_active_transaction_id.as_deref()),
+            ("oldest_aborted_transaction_id", self.oldest_aborted_transaction_id.as_deref()),
+            ("min_transaction_timestamp", self.minimum_transaction_timestamp.as_deref()),
+            ("online_index_min_transaction_timestamp", self.online_index_minimum_timestamp.as_deref()),
+            ("secondary_low_water_mark", self.secondary_low_water_mark.as_deref()),
+            ("pvs_off_row_page_skipped_low_water_mark", self.pages_skipped_for_secondaries.as_deref()),
+            (
+                "pvs_off_row_page_skipped_transaction_not_cleaned",
+                self.pages_skipped_for_aborted_transactions.as_deref(),
+            ),
+            (
+                "pvs_off_row_page_skipped_oldest_active_xdesid",
+                self.pages_skipped_for_oldest_active_transaction.as_deref(),
+            ),
+            ("pvs_off_row_page_skipped_min_useful_xts", self.pages_skipped_for_long_snapshot_scan.as_deref()),
+            ("pvs_off_row_page_skipped_oldest_snapshot", self.pages_skipped_for_online_index_rebuild.as_deref()),
+            (
+                "pvs_off_row_page_skipped_oldest_aborted_xdesid",
+                self.pages_skipped_for_oldest_aborted_transaction.as_deref(),
+            ),
+            ("offrow_version_cleaner_start_time", self.off_row_cleanup.started_without_offset.as_deref()),
+            ("offrow_version_cleaner_end_time", self.off_row_cleanup.ended_without_offset.as_deref()),
+            ("aborted_version_cleaner_start_time", self.aborted_cleanup.started_without_offset.as_deref()),
+            ("aborted_version_cleaner_end_time", self.aborted_cleanup.ended_without_offset.as_deref()),
+        ]
+        .into_iter()
+        .filter_map(|(column, value)| value.map(|value| (column, value)))
     }
 }
 

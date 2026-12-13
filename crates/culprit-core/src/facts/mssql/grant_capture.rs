@@ -4,6 +4,7 @@ use crate::telemetry::NativeDataset;
 use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::SnapshotInput;
 use culprit_mssql::request_work::participant::MssqlRequestFocus;
+use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::{FocusSourceState, RequestMemoryMembership};
 
@@ -162,10 +163,9 @@ fn bind_grant_read(read: GrantRead, request: &CollectionRequest) -> Result<Froze
     Ok(FrozenObservation { description, records })
 }
 
-pub fn bind_grant_capture<W: Send + 'static>(
-    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = GrantRead, Work = W>>,
+pub fn bind_grant_capture(
+    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = GrantRead, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-    work: fn(W) -> ReadWorkMetrics,
-) -> Result<FrozenSource<BoundFrozenReader<GrantRead, W>>> {
-    FrozenSource::new(BoundFrozenReader::new(reader, bind_grant_read, work), request)
+) -> Result<FrozenSource<BoundFrozenReader<GrantRead, SourceReadMetrics>>> {
+    FrozenSource::new(BoundFrozenReader::new(reader, bind_grant_read), request)
 }

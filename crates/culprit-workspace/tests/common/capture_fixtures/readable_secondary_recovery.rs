@@ -1,6 +1,6 @@
 //! Controlled native facts for the one canonical EOF/receipt reader; these are not live native qualification.
 use super::{
-    ActivityRequestFocus, CollectionDescription, DiagnosticEpisode, DiagnosticScope, DiagnosticSignal, ExportedRecord,
+    ActivityRequestFocus, CollectionDescription, DiagnosticEpisode, DiagnosticSignal, ExportedRecord,
     MssqlReadableSecondaryRecoveryPoint, PostgresReadableSecondaryRecoveryPoint, PostgresRecoveryEndpoint,
     ReadableSecondaryRecoveryAnswer, ReplicationFact, ReplicationObservation, SnapshotCaptureHeader, SourceObservation,
     SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, TelemetryRecord, recovery_source_read,
@@ -165,7 +165,7 @@ pub fn readable_secondary_original(engine: EngineId) -> ReadableSecondaryOrigina
     .unwrap();
     let basis = DiagnosticEvidenceRef::from_export(&source, &digest(b"recovery-controlled-manifest"), &row, 0).unwrap();
     let episode = DiagnosticEpisode::start(
-        DiagnosticScope::from_source(&source).unwrap(),
+        source.diagnostic_scope().unwrap(),
         DiagnosticSignal::Activity {
             key: actor.key.clone(),
             condition: ActivityCondition::LongRunning,

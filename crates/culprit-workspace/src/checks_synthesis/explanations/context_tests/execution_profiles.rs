@@ -61,7 +61,7 @@ async fn captures_from_fixture(
     let detail = work.verified_original().unwrap();
     let work_ref = detail.reference(0).unwrap();
     let mut episode = DiagnosticEpisode::start(
-        DiagnosticScope::from_source(original.source()).unwrap(),
+        original.source().diagnostic_scope().unwrap(),
         fixture.episode.signal,
         fixture.episode.first_seen_at,
         first,

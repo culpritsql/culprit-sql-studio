@@ -54,7 +54,7 @@ async fn owned_selected_table_memory_is_real_factory_data_and_old_object_identit
     let (expired, result) = finish_case(Instant::now() + Duration::from_secs(60), &cancellation, transfer).await;
     // Same command client is always retired before assertions, including cancellation and intermediate source failure.
     let (shutdown, command_queries, metrics) = command.close().await;
-    let metrics = metrics.map(culprit_core::facts::mssql::bind_reader_work);
+    let metrics = metrics.map(culprit_core::telemetry::ReadWorkMetrics::from);
     let (original, later) = match result {
         Ok(result) => result.expect("real selected XTP observations and immutable original after object recreation"),
         Err(panic) => std::panic::resume_unwind(panic),

@@ -42,8 +42,7 @@ fn open(
         profile.as_ref().map(SourceProfileGuard::native_guard),
         Ok(None),
     );
-    let frozen =
-        FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_transaction, Into::into), &request)?;
+    let frozen = FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_transaction), &request)?;
     Ok(match profile {
         Some(guard) => Box::new(culprit_core::read_adapter::GuardedTelemetrySource::new(frozen, guard)),
         None => Box::new(frozen),

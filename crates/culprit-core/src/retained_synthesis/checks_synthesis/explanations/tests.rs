@@ -1,7 +1,7 @@
 use super::{
     DiagnosticEpisode, DiagnosticSignal, IncidentExplanations, NativeProjection, OriginalProjection, TelemetryRecord,
 };
-use crate::telemetry::{DiagnosticScope, SessionNativeContext, SourceObservation};
+use crate::telemetry::{SessionNativeContext, SourceObservation};
 use crate::test_support::captures::{self, ReadOnlyFixture};
 use culprit_evidence::analytical::evidence::{EvidenceFamily, EvidenceReadBudget};
 use culprit_model::NativeActivityIdentity;
@@ -19,7 +19,7 @@ async fn malformed_later_original_precedes_membership_and_any_explanation_builde
     let first = first.verified_original().unwrap();
     let TelemetryRecord::Activity(actor) = &first.records()[0].row().record else { panic!("expected activity") };
     let episode = DiagnosticEpisode::start(
-        DiagnosticScope::from_source(first.source()).unwrap(),
+        first.source().diagnostic_scope().unwrap(),
         DiagnosticSignal::Activity {
             key: actor.key.clone(),
             condition: ActivityCondition::LongRunning,

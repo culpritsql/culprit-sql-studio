@@ -13,7 +13,7 @@ use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, Sou
 #[ignore = "requires an owned nonce-labelled loopback SQL Server and the smoke-provider environment"]
 async fn native_task_allocations_keep_checked_current_context_without_allocator_or_session_total_inference() {
     with_task_space_fixture(async |native, original, work, native_queries| {
-        let metrics = culprit_core::facts::mssql::bind_reader_work(work);
+        let metrics = culprit_core::telemetry::ReadWorkMetrics::from(work);
         assert!(metrics.is_valid());
         assert!(metrics.templates.iter().all(|row| row.timeouts == 0 && row.unconfirmed_cancellations == 0));
         eprintln!("owned task metadata acquisition: {}", serde_json::to_string(&metrics).unwrap());
@@ -100,7 +100,7 @@ async fn owned_task_space_cost_matrix_preserves_native_work_and_settlement() {
     run_task_space_cost_matrix(TaskSpaceReceipts {
         recipe: serde_json::json!(recipe),
         read_work: |work| {
-            let bound = culprit_core::facts::mssql::bind_reader_work(work);
+            let bound = culprit_core::telemetry::ReadWorkMetrics::from(work);
             MeasurementReceipt { valid: bound.is_valid(), metrics: serde_json::json!(bound) }
         },
         snapshot: |snapshot| serde_json::json!(culprit_core::facts::mssql::bind_task_space_snapshot(snapshot)),

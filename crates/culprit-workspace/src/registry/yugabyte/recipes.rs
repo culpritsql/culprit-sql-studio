@@ -38,7 +38,6 @@ fn open_route(
             let reader = culprit_core::read_adapter::BoundFrozenReader::new(
                 Box::new(driver.read_activity(&request.budget)),
                 culprit_core::read_adapter::bind_yugabyte_activity,
-                Into::into,
             );
             Ok(Box::new(culprit_core::read_adapter::FrozenSource::new(reader, request)?))
         }
@@ -47,7 +46,6 @@ fn open_route(
             let reader = culprit_core::read_adapter::BoundFrozenReader::new(
                 Box::new(driver.read_progress(origin.into_owned(), &request.budget)),
                 culprit_core::read_adapter::bind_yugabyte_progress,
-                Into::into,
             );
             Ok(Box::new(culprit_core::read_adapter::FrozenSource::new(reader, request)?))
         }

@@ -1,5 +1,6 @@
 //! Bind the independent SQL Server cleanup sources to their retained record keys.
 use crate::{Observation, ObservationBody, source_id, telemetry::CleanupSnapshot};
+use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql::{
     cleanup::capture::{
         CLEANUP_CAPTURE_SOURCE, CLEANUP_HORIZON_OBSERVATION_KEY, CleanupSample,
@@ -46,7 +47,7 @@ pub fn bind_cleanup_row(row: culprit_mssql::cleanup::capture::CleanupRow) -> Obs
 
 use crate::{
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
-    telemetry::{CollectionRequest, CollectionSelection, ReadWorkMetrics, SnapshotDataset},
+    telemetry::{CollectionRequest, CollectionSelection, SnapshotDataset},
 };
 use culprit_model::error::Result;
 use culprit_mssql::cleanup::capture::CleanupRead;
@@ -59,13 +60,12 @@ pub fn require_cleanup_selection(request: &CollectionRequest) -> Result<()> {
     }
     Ok(())
 }
-pub fn bind_cleanup_capture<W: Send + 'static>(
-    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = CleanupRead, Work = W>>,
+pub fn bind_cleanup_capture(
+    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = CleanupRead, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-    work: fn(W) -> ReadWorkMetrics,
-) -> Result<FrozenSource<BoundFrozenReader<CleanupRead, W>>> {
+) -> Result<FrozenSource<BoundFrozenReader<CleanupRead, SourceReadMetrics>>> {
     require_cleanup_selection(request)?;
-    FrozenSource::new(BoundFrozenReader::new(reader, |read, _| bind_cleanup(read), work), request)
+    FrozenSource::new(BoundFrozenReader::new(reader, |read, _| bind_cleanup(read)), request)
 }
 fn bind_cleanup(read: CleanupRead) -> Result<FrozenObservation> {
     use crate::telemetry::*;

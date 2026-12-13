@@ -58,9 +58,9 @@ mod worker_capture;
 pub use grant_capture::{bind_grant_capture, bind_grant_participants, grant_lookup, grant_request};
 pub use worker_capture::{bind_worker_capture, worker_request};
 mod query_store_history;
-mod reader_work;
-pub use reader_work::bind_reader_work;
 mod query_store_source;
+#[cfg(test)]
+mod reader_work;
 pub use query_store_source::QueryStoreSource;
 const STATE_RECORD_ENVELOPE: culprit_read::RecordEnvelope =
     culprit_read::RecordEnvelope::new(culprit_mssql::read_sources::STATE_RECORD_ENVELOPE_BYTES);

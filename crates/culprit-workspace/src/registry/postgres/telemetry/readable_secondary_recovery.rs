@@ -64,10 +64,7 @@ fn open(
         profile.as_ref().map(SourceProfileGuard::native_guard),
         super::required_major(profile.as_ref()),
     );
-    Ok(Box::new(FrozenSource::new(
-        BoundFrozenReader::new(Box::new(reader), bind_postgres_recovery, Into::into),
-        &request,
-    )?))
+    Ok(Box::new(FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_recovery), &request)?))
 }
 fn selected(request: &CollectionRequest) -> Result<RecoveryRequest> {
     let (focus, execution) = selection(request)?;

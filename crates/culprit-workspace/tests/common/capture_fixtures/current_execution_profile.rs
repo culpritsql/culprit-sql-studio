@@ -1,9 +1,9 @@
 //! Controlled native-shaped originals. Only the ordinary canonical writer/EOF reader produces proof handles.
 use super::{
-    ActivityRequestFocus, ActivityWait, CollectionDescription, DiagnosticEpisode, DiagnosticReport, DiagnosticScope,
-    DiagnosticSignal, ExportedRecord, FocusedSnapshotHeader, MssqlCurrentExecutionProfilePoint, SnapshotCaptureHeader,
-    SnapshotDataset, SourceObservation, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion,
-    StateSnapshotDescription, TelemetryRecord,
+    ActivityRequestFocus, ActivityWait, CollectionDescription, DiagnosticEpisode, DiagnosticReport, DiagnosticSignal,
+    ExportedRecord, FocusedSnapshotHeader, MssqlCurrentExecutionProfilePoint, SnapshotCaptureHeader, SnapshotDataset,
+    SourceObservation, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, StateSnapshotDescription,
+    TelemetryRecord,
 };
 use crate::capture_fixtures::current_request_work::mssql::{MssqlWorkCase, mssql_current_work_evidence};
 use culprit_core::telemetry::NativeDataset;
@@ -421,7 +421,7 @@ fn fixture_from_basis(
     let work_ref =
         DiagnosticEvidenceRef::from_export(&work_source, &digest(b"controlled-profile-work"), &work, 0).unwrap();
     let mut episode = DiagnosticEpisode::start(
-        DiagnosticScope::from_source(&basis_source).unwrap(),
+        basis_source.diagnostic_scope().unwrap(),
         DiagnosticSignal::Activity {
             key: actor.key.clone(),
             condition: ActivityCondition::LongRunning,
