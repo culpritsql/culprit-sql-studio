@@ -6,11 +6,8 @@ use crate::{
     read::{NativeRead, ReadSession},
     sources,
 };
-use culprit_model::{Coverage, Result, native_counters::NativeCounterSet};
-use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
-
-const MAX_MEMORY_SNAPSHOT_ROWS: u32 = 4096;
-const MAX_MEMORY_SNAPSHOT_QUERIES: u32 = 5;
+use culprit_model::{Coverage, native_counters::NativeCounterSet};
+use culprit_protocol::{CollectionStop, SourceShutdown};
 
 pub(crate) async fn collect(
     connector: &Connector,
@@ -25,11 +22,7 @@ pub(crate) async fn collect(
         );
         return (None, coverage);
     }
-    let budget = CollectionBudget {
-        max_queries: MAX_MEMORY_SNAPSHOT_QUERIES,
-        max_snapshot_rows: MAX_MEMORY_SNAPSHOT_ROWS,
-        ..Default::default()
-    };
+    let budget = native::memory::scan_budget();
     let mut reader = ReadSession::new(connector.clone(), budget).under_scope(scope);
     collect_from(&mut reader, &connector.host, connector.port).await
 }
@@ -39,7 +32,7 @@ pub async fn collect_from<R: NativeRead>(
     host: &str,
     port: u16,
 ) -> (Option<Vec<NativeCounterSet>>, Coverage) {
-    let result = read_snapshot(reader, host, port).await;
+    let result = native::memory::read_snapshot(reader, host, port).await;
     let result = if reader.close().await == SourceShutdown::Unconfirmed {
         Err(CollectionStop::CancellationUnconfirmed.error())
     } else {
@@ -48,22 +41,6 @@ pub async fn collect_from<R: NativeRead>(
     let mut coverage = Coverage::default();
     let counters = coverage.read_rows(&sources::SHARED_MEMORY_ALLOCATIONS, result);
     (counters, coverage)
-}
-
-async fn read_snapshot<R: NativeRead>(reader: &mut R, host: &str, port: u16) -> Result<Vec<NativeCounterSet>> {
-    let before = native::metadata::read(reader, host, port).await?;
-    match native::memory::access(reader, before.version).await? {
-        native::memory::Access::Available => {}
-        native::memory::Access::Restricted => return Err(native::memory::permission_error()),
-        native::memory::Access::Unsupported => return Err(CollectionStop::SourceChanged.error()),
-    }
-    let values =
-        native::memory::read(reader, before.version, &before.started_at, MAX_MEMORY_SNAPSHOT_ROWS as usize).await?;
-    let after = native::metadata::read(reader, host, port).await?;
-    if !before.same_source(&after) {
-        return Err(CollectionStop::SourceChanged.error());
-    }
-    Ok(values)
 }
 
 #[cfg(test)]

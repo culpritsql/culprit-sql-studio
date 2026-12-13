@@ -45,7 +45,7 @@ async fn via_prepared(client: &mut impl QueryRead, statement: &str, prepared: &c
         let _ = client.batch_execute(&format!("ROLLBACK TO SAVEPOINT {name}")).await;
     }
     let released = client.batch_execute(&format!("DEALLOCATE {name}")).await;
-    explained.and_then(|json| released.map(|()| json))
+    crate::trust::after_release(explained, released)
 }
 
 pub(crate) fn first_plan(rows: Vec<culprit_pgwire::rows::Row>) -> Result<String> {

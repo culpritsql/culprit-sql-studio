@@ -3,8 +3,8 @@
 pub mod capture;
 mod collect;
 pub(crate) use culprit_pgwire_host::connect;
-mod deadlocks;
 pub(crate) use culprit_pgwire_host::generic;
+use culprit_postgres_knowledge::reads::locks;
 #[cfg(test)]
 mod cleanup;
 mod jobs;
@@ -20,6 +20,7 @@ pub(crate) mod rows {
     pub(crate) use culprit_pgwire::rows::Row;
     #[cfg(any(test, feature = "native-test-support"))]
     pub(crate) use culprit_pgwire::rows::tagged;
+    #[cfg(test)]
     pub(crate) use culprit_pgwire_host::rows::query;
     pub(crate) use culprit_postgres_knowledge::family::quote_ident_for;
 
@@ -47,9 +48,9 @@ use culprit_model::{
 };
 use culprit_pgwire_host::{COLLECTOR, Connector, INTERACTIVE, SqlExecutor};
 use culprit_postgres_knowledge::backend_activity::LiveSessions;
+pub use culprit_postgres_knowledge::statements::workload::{leading_keyword, plannable};
 use culprit_protocol::{Session, SessionActionOutcome, SessionActionTarget};
 use culprit_protocol::{SourceShutdown, connection::ConnectionSpec};
-pub use workload::{leading_keyword, plannable};
 
 /// Identity of this crate's collector and native-plan parser, including a build revision when supplied.
 pub fn component_version() -> ComponentVersion {
@@ -171,14 +172,14 @@ impl PostgresProvider {
 
     pub async fn lock_waits(&self) -> Result<Vec<culprit_protocol::activity::LockWait<std::convert::Infallible>>> {
         let session = self.connector.connect_settled(INTERACTIVE).await?;
-        let outcome = deadlocks::lock_waits(session.client()).await;
+        let outcome = locks::lock_waits(&mut culprit_pgwire_host::BorrowedQuery(session.client())).await;
         session.finish(outcome).await
     }
 
     pub async fn deadlocks(&self, since_hours: f64) -> Result<culprit_model::plan::DeadlockReport> {
         let scope = read::ApplicationReadScope::until(tokio::time::Instant::now() + OBSERVE_TIMEOUT);
         let mut reader = read::ReadSession::application(self.connector.clone(), INTERACTIVE, scope);
-        let result = deadlocks::recent(&mut reader, since_hours).await;
+        let result = locks::recent(&mut reader, since_hours).await;
         reader.finish(result).await
     }
 

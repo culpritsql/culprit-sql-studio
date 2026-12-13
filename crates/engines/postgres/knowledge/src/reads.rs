@@ -2,6 +2,7 @@
 //! and cancellation remain with the driver that lends each session.
 pub mod catalog;
 pub mod freshness;
+pub mod locks;
 pub mod native;
 pub mod operations;
 pub mod pressure;
@@ -10,6 +11,7 @@ pub mod recorded;
 pub mod safety;
 pub mod signals;
 pub mod timescale;
+pub mod workload;
 use crate::{probe, scan_sources as sources};
 use culprit_protocol::text_query as read;
 

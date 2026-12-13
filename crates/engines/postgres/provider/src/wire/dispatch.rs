@@ -100,6 +100,9 @@ async fn a_successful_explain_needs_confirmed_deallocation_rollback_and_unlock()
         let mut session = prepare(result.into_iter().chain(cleanup));
         let outcome = plan(&mut session).await;
         assert_eq!(outcome.is_ok(), failed.is_none());
+        if let Err(error) = outcome {
+            assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
+        }
         assert!(session.calls[7].ends_with("EXECUTE culprit_generic_plan(NULL)"));
         assert!(session.replies.is_empty());
     }
@@ -111,5 +114,14 @@ async fn native_generic_explain_uses_no_prepared_state() {
     let json = plan_json(&mut session, "SELECT $1::integer", 160_000, false, &POLICY.plan).await.unwrap();
     assert_eq!(json, "[]");
     assert_eq!(session.calls[2], "EXPLAIN (FORMAT JSON, VERBOSE, GENERIC_PLAN) SELECT $1::integer");
+    assert!(session.replies.is_empty());
+}
+
+#[tokio::test]
+async fn a_failed_plan_and_failed_cleanup_forbid_retrying_the_session() {
+    let mut session = reader([empty(), empty(), interrupted(), interrupted(), empty()]);
+    let error = plan_json(&mut session, "SELECT $1::integer", 160_000, false, &POLICY.plan).await.unwrap_err();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
+    assert_eq!(session.calls.last().unwrap(), "SELECT pg_catalog.pg_advisory_unlock_all()");
     assert!(session.replies.is_empty());
 }

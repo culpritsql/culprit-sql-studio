@@ -17,7 +17,9 @@ pub async fn statement_workload(
     probe: &crate::probe::Probe,
     options: &culprit_model::snapshot_options::SnapshotOptions,
 ) -> culprit_model::Result<Option<culprit_postgres_knowledge::scan::PostgresWorkload>> {
-    Ok(crate::workload::collect_workload(reader, probe, options).await?.map(|capture| capture.workload))
+    Ok(culprit_postgres_knowledge::reads::workload::collect_workload(&crate::workload::Planner, reader, probe, options)
+        .await?
+        .map(|capture| capture.workload))
 }
 
 pub mod metadata {

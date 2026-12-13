@@ -1,5 +1,5 @@
 use super::*;
-use crate::rows::Row;
+use culprit_protocol::text_query::Row;
 
 fn identity_row(user: &str, since: &str, started: &str, own: bool) -> Row {
     let fields = [
@@ -58,8 +58,7 @@ fn counter_start_is_not_the_first_execution_and_own_text_does_not_rebind_another
 
 #[test]
 fn source_versions_keep_only_dimensions_the_native_layout_really_exposes() {
-    let relation =
-        culprit_postgres_knowledge::probe::statements_relation("public", crate::fixture_owner().spec()).unwrap();
+    let relation = crate::probe::statements_relation("public", crate::reads::fixture_owner().spec()).unwrap();
     let old = statements_base(&relation, 120_000, false);
     assert!(old.contains("GROUP BY queryid, userid, dbid"));
     assert!(!old.contains("GROUP BY queryid, userid, dbid, toplevel"));
