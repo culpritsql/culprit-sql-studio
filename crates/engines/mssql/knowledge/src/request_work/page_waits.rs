@@ -18,6 +18,7 @@ use std::collections::BTreeSet;
 use ts_rs::TS;
 
 pub mod capture;
+pub mod focus;
 pub mod holders;
 pub mod report;
 mod resource;
@@ -27,12 +28,16 @@ pub use resource::same_sql_server_page;
 pub use tasks::MssqlPageTaskWait;
 
 pub trait PageWaitRequest: RequestObservation {
+    fn is_idle(&self) -> bool;
     fn native_wait_type(&self) -> Option<&str>;
     fn native_wait_elapsed_ms(&self) -> Option<&str>;
     fn observed_wait_resources(&self) -> &[ObservedWaitResource];
 }
 
 impl PageWaitRequest for crate::activity::MssqlActivityPoint {
+    fn is_idle(&self) -> bool {
+        self.idle
+    }
     fn native_wait_type(&self) -> Option<&str> {
         self.wait.as_ref().and_then(|wait| wait.native_type.as_deref())
     }
@@ -506,6 +511,17 @@ impl<Request> PageWaitObservation<Request> {
     }
 }
 
+fn page_key(
+    request: &ActivityKey,
+    resource: &ObservedWaitResource,
+    task: Option<&MssqlPageTaskWait>,
+) -> Result<String> {
+    match task {
+        Some(task) => hash(&(request, resource, &task.task_address, task.execution_context_id)),
+        None => hash(&(request, resource)),
+    }
+}
+
 impl<Request: PageWaitRequest> PageWaitObservation<Request> {
     pub fn observed_wait(&self) -> PageWaitObservedWait<'_> {
         match &self.task_wait {
@@ -534,13 +550,7 @@ impl<Request: PageWaitRequest> PageWaitObservation<Request> {
     }
 
     pub fn key(&self) -> Result<String> {
-        let bytes = match &self.task_wait {
-            Some(task) => {
-                serde_json::to_vec(&(self.request.key(), &self.resource, &task.task_address, task.execution_context_id))
-            }
-            None => serde_json::to_vec(&(self.request.key(), &self.resource)),
-        };
-        bytes.map(|value| digest(&value)).map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
+        page_key(self.request.key(), &self.resource, self.task_wait.as_ref())
     }
 
     pub fn is_valid(&self) -> bool {

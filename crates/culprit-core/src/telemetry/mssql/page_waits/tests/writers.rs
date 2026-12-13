@@ -227,6 +227,16 @@ fn a_writer_candidate_can_share_the_waiter_position_only_as_the_exact_original_r
 }
 
 #[test]
+fn a_writer_focus_cannot_reopen_an_unrelated_mapped_page_key() {
+    let (mut focus, _, _) = fixture();
+    let NativeRecordIdentity::Operational { key, .. } = &mut focus.page.native_key else { panic!() };
+    *key = digest(b"another mapped page");
+    assert!(focus.page.is_valid());
+    assert!(!focus.is_valid());
+    assert!(focus.key().is_err());
+}
+
+#[test]
 fn original_writer_coordinates_must_match_the_selected_wait_and_header() {
     let (original, _, row) = fixture();
     for native in ["5:1:43", "5:2:42", "6:1:42", "5:1:42 (unrecognized diagnostic text)"] {
