@@ -32,7 +32,6 @@ use std::{panic::AssertUnwindSafe, time::Duration};
 use super::super::rows::PageAddress;
 #[cfg(feature = "native-test-support")]
 use super::super::{chronological, context, mapped_target};
-#[cfg(feature = "native-test-support")]
 use culprit_mssql_knowledge::request_work::page_waits::MappedPageIdentity;
 
 mod branch;
