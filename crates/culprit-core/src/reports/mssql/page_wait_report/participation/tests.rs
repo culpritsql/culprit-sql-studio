@@ -167,6 +167,36 @@ fn engine_reported_session_participation_keeps_every_mars_context_and_exact_orig
 }
 
 #[test]
+fn a_reset_mars_peer_withholds_only_its_own_page_wait_owner_contexts() {
+    let mut fixture = Fixture::new(3);
+    fixture.rows[2].session_context = Some(Box::new(ActivitySessionContext {
+        lifecycle: SessionLifecycle::PoolResetPrelogin,
+        login_age_ms: None,
+        last_request_end_age_ms: None,
+        client_library: None,
+        client_process_id: None,
+        native: None,
+    }));
+    fixture.rows[3].key.session.id = "62".into();
+    let other = fixture.rows[3].key.session.clone();
+    fixture.rows[0]
+        .wait
+        .as_mut()
+        .unwrap()
+        .owners
+        .push(ActivityWaitOwner::Session { id: other.id, generation: Some(other.generation) });
+    fixture.references = references(&fixture.source, &fixture.rows);
+    fixture.original.original = fixture.rows[0].clone();
+    fixture.original.parent = fixture.references[0].clone();
+
+    let result = fixture.explain().unwrap();
+    assert_eq!(result.reported_owners, fixture.original.original.wait.as_ref().unwrap().owners);
+    assert_eq!(result.context_count, 1);
+    assert_eq!(result.references().cloned().collect::<Vec<_>>(), fixture.references[3..]);
+    assert_eq!(result.issues, [PageWaitBlockingIssue::OwnerGenerationUnavailable]);
+}
+
+#[test]
 fn target_namespace_and_known_native_epoch_do_not_establish_a_physical_member() {
     let mut fixture = Fixture::new(1);
     fixture.source.partition = SourcePartition::Target;
