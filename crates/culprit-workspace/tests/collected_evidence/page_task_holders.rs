@@ -19,7 +19,7 @@ async fn every_holder_case_replays_the_same_point_explanation_with_exact_origina
         let (source, records) = page_task_holder_evidence(case);
         let (focus, point) = native(&source, &records);
         let coverage = &source.observation.snapshot().unwrap().sources[0];
-        let expected = culprit_core::analysis::page_waits::explain_task_holders(
+        let expected = culprit_mssql::request_work::page_waits::report::holders::explain_task_holders(
             focus,
             &source.snapshot_read_context().unwrap(),
             Some(point),

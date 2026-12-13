@@ -2,13 +2,13 @@ use super::{
     MssqlPageTaskHolder, MssqlPageTaskHolderPoint, ObservedWaitResource, PageTaskHolderFocus,
     PageTaskHolderObservation, SourceState, WaitResourceKind, source, t,
 };
-use crate::analysis::views::mssql::page_waits::explain_task_holders;
 use culprit_model::{
     identity::NativeIdentity,
     plan::{DefinitionPayload, PayloadUnavailable},
 };
 use culprit_mssql::request_work::page_waits::holders::PageTaskHolderTargetCheck;
 use culprit_mssql::request_work::page_waits::report::holders::PageTaskHolderBound;
+use culprit_mssql::request_work::page_waits::report::holders::explain_task_holders;
 use culprit_mssql::request_work::page_waits::{
     MssqlPageTaskWait, PageWaitRelation, PageWaitRequestState,
     holders::{MssqlPageTaskIdentity, PageTaskHolderRelation},

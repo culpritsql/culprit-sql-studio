@@ -185,8 +185,13 @@ pub fn writers(
         return Err(locate_error!(invalid()));
     };
     let outcome = source(&read, &point.source)?;
-    let report =
-        culprit_core::analysis::page_waits::explain_writers(focus, &context, Some(observation), Some(&outcome), owner)?;
+    let report = culprit_mssql::request_work::page_waits::report::writers::explain_writers(
+        focus,
+        &context,
+        Some(observation),
+        Some(&outcome),
+        owner,
+    )?;
     let mut mechanisms = vec![report.summary.message(), mapped_target_detail(&report.original_target)];
     for entry in report.entries.iter().take(8) {
         push_unique(&mut mechanisms, entry.explanation.message());
@@ -252,8 +257,12 @@ pub fn holders(original: &dyn OriginalProjection<NativeProjection>, position: us
         return Err(locate_error!(invalid()));
     };
     let outcome = source(&read, &point.source)?;
-    let report =
-        culprit_core::analysis::page_waits::explain_task_holders(focus, &context, Some(observation), Some(&outcome))?;
+    let report = culprit_mssql::request_work::page_waits::report::holders::explain_task_holders(
+        focus,
+        &context,
+        Some(observation),
+        Some(&outcome),
+    )?;
     let mut mechanisms = vec![report.summary.message(), mapped_target_detail(&focus.target)];
     for entry in &report.entries {
         push_unique(&mut mechanisms, entry.explanation.message());

@@ -2,12 +2,12 @@ use super::{
     ActivityRequestFocus, ActivitySessionContext, ActivityWaitFocus, PageWaitWriterCandidate, PageWaitWriterFocus,
     PageWaitWriterObservation, SourceState, WaitResourceKind, observation, source, t,
 };
-use crate::analysis::views::mssql::page_waits::explain_writers;
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
     identity::{NativeIdentity, SessionLifecycle, SharedResourceIdentity, SharedResourceKind},
     plan::{DefinitionPayload, PayloadUnavailable, digest},
 };
+use culprit_mssql::request_work::page_waits::report::writers::explain_writers;
 use culprit_mssql::request_work::page_waits::writers::PageWaitWriterRequest;
 use culprit_mssql::request_work::page_waits::{
     PageWaitRequestState,
