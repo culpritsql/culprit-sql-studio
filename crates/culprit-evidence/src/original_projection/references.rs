@@ -105,7 +105,9 @@ pub struct ReferenceIndex<'a, Row: RetainedRecord> {
     captures: HashMap<&'a CaptureIdentity, Option<IndexedCapture<'a, Row>>>,
 }
 
-struct IndexedCapture<'a, Row: RetainedRecord> {
+/// A manifest-selected capture. A native answer may consult only receipts in
+/// this capture, even if a different original is also present in the replay.
+pub struct IndexedCapture<'a, Row: RetainedRecord> {
     original: Original<'a, Row>,
     streams: HashMap<TelemetryStream, OnceLock<Option<Positions<'a>>>>,
 }
@@ -168,7 +170,7 @@ impl<'a, Row: RetainedRecord + 'a> ReferenceIndex<'a, Row> {
             .transpose()
     }
 
-    pub fn capture(&self, reference: &DiagnosticCaptureRef) -> Result<Option<Original<'a, Row>>> {
+    pub fn capture(&self, reference: &DiagnosticCaptureRef) -> Result<Option<&IndexedCapture<'a, Row>>> {
         if !reference.is_valid() {
             return Err(locate_error!(invalid()));
         }
@@ -176,7 +178,7 @@ impl<'a, Row: RetainedRecord + 'a> ReferenceIndex<'a, Row> {
         if selected.original.original() != reference {
             return Err(locate_error!(invalid()));
         }
-        Ok(Some(selected.original))
+        Ok(Some(selected))
     }
 
     /// Authenticate each selected contribution in ancestry order. A whole-capture
@@ -193,7 +195,10 @@ impl<'a, Row: RetainedRecord + 'a> ReferenceIndex<'a, Row> {
         for link in ancestry {
             match link.target {
                 DiagnosticAncestryTarget::Capture(capture) => {
-                    if self.capture(capture)?.is_some_and(|original| Row::source_owner(original.source()) != expected) {
+                    if self
+                        .capture(capture)?
+                        .is_some_and(|selected| Row::source_owner(selected.original.source()) != expected)
+                    {
                         return Err(locate_error!(invalid()));
                     }
                 }
@@ -221,15 +226,28 @@ impl<'a, Row: RetainedRecord + 'a> ReferenceIndex<'a, Row> {
     /// Missing originals, unselected streams and explicit gaps cannot supply a row.
     /// Once selected, the receipt must match both its ordinal and its canonical payload.
     pub fn resolve(&self, reference: &DiagnosticEvidenceRef) -> Result<Option<ResolvedPosition<'a, Row>>> {
-        if !reference.is_valid() {
+        let Some(selected) = self.selected(&reference.capture)? else {
+            return if reference.is_valid() { Ok(None) } else { Err(locate_error!(invalid())) };
+        };
+        Ok(selected.position(reference)?.map(|position| (selected.original, position)))
+    }
+}
+
+impl<'a, Row: RetainedRecord + 'a> IndexedCapture<'a, Row> {
+    pub fn projection(&self) -> Original<'a, Row> {
+        self.original
+    }
+
+    pub fn record(&self, reference: &DiagnosticEvidenceRef) -> Result<Option<&'a Row>> {
+        Ok(self.position(reference)?.map(|position| &self.original.records()[position].row().record))
+    }
+
+    pub fn position(&self, reference: &DiagnosticEvidenceRef) -> Result<Option<usize>> {
+        let original = self.original;
+        if !reference.is_valid() || !reference.belongs_to(original.original()) {
             return Err(locate_error!(invalid()));
         }
-        let Some(selected) = self.selected(&reference.capture)? else { return Ok(None) };
-        let original = selected.original;
-        if !reference.belongs_to(original.original()) {
-            return Err(locate_error!(invalid()));
-        }
-        let Some(index) = selected.streams.get(&reference.stream) else { return Ok(None) };
+        let Some(index) = self.streams.get(&reference.stream) else { return Ok(None) };
         let positions = index
             .get_or_init(|| Positions::index(original, reference.stream))
             .as_ref()
@@ -241,7 +259,7 @@ impl<'a, Row: RetainedRecord + 'a> ReferenceIndex<'a, Row> {
         if &actual != reference {
             return Err(locate_error!(invalid()));
         }
-        Ok(Some((original, position)))
+        Ok(Some(position))
     }
 }
 
@@ -351,11 +369,25 @@ pub fn ordered_stream<Row: RetainedRecord>(
     Ok(selected)
 }
 
-type AnswerRows<'a, Row> = Vec<(DiagnosticEvidenceRef, &'a ExportedRecord<Row>)>;
+/// A partially reopened response can corroborate an individual row. Only a
+/// complete population can prove a missing point or reconstruct the whole answer.
+pub struct AnswerRows<'a, Row> {
+    entries: Vec<(DiagnosticEvidenceRef, &'a ExportedRecord<Row>)>,
+    complete: bool,
+}
 
-/// Only a complete, explicitly requested result can contradict a saved answer's
-/// counts or prove a missing participant. Authenticate each full stream before
-/// applying the same native row selection used by the local journal.
+impl<'a, Row> AnswerRows<'a, Row> {
+    pub fn entries(&self) -> impl Iterator<Item = (&DiagnosticEvidenceRef, &'a ExportedRecord<Row>)> {
+        self.entries.iter().map(|(receipt, row)| (receipt, *row))
+    }
+
+    pub fn is_complete(&self) -> bool {
+        self.complete
+    }
+}
+
+/// Authenticate each selected stream before applying the same native row
+/// selection used by the local journal. Missing streams provide no evidence.
 pub fn answer_rows<'a, D, P>(
     original: &'a dyn OriginalProjection<ExportProjection<D::Row>>,
     focus: &P::Focus,
@@ -365,9 +397,7 @@ where
     P: DiagnosticCapturePolicy<Description = D::Source, Row = D::Row>,
 {
     let streams = D::streams(original.source());
-    if !original.is_read_complete()
-        || streams.iter().any(|&stream| !original.selected_streams().any(|selected| selected == stream))
-    {
+    if streams.iter().any(|&stream| !original.selected_streams().any(|selected| selected == stream)) {
         return Ok(None);
     }
     if streams.is_empty() || original.selected_streams().count() != streams.len() {
@@ -388,7 +418,7 @@ where
     if examined != original.records().len() {
         return Err(locate_error!(invalid()));
     }
-    Ok(Some(rows))
+    Ok(Some(AnswerRows { entries: rows, complete: original.is_read_complete() }))
 }
 
 /// Typed projections of a single authenticated stream, ordered by original ordinal.

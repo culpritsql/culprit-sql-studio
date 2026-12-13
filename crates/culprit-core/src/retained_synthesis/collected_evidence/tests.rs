@@ -1048,9 +1048,29 @@ async fn incident_resolution_requires_one_canonical_row_at_a_possible_original_p
     let selected: [&dyn OriginalProjection<NativeProjection>; 1] = [&original];
     let index = ReferenceIndex::new(&selected);
     assert_eq!(index.resolve(&reference).unwrap().unwrap().1, 0);
+    let response = index.capture(original.original()).unwrap().unwrap();
+    assert_eq!(response.position(&reference).unwrap(), Some(0));
+    assert!(std::ptr::eq(response.record(&reference).unwrap().unwrap(), &row.row().record));
+    assert!(
+        ReferenceIndex::new(&[&skipped])
+            .capture(skipped.original())
+            .unwrap()
+            .unwrap()
+            .record(&reference)
+            .unwrap()
+            .is_none()
+    );
+    let mut foreign = reference.clone();
+    foreign.capture.observation_id = "another-recording".into();
+    foreign.batch_id = culprit_protocol::batch_id(&foreign.capture.observation_id, foreign.stream).unwrap();
+    assert!(foreign.is_valid());
+    assert!(index.resolve(&foreign).unwrap().is_none(), "no such capture was reopened");
+    assert!(response.record(&foreign).is_err(), "a selected result cannot borrow any other capture");
+
     let mut stale = reference.clone();
     stale.payload_sha256 = digest(b"foreign payload");
     assert!(index.resolve(&stale).is_err());
+    assert!(response.record(&stale).is_err());
     let mut replaced = reference.capture_ref();
     replaced.manifest_sha256 = digest(b"another manifest");
     assert!(index.capture(&replaced).is_err());

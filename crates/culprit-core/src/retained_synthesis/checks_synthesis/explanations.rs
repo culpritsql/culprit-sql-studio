@@ -47,7 +47,7 @@ impl<'a> IncidentExplanations<'a> {
     }
 
     pub fn for_episode_in(&self, episode: &DiagnosticEpisode, roster: &Roster) -> Result<Explanation> {
-        for (focus, answer) in source_answers::answered_stages(episode) {
+        for (focus, answer) in episode.source_reads.answers() {
             source_answers::verify_answer(&self.originals, focus, answer)?;
         }
         let links = culprit_protocol::diagnostic_revision::RevisionEvidence::episode_links(episode)?;

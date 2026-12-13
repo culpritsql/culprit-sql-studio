@@ -12,9 +12,6 @@ pub(super) fn append_context(
     answer: &MetadataLockContextAnswer,
     roster: &Roster,
 ) -> Result<()> {
-    if !answer.is_valid() || original.source().observation.execution_context() != Some(&answer.result_context) {
-        return Err(locate_error!(invalid()));
-    }
     if !original.is_read_complete() {
         explanation.limitations.push(culprit_mysql_knowledge::incident_history::missing_metadata_lock_context());
         return Ok(());
