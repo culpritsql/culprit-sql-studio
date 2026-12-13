@@ -55,7 +55,6 @@ async fn run(directory: &Path, cancellation: &CollectionCancellation) -> Result<
         1,
         ProbePolicy::OwnedApplication,
         "observed-populations-setup",
-        std::convert::identity,
     )
     .await?;
     if originals.len() != 1 {

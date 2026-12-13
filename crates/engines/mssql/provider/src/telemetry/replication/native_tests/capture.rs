@@ -55,17 +55,13 @@ pub(super) struct Capture<B> {
     pub(super) close_elapsed_ms: f64,
 }
 
-pub(super) async fn open<H: ReplicationQualificationHost>(
-    fixture: &OwnedSourceFixture,
-    budget: CollectionBudget,
-) -> Result<Reader<MeasuredRead>> {
+pub(super) async fn open(fixture: &OwnedSourceFixture, budget: CollectionBudget) -> Result<Reader<MeasuredRead>> {
     let limit = budget.max_snapshot_rows as usize;
-    let io = crate::test_support::measured_read_with_receipt(
+    let io = crate::test_support::measured_read_with_observer(
         fixture.pool.clone(),
         fixture.port,
         fixture.connection_config(&fixture.database, "culprit-cost-observer"),
         budget,
-        H::read_work,
     )
     .await?;
     Ok(Reader::bind(
@@ -80,7 +76,7 @@ pub(super) async fn capture<H: ReplicationQualificationHost>(
     host: &H,
 ) -> Result<Capture<H::Bound>> {
     let started = Instant::now();
-    let mut reader = open::<H>(fixture, budget.clone()).await?;
+    let mut reader = open(fixture, budget.clone()).await?;
     let scope = reader.session().scope().clone();
     let source_started = Instant::now();
     let raw = reader.observe().await;

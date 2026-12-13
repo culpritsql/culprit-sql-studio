@@ -20,7 +20,6 @@ static SOURCE_RECEIPT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU
 #[derive(Clone)]
 pub struct TaskSpaceReceipts {
     pub recipe: Value,
-    pub read_work: fn(crate::SourceReadMetrics) -> crate::read::measurement::MeasurementReceipt,
     pub snapshot: fn(culprit_mssql_knowledge::request_work::task_space::NativeTaskSpaceSnapshot) -> Value,
 }
 pub async fn run_task_space_cost_matrix(receipts: TaskSpaceReceipts) {

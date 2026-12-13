@@ -2,13 +2,10 @@
 use super::{Captured, OwnedCaptures};
 use culprit_core::telemetry::CollectionSelection;
 use culprit_model::{NativeActivityIdentity, error::Result};
-use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql::{activity::MssqlActivityPoint, row::invalid_data};
 use culprit_mssql_provider::{
     MssqlProvider,
-    native_test_support::{
-        CensusArchive, MarsActorChild, MeasurementReceipt, receipt_directory, run_mars_case, save_cost_receipt,
-    },
+    native_test_support::{CensusArchive, MarsActorChild, receipt_directory, run_mars_case, save_cost_receipt},
 };
 use culprit_protocol::activity::ActivityFrame;
 use culprit_protocol::reports::session_census_report::RecentClientPopulationCoverage;
@@ -41,29 +38,6 @@ struct WorkspaceArchive(Option<OwnedCaptures>);
 #[async_trait::async_trait(?Send)]
 impl CensusArchive for WorkspaceArchive {
     type Original = Captured;
-
-    fn measurement_receipt(work: SourceReadMetrics) -> MeasurementReceipt {
-        let bound = culprit_core::telemetry::ReadWorkMetrics::from(work);
-        MeasurementReceipt { valid: bound.is_valid(), metrics: serde_json::json!(bound) }
-    }
-
-    fn validate_measurement(work: &SourceReadMetrics) -> bool {
-        let work = culprit_core::telemetry::ReadWorkMetrics::from(SourceReadMetrics {
-            client: work.client.clone(),
-            session: work.session.clone(),
-        });
-        work.is_valid()
-            && !work.has_unconfirmed_work()
-            && work.active_tasks == 0
-            && work.untracked_tasks == 0
-            && work.native_session_work.is_some()
-            && work.templates.iter().all(|template| {
-                template.failures == 0
-                    && template.timeouts == 0
-                    && template.cancellations == 0
-                    && template.unconfirmed_cancellations == 0
-            })
-    }
 
     fn validate_frame(frame: &ActivityFrame<MssqlActivityPoint>) -> Result<()> {
         use culprit_core::facts::mssql::{bind_activity_point, bind_census_description};

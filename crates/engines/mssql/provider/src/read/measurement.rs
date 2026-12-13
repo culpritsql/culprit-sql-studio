@@ -104,14 +104,7 @@ struct Phase {
     observer_error: Option<Error>,
 }
 
-pub struct MeasurementReceipt {
-    pub metrics: Value,
-    pub valid: bool,
-}
-pub(crate) type BindMetrics = fn(crate::SourceReadMetrics) -> MeasurementReceipt;
-
 pub(crate) struct MeasuredRead {
-    bind_metrics: BindMetrics,
     owner: ReadSession,
     observer: Observer,
     generation: u64,
@@ -136,7 +129,6 @@ impl MeasuredRead {
         port: u16,
         mut observer: HeldObserver,
         budget: CollectionBudget,
-        bind_metrics: BindMetrics,
     ) -> culprit_model::Result<Self> {
         budget.validate()?;
         let mut owner = ReadSession::new(
@@ -144,7 +136,7 @@ impl MeasuredRead {
             CollectionBudget { max_queries: 16, total_timeout_ms: 10_000, ..Default::default() },
         );
         let PreparedSource { identity, context, authority, report: preparation } =
-            prepare_owned(&mut owner, host, port, bind_metrics).await?;
+            prepare_owned(&mut owner, host, port).await?;
         if let Err(error) = observer.qualify(&context, host, port).await {
             let source_shutdown = owner.close().await;
             let _ = observer.owner.close().await;
@@ -169,7 +161,6 @@ impl MeasuredRead {
             return Err(error);
         }
         Ok(Self {
-            bind_metrics,
             owner,
             observer,
             generation,
@@ -224,16 +215,13 @@ impl MeasuredRead {
     pub(crate) async fn is_quiet(&mut self) -> culprit_model::Result<bool> {
         self.observer.is_quiet().await
     }
-    fn receipt(&self, work: Option<crate::SourceReadMetrics>) -> Option<Value> {
-        work.map(|metrics| (self.bind_metrics)(metrics).metrics)
-    }
     pub(crate) fn report(&self) -> Value {
         json!({
             "preparation":self.preparation,
-            "source_read_metrics":self.receipt(self.owner.source_metrics()),
+            "source_read_metrics":self.owner.source_metrics(),
             "source_queries":self.owner.queries(),
             "phases":self.phases,
-            "observer":{"setup_client_elapsed_ms":self.observer.connection.setup_elapsed_ms,"queries":self.observer.connection.owner.queries(),"attempts_including_scope":self.observer.queries,"client_elapsed_ms":self.observer.elapsed_ms,"charged_value_bytes":self.observer.charged_bytes.to_string(),"scope":self.observer.connection.scope,"read_metrics":self.receipt(self.observer.connection.owner.source_metrics())},
+            "observer":{"setup_client_elapsed_ms":self.observer.connection.setup_elapsed_ms,"queries":self.observer.connection.owner.queries(),"attempts_including_scope":self.observer.queries,"client_elapsed_ms":self.observer.elapsed_ms,"charged_value_bytes":self.observer.charged_bytes.to_string(),"scope":self.observer.connection.scope,"read_metrics":self.observer.connection.owner.source_metrics()},
             "grant_evidence":"sampled-current-grants-only; missed samples do not establish no grant or a peak",
             "measurement_errors":self.errors,
             "measurement_complete":self.measurement_complete(),
@@ -261,7 +249,7 @@ impl MeasuredRead {
                                         .is_some_and(|point| point.query_ordinal == self.owner.queries())
                             })
                     })
-                    && (self.bind_metrics)(metrics).valid
+                    && metrics.is_valid()
             })
     }
 
@@ -653,13 +641,8 @@ struct PreparedSource {
     authority: local_source::Context,
     report: Value,
 }
-async fn prepare_owned<R: NativeRead>(
-    owner: &mut R,
-    host: &str,
-    port: u16,
-    bind_metrics: BindMetrics,
-) -> culprit_model::Result<PreparedSource> {
-    match prepare(owner, host, port, bind_metrics).await {
+async fn prepare_owned<R: NativeRead>(owner: &mut R, host: &str, port: u16) -> culprit_model::Result<PreparedSource> {
+    match prepare(owner, host, port).await {
         Ok(prepared) => Ok(prepared),
         Err(error) => {
             let shutdown = owner.close().await;
@@ -672,19 +655,14 @@ async fn prepare_owned<R: NativeRead>(
         }
     }
 }
-async fn prepare<R: NativeRead>(
-    owner: &mut R,
-    host: &str,
-    port: u16,
-    bind_metrics: BindMetrics,
-) -> culprit_model::Result<PreparedSource> {
+async fn prepare<R: NativeRead>(owner: &mut R, host: &str, port: u16) -> culprit_model::Result<PreparedSource> {
     let started = Instant::now();
     let observed_session::PreparedSession { identity, context, authority, metadata } =
         observed_session::prepare(owner, host, port, IdentityDetail::Endpoint).await?;
     let preparation = json!({
         "client_elapsed_ms":started.elapsed().as_secs_f64()*1000.0,
         "queries":owner.queries(),
-        "read_metrics":owner.source_metrics().map(|work| bind_metrics(work).metrics),
+        "read_metrics":owner.source_metrics(),
         "scope":context,
         "session_id":identity.id,
         "login_time":identity.login,
