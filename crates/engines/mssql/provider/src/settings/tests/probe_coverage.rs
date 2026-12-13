@@ -50,6 +50,17 @@ pub(crate) async fn probe_coverage(
 }
 
 #[tokio::test]
+async fn an_invalid_platform_stops_before_reading_any_optional_catalog() {
+    let identity = identity(Some("16"), "16.0", 3);
+    for edition in [Val::Null, Val::Text("3".into()), Val::Int(0), Val::Int(-1), Val::Int(i64::MAX)] {
+        let row = replace(&identity, &[("engine_edition", edition)]);
+        let mut reader = FakeRead::new(vec![Ok(vec![row])]);
+        assert!(probe::run(&mut reader).await.is_err());
+        assert_eq!(reader.calls.len(), 1);
+    }
+}
+
+#[tokio::test]
 async fn native_permission_nulls_are_unknown_and_measured_zeroes_are_denials() {
     let row = identity(Some("12"), "12.0.2000.8", 2);
     for (wire, expected) in [(Val::Null, None), (Val::Int(0), Some(false))] {
@@ -68,7 +79,7 @@ async fn native_permission_nulls_are_unknown_and_measured_zeroes_are_denials() {
         assert_eq!(probe.can_view_server_state, expected);
         assert_eq!(probe.can_showplan, expected);
         assert_eq!(probe.can_view_definition, expected);
-        assert_eq!(probe.deployment, culprit_mssql_knowledge::platform::Deployment::Boxed);
+        assert_eq!(probe.capabilities.deployment, culprit_mssql_knowledge::platform::Deployment::Boxed);
         let (_, expected_missing) = probe::expected_capabilities(&probe);
         let mut coverage = Coverage::default();
         crate::collect::plan_cache_unreadable(&mut coverage, &probe);

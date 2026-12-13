@@ -87,7 +87,8 @@ impl crate::session::FrozenDeclaration for Capture {
         if owner.identity != self.resource {
             return Err(CollectionStop::SourceChanged.error());
         }
-        if self.point == ProcessorRead::ProcessCpu && !matches!(owner.engine_edition(), 2..=4) {
+        if self.point == ProcessorRead::ProcessCpu && !crate::platform::BOXED_EDITIONS.contains(&owner.engine_edition())
+        {
             return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
         }
         let generation = io

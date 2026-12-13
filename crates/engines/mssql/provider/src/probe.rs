@@ -1,17 +1,30 @@
 pub(crate) use culprit_mssql_knowledge::probe::reads::*;
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub(crate) fn observed(
+    edition: i64,
+    major: Option<u32>,
+    rds: bool,
+) -> culprit_mssql_knowledge::platform::PlatformCapabilities {
+    use culprit_mssql_knowledge::platform::{Deployment, EngineEdition, PlatformCapabilities};
+    PlatformCapabilities {
+        edition: EngineEdition::from_native(edition).unwrap(),
+        major,
+        deployment: Deployment::from_observation(edition, None, rds, None),
+        database_writable: None,
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use culprit_model::Capability;
-    use culprit_mssql_knowledge::platform::Deployment;
 
     pub(crate) fn probe(engine_edition: i64, rds: bool) -> Probe {
         Probe {
             version: "16.0.4135.4".into(),
-            major: 16,
+            capabilities: observed(engine_edition, Some(16), rds),
             edition: "Standard Edition (64-bit)".into(),
-            engine_edition,
             database: "shop".into(),
             data_bytes: None,
             can_view_database_state: Some(true),
@@ -22,7 +35,6 @@ pub(crate) mod tests {
             user: "dbo".into(),
             started_at: None,
             query_store: QueryStoreProbe::Failed(crate::read::invalid_data()),
-            deployment: Deployment::from_observation(engine_edition, None, rds, None),
         }
     }
 
@@ -30,11 +42,11 @@ pub(crate) mod tests {
     fn table_type_catalog_grammar_follows_observed_native_support() {
         for major in [0, 11, 12, 13, 16, 17] {
             let mut boxed = probe(2, false);
-            boxed.major = major;
+            boxed.capabilities.major = (major != 0).then_some(major);
             assert_eq!(boxed.supports_current_type_schema(), major >= 13);
             for edition in [ENGINE_EDITION_AZURE_SQL_DATABASE, ENGINE_EDITION_MANAGED_INSTANCE] {
                 let mut managed = probe(edition, false);
-                managed.major = major;
+                managed.capabilities.major = (major != 0).then_some(major);
                 assert!(managed.supports_current_type_schema());
             }
         }

@@ -59,7 +59,7 @@ impl MssqlPoolCurrentPoint {
     }
     /// The independent operational profile accepts either actual known role. Wait/history policies remain primary-only.
     pub fn is_valid_for_operational(&self) -> bool {
-        self.engine_edition == 5
+        crate::platform::EngineEdition::archived(self.engine_edition).is_azure_database()
             && self.pool.is_valid()
             && self.pool.engine == crate::ID
             && self.pool.kind == SharedResourceKind::Pool

@@ -28,7 +28,10 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if !owner.is_qualified() {
             return Err(CollectionStop::SourceUnavailable.error());
         }
-        if !crate::request_work::compiler::gateways_available(owner.activity.major, owner.activity.edition == 5) {
+        if !crate::request_work::compiler::gateways_available(
+            Some(owner.activity.major),
+            owner.activity.edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE,
+        ) {
             return Err(Error::new(
                 ErrorCode::Unsupported,
                 culprit_model::t!("provider.mssql.compiler_gateways.unavailable_version"),

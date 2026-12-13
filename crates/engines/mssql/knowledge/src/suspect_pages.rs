@@ -26,7 +26,7 @@ pub use section::{build_section, coverage_only, from_retained, from_scan};
 pub const SOURCE: &str = "suspect_pages";
 pub const CAPTURE_SOURCE: &str = "suspect-page-history-state";
 pub const MAX_ROWS: u32 = 1;
-const SELECTED_EDITIONS: &[u32] = &[2, 3, 4];
+const SELECTED_EDITIONS: &[u32] = crate::platform::BOXED_VERSION_EDITIONS;
 const SELECTED_MIN_MAJOR: u32 = 16;
 pub const QUERY: &str = r#"BEGIN TRY EXEC /* culprit */ sys.sp_executesql N'SELECT /* culprit */ CONVERT(varchar(40),SYSUTCDATETIME(),127)+N''Z'' AS observed_at,DB_ID() AS native_database_id,DB_NAME() AS database_name,CONVERT(nvarchar(60),DATABASEPROPERTYEX(DB_NAME(),N''Updateability'')) AS updateability,0 AS native_error,COUNT_BIG(CASE WHEN event_type IN(1,2,3) THEN 1 END) AS count,COUNT_BIG(*) AS retained_rows,CONVERT(varchar(30),MAX(CASE WHEN event_type IN(1,2,3) THEN last_update_date END),126) AS last_native_at FROM msdb.dbo.suspect_pages WHERE database_id=DB_ID() OPTION(MAXDOP 1)'; END TRY BEGIN CATCH IF ERROR_NUMBER() NOT IN(207,208,229,297,300,916) THROW; SELECT /* culprit */ CONVERT(varchar(40),SYSUTCDATETIME(),127)+N'Z' AS observed_at,DB_ID() AS native_database_id,DB_NAME() AS database_name,CONVERT(nvarchar(60),DATABASEPROPERTYEX(DB_NAME(),N'Updateability')) AS updateability,ERROR_NUMBER() AS native_error,CAST(NULL AS bigint) AS count,CAST(NULL AS bigint) AS retained_rows,CAST(NULL AS varchar(30)) AS last_native_at OPTION(MAXDOP 1); END CATCH;"#;
 

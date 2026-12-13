@@ -29,7 +29,7 @@ pub async fn read<R: SqlServerSession>(reader: &mut R) -> Result<Option<MssqlPer
     if edition == 0 || major == Some(0) {
         return Err(invalid_data());
     }
-    let cloud = matches!(edition, 5 | 8);
+    let cloud = crate::platform::EngineEdition::from_native(edition)?.is_managed();
     if !cloud && major.is_some_and(|major| major < 15) {
         return Ok(None);
     }

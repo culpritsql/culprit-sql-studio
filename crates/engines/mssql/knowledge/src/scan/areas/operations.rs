@@ -23,10 +23,7 @@ pub async fn collect_with<R: crate::session::SqlServerSession>(
     server: &ServerInfo,
     identity: Option<&DatabaseIdentity>,
 ) -> OperationalScan {
-    let version = crate::SqlServerVersion {
-        edition: u32::try_from(probe.engine_edition).unwrap_or_default(),
-        major: probe.major,
-    };
+    let version = probe.capabilities.version();
     let started = std::time::SystemTime::now();
     let mut coverage = Coverage::default();
     let mut suspect_pages = None;
@@ -34,7 +31,9 @@ pub async fn collect_with<R: crate::session::SqlServerSession>(
     let mut stopped: Option<culprit_model::Error> = None;
     for kind in native::Kind::SCAN {
         if kind == native::Kind::SuspectPages
-            && !crate::suspect_pages::READ.available_on(version, crate::declared_read::ReadRoute::Scan)
+            && !version.is_some_and(|version| {
+                crate::suspect_pages::READ.available_on(version, crate::declared_read::ReadRoute::Scan)
+            })
         {
             coverage
                 .not_applicable(kind.source(), culprit_model::message!("provider.mssql.suspect_pages.not_applicable"));

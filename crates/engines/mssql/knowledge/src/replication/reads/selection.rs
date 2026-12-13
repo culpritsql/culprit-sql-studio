@@ -137,7 +137,7 @@ fn selections(edition: i64) -> Result<&'static [Selection]> {
     match edition {
         crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE => Ok(&[Selection::GeoLinks]),
         crate::platform::ENGINE_EDITION_MANAGED_INSTANCE => Ok(&[Selection::AvailabilityGroup, Selection::GeoLinks]),
-        2..=4 => Ok(&[Selection::AvailabilityGroup]),
+        edition if crate::platform::BOXED_EDITIONS.contains(&edition) => Ok(&[Selection::AvailabilityGroup]),
         _ => Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported"))),
     }
 }

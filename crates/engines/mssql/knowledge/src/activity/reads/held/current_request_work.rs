@@ -384,8 +384,7 @@ fn focused_binding(state: RequestState) -> FocusedRequestBinding {
     }
 }
 pub fn admit(context: &Context, origin: RequestOrigin<'_>) -> Result<()> {
-    let supported = matches!(context.activity.edition, 2 | 3 | 4 | 8) && context.activity.major >= 16
-        || context.activity.edition == 5 && context.activity.major >= 12;
+    let supported = context.activity.version()?.supports_current_request_work();
     if !supported {
         return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }

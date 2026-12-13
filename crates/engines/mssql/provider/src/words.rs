@@ -240,9 +240,8 @@ fn actual_plans_progress_and_sessions() {
 fn probe() -> Probe {
     Probe {
         version: "16.0.4135.4".into(),
-        major: 16,
+        capabilities: crate::probe::observed(3, Some(16), false),
         edition: "Standard Edition (64-bit)".into(),
-        engine_edition: 3,
         database: "shop".into(),
         data_bytes: None,
         can_view_database_state: Some(false),
@@ -256,7 +255,6 @@ fn probe() -> Probe {
             actual: "READ_WRITE".into(),
             options: Default::default(),
         }),
-        deployment: culprit_mssql_knowledge::platform::Deployment::Boxed,
     }
 }
 
@@ -280,7 +278,10 @@ fn reasons(missing: &[culprit_model::MissingCapability]) -> String {
 
 #[test]
 fn what_a_login_can_read() {
-    assert_eq!(Probe { major: 18, ..probe() }.product(), "SQL Server (version 18)");
+    assert_eq!(
+        Probe { capabilities: crate::probe::observed(3, Some(18), false), ..probe() }.product(),
+        "SQL Server (version 18)"
+    );
     let (_, missing) = crate::probe::expected_capabilities(&probe());
     assert_eq!(
         reasons(&missing),
@@ -334,7 +335,11 @@ fn what_a_scan_notes() {
         format!("{}\n{}", outcomes.join("\n"), reasons(&missing))
     };
     assert_eq!(
-        account(&Probe { query_store: QueryStoreProbe::UnsupportedVersion, major: 12, ..probe() }),
+        account(&Probe {
+            query_store: QueryStoreProbe::UnsupportedVersion,
+            capabilities: crate::probe::observed(3, Some(12), false),
+            ..probe()
+        }),
         "Query Store requires SQL Server 2016 or later and a user database.
 IntervalHistory: Query Store is not available here; it needs SQL Server 2016 or later and a user database. | -"
     );

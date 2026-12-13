@@ -38,7 +38,7 @@ pub async fn collect(
     pressure: &mut Option<PressureReadings>,
 ) -> Coverage {
     let mut reader = sessions.open(culprit_protocol::CollectionBudget::default());
-    collect_from(&mut reader, probe.engine_edition, &probe.grant_hint(), settings, pressure).await
+    collect_from(&mut reader, probe.capabilities.edition.code(), &probe.grant_hint(), settings, pressure).await
 }
 
 pub async fn collect_from<R: SqlServerSession>(

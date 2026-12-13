@@ -58,7 +58,9 @@ pub struct Layout {
 
 impl Layout {
     pub fn decode(row: &NativeRow) -> Result<Self> {
-        if integer(row, "edition")? != 5 || optional_text(row, "database_edition")?.as_deref() != Some("Hyperscale") {
+        if integer(row, "edition")? != crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE
+            || optional_text(row, "database_edition")?.as_deref() != Some("Hyperscale")
+        {
             return Err(Error::new(ErrorCode::Unsupported, t!("view.hyperscale_log_components.unavailable")));
         }
         require_primary(match optional_text(row, "updateability")?.as_deref() {

@@ -221,8 +221,12 @@ impl<S: ScanSessions> SnapshotRead<'_, '_, S> {
 
     async fn followups(&self) -> Followups {
         let options = self.request.options;
-        let (memory_failures, memory_coverage) =
-            memory_failures::collect(self.sessions, options.collect_memory_failures, self.probe.engine_edition).await;
+        let (memory_failures, memory_coverage) = memory_failures::collect(
+            self.sessions,
+            options.collect_memory_failures,
+            self.probe.capabilities.edition.code(),
+        )
+        .await;
         let (page_waits, page_coverage) =
             page_waits::collect(self.sessions, options.collect_page_wait_targets, options.collect_shared_resources)
                 .await;

@@ -69,7 +69,7 @@ pub async fn read_current<R: SqlServerSession>(
     super::decode(&rows, limit, Population::Database(owner))
 }
 fn require_owner(owner: &Context) -> Result<()> {
-    if !matches!(owner.activity.edition, 2..=4) || owner.activity.major < 16 {
+    if !owner.activity.version()?.supports_database_performance_counters() {
         return Err(culprit_model::Error::new(
             culprit_model::ErrorCode::Unsupported,
             culprit_model::t!("collection.unsupported"),

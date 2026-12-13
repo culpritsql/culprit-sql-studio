@@ -10,9 +10,8 @@ use culprit_protocol::{CollectionStop, SourceShutdown};
 pub(super) fn probe(started_at: Option<&str>) -> Probe {
     Probe {
         version: "16.0.1000.6".into(),
-        major: 16,
+        capabilities: crate::probe::observed(3, Some(16), false),
         edition: "fixture".into(),
-        engine_edition: 3,
         database: "sample".into(),
         data_bytes: None,
         can_view_database_state: Some(true),
@@ -23,7 +22,6 @@ pub(super) fn probe(started_at: Option<&str>) -> Probe {
         user: "fixture".into(),
         started_at: started_at.map(str::to_string),
         query_store: crate::probe::QueryStoreProbe::Failed(crate::read::invalid_data()),
-        deployment: culprit_mssql_knowledge::platform::Deployment::Boxed,
     }
 }
 

@@ -101,7 +101,7 @@ pub async fn recent<R: SqlServerSession>(io: &mut R, since_hours: f64) -> Result
     let now = chrono::DateTime::parse_from_rfc3339(&until).map_err(|_| invalid_data())?;
     let cutoff = now - chrono::Duration::hours(i64::from(hours));
     let from = cutoff.to_rfc3339();
-    if integer(server, "edition")? == 5 {
+    if integer(server, "edition")? == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE {
         report.source = database_session();
         match native::read_with_parser(io, native::Origin::DatabaseSession, &database, &from, &until, READ_LIMIT, true)
             .await

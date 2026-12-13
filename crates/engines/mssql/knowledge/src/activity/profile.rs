@@ -16,7 +16,7 @@ impl<G> ActivityReadApproval<G> {
 }
 
 pub fn supports_builtin_census(edition: i64, major: u32) -> bool {
-    (matches!(edition, 2..=4) && major == 16) || (matches!(edition, 5 | 8) && (12..=17).contains(&major))
+    crate::SqlServerVersion::from_native(edition, major).is_ok_and(crate::SqlServerVersion::supports_builtin_census)
 }
 
 pub fn supports_builtin_blocking(
@@ -26,7 +26,10 @@ pub fn supports_builtin_blocking(
     standalone: bool,
     qualified_database: bool,
 ) -> bool {
-    edition == 3 && major == 16 && writable == Some(true) && standalone && qualified_database
+    crate::platform::qualified_enterprise_2022(edition, major)
+        && writable == Some(true)
+        && standalone
+        && qualified_database
 }
 
 impl<G: culprit_protocol::text_query::ReadBinding + Clone + 'static> ActivityReadApproval<G> {

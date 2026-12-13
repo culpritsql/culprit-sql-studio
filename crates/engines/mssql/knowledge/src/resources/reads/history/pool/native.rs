@@ -119,7 +119,7 @@ impl Context {
         let MssqlPoolNativeScope::Observed { anchor_replica_id, .. } = &self.scope else {
             return Ok(false);
         };
-        Ok(crate::row::integer(row, "engine_edition")? == 5
+        Ok(crate::row::integer(row, "engine_edition")? == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE
             && crate::row::optional_text(row, "database_edition")? == self.current.point.native_tier
             && crate::replica::id(row, "replica_id")? == *anchor_replica_id
             && crate::row::database_writable(row)? == Some(self.current.point.database_writable))
@@ -131,7 +131,7 @@ impl Context {
         };
         Ok(matches
             && self.accepts_profile(row)?
-            && crate::row::integer(row, "edition")? == 5
+            && crate::row::integer(row, "edition")? == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE
             && canonical_time(&crate::row::text(row, "observed_at")?)?
                 == canonical_time(&crate::row::text(row, "counter_observed_at")?)?)
     }

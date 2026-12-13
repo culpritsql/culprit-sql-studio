@@ -35,7 +35,7 @@ impl Availability {
         match edition {
             ENGINE_EDITION_MANAGED_INSTANCE => Self::ManagedInstance,
             ENGINE_EDITION_AZURE_SQL_DATABASE => Self::AzureDatabase,
-            2..=4 => Self::Boxed,
+            crate::platform::ENGINE_EDITION_STANDARD..=crate::platform::ENGINE_EDITION_EXPRESS => Self::Boxed,
             _ => Self::Unsupported,
         }
     }

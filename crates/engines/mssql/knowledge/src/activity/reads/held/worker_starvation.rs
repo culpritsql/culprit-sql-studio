@@ -42,7 +42,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if !owner.is_qualified() || owner.connection_generation().is_none_or(|generation| generation == 0) {
             return Err(CollectionStop::SourceUnavailable.error());
         }
-        if !matches!(owner.activity.edition, 2 | 3 | 4 | 5 | 8) || owner.activity.major < 13 {
+        if !crate::platform::CATALOG_EDITIONS.contains(&owner.activity.edition) || owner.activity.major < 13 {
             return Err(culprit_model::Error::new(
                 culprit_model::ErrorCode::Unsupported,
                 culprit_model::t!("collection.unsupported"),
