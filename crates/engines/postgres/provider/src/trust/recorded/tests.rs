@@ -1,6 +1,8 @@
 use super::*;
 use culprit_model::{ErrorCode, NativeQueryIdentity};
+use culprit_postgres_knowledge::statements::recorded::{ENTRY_FIELDS, NativeColumns, entry_row};
 use culprit_protocol::CollectionStop;
+use culprit_protocol::text_query::{ArrayParameter, Row};
 use std::collections::{BTreeMap, VecDeque};
 
 fn identity() -> NativeQueryIdentity {
@@ -173,12 +175,7 @@ impl QueryRead for Reader {
         self.calls.push(sql.into());
         self.results.pop_front().expect("only the declared catalog/cleanup phases")
     }
-    async fn query_text_array(
-        &mut self,
-        _sql: &str,
-        _values: Vec<String>,
-        _limit: usize,
-    ) -> Result<Vec<tokio_postgres::Row>> {
+    async fn query_array_rows(&mut self, _sql: &str, _values: ArrayParameter, _limit: usize) -> Result<Vec<Row>> {
         self.entry_calls += 1;
         Err(CollectionStop::Cancelled.error())
     }

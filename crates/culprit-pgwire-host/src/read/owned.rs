@@ -147,7 +147,7 @@ async fn drain(
     progress.started.store(true, Ordering::Release);
     let parameter = match &request.dispatch {
         ReadDispatch::Simple => None,
-        ReadDispatch::Array(values) => Some(values.value()),
+        ReadDispatch::Array(values) => Some(super::array_value(values)),
     };
     match send_read(client, &request.sql, policy.statement_suffix, parameter).await? {
         Response::Text(stream) => {

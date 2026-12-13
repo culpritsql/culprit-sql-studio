@@ -29,7 +29,7 @@ pub(crate) async fn require_all_stats_from(reader: &mut impl culprit_pgwire_host
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub async fn read(client: &Client) -> Result<Probe> {
-    read_from(&mut &*client).await
+    read_from(&mut culprit_pgwire_host::BorrowedQuery(client)).await
 }
 
 async fn one(reader: &mut impl culprit_pgwire_host::QueryRead, sql: &str) -> Result<culprit_pgwire::rows::Row> {

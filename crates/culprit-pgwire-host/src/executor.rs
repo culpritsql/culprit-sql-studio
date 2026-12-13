@@ -105,7 +105,12 @@ impl SqlExecutor {
                     let parameters = parameter_count(client, statement).await?;
                     let elevated = trust::elevated(client).await?;
                     if parameters == 0 {
-                        trust::begin(&mut &*client, elevated, self.connector.policy().plan.withheld).await?;
+                        trust::begin(
+                            &mut crate::BorrowedQuery(client),
+                            elevated,
+                            self.connector.policy().plan.withheld,
+                        )
+                        .await?;
                         let explained = explain_text(
                             client,
                             &self.connector,
@@ -115,11 +120,11 @@ impl SqlExecutor {
                             statement,
                         )
                         .await;
-                        trust::end(&mut &*client).await;
+                        trust::end(&mut crate::BorrowedQuery(client)).await;
                         explained
                     } else {
                         let json = generic::plan_json(
-                            &mut &*client,
+                            &mut crate::BorrowedQuery(client),
                             statement,
                             server_version(client).await?,
                             elevated,
@@ -185,7 +190,7 @@ impl SqlExecutor {
         let mut cleanup_needed = false;
         let result = async {
             let elevated = trust::elevated(client).await?;
-            trust::begin(&mut &*client, elevated, self.connector.policy().plan.withheld).await?;
+            trust::begin(&mut crate::BorrowedQuery(client), elevated, self.connector.policy().plan.withheld).await?;
             cleanup_needed = true;
             let registered: Result<Vec<String>> = async {
                 client.batch_execute(&tagged(&reset_sql)).await.map_err(map_error)?;
@@ -205,11 +210,12 @@ impl SqlExecutor {
                 Ok(virtual_names)
             }
             .await;
-            trust::end(&mut &*client).await;
+            trust::end(&mut crate::BorrowedQuery(client)).await;
             let virtual_names = registered?;
             let parameters = parameter_count(client, statement).await?;
             let mut plan = if parameters == 0 {
-                trust::begin(&mut &*client, elevated, self.connector.policy().plan.withheld).await?;
+                trust::begin(&mut crate::BorrowedQuery(client), elevated, self.connector.policy().plan.withheld)
+                    .await?;
                 let explained = explain_text(
                     client,
                     &self.connector,
@@ -219,11 +225,11 @@ impl SqlExecutor {
                     statement,
                 )
                 .await;
-                trust::end(&mut &*client).await;
+                trust::end(&mut crate::BorrowedQuery(client)).await;
                 explained?
             } else {
                 let json = generic::plan_json(
-                    &mut &*client,
+                    &mut crate::BorrowedQuery(client),
                     statement,
                     server_version(client).await?,
                     elevated,

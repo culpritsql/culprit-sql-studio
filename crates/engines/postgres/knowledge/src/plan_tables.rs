@@ -20,12 +20,44 @@ pub type TableKey = (Option<String>, String);
 pub const TABLE_SIZES_SQL: &str =
     "SELECT n.nspname::text AS schema, c.relname::text AS name, c.reltuples::float8 AS rows,
        c.relispartition AS partition, c.relpages::float8 AS pages,
-       ARRAY(SELECT DISTINCT a.attname::text FROM pg_index x
+       array_to_json(ARRAY(SELECT DISTINCT a.attname::text FROM pg_index x
                JOIN pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = ANY(x.indkey)
-              WHERE x.indrelid = c.oid) AS indexed
+              WHERE x.indrelid = c.oid))::text AS indexed
   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
  WHERE c.relkind IN ('r', 'm', 'p')
    AND ((n.nspname || '.' || c.relname) = ANY($1) OR (c.relname = ANY($1) AND pg_table_is_visible(c.oid)))";
+
+/// Fill `table_rows` on the plan's scans, and `rows_read` on sequential scans an estimated plan left without one.
+/// Best effort: a failed lookup leaves the plan as it was.
+pub async fn fill(client: &mut impl culprit_protocol::text_query::QueryRead, plan: &mut PostgresPlan) {
+    use culprit_protocol::text_query::ArrayParameter;
+    let names = table_names(plan);
+    if names.is_empty() {
+        return;
+    }
+    // The names are bound as one text[] parameter, never spliced into the SQL.
+    let Ok(rows) = client
+        .query_array_rows(TABLE_SIZES_SQL, ArrayParameter::Text(names), culprit_model::limits::MAX_RESULT_ROWS)
+        .await
+    else {
+        return;
+    };
+    let mut collected: HashMap<TableKey, Option<TableSize>> = HashMap::new();
+    for row in rows {
+        let (Some(schema), Some(name), Some(count)) = (row.text("schema"), row.text("name"), row.number("rows")) else {
+            continue;
+        };
+        let partition = row.flag("partition");
+        let pages = row.number("pages");
+        let indexed = row.value("indexed").flatten().and_then(|value| serde_json::from_str(value).ok());
+        let size = TableSize { rows: counted_rows(count, pages), partition, indexed };
+        for key in [(None, name.clone()), (Some(schema), name)] {
+            collected.entry(key).and_modify(|known| *known = None).or_insert_with(|| Some(size.clone()));
+        }
+    }
+    let sizes = collected.into_iter().filter_map(|(key, size)| Some((key, size?))).collect();
+    apply_table_sizes(plan, &sizes);
+}
 
 /// What the catalog says about a scanned table.
 #[derive(Clone, Debug, PartialEq)]

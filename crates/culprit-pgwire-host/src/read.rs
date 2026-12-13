@@ -41,105 +41,49 @@ impl From<tokio_postgres::Error> for NativeReadFailure {
     }
 }
 
-/// A single array argument sent separately from the statement template.
-pub enum ArrayParameter {
-    Text(Vec<String>),
-    Signed(Vec<i64>),
-}
+pub use culprit_protocol::text_query::{
+    ArrayParameter, QueryRead, check_declaration_limit, query, query_bounded, query_one,
+};
 
-impl ArrayParameter {
-    pub(crate) fn value(&self) -> &(dyn tokio_postgres::types::ToSql + Sync) {
-        match self {
-            Self::Text(values) => values,
-            Self::Signed(values) => values,
-        }
+pub(crate) fn array_value(values: &ArrayParameter) -> &(dyn tokio_postgres::types::ToSql + Sync) {
+    match values {
+        ArrayParameter::Text(values) => values,
+        ArrayParameter::Signed(values) => values,
     }
 }
 
-#[async_trait::async_trait]
-pub trait QueryRead: Send {
-    /// A held reader-local transport generation, never a native server/member identity.
-    fn connection_generation(&self) -> Option<u64> {
-        None
-    }
-    async fn query(&mut self, sql: &str, row_limit: usize) -> Result<Vec<Row>>;
-    async fn query_with_state(&mut self, sql: &str, row_limit: usize) -> NativeResult<Vec<Row>> {
-        self.query(sql, row_limit).await.map_err(NativeReadFailure::from)
-    }
-    async fn batch_execute(&mut self, sql: &str) -> Result<()> {
-        self.query(sql, culprit_model::limits::MAX_RESULT_ROWS).await.map(|_| ())
-    }
-    async fn query_array_rows(&mut self, _sql: &str, _values: ArrayParameter, _row_limit: usize) -> Result<Vec<Row>> {
-        Err(culprit_model::Error::new(
-            culprit_model::ErrorCode::Unsupported,
-            culprit_model::t!("collection.unsupported"),
-        ))
-    }
-    async fn query_text_array(
-        &mut self,
-        _sql: &str,
-        _values: Vec<String>,
-        _row_limit: usize,
-    ) -> Result<Vec<tokio_postgres::Row>> {
-        Err(culprit_model::Error::new(
-            culprit_model::ErrorCode::Unsupported,
-            culprit_model::t!("collection.unsupported"),
-        ))
-    }
-}
 /// Borrowed interactive reads expose no ownership or shutdown claim.
+pub struct BorrowedQuery<'a, C>(pub &'a C);
+
 #[async_trait::async_trait]
-impl QueryRead for &WireClient {
+impl QueryRead for BorrowedQuery<'_, WireClient> {
     async fn query(&mut self, sql: &str, row_limit: usize) -> Result<Vec<Row>> {
-        crate::rows::checked_query(*self, sql, row_limit).await
-    }
-    async fn query_with_state(&mut self, sql: &str, row_limit: usize) -> NativeResult<Vec<Row>> {
-        crate::rows::checked_query_with_state(*self, sql, row_limit).await
+        crate::rows::checked_query(self.0, sql, row_limit).await
     }
     async fn batch_execute(&mut self, sql: &str) -> Result<()> {
-        WireClient::batch_execute(self, sql).await.map_err(crate::connect::map_error)
+        WireClient::batch_execute(self.0, sql).await.map_err(crate::connect::map_error)
     }
     async fn query_array_rows(&mut self, sql: &str, values: ArrayParameter, limit: usize) -> Result<Vec<Row>> {
-        let rows = self.query_array(sql, values.value()).await.map_err(crate::connect::map_error)?;
+        let rows = self.0.query_array(sql, array_value(&values)).await.map_err(crate::connect::map_error)?;
         response::text_projection(rows, limit).await
-    }
-    async fn query_text_array(
-        &mut self,
-        sql: &str,
-        values: Vec<String>,
-        _row_limit: usize,
-    ) -> Result<Vec<tokio_postgres::Row>> {
-        WireClient::query(self, sql, &[&values]).await.map_err(crate::connect::map_error)
     }
 }
 #[cfg(any(test, feature = "native-test-support"))]
 #[async_trait::async_trait]
-impl QueryRead for &Client {
+impl QueryRead for BorrowedQuery<'_, Client> {
     async fn query(&mut self, sql: &str, row_limit: usize) -> Result<Vec<Row>> {
-        crate::rows::checked_query(*self, sql, row_limit).await
-    }
-    async fn query_with_state(&mut self, sql: &str, row_limit: usize) -> NativeResult<Vec<Row>> {
-        crate::rows::checked_query_with_state(*self, sql, row_limit).await
+        crate::rows::checked_query(self.0, sql, row_limit).await
     }
     async fn batch_execute(&mut self, sql: &str) -> Result<()> {
-        Client::batch_execute(self, &culprit_pgwire::rows::tagged(sql)).await.map_err(crate::connect::map_error)
+        Client::batch_execute(self.0, &culprit_pgwire::rows::tagged(sql)).await.map_err(crate::connect::map_error)
     }
     async fn query_array_rows(&mut self, sql: &str, values: ArrayParameter, limit: usize) -> Result<Vec<Row>> {
         let rows = self
-            .query_raw(culprit_pgwire::rows::tagged(sql).as_str(), [values.value()])
+            .0
+            .query_raw(culprit_pgwire::rows::tagged(sql).as_str(), [array_value(&values)])
             .await
             .map_err(crate::connect::map_error)?;
         response::text_projection(rows, limit).await
-    }
-    async fn query_text_array(
-        &mut self,
-        sql: &str,
-        values: Vec<String>,
-        _row_limit: usize,
-    ) -> Result<Vec<tokio_postgres::Row>> {
-        Client::query(self, culprit_pgwire::rows::tagged(sql).as_str(), &[&values])
-            .await
-            .map_err(crate::connect::map_error)
     }
 }
 #[async_trait::async_trait]
@@ -432,10 +376,23 @@ impl ReadSession {
             ReadRows::Native(_) => Err(CollectionStop::InvalidPage.error().into()),
         }
     }
-    async fn execute_with_state(&mut self, sql: &str, row_limit: usize) -> NativeResult<Vec<Row>> {
+    pub async fn query_with_state(&mut self, sql: &str, row_limit: usize) -> NativeResult<Vec<Row>> {
         self.initialize().await?;
         self.execute_text(sql, row_limit).await
     }
+    pub async fn query_text_array(
+        &mut self,
+        sql: &str,
+        values: Vec<String>,
+        row_limit: usize,
+    ) -> Result<Vec<tokio_postgres::Row>> {
+        let output = ReadOutput::Native(RowOutput::buffered());
+        match self.execute_array(sql, ArrayParameter::Text(values), row_limit, output).await? {
+            ReadRows::Native(rows) => Ok(rows),
+            ReadRows::Text(_) => Err(CollectionStop::InvalidPage.error()),
+        }
+    }
+
     async fn execute_array(
         &mut self,
         sql: &str,
@@ -506,58 +463,14 @@ impl QueryRead for ReadSession {
         self.initialize().await?;
         self.execute(sql, row_limit).await
     }
-    async fn query_with_state(&mut self, sql: &str, row_limit: usize) -> NativeResult<Vec<Row>> {
-        self.execute_with_state(sql, row_limit).await
-    }
     async fn query_array_rows(&mut self, sql: &str, values: ArrayParameter, row_limit: usize) -> Result<Vec<Row>> {
         match self.execute_array(sql, values, row_limit, ReadOutput::Text(RowOutput::buffered())).await? {
             ReadRows::Text(rows) => Ok(rows),
             ReadRows::Native(_) => Err(CollectionStop::InvalidPage.error()),
         }
     }
-    async fn query_text_array(
-        &mut self,
-        sql: &str,
-        values: Vec<String>,
-        row_limit: usize,
-    ) -> Result<Vec<tokio_postgres::Row>> {
-        let output = ReadOutput::Native(RowOutput::buffered());
-        match self.execute_array(sql, ArrayParameter::Text(values), row_limit, output).await? {
-            ReadRows::Native(rows) => Ok(rows),
-            ReadRows::Text(_) => Err(CollectionStop::InvalidPage.error()),
-        }
-    }
 }
 
-/// A declaration's hard SQL cap can hide the lookahead row at the largest budget.
-pub fn check_declaration_limit(rows: usize, requested: usize) -> Result<()> {
-    let maximum = CollectionBudget::upper_limits().max_snapshot_rows as usize;
-    if requested >= maximum && rows >= maximum {
-        return Err(CollectionStop::RowLimit.error());
-    }
-    Ok(())
-}
-
-pub async fn query(reader: &mut (impl QueryRead + ?Sized), sql: &str) -> Result<Vec<Row>> {
-    reader.query(sql, culprit_model::limits::MAX_RESULT_ROWS).await
-}
-pub async fn query_one(reader: &mut (impl QueryRead + ?Sized), sql: &str) -> Result<Option<Row>> {
-    let mut rows = reader.query(sql, 2).await?;
-    if rows.len() > 1 {
-        return Err(CollectionStop::InvalidPage.error());
-    }
-    Ok(rows.pop())
-}
-pub async fn query_bounded(
-    reader: &mut (impl QueryRead + ?Sized),
-    sql: &str,
-    limit: usize,
-) -> Result<(Vec<Row>, bool)> {
-    let mut rows = reader.query(sql, limit.saturating_add(1)).await?;
-    let truncated = rows.len() > limit;
-    rows.truncate(limit);
-    Ok((rows, truncated))
-}
 #[async_trait::async_trait]
 impl NativeRead for ReadSession {
     fn queries(&self) -> u32 {

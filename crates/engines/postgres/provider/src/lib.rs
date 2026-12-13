@@ -13,7 +13,7 @@ use culprit_postgres_knowledge::plan_capture as native_plan;
 pub use native_plan::PostgresPlan;
 mod operations;
 mod pressure;
-mod probe;
+use culprit_postgres_knowledge::probe;
 mod progress;
 mod read;
 mod recorded;
@@ -34,7 +34,7 @@ mod sessions;
 mod signals;
 pub mod sources;
 pub use culprit_postgres_knowledge::native_failures::structured_logs;
-mod tables;
+use culprit_postgres_knowledge::plan_tables as tables;
 mod telemetry;
 mod timescale;
 mod trust;
@@ -155,7 +155,7 @@ impl PostgresProvider {
         let (mut plan, session) = self.executor.explain(sql, mode, wire::decode_plan).await?;
         if let Some(session) = session {
             let client = session.client();
-            tables::fill(&mut &*client, &mut plan).await;
+            tables::fill(&mut culprit_pgwire_host::BorrowedQuery(&*client), &mut plan).await;
             return session.finish(Ok(plan)).await;
         }
         Ok(plan)
@@ -195,7 +195,7 @@ impl PostgresProvider {
     pub async fn wait_sample(&self, seconds: u32) -> Result<culprit_model::waits::WaitSample> {
         let session = self.connector.connect_settled(INTERACTIVE).await?;
         let client = session.client();
-        let outcome = crate::pressure::sample(&mut &*client, seconds).await;
+        let outcome = crate::pressure::sample(&mut culprit_pgwire_host::BorrowedQuery(client), seconds).await;
         session.finish(outcome).await
     }
 
@@ -212,7 +212,7 @@ impl PostgresProvider {
                 .executor
                 .virtual_indexes(&session, sql, indexes, &wire::VIRTUAL_INDEXES, wire::decode_plan)
                 .await?;
-            tables::fill(&mut &*client, &mut plan).await;
+            tables::fill(&mut culprit_pgwire_host::BorrowedQuery(&*client), &mut plan).await;
             Ok(plan)
         }
         .await;

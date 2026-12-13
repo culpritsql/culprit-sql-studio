@@ -1,0 +1,126 @@
+//! A bounded text result over a caller-owned session. The transport handles
+//! cancellation and cleanup, and a declaration selects the query and decodes each field.
+
+use crate::CollectionBudget;
+use culprit_model::{Result, error_detail::CollectionStop};
+
+/// Separator used by `string_agg` in catalog queries; it cannot appear in identifiers.
+pub const LIST_SEPARATOR: char = '\u{1f}';
+
+/// Ordered text fields, with SQL NULL kept distinct from a missing column.
+#[derive(Clone, Debug)]
+pub struct Row {
+    columns: Vec<(String, Option<String>)>,
+}
+
+impl Row {
+    pub fn from_fields(columns: impl IntoIterator<Item = (String, Option<String>)>) -> Self {
+        Self { columns: columns.into_iter().collect() }
+    }
+    /// Preserve absent columns separately from native NULL when another PostgreSQL-wire provider decodes a row.
+    pub fn value(&self, column: &str) -> Option<Option<&str>> {
+        self.columns.iter().find(|(name, _)| name == column).map(|(_, value)| value.as_deref())
+    }
+
+    pub fn text(&self, column: &str) -> Option<String> {
+        self.value(column).flatten().map(str::to_owned)
+    }
+
+    /// Retain exact unsigned native text. NULL is unknown; absent columns and noncanonical values are invalid.
+    pub fn unsigned_text(&self, column: &str) -> Result<Option<String>> {
+        match self.value(column) {
+            Some(Some(value)) => value
+                .parse::<u64>()
+                .ok()
+                .filter(|parsed| parsed.to_string() == value)
+                .map(|_| Some(value.to_owned()))
+                .ok_or_else(|| CollectionStop::InvalidPage.error()),
+            Some(None) => Ok(None),
+            None => Err(CollectionStop::InvalidPage.error()),
+        }
+    }
+
+    pub fn string(&self, column: &str) -> String {
+        self.text(column).unwrap_or_default()
+    }
+
+    pub fn number(&self, column: &str) -> Option<f64> {
+        let value = self.value(column).flatten()?;
+        value.trim().parse::<f64>().ok().filter(|v| v.is_finite())
+    }
+
+    pub fn flag(&self, column: &str) -> bool {
+        matches!(self.value(column).flatten(), Some("t" | "true" | "on" | "1"))
+    }
+
+    pub fn list(&self, column: &str) -> Vec<String> {
+        self.text(column)
+            .map(|v| v.split(LIST_SEPARATOR).filter(|s| !s.is_empty()).map(str::to_string).collect())
+            .unwrap_or_default()
+    }
+}
+
+impl crate::NativeRow for Row {
+    fn value(&self, column: &str) -> Option<Option<&str>> {
+        Row::value(self, column)
+    }
+}
+
+/// A single array argument sent separately from the statement template.
+pub enum ArrayParameter {
+    Text(Vec<String>),
+    Signed(Vec<i64>),
+}
+
+#[async_trait::async_trait]
+pub trait QueryRead: Send {
+    /// A held reader-local transport generation, never a native server/member identity.
+    fn connection_generation(&self) -> Option<u64> {
+        None
+    }
+    async fn query(&mut self, sql: &str, row_limit: usize) -> Result<Vec<Row>>;
+    async fn batch_execute(&mut self, sql: &str) -> Result<()> {
+        self.query(sql, culprit_model::limits::MAX_RESULT_ROWS).await.map(|_| ())
+    }
+    async fn query_array_rows(&mut self, _sql: &str, _values: ArrayParameter, _row_limit: usize) -> Result<Vec<Row>> {
+        Err(culprit_model::Error::new(
+            culprit_model::ErrorCode::Unsupported,
+            culprit_model::t!("collection.unsupported"),
+        ))
+    }
+}
+
+/// A declaration's hard SQL cap can hide the lookahead row at the largest budget.
+pub fn check_declaration_limit(rows: usize, requested: usize) -> Result<()> {
+    let maximum = CollectionBudget::upper_limits().max_snapshot_rows as usize;
+    if requested >= maximum && rows >= maximum {
+        return Err(CollectionStop::RowLimit.error());
+    }
+    Ok(())
+}
+
+pub async fn query(reader: &mut (impl QueryRead + ?Sized), sql: &str) -> Result<Vec<Row>> {
+    reader.query(sql, culprit_model::limits::MAX_RESULT_ROWS).await
+}
+pub async fn query_one(reader: &mut (impl QueryRead + ?Sized), sql: &str) -> Result<Option<Row>> {
+    let mut rows = reader.query(sql, 2).await?;
+    if rows.len() > 1 {
+        return Err(CollectionStop::InvalidPage.error());
+    }
+    Ok(rows.pop())
+}
+pub async fn query_bounded(
+    reader: &mut (impl QueryRead + ?Sized),
+    sql: &str,
+    limit: usize,
+) -> Result<(Vec<Row>, bool)> {
+    let mut rows = reader.query(sql, limit.saturating_add(1)).await?;
+    let truncated = rows.len() > limit;
+    rows.truncate(limit);
+    Ok((rows, truncated))
+}
+
+/// A source that can attach a count of notices to a bounded read.
+pub trait NoticeRead: QueryRead {
+    fn notices(&self) -> u64;
+}
