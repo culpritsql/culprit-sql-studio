@@ -3,6 +3,7 @@ import type { CollectedEvidenceContext } from "./CollectedEvidenceContext";
 import type { CollectionDescription } from "./CollectionDescription";
 import type { ExportedRecord } from "./ExportedRecord";
 import type { FullTextPopulationReport } from "./FullTextPopulationReport";
+import type { NativeReadContext } from "./NativeReadContext";
 import type { TelemetryRecord } from "./TelemetryRecord";
 
-export type CollectedFullTextPopulationAnalysis = { context: CollectedEvidenceContext<CollectionDescription, ExportedRecord<TelemetryRecord>>, report: FullTextPopulationReport, };
+export type CollectedFullTextPopulationAnalysis = { context: CollectedEvidenceContext<CollectionDescription, ExportedRecord<TelemetryRecord>>, report: FullTextPopulationReport<NativeReadContext>, };

@@ -3,6 +3,7 @@ import type { CdcReport } from "./CdcReport";
 import type { CollectedEvidenceContext } from "./CollectedEvidenceContext";
 import type { CollectionDescription } from "./CollectionDescription";
 import type { ExportedRecord } from "./ExportedRecord";
+import type { NativeReadContext } from "./NativeReadContext";
 import type { TelemetryRecord } from "./TelemetryRecord";
 
-export type CollectedCdcAnalysis = { context: CollectedEvidenceContext<CollectionDescription, ExportedRecord<TelemetryRecord>>, report: CdcReport, };
+export type CollectedCdcAnalysis = { context: CollectedEvidenceContext<CollectionDescription, ExportedRecord<TelemetryRecord>>, report: CdcReport<NativeReadContext>, };

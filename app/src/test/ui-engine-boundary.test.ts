@@ -9,6 +9,14 @@ test("generic TypeScript stays within the reviewed engine-name counts", () => {
   expect(failures.join("\n")).toBe("");
 });
 
+test("the detail payload determines ownership, including arrays and shared report families", () => {
+  const file = "app/src/lib/Generic.ts";
+  for (const name of ["CompilationReport", "IndexedViewsReport"]) {
+    expect(countSites(file, `type Detail = { report: ${name}<CollectionTarget> };`)).toEqual({ d: 1 });
+  }
+  expect(countSites(file, "type Shared = { report: RetainedFailureReport; evidence: DiagnosticEvidenceRef };")).toEqual({});
+});
+
 const examples = [
   ["a", 'if (sqlSyntax(engine) === "mssql") useBrackets();'],
   ["b", 'const logos = { mssql: icon };'],

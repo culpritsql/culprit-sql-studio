@@ -2,6 +2,7 @@
 import type { ActivityKey } from "./ActivityKey";
 import type { MemoryParticipantMechanism } from "./MemoryParticipantMechanism";
 import type { NativeIdentity } from "./NativeIdentity";
+import type { ReportText } from "./ReportText";
 
 export type MemoryParticipantExplanation = { 
 /**
@@ -20,7 +21,7 @@ mechanism?: MemoryParticipantMechanism,
  * The same original request qualified by the shared interpretation over the entire supplied population.
  * None withholds positive request/SQL context; this display reference grants no new source authority.
  */
-qualified_request: ActivityKey | null, title: string, explanation: string, investigation: string, verify: string, 
+qualified_request: ActivityKey | null, title: ReportText, explanation: ReportText, investigation: ReportText, verify: ReportText, 
 /**
  * Same-read admission context only. It neither establishes a blocker nor complete shared-resource coverage.
  */

@@ -6,10 +6,11 @@ import type { CounterRatioReport } from "./CounterRatioReport";
 import type { HistoricalSourceOverhead } from "./HistoricalSourceOverhead";
 import type { JobsReport } from "./JobsReport";
 import type { MaintenanceProgressReport } from "./MaintenanceProgressReport";
+import type { NativeReadContext } from "./NativeReadContext";
 import type { ProviderAcquisitionReport } from "./ProviderAcquisitionReport";
 import type { ReplicationReport } from "./ReplicationReport";
 import type { RetainedFailureReport } from "./RetainedFailureReport";
 import type { StatementWorkReport } from "./StatementWorkReport";
 import type { WaitCounterReport } from "./WaitCounterReport";
 
-export type SharedDetail = { "kind": "source_acquisitions", "body": Array<HistoricalSourceOverhead> } | { "kind": "provider_acquisition", "body": ProviderAcquisitionReport } | { "kind": "wait_counters", "body": WaitCounterReport } | { "kind": "counter_ratios", "body": CounterRatioReport } | { "kind": "statement_work", "body": StatementWorkReport } | { "kind": "native_failures", "body": RetainedFailureReport } | { "kind": "maintenance_progress", "body": MaintenanceProgressReport } | { "kind": "replication", "body": ReplicationReport } | { "kind": "connection_outcomes", "body": ConnectionOutcomeReport } | { "kind": "configured_log_rates", "body": ConfiguredLogRateReport } | { "kind": "cleanup", "body": CleanupReport } | { "kind": "job_history", "body": JobsReport };
+export type SharedDetail = { "kind": "source_acquisitions", "body": Array<HistoricalSourceOverhead> } | { "kind": "provider_acquisition", "body": ProviderAcquisitionReport } | { "kind": "wait_counters", "body": WaitCounterReport } | { "kind": "counter_ratios", "body": CounterRatioReport } | { "kind": "statement_work", "body": StatementWorkReport } | { "kind": "native_failures", "body": RetainedFailureReport } | { "kind": "maintenance_progress", "body": MaintenanceProgressReport } | { "kind": "replication", "body": ReplicationReport } | { "kind": "connection_outcomes", "body": ConnectionOutcomeReport } | { "kind": "configured_log_rates", "body": ConfiguredLogRateReport<NativeReadContext> } | { "kind": "cleanup", "body": CleanupReport } | { "kind": "job_history", "body": JobsReport };

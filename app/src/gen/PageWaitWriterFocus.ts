@@ -2,7 +2,8 @@
 import type { ActivityWaitFocus } from "./ActivityWaitFocus";
 import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
 import type { MappedPageTarget } from "./MappedPageTarget";
+import type { NativeReadContext } from "./NativeReadContext";
 import type { PageWaitAddress } from "./PageWaitAddress";
 import type { PageWaitWriterRequest } from "./PageWaitWriterRequest";
 
-export type PageWaitWriterFocus = { waiter: ActivityWaitFocus, page: DiagnosticEvidenceRef, address: PageWaitAddress, target: MappedPageTarget, candidates: Array<PageWaitWriterRequest>, };
+export type PageWaitWriterFocus = { waiter: ActivityWaitFocus, page: DiagnosticEvidenceRef, address: PageWaitAddress, target: MappedPageTarget<NativeReadContext>, candidates: Array<PageWaitWriterRequest>, };

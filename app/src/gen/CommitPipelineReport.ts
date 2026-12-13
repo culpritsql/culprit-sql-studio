@@ -9,10 +9,11 @@ import type { CommitPipelineStage } from "./CommitPipelineStage";
 import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
 import type { NativeIdentity } from "./NativeIdentity";
 import type { NativeReadContext } from "./NativeReadContext";
+import type { ReportText } from "./ReportText";
 import type { SourceState } from "./SourceState";
 
 export type CommitPipelineReport = { original: DiagnosticEvidenceRef, context: NativeReadContext, observed_at: string, source_state: SourceState, read_complete: boolean, native_rows: number, observed_rows: number, actor: ActivityKey, statement: NativeIdentity | null, native_wait: string | null, wait_ms: string | null, 
 /**
  * None withholds a supported commit-stage conclusion; it is not a healthy verdict.
  */
-stage: CommitPipelineStage | null, inputs: Array<CommitPipelineCoverage>, facts: Array<CommitPipelineFact>, increases: Array<CommitPipelineIncrease>, intervals: Array<CommitPipelineInterval>, interval_gaps: Array<CommitPipelineIntervalGap>, context_summaries: Array<string>, examined_rows: number, facts_limited: boolean, title: string, summary: string, mechanism: string | null, investigation: string, verify: string, limitations: Array<string>, };
+stage: CommitPipelineStage | null, inputs: Array<CommitPipelineCoverage>, facts: Array<CommitPipelineFact>, increases: Array<CommitPipelineIncrease>, intervals: Array<CommitPipelineInterval>, interval_gaps: Array<CommitPipelineIntervalGap>, context_summaries: Array<ReportText>, examined_rows: number, facts_limited: boolean, title: string, summary: ReportText, mechanism: ReportText | null, investigation: ReportText, verify: ReportText, limitations: Array<ReportText>, };
