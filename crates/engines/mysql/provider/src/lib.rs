@@ -238,10 +238,6 @@ impl MysqlProvider {
         telemetry::open_capture(connector, selection, budget)
     }
 
-    pub fn check_capture_database(&self) -> Result<()> {
-        self.connector.target().requested_database().map(drop)
-    }
-
     pub fn open_capture(
         &self,
         selection: culprit_mysql_knowledge::read_request::CaptureSelection,

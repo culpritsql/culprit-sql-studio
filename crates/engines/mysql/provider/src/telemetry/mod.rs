@@ -69,6 +69,7 @@ pub(crate) fn open_capture(
 ) -> Result<MysqlNativeSource> {
     use culprit_mysql_knowledge::read_request::CaptureSelection;
 
+    selection.validate_target(connector.target())?;
     let reader = match selection {
         CaptureSelection::Activity => activity::native_source(connector, budget),
         CaptureSelection::DeadlockHistory { from, until } => {

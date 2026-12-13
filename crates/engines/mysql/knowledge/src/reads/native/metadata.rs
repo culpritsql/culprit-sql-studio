@@ -210,8 +210,8 @@ fn member_projection(connection: &ConnectionContext, purpose: IdentityPurpose) -
 /// Native connection/database identity and its own UTC clock, without inventing unqueried visibility facts.
 pub async fn connection_context<R: QueryRead>(reader: &mut R, target: Target<'_>) -> Result<ConnectionContext> {
     let database = target.requested_database()?;
-    let row = one(reader, &crate::instance::connection_context_sql(), vec![Value::from(database.clone())]).await?;
-    let database_name = crate::probe::resolved_database(&row, &database)?;
+    let row = one(reader, &crate::instance::connection_context_sql(), vec![Value::from(database)]).await?;
+    let database_name = crate::probe::resolved_database(&row, database)?;
     let version = text(&row, "version")?;
     let flavor = Flavor::of_version(&version);
     Ok(ConnectionContext {
