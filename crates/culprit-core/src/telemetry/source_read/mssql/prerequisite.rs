@@ -8,6 +8,7 @@ use crate::telemetry::{
     SourceReadQuestion,
 };
 use culprit_model::error::Result;
+use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
 use culprit_mssql::query_store::identity::same_query_incarnation;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{ActivityCondition, DiagnosticEvidenceRef, NativeReadContext};
@@ -39,7 +40,7 @@ impl DiagnosticEpisode {
             ) => MssqlPrerequisite::CompilationAdmission { report: report.clone() },
             (
                 DiagnosticSignal::OriginalObservation {
-                    condition: DiagnosticOriginalCondition::MssqlQueryHistory { query, .. },
+                    condition: DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::QueryHistory { query, .. }),
                     ..
                 },
                 Some(DiagnosticReport::OriginalObservation { .. }),
@@ -49,7 +50,8 @@ impl DiagnosticEpisode {
             (DiagnosticSignal::Mssql(MssqlDiagnosticSignal::WorkerStarvation { .. }), None)
             | (
                 DiagnosticSignal::OriginalObservation {
-                    condition: DiagnosticOriginalCondition::MssqlWorkerQueue, ..
+                    condition: DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::WorkerQueue),
+                    ..
                 },
                 Some(DiagnosticReport::OriginalObservation { .. }),
             ) => MssqlPrerequisite::ObservedWorkerQueue,
@@ -58,7 +60,8 @@ impl DiagnosticEpisode {
             }
             (
                 DiagnosticSignal::OriginalObservation {
-                    condition: DiagnosticOriginalCondition::MssqlCleanupBoundary { session, transaction },
+                    condition:
+                        DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::CleanupBoundary { session, transaction }),
                     ..
                 },
                 Some(DiagnosticReport::OriginalObservation { .. }),
@@ -114,7 +117,8 @@ impl DiagnosticEpisode {
             ) => report == original,
             (
                 DiagnosticSignal::OriginalObservation {
-                    condition: DiagnosticOriginalCondition::MssqlQueryHistory { query: original, .. },
+                    condition:
+                        DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::QueryHistory { query: original, .. }),
                     ..
                 },
                 MssqlPrerequisite::ObservedQueryHistoryFailure { query },
@@ -137,7 +141,8 @@ impl DiagnosticEpisode {
             ) => request.original.key == *key && request.statement_identity == *statement,
             (
                 DiagnosticSignal::OriginalObservation {
-                    condition: DiagnosticOriginalCondition::MssqlWorkerQueue, ..
+                    condition: DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::WorkerQueue),
+                    ..
                 },
                 MssqlPrerequisite::ObservedWorkerQueue,
                 Some(DiagnosticReport::OriginalObservation { .. }),
@@ -156,7 +161,8 @@ impl DiagnosticEpisode {
             ) => observation.as_ref() == actual,
             (
                 DiagnosticSignal::OriginalObservation {
-                    condition: DiagnosticOriginalCondition::MssqlCleanupBoundary { session, transaction },
+                    condition:
+                        DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::CleanupBoundary { session, transaction }),
                     ..
                 },
                 MssqlPrerequisite::ObservedCleanupBoundary {
@@ -237,8 +243,10 @@ impl SourceReadFocus {
     ) -> bool {
         match prerequisite {
             MssqlPrerequisite::ObservedQueryHistoryFailure { query } => {
-                let Some(DiagnosticOriginalCondition::MssqlQueryHistory { query: original, .. }) =
-                    DiagnosticOriginalCondition::from_record(source, row)
+                let Some(DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::QueryHistory {
+                    query: original,
+                    ..
+                })) = DiagnosticOriginalCondition::from_record(source, row)
                 else {
                     return false;
                 };
@@ -249,7 +257,7 @@ impl SourceReadFocus {
             }
             MssqlPrerequisite::ObservedWorkerQueue => worker_starvation::original_worker_queue_matches(source, row),
             MssqlPrerequisite::ObservedCleanupBoundary { session, transaction } => {
-                matches!(DiagnosticOriginalCondition::from_record(source, row), Some(DiagnosticOriginalCondition::MssqlCleanupBoundary { session: actual_session, transaction: actual_transaction }) if session == &actual_session && transaction == &actual_transaction)
+                matches!(DiagnosticOriginalCondition::from_record(source, row), Some(DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::CleanupBoundary { session: actual_session, transaction: actual_transaction })) if session == &actual_session && transaction == &actual_transaction)
                     && cleanup_attention(row)
             }
             MssqlPrerequisite::ObservedCurrentExecutionRequest(_)

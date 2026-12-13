@@ -7,6 +7,8 @@ use culprit_protocol::{ActivityWaitClass, DiagnosticEvidenceRef, NativeRecordIde
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+pub mod original;
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]

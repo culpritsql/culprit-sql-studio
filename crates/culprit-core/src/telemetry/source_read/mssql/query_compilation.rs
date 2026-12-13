@@ -9,6 +9,7 @@ use crate::telemetry::{
 };
 use culprit_model::error::Result;
 use culprit_model::{NativePlanIdentity, ObservationBounds};
+use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
 use culprit_mssql::source_read::query_compilation::{
     QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection,
 };
@@ -42,8 +43,12 @@ impl SourceReadFocus {
             source,
             capture,
         )?;
-        let Some(DiagnosticOriginalCondition::MssqlQueryHistory { execution_type, query, plan, cohort }) =
-            DiagnosticOriginalCondition::from_record(original_source, &original.record)
+        let Some(DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::QueryHistory {
+            execution_type,
+            query,
+            plan,
+            cohort,
+        })) = DiagnosticOriginalCondition::from_record(original_source, &original.record)
         else {
             return Err(culprit_model::locate_error!(invalid()));
         };

@@ -1,7 +1,7 @@
 //! Owned SQL Server 2022 worker-starvation native acceptance:
 //! 1. Genuine `max worker threads = 128` saturation burst:
 //!    - Proves diagnostic worker unavailability (`!= Complete`) on an already-warmed isolated `Pool` during full saturation.
-//!    - Captures real `Snapshot(Operational)` (`QueueKind::WorkerTasks > 0` -> `DiagnosticOriginalCondition::MssqlWorkerQueue`)
+//!    - Captures a positive native worker queue in an operational snapshot
 //!      through `Outbox` during the staggered `THREADPOOL` turnover window.
 //! 2. Drains the transient burst waves while sustained lock-waiting (`WORKER_LOCK_WAITER_APP`) and parallel
 //!    (`WORKER_PARALLEL_APP`) contributors remain active -> captures `Outbox`-authenticated `SourceRead(WorkerStarvation)`
@@ -74,7 +74,7 @@ async fn prove(fixture: &mut WorkerStarvationFixture<'_>, cancellation: &Collect
         "full 128-worker saturation must block diagnostic worker execution despite an already-open TCP connection: {started:?}"
     );
 
-    // Capture genuine `SCHEDULERS` `work_queue_count > 0` (`MssqlWorkerQueue`) as the staggered waves turn over workers!
+    // Capture the scheduler queue as successive waves turn over workers.
     let shared_subject = CollectionSubject::Shared { resource: started.instance.clone() };
     let op_sel = CollectionSelection::plain_snapshot(SnapshotDataset::Operational);
     let basis = Box::pin(capture_subject(&mut captures, fixture, shared_subject.clone(), op_sel.clone(), cancellation))

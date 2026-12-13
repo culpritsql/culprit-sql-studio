@@ -1,5 +1,6 @@
 //! Automatic question planning/capture/CAS over controlled originals; no cost/native qualification.
 
+use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
 use culprit_mssql::source_read::query_compilation::{QueryCompilationGap, QueryCompilationSelection};
 
 use super::*;
@@ -70,7 +71,7 @@ async fn working_episode(runtime: &Runtime) -> DiagnosticEpisode {
             matches!(
                 episode.signal,
                 DiagnosticSignal::OriginalObservation {
-                    condition: DiagnosticOriginalCondition::MssqlQueryHistory { .. },
+                    condition: DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::QueryHistory { .. }),
                     ..
                 }
             )

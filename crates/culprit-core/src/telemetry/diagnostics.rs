@@ -399,10 +399,11 @@ impl DiagnosticSignal {
                 &trigger.binding,
                 trigger.database_writable,
             )),
-            Self::OriginalObservation {
-                condition: condition @ DiagnosticOriginalCondition::MssqlQueryHistory { .. },
-                ..
-            } => digest_value(&("diagnostic-original-history-population-v1", condition)),
+            Self::OriginalObservation { condition: condition @ DiagnosticOriginalCondition::Mssql(_), .. }
+                if condition.groups_originals() =>
+            {
+                digest_value(&("diagnostic-original-history-population-v1", condition))
+            }
             Self::OriginalObservation {
                 condition:
                     condition @ DiagnosticOriginalCondition::Provider {

@@ -1,5 +1,6 @@
 //! Actual controller/scheduler/Outbox ownership with controlled native facts; no test approves native source cost.
 
+use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
 use culprit_mssql::source_read::temporary::{TemporaryResourceContribution, TemporaryResourceMechanism};
 
 use super::*;
@@ -92,7 +93,7 @@ async fn episode(runtime: &Runtime) -> DiagnosticEpisode {
             matches!(
                 episode.signal,
                 DiagnosticSignal::OriginalObservation {
-                    condition: DiagnosticOriginalCondition::MssqlCleanupBoundary { .. },
+                    condition: DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::CleanupBoundary { .. }),
                     ..
                 }
             )
