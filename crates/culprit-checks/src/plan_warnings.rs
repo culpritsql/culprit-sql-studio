@@ -323,7 +323,7 @@ fn words(wording: &Wording<'_>, case: &WarningCase<'_>, handle: fn(&QueryStat) -
                     feedback = t!("insight.memory_grant_feedback.detail")
                 );
                 f.metric_labels.push(t!("check.plan_warnings.metric.memory_feedback"));
-                f.verify.push(feedback.verify.clone());
+                f.verify.push(feedback.verify.to_string());
             }
             f.fix = Some(Fix { summary: fix, sql: None, cost: None });
         }
