@@ -42,9 +42,8 @@ impl NativeRow {
         self.cols.retain(|(name, _)| keep(name));
     }
 
-    fn get(&self, name: &str) -> Option<&Val> {
-        let name = name.to_ascii_lowercase();
-        self.cols.iter().find(|(n, _)| *n == name).map(|(_, v)| v)
+    pub(crate) fn get(&self, name: &str) -> Option<&Val> {
+        self.cols.iter().find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value)
     }
 
     pub fn f64(&self, name: &str) -> Option<f64> {
@@ -106,13 +105,13 @@ pub fn integer(row: &NativeRow, name: &str) -> culprit_model::Result<i64> {
     signed_integer(row, name).and_then(|value| if value >= 0 { Ok(value) } else { Err(invalid_data()) })
 }
 pub fn signed_integer(row: &NativeRow, name: &str) -> culprit_model::Result<i64> {
-    match row.columns().find(|(column, _)| *column == name).map(|(_, value)| value) {
+    match row.get(name) {
         Some(Val::Int(value)) => Ok(*value),
         _ => Err(invalid_data()),
     }
 }
 pub fn optional_signed_integer(row: &NativeRow, name: &str) -> Result<Option<i64>> {
-    match row.columns().find(|(column, _)| *column == name).map(|(_, value)| value) {
+    match row.get(name) {
         Some(Val::Null) => Ok(None),
         Some(Val::Int(value)) => Ok(Some(*value)),
         _ => Err(invalid_data()),
@@ -128,7 +127,7 @@ pub fn optional_counter(row: &NativeRow, name: &str) -> Result<Option<String>> {
     Ok(optional_integer(row, name)?.map(|value| value.to_string()))
 }
 pub fn optional_boolean(row: &NativeRow, name: &str) -> Result<Option<bool>> {
-    match row.columns().find(|(column, _)| *column == name).map(|(_, value)| value) {
+    match row.get(name) {
         Some(Val::Null) => Ok(None),
         Some(Val::Bool(value)) => Ok(Some(*value)),
         Some(Val::Int(0)) => Ok(Some(false)),
@@ -143,7 +142,7 @@ pub fn text(row: &NativeRow, name: &str) -> culprit_model::Result<String> {
     row.str(name).filter(|value| !value.is_empty()).ok_or_else(invalid_data)
 }
 pub fn optional_text(row: &NativeRow, name: &str) -> Result<Option<String>> {
-    match row.columns().find(|(key, _)| *key == name).map(|(_, value)| value) {
+    match row.get(name) {
         Some(Val::Null) => Ok(None),
         Some(Val::Text(value)) => Ok(Some(value.clone())),
         _ => Err(invalid_data()),
@@ -174,7 +173,7 @@ pub fn required_nonnegative_number(row: &NativeRow, name: &str) -> Result<f64> {
     optional_nonnegative_number(row, name)?.ok_or_else(invalid_data)
 }
 pub fn optional_nonnegative_number(row: &NativeRow, name: &str) -> Result<Option<f64>> {
-    match row.columns().find(|(key, _)| *key == name).map(|(_, value)| value) {
+    match row.get(name) {
         Some(Val::Null) => Ok(None),
         Some(Val::Int(value)) if *value >= 0 => Ok(Some(*value as f64)),
         Some(Val::Float(value)) if value.is_finite() && *value >= 0.0 => Ok(Some(*value)),
