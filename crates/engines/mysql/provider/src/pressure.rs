@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
+use crate::rows::Value;
 use culprit_model::{Coverage, Result, resources::Pressure, waits::WaitSample};
-use mysql_async::Value;
 
 use crate::connect::TAG;
 use crate::rows::{query, query_one, query_with};

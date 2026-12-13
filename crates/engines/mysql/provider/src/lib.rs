@@ -42,6 +42,7 @@ mod workload;
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::rows::Value;
 use culprit_model::{
     ComponentVersion, EngineId, Environment, Error, ErrorCode, ResolvedEngine, Result, Roster, ServerInfo,
     SessionAction, format,
@@ -52,9 +53,9 @@ use culprit_model::{
 };
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::{Session, SessionActionOutcome, SessionActionTarget};
+use mysql_async::Conn;
 use mysql_async::consts::ColumnType;
 use mysql_async::prelude::Queryable;
-use mysql_async::{Conn, Value};
 use serde_json::Value as Json;
 
 use connect::{Connector, Flavor, Scope, map_error};
@@ -173,24 +174,26 @@ impl MysqlProvider {
                 if flavor == Flavor::Mysql {
                     let _ = conn.query_drop(tagged("SET SESSION explain_json_format_version = 1")).await;
                 }
-                let row =
-                    match explain_one(&mut conn, &culprit_mysql_knowledge::workload::explain_estimated_sql(statement))
-                        .await
+                let row = match explain_one(
+                    &mut read::Borrowed(&mut conn),
+                    &culprit_mysql_knowledge::workload::explain_estimated_sql(statement),
+                )
+                .await
+                {
+                    // Culprit's sessions are read-only (EXPLAIN can evaluate stored functions), and the server refuses
+                    // to plan a write inside one. Nothing would have been written: say what happened instead.
+                    Err(e)
+                        if WRITES.contains(&verb.as_str())
+                            && e.diagnostic().and_then(|d| d.native_code()).is_some_and(|code| {
+                                code == culprit_model::error::DatabaseCode::Number(
+                                    connect::READ_ONLY_TRANSACTION.into(),
+                                )
+                            }) =>
                     {
-                        // Culprit's sessions are read-only (EXPLAIN can evaluate stored functions), and the server refuses
-                        // to plan a write inside one. Nothing would have been written: say what happened instead.
-                        Err(e)
-                            if WRITES.contains(&verb.as_str())
-                                && e.diagnostic().and_then(|d| d.native_code()).is_some_and(|code| {
-                                    code == culprit_model::error::DatabaseCode::Number(
-                                        connect::READ_ONLY_TRANSACTION.into(),
-                                    )
-                                }) =>
-                        {
-                            return Err(no_plan_for_write(flavor, &verb, lower_starts_values(statement)));
-                        }
-                        result => result?.ok_or_else(|| no_plan(PlanCommand::Explain))?,
-                    };
+                        return Err(no_plan_for_write(flavor, &verb, lower_starts_values(statement)));
+                    }
+                    result => result?.ok_or_else(|| no_plan(PlanCommand::Explain))?,
+                };
                 let json = row.text("explain").ok_or_else(|| no_plan(PlanCommand::Explain))?;
                 crate::native_plan::parse_in(
                     &json,
@@ -210,7 +213,7 @@ impl MysqlProvider {
                 }
                 let sql = culprit_mysql_knowledge::workload::explain_analyze_sql(flavor, statement);
                 conn.query_drop(tagged("START TRANSACTION READ ONLY")).await.map_err(map_error)?;
-                let result = explain_one(&mut conn, &sql).await;
+                let result = explain_one(&mut read::Borrowed(&mut conn), &sql).await;
                 let rollback = conn.query_drop(tagged("ROLLBACK")).await;
                 let row = result?.ok_or_else(|| no_plan(PlanCommand::Analyze))?;
                 rollback.map_err(map_error)?;
@@ -692,7 +695,7 @@ async fn read_result_tracked(
     let mut budget = culprit_model::limits::ResultBudget::new(limit);
     while let Some(row) = result.next().await? {
         progress.rows.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let values = row.unwrap();
+        let values = rows::decode_values(row.unwrap());
         let charged = rows::decoded_value_bytes(&values);
         progress.bytes.fetch_add(charged as u64, std::sync::atomic::Ordering::Relaxed);
         if budget.truncated() {
@@ -719,7 +722,7 @@ async fn read_result_tracked(
 
 fn json_value(value: &Value, kind: Option<&ColumnType>) -> Json {
     match value {
-        Value::NULL => Json::Null,
+        Value::Null => Json::Null,
         Value::Int(i) => Json::from(*i),
         Value::UInt(u) => Json::from(*u),
         Value::Float(f) => serde_json::Number::from_f64(f64::from(*f)).map(Json::Number).unwrap_or(Json::Null),
@@ -801,7 +804,7 @@ mod tests {
             json_value(&Value::Bytes(b"1.50".to_vec()), Some(&ColumnType::MYSQL_TYPE_NEWDECIMAL)),
             Json::String("1.50".into())
         );
-        assert_eq!(json_value(&Value::NULL, None), Json::Null);
+        assert_eq!(json_value(&Value::Null, None), Json::Null);
     }
 
     #[test]

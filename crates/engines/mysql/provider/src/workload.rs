@@ -1,5 +1,6 @@
 //! Statement digests, slow-log fallback, samples and safe estimated plan capture.
 use crate::MysqlPlan;
+use crate::rows::Value;
 use crate::{
     connect::{Connector, Flavor, Scope, TAG},
     fingerprint::{fingerprint, matches_digest},
@@ -16,7 +17,6 @@ use culprit_model::{
     waits::WaitStat,
     workload::{QueryStat, Spread, Workload},
 };
-use mysql_async::Value;
 use std::collections::{BTreeSet, HashMap};
 
 pub(crate) struct CollectedWorkload {
@@ -666,7 +666,7 @@ mod tests {
             workload::StatementTemporaryWork,
         };
         let row = native_digest_with_temporary(
-            Value::NULL,
+            Value::Null,
             Some([Value::UInt(u64::MAX), Value::UInt(0), Value::from("9007199254740993")]),
         );
         let layout = temporary_layout();
@@ -701,7 +701,7 @@ mod tests {
             workload::StatementTemporaryWork,
         };
         let layout = temporary_layout();
-        let row = native_digest_with_temporary(Value::NULL, Some([Value::UInt(0), Value::NULL, Value::NULL]));
+        let row = native_digest_with_temporary(Value::Null, Some([Value::UInt(0), Value::Null, Value::Null]));
         let q = super::digest(&row, false, &layout.columns).unwrap().stat;
         assert_eq!(
             q.temporary_work,
@@ -720,13 +720,13 @@ mod tests {
             RuntimeMetricKey::TemporaryDiskTables | RuntimeMetricKey::SortMergePasses
         )));
 
-        let unknown = native_digest_with_temporary(Value::NULL, Some([Value::NULL, Value::NULL, Value::NULL]));
+        let unknown = native_digest_with_temporary(Value::Null, Some([Value::Null, Value::Null, Value::Null]));
         assert!(super::digest(&unknown, false, &layout.columns).unwrap().stat.temporary_work.is_none());
         let mut unsupported = layout;
         unsupported
             .columns
             .retain(|column| !column.starts_with("SUM_CREATED_TMP_") && column != "SUM_SORT_MERGE_PASSES");
-        let no_fields = native_digest(Value::NULL);
+        let no_fields = native_digest(Value::Null);
         assert!(super::digest(&no_fields, false, &unsupported.columns).unwrap().stat.temporary_work.is_none());
         assert!(crate::native::statements::counters(&no_fields, &unsupported, "shop").unwrap().totals.iter().all(
             |counter| !matches!(
@@ -744,11 +744,11 @@ mod tests {
         for value in
             [Value::Int(-1), Value::Double(3.0), Value::from("not-a-counter"), Value::from("18446744073709551616")]
         {
-            let row = native_digest_with_temporary(Value::NULL, Some([Value::UInt(1), value, Value::UInt(0)]));
+            let row = native_digest_with_temporary(Value::Null, Some([Value::UInt(1), value, Value::UInt(0)]));
             assert!(super::digest(&row, false, &layout.columns).is_err());
             assert!(crate::native::statements::counters(&row, &layout, "shop").is_err());
         }
-        let missing = native_digest(Value::NULL);
+        let missing = native_digest(Value::Null);
         assert!(super::digest(&missing, false, &layout.columns).is_err());
         assert!(crate::native::statements::counters(&missing, &layout, "shop").is_err());
     }
@@ -824,7 +824,7 @@ mod tests {
     #[test]
     fn unknown_and_zero_native_lock_timers_do_not_establish_absent_row_lock_waits() {
         use culprit_model::waits::WaitClass;
-        for (native, expected) in [(Value::NULL, None), (Value::UInt(0), Some(0.0))] {
+        for (native, expected) in [(Value::Null, None), (Value::UInt(0), Some(0.0))] {
             let q = super::digest(&native_digest(native), false, &BTreeSet::new()).unwrap().stat;
             assert_eq!(q.spread.as_ref().unwrap().lock_ms, expected);
             assert!(q.waits.is_empty());

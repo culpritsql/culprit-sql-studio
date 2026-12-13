@@ -18,7 +18,7 @@ pub(crate) fn ticket(address: u64, session: u64, mode: &str, status: &str) -> Re
         ("owner_event_id", 8u64.into()),
         ("transaction_event_id", 2u64.into()),
         ("transaction_timer_start", 9000u64.into()),
-        ("transaction_end_event_id", Value::NULL),
+        ("transaction_end_event_id", Value::Null),
         ("transaction_state", "ACTIVE".into()),
     ])
 }
@@ -35,8 +35,8 @@ pub(crate) fn endpoint(at: &str) -> Vec<Rec> {
 async fn one_selected_endpoint_keeps_requesting_event_distinct_and_preserves_native_nulls_and_unknowns() {
     let mut rows = endpoint("2020-01-01T06:00:01.150000Z");
     rows[3] = rows[3].with_fields(&[]).with_fields(&[
-        ("owner_event_id", Value::NULL),
-        ("transaction_timer_start", Value::NULL),
+        ("owner_event_id", Value::Null),
+        ("transaction_timer_start", Value::Null),
         ("lock_status", "CONVERT".into()),
     ]);
     let mut reader = Read::with(vec![Ok(rows)]).with_native_phases();

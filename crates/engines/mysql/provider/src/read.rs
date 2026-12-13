@@ -11,6 +11,7 @@ pub(crate) use same_connection::SameConnection;
 pub(crate) mod test_support;
 use accounting::Accounting;
 
+use crate::rows::Value;
 use crate::{
     connect::{Connector, Scope},
     rows::Rec,
@@ -23,7 +24,7 @@ use culprit_read::{
     ClientReadMetrics, ReadBatch, ReadConnectionAttemptRecorder, ReadConnectionRecorder, ReadMetricsRecorder,
     ReadProgress, ReadTaskOutcome, RowOutput, SettledSession, StreamingCursor, confirm_shutdown, next_stream_batch,
 };
-use mysql_async::{Conn, Value, prelude::Queryable};
+use mysql_async::{Conn, prelude::Queryable};
 use std::{
     sync::{
         Arc,
@@ -37,15 +38,7 @@ use tokio::{
     time::Instant,
 };
 
-#[async_trait::async_trait]
-pub(crate) trait QueryRead: Send {
-    /// Only a currently owned original client may supply this process-local acquisition generation.
-    fn connection_generation(&self) -> Option<u64> {
-        None
-    }
-    async fn read(&mut self, sql: &str, parameters: Vec<Value>, row_limit: usize) -> Result<Vec<Rec>>;
-    async fn explain(&mut self, sql: &str) -> Result<Option<Rec>>;
-}
+pub(crate) use culprit_mysql_knowledge::reads::session::QueryRead;
 
 /// A caller retaining provisional native evidence also owns proof that its session finished.
 #[async_trait::async_trait]
@@ -61,11 +54,12 @@ pub(crate) async fn confirmed_result<R: OwnedRead, T>(reader: &mut R, result: Re
 }
 
 /// Borrowed reads share layouts/decoders without claiming ownership of an interactive caller's connection.
-#[async_trait::async_trait]
-impl QueryRead for Conn {
+pub(crate) struct Borrowed<'a>(pub(crate) &'a mut Conn);
+
+impl QueryRead for Borrowed<'_> {
     async fn explain(&mut self, sql: &str) -> Result<Option<Rec>> {
-        match self.exec_first::<mysql_async::Row, _, _>(crate::rows::tagged(sql), ()).await {
-            Ok(row) => row.map(Rec::from_native).transpose(),
+        match self.0.exec_first::<mysql_async::Row, _, _>(crate::rows::tagged(sql), ()).await {
+            Ok(row) => row.map(crate::rows::decode_row).transpose(),
             Err(mysql_async::Error::Server(error)) if error.code == 1295 => {
                 let mut rows = self.read(sql, vec![], 1).await?;
                 Ok(rows.pop())
@@ -84,13 +78,14 @@ impl QueryRead for Conn {
             prepared: false,
         };
         if request.parameters.is_empty() {
-            let result = self.query_iter(crate::rows::tagged(sql)).await.map_err(crate::connect::map_error)?;
+            let result = self.0.query_iter(crate::rows::tagged(sql)).await.map_err(crate::connect::map_error)?;
             owned::drain(result, &request, &progress, limits, RowOutput::buffered())
                 .await
                 .map_err(crate::connect::map_error)?
         } else {
             let result = self
-                .exec_iter(crate::rows::tagged(sql), request.parameters.clone())
+                .0
+                .exec_iter(crate::rows::tagged(sql), crate::rows::wire_parameters(&request.parameters))
                 .await
                 .map_err(crate::connect::map_error)?;
             owned::drain(result, &request, &progress, limits, RowOutput::buffered())
@@ -235,7 +230,6 @@ impl SettledSession for ReadSession {
         ReadSession::close(self).await
     }
 }
-#[async_trait::async_trait]
 impl QueryRead for ReadSession {
     fn connection_generation(&self) -> Option<u64> {
         (!self.closed && self.peer.is_some() && self.active.is_none() && !self.connector.fence.is_uncertain())

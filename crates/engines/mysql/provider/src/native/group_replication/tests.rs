@@ -62,7 +62,7 @@ pub(crate) fn statistics() -> Rec {
         ("certification_queue", Value::UInt(0)),
         ("checked", Value::UInt(u64::MAX)),
         ("conflicts", Value::UInt(9007199254740993)),
-        ("rows_validating", Value::NULL),
+        ("rows_validating", Value::Null),
         ("applier_queue", Value::UInt(3)),
         ("remote_applied", Value::UInt(5)),
         ("local_proposed", Value::UInt(7)),

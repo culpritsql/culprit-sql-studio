@@ -1,10 +1,10 @@
 use super::*;
+use crate::rows::Value;
 use crate::{
     read::{OwnedRead, test_support::Read},
     rows::Rec,
 };
 use culprit_model::{ErrorCode, SourceState, native_counters::MeasurementValue};
-use mysql_async::Value;
 
 fn row(channel: &str) -> Rec {
     Rec::from_values(vec![

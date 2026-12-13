@@ -1,5 +1,6 @@
 //! Current foreground metadata only. No SQL text, transaction scan or lock-manager walk precedes baseline persistence.
 use super::*;
+use crate::rows::Value;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, Counter, Error, ErrorCode, NativeActivityIdentity, StateSourceCoverage,
     UtcInstant,
@@ -11,7 +12,6 @@ use culprit_protocol::{
     CollectionBudget, CollectionStop,
     activity::{ActivityBlockingStatus, ActivityCounters, ActivityFrameParticipant, ActivityIndex, ActivityWait},
 };
-use mysql_async::Value;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod test_support;
 #[cfg(test)]

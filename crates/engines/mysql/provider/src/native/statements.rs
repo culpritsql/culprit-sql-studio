@@ -1,5 +1,6 @@
 //! Digest layout is discovered once; counters never fetch statement bodies or application samples.
 use super::*;
+use crate::rows::Value;
 use culprit_model::{
     Counter,
     waits::{WaitClass, WaitStat},
@@ -10,7 +11,6 @@ use culprit_mysql_knowledge::{
     digest_history::{DigestCounters, DigestDefinition},
     workload,
 };
-use mysql_async::Value;
 use std::collections::BTreeSet;
 #[cfg(test)]
 pub(crate) use workload::{outcome_projection, temporary_projection};

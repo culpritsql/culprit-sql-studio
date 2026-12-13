@@ -1,4 +1,5 @@
 //! Server identity, flavor, capabilities and source availability before collection.
+use crate::rows::Value;
 use crate::{
     connect::{Connector, Flavor},
     rows::{query_one, query_with},
@@ -6,7 +7,6 @@ use crate::{
 };
 use culprit_model::Result;
 use culprit_mysql_knowledge::probe as declared;
-use mysql_async::Value;
 
 pub use declared::{Probe, resolved_database};
 

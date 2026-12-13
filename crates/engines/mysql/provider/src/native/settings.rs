@@ -28,7 +28,7 @@ mod tests {
         assert_eq!(effective.as_deref(), Some("262144"));
         assert_eq!(maria.project().unwrap().default_value.as_deref(), Some("2097152"));
         let missing =
-            Rec::from_values(vec![("variable_name", "sort_buffer_size".into()), ("value", mysql_async::Value::NULL)]);
+            Rec::from_values(vec![("variable_name", "sort_buffer_size".into()), ("value", crate::rows::Value::Null)]);
         let missing = decode(&missing, Flavor::Mysql).unwrap();
         assert!(missing.project().is_none());
         assert!(missing.into_parts().1.is_none());

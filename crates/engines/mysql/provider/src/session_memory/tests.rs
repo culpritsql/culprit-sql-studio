@@ -1,4 +1,5 @@
 use super::*;
+use crate::rows::Value;
 use crate::{
     native::{error_log::context::tests as instance_rows, session_memory::tests as native_rows},
     read::test_support::Read,
@@ -6,7 +7,6 @@ use crate::{
 };
 use culprit_model::SourceState;
 use culprit_protocol::SourceShutdown;
-use mysql_async::Value;
 
 #[test]
 fn scan_and_collection_share_native_ceilings_while_preserving_every_stricter_caller_field() {
@@ -52,7 +52,7 @@ fn scan_and_collection_share_native_ceilings_while_preserving_every_stricter_cal
 pub(crate) fn frame() -> Vec<Result<Vec<Rec>>> {
     let mut replies = native_rows::context_rows();
     replies.push(Ok(vec![native_rows::thread_row(120, Value::UInt(75), true, Value::UInt(4096))]));
-    replies.push(Ok(vec![native_rows::event_row(120, 5, Value::NULL, Value::UInt(999), false)]));
+    replies.push(Ok(vec![native_rows::event_row(120, 5, Value::Null, Value::UInt(999), false)]));
     replies.extend(native_rows::context_rows_at("2026-11-13T10:00:00.123459Z"));
     replies
 }

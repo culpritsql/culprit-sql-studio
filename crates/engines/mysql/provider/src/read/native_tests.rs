@@ -220,7 +220,6 @@ struct CatalogReadWithFault<'a> {
     attempted: &'a mut bool,
 }
 
-#[async_trait::async_trait]
 impl QueryRead for CatalogReadWithFault<'_> {
     fn connection_generation(&self) -> Option<u64> {
         self.native.connection_generation()

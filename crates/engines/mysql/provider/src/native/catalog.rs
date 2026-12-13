@@ -123,9 +123,9 @@ pub(crate) fn histogram_query(flavor: Flavor) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rows::Value;
     use culprit_model::identity::NativeIdentity;
     use culprit_model::native_counters::MeasurementValue;
-    use mysql_async::Value;
 
     #[test]
     fn catalog_decoder_keeps_qualified_identity_and_exact_non_null_gauges() {
@@ -134,7 +134,7 @@ mod tests {
             ("engine", "InnoDB".into()),
             ("row_estimate", 9_007_199_254_740_993_u64.into()),
             ("data_bytes", 0_u64.into()),
-            ("index_bytes", Value::NULL),
+            ("index_bytes", Value::Null),
             ("has_pk", "1".into()),
             ("table_type", "BASE TABLE".into()),
         ]);
@@ -154,7 +154,7 @@ mod tests {
             let row = Rec::from_values(vec![
                 ("name", "summarize_orders".into()),
                 ("routine_type", Value::from(routine_type)),
-                ("data_type", Value::NULL),
+                ("data_type", Value::Null),
                 ("security_type", "INVOKER".into()),
                 ("is_deterministic", "YES".into()),
                 ("sql_data_access", "READS SQL DATA".into()),

@@ -12,11 +12,10 @@ pub(super) struct ScanReader {
     pub(super) closes: Arc<AtomicUsize>,
 }
 
-#[async_trait::async_trait]
 impl crate::read::QueryRead for ScanReader {
-    async fn read(&mut self, sql: &str, _: Vec<mysql_async::Value>, _: usize) -> Result<Vec<crate::rows::Rec>> {
+    async fn read(&mut self, sql: &str, _: Vec<crate::rows::Value>, _: usize) -> Result<Vec<crate::rows::Rec>> {
         use crate::rows::Rec;
-        use mysql_async::Value;
+        use crate::rows::Value;
         if sql.contains("@@version_comment AS comment") {
             return Ok(vec![Rec::from_values(vec![
                 ("database_name", Value::from("shop")),

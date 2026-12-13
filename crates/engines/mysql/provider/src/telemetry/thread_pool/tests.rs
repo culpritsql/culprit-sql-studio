@@ -1,10 +1,10 @@
 use super::*;
+use crate::rows::Value;
 use crate::{
     native::galera::tests::{UID, context_rows, resource},
     read::test_support::Read,
     rows::Rec,
 };
-use mysql_async::Value;
 
 const AT: &str = "2026-11-13T10:00:00.123456Z";
 

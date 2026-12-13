@@ -1,12 +1,12 @@
 use super::{Flavor, Rec, channel, query, read};
 use crate::read::test_support::Read;
+use crate::rows::Value;
 use culprit_model::{
     measurement::{CounterUnit, MeasurementScope},
     native_counters::{CounterNature, MeasurementValue, NativeCounterSample, NativeCounterSet},
 };
 use culprit_mysql_knowledge::incidents::MysqlPurgedGtids;
 use culprit_protocol::CollectionStop;
-use mysql_async::Value;
 
 fn mysql(channel: &str) -> Rec {
     Rec::from_values(vec![
@@ -14,7 +14,7 @@ fn mysql(channel: &str) -> Rec {
         ("Source_Host", "source.example.invalid".into()),
         ("Replica_IO_Running", "Connecting".into()),
         ("Replica_SQL_Running", "Yes".into()),
-        ("Seconds_Behind_Source", Value::NULL),
+        ("Seconds_Behind_Source", Value::Null),
         ("SQL_Delay", Value::UInt(0)),
         ("Relay_Log_Space", Value::UInt(42)),
         ("Last_IO_Errno", Value::UInt(1045)),
@@ -149,7 +149,7 @@ fn maria_parallel_context_retains_totals_without_claiming_counter_reset_or_curre
 #[test]
 fn native_column_absence_null_and_zero_never_become_each_other() {
     let omitted = sample(&mysql("a"));
-    let null = sample(&mysql("a").with_fields(&[("sql_remaining_delay", Value::NULL)]));
+    let null = sample(&mysql("a").with_fields(&[("sql_remaining_delay", Value::Null)]));
     let zero = sample(&mysql("a").with_fields(&[("sql_remaining_delay", Value::UInt(0))]));
     for point in [&omitted, &null] {
         assert!(point.counters.iter().all(|counter| counter.key != "remaining-delay"));
@@ -159,7 +159,7 @@ fn native_column_absence_null_and_zero_never_become_each_other() {
     for value in [Value::Int(-1), Value::Double(1.0), "1.5".into(), "18446744073709551616".into()] {
         assert!(channel(&mysql("a").with_fields(&[("read_source_log_pos", value)]), Flavor::Mysql).is_err());
     }
-    assert!(channel(&mysql("a").with_fields(&[("channel_name", Value::NULL)]), Flavor::Mysql).is_err());
+    assert!(channel(&mysql("a").with_fields(&[("channel_name", Value::Null)]), Flavor::Mysql).is_err());
     assert!(
         channel(&mysql("a").with_fields(&[("last_io_error_timestamp", "private query text".into())]), Flavor::Mysql)
             .is_err()

@@ -5,6 +5,7 @@
 //! https://dev.mysql.com/doc/refman/8.4/en/performance-schema-replication-group-member-stats-table.html
 use super::{instance, invalid, one, text};
 use crate::read::QueryRead;
+use crate::rows::Value;
 use culprit_model::{ErrorCode, Result, SourceState, StateSourceCoverage};
 pub(crate) use culprit_mysql_knowledge::group_replication::{supported, unsupported};
 use culprit_mysql_knowledge::{
@@ -15,7 +16,6 @@ use culprit_mysql_knowledge::{
     operations::{GROUP_LAYOUT, GroupKind, GroupLayout},
 };
 use culprit_protocol::CollectionStop;
-use mysql_async::Value;
 use std::collections::BTreeSet;
 
 #[cfg(test)]

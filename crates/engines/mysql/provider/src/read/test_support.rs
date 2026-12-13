@@ -1,9 +1,9 @@
 //! Scripted native ownership for source recipes; every unexpected read is a test failure.
 use super::{OwnedRead, QueryRead};
 use crate::rows::Rec;
+use crate::rows::Value;
 use culprit_model::Result;
 use culprit_protocol::{CollectionStop, SourceShutdown};
-use mysql_async::Value;
 use std::collections::VecDeque;
 
 #[cfg(test)]
@@ -68,7 +68,6 @@ impl Read {
     }
 }
 
-#[async_trait::async_trait]
 impl QueryRead for Read {
     fn connection_generation(&self) -> Option<u64> {
         self.generation

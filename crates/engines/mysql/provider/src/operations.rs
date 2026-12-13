@@ -1,7 +1,7 @@
+use crate::rows::Value;
 use crate::{connect::Flavor, probe::Probe, rows::query_with, sources, vars};
 use culprit_model::Coverage;
 use culprit_mysql_knowledge::scan::{REDO_WAIT_COUNT, ScanOperations, redo_waits};
-use mysql_async::Value;
 
 pub async fn collect(conn: &mut impl crate::read::QueryRead, probe: &Probe) -> (ScanOperations, Coverage) {
     let mut coverage = Coverage::default();

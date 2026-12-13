@@ -91,7 +91,7 @@ async fn changed_member_process_group_or_layout_at_the_original_final_check_refu
                 let mut row = frame.remove(1).unwrap().remove(0);
                 row = row.with_fields(&[(
                     if change == "member" { "server_uuid" } else { "group_id" },
-                    mysql_async::Value::from("cccccccc-0000-4000-8000-000000000003"),
+                    crate::rows::Value::from("cccccccc-0000-4000-8000-000000000003"),
                 )]);
                 reader.io.replies[11] = Ok(vec![row]);
             }

@@ -6,6 +6,7 @@ mod replication;
 
 use std::collections::HashMap;
 
+use crate::rows::Value;
 use culprit_model::{
     Coverage, Result, SnapshotBaseFields,
     catalog::{ColumnHistogram, Setting, TableStat},
@@ -20,7 +21,6 @@ use culprit_mysql_knowledge::scan::{
     },
 };
 use culprit_protocol::{CollectionTarget, SourceShutdown};
-use mysql_async::Value;
 
 use crate::probe::Probe;
 use crate::rows::{query, query_with};

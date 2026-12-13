@@ -64,7 +64,7 @@ fn scan_and_collector_reuse_exact_outcome_columns_and_native_count_decoding() {
 
 #[test]
 fn missing_or_null_outcome_fields_keep_a_statement_point_with_unknown_counts() {
-    let row = row(Value::NULL, Value::NULL);
+    let row = row(Value::Null, Value::Null);
     let missing = columns().into_iter().filter(|name| name != "SUM_ERRORS" && name != "SUM_WARNINGS").collect();
     assert_eq!(outcome_projection(&missing), "NULL AS SUM_ERRORS,NULL AS SUM_WARNINGS");
     for columns in [&missing, &columns()] {

@@ -51,7 +51,7 @@ async fn native_permission_or_missing_layout_keeps_original_scheduler_setting_wi
 async fn partial_or_unknown_visibility_null_status_and_truncated_rows_never_become_complete_empty_health() {
     for unknown in [false, true] {
         let mut rows =
-            replies(if unknown { vec![event("one").with_fields(&[("status", Value::NULL)])] } else { vec![] });
+            replies(if unknown { vec![event("one").with_fields(&[("status", Value::Null)])] } else { vec![] });
         for index in [1, 6] {
             rows[index] = Ok(vec![context("2026-11-20T12:00:00Z").remove(1).unwrap().remove(0).with_fields(&[
                 ("event_visibility", Value::UInt(0)),
@@ -149,10 +149,10 @@ async fn denied_event_rows_and_nullable_configuration_keep_independent_native_co
     assert_eq!(captured.snapshot.sources[0].error_code, Some(ErrorCode::PermissionDenied));
     assert_eq!(io.queries.len(), 8);
     let _ = io.close().await;
-    let mut rows = replies(vec![event("known").with_fields(&[("source_scheduler", Value::NULL)])]);
+    let mut rows = replies(vec![event("known").with_fields(&[("source_scheduler", Value::Null)])]);
     for index in [1, 6] {
         let original = std::mem::replace(&mut rows[index], Ok(vec![])).unwrap().remove(0);
-        rows[index] = Ok(vec![original.with_fields(&[("event_scheduler", Value::NULL)])]);
+        rows[index] = Ok(vec![original.with_fields(&[("event_scheduler", Value::Null)])]);
     }
     let mut io = Read::with(rows);
     let captured = capture(&mut io, &connector(), &budget()).await.unwrap();

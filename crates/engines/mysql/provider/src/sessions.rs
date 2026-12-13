@@ -3,6 +3,7 @@
 mod tests;
 
 use crate::native::local_context::{self as context, Context};
+use crate::rows::Value;
 use crate::{
     connect::{Connector, Scope, TAG},
     native,
@@ -12,7 +13,6 @@ use crate::{
 use culprit_model::time::canonical_time;
 use culprit_model::{Error, Result, SessionAction, session_number, t};
 use culprit_protocol::{CollectionBudget, NativeReadContext, SessionActionOutcome, SessionActionTarget};
-use mysql_async::Value;
 use std::sync::Arc;
 
 // Seven setup phases +five at either native source bound +one prepared target (two phases) +one KILL.

@@ -1,11 +1,11 @@
 use super::*;
+use crate::rows::Value;
 use crate::{
     read::{OwnedRead, test_support::Read},
     rows::Rec,
 };
 use culprit_model::{MeasurementScope, ResetMarker};
 use culprit_protocol::CollectionStop;
-use mysql_async::Value;
 
 fn row(name: &str, value: Value) -> Rec {
     Rec::from_values(vec![("variable_name", Value::from(name)), ("value", value)])

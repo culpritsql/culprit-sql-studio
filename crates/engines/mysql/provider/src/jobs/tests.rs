@@ -56,7 +56,7 @@ async fn final_original_owner_verification_honors_prepare_execute_setup_budget_a
     let mut rows = replies(vec![event("one")]);
     let mut changed = context("2026-11-20T12:00:03Z");
     let original = changed.remove(0).unwrap().remove(0);
-    changed.insert(0, Ok(vec![original.with_fields(&[("connection_id", mysql_async::Value::UInt(56))])]));
+    changed.insert(0, Ok(vec![original.with_fields(&[("connection_id", crate::rows::Value::UInt(56))])]));
     rows.extend(changed);
     reader.io = Read::with(rows);
     assert!(reader.observe().await.is_ok());

@@ -6,13 +6,13 @@
 
 use std::collections::HashMap;
 
+use crate::rows::Value;
 use culprit_model::period::{Period, PeriodData, PeriodStats, QueryPeriods, epoch};
 use culprit_model::{
     Result, t,
     waits::{WaitClass, WaitStat},
     workload::{QueryStat, QueryTrend, Spread, Timeline, TimelineSource, Workload},
 };
-use mysql_async::Value;
 
 use crate::connect::TAG;
 use crate::fingerprint::{self, fingerprint};
@@ -508,8 +508,8 @@ mod tests {
             ("epoch", Value::UInt(1_794_556_800)),
             ("ms", Value::from("12.345")),
             ("lock_ms", lock_time),
-            ("rows_examined", Value::NULL),
-            ("rows_sent", Value::NULL),
+            ("rows_examined", Value::Null),
+            ("rows_sent", Value::Null),
             ("sql_text", Value::from("SELECT value FROM t WHERE id=1")),
         ])
     }
@@ -518,7 +518,7 @@ mod tests {
     fn logged_lock_time_preserves_native_unknown_zero_and_fractional_subtotals() {
         use culprit_model::waits::WaitClass;
         let decode = |value| decode_run(&native_run(value), "shop").unwrap().unwrap();
-        let mut runs = vec![decode(Value::NULL)];
+        let mut runs = vec![decode(Value::Null)];
         let collected = workload(
             &runs,
             "2026-11-13T07:00:00Z",
@@ -578,7 +578,7 @@ mod tests {
             assert!(decode_run(&native_run(malformed), "shop").is_err());
         }
         assert!(milliseconds(&crate::rows::Rec::from_values(vec![]), "lock_ms").is_err());
-        let row = crate::rows::Rec::from_values(vec![("ms", Value::NULL)]);
+        let row = crate::rows::Rec::from_values(vec![("ms", Value::Null)]);
         assert_eq!(milliseconds(&row, "ms").unwrap(), None);
     }
 
@@ -588,7 +588,6 @@ mod tests {
         sql: String,
     }
 
-    #[async_trait::async_trait]
     impl crate::read::QueryRead for LoggedRead {
         async fn read(&mut self, sql: &str, parameters: Vec<Value>, row_limit: usize) -> Result<Vec<crate::rows::Rec>> {
             assert!(sql.ends_with(&format!("LIMIT {row_limit}")), "the SQL limit must fit its owned reader budget");
@@ -603,7 +602,7 @@ mod tests {
 
     #[tokio::test]
     async fn logged_runs_bind_the_database_and_both_requested_native_bounds() {
-        let mut reader = LoggedRead { rows: vec![native_run(Value::NULL)], parameters: vec![], sql: String::new() };
+        let mut reader = LoggedRead { rows: vec![native_run(Value::Null)], parameters: vec![], sql: String::new() };
         let (runs, truncated) =
             read_runs(&mut reader, "shop", "2026-11-13 07:00:00", Some("2026-11-13 09:00:00")).await.unwrap();
         assert_eq!(
