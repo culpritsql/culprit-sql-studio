@@ -14,6 +14,7 @@ mod backup_history;
 mod cache_entry_memory;
 mod cache_summary;
 mod cached_definitions;
+#[cfg(test)]
 mod cached_payload;
 mod cached_runtime;
 mod cached_statements;
@@ -50,6 +51,7 @@ mod local_source;
 mod memory_clerks;
 mod memory_failures;
 mod missing_indexes;
+#[cfg(any(test, feature = "native-test-support"))]
 mod native_counter_fields;
 mod native_failures;
 mod table_memory;

@@ -54,7 +54,7 @@ pub async fn read_live(
     let sessions = live.sessions;
     notes.sort();
     notes.dedup();
-    let session_actions = actions::offered(&sessions, environment, owner.spec());
+    let session_actions = crate::family::session::actions::offered(&sessions, environment, owner.spec());
     Ok(YsqlSessions {
         taken_at: activity.at,
         sessions,

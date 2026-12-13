@@ -1,6 +1,7 @@
 use super::*;
-use crate::rows::Row;
+use crate::reads::fixture_owner;
 use culprit_protocol::SourcePartition;
+use culprit_protocol::{CollectionStop, text_query::Row};
 use std::collections::VecDeque;
 
 const BACKEND: &str = "2026-11-15T08:00:00.000001Z";
@@ -70,22 +71,8 @@ fn activity(backend: &str, request: &str, application: &str) -> Row {
         ("elapsed_ms", Some("2000")),
     ])
 }
-fn connector() -> Connector {
-    let roster = crate::native_roster();
-    {
-        let owner = roster.require(&culprit_postgres_knowledge::ID).unwrap();
-        crate::wire::connector(
-            &culprit_protocol::connection::ConnectionSpec {
-                engine: Some(culprit_postgres_knowledge::ID),
-                host: "fixture.invalid".into(),
-                database: Some("shop".into()),
-                ..Default::default()
-            },
-            owner,
-        )
-    }
-    .unwrap()
-}
+const HOST: &str = "fixture.invalid";
+const PORT: u16 = 5432;
 async fn original() -> SessionActionTarget {
     let mut reader = Reader {
         replies: [
@@ -98,8 +85,7 @@ async fn original() -> SessionActionTarget {
         .into(),
         ..Default::default()
     };
-    let connector = connector();
-    let meta = native::metadata::activity(&mut reader, &connector.host, connector.port).await.unwrap();
+    let meta = native::metadata::activity(&mut reader, HOST, PORT).await.unwrap();
     let before = Context::observe(&mut reader, &meta).await.unwrap().unwrap();
     let frame = native::activity::observe_rows(
         &mut reader,
@@ -109,8 +95,8 @@ async fn original() -> SessionActionTarget {
     )
     .await
     .unwrap();
-    let context = before.recheck(&mut reader, &connector.host, connector.port).await.unwrap().unwrap();
-    super::target(&context, &frame.records[0]).unwrap()
+    let context = before.recheck(&mut reader, HOST, PORT).await.unwrap().unwrap();
+    actions::target(&context, frame.records[0].facts.as_ref().unwrap()).unwrap()
 }
 fn attempt(point: Row, address: &str, signalled: bool) -> Reader {
     Reader {
@@ -127,7 +113,7 @@ fn attempt(point: Row, address: &str, signalled: bool) -> Reader {
     }
 }
 async fn act(reader: &mut Reader, target: &SessionActionTarget, action: SessionAction) -> Result<SessionActionOutcome> {
-    interrupt_from(reader, &connector(), target, action, &CollectionBudget::default()).await
+    interrupt_from(reader, HOST, PORT, target, action, &CollectionBudget::default()).await
 }
 
 #[tokio::test]
@@ -192,22 +178,16 @@ async fn unknown_owner_self_and_native_false_are_explicit_failures() {
 
 #[test]
 fn json_and_flat_native_timestamps_keep_the_same_microsecond_generation_without_rounding() {
-    assert_eq!(
-        culprit_postgres_knowledge::family::activity::generation_timestamp("2026-11-15T10:00:00.000001+02:00").unwrap(),
-        BACKEND
-    );
-    assert_eq!(culprit_postgres_knowledge::family::activity::generation_timestamp(BACKEND).unwrap(), BACKEND);
-    assert!(
-        culprit_postgres_knowledge::family::activity::generation_timestamp("2026-11-15T08:00:00.000001001Z").is_err()
-    );
-    assert!(culprit_postgres_knowledge::family::activity::generation_timestamp("not-a-native-time").is_err());
+    assert_eq!(crate::family::activity::generation_timestamp("2026-11-15T10:00:00.000001+02:00").unwrap(), BACKEND);
+    assert_eq!(crate::family::activity::generation_timestamp(BACKEND).unwrap(), BACKEND);
+    assert!(crate::family::activity::generation_timestamp("2026-11-15T08:00:00.000001001Z").is_err());
+    assert!(crate::family::activity::generation_timestamp("not-a-native-time").is_err());
 }
 
 #[tokio::test]
 async fn optional_identity_denial_withholds_actions_but_terminal_stops_still_propagate() {
-    let connector = connector();
     let mut reader = Reader { replies: vec![Ok(vec![metadata()])].into(), ..Default::default() };
-    let metadata = native::metadata::activity(&mut reader, &connector.host, connector.port).await.unwrap();
+    let metadata = native::metadata::activity(&mut reader, HOST, PORT).await.unwrap();
     for code in [culprit_model::ErrorCode::PermissionDenied, culprit_model::ErrorCode::Unsupported] {
         let mut reader = Reader { replies: vec![Err(Error::new(code, "fixture denied"))].into(), ..Default::default() };
         assert!(Context::observe(&mut reader, &metadata).await.unwrap().is_none());
@@ -227,37 +207,25 @@ async fn source_offers_only_actions_supported_by_its_retained_native_rows() {
     let record = native::activity::decode_row(activity(BACKEND, REQUEST, "app"), "16384").unwrap();
     let mut session = native::activity::project(&record);
     assert!(
-        offered_actions(
-            std::slice::from_ref(&session),
-            culprit_model::Environment::Local,
-            crate::fixture_owner().spec()
-        )
-        .is_empty()
+        actions::offered(std::slice::from_ref(&session), culprit_model::Environment::Local, fixture_owner().spec())
+            .is_empty()
     );
     session.action_target = Some(target);
     assert_eq!(
-        offered_actions(
-            std::slice::from_ref(&session),
-            culprit_model::Environment::Local,
-            crate::fixture_owner().spec()
-        ),
+        actions::offered(std::slice::from_ref(&session), culprit_model::Environment::Local, fixture_owner().spec()),
         vec![SessionAction::Cancel, SessionAction::Terminate]
     );
     assert!(
-        offered_actions(
+        actions::offered(
             std::slice::from_ref(&session),
             culprit_model::Environment::Production,
-            crate::fixture_owner().spec()
+            fixture_owner().spec()
         )
         .is_empty()
     );
     session.action_target.as_mut().unwrap().activity.request = None;
     assert_eq!(
-        offered_actions(
-            std::slice::from_ref(&session),
-            culprit_model::Environment::Local,
-            crate::fixture_owner().spec()
-        ),
+        actions::offered(std::slice::from_ref(&session), culprit_model::Environment::Local, fixture_owner().spec()),
         vec![SessionAction::Terminate]
     );
 }
@@ -273,4 +241,21 @@ async fn an_out_of_range_native_pid_is_malformed_input_before_any_native_read() 
         assert_eq!(error.message, format!("'{id}' is not a pid"));
         assert!(reader.calls.is_empty());
     }
+}
+
+#[tokio::test]
+async fn ambiguous_backend_matches_never_signal() {
+    let target = original().await;
+    let mut reader = attempt(activity(BACKEND, REQUEST, "app"), "127.0.0.1", true);
+    reader.replies[2] = Ok(vec![activity(BACKEND, REQUEST, "app"), activity(BACKEND, REQUEST, "app")]);
+    assert!(act(&mut reader, &target, SessionAction::Cancel).await.is_err());
+    assert_eq!(reader.calls.len(), 3);
+    assert!(reader.bound_params.is_empty());
+}
+
+#[test]
+fn production_refuses_to_open_an_action_reader() {
+    assert!(actions::action_budget(Environment::Production, ACTION_QUERIES).is_err());
+    let budget = actions::action_budget(Environment::Local, ACTION_QUERIES).unwrap();
+    assert_eq!(budget.max_queries, ACTION_QUERIES);
 }

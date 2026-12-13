@@ -55,22 +55,36 @@ pub fn select_projection(
         "WITH selected AS ({selected}) SELECT {projection} FROM selected qs OUTER APPLY sys.dm_exec_query_plan_stats(qs.plan_handle) ps {current_types_relation} OPTION(MAXDOP 1)"
     ))
 }
-pub fn original(
+/// Keep the failing stage distinct so owned test sessions can report bounded diagnostics.
+/// The decoder does not log, copy raw payloads or consume the source owner's error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DecodeStage {
+    Native,
+    StatementPayload,
+    PlanPayload,
+    Definition,
+}
+
+#[derive(Debug)]
+pub struct DecodeFailure {
+    pub stage: DecodeStage,
+    pub error: culprit_model::Error,
+}
+
+impl DecodeStage {
+    fn failure(self, error: culprit_model::Error) -> DecodeFailure {
+        DecodeFailure { stage: self, error }
+    }
+}
+
+pub fn decode_original(
     row: &NativeRow,
     layout: &Layout,
     origin: Option<PlanInputOrigin<'_>>,
     engine: culprit_model::ResolvedEngine,
-) -> Result<DefinitionRead<MssqlRetainedPlanDefinition>> {
-    #[cfg(test)]
-    let source_qualified = match &origin {
-        Some(PlanInputOrigin::OriginalCapture { partition, .. }) => Some(partition.is_qualified()),
-        Some(PlanInputOrigin::OriginalNative { read: Some(read) }) => Some(read.partition.is_qualified()),
-        _ => None,
-    };
-    let native = retained::decode(row, layout.maximum_bytes, layout.maximum_statement_bytes).inspect_err(|_error| {
-        #[cfg(test)]
-        diagnostics::report("native", row, source_qualified, _error);
-    })?;
+) -> std::result::Result<DefinitionRead<MssqlRetainedPlanDefinition>, DecodeFailure> {
+    let native = retained::decode(row, layout.maximum_bytes, layout.maximum_statement_bytes)
+        .map_err(|error| DecodeStage::Native.failure(error))?;
     let evidence = origin.and_then(|origin| {
         native.payload.text().and_then(|xml| {
             crate::plan_capture::original_statement_evidence(
@@ -96,10 +110,7 @@ pub fn original(
             layout.maximum_statement_bytes,
             |raw| DefinitionPayload::sql_with_grammar(raw, engine.grammar()),
         )
-        .inspect_err(|_error| {
-            #[cfg(test)]
-            diagnostics::report("statement-payload", row, source_qualified, _error);
-        })?,
+        .map_err(|error| DecodeStage::StatementPayload.failure(error))?,
         module_parameters: native.module_parameters,
         current_type_schema: native.current_type_schema,
         relational_input_proof: None,
@@ -107,13 +118,10 @@ pub fn original(
         batch_plan: cached_payload::from_raw(native.payload, native.source_utf16_bytes, layout.maximum_bytes, |raw| {
             crate::request_work::original::redact_showplan_payload_in(raw, engine.grammar())
         })
-        .inspect_err(|_error| {
-            #[cfg(test)]
-            diagnostics::report("plan-payload", row, source_qualified, _error);
-        })?,
+        .map_err(|error| DecodeStage::PlanPayload.failure(error))?,
     };
     if !definition.is_valid() {
-        return Err(crate::row::invalid_data());
+        return Err(DecodeStage::Definition.failure(crate::row::invalid_data()));
     }
     Ok(DefinitionRead { definition, evidence })
 }

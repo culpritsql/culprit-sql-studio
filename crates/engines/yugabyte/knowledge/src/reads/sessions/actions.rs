@@ -1,23 +1,16 @@
+use crate::family::session::actions;
 use crate::reads::{native, probe};
 use crate::{
     activity::{self as ysql_activity, local},
     family::{activity::ActivityRow, activity_point::BackendPoint},
 };
-use culprit_model::{ActivityScopeBasis, Environment, Profile, Result, SessionAction, time::canonical_time};
+use culprit_model::{Result, SessionAction, time::canonical_time};
 use culprit_protocol::text_query::{ArrayParameter, QueryRead};
 use culprit_protocol::{
-    CollectionBudget, NativeReadContext, Session, SessionActionOutcome, SessionActionTarget, SourcePartition,
+    CollectionBudget, NativeReadContext, SessionActionOutcome, SessionActionTarget, SourcePartition,
 };
 
-const ACTION_QUERIES: u32 = 9; // Setup, three identity reads at each bound, one exact backend and one signal.
-
-pub fn budget() -> CollectionBudget {
-    CollectionBudget {
-        max_queries: ACTION_QUERIES,
-        total_timeout_ms: culprit_model::limits::OBSERVE_TIMEOUT.as_millis() as u32,
-        ..Default::default()
-    }
-}
+pub const ACTION_QUERIES: u32 = 9; // Setup, three identity reads at each bound, one exact backend and one signal.
 
 pub async fn interrupt_from<R: QueryRead>(
     reader: &mut R,
@@ -27,14 +20,7 @@ pub async fn interrupt_from<R: QueryRead>(
     action: SessionAction,
     budget: &CollectionBudget,
 ) -> Result<SessionActionOutcome> {
-    if !target.is_valid_for(action) || target.context.target.engine() != culprit_yugabyte_portable::ID {
-        return Err(SessionActionTarget::unavailable());
-    }
-    canonical_time(&target.activity.session.generation).map_err(|_| SessionActionTarget::changed())?;
-    if action == SessionAction::Cancel {
-        canonical_time(&target.activity.request.as_ref().ok_or_else(SessionActionTarget::changed)?.generation)
-            .map_err(|_| SessionActionTarget::changed())?;
-    }
+    actions::validate(target, action, culprit_yugabyte_portable::ID)?;
     let (node, pid) = target.activity.session.id.split_once('/').ok_or_else(SessionActionTarget::changed)?;
     let node = probe::node_id(node)
         .filter(|node| node.bytes().any(|byte| byte != b'0'))
@@ -96,37 +82,11 @@ pub(super) fn target(
     node: &str,
 ) -> Option<SessionActionTarget> {
     let context = context?;
-    if original.session.database_oid.is_none()
-        || original.session.backend_type.as_deref() != Some("client backend")
-        || original.scope != ActivityScopeBasis::SessionDatabase
-    {
-        return None;
-    }
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &context.partition else { return None };
     if member.native.id != node {
         return None;
     }
-    let target = SessionActionTarget {
-        context: context.clone(),
-        activity: original.key.clone(),
-        statement: original.statement_identity.clone(),
-    };
-    target.is_valid_for(SessionAction::Terminate).then_some(target)
-}
-
-pub(super) fn offered(sessions: &[Session], environment: Environment, profile: &Profile) -> Vec<SessionAction> {
-    if environment.is_production() {
-        return vec![];
-    }
-    profile
-        .session_actions()
-        .into_iter()
-        .filter(|action| {
-            sessions
-                .iter()
-                .any(|session| session.action_target.as_ref().is_some_and(|target| target.is_valid_for(*action)))
-        })
-        .collect()
+    actions::target(context, original)
 }
 
 #[cfg(test)]
