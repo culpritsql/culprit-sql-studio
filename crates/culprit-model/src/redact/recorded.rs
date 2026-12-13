@@ -10,14 +10,15 @@ pub fn identity_kind_for_key(key: &str) -> Option<SensitiveKind> {
         "database" | "database_name" | "db" | "member_database" => Some(SensitiveKind::DatabaseName),
         "file" | "path" | "file_path" | "source_log_file" | "relay_log_file" => Some(SensitiveKind::FilePath),
         "host" | "server" | "logical_server" | "endpoint" | "address" => Some(SensitiveKind::HostEndpoint),
-        "login" | "user" | "username" | "owner" => Some(SensitiveKind::LoginName),
+        "login" | "user" | "username" | "owner" | "role" => Some(SensitiveKind::LoginName),
         "replica" | "member" | "channel" => Some(SensitiveKind::Replica),
         "slot" | "replication_slot" => Some(SensitiveKind::ReplicationSlot),
         "node" | "node_id" => Some(SensitiveKind::Node),
-        "session" | "session_id" | "gate" => Some(SensitiveKind::SessionId),
+        "session" | "session_id" | "gate" | "pid" => Some(SensitiveKind::SessionId),
+        "session_generation" | "request_generation" => Some(SensitiveKind::SessionGeneration),
         "table" | "schema" | "index" | "parent" | "parent_name" | "parent_schema" | "index_name" | "object"
         | "relation" | "resource" | "job" | "job_id" | "pool" | "holder" | "application" | "program" | "procedure"
-        | "native_database_id" | "name" => Some(SensitiveKind::NativeIdentity),
+        | "native_database_id" | "name" | "request" | "task" | "xid" => Some(SensitiveKind::NativeIdentity),
         _ => None,
     }
 }
