@@ -86,10 +86,21 @@ fn disabled_event_and_off_configuration_explain_only_recorded_definition_and_las
     let report = report(read);
     assert_eq!(report.entries.len(), 1);
     assert_eq!(report.entries[0].kind, JobEntryKind::State);
+    assert_eq!(report.title.source(), Some(&culprit_model::message!("view.mysql_events.title")));
+    assert!(report.limitations.iter().all(|line| line.source().is_some()));
+    assert_eq!(
+        report.summary.source(),
+        Some(&culprit_model::message!(
+            "view.mysql_events.summary",
+            setting = "OFF",
+            at = "2026-11-20T12:00:00Z",
+            zone = "+00:00"
+        ))
+    );
     assert!(report.entries[0].row.job_id.is_none());
     assert!(report.entries[0].row.entry.explanation.text().contains(&t!("view.mysql_events.event.disabled")));
-    assert!(report.limitations.contains(&t!("view.mysql_events.limit.outcome")));
-    assert!(report.limitations.contains(&t!("view.mysql_events.limit.setting")));
+    assert!(report.limitations.iter().any(|line| line == &t!("view.mysql_events.limit.outcome")));
+    assert!(report.limitations.iter().any(|line| line == &t!("view.mysql_events.limit.setting")));
     let last = report.entries[0]
         .row
         .metrics
@@ -105,7 +116,7 @@ fn partial_visibility_and_missing_original_body_never_become_empty_success() {
     read.sources[0].complete_scope = false;
     read.sources[0].state = SourceState::Partial;
     let partial = report(read.clone());
-    assert!(partial.limitations.contains(&t!("view.mysql_events.limit.visibility")));
+    assert!(partial.limitations.iter().any(|line| line == &t!("view.mysql_events.limit.visibility")));
     assert_eq!(partial.sources[0].state, SourceState::Partial);
     read.observations.clear();
     let missing = crate::analysis::views::jobs::explain(
@@ -120,7 +131,7 @@ fn partial_visibility_and_missing_original_body_never_become_empty_success() {
     assert_eq!(missing.native_rows, 1);
     assert_eq!(missing.observed_rows, 0);
     assert!(!missing.read_complete);
-    assert!(missing.limitations.contains(&t!("view.jobs.limit.read")));
+    assert!(missing.limitations.iter().any(|line| line == &t!("view.jobs.limit.read")));
 }
 #[test]
 fn permission_unsupported_and_known_empty_share_no_generic_failure_or_health_verdict() {
@@ -148,7 +159,7 @@ fn permission_unsupported_and_known_empty_share_no_generic_failure_or_health_ver
         let report = report(read);
         assert!(report.entries.is_empty());
         assert!(report.summary.contains("OFF"));
-        assert!(report.limitations.contains(&t!("view.mysql_events.limit.outcome")));
+        assert!(report.limitations.iter().any(|line| line == &t!("view.mysql_events.limit.outcome")));
     }
 }
 #[test]
@@ -173,7 +184,7 @@ fn current_configured_on_and_replica_disabled_or_unknown_state_never_claim_an_ex
         let report = report(read);
         assert!(report.summary.contains("ON"));
         assert_eq!(report.entries[0].kind, JobEntryKind::State);
-        assert!(report.limitations.contains(&t!("view.mysql_events.limit.setting")));
+        assert!(report.limitations.iter().any(|line| line == &t!("view.mysql_events.limit.setting")));
     }
 }
 

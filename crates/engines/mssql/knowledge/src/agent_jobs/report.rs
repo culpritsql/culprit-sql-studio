@@ -1,7 +1,9 @@
 //! Interpret SQL Server Agent metadata, job, step, history and context rows without assigning a SQL owner.
 use culprit_model::{
-    Error, JobExecutionStatus, LocalizedText, Metric, ObservationBounds, Result, SectionEntry, format, key,
-    locate_error, message, t, time::canonical_time,
+    Error, JobExecutionStatus, Metric, ObservationBounds, Result, SectionEntry,
+    i18n::{Message, MessageValue, ReportText},
+    key, locate_error, message, t,
+    time::canonical_time,
 };
 
 use super::{
@@ -27,9 +29,9 @@ pub struct AgentEntryPresentation {
 }
 
 pub struct AgentReportPresentation {
-    pub title: String,
-    pub summary: String,
-    pub limitations: Vec<String>,
+    pub title: ReportText,
+    pub summary: ReportText,
+    pub limitations: Vec<ReportText>,
 }
 
 pub struct QualifiedAgentWindow {
@@ -70,37 +72,41 @@ pub fn present_report(
         Vec::new()
     } else {
         vec![
-            t!("view.mssql_agent_jobs.limit.scope"),
-            t!("view.mssql_agent_jobs.limit.history"),
-            t!("view.mssql_agent_jobs.limit.local_clock"),
-            t!("view.mssql_agent_jobs.limit.definition"),
-            t!("view.mssql_agent_jobs.limit.owner"),
+            message!("view.mssql_agent_jobs.limit.scope"),
+            message!("view.mssql_agent_jobs.limit.history"),
+            message!("view.mssql_agent_jobs.limit.local_clock"),
+            message!("view.mssql_agent_jobs.limit.definition"),
+            message!("view.mssql_agent_jobs.limit.owner"),
         ]
     };
     if metadata.availability != MssqlAgentAvailability::NotApplicable
         && metadata.visibility != MssqlAgentVisibility::Sysadmin
     {
-        limitations.push(t!("view.mssql_agent_jobs.limit.visibility"));
+        limitations.push(message!("view.mssql_agent_jobs.limit.visibility"));
     }
     if metadata.recheck != MssqlAgentMetadataRecheck::Unchanged
         && metadata.availability != MssqlAgentAvailability::NotApplicable
     {
-        limitations.push(t!("view.mssql_agent_jobs.limit.recheck"));
+        limitations.push(message!("view.mssql_agent_jobs.limit.recheck"));
     }
     if !read_complete {
-        limitations.push(t!("view.jobs.limit.read"));
+        limitations.push(message!("view.jobs.limit.read"));
     }
     if entries_limited {
-        limitations.push(t!("view.jobs.limit.presentation"));
+        limitations.push(message!("view.jobs.limit.presentation"));
     }
     let summary = if metadata.availability == MssqlAgentAvailability::NotApplicable {
-        t!("view.mssql_agent_jobs.summary.not_applicable")
+        message!("view.mssql_agent_jobs.summary.not_applicable")
     } else if observed_rows == 0 {
-        t!("view.mssql_agent_jobs.summary.unavailable")
+        message!("view.mssql_agent_jobs.summary.unavailable")
     } else {
-        t!("view.mssql_agent_jobs.summary.rows", count = format::digits(observed_rows.to_string()))
+        message!("view.mssql_agent_jobs.summary.rows", count = MessageValue::Digits(observed_rows.to_string()))
     };
-    AgentReportPresentation { title: t!("view.mssql_agent_jobs.title"), summary, limitations }
+    AgentReportPresentation {
+        title: message!("view.mssql_agent_jobs.title").into(),
+        summary: summary.into(),
+        limitations: limitations.into_iter().map(ReportText::from).collect(),
+    }
 }
 
 pub fn present_entry(row: AgentRowRef<'_>) -> AgentEntryPresentation {
@@ -108,29 +114,29 @@ pub fn present_entry(row: AgentRowRef<'_>) -> AgentEntryPresentation {
         AgentRowRef::Job(point) => (
             Some(point.job_id.clone()),
             AgentEntryKind::State,
-            t!("view.mssql_agent_jobs.job.title"),
+            message!("view.mssql_agent_jobs.job.title"),
             job_explanation(point),
             job_metrics(point),
         ),
         AgentRowRef::Step(point) => (
             Some(point.job_id.clone()),
             AgentEntryKind::State,
-            t!("view.mssql_agent_jobs.step.title"),
-            t!("view.mssql_agent_jobs.step.explanation"),
+            message!("view.mssql_agent_jobs.step.title"),
+            message!("view.mssql_agent_jobs.step.explanation"),
             step_metrics(point),
         ),
         AgentRowRef::History(point) => (
             Some(point.job_id.clone()),
             if point.step_id == "0" { AgentEntryKind::RetainedRun } else { AgentEntryKind::RetainedStep },
-            t!("view.mssql_agent_jobs.history.title"),
+            message!("view.mssql_agent_jobs.history.title"),
             point.history_explanation(),
             history_metrics(point),
         ),
         AgentRowRef::Context(point) => (
             None,
             AgentEntryKind::AgentContext,
-            t!("view.mssql_agent_jobs.context.title"),
-            t!("view.mssql_agent_jobs.context.explanation"),
+            message!("view.mssql_agent_jobs.context.title"),
+            message!("view.mssql_agent_jobs.context.explanation"),
             context_metrics(point),
         ),
     };
@@ -138,8 +144,8 @@ pub fn present_entry(row: AgentRowRef<'_>) -> AgentEntryPresentation {
         kind,
         job_id,
         section: SectionEntry {
-            title: LocalizedText::raw(title),
-            explanation: LocalizedText::raw(explanation),
+            title: title.into(),
+            explanation: explanation.into(),
             investigation: vec![message!("view.mssql_agent_jobs.investigate").into()],
             verification: vec![message!("view.mssql_agent_jobs.verify").into()],
             values: Vec::new(),
@@ -217,20 +223,16 @@ pub fn qualify_active_job(
     }))
 }
 
-fn job_explanation(point: &MssqlAgentJob) -> String {
-    let mut text = t!("view.mssql_agent_jobs.job.definition");
-    if let Some(activity) = &point.activity {
-        text.push(' ');
-        text.push_str(&match (&activity.started_without_offset, &activity.stopped_without_offset) {
-            (Some(_), None) => t!("view.mssql_agent_jobs.job.unfinished"),
-            (_, Some(_)) => t!("view.mssql_agent_jobs.job.stopped"),
-            _ => t!("view.mssql_agent_jobs.job.unreported"),
-        });
-    } else {
-        text.push(' ');
-        text.push_str(&t!("view.mssql_agent_jobs.job.no_activity"));
-    }
-    text
+fn job_explanation(point: &MssqlAgentJob) -> Message {
+    let activity = match &point.activity {
+        None => message!("view.mssql_agent_jobs.job.no_activity"),
+        Some(activity) => match (&activity.started_without_offset, &activity.stopped_without_offset) {
+            (Some(_), None) => message!("view.mssql_agent_jobs.job.unfinished"),
+            (_, Some(_)) => message!("view.mssql_agent_jobs.job.stopped"),
+            _ => message!("view.mssql_agent_jobs.job.unreported"),
+        },
+    };
+    Message::append_paragraph(message!("view.mssql_agent_jobs.job.definition"), activity)
 }
 
 fn job_metrics(point: &MssqlAgentJob) -> Vec<Metric> {
@@ -430,6 +432,13 @@ mod tests {
         let entry = present_entry(AgentRowRef::Job(&job));
         assert_eq!(entry.kind, AgentEntryKind::State);
         assert!(entry.section.explanation.text().contains(&t!("view.mssql_agent_jobs.job.unfinished")));
+        assert_eq!(
+            entry.section.explanation.source(),
+            Some(&Message::paragraph(vec![
+                message!("view.mssql_agent_jobs.job.definition"),
+                message!("view.mssql_agent_jobs.job.unfinished"),
+            ]))
+        );
     }
 
     #[test]

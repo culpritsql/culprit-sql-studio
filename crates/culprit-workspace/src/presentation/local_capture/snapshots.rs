@@ -136,11 +136,11 @@ fn jobs(
         .collect::<Result<Vec<_>>>()?;
     let summary_text = match policy.filter(|policy| !policy.allows_original()) {
         Some(policy) => policy.opaque(&report.summary).to_owned(),
-        None => report.summary.clone(),
+        None => report.summary.to_string(),
     };
     let limitations = match policy.filter(|policy| !policy.allows_original()) {
         Some(policy) => report.limitations.iter().map(|line| policy.opaque(line).to_owned()).collect::<Vec<_>>(),
-        None => report.limitations.clone(),
+        None => report.limitations.iter().map(ToString::to_string).collect(),
     };
     let mut value =
         summary(section.header.title.text(), &summary_text, None, &None, &limitations, section.rows.len(), entries);

@@ -1,5 +1,5 @@
 //! Job records explain native scheduler state without assigning a worker, SQL execution or incident cause.
-use culprit_model::{Metric, coverage::SourceOutcome};
+use culprit_model::{Metric, coverage::SourceOutcome, i18n::ReportText};
 use culprit_protocol::NativeReadContext;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -60,9 +60,9 @@ pub struct JobsReport {
     pub native_rows: u32,
     pub observed_rows: u32,
     pub entries_limited: bool,
-    pub title: String,
-    pub summary: String,
-    pub limitations: Vec<String>,
+    pub title: ReportText,
+    pub summary: ReportText,
+    pub limitations: Vec<ReportText>,
     pub entries: Vec<JobEntry>,
     pub executions: JobExecutionProjection,
 }
