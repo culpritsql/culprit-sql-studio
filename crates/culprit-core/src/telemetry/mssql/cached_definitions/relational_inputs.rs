@@ -1,8 +1,5 @@
-use super::{
-    CollectionDescription, MssqlCachedDefinition, MssqlRetainedPlanDefinition, SnapshotDataset,
-    cached_plan_proofs_match, cached_relational_inputs_match, retained_relational_inputs_match,
-};
 use crate::telemetry::NativeDataset;
+use crate::telemetry::{CollectionDescription, SnapshotDataset};
 use crate::telemetry::{
     ObjectDefinitionFact, ObjectDefinitionRecord, PagedSnapshotDescription, SourceObservation,
     StateSnapshotDescription, TelemetryRecord,
@@ -15,10 +12,16 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     workload::StatementOrigin,
 };
+use culprit_mssql::plan_cache::definitions::scope::{
+    bind_cached_relational_inputs, bind_retained_relational_inputs, cached_plan_proofs_match,
+    cached_relational_inputs_match, retained_relational_inputs_match, source_supports_parameter_context,
+    source_supports_relational_inputs,
+};
 use culprit_mssql::plan_cache::definitions::{
     MAX_MSSQL_RELATIONAL_INPUT_BINDINGS, MAX_MSSQL_RELATIONAL_INPUT_PROOF_BYTES, MssqlRelationalInputBinding,
     MssqlRelationalInputProof,
 };
+use culprit_mssql::plan_cache::definitions::{MssqlCachedDefinition, MssqlRetainedPlanDefinition};
 use culprit_mssql::plan_cache::definitions::{MssqlCachedPayload, MssqlModuleParameters};
 use culprit_mssql::plan_cache::runtime::CachedStatementContext;
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -116,7 +119,7 @@ fn current_catalog_clock_is_checked_independently_without_changing_original_kind
     let roster = culprit_portable_roster::builtin_roster();
     let source = source(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)));
     let mut definition = cached(&culprit_portable_roster::builtin_roster());
-    let proof = crate::telemetry::bind_cached_relational_inputs(&source, &definition, vec![binding(1)]).unwrap();
+    let proof = bind_cached_relational_inputs(&source, &definition, vec![binding(1)]).unwrap();
     definition.relational_input_proof = Some(proof.clone());
     definition.current_type_schema = Some(MssqlCurrentTypeSchema::unavailable(
         "2026-11-14T12:00:00.500Z".into(),
@@ -174,7 +177,7 @@ fn paged_current_metadata_requires_its_initial_clock_then_the_completed_capture_
 fn proof_scope_survives_paging_counts_and_final_read_bounds_but_not_source_or_owner_changes() {
     let original = source(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)));
     let definition = cached(&culprit_portable_roster::builtin_roster());
-    let proof = crate::telemetry::bind_cached_relational_inputs(&original, &definition, vec![binding(1)]).unwrap();
+    let proof = bind_cached_relational_inputs(&original, &definition, vec![binding(1)]).unwrap();
     let mut paged = original.clone();
     paged.observation = SourceObservation::paged(PagedSnapshotDescription {
         dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)),
@@ -228,7 +231,7 @@ fn every_native_and_redacted_payload_header_and_original_module_is_bound_without
     let source = source(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)));
     let mut original = cached(&culprit_portable_roster::builtin_roster());
     original.relational_input_proof =
-        Some(crate::telemetry::bind_cached_relational_inputs(&source, &original, vec![binding(1)]).unwrap());
+        Some(bind_cached_relational_inputs(&source, &original, vec![binding(1)]).unwrap());
     assert!(original.is_valid());
     for change in [
         "plan-handle",
@@ -288,16 +291,14 @@ fn every_native_and_redacted_payload_header_and_original_module_is_bound_without
 fn bindings_are_positive_unique_bounded_and_not_reinterpreted_as_complete_input_measurements() {
     let source = source(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)));
     let definition = cached(&culprit_portable_roster::builtin_roster());
-    assert!(crate::telemetry::bind_cached_relational_inputs(&source, &definition, vec![]).is_err());
-    assert!(
-        crate::telemetry::bind_cached_relational_inputs(&source, &definition, vec![binding(1), binding(1)]).is_err()
-    );
+    assert!(bind_cached_relational_inputs(&source, &definition, vec![]).is_err());
+    assert!(bind_cached_relational_inputs(&source, &definition, vec![binding(1), binding(1)]).is_err());
     let mut unsupported = binding(1);
     unsupported.input =
         RelationalInput { kind: RelationalInputKind::Unknown, provenance: RelationalInputProvenance::Unresolved };
-    assert!(crate::telemetry::bind_cached_relational_inputs(&source, &definition, vec![unsupported]).is_err());
+    assert!(bind_cached_relational_inputs(&source, &definition, vec![unsupported]).is_err());
     let maximum = (0..MAX_MSSQL_RELATIONAL_INPUT_BINDINGS as u32).map(|at| binding(u32::MAX - at)).collect();
-    let proof = crate::telemetry::bind_cached_relational_inputs(&source, &definition, maximum).unwrap();
+    let proof = bind_cached_relational_inputs(&source, &definition, maximum).unwrap();
     assert!(proof.is_valid());
     let bytes = serde_json::to_vec(&proof).unwrap().len();
     assert_eq!(bytes, 6_962, "largest supported kinds and ten-digit native NodeIds fit the proof envelope");
@@ -323,7 +324,7 @@ fn retained_and_cached_proofs_are_distinct_and_missing_payloads_never_reuse_posi
         batch_plan: cached.estimated_plan.clone(),
     };
     let source = source(SnapshotDataset::RetainedPlans);
-    let proof = crate::telemetry::bind_retained_relational_inputs(&source, &retained, vec![binding(1)]).unwrap();
+    let proof = bind_retained_relational_inputs(&source, &retained, vec![binding(1)]).unwrap();
     assert!(!proof.matches_cached_contents(&cached));
     retained.relational_input_proof = Some(proof.clone());
     assert!(retained.is_valid());
@@ -340,4 +341,19 @@ fn retained_and_cached_proofs_are_distinct_and_missing_payloads_never_reuse_posi
     assert!(!retained.is_valid());
     retained.relational_input_proof = None;
     assert!(retained.is_valid());
+}
+
+#[test]
+fn only_native_definition_datasets_can_offer_an_original_statement_namespace() {
+    for (dataset, relational, parameters) in [
+        (SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)), true, false),
+        (SnapshotDataset::RetainedPlans, true, true),
+        (SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)), false, false),
+        (SnapshotDataset::Operational, false, false),
+    ] {
+        let source = source(dataset);
+        assert!(source.partition.is_qualified_for(&source.target));
+        assert_eq!(source_supports_relational_inputs(&source), relational, "{dataset:?}");
+        assert_eq!(source_supports_parameter_context(&source), parameters, "{dataset:?}");
+    }
 }

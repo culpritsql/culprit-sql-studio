@@ -97,8 +97,6 @@ mod cache_entry_capture;
 pub use cache_entry_capture::{bind_cache_entry_capture, cache_entry_focus};
 mod cache_capture;
 pub use cache_capture::{CacheBinding, bind_cache_summary, cache_dataset};
-mod cache_definitions;
-pub use cache_definitions::{bind_cached_definition, bind_retained_definition, cache_input_origin};
 mod catalog_capture;
 pub use catalog_capture::{CatalogBinding, bind_catalog_capture, catalog_dataset};
 mod census;

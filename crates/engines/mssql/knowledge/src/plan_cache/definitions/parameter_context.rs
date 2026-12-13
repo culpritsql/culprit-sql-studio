@@ -8,7 +8,7 @@ use culprit_model::serialization::json_size;
 
 pub const MAX_MSSQL_PARAMETER_CONTEXT_BYTES: usize = 16 * 1024;
 const MAX_PARAMETER_FACT_BYTES: usize = 8 * 1024;
-pub const MSSQL_PARAMETER_CONTEXT_SCOPE_DOMAIN: &str = "mssql-parameter-context-scope-v1";
+pub(super) const MSSQL_PARAMETER_CONTEXT_SCOPE_DOMAIN: &str = "mssql-parameter-context-scope-v1";
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 /// Hashes bind source-owned facts to native content. The authenticated row supplies provenance; these fields
@@ -22,7 +22,7 @@ pub struct MssqlParameterContextProof {
 }
 
 impl MssqlParameterContextProof {
-    pub fn for_scope(
+    pub(super) fn for_scope(
         source_scope: String,
         definition: &MssqlRetainedPlanDefinition,
         mut context: PlanParameterContext,

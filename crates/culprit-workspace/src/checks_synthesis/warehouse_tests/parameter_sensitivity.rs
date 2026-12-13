@@ -1,6 +1,7 @@
 //! Canonical warehouse originals exercise Track 6.1 parameter sensitivity, healthy PSP variants,
 //! competing causes, recycled incarnations and Query Store compilation follow-ups into Gold.
 
+use culprit_mssql::plan_cache::definitions::scope::bind_retained_parameter_context;
 use culprit_mssql::plan_cache::definitions::{MssqlCachedPayload, MssqlRetainedPlanDefinition};
 
 use super::*;
@@ -222,8 +223,7 @@ fn build_scalar_retained(
                     native_sha256: Some(digest(xml.as_bytes())),
                 },
             };
-            def.parameter_context_proof =
-                Some(culprit_core::telemetry::bind_retained_parameter_context(source, &def, param_ctx).unwrap());
+            def.parameter_context_proof = Some(bind_retained_parameter_context(source, &def, param_ctx).unwrap());
             def
         }
         ScalarCase::SelectiveScan => {
@@ -274,8 +274,7 @@ fn build_scalar_retained(
                     native_sha256: Some(digest(xml.as_bytes())),
                 },
             };
-            def.parameter_context_proof =
-                Some(culprit_core::telemetry::bind_retained_parameter_context(source, &def, param_ctx).unwrap());
+            def.parameter_context_proof = Some(bind_retained_parameter_context(source, &def, param_ctx).unwrap());
             def
         }
         ScalarCase::NotObserved => unreachable!(),
@@ -283,7 +282,7 @@ fn build_scalar_retained(
     retained.relational_input_proof = None;
     if let Some(proof) = retained.parameter_context_proof.take() {
         retained.parameter_context_proof =
-            Some(culprit_core::telemetry::bind_retained_parameter_context(source, &retained, proof.context).unwrap());
+            Some(bind_retained_parameter_context(source, &retained, proof.context).unwrap());
     }
     let record = ObjectDefinitionRecord::new(
         culprit_mssql::plan_capture::cache::RETAINED_PLANS_SOURCE.into(),
@@ -397,9 +396,8 @@ async fn synthesize_scalar_episode(case: ScalarCase, seq_base: u64) -> DerivedDi
                 panic!()
             };
             if let Some(proof) = ret.parameter_context_proof.take() {
-                ret.parameter_context_proof = Some(
-                    culprit_core::telemetry::bind_retained_parameter_context(&source, ret, proof.context).unwrap(),
-                );
+                ret.parameter_context_proof =
+                    Some(bind_retained_parameter_context(&source, ret, proof.context).unwrap());
             }
             rows[0] = TelemetryRecord::ObjectDefinition(
                 ObjectDefinitionRecord::new(rec.source.clone(), rec.fact.clone()).unwrap(),

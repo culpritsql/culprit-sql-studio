@@ -9,6 +9,7 @@ use culprit_model::plan::facts::{
     PlanParameterUse, PlanParameterUseKind, PlanParameterValueState as State,
 };
 use culprit_mssql::plan_cache::definitions::MssqlRetainedPlanDefinition;
+use culprit_mssql::plan_cache::definitions::scope::bind_retained_parameter_context;
 
 const HASH: &str = "0x0123456789ABCDEF";
 const COMPILED: &str = "N'private-original-compiled-canary'";
@@ -103,9 +104,8 @@ pub fn parameter_evidence(case: ParameterEvidenceCase) -> (CollectionDescription
         },
     };
     if !matches!(case, ParameterEvidenceCase::PayloadUnavailable | ParameterEvidenceCase::StatementUnavailable) {
-        native.parameter_context_proof = Some(
-            culprit_core::telemetry::bind_retained_parameter_context(&source, &native, native_context(case)).unwrap(),
-        );
+        native.parameter_context_proof =
+            Some(bind_retained_parameter_context(&source, &native, native_context(case)).unwrap());
     }
     let record = ObjectDefinitionRecord::new(
         "native-object-definitions".into(),
