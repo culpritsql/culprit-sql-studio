@@ -1,5 +1,5 @@
 use super::*;
-use crate::reports::fixtures::ReportFixture;
+use crate::reports::fixtures::{ReportFixture, set_section};
 use culprit_core::telemetry::*;
 
 fn report() -> Report {
@@ -38,16 +38,8 @@ fn report() -> Report {
                 instance_bytes_per_second: None,
             })),
         }));
-    if let Some(value) = culprit_core::analysis::configured_log_rates::explain_snapshot(&report.snapshot).unwrap() {
-        report.put_shared_fixture(culprit_core::SharedDetail::ConfiguredLogRates(Box::new(value)))
-    } else {
-        report.sections.retain_mut(|s| {
-            !matches!(
-                s,
-                culprit_core::ReportSection::Shared { detail: culprit_core::SharedDetail::ConfiguredLogRates(_), .. }
-            )
-        })
-    };
+    let section = culprit_core::analysis::configured_log_rates::explain_snapshot(&report.snapshot).unwrap();
+    set_section!(report, Shared::ConfiguredLogRates, section.map(Box::new));
     report
 }
 

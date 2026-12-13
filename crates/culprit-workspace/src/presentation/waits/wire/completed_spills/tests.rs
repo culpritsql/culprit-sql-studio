@@ -1,5 +1,5 @@
 use super::*;
-use crate::reports::fixtures::ReportFixture;
+use crate::reports::fixtures::{ReportFixture, set_section};
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{DatabaseIdentity, ErrorCode, SourceState};
 
@@ -232,16 +232,8 @@ fn empty_unavailable_and_missing_counter_reads_never_become_a_healthy_zero() {
 #[test]
 fn raw_carrier_admission_rejects_foreign_scope_duplicates_and_stale_derived_reports() {
     let mut foreign = data(1);
-    if let Some(value) = culprit_core::analysis::completed_spills::explain_snapshot(&foreign.snapshot).unwrap() {
-        foreign.put_native_fixture(culprit_core::NativeDetail::CompletedSpills(Box::new(value)))
-    } else {
-        foreign.sections.retain_mut(|s| {
-            !matches!(
-                s,
-                culprit_core::ReportSection::Native { detail: culprit_core::NativeDetail::CompletedSpills(_), .. }
-            )
-        })
-    };
+    let section = culprit_core::analysis::completed_spills::explain_snapshot(&foreign.snapshot).unwrap();
+    set_section!(foreign, Native::CompletedSpills, section.map(Box::new));
     let CollectionTarget::Database(database) =
         &mut culprit_core::facts::mssql::cached_runtime_mut(&mut foreign.snapshot).unwrap().description.target
     else {
@@ -252,16 +244,8 @@ fn raw_carrier_admission_rejects_foreign_scope_duplicates_and_stale_derived_repo
     let read = culprit_core::facts::mssql::cached_runtime_mut(&mut duplicate.snapshot).unwrap();
     read.observations[1] = read.observations[0].clone();
     let mut derived_only = data(1);
-    if let Some(value) = culprit_core::analysis::completed_spills::explain_snapshot(&derived_only.snapshot).unwrap() {
-        derived_only.put_native_fixture(culprit_core::NativeDetail::CompletedSpills(Box::new(value)))
-    } else {
-        derived_only.sections.retain_mut(|s| {
-            !matches!(
-                s,
-                culprit_core::ReportSection::Native { detail: culprit_core::NativeDetail::CompletedSpills(_), .. }
-            )
-        })
-    };
+    let section = culprit_core::analysis::completed_spills::explain_snapshot(&derived_only.snapshot).unwrap();
+    set_section!(derived_only, Native::CompletedSpills, section.map(Box::new));
     culprit_core::facts::mssql::set_cached_runtime(&mut derived_only.snapshot, None);
     for input in [&foreign, &duplicate, &derived_only] {
         let value = compact(input);

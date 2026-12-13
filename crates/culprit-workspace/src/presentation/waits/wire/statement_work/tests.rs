@@ -1,5 +1,5 @@
 use super::*;
-use crate::reports::fixtures::ReportFixture;
+use crate::reports::fixtures::{ReportFixture, set_section};
 use culprit_core::telemetry::StatementCounterEvidence as _;
 use culprit_core::{
     DatabaseIdentity, ErrorCode, MeasurementScope, Metric, SourceState, StatementWorkReport, telemetry::*,
@@ -220,12 +220,7 @@ fn a_withheld_or_mismatched_view_is_explicitly_unavailable_and_never_dumps_nativ
     for change in ["withheld", "source", "clock"] {
         let mut data = data(1);
         match change {
-            "withheld" => data.sections.retain_mut(|s| {
-                !matches!(
-                    s,
-                    culprit_core::ReportSection::Shared { detail: culprit_core::SharedDetail::StatementWork(_), .. }
-                )
-            }),
+            "withheld" => set_section!(data, Shared::StatementWork, None),
             "source" => {
                 let mut unrelated = data.sections.statement_work().unwrap().clone();
                 unrelated.source = "unrelated-native-source".into();
