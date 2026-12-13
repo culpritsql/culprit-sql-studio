@@ -1,32 +1,6 @@
-//! Bind the saved query union to the portable incident budget.
+//! Exercise the saved incident query budget against the concrete host bindings.
 use super::{DerivedIncidentQuery, DerivedQueryIdentity};
 use culprit_model::derived_diagnosis::DerivedCausalRoleKind;
-use culprit_protocol::{DiagnosticEvidenceRef, synthesis_output_budget::incident_queries::QueryDetail};
-
-impl QueryDetail for DerivedIncidentQuery {
-    type Identity = DerivedQueryIdentity;
-
-    fn valid_detail(&self) -> bool {
-        self.is_valid()
-    }
-
-    fn native_identity(&self) -> Option<Self::Identity> {
-        let mut identity = self.identity.clone();
-        // A shared activity's optional database is a display label. The native member owns the identity.
-        if let Some(DerivedQueryIdentity::SharedActivity { database, .. }) = &mut identity {
-            *database = None;
-        }
-        identity
-    }
-
-    fn causal_role(&self) -> Option<DerivedCausalRoleKind> {
-        self.causal_role.as_ref().map(|role| role.kind)
-    }
-
-    fn evidence(&self) -> &[DiagnosticEvidenceRef] {
-        &self.evidence
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -110,7 +84,6 @@ mod tests {
 
     #[test]
     fn a_shared_activitys_database_label_does_not_change_its_native_identity_or_the_retained_label() {
-        use super::QueryDetail;
         use culprit_model::{ActivityKey, NativeActivityIdentity, SharedResourceKind};
         let mut detail = query(1, false);
         detail.identity = Some(DerivedQueryIdentity::SharedActivity {

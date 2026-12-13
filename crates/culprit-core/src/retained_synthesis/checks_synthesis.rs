@@ -45,6 +45,7 @@ use culprit_protocol::{
     EvaluationSink, ProjectedEvidence, ReplayOrigin, ReplaySource, SynthesisProjection,
     synthesis_output_budget::OutputBudget,
 };
+#[cfg(test)]
 mod incident_queries;
 mod incidents;
 pub mod queries;

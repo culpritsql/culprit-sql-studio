@@ -1,18 +1,14 @@
 use super::{
-    ActivityObservation, ActivitySessionContext, DerivedChange, Deserialize, Finding, IncidentHistoryEntry, Result,
-    Serialize, TS, TelemetryRecord, invalid,
+    DerivedCaller, DerivedChange, DerivedIncidentQuery, Deserialize, Finding, IncidentHistoryEntry, Result, Serialize,
+    TS, TelemetryRecord, invalid,
 };
 use culprit_model::{
-    ActivityKey,
-    derived_diagnosis::{DerivedAttributionStatus, DerivedCausalRole, DerivedDisplayContext, DerivedGuidance},
-    identity::{NativeIdentity, NativePlanIdentity, NativeQueryIdentity, SharedResourceKind},
-    plan::{ActivityClient, DefinitionPayload},
+    derived_diagnosis::{DerivedAttributionStatus, DerivedDisplayContext, DerivedGuidance},
     time::TelemetryInterval,
 };
-use culprit_mssql::plan_cache::runtime::CachedStatementContext;
 use culprit_protocol::derived_diagnosis::messages::DerivedIncidentMessages;
 use culprit_protocol::{
-    ActivityWaitOwner, DiagnosticEvidenceRef, IncidentDatabaseSelector, NativeRecordIdentity,
+    DiagnosticEvidenceRef, IncidentDatabaseSelector,
     derived_diagnosis::{DerivedCause, DerivedDiagnosisDescription, DerivedQuery},
 };
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -204,96 +200,4 @@ impl DerivedDiagnosis {
             .chain(self.findings.into_iter().map(|row| TelemetryRecord::DerivedFinding(Box::new(row))))
             .chain(self.changes.into_iter().map(|row| TelemetryRecord::DerivedChange(Box::new(row))))
     }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", content = "data", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub enum DerivedQueryIdentity {
-    Activity {
-        actor: ActivityKey,
-        statement: Option<NativeIdentity>,
-    },
-    /// Exact shared native member, not the incident database's query population. The optional database is
-    /// a DB-reported display label only; it grants neither incarnation nor business ownership.
-    SharedActivity {
-        /// Exact original SharedResourceIdentity::telemetry_id(); an opaque locator, never native authority.
-        member_id: String,
-        member_kind: SharedResourceKind,
-        actor: ActivityKey,
-        statement: Option<NativeIdentity>,
-        database: Option<String>,
-    },
-    QueryHistory {
-        query: NativeQueryIdentity,
-        plan: Option<NativePlanIdentity>,
-    },
-    /// An observed statement family identified by its native cumulative-counter row.
-    StatementCounters(NativeQueryIdentity),
-    CachedStatement(CachedStatementContext),
-    /// Point-native owner of a recorded wait; this is not a query identity or historical continuity.
-    NativeWaitOwner(ActivityWaitOwner),
-}
-impl DerivedQueryIdentity {
-    pub fn shared_scope_label(&self) -> Option<String> {
-        let Self::SharedActivity { database, .. } = self else { return None };
-        Some(match database {
-            Some(database) => culprit_model::t!("view.synthesis.shared_database", database = database),
-            None => culprit_model::t!("view.synthesis.shared_database_unknown"),
-        })
-    }
-}
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct DerivedCaller {
-    pub client: Option<ActivityClient>,
-    pub session_context: Option<Box<ActivitySessionContext>>,
-    pub evidence: DiagnosticEvidenceRef,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct DerivedIncidentQuery {
-    #[serde(deserialize_with = "required_causal_role")]
-    pub causal_role: Option<DerivedCausalRole>,
-    pub identity: Option<DerivedQueryIdentity>,
-    pub sql: DefinitionPayload,
-    pub caller: Option<DerivedCaller>,
-    pub evidence: Vec<DiagnosticEvidenceRef>,
-}
-
-impl DerivedCaller {
-    /// Read the SQL Agent step reported in the captured client label, when present.
-    pub fn reported_agent_step(&self) -> Option<culprit_mssql::agent_jobs::ReportedMssqlAgentStep> {
-        self.client.as_ref().and_then(culprit_mssql::agent_jobs::ReportedMssqlAgentStep::from_client)
-    }
-
-    /// Copy DB-reported client/session claims from this exact original actor. This is not application identity.
-    /// The verified input owner separately authenticates the body and row receipt.
-    pub fn from_activity(observation: &ActivityObservation, reference: &DiagnosticEvidenceRef) -> Result<Option<Self>> {
-        if !observation.is_valid()
-            || !reference.is_valid()
-            || reference.native_key != NativeRecordIdentity::Activity(observation.key.clone())
-        {
-            return Err(invalid());
-        }
-        if observation.client.is_none() && observation.session_context.is_none() {
-            return Ok(None);
-        }
-        Ok(Some(Self {
-            client: observation.client.clone(),
-            session_context: observation.session_context.clone(),
-            evidence: reference.clone(),
-        }))
-    }
-}
-
-fn required_causal_role<'de, D: serde::Deserializer<'de>>(
-    reader: D,
-) -> std::result::Result<Option<DerivedCausalRole>, D::Error> {
-    Option::<DerivedCausalRole>::deserialize(reader)
 }

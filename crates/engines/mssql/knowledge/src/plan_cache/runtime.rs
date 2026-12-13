@@ -29,6 +29,12 @@ pub struct CachedStatementContext {
     pub source_text_bytes: Option<String>,
     pub source_text_complete: bool,
 }
+impl culprit_protocol::derived_diagnosis::CachedStatementEvidence for CachedStatementContext {
+    fn is_valid_statement(&self) -> bool {
+        self.is_valid()
+    }
+}
+
 impl CachedStatementContext {
     /// A live activity handle and hash identify this statement within its database and byte range.
     pub fn matches_activity_statement(&self, identity: &culprit_model::NativeIdentity, hash: &str) -> bool {

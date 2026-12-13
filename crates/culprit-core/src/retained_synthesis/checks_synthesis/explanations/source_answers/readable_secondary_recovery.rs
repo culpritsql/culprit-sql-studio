@@ -1,7 +1,6 @@
 //! Exact native recovery blocking identifies a session role; the observed SQL remains a separate candidate.
 use super::{Explanation, Result, TelemetryRecord, invalid};
 use crate::retained_synthesis::checks_synthesis::IncidentReferences;
-use crate::retained_synthesis::checks_synthesis::queries;
 use crate::telemetry::ReadableSecondaryRecoveryAnswer;
 use crate::{DerivedIncidentQuery, DerivedQueryIdentity};
 use culprit_model::derived_diagnosis::DerivedCausalRole;
@@ -63,7 +62,9 @@ pub fn append(
         }
         // It is the current request context, never the SQL that acquired a blocking lock or caused cancellation.
         if membership == FocusedRequestMembership::Observed {
-            explanation.candidates.push(queries::from_qualified_request(focus_original, answer.basis.clone()));
+            explanation
+                .candidates
+                .push(DerivedIncidentQuery::from_qualified_request(focus_original, answer.basis.clone()));
         }
     }
     Ok(())

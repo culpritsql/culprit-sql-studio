@@ -1,10 +1,9 @@
 //! Matched current-execution context belongs to the affected/candidate request. It never becomes a culprit.
 use super::super::{Explanation, Result, TelemetryRecord, invalid};
 use crate::retained_synthesis::checks_synthesis::IncidentReferences;
-use crate::retained_synthesis::checks_synthesis::queries;
 use culprit_mssql::source_read::execution_profile::CurrentExecutionProfileAnswer;
 
-use crate::{DerivedIncidentQuery, DerivedQueryIdentity};
+use crate::{DerivedCaller, DerivedIncidentQuery, DerivedQueryIdentity};
 use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
 use culprit_model::locate_error;
 pub fn append(
@@ -42,7 +41,7 @@ pub fn append(
             }),
             sql: point.statement.clone(),
             // Caller remains the database-reported label on the earlier exact original, at that clock.
-            caller: queries::qualified_caller(&point.focus.original, &answer.basis),
+            caller: DerivedCaller::from_qualified_request(&point.focus.original, &answer.basis),
             evidence: vec![answer.basis.clone(), answer.observation.clone()],
         };
         explanation.affected.push(candidate.clone());
