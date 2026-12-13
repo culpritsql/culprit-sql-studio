@@ -40,12 +40,9 @@ pub fn validate_request(request: &RetainedActualPlanRequest) -> Result<()> {
 }
 fn requested_ids(request: &RetainedActualPlanRequest) -> Result<(i64, Option<i64>)> {
     request.validate()?;
-    let query_id = super::numeric(&request.query_id)?.parse::<i64>().map_err(|_| super::ids_are_numbers())?;
-    let plan_id = request
-        .plan_id
-        .as_deref()
-        .map(|id| super::numeric(id)?.parse::<i64>().map_err(|_| super::ids_are_numbers()))
-        .transpose()?;
+    let query_id = crate::query_store::identity::definition_id(request.query_id.trim())?;
+    let plan_id =
+        request.plan_id.as_deref().map(|id| crate::query_store::identity::definition_id(id.trim())).transpose()?;
     Ok((query_id, plan_id))
 }
 pub async fn read<R: SqlServerSession>(

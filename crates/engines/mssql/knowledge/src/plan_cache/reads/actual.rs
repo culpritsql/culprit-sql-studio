@@ -18,19 +18,6 @@ pub const SETTING_SQL: &str =
 
 pub const TURN_ON: &str = "ALTER DATABASE SCOPED CONFIGURATION SET LAST_QUERY_PLAN_STATS = ON;";
 
-/// A Query Store id that isn't one.
-pub fn ids_are_numbers() -> Error {
-    Error::invalid(t!("provider.mssql.query_store_ids"))
-}
-
-fn numeric(id: &str) -> Result<&str> {
-    let id = id.trim();
-    if id.is_empty() || id.len() > 19 || !id.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(ids_are_numbers());
-    }
-    Ok(id)
-}
-
 /// The plan cache can't be read with this login.
 pub fn cache_unreadable() -> Error {
     Error::new(ErrorCode::PermissionDenied, t!("provider.mssql.actual.cache_unreadable")).with_hint(permission_hint())

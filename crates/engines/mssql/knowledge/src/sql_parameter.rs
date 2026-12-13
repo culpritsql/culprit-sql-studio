@@ -8,7 +8,7 @@ pub enum SqlParameter {
 
 /// Embed a fixed, declaration-owned statement in a Unicode SQL literal. Parameters
 /// continue to travel separately, including when a batch is nested more than once.
-pub(crate) fn nested_sql(statement: &str) -> String {
+pub fn nested_sql(statement: &str) -> String {
     format!("N'{}'", statement.replace('\'', "''"))
 }
 

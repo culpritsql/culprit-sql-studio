@@ -30,6 +30,37 @@ pub struct Definition {
     pub payload: Payload,
 }
 
+/// Validate both ids before the driver opens its pinned session. The native
+/// definition must still prove that its plan belongs to the requested query.
+pub struct StoredPlan<'a> {
+    query_id: &'a str,
+    plan_id: &'a str,
+}
+
+impl<'a> StoredPlan<'a> {
+    pub fn new(query_id: &'a str, plan_id: &'a str) -> Result<Self> {
+        decode::definition_id(query_id)?;
+        decode::definition_id(plan_id)?;
+        Ok(Self { query_id, plan_id })
+    }
+
+    pub async fn read<R: SqlServerSession>(
+        self,
+        mut reader: Reader<R>,
+    ) -> Result<Option<crate::plan_capture::MssqlPlan>> {
+        const MAX_STORED_PLAN_BYTES: usize = 2 * 1024 * 1024;
+        let result = reader.definitions(&[self.plan_id.to_owned()], Kind::Plan, MAX_STORED_PLAN_BYTES).await;
+        let definitions = crate::session::finish(&mut reader, result).await?;
+        let Some(definition) = definitions
+            .into_iter()
+            .find(|definition| definition.plan.as_ref().is_some_and(|plan| plan.query.query_id == self.query_id))
+        else {
+            return Ok(None);
+        };
+        definition.payload.text().map(crate::plan_capture::parse).transpose()
+    }
+}
+
 /// One referenced batch, including optional native family metadata. Both interactive and telemetry readers use the
 /// same projection and exact one-row-per-ID admission before either interprets payloads.
 pub async fn read_payload<R: SqlServerSession>(
@@ -166,5 +197,18 @@ fn size(row: &NativeRow) -> Result<Option<usize>> {
         Some(Val::Null) => Ok(None),
         Some(Val::Int(value)) if *value >= 0 => Ok(Some(crate::row::narrow(*value)?)),
         _ => Err(invalid_data()),
+    }
+}
+
+#[cfg(test)]
+mod stored_plan_tests {
+    use super::*;
+    #[test]
+    fn stored_plan_rejects_malformed_or_oversized_ids_before_native_acquisition() {
+        for invalid in ["", " 1", "1 ", "1.0", "＋1", "-1", "+1", "9223372036854775808", "00000000000000000001"] {
+            assert!(StoredPlan::new(invalid, "1").is_err());
+            assert!(StoredPlan::new("1", invalid).is_err());
+        }
+        assert!(StoredPlan::new("1", "9223372036854775807").is_ok());
     }
 }

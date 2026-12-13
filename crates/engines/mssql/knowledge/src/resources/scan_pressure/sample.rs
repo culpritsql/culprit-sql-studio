@@ -8,6 +8,30 @@ use crate::session::{ReadError, SqlServerSession};
 use culprit_model::waits::WaitSample;
 use culprit_model::{Result, format, t};
 
+/// Sampling waits without permission to read them; `grant` gives it.
+pub fn waits_unreadable(grant: String) -> culprit_model::Error {
+    culprit_model::Error::new(
+        culprit_model::ErrorCode::PermissionDenied,
+        culprit_model::t!("provider.mssql.waits.unreadable"),
+    )
+    .with_hint(grant)
+}
+
+/// The native scope comes from the same probe that established monitoring access.
+pub fn admit(probe: &crate::probe::Probe, seconds: u32) -> Result<(WaitScope, culprit_protocol::CollectionBudget)> {
+    if !probe.can_read_dmvs() {
+        return Err(waits_unreadable(probe.grant_hint()));
+    }
+    const READ_ALLOWANCE_MS: u32 = 60_000;
+    const MAX_TIMEOUT_MS: u32 = 900_000;
+    let scope = WaitScope::for_scan(probe.is_azure_sql_database());
+    let budget = culprit_protocol::CollectionBudget {
+        total_timeout_ms: seconds.saturating_mul(1000).saturating_add(READ_ALLOWANCE_MS).min(MAX_TIMEOUT_MS),
+        ..Default::default()
+    };
+    Ok((scope, budget))
+}
+
 pub struct SampleReading {
     scope: WaitScope,
     waits: Vec<NativeWait>,
@@ -15,8 +39,7 @@ pub struct SampleReading {
 }
 
 impl SampleReading {
-    pub async fn read(reader: &mut impl SqlServerSession, azure_sql_database: bool) -> Result<Self> {
-        let scope = WaitScope::for_scan(azure_sql_database);
+    pub async fn read(reader: &mut impl SqlServerSession, scope: WaitScope) -> Result<Self> {
         let waits = waits::read(reader, scope, waits::MAX_WAIT_TYPES).await.map_err(ReadError::into_error)?;
         let counters = performance::read(reader, performance::MAX_COUNTERS).await?;
         Ok(Self { scope, waits, counters })

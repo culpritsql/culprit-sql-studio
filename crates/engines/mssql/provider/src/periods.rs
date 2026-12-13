@@ -35,6 +35,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn unconfirmed_period_close_cannot_publish_even_an_empty_result() {
+        let mut io = FakeRead::new(Vec::new());
+        io.shutdown = SourceShutdown::Unconfirmed;
+        let (mut baseline, recent) = periods();
+        baseline.start.clear();
+        let result =
+            culprit_mssql_knowledge::query_store::reads::periods::compare(Reader::new(io), &baseline, &recent, None)
+                .await;
+        assert_eq!(CollectionStop::from_error(&result.err().unwrap()), CollectionStop::CancellationUnconfirmed);
+    }
+
+    #[tokio::test]
     async fn exact_native_population_is_retained_even_when_both_periods_are_empty() {
         let mut reader = Reader::new(FakeRead::new(vec![
             Ok(vec![layout()]),

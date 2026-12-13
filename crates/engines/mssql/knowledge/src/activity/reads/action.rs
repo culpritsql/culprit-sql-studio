@@ -5,7 +5,7 @@ use crate::local_source::Context;
 use crate::row::{NativeRow, boolean, integer, optional_text, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
-use culprit_model::{ActivityKey, Error, ErrorCode, NativeActivityIdentity, Result, SessionAction, session_number};
+use culprit_model::{ActivityKey, Error, ErrorCode, NativeActivityIdentity, Result, SessionAction};
 use culprit_protocol::{CollectionStop, NativeReadContext, SessionActionOutcome, SessionActionTarget};
 
 fn target_sql() -> String {
@@ -27,10 +27,7 @@ pub fn validate(target: &SessionActionTarget, action: SessionAction) -> Result<u
     if !target.is_valid_for(action) || target.context.database_writable.is_none() {
         return Err(SessionActionTarget::unavailable());
     }
-    let id = session_number(&target.activity.session.id)?;
-    if !(1..=i16::MAX as u64).contains(&id) || id.to_string() != target.activity.session.id {
-        return Err(SessionActionTarget::unavailable());
-    }
+    let id = super::session_id(&target.activity.session.id, SessionActionTarget::unavailable)?;
     let generation = crate::sql_time::native_time(&target.activity.session.generation)?;
     if !established_login(&generation) {
         return Err(SessionActionTarget::unavailable());
