@@ -126,14 +126,14 @@ impl culprit_core::analysis::pipeline::Prepare for GlobalWitness {
     fn prepare_in_roster(
         &self,
         snapshot: &mut SnapshotDraft,
-        _: culprit_core::analysis::PrepareContext<'_>,
+        context: culprit_core::analysis::PrepareContext<'_>,
     ) -> culprit_model::error::Result<()> {
         assert!(snapshot.workload.is_none() && culprit_core::facts::postgres::settings_read(snapshot).is_none());
         assert!(snapshot.server.capabilities.is_empty());
         assert!(snapshot.server.cloud.is_none() && snapshot.server.platform.is_none());
         assert_eq!(snapshot.setting("performance_schema").unwrap().value, "OFF");
         assert_eq!(
-            _engine.profile().product(&snapshot.server.product).is_some_and(|product| product.id == "mariadb"),
+            context.engine.profile().product(&snapshot.server.product).is_some_and(|product| product.id == "mariadb"),
             self.flavor == Flavor::Mariadb
         );
         self.entered.store(true, Ordering::SeqCst);

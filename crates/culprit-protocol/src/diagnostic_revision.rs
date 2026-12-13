@@ -145,13 +145,15 @@ impl<Episode: RevisionEpisode<Event>, Event: RevisionEvent<Episode>> DiagnosticR
         Self::with_inputs(before, next, at, &[])
     }
 
-    fn with_inputs(
+    /// Admit supplemental original receipts before sealing the revision. Repeated references
+    /// retain their first position, while conflicts at a single position are rejected.
+    pub fn with_inputs(
         before: Option<&Episode>,
         next: Episode,
         at: &str,
         focused_inputs: &[&DiagnosticEvidenceRef],
     ) -> Result<Option<Self>> {
-        if before.and_then(Episode::event_key) != next.event_key() {
+        if before.and_then(Episode::event_key) != next.event_key() || parse_utc_instant(at).is_err() {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
         Self::transition(before, next, None, at, focused_inputs)
