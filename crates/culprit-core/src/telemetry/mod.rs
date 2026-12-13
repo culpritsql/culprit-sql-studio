@@ -191,7 +191,7 @@ pub use source_read::{
 mod state;
 mod statement_counters;
 mod storage;
-pub use storage::{OperationalSpaceExt, StoragePointRef, StorageRead};
+pub use storage::{OperationalSpaceExt, StorageRead};
 mod subject;
 mod task_space;
 mod tuning;

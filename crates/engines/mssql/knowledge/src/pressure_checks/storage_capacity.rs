@@ -118,7 +118,7 @@ fn decision(full: FullSpace) -> Decision<FullSpace> {
         subject_key: full.reading.subject_key.clone(),
         subject: Subject { kind: SubjectKind::Database, name: full.reading.name.clone() },
         evidence: Evidence { metrics: measurements, ..Default::default() },
-        facts: Default::default(),
+        facts: full.reading.facts(),
         rate_basis: Default::default(),
         tense: Tense::Current,
         case: full,

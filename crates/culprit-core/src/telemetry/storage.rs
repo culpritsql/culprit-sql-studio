@@ -1,6 +1,6 @@
 //! Exact storage points keep allocation populations separate from a visible database-file census.
 #[cfg(test)]
-export_bindings!(StoragePointRef, StorageRead,);
+export_bindings!(StorageRead,);
 
 use super::{
     CollectionDescription, Deserialize, Error, PagedCaptureHeader, Result, Serialize, SnapshotDataset,
@@ -8,19 +8,12 @@ use super::{
 };
 #[cfg(test)]
 use culprit_model::FileKind;
+use culprit_model::resources::StoragePointRef;
 use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop, time::ObservationBounds};
 use culprit_mssql::resources::space::OperationalSpace;
 use culprit_protocol::{CollectionTarget, ObservationReadContext};
 
 use culprit_mssql::resources::space::read::{self as storage, StorageObservationRow, StorageRow};
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-pub struct StoragePointRef {
-    pub source: String,
-    pub key: String,
-}
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -67,7 +60,7 @@ impl StorageRead {
         if !self.is_valid() {
             return None;
         }
-        let row = self.observations.iter().find(|row| row.source == reference.source && row.key == reference.key)?;
+        let row = self.observations.iter().find(|row| reference.identifies(&row.source, &row.key))?;
         let crate::ObservationBody::OperationalSpace(space) = &row.body else { return None };
         Some(space)
     }

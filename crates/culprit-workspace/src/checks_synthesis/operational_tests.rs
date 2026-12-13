@@ -175,6 +175,7 @@ async fn retained_capacity_and_reuse_link_only_the_establishing_allocation_in_ei
                 .find(|row| row.finding.check == check && row.finding.severity == severity)
                 .unwrap_or_else(|| panic!("missing {check} at {severity:?}"));
             assert_eq!(row.inputs, [original.reference(position).unwrap()], "{check} at {severity:?}");
+            assert!(row.finding.facts.storage_point.is_none());
             assert!(!serde_json::to_string(&row.finding).unwrap().contains("private-point-"));
         }
         records.reverse();

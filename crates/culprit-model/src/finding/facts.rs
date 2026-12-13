@@ -41,6 +41,10 @@ pub struct FindingFacts {
     pub bloat: Option<FindingBloat>,
     pub log_write: Option<FindingLogWrite>,
     pub large_rows: Option<FindingLargeRows>,
+    /// Private source identity used only to issue the original allocation receipt during synthesis.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub storage_point: Option<crate::resources::StoragePointRef>,
     /// The files a storage finding is about, including each constituent of a merged log.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub storage_files: Vec<crate::resources::FileReference>,

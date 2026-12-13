@@ -73,6 +73,7 @@ pub(crate) fn allocation_readings(
                         )
                     };
                     Some(AllocationReading {
+                        origin: space.origin.clone(),
                         name: space.name.clone(),
                         subject_key: culprit_model::shareable_stamped_name(&space.name, space.name_token.as_ref()),
                         kind: space.kind,
