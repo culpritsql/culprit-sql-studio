@@ -1,7 +1,7 @@
 use super::{
     DiagnosticEpisode, DiagnosticReport, DiagnosticSignal, EngineFact, Explanation, LocalSnapshotReport,
-    OriginalProjection, ResolvedEngine, Result, RetainedAccess, Roster, TelemetryRecord, invalid, native_rows,
-    operational_point, source,
+    OriginalProjection, ResolvedEngine, Result, RetainedAccess, Roster, invalid, native_rows, operational_point,
+    source,
 };
 use crate::LocalCaptureAnalysisKind as Kind;
 use crate::evidence::NativeProjection;

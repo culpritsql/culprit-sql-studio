@@ -248,6 +248,56 @@ fn ready_input_and_derived_revision_acknowledgement_are_durable_and_idempotent()
     assert!(files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().is_none());
 }
 #[test]
+fn the_active_checkpoint_rejects_a_valid_but_substituted_episode_set_or_capture_receipt() {
+    let root = tempfile::tempdir().unwrap();
+    let mut files = Files::create(
+        crate::collector::capture::test_capture_admission(),
+        &root.path().join("outbox"),
+        OutboxLimits::default(),
+    )
+    .unwrap();
+    let native = baseline(&mut files, vec![activity("42")], true, 0);
+    let input = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
+    let update = start(&input);
+    let expected = update.checkpoint.clone();
+    files.commit_diagnostics(input, update).unwrap();
+    let read = |files: &mut Files| files.diagnostic_input(&native.observation_id, DIAGNOSTIC_CONTROLLER_VERSION);
+    assert_eq!(read(&mut files).unwrap().checkpoint.as_ref(), Some(&expected));
+
+    let mut empty = expected.clone();
+    empty.episodes.clear();
+    assert_eq!(expected.key().unwrap(), empty.key().unwrap());
+    assert_ne!(empty, expected);
+    let (body, receipt): (String, String) = files
+        .journal
+        .test_conn()
+        .query_row("SELECT checkpoint_json,capture_json FROM diagnostic_heads", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .unwrap();
+    let mut other: DiagnosticCaptureRef = decode(&receipt).unwrap();
+    other.manifest_sha256 = digest(b"another sealed diagnostic capture");
+    assert!(other.is_valid());
+    for (checkpoint, capture) in [(encode(&empty).unwrap(), receipt.clone()), (body.clone(), encode(&other).unwrap())] {
+        assert_eq!(
+            files
+                .journal
+                .test_conn()
+                .execute("UPDATE diagnostic_heads SET checkpoint_json=?1,capture_json=?2", [&checkpoint, &capture])
+                .unwrap(),
+            1
+        );
+        assert!(matches!(read(&mut files), Err(error) if error.detail == integrity().detail));
+    }
+    files
+        .journal
+        .test_conn()
+        .execute("UPDATE diagnostic_heads SET checkpoint_json=?1,capture_json=?2", [&body, &receipt])
+        .unwrap();
+    assert_eq!(read(&mut files).unwrap().checkpoint, Some(expected));
+}
+
+#[test]
 fn a_partial_or_empty_later_population_cannot_silently_drop_old_episodes() {
     let root = tempfile::tempdir().unwrap();
     let mut files = Files::create(

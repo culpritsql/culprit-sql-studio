@@ -126,10 +126,45 @@ impl CaptureSelection {
     }
 }
 
+/// A metadata-lock read requires its local execution. A plain blocking read
+/// cannot accidentally reach the deeper reader through a second selector.
 pub struct BlockingRequest {
-    pub original: NativeRequestOrigin,
-    pub execution: Option<LocalResourceReadScope>,
-    pub detail: BlockingDetail,
+    original: NativeRequestOrigin,
+    pub(crate) execution: Option<LocalResourceReadScope>,
+}
+
+impl BlockingRequest {
+    pub fn from_origin(
+        source: &str,
+        origin: RequestOrigin<'_>,
+        execution: Option<LocalResourceReadScope>,
+    ) -> Result<Self> {
+        if !accepts_blocking_statement(&origin.target.engine(), source, origin.actor, origin.statement_identity)
+            || execution.as_ref().is_some_and(|scope| !scope.is_valid())
+        {
+            return Err(crate::invalid());
+        }
+        Ok(Self { original: origin.into_owned(), execution })
+    }
+
+    pub fn origin(&self) -> RequestOrigin<'_> {
+        self.original.as_origin()
+    }
+
+    pub(crate) fn detail(&self) -> BlockingDetail {
+        match self.execution {
+            None => BlockingDetail::Blocking,
+            Some(_) => BlockingDetail::MetadataLocks,
+        }
+    }
+
+    pub fn bounded_budget(&self, budget: &CollectionBudget) -> CollectionBudget {
+        match self.detail() {
+            BlockingDetail::Blocking => ReadKind::Blocking,
+            BlockingDetail::MetadataLocks => ReadKind::MetadataLocks,
+        }
+        .clamp(budget)
+    }
 }
 
 /// Live progress and the original statement reader bind the same unsigned session value.
@@ -146,12 +181,16 @@ pub(crate) fn native_thread(origin: RequestOrigin<'_>) -> Result<u64> {
     crate::activity::positive_id(&origin.actor.session.generation).ok_or_else(crate::invalid)
 }
 
-pub(crate) fn accepts_blocking_statement(actor: &ActivityKey, statement: &NativeIdentity) -> bool {
-    blocking_session_id(&actor.session.id).is_ok() && crate::activity::matches_statement(actor, statement)
-}
-
-pub fn accepts_blocking_origin(origin: RequestOrigin<'_>) -> bool {
-    origin.target.engine() == crate::ID && accepts_blocking_statement(origin.actor, origin.statement_identity)
+pub(crate) fn accepts_blocking_statement(
+    owner: &culprit_model::EngineId,
+    source: &str,
+    actor: &ActivityKey,
+    statement: &NativeIdentity,
+) -> bool {
+    *owner == crate::ID
+        && source == crate::activity::SOURCE
+        && blocking_session_id(&actor.session.id).is_ok()
+        && crate::activity::matches_statement(actor, statement)
 }
 
 #[cfg(test)]

@@ -627,18 +627,30 @@ fn an_escalation_names_only_a_write_to_that_local_table() {
         assert_eq!(findings[0].queries.iter().any(|statement| statement.id == query.id), attributed, "{text}");
     }
 
-    let mut plan = template.plan.unwrap();
-    crate::analysis::plan_fixture::edit(&mut plan, |plan| {
-        plan.root.kind = culprit_model::plan::NodeKind::Modify;
-        plan.root.object = Some("dbo.orders".into());
-        plan.root.names.relation = None;
-        plan.root.children.clear();
-    });
-    query.plan = Some(plan);
-    snapshot.workload.as_mut().unwrap().queries = vec![query];
-    let findings = crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &snapshot);
-    assert_eq!(findings.len(), 1);
-    assert!(findings[0].queries.is_empty(), "a display label cannot replace missing modification evidence");
+    let plan = template.plan.unwrap();
+    let mut wire = plan.portable().clone();
+    wire.root.kind = culprit_model::plan::NodeKind::Modify;
+    wire.root.object = Some("dbo.orders".into());
+    wire.root.children.clear();
+    // Build the pair directly because the synthetic edit helper also updates names from changed labels.
+    for (relation, attributed) in [
+        (crate::analysis::plan_fixture::relation("dbo.orders"), true),
+        (crate::analysis::plan_fixture::relation("foreign.dbo.orders"), false),
+        (None, false),
+    ] {
+        wire.root.names.relation = relation.clone();
+        let checked = culprit_portable_roster::BuiltinPlan::from_parts(wire.clone(), plan.native().cloned()).unwrap();
+        assert_eq!(checked.portable().root.names.relation, relation);
+        query.plan = Some(checked);
+        snapshot.workload.as_mut().unwrap().queries = vec![query.clone()];
+        let findings = crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &snapshot);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(
+            !findings[0].queries.is_empty(),
+            attributed,
+            "a display label cannot replace missing or foreign modification evidence: {relation:?}"
+        );
+    }
 }
 
 #[test]
