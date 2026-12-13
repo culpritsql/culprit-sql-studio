@@ -12,7 +12,7 @@ mod output;
 pub(crate) mod qualification;
 pub(crate) mod session_work;
 use output::Output;
-pub(crate) use output::{ReadBatch, value_bytes};
+pub(crate) use output::ReadBatch;
 use std::{sync::Arc, time::Duration};
 
 #[cfg(test)]
@@ -688,7 +688,7 @@ async fn read(
         bind_parameter(&mut query, parameter);
     }
     let mut stream = query.query(&mut **client).await.map_err(map_error)?;
-    let mut budget = culprit_read::ReadBudget::new(row_limit, byte_limit);
+    let mut budget = culprit_protocol::ReadBudget::new(row_limit, byte_limit);
     let mut sets = 0;
     let mut plan_decoder = None;
     while let Some(item) = stream.try_next().await.map_err(map_error)? {
@@ -715,7 +715,7 @@ async fn read(
                     decoder.decode(&mut row)?;
                 }
                 progress.rows.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let row_bytes = output::value_bytes(&row);
+                let row_bytes = row.value_bytes();
                 progress.bytes.fetch_add(row_bytes as u64, std::sync::atomic::Ordering::Relaxed);
                 if let Some(admission) = &admission {
                     admission.charge(row_bytes).map_err(ReadError::Stopped)?;

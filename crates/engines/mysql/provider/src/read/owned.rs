@@ -422,7 +422,7 @@ pub(super) async fn drain<P: Protocol>(
     limits: mpsc::Sender<CollectionStop>,
     mut output: RowOutput<Rec>,
 ) -> mysql_async::Result<Result<Vec<Rec>>> {
-    let mut budget = culprit_read::ReadBudget::new(request.row_limit, request.byte_limit);
+    let mut budget = culprit_protocol::ReadBudget::new(request.row_limit, request.byte_limit);
     let mut failure = None;
     while let Some(row) = result.next().await? {
         if failure.is_some() || output.discarding() {

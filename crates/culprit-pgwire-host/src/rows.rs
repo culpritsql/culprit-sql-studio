@@ -50,7 +50,7 @@ async fn retain(
 ) -> NativeResult<(Vec<Row>, Option<CollectionStop>)> {
     use futures_util::TryStreamExt;
     tokio::pin!(stream);
-    let mut budget = culprit_read::ReadBudget::new(limit.min(MAX_RESULT_ROWS), MAX_RESULT_BYTES);
+    let mut budget = culprit_protocol::ReadBudget::new(limit.min(MAX_RESULT_ROWS), MAX_RESULT_BYTES);
     let mut rows = Vec::new();
     let mut stopped = None;
     while let Some(message) = stream.try_next().await.map_err(NativeReadFailure::from)? {
