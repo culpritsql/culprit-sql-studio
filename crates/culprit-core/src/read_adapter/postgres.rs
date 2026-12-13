@@ -80,9 +80,6 @@ impl<
         let complete_scope = !matches!(header.read, PageRead::Cleanup) || scope_complete(&source, header.standby);
         Ok(SnapshotRecord { source, record, complete_scope })
     }
-    fn settings(&self, context: PostgresSettingsContext) -> Result<NativeSettingsContext> {
-        Ok(context.into())
-    }
 }
 impl From<PostgresSettingsContext> for NativeSettingsContext {
     fn from(context: PostgresSettingsContext) -> Self {

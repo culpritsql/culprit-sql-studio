@@ -25,11 +25,17 @@ use crate::{
     session::{NativeRow, Session},
 };
 
+pub struct SelectedHeader {
+    pub database: DatabaseIdentity,
+    pub read: &'static reads::Read,
+    pub observed_from: UtcInstant,
+}
+
 pub struct Selection {
-    pub from: UtcInstant,
+    pub header: SelectedHeader,
     pub until: UtcInstant,
     pub rows: Vec<SelectedRow>,
-    pub applicable: bool,
+    pub scope: culprit_protocol::SnapshotScope,
 }
 
 pub enum SelectedRow {
@@ -228,7 +234,18 @@ impl SelectedRead {
         let until = UtcInstant::parse(&scalar(reader, CLOCK_SQL)?)?;
         let applicable =
             sampled.validate(FileObservation { database, start: from.as_str(), until: until.as_str(), budget })?;
-        Ok(Selection { from, until, rows, applicable })
+        let source = self.source();
+        let scope = if applicable {
+            culprit_protocol::SnapshotScope::complete(source)
+        } else {
+            culprit_protocol::SnapshotScope::NotApplicable { source: source.into() }
+        };
+        Ok(Selection {
+            header: SelectedHeader { database: database.clone(), read: self.declaration, observed_from: from },
+            until,
+            rows,
+            scope,
+        })
     }
 }
 

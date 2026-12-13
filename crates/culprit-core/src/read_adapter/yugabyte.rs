@@ -79,10 +79,6 @@ where
         };
         Ok(SnapshotRecord { source: source.into(), record, complete_scope: true })
     }
-
-    fn settings(&self, settings: Infallible) -> Result<NativeSettingsContext> {
-        match settings {}
-    }
 }
 
 fn object(source: &str, fact: ObjectDefinitionFact) -> Result<TelemetryRecord> {
@@ -233,8 +229,5 @@ where
             complete_scope: row.complete_scope,
             record: TelemetryRecord::Operational(point),
         })
-    }
-    fn settings(&self, settings: Infallible) -> Result<NativeSettingsContext> {
-        match settings {}
     }
 }

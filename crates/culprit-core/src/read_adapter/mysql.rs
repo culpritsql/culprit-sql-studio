@@ -319,10 +319,6 @@ where
         let record = bind_mysql_snapshot_row(row.record, &row.source, description)?;
         Ok(super::SnapshotRecord { source: row.source, record, complete_scope: row.complete_scope })
     }
-
-    fn settings(&self, settings: MysqlSettingsFrame) -> Result<crate::telemetry::NativeSettingsContext> {
-        Ok(settings.into())
-    }
 }
 
 impl From<MysqlSettingsFrame> for crate::telemetry::NativeSettingsContext {

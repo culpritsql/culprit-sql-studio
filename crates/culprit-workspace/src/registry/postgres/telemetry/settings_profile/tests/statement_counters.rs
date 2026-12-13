@@ -112,11 +112,10 @@ async fn same_held_counter_reader_uses_six_charges_exact_native_entries_and_no_t
         let completed = original.completed(source.finish().await.unwrap()).unwrap().unwrap();
         assert_eq!(source.query_count(), 6);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
-        assert_eq!(source.reader().native().fixture_io().original.calls.len(), 5);
+        assert_eq!(source.reader().fixture_io().original.calls.len(), 5);
         assert_eq!(
             source
                 .reader()
-                .native()
                 .fixture_io()
                 .original
                 .calls
@@ -128,7 +127,6 @@ async fn same_held_counter_reader_uses_six_charges_exact_native_entries_and_no_t
         assert!(
             source
                 .reader()
-                .native()
                 .fixture_io()
                 .original
                 .calls
@@ -180,7 +178,6 @@ async fn native_entry_bound_not_a_small_database_limit_controls_admission_before
         assert!(
             source
                 .reader()
-                .native()
                 .fixture_io()
                 .original
                 .calls
@@ -274,10 +271,10 @@ async fn counter_context_changes_and_retirement_withdraw_the_same_held_populatio
         assert!(source.finish().await.is_err());
         active.store(true, Ordering::Release);
         if matches!(case, "transport" | "retire") {
-            assert!(source.reader().native().fixture_io().profile.ensure_active().is_err());
+            assert!(source.reader().fixture_io().profile.ensure_active().is_err());
         }
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
-        assert!(source.reader().native().fixture_io().original.calls.len() <= 5);
+        assert!(source.reader().fixture_io().original.calls.len() <= 5);
     }
 }
 #[tokio::test]
@@ -419,9 +416,9 @@ async fn retirement_between_buffered_record_pages_withholds_remaining_rows_and_f
     active.store(true, Ordering::Release);
     assert!(source.finish().await.is_err());
     assert_eq!(source.query_count(), 4);
-    assert_eq!(source.reader().native().fixture_io().original.calls.len(), 3);
+    assert_eq!(source.reader().fixture_io().original.calls.len(), 3);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    assert!(source.reader().native().fixture_io().original.closed);
+    assert!(source.reader().fixture_io().original.closed);
 }
 
 #[tokio::test]

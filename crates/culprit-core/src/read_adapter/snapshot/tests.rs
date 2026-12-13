@@ -1,8 +1,8 @@
 //! Every provider uses this lifecycle; native fixtures separately prove protocol completion and source semantics.
 use super::{
-    CollectionDescription, CollectionRead, CollectionRequest, CollectionSelection, PagedSnapshotDescription, ReadBatch,
-    ReadWorkMetrics, Result, SnapshotDataset, SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotSource,
-    SourceCompletion, SourceObservation, TelemetryRecord, TelemetrySource, invalid_source,
+    CollectionDescription, CollectionRead, CollectionRequest, CollectionSelection, NativeSettingsContext, PageBinding,
+    PagedSnapshotDescription, ReadWorkMetrics, Result, SnapshotDataset, SnapshotRecheck, SnapshotRecord,
+    SnapshotSource, SourceCompletion, SourceObservation, TelemetryRecord, TelemetrySource, invalid_source,
 };
 use culprit_model::ErrorCode;
 use culprit_model::{MeasurementScope, coverage::SourceState, identity::DatabaseIdentity};
@@ -14,7 +14,7 @@ use culprit_model::{
 };
 use culprit_protocol::SnapshotScope;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
-use culprit_read::SnapshotBuffer;
+use culprit_read::{NativePagedCapture, ReadBatch, SnapshotBuffer};
 use std::{
     collections::{BTreeMap, VecDeque},
     sync::{Arc, Mutex},
@@ -58,42 +58,14 @@ impl Reader {
         self.calls.lock().unwrap().push(name);
     }
 }
-#[async_trait::async_trait]
-impl SnapshotReader for Reader {
-    type Row = Row;
-    async fn describe(&mut self, _: &CollectionRequest) -> Result<CollectionDescription> {
-        self.called("describe");
-        Ok(CollectionDescription {
-            partition: culprit_protocol::SourcePartition::Target,
-            target: DatabaseIdentity::server(
-                culprit_portable_roster::engine_ids::POSTGRES,
-                "fixture",
-                "fixture.invalid",
-                5432,
-                None,
-            )
-            .into(),
-            source: "scripted-native-source".into(),
-            continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::paged(PagedSnapshotDescription {
-                dataset: SnapshotDataset::Operational,
-                observed_from: FROM.into(),
-                sources: vec!["fixture".into()],
-            }),
-        })
+struct CounterBinding;
+
+impl PageBinding<Reader> for CounterBinding {
+    fn description(&self, header: &CollectionDescription) -> Result<CollectionDescription> {
+        Ok(header.clone())
     }
-    async fn begin(&mut self, _: &CollectionRequest) -> Result<()> {
-        self.called("begin");
-        if self.block_begin {
-            std::future::pending::<()>().await;
-        }
-        Ok(())
-    }
-    async fn next_batch(&mut self) -> Result<ReadBatch<Row>> {
-        self.called("next");
-        self.batches.pop_front().expect("the script must declare every native batch")
-    }
-    fn decode(&self, row: Row, _: &CollectionDescription) -> Result<SnapshotRecord> {
+
+    fn record(&self, row: Row, _: &CollectionDescription, _: &CollectionDescription) -> Result<SnapshotRecord> {
         let counters = NativeCounterSet {
             ratios: Vec::new(),
             ratio_gaps: Vec::new(),
@@ -119,7 +91,47 @@ impl SnapshotReader for Reader {
             )),
         })
     }
-    async fn recheck(&mut self, _: &CollectionDescription) -> Result<SnapshotRecheck> {
+}
+
+#[async_trait::async_trait]
+impl NativePagedCapture for Reader {
+    type Header = CollectionDescription;
+    type Settings = NativeSettingsContext;
+    type Work = ReadWorkMetrics;
+    type Row = Row;
+    async fn describe(&mut self) -> Result<CollectionDescription> {
+        self.called("describe");
+        Ok(CollectionDescription {
+            partition: culprit_protocol::SourcePartition::Target,
+            target: DatabaseIdentity::server(
+                culprit_portable_roster::engine_ids::POSTGRES,
+                "fixture",
+                "fixture.invalid",
+                5432,
+                None,
+            )
+            .into(),
+            source: "scripted-native-source".into(),
+            continuity: SourceContinuity::Unverified,
+            observation: SourceObservation::paged(PagedSnapshotDescription {
+                dataset: SnapshotDataset::Operational,
+                observed_from: FROM.into(),
+                sources: vec!["fixture".into()],
+            }),
+        })
+    }
+    async fn begin(&mut self) -> Result<()> {
+        self.called("begin");
+        if self.block_begin {
+            std::future::pending::<()>().await;
+        }
+        Ok(())
+    }
+    async fn next_batch(&mut self) -> Result<ReadBatch<Row>> {
+        self.called("next");
+        self.batches.pop_front().expect("the script must declare every native batch")
+    }
+    async fn recheck(&mut self) -> Result<SnapshotRecheck> {
         self.called("recheck");
         Ok(SnapshotRecheck {
             settings_context: None,
@@ -147,10 +159,10 @@ fn request() -> CollectionRequest {
         budget: CollectionBudget { page_rows: 1, max_snapshot_rows: 2, ..Default::default() },
     }
 }
-fn source(reader: Reader) -> SnapshotSource<Reader> {
-    SnapshotSource::new(reader, &request()).unwrap()
+fn source(reader: Reader) -> SnapshotSource<Reader, CounterBinding> {
+    SnapshotSource::new(reader, CounterBinding, &request()).unwrap()
 }
-async fn read_empty(source: &mut SnapshotSource<Reader>) {
+async fn read_empty(source: &mut SnapshotSource<Reader, CounterBinding>) {
     source.describe().await.unwrap();
     assert!(matches!(source.read_page(STREAM, None).await.unwrap(), CollectionRead::Page { next_cursor: None, .. }));
 }
@@ -283,7 +295,7 @@ async fn undeclared_native_sources_and_duplicate_completion_sources_cannot_publi
     assert!(source.finish().await.is_err());
     let mut reader = Reader::new([batch(&[], true)]);
     reader.scopes.push(SnapshotScope::complete("fixture"));
-    let mut duplicate = SnapshotSource::new(reader, &request()).unwrap();
+    let mut duplicate = SnapshotSource::new(reader, CounterBinding, &request()).unwrap();
     read_empty(&mut duplicate).await;
     assert!(duplicate.finish().await.is_err());
 }
@@ -323,16 +335,15 @@ async fn dropping_a_pending_read_cannot_admit_another_read() {
 #[tokio::test]
 async fn materialized_native_rows_honor_page_rows_and_single_record_byte_limits() {
     let mut reader = Reader::new([]);
-    let request = request();
-    let description = reader.describe(&request).await.unwrap();
-    let records = (0..3).map(|n| reader.decode(row(n), &description).unwrap()).collect();
+    let description = reader.describe().await.unwrap();
+    let records = (0..3).map(|n| CounterBinding.record(row(n), &description, &description).unwrap()).collect();
     let mut buffer = SnapshotBuffer::new(records, &CollectionBudget { page_rows: 1, ..Default::default() }).unwrap();
     for index in 0..3 {
         let batch = buffer.next_batch().unwrap();
         assert_eq!(batch.rows.len(), 1);
         assert_eq!(batch.complete, index == 2);
     }
-    let record = reader.decode(row(1), &description).unwrap();
+    let record = CounterBinding.record(row(1), &description, &description).unwrap();
     let mut buffer =
         SnapshotBuffer::new(vec![record], &CollectionBudget { page_bytes: 1024, ..Default::default() }).unwrap();
     assert_eq!(CollectionStop::from_error(&buffer.next_batch().err().unwrap()), CollectionStop::ByteLimit);
