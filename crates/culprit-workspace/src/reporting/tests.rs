@@ -729,6 +729,25 @@ fn timescale_replay_event() -> (Snapshot, culprit_core::ChangeEvent) {
 }
 
 #[test]
+fn an_exact_job_reference_cannot_authorize_an_unrelated_timeline_claim() {
+    use culprit_core::analysis::jobs::recorded_executions_match;
+
+    let (snapshot, event) = timescale_replay_event();
+    assert!(recorded_executions_match(&snapshot, &[&event]).unwrap());
+    for field in ["table", "object", "after"] {
+        let mut changed = event.clone();
+        match field {
+            "table" => changed.table = Some("unrelated_table".into()),
+            "object" => changed.object = Some("unrelated_object".into()),
+            "after" => changed.after = Some(snapshot.taken_at.clone()),
+            _ => unreachable!(),
+        }
+        assert!(!changed.job_execution_is_valid());
+        assert!(!recorded_executions_match(&snapshot, &[&changed]).unwrap(), "{field}");
+    }
+}
+
+#[test]
 fn replay_binds_recorded_job_receipts_to_the_selected_acquisition() {
     use culprit_core::JobExecutionIdentity;
     use culprit_model::JobExecutionStatus;

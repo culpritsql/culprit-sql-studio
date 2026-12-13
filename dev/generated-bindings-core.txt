@@ -16,7 +16,7 @@ CapturedManagedInstanceResourceRead.ts CapturedOperationalRead.ts CapturedPoolSe
 CapturedPosition.ts CapturedQueryHistoryRead.ts CapturedQueryHistoryRow.ts CapturedReadRef.ts
 CapturedRecordReference.ts CapturedSnapshotOrigin.ts CapturedSnapshotPosition.ts CapturedSourceAcquisition.ts
 CapturedStreamRows.ts CatalogObjectRef.ts Category.ts CategoryCount.ts
-ChangeEvent.ts Changes.ts
+Changes.ts
 CleanupHolder.ts
 CleanupSnapshot.ts
 CollectedBackupHistoryAnalysis.ts
@@ -92,9 +92,7 @@ IndexConfigurationReport.ts
 IndexFilterFacts.ts IndexNote.ts IndexStat.ts
 IndexUsageScope.ts
 JobEntry.ts JobEntryKind.ts
-JobExecution.ts JobExecutionDiagnostics.ts JobExecutionEvent.ts
-JobExecutionIdentity.ts
-JobExecutionProjection.ts JobExecutionReference.ts
+JobExecutionDiagnostics.ts JobExecutionIdentity.ts
 JobExecutionTime.ts JobsReport.ts LiveState.ts LocalCaptureAnalysisKind.ts
 LogRateGovernanceReason.ts MaintenanceBlockingReport.ts
 MaintenanceProgressEntry.ts MaintenanceProgressReport.ts

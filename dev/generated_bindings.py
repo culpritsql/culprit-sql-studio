@@ -152,6 +152,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     MetadataQueueExplanation OutputBlockingExplanation SourceNativeIntervalExplanation SourceConnectionExplanation
     ReadWorkExplanation ProviderReaderExplanation OriginalProbeResult ProbeOutcome
     JobAcquisitionReference JobExecutionKind JobExecutionPlacement JobExecutionSourceCoverage JobExecutionAssessment
+    ChangeEvent JobExecutionReference JobExecutionEvent JobExecution JobExecutionProjection
     StatementOutcomeCounts
     CollectedAnalysisLimit CollectedAnalysisLimitation CollectedQueryPopulation
     CollectedQueryInput CollectedQueryRuntimeTotals CollectedRuntimeTimeTotal

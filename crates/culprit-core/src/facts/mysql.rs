@@ -24,12 +24,6 @@ use culprit_mysql_knowledge::galera::ClusterHealth;
 pub type MysqlFact =
     culprit_mysql_knowledge::facts::MysqlFact<Observation, RecordedOperationalRead, ActivityBlockingFocusResult>;
 
-impl From<culprit_mysql_knowledge::catalog::CatalogChange> for crate::ChangeEvent {
-    fn from(change: culprit_mysql_knowledge::catalog::CatalogChange) -> Self {
-        Self::from_catalog_change(change.into_event())
-    }
-}
-
 /// Operations that bind the MySQL catalog to the host's authenticated capture and report unions.
 pub(super) trait MysqlRecords: Sized {
     fn captured_question(&self) -> Option<crate::telemetry::SourceReadQuestion>;

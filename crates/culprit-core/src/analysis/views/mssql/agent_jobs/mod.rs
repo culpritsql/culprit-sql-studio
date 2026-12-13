@@ -1,4 +1,4 @@
-use crate::analysis::views::jobs::executions::{JobsReadDescriptor, reference};
+use crate::analysis::views::jobs::executions::{RecordedExecutions, reference};
 use crate::analysis::views::jobs::{invalid, outcome};
 use crate::{
     JobEntry, JobEntryKind, JobExecution, JobExecutionDiagnostics, JobExecutionIdentity, JobExecutionProjection,
@@ -16,28 +16,19 @@ pub(crate) mod agent;
 pub(crate) mod executions;
 
 impl crate::analysis::views::jobs::NativeSchedule for MssqlAgentJobsSnapshot {
-    fn descriptor(&self, read_complete: bool) -> JobsReadDescriptor<'_> {
+    fn executions(&self, read_complete: bool) -> Result<RecordedExecutions<'_>> {
         let namespace_bytes =
             serde_json::to_vec(&(MSSQL_AGENT_JOBS_SOURCE, self.metadata.capability(MssqlAgentObject::History)))
-                .map_err(|_| locate_error!(invalid()));
-        JobsReadDescriptor {
-            primary_source: MSSQL_AGENT_JOBS_SOURCE,
-            context: &self.context,
-            sources: &self.sources,
-            observations: &self.observations,
+                .map_err(|_| locate_error!(invalid()))?;
+        let qualified = executions::qualified_active_bounds(self, read_complete);
+        RecordedExecutions::bind(
+            &self.context,
+            &self.sources,
+            &self.observations,
             read_complete,
-            namespace_bytes,
-            collect_entries: Box::new(move |acquisition| {
-                let qualified = executions::qualified_active_bounds(self, read_complete);
-                let mut out = Vec::new();
-                for row in &self.observations {
-                    if let Some(entry) = executions::entry(row, acquisition, qualified.as_ref())? {
-                        out.push(entry);
-                    }
-                }
-                Ok(out)
-            }),
-        }
+            &namespace_bytes,
+            |row, acquisition| executions::entry(row, acquisition, qualified.as_ref()),
+        )
     }
 
     fn explain(

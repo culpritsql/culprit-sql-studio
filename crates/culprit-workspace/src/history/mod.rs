@@ -9,9 +9,9 @@ mod tests;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-use culprit_core::events::in_range;
 use culprit_core::{ChangeEvent, SnapshotDraft as Snapshot};
 use culprit_model::changes::epoch;
+use culprit_model::events::in_range;
 
 use crate::{private_fs, reports};
 

@@ -1,13 +1,19 @@
 //! Selected native records, not a complete execution count or a binding to today's job definition/SQL worker.
 
-use crate::{ChangeEvent, telemetry::*};
+use crate::telemetry::MAX_MSSQL_AGENT_JOB_OBSERVATIONS;
 use culprit_model::reports::jobs::valid_job_label as label;
 use culprit_model::reports::jobs::{
-    JobAcquisitionReference, JobExecutionAssessment, JobExecutionKind, JobExecutionPlacement, MAX_JOB_EXECUTION_RECORDS,
+    self as jobs, JobExecutionKind, JobTimeline, MAX_JOB_EXECUTION_RECORDS, NativeJobIdentity,
 };
-use culprit_model::{error_detail::CollectionStop, plan::digest, time::canonical_time, valid_digest};
+use culprit_model::time::canonical_time;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+pub type JobExecution = jobs::JobExecution<JobExecutionIdentity, JobExecutionTime, JobExecutionDiagnostics>;
+pub type JobExecutionProjection =
+    jobs::JobExecutionProjection<JobExecutionIdentity, JobExecutionTime, JobExecutionDiagnostics>;
+pub type JobExecutionReference = jobs::JobExecutionReference<JobExecutionIdentity>;
+pub type JobExecutionEvent = jobs::JobExecutionEvent<JobExecutionIdentity>;
 
 const _: () = assert!(MAX_JOB_EXECUTION_RECORDS == MAX_MSSQL_AGENT_JOB_OBSERVATIONS);
 
@@ -59,8 +65,20 @@ impl JobExecutionIdentity {
             Self::MysqlLastStart { .. } => Some(crate::engines::admission_ids::MYSQL),
         }
     }
+}
 
-    pub fn kind(&self) -> JobExecutionKind {
+impl NativeJobIdentity for JobExecutionIdentity {
+    fn timeline(&self) -> JobTimeline<'_> {
+        match self {
+            Self::TimescaleHistory { started_at, .. } => JobTimeline::RecordedStart(started_at),
+            Self::MssqlAgentActive { .. } => JobTimeline::ObservedActive,
+            Self::TimescaleError { .. } | Self::MssqlAgentHistory { .. } | Self::MysqlLastStart { .. } => {
+                JobTimeline::Unplaced
+            }
+        }
+    }
+
+    fn kind(&self) -> JobExecutionKind {
         match self {
             Self::MssqlAgentHistory { step_id, .. } if step_id == "0" => JobExecutionKind::Summary,
             Self::MssqlAgentHistory { .. } => JobExecutionKind::Step,
@@ -70,7 +88,7 @@ impl JobExecutionIdentity {
             Self::MysqlLastStart { .. } => JobExecutionKind::LastStart,
         }
     }
-    pub fn job_id(&self) -> String {
+    fn job_id(&self) -> String {
         match self {
             Self::MssqlAgentHistory { job_id, .. }
             | Self::MssqlAgentActive { job_id, .. }
@@ -117,43 +135,6 @@ impl JobExecutionIdentity {
     }
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct JobExecutionReference {
-    pub acquisition: JobAcquisitionReference,
-    pub source: String,
-    pub observation_key: String,
-    pub native: JobExecutionIdentity,
-}
-impl JobExecutionReference {
-    /// Deterministic recorded reference, never a globally unique execution or current authority.
-    /// Positional/error records without a native run identity are kept off the UTC timeline.
-    pub fn key(&self) -> culprit_model::error::Result<String> {
-        if !self.is_valid() {
-            return Err(CollectionStop::InvalidPage.error());
-        }
-        serde_json::to_vec(&(
-            "job-execution-reference-v1",
-            &self.acquisition.target_id,
-            &self.acquisition.member_id,
-            &self.acquisition.process_generation,
-            &self.acquisition.namespace,
-            &self.source,
-            &self.native,
-        ))
-        .map(|bytes| digest(&bytes))
-        .map_err(|_| CollectionStop::InvalidPage.error())
-    }
-    pub fn is_valid(&self) -> bool {
-        self.acquisition.is_valid()
-            && label(&self.source)
-            && valid_digest(&self.observation_key)
-            && self.native.is_valid()
-    }
-}
-use culprit_model::{JobExecutionLabel, JobExecutionStatus};
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
 #[derive(culprit_model::EngineOwners)]
@@ -195,47 +176,7 @@ pub enum JobExecutionDiagnostics {
     Postgres { sql_state: Option<String> },
     Unavailable,
 }
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct JobExecution {
-    pub reference: JobExecutionReference,
-    pub status: JobExecutionStatus,
-    pub label: Option<JobExecutionLabel>,
-    pub time: JobExecutionTime,
-    pub diagnostics: JobExecutionDiagnostics,
-    pub placement: JobExecutionPlacement,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct JobExecutionProjection {
-    pub assessment: JobExecutionAssessment,
-    pub entries: Vec<JobExecution>,
-    pub events: Vec<ChangeEvent>,
-}
-
-/// Typed native verdict attached to one timeline record, independent of translated wording.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct JobExecutionEvent {
-    pub reference: JobExecutionReference,
-    pub status: JobExecutionStatus,
-}
-
 impl JobExecutionTime {
-    pub(crate) fn active_window_bounds(&self) -> Option<(&str, &str)> {
-        match self {
-            Self::MssqlAgentActive { observed_from: Some(from), observed_until: Some(until), .. } => {
-                Some((from, until))
-            }
-            _ => None,
-        }
-    }
-
     fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         match self {
             Self::MssqlAgentActive { .. } | Self::MssqlLocal { .. } => Some(crate::engines::admission_ids::MSSQL),

@@ -1,5 +1,7 @@
 //! Existing canonical corpus/proof owners exercise job interpretation without a live provider or a second decoder.
 
+use culprit_model::reports::jobs::NativeJobIdentity;
+
 use culprit_postgres_knowledge::timescale::jobs::evidence::TIMESCALE_JOB_RUNS_SOURCE;
 
 use super::*;
