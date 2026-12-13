@@ -1,0 +1,179 @@
+//! Bounded, ordered observations. Restored input may arrive out of order, but admission
+//! must prove that every required prior observation already exists.
+use std::marker::PhantomData;
+
+use super::{ReadFocus, SourceReadStage, SourceReadStageState};
+use crate::invalid_page;
+use culprit_model::Result;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+#[derive(Serialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[serde(transparent)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct SourceReadStages<Focus, Answer>(Vec<SourceReadStage<Focus, Answer>>);
+
+impl<Focus, Answer> Default for SourceReadStages<Focus, Answer> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<Focus: ReadFocus<Answer>, Answer> SourceReadStages<Focus, Answer> {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn from_stages(stages: Vec<SourceReadStage<Focus, Answer>>) -> Result<Self> {
+        let mut result = Self::new();
+        for stage in stages {
+            result.insert(stage)?;
+        }
+        result.validate()
+    }
+
+    fn validate(self) -> Result<Self> {
+        if self.is_valid() { Ok(self) } else { Err(culprit_model::locate_error!(invalid_page())) }
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.len() <= Focus::STAGE_LIMIT
+            && self.iter().enumerate().all(|(index, stage)| {
+                stage.is_valid()
+                    && self.0[..index].iter().all(|earlier| !same_observation(earlier, stage))
+                    && stage.focus.follows(self)
+            })
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// The initial question stays available after an independently admitted continuation.
+    pub fn get(&self, question: Focus::Question) -> Option<&SourceReadStage<Focus, Answer>> {
+        self.iter().find(|stage| stage.focus.question() == question)
+    }
+
+    pub fn latest(&self, question: Focus::Question) -> Option<&SourceReadStage<Focus, Answer>> {
+        self.iter().rev().find(|stage| stage.focus.question() == question)
+    }
+
+    pub fn get_focus(&self, focus: &Focus) -> Option<&SourceReadStage<Focus, Answer>> {
+        self.iter().find(|stage| stage.focus == *focus)
+    }
+
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = &SourceReadStage<Focus, Answer>> + DoubleEndedIterator {
+        self.0.iter()
+    }
+
+    /// Enrollment cannot supply its own answer or install a continuation without its first read.
+    pub fn enroll(&mut self, stage: SourceReadStage<Focus, Answer>) -> Result<()> {
+        if !matches!(stage.state, SourceReadStageState::Pending) {
+            return Err(culprit_model::locate_error!(invalid_page()));
+        }
+        if self.get_focus(&stage.focus).is_some() {
+            return Ok(());
+        }
+        if !stage.focus.follows(self) {
+            return Err(culprit_model::locate_error!(invalid_page()));
+        }
+        self.insert(stage)
+    }
+
+    fn insert(&mut self, stage: SourceReadStage<Focus, Answer>) -> Result<()> {
+        if self.len() >= Focus::STAGE_LIMIT
+            || !stage.is_valid()
+            || self.iter().any(|existing| same_observation(existing, &stage))
+        {
+            return Err(culprit_model::locate_error!(invalid_page()));
+        }
+        let position = stage.focus.position();
+        let index = self.0.partition_point(|existing| existing.focus.position() <= position);
+        self.0.insert(index, stage);
+        Ok(())
+    }
+}
+
+fn same_observation<Focus: ReadFocus<Answer>, Answer>(
+    left: &SourceReadStage<Focus, Answer>,
+    right: &SourceReadStage<Focus, Answer>,
+) -> bool {
+    left.focus.question() == right.focus.question() && left.focus.position().1 == right.focus.position().1
+}
+
+impl<Focus: ReadFocus<Answer>, Answer: PartialEq> SourceReadStages<Focus, Answer> {
+    pub fn transition(&mut self, focus: &Focus, state: SourceReadStageState<Answer>) -> Result<()>
+    where
+        Answer: Clone,
+    {
+        let stage = self
+            .0
+            .iter_mut()
+            .find(|stage| stage.focus == *focus)
+            .ok_or_else(|| culprit_model::locate_error!(invalid_page()))?;
+        *stage = stage.transition(state)?;
+        Ok(())
+    }
+
+    pub fn accepts_transition(&self, next: &Self) -> bool {
+        self.is_valid()
+            && next.is_valid()
+            && self
+                .iter()
+                .all(|before| next.get_focus(&before.focus).is_some_and(|after| before.state.permits(&after.state)))
+            && next.iter().all(|after| {
+                self.get_focus(&after.focus).is_some() || after.needs_admission() && after.focus.follows(self)
+            })
+    }
+
+    /// A catalog refresh can defer a question, but cannot replace its owner or completed answer.
+    pub fn accepts_admission_refresh(&self, next: &Self) -> bool {
+        self.accepts_transition(next)
+            && self.iter().all(|before| {
+                next.get_focus(&before.focus).is_some_and(|after| {
+                    before == after
+                        || before.needs_admission() && matches!(after.state, SourceReadStageState::Deferred { .. })
+                })
+            })
+            && next.iter().all(|after| {
+                self.get_focus(&after.focus).is_some() || matches!(after.state, SourceReadStageState::Deferred { .. })
+            })
+    }
+}
+
+impl<'de, Focus, Answer> Deserialize<'de> for SourceReadStages<Focus, Answer>
+where
+    Focus: ReadFocus<Answer> + Deserialize<'de>,
+    Answer: Deserialize<'de>,
+{
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        struct Stages<F, A>(PhantomData<(F, A)>);
+        impl<'de, F, A> serde::de::Visitor<'de> for Stages<F, A>
+        where
+            F: ReadFocus<A> + Deserialize<'de>,
+            A: Deserialize<'de>,
+        {
+            type Value = SourceReadStages<F, A>;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("bounded unique source observations")
+            }
+
+            fn visit_seq<S: serde::de::SeqAccess<'de>>(
+                self,
+                mut values: S,
+            ) -> std::result::Result<Self::Value, S::Error> {
+                let mut result = SourceReadStages::new();
+                while let Some(stage) = values.next_element::<SourceReadStage<F, A>>()? {
+                    result.insert(stage).map_err(|_| serde::de::Error::custom("invalid source observation stages"))?;
+                }
+                result.validate().map_err(|_| serde::de::Error::custom("invalid source observation stages"))
+            }
+        }
+        deserializer.deserialize_seq(Stages::<Focus, Answer>(PhantomData))
+    }
+}

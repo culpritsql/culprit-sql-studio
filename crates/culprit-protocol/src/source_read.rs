@@ -1,0 +1,123 @@
+//! A recorded read advances from admission to a single immutable outcome.
+//! The diagnostic owner binds a question, its answer and the episode that admitted it.
+use crate::{DiagnosticCaptureRef, collector_fleet::DiagnosticAnalysisIssue, invalid_page};
+use culprit_model::Result;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+mod stages;
+pub use stages::SourceReadStages;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ObservationOrdinal {
+    Initial,
+    Continuation,
+}
+
+/// Native proof required to attach an observation to its owner.
+pub trait ReadFocus<Answer>: Clone + PartialEq {
+    type Question: Copy + Eq;
+    type Episode;
+    const STAGE_LIMIT: usize;
+
+    fn question(&self) -> Self::Question;
+    fn position(&self) -> (usize, ObservationOrdinal);
+    fn stage_key(&self, episode_id: &str) -> Result<String>;
+    fn follows(&self, stages: &SourceReadStages<Self, Answer>) -> bool;
+    fn accepts(&self, state: &SourceReadStageState<Answer>) -> bool;
+    fn matches_episode(&self, state: &SourceReadStageState<Answer>, episode: &Self::Episode) -> bool;
+}
+
+pub trait ReadAnswer {
+    fn capture(&self) -> &DiagnosticCaptureRef;
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct SourceReadStage<Focus, Answer> {
+    pub focus: Focus,
+    pub state: SourceReadStageState<Answer>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum SourceReadStageState<Answer> {
+    Pending,
+    Deferred { issue: DiagnosticAnalysisIssue },
+    Collecting,
+    Captured { capture: DiagnosticCaptureRef },
+    Answered { answer: Box<Answer> },
+    Recovered,
+    Stopped { issue: DiagnosticAnalysisIssue },
+}
+
+impl<Answer: PartialEq> SourceReadStageState<Answer> {
+    fn permits(&self, next: &Self) -> bool {
+        self == next
+            || match self {
+                Self::Pending | Self::Deferred { .. } => {
+                    matches!(next, Self::Deferred { .. } | Self::Collecting | Self::Recovered | Self::Stopped { .. })
+                }
+                Self::Collecting => {
+                    matches!(next, Self::Captured { .. } | Self::Answered { .. } | Self::Stopped { .. })
+                }
+                Self::Captured { .. } | Self::Answered { .. } | Self::Recovered | Self::Stopped { .. } => false,
+            }
+    }
+}
+
+impl<Focus: ReadFocus<Answer>, Answer> SourceReadStage<Focus, Answer> {
+    pub fn is_valid(&self) -> bool {
+        self.focus.accepts(&self.state)
+    }
+
+    pub fn matches_episode(&self, episode: &Focus::Episode) -> bool {
+        self.is_valid() && self.focus.matches_episode(&self.state, episode)
+    }
+
+    /// Check the stable identity before recovering original bodies or cost artifacts.
+    pub fn key(&self, episode_id: &str) -> Result<String> {
+        if !self.is_valid() {
+            return Err(culprit_model::locate_error!(invalid_page()));
+        }
+        self.focus.stage_key(episode_id)
+    }
+
+    pub fn needs_work(&self) -> bool {
+        self.needs_admission() || matches!(self.state, SourceReadStageState::Collecting)
+    }
+
+    /// An admitted owner remains owed without granting a replacement admission after a cold restore.
+    pub fn needs_admission(&self) -> bool {
+        matches!(self.state, SourceReadStageState::Pending | SourceReadStageState::Deferred { .. })
+    }
+
+    pub fn result(&self) -> Option<&DiagnosticCaptureRef>
+    where
+        Answer: ReadAnswer,
+    {
+        match &self.state {
+            SourceReadStageState::Captured { capture } => Some(capture),
+            SourceReadStageState::Answered { answer } => Some(answer.capture()),
+            _ => None,
+        }
+    }
+
+    pub fn transition(&self, state: SourceReadStageState<Answer>) -> Result<Self>
+    where
+        Answer: Clone + PartialEq,
+    {
+        if !self.is_valid() || !self.state.permits(&state) {
+            return Err(culprit_model::locate_error!(invalid_page()));
+        }
+        if self.state == state {
+            return Ok(self.clone());
+        }
+        if !self.focus.accepts(&state) {
+            return Err(culprit_model::locate_error!(invalid_page()));
+        }
+        Ok(Self { focus: self.focus.clone(), state })
+    }
+}

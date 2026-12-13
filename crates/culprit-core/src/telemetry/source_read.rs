@@ -16,10 +16,15 @@ mod answer;
 pub use answer::SourceReadAnswer;
 use answer::SourceReadOriginals;
 mod stage;
-pub(in crate::telemetry) use stage::ObservationOrdinal;
-pub use stage::{SourceReadStage, SourceReadStageState};
-mod stages;
-pub use stages::{MAX_SOURCE_READ_STAGES, MAX_TRANSACTION_METADATA_OBSERVATIONS, SourceReadStages};
+pub(in crate::telemetry) use culprit_protocol::source_read::ObservationOrdinal;
+
+pub type SourceReadStageState = culprit_protocol::source_read::SourceReadStageState<SourceReadAnswer>;
+pub type SourceReadStage = culprit_protocol::source_read::SourceReadStage<SourceReadFocus, SourceReadAnswer>;
+pub type SourceReadStages = culprit_protocol::source_read::SourceReadStages<SourceReadFocus, SourceReadAnswer>;
+
+pub const MAX_TRANSACTION_METADATA_OBSERVATIONS: usize = 2;
+pub const MAX_SOURCE_READ_STAGES: usize = SourceReadQuestion::COUNT + MAX_TRANSACTION_METADATA_OBSERVATIONS - 1;
+
 mod followup;
 mod lifecycle;
 mod scope;
