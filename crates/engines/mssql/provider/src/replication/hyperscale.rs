@@ -1,9 +1,6 @@
-pub(crate) use culprit_mssql_knowledge::replication::reads::hyperscale::*;
-
 use super::{CollectionStop, NativeRead, OwnedSample, Rec, Result, Selection, invalid_data, selection::Part};
 use crate::local_source::Context;
 use culprit_model::{Error, ErrorCode};
-#[cfg(test)]
 pub(crate) async fn read(
     reader: &mut impl NativeRead,
     owner: &Context,
