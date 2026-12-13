@@ -39,6 +39,7 @@ use culprit_protocol::{
 use crate::capture_fixtures::ReadOnlyFixture;
 use crate::capture_fixtures::blocking::BlockingCase;
 use crate::capture_fixtures::cleanup::CleanupCase;
+use crate::capture_fixtures::mssql_metadata_queue::MssqlMetadataQueueCase;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_evidence::analytical::evidence::EvidenceReader;
@@ -248,7 +249,7 @@ async fn cleanup_capture_synthesizes_held_cleanup_for_confirmed_database_horizon
 }
 
 #[tokio::test]
-async fn idle_open_transaction_and_mssql_object_lock_escalation_enrich_verified_blocking_explanations() {
+async fn retained_idle_transaction_uses_postgres_prevention_and_requires_verified_scope() {
     let (idle_source, idle_records) = crate::capture_fixtures::blocking::blocking_evidence(BlockingCase::IdleOwner);
     let idle_fixture = Fixture::new(idle_source, idle_records).await;
     let idle_capture = idle_fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
@@ -276,6 +277,15 @@ async fn idle_open_transaction_and_mssql_object_lock_escalation_enrich_verified_
         idle_exp.action.as_ref().map(|message| message.render()).as_deref().is_some_and(|text| text.contains("COMMIT"))
     );
 
+    let pg = crate::fixture_admission::fixture_roster().require(&engine_ids::POSTGRES).unwrap();
+    let action = idle_exp.action.as_ref().unwrap().render();
+    let mechanism = idle_exp.mechanism.as_ref().unwrap().render();
+    for text in [&action, &mechanism] {
+        assert!(!text.contains("XACT_ABORT") && !text.contains("BEGIN TRAN"), "{text}");
+    }
+    assert!(action.contains(&pg.spec().idle_in_transaction_prevention_advice()), "{action}");
+    assert!(idle_exp.verify.as_ref().is_some_and(|verify| !verify.render().is_empty()));
+
     let (unverified_source, unverified_records) =
         crate::capture_fixtures::blocking::blocking_evidence(BlockingCase::UnverifiedOriginal);
     let unverified_fixture = Fixture::new(unverified_source, unverified_records).await;
@@ -284,11 +294,15 @@ async fn idle_open_transaction_and_mssql_object_lock_escalation_enrich_verified_
     let unverified_exp =
         explanations::blocking_in(&unverified_original, crate::fixture_admission::fixture_roster()).unwrap();
     assert!(unverified_exp.victim_summary.is_none());
+}
 
+async fn object_lock_explanation(
+    holder: MssqlMetadataQueueCase,
+    wait_type: Option<&str>,
+    mode: Option<&str>,
+) -> explanations::Explanation {
     let (mut mssql_source, mut mssql_records) =
-        crate::capture_fixtures::mssql_metadata_queue::mssql_metadata_queue_evidence(
-            crate::capture_fixtures::mssql_metadata_queue::MssqlMetadataQueueCase::RunningHolder,
-        );
+        crate::capture_fixtures::mssql_metadata_queue::mssql_metadata_queue_evidence(holder);
     let holder = mssql_records.remove(2);
     mssql_records.truncate(1);
     {
@@ -299,11 +313,11 @@ async fn idle_open_transaction_and_mssql_object_lock_escalation_enrich_verified_
             generation: Some(holder_obs.key.session.generation.clone()),
         };
         let wait = victim.wait.as_mut().unwrap();
-        wait.native_type = Some("LCK_M_X".into());
+        wait.native_type = wait_type.map(str::to_owned);
         wait.owners = vec![holder_owner];
         wait.resources = Some(vec![LockWait {
             session: victim.key.session.id.clone(),
-            mode: Some("X".into()),
+            mode: mode.map(str::to_owned),
             resource: Some("OBJECT".into()),
             object: Some("dbo.Orders".into()),
             index: None,
@@ -352,7 +366,32 @@ async fn idle_open_transaction_and_mssql_object_lock_escalation_enrich_verified_
     let mssql_fixture = Fixture::new(mssql_source, mssql_records).await;
     let mssql_capture = mssql_fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
     let mssql_original = mssql_capture.verified_original().unwrap();
-    let mssql_exp = explanations::blocking_in(&mssql_original, crate::fixture_admission::fixture_roster()).unwrap();
+    explanations::blocking_in(&mssql_original, crate::fixture_admission::fixture_roster()).unwrap()
+}
+
+#[tokio::test]
+async fn retained_idle_transaction_keeps_sql_server_prevention_when_only_an_open_count_is_known() {
+    let explanation =
+        object_lock_explanation(MssqlMetadataQueueCase::Observed, Some("LCK_M_SCH_M"), Some("Sch-M")).await;
+    let action = explanation.action.unwrap().render();
+    assert!(action.contains("XACT_ABORT"), "{action}");
+    assert!(!action.contains("TOP (1000)"), "{action}");
+}
+
+#[tokio::test]
+async fn retained_object_lock_requires_a_data_lock_before_suggesting_escalation() {
+    for (wait, mode) in
+        [(None, Some("Sch-M")), (None, None), (Some("LCK_M_SCH_M"), Some("Sch-M")), (Some("LCK_M_X"), Some("Sch-M"))]
+    {
+        let explanation = object_lock_explanation(MssqlMetadataQueueCase::RunningHolder, wait, mode).await;
+        let action = explanation.action.unwrap().render();
+        let mechanism = explanation.mechanism.unwrap().render();
+        assert!(
+            !action.contains("TOP (1000)") && !mechanism.contains("5,000"),
+            "{wait:?} {mode:?} {action} {mechanism}"
+        );
+    }
+    let mssql_exp = object_lock_explanation(MssqlMetadataQueueCase::RunningHolder, Some("LCK_M_X"), Some("X")).await;
     assert!(
         mssql_exp
             .mechanism
