@@ -65,7 +65,7 @@ pub(crate) fn bind<'a>(source: ResolvedSnapshot<'a>, base: &culprit_model::Snaps
         }),
         query_handle_of,
         super::recorded_waits::wait_source_label,
-        crate::native_spec(source.engine()).interval_history_policy(),
+        crate::native_spec(source.engine()).waits().history,
     )
 }
 

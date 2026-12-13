@@ -87,13 +87,6 @@ pub(crate) mod native_policy {
     }
 }
 
-pub enum MissingWaitEvidence {
-    SampledSessions,
-    InstrumentedWaits,
-    WaitCounters,
-    Unavailable { explanation: &'static str, source: Option<&'static str> },
-}
-
 /// Source of the dashboard's health and replication evidence. Lag counters also describe what an empty set proves.
 pub enum OperationalDashboard {
     ReplicaLag { empty_status: culprit_model::reports::dashboard::TileStatus, empty_message: &'static str },

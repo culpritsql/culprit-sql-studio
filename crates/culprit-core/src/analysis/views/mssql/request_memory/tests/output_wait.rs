@@ -251,14 +251,20 @@ fn the_same_native_spelling_cannot_borrow_another_engines_wait_meaning() {
     let roster = culprit_portable_roster::builtin_roster();
     assert_eq!(
         crate::native_spec(crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL).resolved())
-            .native_wait_mechanism("ASYNC_NETWORK_IO"),
+            .waits()
+            .rules
+            .mechanism("ASYNC_NETWORK_IO"),
         Some(culprit_model::waits::WaitMechanism::ClientResultOutput)
     );
     for engine in
         roster.engines().map(|owner| owner.id()).filter(|engine| *engine != culprit_portable_roster::engine_ids::MSSQL)
     {
         let access = crate::analysis::test_access(&engine);
-        assert_eq!(crate::native_spec(access.resolved()).native_wait_mechanism("ASYNC_NETWORK_IO"), None, "{engine:?}");
+        assert_eq!(
+            crate::native_spec(access.resolved()).waits().rules.mechanism("ASYNC_NETWORK_IO"),
+            None,
+            "{engine:?}"
+        );
         let mut native_context = context();
         let CollectionTarget::Database(database) = &mut native_context.target else { panic!() };
         database.engine = engine.clone();

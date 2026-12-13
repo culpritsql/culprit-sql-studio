@@ -47,6 +47,7 @@ pub mod statement_handle;
 pub mod statistics;
 pub mod storage;
 pub mod table_advice;
+pub mod wait_policy;
 pub mod work_comparison;
 pub mod worker_queue;
 pub mod workload_family;

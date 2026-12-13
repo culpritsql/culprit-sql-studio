@@ -68,7 +68,9 @@ pub fn pool_wait_counter_evidence(case: PoolWaitCounterCase) -> (CollectionDescr
         row.mechanism = culprit_core::native_spec(
             culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
         )
-        .native_wait_mechanism(name);
+        .waits()
+        .rules
+        .mechanism(name);
         row.scope = culprit_model::MeasurementScope::Pool;
         row.reset = culprit_model::ResetMarker::Unknown;
     }

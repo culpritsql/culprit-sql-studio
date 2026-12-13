@@ -93,11 +93,19 @@ fn explain_observations(
         display_workload: display.workload.as_ref(),
         uptime_hours: snapshot.pressure.as_ref().and_then(|pressure| pressure.uptime_hours),
         is_monitoring: &crate::analysis::support::is_monitoring_text,
-        native_wait_mechanism: &|native_type| spec.native_wait_mechanism(native_type),
+        native_wait_mechanism: &|native_type| spec.waits().rules.mechanism(native_type),
         query_handle: &crate::analysis::support::query_handle,
         pending_memory_grants,
         activity: activity(display, profile),
-        engine_notes: &|scope| spec.wait_report_notes(display, scope, None),
+        engine_notes: &|scope| {
+            (spec.waits().report_notes)(culprit_check_kit::wait_policy::WaitReportInput {
+                server: &display.server,
+                settings: &display.settings,
+                sources: &display.sources,
+                waits: &snapshot.waits,
+                scope,
+            })
+        },
     })
 }
 
@@ -550,6 +558,21 @@ mod tests {
         assert!(report.notes.iter().any(|n| n.contains("track_io_timing")));
     }
 
+    #[test]
+    fn only_a_known_disabled_io_setting_permits_a_change_when_the_setting_is_present() {
+        let mut snapshot = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
+        let roster = culprit_portable_roster::builtin_roster();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        snapshot.waits = vec![wait("Other", "statement time", 1000.0)];
+        for (value, advise) in [("yes", false), ("future_mode", false), ("", false), ("no", true)] {
+            let setting = snapshot.settings.iter_mut().find(|setting| setting.name == "track_io_timing").unwrap();
+            setting.value = value.to_owned();
+            let report =
+                super::explain_in(&snapshot, culprit_model::engine_access::EngineAccess::admitted(owner)).unwrap();
+            assert_eq!(report.notes.iter().any(|note| note.contains("track_io_timing")), advise, "{value:?}");
+        }
+    }
+
     // C19: the note follows the setting. A cached database with timing on reads nothing from disk, which is no reason
     // to ask for timing; with it off, the advice is worded where the server runs.
     #[test]
@@ -722,7 +745,9 @@ mod log_governance_tests {
                         .require(&culprit_portable_roster::engine_ids::MSSQL)
                         .unwrap(),
                 )
-                .native_wait_mechanism(name),
+                .waits()
+                .rules
+                .mechanism(name),
             })
             .collect();
         snapshot.waits.push(crate::WaitStat {
@@ -775,7 +800,9 @@ mod log_governance_tests {
                         .require(&culprit_portable_roster::engine_ids::MSSQL)
                         .unwrap(),
                 )
-                .native_wait_mechanism("RBIO_RG_STORAGE"),
+                .waits()
+                .rules
+                .mechanism("RBIO_RG_STORAGE"),
             }];
             let report = crate::analysis::views::waits::explain_in(
                 &snapshot,

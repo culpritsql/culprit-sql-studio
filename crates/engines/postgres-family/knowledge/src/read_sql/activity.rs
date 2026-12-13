@@ -230,14 +230,8 @@ where
         .collect()
 }
 
-pub fn wait_class(
-    mechanism: Option<culprit_model::waits::WaitMechanism>,
-    native_type: &str,
-) -> Option<culprit_model::waits::WaitClass> {
+pub fn wait_class(native_type: &str) -> Option<culprit_model::waits::WaitClass> {
     use culprit_model::waits::WaitClass;
-    if let Some(mechanism) = mechanism {
-        return Some(mechanism.class());
-    }
     let upper = native_type.to_ascii_uppercase();
     if upper.starts_with("LOCK:") {
         Some(WaitClass::Lock)
