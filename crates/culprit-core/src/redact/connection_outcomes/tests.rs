@@ -167,8 +167,14 @@ fn connection_ratio_gaps_keep_their_exact_measurements_without_private_labels() 
     assert!(read.is_valid());
     let original = read.clone();
     let stamps = stamp(&read);
-    for lookup in [stamps.lookup(), StampLookup::shared()] {
-        let shared = redact(read.clone(), &lookup).unwrap();
+    // Without stamps the two distinct qualifier names would both become the
+    // placeholder. That collision must still withhold the original carrier.
+    assert!(redact(read.clone(), &StampLookup::unstamped()).is_err());
+    let mut single_qualifier = read.clone();
+    single_qualifier.observations[0].counters.identity.qualifiers.remove("member").unwrap();
+    assert!(single_qualifier.is_valid());
+    for (input, lookup) in [(read.clone(), stamps.lookup()), (single_qualifier, StampLookup::unstamped())] {
+        let shared = redact(input, &lookup).unwrap();
         assert!(shared.is_valid());
         let point = &shared.observations[0].counters;
         let gap = &point.ratio_gaps[0];
