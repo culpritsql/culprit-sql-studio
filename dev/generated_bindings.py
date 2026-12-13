@@ -110,7 +110,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     CollectorNote SourceOutcome SourceState StateSourceCoverage ActivityKey ActivityScopeBasis BaselinePurpose BaselineReference CounterReading
     CaptureIdentity CaptureRevision ConfiguredConnectionIdentity DatabaseIdentity DatabaseLocation NativeActivityIdentity
     NativeIdentity NativePlanIdentity NativeQueryIdentity ScanReference SharedResourceIdentity SharedResourceKind
-    Error ErrorCode ErrorDetail NamedRule StatementProblem LexError OutboxProblem DeliveryProblem
+    Error ErrorCode ErrorDetail NamedRule StatementProblem LexError OutboxProblem DeliveryProblem CollectionStop
     CheckId ConnectionName FindingId MetricKey SourceId StoreKind Comparison ComparisonReason MeasurementContext
     MeasurementPeriod MeasurementSource ObservationWindow ResetMarker SourceContinuity TelemetryInterval WorkloadKind
     Counter AuthKind Environment ScanRequestSummary PopulationIntent RedactionToken SensitiveValue ComponentVersion

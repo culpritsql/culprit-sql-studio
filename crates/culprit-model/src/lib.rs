@@ -99,8 +99,8 @@ pub mod statement_metrics;
 #[cfg(not(culprit_browser_catalog))]
 pub mod storage_summary;
 pub mod time;
-#[cfg(not(culprit_browser_catalog))]
-pub mod ts_exports;
+#[cfg(all(test, not(culprit_browser_catalog)))]
+mod ts_exports;
 #[cfg(not(culprit_browser_catalog))]
 pub mod wait_categories;
 pub mod wait_resources;
