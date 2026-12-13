@@ -75,7 +75,9 @@ async fn authenticated_memory_failures_reuse_scan_explanations_without_inventing
     .unwrap();
     assert_eq!(
         expected.incident_input,
-        DiagnosticInputQualification::Ineligible { reason: DiagnosticInputIneligibility::OriginalSourceUnavailable }
+        DiagnosticInputQualification::Ineligible {
+            reason: culprit_protocol::DiagnosticInputIneligibility::OriginalSourceUnavailable
+        }
     );
     expected.qualify_incident_input(&source);
     let fixture = Fixture::new(source.clone(), records.clone()).await;
@@ -335,7 +337,7 @@ async fn original_instance_qualification_and_missing_pool_process_authority_are_
             assert_eq!(
                 expected,
                 DiagnosticInputQualification::Ineligible {
-                    reason: DiagnosticInputIneligibility::SharedOwnershipUnavailable
+                    reason: culprit_protocol::DiagnosticInputIneligibility::SharedOwnershipUnavailable
                 }
             );
             assert_eq!(analysis.report.source_state, Some(SourceState::Collected));

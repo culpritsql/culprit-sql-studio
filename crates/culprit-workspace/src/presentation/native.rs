@@ -1195,7 +1195,7 @@ mod tests {
     #[test]
     fn concise_retained_output_preserves_native_source_qualification_and_reason() {
         let incident_input = culprit_core::telemetry::DiagnosticInputQualification::Ineligible {
-            reason: culprit_core::telemetry::DiagnosticInputIneligibility::SharedOwnershipUnavailable,
+            reason: culprit_protocol::DiagnosticInputIneligibility::SharedOwnershipUnavailable,
         };
         let mut report = RetainedFailureReport {
             incident_input,

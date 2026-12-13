@@ -1,6 +1,9 @@
 //! Native dataset identities, source membership and stream contracts.
-use culprit_model::{EngineId, Result, SharedResourceKind, locate_error};
-use culprit_protocol::{CollectionStop, CollectionSubject, CollectionTarget, TelemetryStream};
+use culprit_model::{EngineId, MeasurementScope, Result, SharedResourceKind, locate_error};
+use culprit_protocol::{
+    CollectionStop, CollectionSubject, CollectionTarget, DatasetFields, DiagnosticInputIneligibility, SourcePartition,
+    TelemetryStream,
+};
 
 pub use culprit_mssql_portable::capture::MssqlDataset;
 pub trait DatasetRules: Sized {
@@ -16,7 +19,7 @@ pub trait DatasetRules: Sized {
 
 impl DatasetRules for MssqlDataset {
     fn admits_incident_original(self) -> bool {
-        IncidentDataset::Native(self).incident_family(&crate::ID).is_some()
+        IncidentFamily::for_dataset(DatasetFields::Native(self), &crate::ID).is_some()
     }
 
     fn streams(self) -> &'static [TelemetryStream] {
@@ -98,13 +101,6 @@ impl DatasetRules for MssqlDataset {
     }
 }
 
-/// A capture carries either a portable dataset tag or one of the owner's native tags.
-pub enum IncidentDataset {
-    Operational,
-    Cleanup,
-    Native(MssqlDataset),
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IncidentFamily {
     WorkerQueues,
@@ -113,18 +109,44 @@ pub enum IncidentFamily {
     TaskSpace,
 }
 
-impl IncidentDataset {
-    pub fn incident_family(self, owner: &EngineId) -> Option<IncidentFamily> {
+impl IncidentFamily {
+    pub fn for_dataset(dataset: DatasetFields<MssqlDataset>, owner: &EngineId) -> Option<Self> {
         if owner != &crate::ID {
             return None;
         }
-        Some(match self {
-            Self::Operational => IncidentFamily::WorkerQueues,
-            Self::Cleanup => IncidentFamily::Cleanup,
-            Self::Native(MssqlDataset::MemoryFailures) => IncidentFamily::MemoryFailures,
-            Self::Native(MssqlDataset::TaskSpace) => IncidentFamily::TaskSpace,
-            Self::Native(_) => return None,
+        Some(match dataset {
+            DatasetFields::Operational => Self::WorkerQueues,
+            DatasetFields::Cleanup => Self::Cleanup,
+            DatasetFields::Native(MssqlDataset::MemoryFailures) => Self::MemoryFailures,
+            DatasetFields::Native(MssqlDataset::TaskSpace) => Self::TaskSpace,
+            _ => return None,
         })
+    }
+
+    /// The route to a database does not make server-wide worker counts database-local.
+    /// Each selected member needs its own native process epoch, even for a single point.
+    pub fn qualify(
+        self,
+        target: &CollectionTarget,
+        partition: &SourcePartition,
+    ) -> std::result::Result<MeasurementScope, DiagnosticInputIneligibility> {
+        use DiagnosticInputIneligibility as Issue;
+        if target.engine() != crate::ID {
+            return Err(Issue::UnsupportedSource);
+        }
+        let measurement = match (self, target) {
+            (Self::MemoryFailures, CollectionTarget::Shared(_))
+            | (Self::WorkerQueues, CollectionTarget::Database(_) | CollectionTarget::Shared(_)) => {
+                MeasurementScope::Server
+            }
+            (Self::Cleanup | Self::TaskSpace, CollectionTarget::Database(_)) => MeasurementScope::Database,
+            (Self::MemoryFailures, _) => return Err(Issue::SharedOwnershipUnavailable),
+            _ => return Err(Issue::DatabaseReadOwnerUnavailable),
+        };
+        partition.diagnostic_member(target, |kind| {
+            kind == SharedResourceKind::Instance || self == Self::WorkerQueues && kind == SharedResourceKind::Node
+        })?;
+        Ok(measurement)
     }
 }
 
@@ -134,14 +156,21 @@ mod tests {
 
     #[test]
     fn original_incident_datasets_have_one_declared_owner_and_family() {
-        assert_eq!(IncidentDataset::Operational.incident_family(&crate::ID), Some(IncidentFamily::WorkerQueues));
-        assert_eq!(IncidentDataset::Cleanup.incident_family(&crate::ID), Some(IncidentFamily::Cleanup));
         assert_eq!(
-            IncidentDataset::Native(MssqlDataset::MemoryFailures).incident_family(&crate::ID),
+            IncidentFamily::for_dataset(DatasetFields::Operational, &crate::ID),
+            Some(IncidentFamily::WorkerQueues)
+        );
+        assert_eq!(IncidentFamily::for_dataset(DatasetFields::Cleanup, &crate::ID), Some(IncidentFamily::Cleanup));
+        assert_eq!(
+            IncidentFamily::for_dataset(DatasetFields::Native(MssqlDataset::MemoryFailures), &crate::ID),
             Some(IncidentFamily::MemoryFailures)
         );
         assert!(MssqlDataset::TaskSpace.admits_incident_original());
         assert!(!MssqlDataset::IndexOperations.admits_incident_original());
-        assert_eq!(IncidentDataset::Operational.incident_family(&EngineId::from_static("test-extension")), None);
+        assert_eq!(IncidentFamily::for_dataset(DatasetFields::StatementCounters, &crate::ID), None);
+        assert_eq!(
+            IncidentFamily::for_dataset(DatasetFields::Operational, &EngineId::from_static("test-extension")),
+            None
+        );
     }
 }
