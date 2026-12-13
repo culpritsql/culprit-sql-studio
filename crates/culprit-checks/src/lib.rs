@@ -38,6 +38,7 @@ pub mod slow_storage;
 pub mod sql_lint;
 pub mod stale_statistics;
 pub mod summary;
+mod table_catalog;
 pub mod temporary_work;
 pub mod temporary_work_evidence;
 #[cfg(test)]

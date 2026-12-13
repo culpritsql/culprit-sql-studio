@@ -12,6 +12,7 @@ pub mod presentation;
 pub mod queries;
 pub mod writes;
 
+use crate::table_catalog::{TableCatalogIndex, TableMatch};
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -858,18 +859,6 @@ pub(crate) fn table_leaf_for_grammar(name: &str, grammar: &GrammarProfile) -> St
     unquote_ident_for_grammar(name, grammar).rsplit('.').next().unwrap_or(name).to_ascii_lowercase()
 }
 
-/// An ambiguous name proves presence in the catalog but cannot prove a particular write target.
-#[derive(Clone, Copy)]
-enum TableMatch {
-    Unique(usize),
-    Ambiguous,
-}
-
-pub(crate) struct TableCatalogIndex {
-    qualified: HashMap<(String, String), TableMatch>,
-    leaf: HashMap<String, TableMatch>,
-}
-
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct WriteTarget {
     pub(crate) verb: &'static str,
@@ -882,28 +871,17 @@ impl TableCatalogIndex {
     }
 
     fn from_names<'a>(names: impl IntoIterator<Item = (&'a str, &'a str)>, grammar: &GrammarProfile) -> Self {
-        let names = names.into_iter();
-        let mut qualified = HashMap::with_capacity(names.size_hint().0);
-        let mut leaf = HashMap::with_capacity(names.size_hint().0);
-        for (position, (schema, name)) in names.enumerate() {
-            let schema = normalized_catalog_ident(schema, grammar);
-            let name = normalized_catalog_ident(name, grammar);
-            let entry = TableMatch::Unique(position);
-            qualified.entry((schema, name.clone())).and_modify(|slot| *slot = TableMatch::Ambiguous).or_insert(entry);
-            leaf.entry(name).and_modify(|slot| *slot = TableMatch::Ambiguous).or_insert(entry);
-        }
-        Self { qualified, leaf }
+        Self::new(
+            names.into_iter().map(|(schema, name)| {
+                (normalized_catalog_ident(schema, grammar), normalized_catalog_ident(name, grammar))
+            }),
+        )
     }
 
     fn find_parts(&self, parts: &[(String, bool)], grammar: &GrammarProfile) -> Option<TableMatch> {
-        match parts {
-            [.., (schema, sq), (name, nq)] => self
-                .qualified
-                .get(&(normalized_refine_ident(schema, *sq, grammar), normalized_refine_ident(name, *nq, grammar)))
-                .copied(),
-            [(name, nq)] => self.leaf.get(&normalized_refine_ident(name, *nq, grammar)).copied(),
-            [] => None,
-        }
+        let ((name, quoted), prefix) = parts.split_last()?;
+        let schema = prefix.last().map(|(schema, quoted)| normalized_refine_ident(schema, *quoted, grammar));
+        self.lookup(schema, normalized_refine_ident(name, *quoted, grammar))
     }
 
     fn find_target(&self, raw: &str, grammar: &GrammarProfile) -> Option<usize> {

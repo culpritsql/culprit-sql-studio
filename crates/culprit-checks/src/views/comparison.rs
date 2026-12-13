@@ -5,13 +5,7 @@ use culprit_model::catalog::{ForeignKey, TableOptions, TableStat};
 
 use crate::indexes::catalog::SearchIndex;
 
-/// Identifier punctuation is part of the name. Keep the two components separate
-/// even when a rendered schema or table contains a dot.
-pub(super) type TableKey = (String, String);
-
-pub(super) fn key(schema: &str, name: &str) -> TableKey {
-    (schema.to_ascii_lowercase(), name.to_ascii_lowercase())
-}
+use crate::table_catalog::{TableKey, folded_key as key};
 
 #[derive(Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub(super) struct ForeignKeyDefinition {

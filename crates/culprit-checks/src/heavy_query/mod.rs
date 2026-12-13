@@ -91,7 +91,7 @@ pub struct Context<'a> {
     pub wait_source: fn(WaitSource, &str) -> String,
     pub history: IntervalHistoryPolicy,
     pub complete: bool,
-    catalog: std::cell::OnceCell<crate::refine::TableCatalogIndex>,
+    catalog: std::cell::OnceCell<crate::table_catalog::TableCatalogIndex>,
 }
 
 impl Context<'_> {
