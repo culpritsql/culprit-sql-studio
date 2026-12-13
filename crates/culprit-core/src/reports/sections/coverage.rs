@@ -147,9 +147,18 @@ impl SharedDetail {
                 Ok(coverage)
             }
             Self::JobHistory(item) => {
-                let mut coverage =
-                    DetailCoverage::new(item.title.matching_localized(saved.map(|header| &header.title)).clone())
-                        .measured(item.observed_rows);
+                let owner = crate::engines::native_spec_for_id(&item.context.target.engine());
+                let declaration = owner.jobs_declaration().ok_or(EngineRefusal::InvalidSource)?;
+                let title = declaration
+                    .checked_title(
+                        &item.title,
+                        saved.map(|header| &header.title),
+                        |source| item.sources.iter().find(|row| row.source.as_str() == source).map(|row| row.state),
+                        item.entries.iter().map(|entry| &entry.row.source),
+                        item.entries_limited,
+                    )
+                    .ok_or(EngineRefusal::InvalidSource)?;
+                let mut coverage = DetailCoverage::new(title.clone()).measured(item.observed_rows);
                 coverage.outcomes(&item.sources);
                 Ok(coverage)
             }

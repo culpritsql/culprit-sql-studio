@@ -126,11 +126,7 @@ impl TimescaleJobsMetadata {
         limitations.into_iter().map(ReportText::from).collect()
     }
     fn report_summary(&self, row_count: usize, has_aggregate_configuration: bool) -> (ReportText, ReportText) {
-        let title = if has_aggregate_configuration {
-            message!("view.jobs.continuous_aggregates.report_title")
-        } else {
-            message!("view.jobs.title")
-        };
+        let title = if has_aggregate_configuration { super::AGGREGATE_TITLE } else { super::JOBS_SECTION.title() };
         let summary = if self.extension.is_none() {
             message!("view.jobs.summary.not_installed")
         } else if row_count == 0 {
@@ -140,6 +136,6 @@ impl TimescaleJobsMetadata {
         } else {
             message!("view.jobs.summary.rows", n = row_count, count = MessageValue::Digits(row_count.to_string()))
         };
-        (title.into(), summary.into())
+        (ReportText::title(title), summary.into())
     }
 }
