@@ -3,9 +3,9 @@ use crate::read::{NativeRead, ReadResult, invalid_data};
 use culprit_mssql_knowledge::activity::WaitSample;
 use std::collections::BTreeSet;
 
-pub(crate) use culprit_mssql_knowledge::activity::waits::{WaitTotals, categories, deltas, totals};
 #[cfg(test)]
 pub(crate) use culprit_mssql_knowledge::activity::waits::{activity_wait_class, is_lock_wait_type, wait_type_category};
+pub(crate) use culprit_mssql_knowledge::activity::waits::{categories, deltas, totals};
 
 pub(crate) const MAX_WAIT_TYPES: usize = 4096;
 
