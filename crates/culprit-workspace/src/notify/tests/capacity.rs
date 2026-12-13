@@ -1,4 +1,8 @@
 use super::*;
+use culprit_model::{
+    error::{Error, Result},
+    t,
+};
 use culprit_notify::{DeduplicationState, FindingAlertInput, RegressionAlertInput, store::TrackedFinding};
 use std::collections::BTreeSet;
 
@@ -17,7 +21,7 @@ fn config(directory: &Path) -> NotifierConfig {
 fn regression_batch(count: usize) -> AlertBatchInput {
     let regressions = (0..count)
         .map(|id| RegressionAlertInput {
-            engine: Some(culprit_core::engine_ids::POSTGRES),
+            engine: Some(culprit_portable_roster::engine_ids::POSTGRES),
             resource_id: "shop".into(),
             regression_id: id.to_string(),
             observed_until: STAMP.into(),
@@ -61,7 +65,7 @@ fn save(dir: &Path, state: &DeduplicationState) {
 }
 
 fn finding(id: String) -> FindingAlertInput {
-    serde_json::from_value(json!({"engine": culprit_core::engine_ids::POSTGRES, "resource_id":"shop", "finding_id":id, "check_id":"slow", "severity":"high",
+    serde_json::from_value(json!({"engine": culprit_portable_roster::engine_ids::POSTGRES, "resource_id":"shop", "finding_id":id, "check_id":"slow", "severity":"high",
         "actionability":"needs-attention","inactive":false,"observed_from":STAMP,"observed_until":STAMP,
         "connection_alias":"shop","title":"","summary":""}))
     .unwrap()
@@ -84,7 +88,7 @@ fn open_findings(count: usize) -> DeduplicationState {
         consecutive_windows: 1,
         last_window_until: STAMP.into(),
         alerted: true,
-        engine: Some(culprit_core::engine_ids::POSTGRES),
+        engine: Some(culprit_portable_roster::engine_ids::POSTGRES),
         resource_alias: "shop".into(),
         database_name: None,
         environment: None,

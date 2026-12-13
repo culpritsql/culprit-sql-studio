@@ -1,13 +1,17 @@
 //! Connection metadata, provider resolution and authentication. Dependencies are explicit; scan analysis and
 //! query execution do not belong to this service.
 
-use culprit_core::cloud::aws;
-use culprit_core::engine_ids;
-use culprit_core::{
-    AuthKind, ConnectionSecurityInfo, ConnectionSpec, EngineId, Environment, Error, ErrorCode, Provider,
-    ResolvedConnection, ResolvedEngine, Result, Roster, ServerInfo, t,
+use culprit_core::ConnectionSecurity;
+use culprit_core::{ConnectionSecurityInfo, Provider, ResolvedConnection};
+use culprit_model::cloud::aws;
+use culprit_model::{
+    AuthKind, EngineId, Environment, ResolvedEngine, Roster, ServerInfo,
+    error::{Error, ErrorCode, Result},
+    t,
 };
-use culprit_core::{ConnectionSecurity, ConnectionSecuritySpec, Secret};
+use culprit_model::{Secret, connection_security::ConnectionSecuritySpec};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::connection::ConnectionSpec;
 
 use crate::{
     ConnectionInfo, ConnectionSettings, DiscoveredDatabase, DiscoveryResult, ImportCandidate, ImportSource,
@@ -96,13 +100,13 @@ pub enum ProbeRequest<'a> {
     Saved(&'a str),
     Draft(&'a NewConnection),
     Settings { name: &'a str, settings: &'a ConnectionSettings },
-    Ssh { name: &'a str, ssh: Option<culprit_core::SshConfig> },
+    Ssh { name: &'a str, ssh: Option<culprit_protocol::connection::SshConfig> },
 }
 
 enum SavedProbe<'a> {
     Current,
     Settings(&'a ConnectionSettings),
-    Ssh(Option<culprit_core::SshConfig>),
+    Ssh(Option<culprit_protocol::connection::SshConfig>),
 }
 
 pub struct Connections<'a> {
@@ -194,7 +198,7 @@ impl Connections<'_> {
             Some((_, registration)) => {
                 if registration.engine() != engine {
                     return Err(registry::DriverSelectionError::Registration(
-                        culprit_core::EngineRefusal::InvalidSource.into(),
+                        culprit_model::EngineRefusal::InvalidSource.into(),
                     ));
                 }
                 Ok(registration.clone())
@@ -249,11 +253,11 @@ impl Connections<'_> {
     ) -> Result<ProviderRegistration> {
         let native_revision = route::revision(stored)?;
         if self.qualification_bindings.route_revision(name, &native_revision)? != profile.route_revision() {
-            return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error());
+            return Err(culprit_model::error_detail::CollectionStop::SourceChanged.error());
         }
         let installed = self.qualification_bindings.receipts(name, &native_revision)?;
         if profile.qualification().is_some_and(|receipt| !installed.contains(receipt)) {
-            return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error());
+            return Err(culprit_model::error_detail::CollectionStop::SourceChanged.error());
         }
         let engine = roster.require(&stored.engine)?;
         let registration = self.registration_in(engine)?.with_installed(installed)?;
@@ -288,12 +292,12 @@ impl Connections<'_> {
         route_change_test::after_snapshot();
         let route = route::revision(&stored)?;
         if self.native_route_revision(name)? != route {
-            return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error());
+            return Err(culprit_model::error_detail::CollectionStop::SourceChanged.error());
         }
         let binding = self
             .qualification_bindings
             .profile_binding(name, &route, receipt)?
-            .ok_or_else(|| culprit_core::telemetry::CollectionStop::SourceChanged.error())?;
+            .ok_or_else(|| culprit_model::error_detail::CollectionStop::SourceChanged.error())?;
         culprit_core::telemetry::SourceProfileAdmission::new(
             requested.route_revision().into(),
             receipt.clone(),
@@ -306,7 +310,7 @@ impl Connections<'_> {
         Ok(self.connection_registration(name)?.telemetry_recipes().to_vec())
     }
 
-    pub fn qualification_component(&self, name: &str) -> Result<Option<culprit_core::ComponentVersion>> {
+    pub fn qualification_component(&self, name: &str) -> Result<Option<culprit_model::ComponentVersion>> {
         let engine = self.roster.require(&self.store.get(name)?.engine)?;
         Ok(self.registration_in(engine)?.qualification_component().cloned())
     }
@@ -502,7 +506,7 @@ impl Connections<'_> {
     pub(crate) fn discover_query_log_on(
         &self,
         route: &SavedRoute,
-        engine: culprit_core::ResolvedEngine,
+        engine: culprit_model::ResolvedEngine,
     ) -> Result<Option<(std::path::PathBuf, SavedRoute)>> {
         if route.stored.engine != engine.id() || engine.spec().abilities().sessions {
             return Ok(None);
@@ -529,7 +533,7 @@ impl Connections<'_> {
             return None;
         }
         let revision = self.revision_for(name, stored).ok()?;
-        let found = query_log::discover(&culprit_core::expand_home(stored.database.as_deref()?))?;
+        let found = query_log::discover(&culprit_protocol::connection::expand_home(stored.database.as_deref()?))?;
         let (saved, stored) = self
             .store
             .try_update_with_row(name, |stored| {
@@ -556,7 +560,7 @@ impl Connections<'_> {
         info.query_log
             .as_deref()
             .or(info.database.as_deref())
-            .map(culprit_core::expand_home)
+            .map(culprit_protocol::connection::expand_home)
             .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
     }
 
@@ -669,13 +673,13 @@ impl Connections<'_> {
         let revision = self.revision_for(name, &stored)?;
         let _password_edit = self.store.lock_password_edits()?;
         if self.route_revision(name)? != revision {
-            return Err(culprit_core::SessionActionTarget::changed());
+            return Err(culprit_protocol::SessionActionTarget::changed());
         }
         let account =
             self.stage_password(&target, password, &stored.id, &Store::password_destination(&stored.spec())?, false)?;
         let updated = self.store.try_update(name, |current| {
             if current.id != stored.id || self.revision_for(name, current)? != revision {
-                return Err(culprit_core::SessionActionTarget::changed());
+                return Err(culprit_protocol::SessionActionTarget::changed());
             }
             current.password_account = Some(account.clone());
             current.password_env = None;
@@ -869,7 +873,7 @@ impl Connections<'_> {
         self.get(name)
     }
 
-    pub fn set_ssh(&self, name: &str, ssh: Option<culprit_core::SshConfig>) -> Result<ConnectionInfo> {
+    pub fn set_ssh(&self, name: &str, ssh: Option<culprit_protocol::connection::SshConfig>) -> Result<ConnectionInfo> {
         self.store.try_update(name, |stored| {
             let target = self.establish_target(&stored.engine, &stored.auth)?;
             let mut spec = stored.spec();
@@ -983,7 +987,7 @@ impl Connections<'_> {
     fn materialize_certificates_with_security(
         &self,
         spec: &mut ConnectionSpec,
-        security: Option<&culprit_core::ConnectionSecuritySpec>,
+        security: Option<&culprit_model::connection_security::ConnectionSecuritySpec>,
     ) -> Result<()> {
         let Some(security) = security else {
             return Ok(());
@@ -1064,15 +1068,13 @@ impl Connections<'_> {
         if let Ok(pool) = self.provider_pool.lock()
             && let Some(cached) = pool.get(name)
             && cached.spec_digest == digest
-            && cached.provider.source_shutdown() == culprit_core::telemetry::SourceShutdown::Quiescent
+            && cached.provider.source_shutdown() == culprit_protocol::SourceShutdown::Quiescent
         {
             return Ok(cached.provider.clone());
         }
         let provider: std::sync::Arc<dyn Provider> = std::sync::Arc::from(open()?);
         if let Ok(mut pool) = self.provider_pool.lock() {
-            pool.retain(|_, entry| {
-                entry.provider.source_shutdown() == culprit_core::telemetry::SourceShutdown::Quiescent
-            });
+            pool.retain(|_, entry| entry.provider.source_shutdown() == culprit_protocol::SourceShutdown::Quiescent);
             if !pool.contains_key(name)
                 && pool.len() >= MAX_CACHED_PROVIDERS
                 && let Some(evict) = pool.keys().next().cloned()
@@ -1136,7 +1138,7 @@ impl Connections<'_> {
             name: name.into(),
             revision: self.revision_for(name, &stored)?,
             stored,
-            changed: |_| culprit_core::SessionActionTarget::changed(),
+            changed: |_| culprit_protocol::SessionActionTarget::changed(),
             required_access: None,
         })
     }
@@ -1189,7 +1191,7 @@ impl Connections<'_> {
     pub(crate) async fn normal_provider_on(
         &self,
         route: &SavedRoute,
-        engine: culprit_core::ResolvedEngine,
+        engine: culprit_model::ResolvedEngine,
         observation: &culprit_core::ProviderOperationObservation,
     ) -> Result<Box<dyn Provider>> {
         if route.stored.engine != engine.id() {
@@ -1248,7 +1250,7 @@ impl Connections<'_> {
     ) -> Result<std::sync::Arc<dyn Provider>> {
         admission.window.check_start()?;
         let mut route = route.clone();
-        route.changed = |_| culprit_core::telemetry::CollectionStop::SourceChanged.error();
+        route.changed = |_| culprit_model::error_detail::CollectionStop::SourceChanged.error();
         self.require_current_route(&route)?;
         if admission.route_revision.as_deref().is_some_and(|expected| expected != route.revision) {
             return Err((route.changed)(&route.name));
@@ -1258,7 +1260,7 @@ impl Connections<'_> {
             tokio::time::timeout_at(admission.window.start_before(), self.spec_at_route_for_engine(&route, engine))
                 .await;
         self.require_current_route(&route)?;
-        let spec = spec.map_err(|_| culprit_core::telemetry::CollectionStop::TimedOut.error())??;
+        let spec = spec.map_err(|_| culprit_model::error_detail::CollectionStop::TimedOut.error())??;
         admission.window.check_start()?;
         self.open_or_reuse_provider(&route.name, &route.revision, &spec, Some(engine))
     }
@@ -1268,7 +1270,7 @@ impl Connections<'_> {
         &self,
         name: &str,
         stored: &StoredConnection,
-        ssh: Option<culprit_core::SshConfig>,
+        ssh: Option<culprit_protocol::connection::SshConfig>,
     ) -> Result<Box<dyn Provider>> {
         let spec = self.saved_spec(name, stored, ssh).await?;
         self.open_provider(&spec)
@@ -1279,7 +1281,7 @@ impl Connections<'_> {
         &self,
         name: &str,
         stored: &StoredConnection,
-        ssh: Option<culprit_core::SshConfig>,
+        ssh: Option<culprit_protocol::connection::SshConfig>,
     ) -> Result<ConnectionSpec> {
         self.saved_spec_for_engine(name, stored, ssh, self.roster.require(&stored.engine)?).await.map(|(spec, _)| spec)
     }
@@ -1288,7 +1290,7 @@ impl Connections<'_> {
         &self,
         name: &str,
         stored: &StoredConnection,
-        ssh: Option<culprit_core::SshConfig>,
+        ssh: Option<culprit_protocol::connection::SshConfig>,
         engine: ResolvedEngine,
     ) -> Result<(ConnectionSpec, EstablishedTarget)> {
         let target = self.establish_target_for_engine(engine, &stored.auth)?;
@@ -1299,7 +1301,7 @@ impl Connections<'_> {
         &self,
         name: &str,
         stored: &StoredConnection,
-        ssh: Option<culprit_core::SshConfig>,
+        ssh: Option<culprit_protocol::connection::SshConfig>,
         target: EstablishedTarget,
     ) -> Result<(ConnectionSpec, EstablishedTarget)> {
         let mut spec = stored.spec();
@@ -1349,7 +1351,7 @@ impl Connections<'_> {
         probe: SavedProbe<'_>,
         observation: culprit_core::ProviderOperationObservation,
     ) -> Result<culprit_core::ProviderCall<ServerInfo>> {
-        use culprit_core::telemetry::ConnectionTestKind;
+        use culprit_protocol::ConnectionTestKind;
         route.changed = store::connection_not_found;
         let (test, ssh) = match &probe {
             SavedProbe::Current => (None, route.stored.ssh.as_ref()),
@@ -1370,7 +1372,7 @@ impl Connections<'_> {
     async fn prepare_saved_probe(
         &self,
         route: &SavedRoute,
-        ssh: Option<culprit_core::SshConfig>,
+        ssh: Option<culprit_protocol::connection::SshConfig>,
     ) -> Result<ProbePreparation> {
         let (spec, target) = self
             .saved_spec_for_engine(&route.name, &route.stored, ssh, self.roster.require(&route.stored.engine)?)
@@ -1383,8 +1385,9 @@ impl Connections<'_> {
         draft: &NewConnection,
         observation: culprit_core::ProviderOperationObservation,
     ) -> Result<culprit_core::ProviderCall<ServerInfo>> {
-        let invocation_id =
-            observation.observation_id().ok_or_else(|| culprit_core::telemetry::DeliveryProblem::Integrity.error())?;
+        let invocation_id = observation
+            .observation_id()
+            .ok_or_else(|| culprit_model::error_detail::DeliveryProblem::Integrity.error())?;
         self.probe_with_scope(crate::source_operation::OperationRoute::Draft { invocation_id }, observation, async {
             let (spec, target) = self.draft_spec(draft).await?;
             Ok(ProbePreparation { spec, target })
@@ -1407,7 +1410,7 @@ impl Connections<'_> {
         let ProbePreparation { spec, target } = match prepared {
             Ok(prepared) => prepared,
             Err(error) => {
-                return Ok(operation.finish_call(Err(error), culprit_core::telemetry::SourceShutdown::Quiescent).await);
+                return Ok(operation.finish_call(Err(error), culprit_protocol::SourceShutdown::Quiescent).await);
             }
         };
         let opened = ResolvedConnection::open(&spec, target.engine())
@@ -1415,14 +1418,14 @@ impl Connections<'_> {
         let provider = match opened {
             Ok(provider) => provider,
             Err(error) => {
-                return Ok(operation.finish_call(Err(error), culprit_core::telemetry::SourceShutdown::Quiescent).await);
+                return Ok(operation.finish_call(Err(error), culprit_protocol::SourceShutdown::Quiescent).await);
             }
         };
         if let Err(error) = route.require_current(self) {
             return Ok(operation.finish_call(Err(error), provider.source_shutdown()).await);
         }
         operation.native_started();
-        let result = crate::operation::within(culprit_core::limits::OBSERVE_TIMEOUT, provider.probe()).await;
+        let result = crate::operation::within(culprit_model::limits::OBSERVE_TIMEOUT, provider.probe()).await;
         let result = match &route {
             crate::source_operation::OperationRoute::Saved { route, .. } => {
                 self.forget_rejected_on(&route.name, Some(route), result)
@@ -1472,7 +1475,7 @@ impl Connections<'_> {
         }
         let owner = target.engine();
         if spec.engine.as_ref() != Some(&owner.id()) {
-            return Err(culprit_core::EngineRefusal::InvalidSource.into());
+            return Err(culprit_model::EngineRefusal::InvalidSource.into());
         }
         self.validate_token_provider(name, target, &spec.auth)?;
         let request = DatabaseTokenRequest {
@@ -1584,7 +1587,7 @@ fn spec_cache_digest(route_revision: &str, spec: &ConnectionSpec, engine: Option
         push(&mut bytes, key.as_bytes());
         push(&mut bytes, value.as_bytes());
     }
-    culprit_core::telemetry::digest(&bytes)
+    culprit_model::plan::digest(&bytes)
 }
 
 #[cfg(feature = "collector")]
@@ -1630,7 +1633,7 @@ fn prepare_security_for_target(
 
 fn validate_ssh_for_target(
     spec: &mut ConnectionSpec,
-    ssh: Option<culprit_core::SshConfig>,
+    ssh: Option<culprit_protocol::connection::SshConfig>,
     target: &EstablishedTarget,
 ) -> Result<()> {
     spec.ssh = ssh;
@@ -1697,7 +1700,9 @@ fn parsed_connection(
     let hint = discover::infer_environment(&format!("{} {}", spec.host, spec.database.as_deref().unwrap_or_default()));
     let environment = match hint {
         Environment::Production | Environment::Staging => hint,
-        _ if has_server == Some(false) || (!via_ssh && culprit_core::is_local_host(&spec.host)) => Environment::Local,
+        _ if has_server == Some(false) || (!via_ssh && culprit_protocol::connection::is_local_host(&spec.host)) => {
+            Environment::Local
+        }
         // An unknown remote database should retain production confirmations until the person chooses otherwise.
         _ if via_ssh => Environment::Production,
         _ => Environment::Development,
@@ -1734,7 +1739,7 @@ fn suggest_name(spec: &ConnectionSpec, file: bool, via_ssh: bool) -> String {
             &file_connection_name(spec.database.as_deref().unwrap_or_default()).to_ascii_lowercase(),
         );
     }
-    if culprit_core::is_local_host(&spec.host) {
+    if culprit_protocol::connection::is_local_host(&spec.host) {
         let database = spec.database.as_deref().unwrap_or("database");
         let base = if via_ssh { database.to_string() } else { format!("{database}-local") };
         return store::safe_file_name(&base.to_ascii_lowercase());
@@ -1845,6 +1850,12 @@ pub(crate) mod route_change_test {
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::{
+        AuthKind, EngineId, Environment, ServerInfo,
+        error::{Error, ErrorCode, Result},
+    };
+    use culprit_portable_roster::engine_ids;
+
     mod passwords;
 
     use super::*;
@@ -2138,7 +2149,7 @@ mod tests {
         }
         #[async_trait::async_trait]
         impl Provider for CountingProvider {
-            fn engine(&self) -> culprit_core::ResolvedEngine {
+            fn engine(&self) -> culprit_model::ResolvedEngine {
                 culprit_portable_roster::builtin_roster().require(&(engine_ids::MSSQL)).unwrap()
             }
             async fn probe(&self) -> Result<ServerInfo> {
@@ -2147,24 +2158,28 @@ mod tests {
             async fn acquire(
                 &self,
                 _: &str,
-                _: &culprit_core::SnapshotOptions,
+                _: &culprit_model::snapshot_options::SnapshotOptions,
             ) -> Result<culprit_core::SnapshotAcquisition> {
                 unreachable!()
             }
             async fn live(&self) -> Result<culprit_core::LiveState> {
                 unreachable!()
             }
-            async fn explain(&self, _: &str, _: culprit_core::ExplainMode) -> Result<culprit_core::Plan> {
+            async fn explain(
+                &self,
+                _: &str,
+                _: culprit_model::interactive::ExplainMode,
+            ) -> Result<culprit_portable_roster::BuiltinPlan> {
                 unreachable!()
             }
-            async fn run(&self, _: &str, _: usize) -> Result<culprit_core::ResultSet> {
+            async fn run(&self, _: &str, _: usize) -> Result<culprit_model::interactive::ResultSet> {
                 unreachable!()
             }
-            fn source_shutdown(&self) -> culprit_core::telemetry::SourceShutdown {
+            fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
                 if self.uncertain.load(Ordering::SeqCst) {
-                    culprit_core::telemetry::SourceShutdown::Unconfirmed
+                    culprit_protocol::SourceShutdown::Unconfirmed
                 } else {
-                    culprit_core::telemetry::SourceShutdown::Quiescent
+                    culprit_protocol::SourceShutdown::Quiescent
                 }
             }
         }
@@ -2176,10 +2191,10 @@ mod tests {
         }
 
         impl crate::secrets::SecretStore for RecordingSecrets {
-            fn get(&self, account: &str) -> Result<Option<culprit_core::Secret>> {
+            fn get(&self, account: &str) -> Result<Option<culprit_model::Secret>> {
                 self.memory.get(account)
             }
-            fn set(&self, account: &str, secret: &culprit_core::Secret) -> Result<()> {
+            fn set(&self, account: &str, secret: &culprit_model::Secret) -> Result<()> {
                 self.memory.set(account, secret)
             }
             fn delete(&self, account: &str) -> Result<()> {
@@ -2262,6 +2277,13 @@ mod tests {
 
 #[cfg(all(test, feature = "connection-tls-tests", debug_assertions))]
 mod raw_tls_spellings_tests {
+    use culprit_model::{
+        AuthKind, EngineId, ResolvedEngine,
+        error::{ErrorCode, Result},
+    };
+    use culprit_portable_roster::engine_ids;
+    use culprit_protocol::connection::ConnectionSpec;
+
     use super::*;
 
     #[test]
@@ -2407,7 +2429,7 @@ mod raw_tls_spellings_tests {
 
     fn assert_decodes_as(
         owner: ResolvedEngine,
-        security: &culprit_core::ConnectionSecuritySpec,
+        security: &culprit_model::connection_security::ConnectionSecuritySpec,
         raw: &str,
         canonical: &str,
     ) {

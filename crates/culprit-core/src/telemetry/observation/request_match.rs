@@ -3,14 +3,14 @@ use super::{
     ActivityBlockingFocusResult, ActivityCaptureHeader, ActivityRequestFocus, ActivitySnapshotDescription,
     CaptureIdentity, CollectionDescription, CollectionSelection, CollectionStop, CollectorConnectionDescription,
     DerivedDiagnosisDescription, DiagnosticCaptureDescription, DiagnosticCaptureRef, FocusedRequestResult,
-    FocusedSnapshotHeader, PagedCaptureHeader, PagedSnapshotDescription, Result, SampleHistoryHeader,
-    SnapshotCaptureHeader, SnapshotDataset, SnapshotSelectionFocus, SourceObservation, SourcePartition,
-    SourceReadExecutionScope, SourceReadFocus, SourceReadHeader, SourceReadQuestion, StateSnapshotDescription,
-    TelemetryCollection, TelemetryRange,
+    FocusedSnapshotHeader, PagedCaptureHeader, PagedSnapshotDescription, Result, SnapshotCaptureHeader,
+    SnapshotDataset, SnapshotSelectionFocus, SourceObservation, SourcePartition, SourceReadExecutionScope,
+    SourceReadFocus, SourceReadQuestion, StateSnapshotDescription, TelemetryCollection,
 };
-use crate::locate_error;
 use crate::telemetry::{CollectionRequest, invalid_page, require_rule};
+use culprit_model::locate_error;
 use culprit_protocol::CollectionSubject;
+use culprit_protocol::{SampleHistoryHeader, SourceReadHeader, TelemetryRange};
 
 impl CollectionDescription {
     pub fn matches_request(&self, request: &CollectionRequest) -> Result<()> {
@@ -283,7 +283,7 @@ impl CollectionDescription {
         require_rule(
             snapshot.native_rows <= request.budget.max_snapshot_rows
                 || snapshot.native_rows == request.budget.max_snapshot_rows.saturating_add(1)
-                    && snapshot.coverage.state == crate::SourceState::Partial
+                    && snapshot.coverage.state == culprit_model::coverage::SourceState::Partial
                     && snapshot.coverage.stopped == Some(CollectionStop::RowLimit),
             || locate_error!(invalid_page(), "telemetry.request.activity_native_row_limit"),
         )?;

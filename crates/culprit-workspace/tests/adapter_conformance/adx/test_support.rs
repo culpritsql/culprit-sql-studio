@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use culprit_core::evidence::NativeRange;
-use culprit_core::{Result, telemetry::DeliveryProblem};
 use culprit_evidence::analytical::test_support::Blobs;
+use culprit_model::{error::Result, error_detail::DeliveryProblem};
 use culprit_store_adx::{
     client::{QueryRequest, QueryTransport},
     response::QueryTable,

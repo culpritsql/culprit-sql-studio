@@ -1,11 +1,13 @@
 //! Shared SQL-routed `MssqlBinding` scan harness for Workspace scan tests.
 use super::super::MssqlBinding;
-use culprit_core::{
-    Error, ErrorCode, PopulationAcquisition, PopulationSnapshots, SnapshotAcquisition, SnapshotDraft, SnapshotOptions,
-    engine_ids,
+use culprit_core::{PopulationAcquisition, PopulationSnapshots, SnapshotAcquisition, SnapshotDraft};
+use culprit_model::{
+    error::{Error, ErrorCode},
+    snapshot_options::SnapshotOptions,
 };
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql_provider::native_test_support::scripted::{self, ReadTrace, ScanHandler, ScriptError, StreamScript};
+use culprit_portable_roster::engine_ids;
 use culprit_protocol::SourceShutdown;
 use culprit_read::ReadBatch;
 use std::sync::Arc;

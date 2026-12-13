@@ -1,7 +1,12 @@
 //! Turns whatever a person pastes (URL, ADO, JDBC, libpq key/value, bare host) into a `ConnectionSpec`.
 
-use culprit_core::engine_ids;
-use culprit_core::{AuthKind, ConnectionSpec, EngineId, Error, ResolvedEngine, Result, Roster, t};
+use culprit_model::{
+    AuthKind, EngineId, ResolvedEngine, Roster,
+    error::{Error, Result},
+    t,
+};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::connection::ConnectionSpec;
 
 use culprit_model::profile::FileConnection;
 use culprit_portable_roster::file_connections;
@@ -45,8 +50,8 @@ enum AuthSelectorState {
 /// Shared engine-profile option classifier for bulk import across URL parameters, ADS/VS Code JSON
 /// options, DBeaver properties/handlers, DataGrip driver-properties, and jTDS `;props`.
 pub(crate) struct ImportOptionClassifier {
-    profile: Option<&'static culprit_core::Profile>,
-    security: Option<culprit_core::connection_security::ConnectionSecuritySpec>,
+    profile: Option<&'static culprit_model::Profile>,
+    security: Option<culprit_model::connection_security::ConnectionSecuritySpec>,
     honoured: std::collections::BTreeMap<&'static str, Option<String>>,
     auth_selector: AuthSelectorState,
     options_not_imported: Vec<String>,
@@ -54,10 +59,10 @@ pub(crate) struct ImportOptionClassifier {
 }
 
 impl ImportOptionClassifier {
-    pub(crate) fn new(profile: Option<&'static culprit_core::Profile>) -> Self {
+    pub(crate) fn new(profile: Option<&'static culprit_model::Profile>) -> Self {
         Self {
             profile,
-            security: profile.and_then(culprit_core::Profile::connection_security),
+            security: profile.and_then(culprit_model::Profile::connection_security),
             honoured: std::collections::BTreeMap::new(),
             auth_selector: AuthSelectorState::Unseen,
             options_not_imported: Vec::new(),
@@ -209,11 +214,11 @@ fn is_url_credential_key(key: &str) -> bool {
 }
 
 impl ConnectionDraft {
-    fn complete(mut self, profile: Option<&'static culprit_core::Profile>) -> Result<(ConnectionSpec, Vec<String>)> {
+    fn complete(mut self, profile: Option<&'static culprit_model::Profile>) -> Result<(ConnectionSpec, Vec<String>)> {
         if self.bare_query_flags > 0 {
             return Err(invalid_url());
         }
-        let security = profile.and_then(culprit_core::Profile::connection_security);
+        let security = profile.and_then(culprit_model::Profile::connection_security);
         validate_and_classify_options(&self.options, profile, security.as_ref())?;
         for (key, value) in self.options {
             absorb_option(&mut self.spec, &mut self.ignored_options, &key, &value, profile, security.as_ref());
@@ -229,7 +234,7 @@ impl ConnectionDraft {
         Ok((self.spec, self.ignored_options))
     }
 
-    fn complete_for_import(mut self, profile: Option<&'static culprit_core::Profile>) -> ImportedConnection {
+    fn complete_for_import(mut self, profile: Option<&'static culprit_model::Profile>) -> ImportedConnection {
         // URL credentials are never carried out of import parsing.
         self.spec.password = None;
         let mut classifier = ImportOptionClassifier::new(profile);
@@ -358,7 +363,7 @@ pub(crate) fn parse_jtds_for_import_as(
 
 /// Parse credential-bearing input at the point where its connection and owner are resolved.
 pub fn parse_secret_in(
-    input: &culprit_core::Secret,
+    input: &culprit_model::Secret,
     picked: Option<EngineId>,
     roster: &Roster,
 ) -> Result<(ConnectionSpec, Option<ResolvedEngine>)> {
@@ -863,8 +868,8 @@ fn matches_declared_option(key: &str, primary: &str, aliases: &[String]) -> bool
 
 fn security_slot(
     key: &str,
-    profile: Option<&culprit_core::Profile>,
-    security: Option<&culprit_core::ConnectionSecuritySpec>,
+    profile: Option<&culprit_model::Profile>,
+    security: Option<&culprit_model::connection_security::ConnectionSecuritySpec>,
 ) -> Option<SecuritySlot> {
     if profile.is_some_and(|profile| profile.accepts_entra_selector(key)) {
         return Some(SecuritySlot::Authentication);
@@ -883,7 +888,10 @@ fn security_slot(
     }
 }
 
-fn slot_option_name(slot: SecuritySlot, security: Option<&culprit_core::ConnectionSecuritySpec>) -> &str {
+fn slot_option_name(
+    slot: SecuritySlot,
+    security: Option<&culprit_model::connection_security::ConnectionSecuritySpec>,
+) -> &str {
     match slot {
         SecuritySlot::Authentication => culprit_model::auth_kind::ENTRA_CONNECTION_AUTH_OPTION,
         SecuritySlot::Mode => security.map_or("", |s| s.mode_option.as_str()),
@@ -893,7 +901,10 @@ fn slot_option_name(slot: SecuritySlot, security: Option<&culprit_core::Connecti
     }
 }
 
-fn matched_mode_option_name<'a>(key: &str, security: &'a culprit_core::ConnectionSecuritySpec) -> &'a str {
+fn matched_mode_option_name<'a>(
+    key: &str,
+    security: &'a culprit_model::connection_security::ConnectionSecuritySpec,
+) -> &'a str {
     if key.eq_ignore_ascii_case(&security.mode_option) {
         security.mode_option.as_str()
     } else {
@@ -905,7 +916,7 @@ fn matched_mode_option_name<'a>(key: &str, security: &'a culprit_core::Connectio
     }
 }
 
-fn parse_auth_selector(profile: Option<&culprit_core::Profile>, value: &str) -> Option<(&'static str, AuthKind)> {
+fn parse_auth_selector(profile: Option<&culprit_model::Profile>, value: &str) -> Option<(&'static str, AuthKind)> {
     let (canonical, kind) = profile?.parse_connection_auth_selector(value)?;
     Some((canonical, AuthKind::parse(kind).ok()?))
 }
@@ -915,8 +926,8 @@ fn validate_security_value(
     key: &str,
     option: &str,
     value: &str,
-    profile: Option<&culprit_core::Profile>,
-    security: Option<&culprit_core::ConnectionSecuritySpec>,
+    profile: Option<&culprit_model::Profile>,
+    security: Option<&culprit_model::connection_security::ConnectionSecuritySpec>,
 ) -> Result<()> {
     match slot {
         SecuritySlot::TrustCertificate => {
@@ -956,8 +967,8 @@ fn security_values_agree(
     slot: SecuritySlot,
     existing: &str,
     value: &str,
-    profile: Option<&culprit_core::Profile>,
-    security: Option<&culprit_core::ConnectionSecuritySpec>,
+    profile: Option<&culprit_model::Profile>,
+    security: Option<&culprit_model::connection_security::ConnectionSecuritySpec>,
 ) -> bool {
     match slot {
         SecuritySlot::Authentication => parse_auth_selector(profile, existing)
@@ -988,8 +999,8 @@ fn security_values_agree(
 
 fn validate_and_classify_options(
     options: &[(String, String)],
-    profile: Option<&culprit_core::Profile>,
-    security: Option<&culprit_core::ConnectionSecuritySpec>,
+    profile: Option<&culprit_model::Profile>,
+    security: Option<&culprit_model::connection_security::ConnectionSecuritySpec>,
 ) -> Result<()> {
     let mut seen: std::collections::BTreeMap<SecuritySlot, &str> = std::collections::BTreeMap::new();
     let mut seen_honoured: std::collections::BTreeMap<&'static str, &str> = std::collections::BTreeMap::new();
@@ -999,7 +1010,7 @@ fn validate_and_classify_options(
             validate_security_value(slot, key, option, value, profile, security)?;
             if let Some(&existing) = seen.get(&slot) {
                 if !security_values_agree(slot, existing, value, profile, security) {
-                    return Err(Error::invalid(culprit_core::message!(
+                    return Err(Error::invalid(culprit_model::message!(
                         "core.connection_security.conflicting_option",
                         option = option
                     )));
@@ -1016,7 +1027,7 @@ fn validate_and_classify_options(
                 }
                 if let Some(&existing) = seen_honoured.get(canonical) {
                     if existing.trim() != value.trim() {
-                        return Err(Error::invalid(culprit_core::message!(
+                        return Err(Error::invalid(culprit_model::message!(
                             "core.connection_security.conflicting_option",
                             option = canonical
                         )));
@@ -1040,8 +1051,8 @@ fn absorb_option(
     ignored_options: &mut Vec<String>,
     key: &str,
     value: &str,
-    profile: Option<&culprit_core::Profile>,
-    security: Option<&culprit_core::ConnectionSecuritySpec>,
+    profile: Option<&culprit_model::Profile>,
+    security: Option<&culprit_model::connection_security::ConnectionSecuritySpec>,
 ) {
     if let Some(slot) = security_slot(key, profile, security) {
         match slot {
@@ -1131,6 +1142,9 @@ fn parse_fixture(input: &str) -> Result<ConnectionSpec> {
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::{AuthKind, t};
+    use culprit_portable_roster::engine_ids;
+
     use crate::fixture_admission::fixture_roster;
 
     use super::*;
@@ -1162,14 +1176,14 @@ mod tests {
         let invalid = parse("site-a,");
         assert_eq!(invalid.option("culprit_endpoints"), Some("site-a,"));
         let error = open(&invalid).err().unwrap();
-        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
         assert_eq!(error.message, t!("provider.clickhouse.endpoint_labels"));
     }
 
     #[test]
     fn scoped_options_use_the_final_engine_after_structural_validation() {
         let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES, engine_ids::YUGABYTE]).unwrap();
-        let option = culprit_core::engines::TIMESCALE_FRESHNESS_OPTION;
+        let option = culprit_postgres_portable::TIMESCALE_FRESHNESS_OPTION;
         let (ado, owner) =
             parse_as_in("Host=db.example.test;Port=5432;Database=orders;CulpritAggregateFreshness=1", None, &roster)
                 .unwrap();
@@ -1183,7 +1197,7 @@ mod tests {
         )
         .err()
         .expect("YugabyteDB must refuse undeclared PostgreSQL-only option");
-        assert_eq!(ysql_err.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(ysql_err.code, culprit_model::error::ErrorCode::InvalidInput);
         let ysql_err_json = serde_json::to_string(&ysql_err).unwrap();
         assert!(ysql_err_json.contains(option), "{ysql_err_json}");
         assert!(!ysql_err_json.contains("CANARY_FRESHNESS_VAL"), "{ysql_err_json}");
@@ -1216,7 +1230,7 @@ mod tests {
             Some(engine_ids::YUGABYTE),
         ] {
             let spec = parse_as_in(input, picked.clone(), &roster).unwrap().0;
-            assert_eq!(spec.password.as_ref().map(culprit_core::Secret::expose_secret), Some(password));
+            assert_eq!(spec.password.as_ref().map(culprit_model::Secret::expose_secret), Some(password));
             let preview =
                 crate::connection::parse_connection_for_roster(input, picked, false, fixture_roster()).unwrap();
             assert!(preview.has_password);
@@ -1268,8 +1282,8 @@ mod tests {
         assert_eq!(ado.user.as_deref(), postgres.user.as_deref());
         assert_eq!(ado.database.as_deref(), postgres.database.as_deref());
         assert_eq!(
-            ado.password.as_ref().map(culprit_core::Secret::expose_secret),
-            postgres.password.as_ref().map(culprit_core::Secret::expose_secret)
+            ado.password.as_ref().map(culprit_model::Secret::expose_secret),
+            postgres.password.as_ref().map(culprit_model::Secret::expose_secret)
         );
     }
 
@@ -1358,7 +1372,7 @@ mod tests {
                     let spec = parse_as_in(&input, picked.clone(), &roster).unwrap().0;
                     assert_eq!(spec.engine, Some(engine.clone()));
                     assert_eq!(
-                        spec.password.as_ref().map(culprit_core::Secret::expose_secret),
+                        spec.password.as_ref().map(culprit_model::Secret::expose_secret),
                         Some(password.as_str())
                     );
                     assert!(!describe(&spec).contains(&password));
@@ -1477,7 +1491,7 @@ mod tests {
         assert_eq!(s.host, "db.example.com");
         assert_eq!(s.port, Some(6432));
         assert_eq!(s.user.as_deref(), Some("app"));
-        assert_eq!(s.password.as_ref().map(culprit_core::Secret::expose_secret), Some("p@ss"));
+        assert_eq!(s.password.as_ref().map(culprit_model::Secret::expose_secret), Some("p@ss"));
         assert_eq!(s.database.as_deref(), Some("orders"));
         assert_eq!(s.option("sslmode"), Some("require"));
     }
@@ -1522,7 +1536,7 @@ mod tests {
     #[test]
     fn percent_signs_before_multibyte_characters_never_panic() {
         let s = parse_fixture("postgres://app:p%aé%20x@h:5432/db").unwrap();
-        assert_eq!(s.password.as_ref().map(culprit_core::Secret::expose_secret), Some("p%aé x"));
+        assert_eq!(s.password.as_ref().map(culprit_model::Secret::expose_secret), Some("p%aé x"));
     }
 
     #[test]
@@ -1651,7 +1665,7 @@ mod tests {
             let err = parse_as_in(input, None, &roster)
                 .err()
                 .unwrap_or_else(|| panic!("must refuse conflicting or invalid security options: {input}"));
-            assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "{input}");
+            assert_eq!(err.code, culprit_model::error::ErrorCode::InvalidInput, "{input}");
             let mut fields = vec![err.message.clone()];
             if let Some(hint) = &err.hint {
                 fields.push(hint.clone());
@@ -1678,7 +1692,7 @@ mod tests {
         let canary_err = parse_as_in("Server=db.example;TrustServerCertificate=CANARY_BOOL_BAD", None, &roster)
             .err()
             .expect("must refuse invalid boolean canary");
-        assert_eq!(canary_err.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(canary_err.code, culprit_model::error::ErrorCode::InvalidInput);
         let serialized_canary = serde_json::to_string(&canary_err).unwrap();
         assert!(!serialized_canary.contains("CANARY_BOOL_BAD"), "serialized error leaked canary: {serialized_canary}");
 
@@ -1884,7 +1898,7 @@ mod tests {
             let err = parse_as_in(input, None, &roster)
                 .err()
                 .unwrap_or_else(|| panic!("{engine_label} must refuse conflicting/invalid security options"));
-            assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "{engine_label}");
+            assert_eq!(err.code, culprit_model::error::ErrorCode::InvalidInput, "{engine_label}");
             let serialized = serde_json::to_string(&err).unwrap();
             assert!(
                 serialized.contains(expected_option),
@@ -1944,7 +1958,7 @@ mod tests {
             let err = parse_as_in(url, None, &roster)
                 .err()
                 .unwrap_or_else(|| panic!("undeclared spelling `{expected_key}` must be refused for {url}"));
-            assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "{url}");
+            assert_eq!(err.code, culprit_model::error::ErrorCode::InvalidInput, "{url}");
             let serialized = serde_json::to_string(&err).unwrap();
             assert!(serialized.contains(expected_key), "{url}: error must name `{expected_key}`: {serialized}");
             assert!(!serialized.contains(canary), "{url}: error must not leak `{canary}`: {serialized}");
@@ -2169,7 +2183,7 @@ mod tests {
             let err = parse_as_in(input, None, &roster)
                 .err()
                 .unwrap_or_else(|| panic!("{label}: undeclared option `{expected_key}` must be refused"));
-            assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "{label}");
+            assert_eq!(err.code, culprit_model::error::ErrorCode::InvalidInput, "{label}");
             let serialized = serde_json::to_string(&err).unwrap();
             assert!(
                 serialized.contains(expected_key),
@@ -2280,7 +2294,7 @@ mod tests {
         ] {
             let err =
                 parse_as_in(input, None, &roster).err().unwrap_or_else(|| panic!("{label}: must refuse `{input}`"));
-            assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "{label}");
+            assert_eq!(err.code, culprit_model::error::ErrorCode::InvalidInput, "{label}");
             let serialized = serde_json::to_string(&err).unwrap();
             for canary in canaries {
                 assert!(!serialized.contains(canary), "{label}: error echoed `{canary}`: {serialized}");
@@ -2355,6 +2369,9 @@ mod tests {
 
 #[cfg(test)]
 mod credential_boundaries {
+    use culprit_model::{AuthKind, t};
+    use culprit_portable_roster::engine_ids;
+
     use super::*;
 
     #[test]
@@ -2490,7 +2507,7 @@ mod credential_boundaries {
             ),
         ] {
             let err = parse_as_in(input, None, &roster).err().unwrap_or_else(|| panic!("{label}: must be refused"));
-            assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "{label}");
+            assert_eq!(err.code, culprit_model::error::ErrorCode::InvalidInput, "{label}");
             let serialized = serde_json::to_string(&err).unwrap();
             assert!(serialized.contains(expected_key), "{label}: must name `{expected_key}`: {serialized}");
             assert!(!serialized.contains(canary), "{label}: must not echo `{canary}`: {serialized}");
@@ -2541,7 +2558,7 @@ mod credential_boundaries {
             ("pg-empty-entra-tenant", "postgres://u@db.example/shop?entra-tenant=", "entra-tenant", vec![]),
         ] {
             let err = parse_as_in(input, None, &roster).err().unwrap_or_else(|| panic!("{label}: must be refused"));
-            assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "{label}");
+            assert_eq!(err.code, culprit_model::error::ErrorCode::InvalidInput, "{label}");
             let serialized = serde_json::to_string(&err).unwrap();
             assert!(serialized.contains(expected_key), "{label}: must name `{expected_key}`: {serialized}");
             for canary in canaries {
@@ -2580,7 +2597,7 @@ mod credential_boundaries {
             let err = parse_as_in(&input, None, &roster)
                 .err()
                 .unwrap_or_else(|| panic!("{label}: unsafe key must be refused"));
-            assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "{label}");
+            assert_eq!(err.code, culprit_model::error::ErrorCode::InvalidInput, "{label}");
             assert!(
                 err.message.to_ascii_lowercase().contains("an option"),
                 "{label}: expected generic 'an option' message, got: {}",
@@ -2653,7 +2670,7 @@ mod credential_boundaries {
             let err = parse_as_in(input, None, &roster)
                 .err()
                 .unwrap_or_else(|| panic!("{label}: distinct Authentication= modes must conflict"));
-            assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "{label}");
+            assert_eq!(err.code, culprit_model::error::ErrorCode::InvalidInput, "{label}");
             assert_eq!(
                 err.message,
                 t!("core.connection_security.conflicting_option", option = "authentication"),
@@ -2688,7 +2705,7 @@ mod credential_boundaries {
             let err = parse_as_in(&input, None, &roster)
                 .err()
                 .unwrap_or_else(|| panic!("unsupported AD flow `{unsupported}` must be refused"));
-            assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "{unsupported}");
+            assert_eq!(err.code, culprit_model::error::ErrorCode::InvalidInput, "{unsupported}");
             assert_eq!(
                 err.message,
                 t!("core.connection_security.invalid_option_value", option = "authentication"),
@@ -2705,7 +2722,7 @@ mod credential_boundaries {
             ("pg-auth-sqlpassword", "postgres://u@db.example/shop?authentication=SqlPassword"),
         ] {
             let err = parse_as_in(input, None, &roster).err().unwrap_or_else(|| panic!("{label}: must refuse"));
-            assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "{label}");
+            assert_eq!(err.code, culprit_model::error::ErrorCode::InvalidInput, "{label}");
         }
 
         // R44b-M1 / R46a-L3 boundary: SQL Server ADO.NET selector grammar must live in mssql-portable, not culprit-model.
@@ -2778,7 +2795,7 @@ mod credential_boundaries {
             ("ch-endpoints-blank", "clickhouse://u@db.example:8443/analytics?culprit_endpoints=%20"),
         ] {
             let err = parse_as_in(input, None, &roster).err().unwrap_or_else(|| panic!("{label}: must refuse blank"));
-            assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "{label}");
+            assert_eq!(err.code, culprit_model::error::ErrorCode::InvalidInput, "{label}");
         }
 
         // R45a-L3: whitespace-differing duplicates agree and store the trimmed value, never untrimmed last-wins.

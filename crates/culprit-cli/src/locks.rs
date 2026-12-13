@@ -3,8 +3,13 @@
 use std::path::PathBuf;
 
 use clap::Args;
-use culprit_core::{BlockNode, Deadlock, DeadlockReport, Error, LiveState, Result, format, t};
+use culprit_core::{BlockNode, LiveState};
 use culprit_model::disclosure::SqlDisclosure;
+use culprit_model::{
+    deadlock::{Deadlock, DeadlockReport},
+    error::{Error, Result},
+    format, t,
+};
 use culprit_workspace::{Workspace, presentation::statement::bounded_template};
 use serde_json::{Value, json};
 
@@ -99,8 +104,7 @@ fn node_line(node: &BlockNode, out: &Out, policy: SqlDisclosure, depth: usize) -
             format!("{user}{host}{app}")
         })
         .unwrap_or_default();
-    let maintenance =
-        s.and_then(|s| s.maintenance).map(culprit_core::maintenance::MaintenanceKind::label).unwrap_or_default();
+    let maintenance = s.and_then(|s| s.maintenance).map(culprit_model::MaintenanceKind::label).unwrap_or_default();
     let sql = single_line(s.and_then(|s| s.sql.as_deref()), policy, BLOCKING_SQL_CHARS);
     let detail = [state, lock, who, maintenance].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · ");
     format!("{prefix}{}  {}  {}", out.bold(&node.session), detail, out.dim(&sql))
@@ -215,7 +219,7 @@ fn print_deadlock(
     d: &Deadlock,
     out: &Out,
     policy: SqlDisclosure,
-    fixes: Vec<(&culprit_core::deadlock::DeadlockFix, Option<String>)>,
+    fixes: Vec<(&culprit_model::deadlock::DeadlockFix, Option<String>)>,
 ) {
     let when = d.at.as_deref().map(|t| format!("{} ", t.replace('T', " ").trim_end_matches('Z'))).unwrap_or_default();
     println!("{}{}", out.dim(&when), out.bold(&d.headline));
@@ -248,10 +252,16 @@ fn print_deadlock(
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::{
+        deadlock::{Deadlock, DeadlockReport},
+        t,
+    };
+
     use super::*;
 
     fn test_policy() -> SqlDisclosure {
-        let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::POSTGRES).unwrap();
+        let engine =
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
         SqlDisclosure::redacted(engine)
     }
 
@@ -266,7 +276,7 @@ mod tests {
 
     #[test]
     fn shared_and_unknown_summaries_count_returned_graphs_without_claiming_database_absence() {
-        for scope in [None, Some(culprit_core::MeasurementScope::Server)] {
+        for scope in [None, Some(culprit_model::MeasurementScope::Server)] {
             let mut report = DeadlockReport {
                 scope,
                 source: "pg_stat_database".into(),
@@ -284,7 +294,7 @@ mod tests {
     #[test]
     fn a_native_database_counter_without_graphs_is_not_reported_as_no_deadlocks() {
         let mut report = DeadlockReport {
-            scope: Some(culprit_core::MeasurementScope::Database),
+            scope: Some(culprit_model::MeasurementScope::Database),
             counted: Some(72.0),
             since_hours: 24.0,
             ..Default::default()
@@ -297,12 +307,15 @@ mod tests {
     }
 
     fn blocking_live(unqualified: &[String]) -> LiveState {
-        let sessions: Vec<culprit_core::Session> = serde_json::from_value(json!([
+        let sessions: Vec<culprit_protocol::Session> = serde_json::from_value(json!([
             {"id":"20","state":"active","sql":"SELECT original_head","application":"original-owner-program","user":"original-owner-login","host":"original-owner-host"},
             {"id":"10","state":"active","blocked_by":"20","waiting_on_lock":true,"sql":"SELECT waiting_request","wait_ms":5000.0}
         ])).unwrap();
         let blocking = culprit_core::blocking::analyze_in(
-            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::POSTGRES).unwrap().spec(),
+            culprit_portable_roster::builtin_roster()
+                .require(&culprit_portable_roster::engine_ids::POSTGRES)
+                .unwrap()
+                .spec(),
             &sessions,
             &[],
             unqualified,

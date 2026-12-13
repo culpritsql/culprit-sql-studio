@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use clap::Args;
-use culprit_core::{Error, Severity};
+use culprit_model::{Severity, error::Error};
 use culprit_workspace::Workspace;
 
 use crate::output::{Out, lint::LintPublication};
@@ -27,10 +27,10 @@ pub(crate) struct LintSqlArgs {
     pub(crate) fail_on: Option<Severity>,
 }
 
-pub(crate) fn run(ws: &Workspace, args: LintSqlArgs, out: &Out) -> culprit_core::Result<u8> {
+pub(crate) fn run(ws: &Workspace, args: LintSqlArgs, out: &Out) -> culprit_model::error::Result<u8> {
     let LintSqlArgs { connection, sql, files, write, report, fail_on } = args;
     if write && files.is_empty() {
-        return Err(Error::invalid(culprit_core::t!("cli.lint.write_needs_file")));
+        return Err(Error::invalid(culprit_model::t!("cli.lint.write_needs_file")));
     }
     let mut base_report = load(ws, &connection, report.as_ref())?;
     let snapshot = culprit_workspace::resolve_snapshot(&base_report.snapshot, ws.roster())?;
@@ -55,38 +55,38 @@ pub(crate) fn run(ws: &Workspace, args: LintSqlArgs, out: &Out) -> culprit_core:
             publication.check(&snapshot, &sql_text, Some(&path))?;
         }
     } else {
-        return Err(Error::invalid(culprit_core::t!("cli.lint.pass_sql")));
+        return Err(Error::invalid(culprit_model::t!("cli.lint.pass_sql")));
     }
 
     let (all_findings, annotations) = publication.into_parts();
     let opportunities = all_findings.iter().filter(|f| f.is_actionable()).count() as u32;
     let mut by_category = Vec::new();
     for cat in [
-        culprit_core::Category::Indexes,
-        culprit_core::Category::Queries,
-        culprit_core::Category::Maintenance,
-        culprit_core::Category::Configuration,
-        culprit_core::Category::Posture,
+        culprit_model::finding::Category::Indexes,
+        culprit_model::finding::Category::Queries,
+        culprit_model::finding::Category::Maintenance,
+        culprit_model::finding::Category::Configuration,
+        culprit_model::finding::Category::Posture,
     ] {
         let count = all_findings.iter().filter(|f| f.is_actionable() && f.category == cat).count() as u32;
         if count > 0 {
-            by_category.push(culprit_core::CategoryCount { category: cat, count });
+            by_category.push(culprit_model::finding::CategoryCount { category: cat, count });
         }
     }
     let mut by_severity = Vec::new();
     for sev in [Severity::High, Severity::Medium, Severity::Low] {
         let count = all_findings.iter().filter(|f| f.is_actionable() && f.severity == sev).count() as u32;
         if count > 0 {
-            by_severity.push(culprit_core::SeverityCount { severity: sev, count });
+            by_severity.push(culprit_model::finding::SeverityCount { severity: sev, count });
         }
     }
     let headline = if all_findings.is_empty() {
-        culprit_core::t!("cli.lint.none")
+        culprit_model::t!("cli.lint.none")
     } else {
         let n = all_findings.len();
-        culprit_core::t!("cli.lint.found", n = n, count = n.to_string())
+        culprit_model::t!("cli.lint.found", n = n, count = n.to_string())
     };
-    base_report.summary = culprit_core::Summary {
+    base_report.summary = culprit_model::finding::Summary {
         opportunities,
         by_category,
         by_severity,
@@ -114,7 +114,7 @@ pub(crate) fn run(ws: &Workspace, args: LintSqlArgs, out: &Out) -> culprit_core:
     Ok(fail_code(&base_report, fail_on))
 }
 
-fn collect_sql_files(inputs: &[PathBuf]) -> culprit_core::Result<Vec<PathBuf>> {
+fn collect_sql_files(inputs: &[PathBuf]) -> culprit_model::error::Result<Vec<PathBuf>> {
     let mut out = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for path in inputs {
@@ -123,11 +123,11 @@ fn collect_sql_files(inputs: &[PathBuf]) -> culprit_core::Result<Vec<PathBuf>> {
         } else if path.is_dir() {
             collect_sql_dir(path, 0, &mut seen, &mut out)?;
         } else {
-            return Err(Error::invalid(culprit_core::t!("cli.lint.no_file", path = path.display().to_string())));
+            return Err(Error::invalid(culprit_model::t!("cli.lint.no_file", path = path.display().to_string())));
         }
     }
     if out.is_empty() {
-        return Err(Error::invalid(culprit_core::t!("cli.lint.no_sql_files")));
+        return Err(Error::invalid(culprit_model::t!("cli.lint.no_sql_files")));
     }
     Ok(out)
 }
@@ -144,7 +144,7 @@ fn collect_sql_dir(
     depth: usize,
     seen: &mut std::collections::HashSet<PathBuf>,
     out: &mut Vec<PathBuf>,
-) -> culprit_core::Result<()> {
+) -> culprit_model::error::Result<()> {
     if depth > 16 {
         return Ok(());
     }

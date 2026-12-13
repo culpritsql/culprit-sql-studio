@@ -1,10 +1,13 @@
 //! Authenticate the parent selection before a native blocking lookup and bind the returned participant closure to that parent.
+
 use crate::{
-    Result,
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
 };
+use culprit_model::error::Result;
+use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mssql::activity::blocking::{BlockingLookup, BlockingRead, SOURCE};
+use culprit_protocol::ActivityWaitOwner;
 
 pub fn blocking_lookup(focus: &ActivityRequestFocus) -> Result<BlockingLookup> {
     culprit_mssql::activity::blocking::validate_blocking_focus(

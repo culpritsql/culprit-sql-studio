@@ -8,8 +8,9 @@ use crate::collector::outbox::CompletedCaptureBudget;
 use crate::{
     LocalCaptureAnalysisKind, LocalCaptureReader, LocalCaptureRequest, LocalCapturedAnalysis, OutboxCaptureReader,
 };
-use culprit_core::engine_ids;
-use culprit_core::{ResolvedSnapshot, Roster, SourceState, limits::OperationGuard, telemetry::*};
+use culprit_core::{ResolvedSnapshot, telemetry::*};
+use culprit_model::{Roster, coverage::SourceState, limits::OperationGuard};
+use culprit_portable_roster::engine_ids;
 async fn original() -> Box<CapturedQueryHistoryRead> {
     let (source, rows) = query_wait_fragment_evidence();
     let fixture = LocalCaptureFixture::query_history(source, rows).await;

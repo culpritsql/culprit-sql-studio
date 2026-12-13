@@ -1,8 +1,15 @@
 //! A configured forcing episode is independent context, never proof that forcing was applied or caused work.
+
 use super::*;
+use culprit_core::QueryStoreScope;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{QueryStoreScope, SourceOutcome, SourceState};
+use culprit_model::coverage::{SourceOutcome, SourceState};
+use culprit_model::{
+    identity::SharedResourceKind,
+    time::{ObservationBounds, SourceContinuity},
+};
 use culprit_plans::{ScenarioKind, plan_compare::NativeRuntimeInputRelation};
+use culprit_protocol::{CollectionStatus, SourcePartition, SourceShutdown};
 use culprit_read::cancellation::CollectionCancellation;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -79,7 +86,7 @@ fn forcing<'a>(capture: &'a Captured, plan: &NativePlanIdentity) -> &'a NativeFo
     }
     assert_eq!(native.forcing.as_deref(), Some("MANUAL"));
     assert_eq!(native.failures, "0");
-    assert_eq!(native.reset, culprit_core::ResetMarker::Unknown);
+    assert_eq!(native.reset, culprit_model::time::ResetMarker::Unknown);
     native
 }
 
@@ -128,14 +135,14 @@ fn tuning_report(capture: &Captured) -> culprit_core::TuningReport {
         .sources
         .iter()
         .map(|source| SourceOutcome {
-            source: culprit_core::coverage::SourceId::parse(&source.source).expect("a valid source identifier"),
+            source: culprit_model::SourceId::parse(&source.source).expect("a valid source identifier"),
             state: source.state,
             reason: None,
         })
         .collect::<Vec<_>>();
     let report = culprit_core::analysis::tuning::explain(&rows, &coverage).unwrap();
-    assert!(report.limitations.contains(&culprit_core::message!("view.tuning.limit.execution")));
-    assert!(report.limitations.contains(&culprit_core::message!("view.tuning.limit.management")));
+    assert!(report.limitations.contains(&culprit_model::message!("view.tuning.limit.execution")));
+    assert!(report.limitations.contains(&culprit_model::message!("view.tuning.limit.management")));
     report
 }
 

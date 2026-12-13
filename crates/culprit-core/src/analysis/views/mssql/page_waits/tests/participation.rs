@@ -1,16 +1,23 @@
 use super::{
-    ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, ActivityPopulation, ActivityRequestFocus,
-    ActivitySessionContext, ActivitySnapshotDescription, ActivityWaitFocus, ActivityWaitFocusResult, ActivityWaitOwner,
-    CaptureIdentity, CaptureRevision, CollectionDescription, DefinitionPayload, DiagnosticEvidenceRef,
-    FocusSourceState, MssqlPageTaskWait, NativeActivityIdentity, NativeIdentity, PageWaitObservation, PageWaitRelation,
-    PageWaitRequestState, PageWaitResolution, PayloadUnavailable, SessionLifecycle, SharedResourceIdentity,
-    SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, SourceState,
-    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, WaitResourceKind, digest, explain, observation,
+    ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, ActivityRequestFocus, ActivitySessionContext,
+    ActivityWaitFocus, ActivityWaitFocusResult, CollectionDescription, FocusSourceState, MssqlPageTaskWait,
+    PageWaitObservation, PageWaitRelation, PageWaitRequestState, PageWaitResolution, SnapshotDataset,
+    SourceObservation, SourceState, StateSnapshotDescription, TelemetryRecord, WaitResourceKind, explain, observation,
     source, t,
 };
 use crate::telemetry::MssqlDataset;
 use crate::{PageWaitActivityEvidence, PageWaitBlockingIssue, PageWaitReport};
 use culprit_model::error::Result;
+use culprit_model::{
+    CaptureIdentity, CaptureRevision, NativeActivityIdentity,
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, SessionLifecycle, SharedResourceIdentity, SharedResourceKind},
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    time::SourceContinuity,
+};
+use culprit_protocol::{
+    ActivityPopulation, ActivitySnapshotDescription, ActivityWaitOwner, DiagnosticEvidenceRef, SourcePartition,
+};
 
 struct OriginalFrame {
     source: CollectionDescription,
@@ -37,10 +44,10 @@ impl OriginalFrame {
             owner.wait = None;
             owner.statement_identity = Some(NativeIdentity::new(format!("original-owner-statement-{index}")));
             owner.statement = {
-                let engine_id = crate::engine_ids::MSSQL;
+                let engine_id = culprit_portable_roster::engine_ids::MSSQL;
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();
-                crate::telemetry::DefinitionPayload::sql_with_grammar(
+                culprit_model::plan::DefinitionPayload::sql_with_grammar(
                     "private owner SQL WHERE secret=8821",
                     owner.grammar(),
                 )
@@ -50,11 +57,17 @@ impl OriginalFrame {
         });
         let rows = std::iter::once(waiter.clone()).chain(owners).collect::<Vec<_>>();
         let source = CollectionDescription {
-            target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "shop", "fixture.invalid", 1433, None)
-                .into(),
+            target: culprit_model::identity::DatabaseIdentity::server(
+                culprit_portable_roster::engine_ids::MSSQL,
+                "shop",
+                "fixture.invalid",
+                1433,
+                None,
+            )
+            .into(),
             partition: SourcePartition::InstanceLocal {
                 member: Some(SharedResourceIdentity {
-                    engine: crate::engine_ids::MSSQL,
+                    engine: culprit_portable_roster::engine_ids::MSSQL,
                     kind: SharedResourceKind::Instance,
                     namespace: NativeIdentity::new("native-machine"),
                     native: NativeIdentity::new("native-member"),
@@ -69,7 +82,7 @@ impl OriginalFrame {
                 observed_from: "2026-11-13T10:00:00Z".into(),
                 observed_until: "2026-11-13T10:00:00.05Z".into(),
                 at: "2026-11-13T10:00:00.025Z".into(),
-                scope: crate::MeasurementScope::Database,
+                scope: culprit_model::MeasurementScope::Database,
                 population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
                 native_rows: rows.len() as u32,
                 observations: rows.len() as u32,
@@ -235,7 +248,7 @@ impl OriginalFrame {
                 original: result.focus.participant(),
                 frame: &frame,
             }),
-            crate::analysis::test_access(&crate::engine_ids::MSSQL),
+            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
         )
     }
 }
@@ -250,7 +263,7 @@ fn authenticated_original_frame_exposes_all_mars_commands_as_historical_session_
         &[&page],
         Some(&source(SourceState::Partial)),
         Some(PageWaitActivityEvidence::Focused { source: &page_source, original: &original.original, frame: &frame }),
-        crate::analysis::test_access(&crate::engine_ids::MSSQL),
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
     )
     .unwrap();
     let entry = &report.entries[0];
@@ -276,7 +289,7 @@ fn direct_page_sample_without_original_activity_does_not_reconstruct_blocker_con
         &[&page],
         Some(&source(SourceState::Partial)),
         None,
-        crate::analysis::test_access(&crate::engine_ids::MSSQL),
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
     )
     .unwrap();
     let entry = &report.entries[0];
@@ -294,10 +307,10 @@ fn changed_and_ended_focus_keeps_only_the_authenticated_original_waiter_and_reco
     let original = OriginalFrame::new(&mut page);
     let retained = original.rows.clone();
     page.request.statement = {
-        let engine_id = crate::engine_ids::MSSQL;
+        let engine_id = culprit_portable_roster::engine_ids::MSSQL;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
-        crate::telemetry::DefinitionPayload::sql_with_grammar(
+        culprit_model::plan::DefinitionPayload::sql_with_grammar(
             "SELECT replacement_current_statement_canary",
             owner.grammar(),
         )
@@ -453,10 +466,10 @@ fn copied_focus_and_foreign_receipts_cannot_replace_the_actual_original_waiter()
             "statement" => focus.statement_identity = NativeIdentity::new("different-native-statement"),
             _ => {
                 focus.original.statement = {
-                    let engine_id = crate::engine_ids::MSSQL;
+                    let engine_id = culprit_portable_roster::engine_ids::MSSQL;
                     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                     let owner = roster.require(&engine_id).unwrap();
-                    crate::telemetry::DefinitionPayload::sql_with_grammar("SELECT forged_focus_sql", owner.grammar())
+                    culprit_model::plan::DefinitionPayload::sql_with_grammar("SELECT forged_focus_sql", owner.grammar())
                 }
             }
         }
@@ -468,17 +481,17 @@ fn paired_task_context() -> (OriginalFrame, CollectionDescription, PageWaitObser
     let mut page = observation("61", WaitResourceKind::MemoryPage);
     let mut original = OriginalFrame::new(&mut page);
     original.rows[0].statement = {
-        let engine_id = crate::engine_ids::MSSQL;
+        let engine_id = culprit_portable_roster::engine_ids::MSSQL;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
-        crate::telemetry::DefinitionPayload::sql_with_grammar(
+        culprit_model::plan::DefinitionPayload::sql_with_grammar(
             "SELECT earlier_recorded_request WHERE account=9264",
             owner.grammar(),
         )
     };
     let wait = original.rows[0].wait.as_mut().unwrap();
     wait.native_type = Some("LCK_M_X".into());
-    wait.identified_resources = vec![crate::ObservedWaitResource {
+    wait.identified_resources = vec![culprit_model::wait_resources::ObservedWaitResource {
         kind: WaitResourceKind::DataLock,
         native: NativeIdentity::new("earlier-lock-resource"),
     }];
@@ -537,7 +550,7 @@ fn explain_tasks(
         pages,
         Some(&source(SourceState::Partial)),
         Some(PageWaitActivityEvidence::Tasks { source: source_description, frame: &frame }),
-        crate::analysis::test_access(&crate::engine_ids::MSSQL),
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
     )
 }
 
@@ -608,10 +621,10 @@ fn task_recorded_sql_preserves_unavailable_reasons_and_never_uses_later_requeste
         original.rows[0].statement = DefinitionPayload::Unavailable { reason };
         original.rebind();
         page.request.statement = {
-            let engine_id = crate::engine_ids::MSSQL;
+            let engine_id = culprit_portable_roster::engine_ids::MSSQL;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
-            crate::telemetry::DefinitionPayload::sql_with_grammar(
+            culprit_model::plan::DefinitionPayload::sql_with_grammar(
                 "SELECT later_requester_sql_must_not_be_borrowed",
                 owner.grammar(),
             )

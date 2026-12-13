@@ -1,7 +1,6 @@
 //! One sealed finding is enough to exercise the warehouse cursor and lookahead.
-use culprit_core::telemetry::{
-    CollectionDescription, NativeRange, ObservationReferences, ReferenceCoverage, TelemetryRecord,
-};
+use culprit_core::telemetry::{CollectionDescription, NativeRange, ObservationReferences, TelemetryRecord};
+use culprit_protocol::ReferenceCoverage;
 
 pub(super) struct FleetRange;
 

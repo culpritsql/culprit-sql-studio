@@ -1,23 +1,21 @@
 //! Manufactured retained-history states shared by SDK, local originals and both physical codecs.
+use super::{
+    CollectionDescription, MssqlDataset, RowReceipt, SUSPECT_PAGES_CAPTURE, SnapshotDataset, SourceObservation,
+    TelemetryRecord, retained_suspect_pages, suspect_page_context, suspect_page_observation, suspect_page_sample,
+};
+use crate::capture_fixtures::{
+    assert_operational_capture,
+    performance_counters::database::{DatabasePerformanceCounterCase, database_performance_counter_evidence},
+};
 use culprit_core::evidence::{CommittedRange, EvidenceCapture, VerifiedOriginal};
-use culprit_core::{LocalizedText, SourceState, format, t};
 use culprit_evidence::{
     analytical::evidence::EvidenceFamily,
     original_projection::{OriginalProjection, admit_records_in, validate_native_records},
 };
+use culprit_model::coverage::StateSourceCoverage;
+use culprit_model::{LocalizedText, coverage::SourceState, format, t};
+use culprit_protocol::{EXPORT_FORMAT_VERSION, REPRESENTATION_VERSION, SourcePartition, TelemetryStream};
 use serde_json::{Value, json};
-use {
-    super::{
-        CollectionDescription, EXPORT_FORMAT_VERSION, MssqlDataset, REPRESENTATION_VERSION, RowReceipt,
-        SUSPECT_PAGES_CAPTURE, SnapshotDataset, SourceObservation, SourcePartition, StateSourceCoverage,
-        TelemetryRecord, TelemetryStream, retained_suspect_pages, suspect_page_context, suspect_page_observation,
-        suspect_page_sample,
-    },
-    crate::capture_fixtures::{
-        assert_operational_capture,
-        performance_counters::database::{DatabasePerformanceCounterCase, database_performance_counter_evidence},
-    },
-};
 
 const ACQUISITION_TIME: &str = "2020-01-01T12:00:00.500000001Z";
 const NATIVE_LOCAL_TIME: &str = "2019-12-30T15:00:00.123";
@@ -194,7 +192,7 @@ impl SuspectPageHistoryCase {
         original
     }
 }
-pub fn suspect_page_history_section(case: SuspectPageHistoryCase) -> culprit_core::GenericSection {
+pub fn suspect_page_history_section(case: SuspectPageHistoryCase) -> culprit_model::GenericSection {
     let (source, records) = suspect_page_history_evidence(case);
     let observations =
         records.iter().map(|record| record.operational().expect("suspect-page original")).collect::<Vec<_>>();
@@ -235,7 +233,7 @@ pub fn suspect_page_history_evidence(case: SuspectPageHistoryCase) -> (Collectio
                 retained_rows: culprit_model::Counter::parse(total).unwrap(),
                 last_reported_time_without_offset: case.native_time().map(str::to_owned),
             },
-            culprit_core::UtcInstant::parse(ACQUISITION_TIME).unwrap(),
+            culprit_model::UtcInstant::parse(ACQUISITION_TIME).unwrap(),
         )
         .unwrap();
         vec![TelemetryRecord::Operational(suspect_page_observation(point))]
@@ -248,9 +246,9 @@ pub fn suspect_page_history_evidence(case: SuspectPageHistoryCase) -> (Collectio
         StateSourceCoverage::unavailable(
             culprit_core::source_id::SUSPECT_PAGES.into(),
             if case == SuspectPageHistoryCase::Denied {
-                culprit_core::ErrorCode::PermissionDenied
+                culprit_model::error::ErrorCode::PermissionDenied
             } else {
-                culprit_core::ErrorCode::Unsupported
+                culprit_model::error::ErrorCode::Unsupported
             },
             None,
         )

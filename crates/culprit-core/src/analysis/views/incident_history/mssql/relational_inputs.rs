@@ -11,7 +11,7 @@ pub(super) fn append(answer: &RelationalInputAnswer, reasons: &mut Vec<Message>)
             let (tvps, variables) = input_proof
                 .as_ref()
                 .map(|proof| {
-                    use crate::plan_facts::RelationalInputKind;
+                    use culprit_model::plan::facts::RelationalInputKind;
                     (
                         proof
                             .bindings

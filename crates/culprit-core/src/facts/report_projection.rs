@@ -1,6 +1,8 @@
 //! Project report inputs out of the concrete saved evidence union.
+
 use crate::{Observation, ObservationBody, telemetry::*};
 use culprit_model::{Error, Result, locate_error, t};
+use culprit_model::{error_detail::CollectionStop, identity::BlockingRequestState};
 
 pub(crate) enum CleanupObservation<'a> {
     Holder(&'a RetentionObservation),
@@ -20,7 +22,7 @@ impl ObservationBody {
         self.engine_fact()?.cleanup_observation()
     }
 
-    pub(crate) fn log_file_reset(&self) -> Option<&crate::ResetMarker> {
+    pub(crate) fn log_file_reset(&self) -> Option<&culprit_model::time::ResetMarker> {
         self.engine_fact()?.log_file_reset()
     }
 
@@ -30,7 +32,9 @@ impl ObservationBody {
 }
 
 impl Observation {
-    pub(crate) fn request_work_entry(&self) -> Result<crate::CurrentRequestWorkEntry> {
+    pub(crate) fn request_work_entry(
+        &self,
+    ) -> Result<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry> {
         let invalid = || locate_error!(Error::invalid(t!("view.current_request_work.invalid")));
         if !self.is_valid() {
             return Err(invalid());

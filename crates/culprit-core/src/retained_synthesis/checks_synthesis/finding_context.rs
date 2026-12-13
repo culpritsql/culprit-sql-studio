@@ -1,11 +1,14 @@
 //! Bind the selected concrete pipeline and its receipts to the portable replay budgets.
-use super::{
-    DerivedDiagnosisDescription, DerivedFinding, DerivedFindingScope, DerivedGuidance, DerivedQuery,
-    DiagnosticEvidenceRef, Finding, IncidentDatabaseSelector, OutputBudget, ReportPartsBuilder, Result, RetainedAccess,
-};
+use super::{DerivedFinding, Finding, OutputBudget, ReportPartsBuilder, Result, RetainedAccess};
 use crate::Report;
-use crate::collected_analysis::{CollectedAnalysisLimit, CollectedAnalysisLimitation, CollectedQueryAnalysisResult};
+use crate::collected_analysis::CollectedQueryAnalysisResult;
+use culprit_model::derived_diagnosis::DerivedGuidance;
+use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation};
 use culprit_protocol::{AssessedChecks, EvaluationSink};
+use culprit_protocol::{
+    DiagnosticEvidenceRef, IncidentDatabaseSelector,
+    derived_diagnosis::{DerivedDiagnosisDescription, DerivedFindingScope, DerivedQuery},
+};
 
 pub(super) struct FindingContext<'a> {
     pub description: &'a DerivedDiagnosisDescription,

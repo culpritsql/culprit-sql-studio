@@ -1,6 +1,8 @@
 use super::record_unreported_optional_sources_in;
-use culprit_core::telemetry::{NativeReadContext, RequestMemorySnapshot, SourcePartition};
-use culprit_core::{DatabaseIdentity, SnapshotDraft as Snapshot, SnapshotOptions, SourceState, source_id};
+use culprit_core::telemetry::RequestMemorySnapshot;
+use culprit_core::{SnapshotDraft as Snapshot, source_id};
+use culprit_model::{coverage::SourceState, identity::DatabaseIdentity, snapshot_options::SnapshotOptions};
+use culprit_protocol::{NativeReadContext, SourcePartition};
 
 #[test]
 fn scan_backstop_uses_typed_request_memory_when_the_provider_has_no_source_outcome() {
@@ -9,7 +11,7 @@ fn scan_backstop_uses_typed_request_memory_when_the_provider_has_no_source_outco
     let read = RequestMemorySnapshot {
         context: NativeReadContext {
             target: DatabaseIdentity::server(
-                culprit_core::engine_ids::MSSQL,
+                culprit_portable_roster::engine_ids::MSSQL,
                 &snapshot.server.database,
                 "fixture.invalid",
                 1433,

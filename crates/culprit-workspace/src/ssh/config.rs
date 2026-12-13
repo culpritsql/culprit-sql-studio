@@ -1,4 +1,9 @@
-use culprit_core::{Error, Profile, Result, SshConfig, t};
+use culprit_model::{
+    Profile,
+    error::{Error, Result},
+    t,
+};
+use culprit_protocol::connection::SshConfig;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct Target {

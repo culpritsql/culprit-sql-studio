@@ -2,13 +2,21 @@
 #[cfg(feature = "collector")]
 mod completed_runtime;
 use async_trait::async_trait;
-use culprit_core::{
-    Category, Check, CheckEvidence, CheckInfo, DatabaseIdentity, Error, ExplainMode, Finding, LiveState, Plan,
-    PopulationSnapshots, Provider, Result, RuntimePopulation, RuntimePopulationCatalog, ServerInfo,
-    SnapshotDraft as Snapshot, SnapshotOptions,
+use culprit_core::{Check, Finding, LiveState, PopulationSnapshots, Provider, SnapshotDraft as Snapshot};
+use culprit_model::{
+    ServerInfo,
+    check_evidence::CheckEvidence,
+    error::{Error, Result},
+    error_detail::CollectionStop,
+    finding::{Category, CheckInfo},
     i18n::Message,
-    telemetry::{CollectionStop, NativeIdentity, SourceShutdown},
+    identity::{DatabaseIdentity, NativeIdentity},
+    interactive::ExplainMode,
+    snapshot_options::SnapshotOptions,
+    workload::{RuntimePopulation, RuntimePopulationCatalog},
 };
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_protocol::SourceShutdown;
 use culprit_workspace::{ProviderRegistration, Workspace};
 use std::sync::{
     Arc, Mutex,
@@ -16,7 +24,7 @@ use std::sync::{
 };
 
 struct NativeState {
-    owner: culprit_core::ResolvedEngine,
+    owner: culprit_model::ResolvedEngine,
     snapshots: PopulationSnapshots,
     active: AtomicUsize,
     acquisitions: AtomicUsize,
@@ -37,7 +45,7 @@ impl Drop for NativeProvider {
 }
 #[async_trait]
 impl Provider for NativeProvider {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         self.0.owner
     }
     fn source_shutdown(&self) -> SourceShutdown {
@@ -75,14 +83,18 @@ impl Provider for NativeProvider {
         }
         self.0.snapshots.clone().try_into()
     }
-    async fn deadlocks_in(&self, _: f64, engine: culprit_core::EngineAccess) -> Result<culprit_core::DeadlockReport> {
+    async fn deadlocks_in(
+        &self,
+        _: f64,
+        engine: culprit_model::engine_access::EngineAccess,
+    ) -> Result<culprit_model::deadlock::DeadlockReport> {
         self.0.deadlocks.fetch_add(1, Ordering::SeqCst);
-        Err(engine.refused(culprit_core::Ability::Deadlocks))
+        Err(engine.refused(culprit_model::Ability::Deadlocks))
     }
     async fn recorded_changes_in(
         &self,
         _: &str,
-        _engine: culprit_core::EngineAccess,
+        _engine: culprit_model::engine_access::EngineAccess,
     ) -> Result<Vec<culprit_core::ChangeEvent>> {
         self.0.events.fetch_add(1, Ordering::SeqCst);
         Ok(vec![])
@@ -93,19 +105,19 @@ impl Provider for NativeProvider {
     async fn live(&self) -> Result<LiveState> {
         panic!("no activity reads are needed for pure population analysis")
     }
-    async fn run(&self, _: &str, _: usize) -> Result<culprit_core::ResultSet> {
+    async fn run(&self, _: &str, _: usize) -> Result<culprit_model::interactive::ResultSet> {
         panic!("population acquisition never executes application SQL")
     }
 }
 
 struct OwnerCheck {
     state: Arc<NativeState>,
-    roster: Arc<culprit_core::Roster>,
+    roster: Arc<culprit_model::Roster>,
 }
 impl Check for OwnerCheck {
     fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
-            id: culprit_core::CheckId::parse("fixture.owner").expect("declared check ID"),
+            id: culprit_model::CheckId::parse("fixture.owner").expect("declared check ID"),
             title: "Native lifecycle".into(),
             category: Category::Configuration,
             engines: vec![self.state.owner.id()],
@@ -113,14 +125,14 @@ impl Check for OwnerCheck {
             description: "Proves the source owner has ended".into(),
         }
     }
-    fn evidence_in(&self, _: &Snapshot, _engine: culprit_core::EngineAccess) -> CheckEvidence {
+    fn evidence_in(&self, _: &Snapshot, _engine: culprit_model::engine_access::EngineAccess) -> CheckEvidence {
         CheckEvidence::Available
     }
     fn run_in(
         &self,
         snapshot: &Snapshot,
-        engine: culprit_core::EngineAccess,
-        _plans: culprit_core::CheckPlans<'_>,
+        engine: culprit_model::engine_access::EngineAccess,
+        _plans: culprit_model::engine_access::CheckPlans<'_>,
     ) -> Vec<Finding> {
         assert_eq!(self.state.active.load(Ordering::SeqCst), 0, "analysis must not retain a provider");
         self.state
@@ -131,9 +143,9 @@ impl Check for OwnerCheck {
         let owner = engine.resolved();
         let report = culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], &self.roster, owner).unwrap();
         let mut finding = report.findings.into_iter().next().unwrap();
-        finding.check = culprit_core::CheckId::parse("fixture.owner").expect("declared check ID");
-        finding.id = culprit_core::FindingId::new(&finding.check, "shared-id").expect("fixture finding ID");
-        finding.subject.kind = culprit_core::SubjectKind::Query;
+        finding.check = culprit_model::CheckId::parse("fixture.owner").expect("declared check ID");
+        finding.id = culprit_model::FindingId::new(&finding.check, "shared-id").expect("fixture finding ID");
+        finding.subject.kind = culprit_model::finding::SubjectKind::Query;
         // A plugin supplies its own title, without a recorded message from the template finding.
         finding.facts.base.messages.title = None;
         finding.title = match snapshot.workload.as_ref().and_then(|workload| workload.population.as_ref()) {
@@ -160,7 +172,7 @@ fn snapshots_from(json: &str) -> PopulationSnapshots {
         None,
     );
     let catalog = RuntimePopulationCatalog {
-        membership: culprit_core::RuntimePopulationMembership::NativeCatalog,
+        membership: culprit_model::workload::RuntimePopulationMembership::NativeCatalog,
         source: requested.workload.as_ref().unwrap().evidence_source().into(),
         partitioned: true,
         requires_selection: true,
@@ -217,7 +229,7 @@ fn workspace(
 
 fn install_native_provider(
     workspace: Workspace,
-    roster: Arc<culprit_core::Roster>,
+    roster: Arc<culprit_model::Roster>,
     snapshots: PopulationSnapshots,
     shutdown: SourceShutdown,
 ) -> (Workspace, Arc<NativeState>) {
@@ -362,8 +374,8 @@ async fn foreign_population_owner_is_rejected_before_auxiliary_reads_or_publicat
     })
     .await
     .unwrap_err();
-    assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
-    assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
+    assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
+    assert_eq!(error.message, culprit_model::t!("collection.invalid_source"));
     assert_eq!(state.deadlocks.load(Ordering::SeqCst), 0);
     assert_eq!(state.events.load(Ordering::SeqCst), 0);
     assert!(state.analyzed.lock().unwrap().is_empty());
@@ -525,8 +537,11 @@ async fn a_selected_or_automatic_group_cannot_borrow_another_connections_last_ac
             )
             .await
             .unwrap_err();
-        assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);
-        assert!(matches!(error.detail, Some(culprit_core::ErrorDetail::ActualPlanExecutionPopulationUnverified)));
+        assert_eq!(error.code, culprit_model::error::ErrorCode::Unsupported);
+        assert!(matches!(
+            error.detail,
+            Some(culprit_model::error::ErrorDetail::ActualPlanExecutionPopulationUnverified)
+        ));
         assert_eq!(state.factories.load(Ordering::SeqCst), 1, "a refused lookup opens no provider");
     }
 }

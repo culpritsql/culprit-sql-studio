@@ -7,6 +7,8 @@ use crate::capture_fixtures::{
     table_storage::{TableStorageCase, table_storage_evidence},
     table_temporal::{TableTemporalCase, table_temporal_evidence},
 };
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_protocol::TelemetryStream;
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 pub async fn original_full_text_catalog_states_round_trip_without_recovery_or_current_metadata<
     H: StoreEvidenceHarness,

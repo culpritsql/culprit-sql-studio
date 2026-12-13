@@ -4,12 +4,17 @@ mod observation;
 pub(super) mod recipes;
 #[cfg(test)]
 mod tests;
-use culprit_core::{
-    Ability, ConnectionSpec, ExplainMode, LiveState, Plan, Provider, ProviderReadContext, ResolvedEngine, Result,
-    ResultSet, ServerInfo, SnapshotAcquisition, SnapshotOptions, TelemetryProvider,
-};
+use culprit_core::{LiveState, Provider, ProviderReadContext, SnapshotAcquisition, TelemetryProvider};
 use culprit_model::ComponentVersion;
+use culprit_model::{
+    Ability, ResolvedEngine, ServerInfo,
+    error::Result,
+    interactive::{ExplainMode, ResultSet},
+    snapshot_options::SnapshotOptions,
+};
+use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::SourceShutdown;
+use culprit_protocol::connection::ConnectionSpec;
 use culprit_sqlite_provider::{SqliteProvider, component_version};
 
 pub(super) struct SqliteBinding(SqliteProvider);
@@ -21,7 +26,7 @@ impl SqliteBinding {
                 culprit_core::ResolvedConnection::open(spec, owner)?;
                 owner
             }
-            None => culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::SQLITE)?,
+            None => culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::SQLITE)?,
         };
         let observer = observation::observe(&context);
         let driver = SqliteProvider::open(spec, owner, observer)?;

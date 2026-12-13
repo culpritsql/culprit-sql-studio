@@ -1,8 +1,11 @@
-use super::{
-    CollectionDescription, MeasurementValue, NativeQueryIdentity, RuntimeMetricKey, RuntimeMetricUnit, SnapshotDataset,
-    SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage,
-    StatementCounter, StatementCounterSample, TelemetryRecord,
+use super::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::NativeQueryIdentity,
+    runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit},
+    time::SourceContinuity,
 };
+use culprit_protocol::{SourcePartition, StatementCounter, StatementCounterSample};
 
 /// Native cumulative points keep exact values and reset uncertainty. No interval or query definition is supplied.
 pub fn statement_work_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
@@ -31,15 +34,15 @@ pub fn statement_work_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
         vec![metric(RuntimeMetricKey::Native("opaque-native-counter".into()), RuntimeMetricUnit::Count, "99")];
     [
         (
-            culprit_core::engine_ids::MYSQL,
+            culprit_portable_roster::engine_ids::MYSQL,
             vec![tables, vec![metric(RuntimeMetricKey::TemporaryDiskTables, RuntimeMetricUnit::Count, "0")]],
             true,
             false,
         ),
-        (culprit_core::engine_ids::POSTGRES, vec![blocks, unknown.clone()], true, false),
-        (culprit_core::engine_ids::YUGABYTE, vec![mixed, unknown], false, false),
-        (culprit_core::engine_ids::MYSQL, vec![], true, false),
-        (culprit_core::engine_ids::MYSQL, vec![], false, true),
+        (culprit_portable_roster::engine_ids::POSTGRES, vec![blocks, unknown.clone()], true, false),
+        (culprit_portable_roster::engine_ids::YUGABYTE, vec![mixed, unknown], false, false),
+        (culprit_portable_roster::engine_ids::MYSQL, vec![], true, false),
+        (culprit_portable_roster::engine_ids::MYSQL, vec![], false, true),
     ]
     .into_iter()
     .map(|(engine, samples, complete, unavailable)| {
@@ -52,7 +55,7 @@ pub fn statement_work_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
         };
         (
             CollectionDescription {
-                partition: culprit_core::telemetry::SourcePartition::Target,
+                partition: culprit_protocol::SourcePartition::Target,
                 target: culprit_model::DatabaseIdentity::server(engine, "db", "fixture.invalid", 5432, None).into(),
                 source: "statement-counter-capture".into(),
                 continuity: SourceContinuity::Unverified,
@@ -108,7 +111,7 @@ pub fn statement_outcome_evidence_cases() -> Vec<(CollectionDescription, Vec<Tel
         ))];
         let description = CollectionDescription {
             target: culprit_model::DatabaseIdentity::server(
-                culprit_core::engine_ids::MYSQL,
+                culprit_portable_roster::engine_ids::MYSQL,
                 database,
                 "fixture.invalid",
                 3306,
@@ -198,7 +201,7 @@ pub fn node_statement_work_evidence_cases() -> Vec<(CollectionDescription, Vec<T
             .collect::<Vec<_>>();
         let source = CollectionDescription {
             target: culprit_model::DatabaseIdentity::server(
-                culprit_core::engine_ids::YUGABYTE,
+                culprit_portable_roster::engine_ids::YUGABYTE,
                 "db",
                 "fixture.invalid",
                 5433,

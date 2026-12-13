@@ -1,9 +1,15 @@
 use super::fixture::Fixture;
 use culprit_core::analysis::performance_counters::PerformanceCounterEvidence;
+use culprit_model::{
+    native_counters::{CounterNature, CounterRatioIssue, CounterRatioKind, CounterUnit},
+    runtime_measurement::MeasurementValue,
+};
+use culprit_protocol::TelemetryStream;
 
-use culprit_core::{MeasurementScope, SourceState, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_model::{MeasurementScope, coverage::SourceState};
 use culprit_workspace::capture_fixtures::performance_counters::PerformanceCounterCase;
 use culprit_workspace::collected_resources;
 use culprit_workspace::reports::fixtures::ReportFixture;
@@ -34,7 +40,7 @@ async fn original_governor_counters_keep_native_group_pool_ids_without_database_
             for entry in governed {
                 let metadata = entry.resource_governor.as_ref().unwrap();
                 assert_eq!(entry.scope, MeasurementScope::Server);
-                assert_eq!(entry.reset, culprit_core::ResetMarker::Unknown);
+                assert_eq!(entry.reset, culprit_model::time::ResetMarker::Unknown);
                 assert_eq!(metadata.native_pool_id.as_deref(), if case == Case::Unmapped { None } else { Some("2") });
                 if metadata.kind == MssqlResourceGovernorCounterKind::WorkloadGroup {
                     assert_eq!(
@@ -109,8 +115,8 @@ async fn authentic_shared_counter_captures_use_the_pure_report_with_exact_native
                 observations: &rows,
                 read_complete: true,
             },
-            culprit_core::EngineAccess::admitted(
-                culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+            culprit_model::engine_access::EngineAccess::admitted(
+                culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
             ),
         )
         .unwrap();
@@ -122,12 +128,8 @@ async fn authentic_shared_counter_captures_use_the_pure_report_with_exact_native
         assert_eq!(analysis.report.native_source.as_ref(), Some(coverage));
         assert_eq!(analysis.report.read_complete, Some(true));
         assert!(
-            analysis
-                .report
-                .entries
-                .iter()
-                .all(|entry| entry.scope == MeasurementScope::Server
-                    && entry.reset == culprit_core::ResetMarker::Unknown)
+            analysis.report.entries.iter().all(|entry| entry.scope == MeasurementScope::Server
+                && entry.reset == culprit_model::time::ResetMarker::Unknown)
         );
         if case == PerformanceCounterCase::Exact {
             assert_eq!(
@@ -302,7 +304,7 @@ async fn selected_database_counter_captures_preserve_original_identity_partial_s
         assert!(analysis.report.ratios.is_none());
         assert!(analysis.report.entries.iter().all(|entry| entry.scope == MeasurementScope::Database
             && entry.native_instance.as_deref() == Some("shop")
-            && entry.reset == culprit_core::ResetMarker::Unknown));
+            && entry.reset == culprit_model::time::ResetMarker::Unknown));
         match case {
             Case::Denied => {
                 assert_eq!(analysis.report.source_state, Some(SourceState::Unavailable));
@@ -382,16 +384,16 @@ async fn original_common_counter_inputs_share_canonical_semantics_without_rates_
         for entry in detailed {
             assert_eq!(entry.native_object, "SQLServer:Access Methods");
             assert!(entry.native_instance.is_none());
-            assert_eq!(entry.scope, culprit_core::MeasurementScope::Server);
-            assert_eq!(entry.reset, culprit_core::ResetMarker::Unknown);
+            assert_eq!(entry.scope, culprit_model::MeasurementScope::Server);
+            assert_eq!(entry.reset, culprit_model::time::ResetMarker::Unknown);
             assert_eq!(entry.raw_value, if case == Case::MeasuredZero { "0" } else { "9007199254740993" });
             let unknown_type = case == Case::UnknownNativeType && entry.field == "detailed_forwarded_records";
             assert_eq!(
                 entry.explanation,
                 if unknown_type {
-                    culprit_core::t!("view.performance_counters.limit.native_type")
+                    culprit_model::t!("view.performance_counters.limit.native_type")
                 } else {
-                    culprit_core::t!("view.performance_counters.explain.access_methods")
+                    culprit_model::t!("view.performance_counters.explain.access_methods")
                 }
             );
             assert_eq!(
@@ -445,7 +447,7 @@ async fn original_common_counter_inputs_share_canonical_semantics_without_rates_
             assert!(
                 fraction
                     .explanation
-                    .contains(&culprit_core::t!("view.performance_counters.buffer_cache_ratio.explanation"))
+                    .contains(&culprit_model::t!("view.performance_counters.buffer_cache_ratio.explanation"))
             );
             let percent = fraction.metrics.iter().find(|metric| metric.key == "view.counter_ratios.metric.percent");
             assert_eq!(
@@ -466,7 +468,7 @@ async fn original_common_counter_inputs_share_canonical_semantics_without_rates_
                 assert_eq!(free.native_object, "SQLServer:Transactions");
                 assert_eq!(free.native_instance, None);
                 assert_eq!(free.raw_value, if case == Case::MeasuredZero { "0" } else { "9007199254740993" });
-                assert_eq!(free.explanation, culprit_core::t!("view.performance_counters.explain.common_tempdb"));
+                assert_eq!(free.explanation, culprit_model::t!("view.performance_counters.explain.common_tempdb"));
                 let page = report.entries.iter().find(|entry| entry.field == "common_page_reads").unwrap();
                 assert_eq!(
                     page.availability == culprit_core::PerformanceCounterAvailability::UnknownNativeType,

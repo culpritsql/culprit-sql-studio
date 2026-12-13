@@ -3,7 +3,7 @@ use super::localization::AppLang;
 use super::operation_error::{DesktopError, DesktopResult};
 use super::workspace::{LocalizedWorkspace, Ws, blocking_workspace};
 use crate::requests;
-use culprit_core::{Result, ResultSet};
+use culprit_model::{error::Result, interactive::ResultSet};
 use tauri::State;
 
 mod script;
@@ -92,9 +92,9 @@ pub(crate) async fn preview_table(
     requests: State<'_, PreviewRequests>,
     request_id: String,
     name: String,
-    options: culprit_core::TablePreviewOptions,
+    options: culprit_model::sql::TablePreviewOptions,
     asked_for: Option<bool>,
-) -> DesktopResult<culprit_core::TablePreview> {
+) -> DesktopResult<culprit_model::sql::TablePreview> {
     let LocalizedWorkspace { ws, language } = context;
     language
         .run_async(requests.0.run(window.label(), &request_id, ws.execution().preview_table(&name, &options)))
@@ -106,7 +106,7 @@ pub(crate) async fn preview_table(
 pub(crate) async fn prepare_editor_sql(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    engine: culprit_core::EngineId,
+    engine: culprit_model::EngineId,
     sql: String,
 ) -> Result<culprit_model::sql::PreparedEditorSql> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
@@ -142,23 +142,23 @@ pub(crate) async fn prepare_captured_query(
 pub(crate) fn render_preview_sql(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    engine: culprit_core::EngineId,
-    options: culprit_core::TablePreviewOptions,
+    engine: culprit_model::EngineId,
+    options: culprit_model::sql::TablePreviewOptions,
 ) -> Result<String> {
     lang.current().run(|| render_preview_in(ws.roster(), &engine, &options))
 }
 
 fn render_preview_in(
-    roster: &culprit_core::Roster,
-    engine: &culprit_core::EngineId,
-    options: &culprit_core::TablePreviewOptions,
+    roster: &culprit_model::Roster,
+    engine: &culprit_model::EngineId,
+    options: &culprit_model::sql::TablePreviewOptions,
 ) -> Result<String> {
-    culprit_core::sql::table_preview_sql_for_grammar(roster.require(engine)?.grammar(), options)
+    culprit_model::sql::table_preview_sql_for_grammar(roster.require(engine)?.grammar(), options)
 }
 
 /// Every check Culprit can run, so the app can say what it looked at and found fine.
 #[tauri::command]
-pub(crate) fn checks(ws: Ws<'_>, lang: AppLang<'_>) -> Vec<culprit_core::CheckInfo> {
+pub(crate) fn checks(ws: Ws<'_>, lang: AppLang<'_>) -> Vec<culprit_model::finding::CheckInfo> {
     lang.current().run(|| ws.checks())
 }
 /// What a statement does, for the question asked before it changes data on production. Pure; no connection.
@@ -166,10 +166,10 @@ pub(crate) fn checks(ws: Ws<'_>, lang: AppLang<'_>) -> Vec<culprit_core::CheckIn
 pub(crate) fn check_statement(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    engine: culprit_core::EngineId,
+    engine: culprit_model::EngineId,
     sql: String,
-) -> Result<culprit_core::sql::StatementCheck> {
-    lang.current().run(|| Ok(culprit_core::sql::check_for_grammar(&sql, ws.roster().require(&engine)?)))
+) -> Result<culprit_model::sql::StatementCheck> {
+    lang.current().run(|| Ok(culprit_model::sql::check_for_grammar(&sql, ws.roster().require(&engine)?)))
 }
 /// Lint migration or DDL SQL offline against the connection's latest saved snapshot (no database access).
 #[tauri::command]

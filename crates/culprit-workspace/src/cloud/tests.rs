@@ -1,10 +1,11 @@
 use super::*;
 use culprit_cloud::{Cloud, DiscoveryProvider, DiscoveryRequest, DiscoveryResult};
+use culprit_model::error::Result;
 use std::sync::{Arc, Mutex};
 
 fn connection(host: &str) -> CloudConnection {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap();
-    metadata(roster.require(&culprit_core::engine_ids::POSTGRES).unwrap(), "fixture", host, Some("fixture"))
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
+    metadata(roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap(), "fixture", host, Some("fixture"))
 }
 #[test]
 fn builtin_metric_registration_follows_compiled_capabilities_without_credentials_or_network() {
@@ -23,7 +24,7 @@ async fn disabled_azure_discovery_is_explicitly_unavailable_without_builtin_auth
     let workspace =
         crate::Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let error = workspace.connections().discover_azure(&[]).await.err().unwrap();
-    assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);
+    assert_eq!(error.code, culprit_model::error::ErrorCode::Unsupported);
 }
 #[cfg(not(feature = "auth-aws"))]
 #[tokio::test]
@@ -32,7 +33,7 @@ async fn disabled_aws_discovery_is_explicitly_unavailable_without_builtin_authen
     let workspace =
         crate::Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let error = workspace.connections().discover_aws(&[], &[]).await.err().unwrap();
-    assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);
+    assert_eq!(error.code, culprit_model::error::ErrorCode::Unsupported);
 }
 struct Discovery {
     cloud: Cloud,
@@ -70,7 +71,7 @@ fn revoked_cloud_read_cannot_replace_the_cache() {
         .add(crate::NewConnection {
             name: "orders".into(),
             input: "postgres://reader@fixture.example.test/orders".into(),
-            auth: Some(culprit_core::AuthKind::NONE),
+            auth: Some(culprit_model::AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();

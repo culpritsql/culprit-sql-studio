@@ -1,6 +1,7 @@
 //! Private source-session proof and a public numerical projection. Neither is a native-cost approval.
-use crate::Result;
-use crate::telemetry::{CollectionDescription, DeliveryProblem, digest};
+use crate::telemetry::CollectionDescription;
+use culprit_model::error::Result;
+use culprit_model::{error_detail::DeliveryProblem, plan::digest};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -17,7 +18,7 @@ pub use culprit_mssql::resources::session_read::{
 pub type MssqlSessionReadWork =
     culprit_mssql::resources::session_read::MssqlSessionReadWork<MssqlQualificationReadWork>;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[serde(tag = "profile", content = "observation", rename_all = "kebab-case")]
 #[ts(export)]
 pub enum NativeSessionReadWork {

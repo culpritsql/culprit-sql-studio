@@ -10,7 +10,7 @@ use culprit_model::locate_error;
 pub fn page_waits_in(
     capture: &EvidenceCapture,
     activity: Option<&EvidenceCapture>,
-    roster: &crate::Roster,
+    roster: &culprit_model::Roster,
 ) -> Result<CollectedPageWaitAnalysis> {
     page_waits_impl(capture, activity, roster)
 }
@@ -18,7 +18,7 @@ pub fn page_waits_in(
 fn page_waits_impl(
     capture: &EvidenceCapture,
     activity: Option<&EvidenceCapture>,
-    roster: &crate::Roster,
+    roster: &culprit_model::Roster,
 ) -> Result<CollectedPageWaitAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets))?;
     if let SourceObservation::Snapshot {
@@ -84,13 +84,14 @@ fn page_waits_impl(
         if let Some(evidence) = participation {
             evidence.validate()?;
         }
-        super::super::admit_captures_in(std::iter::once(capture).chain(activity), roster)?;
+        culprit_evidence::original_projection::admit_captures_in(std::iter::once(capture).chain(activity), roster)?;
     }
-    let engine = crate::EngineAccess::admitted(roster.require(&capture.source().target.engine())?);
+    let engine =
+        culprit_model::engine_access::EngineAccess::admitted(roster.require(&capture.source().target.engine())?);
     let report = culprit_core::analysis::page_waits::explain(&observations, Some(&source), participation, engine)?;
     Ok(CollectedPageWaitAnalysis {
-        context: crate::retained_synthesis::collected_context::from_capture(capture),
-        activity_context: activity.map(crate::retained_synthesis::collected_context::from_capture),
+        context: culprit_evidence::original_projection::context::from_capture(capture),
+        activity_context: activity.map(culprit_evidence::original_projection::context::from_capture),
         report,
     })
 }

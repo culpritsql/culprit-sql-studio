@@ -1,13 +1,16 @@
 //! Only a closed two-capture owner may present a retained closure as bound to its original participant.
+
 use crate::presentation::mask::{IdentityMasker, mask_activity_key, project_report_text};
 use crate::{LocalActivityRead, LocalBlockingAnalysis};
-use culprit_core::Result;
 use culprit_core::{
     MetadataQueueReport,
     blocking::{BlockNode, BlockingChain, LockWait, MetadataQueueResource},
     telemetry::*,
 };
+use culprit_model::error::Result;
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
+use culprit_model::{error_detail::DeliveryProblem, plan::digest};
+use culprit_protocol::{ActivityWaitOwner, BlockingObservation};
 use serde_json::{Value, json};
 
 use super::ENTRY_LIMIT;
@@ -128,7 +131,7 @@ fn redacted_metadata_queue(report: &MetadataQueueReport, policy: SqlDisclosure, 
         .candidates
         .iter()
         .map(|candidate| {
-            let mask_actor = |actor: &culprit_core::blocking::MetadataQueueCandidateActor| {
+            let mask_actor = |actor: &culprit_model::blocking::MetadataQueueCandidateActor| {
                 json!({
                     "actor": mask_activity_key(&actor.actor, policy, masker),
                     "modes": actor.modes,

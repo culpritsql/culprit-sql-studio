@@ -1,15 +1,20 @@
 //! Bind settled Postgres operations and owner-native plans at provider registration.
 #[cfg(test)]
 impl PostgresBinding {
-    pub(crate) fn new(spec: &culprit_core::ConnectionSpec) -> Result<Self> {
+    pub(crate) fn new(spec: &culprit_protocol::connection::ConnectionSpec) -> Result<Self> {
         PostgresProvider::new(spec).map(Self)
     }
 }
-use culprit_core::{
-    ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, SessionAction, SessionActionOutcome,
-    SessionActionTarget, SnapshotAcquisition, SnapshotOptions, facts::postgres::bind_plan,
+use culprit_core::{LiveState, Provider, SnapshotAcquisition, facts::postgres::bind_plan};
+use culprit_model::{
+    ServerInfo, SessionAction,
+    error::Result,
+    interactive::{ExplainMode, ResultSet},
+    snapshot_options::SnapshotOptions,
 };
+use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_postgres_provider::{PostgresProvider, component_version};
+use culprit_protocol::{SessionActionOutcome, SessionActionTarget};
 
 pub(crate) struct PostgresBinding(pub(super) PostgresProvider);
 
@@ -24,15 +29,15 @@ impl Provider for PostgresBinding {
         Some(self)
     }
 
-    fn source_shutdown(&self) -> culprit_core::telemetry::SourceShutdown {
+    fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
         self.0.source_shutdown()
     }
 
-    fn collector_version(&self) -> culprit_core::ComponentVersion {
+    fn collector_version(&self) -> culprit_model::ComponentVersion {
         component_version()
     }
 
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         self.0.engine()
     }
 
@@ -66,15 +71,15 @@ impl Provider for PostgresBinding {
     async fn deadlocks_in(
         &self,
         since_hours: f64,
-        _engine: culprit_core::EngineAccess,
-    ) -> Result<culprit_core::DeadlockReport> {
+        _engine: culprit_model::engine_access::EngineAccess,
+    ) -> Result<culprit_model::deadlock::DeadlockReport> {
         self.0.deadlocks(since_hours).await
     }
 
     async fn recorded_changes_in(
         &self,
         since: &str,
-        _engine: culprit_core::EngineAccess,
+        _engine: culprit_model::engine_access::EngineAccess,
     ) -> Result<Vec<culprit_core::ChangeEvent>> {
         self.0
             .recorded_changes(since)
@@ -86,7 +91,7 @@ impl Provider for PostgresBinding {
         self.0.wait_sample(seconds).await.map(culprit_core::waits::bind_wait_sample)
     }
 
-    async fn explain_recorded(&self, statement: culprit_core::RecordedStatement<'_>) -> Result<Plan> {
+    async fn explain_recorded(&self, statement: culprit_protocol::RecordedStatement<'_>) -> Result<Plan> {
         bind_plan(self.0.explain_recorded(statement).await?)
     }
 
@@ -109,7 +114,7 @@ impl Provider for PostgresBinding {
                 }
                 Err(error) => {
                     let base = progress.note.take().unwrap_or_default();
-                    let failed = culprit_core::t!("provider.postgres.progress.plan_failed", error = &error.message);
+                    let failed = culprit_model::t!("provider.postgres.progress.plan_failed", error = &error.message);
                     progress.note = Some(format!("{base} {failed}").trim().to_string());
                 }
             }
@@ -148,9 +153,9 @@ impl culprit_core::TelemetryProvider for PostgresBinding {
             TelemetryRequest::Profiled { request, profile } => {
                 let policy = profile
                     .builtin_policy()
-                    .ok_or_else(|| culprit_core::telemetry::CollectionStop::SourceChanged.error())?;
+                    .ok_or_else(|| culprit_model::error_detail::CollectionStop::SourceChanged.error())?;
                 if !builtin_safety::verify(policy)? {
-                    return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error());
+                    return Err(culprit_model::error_detail::CollectionStop::SourceChanged.error());
                 }
                 telemetry::safety_source(&self.0, request, profile)
             }

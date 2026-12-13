@@ -1,10 +1,10 @@
-use super::{
-    LogRateGovernanceReason, NativeWaitMeaning, QueryWaitSemantics, WaitCaptureCoverage, WaitCaptureState, WaitClass,
-    WaitDisposition, WaitMechanism,
-};
 use crate::telemetry::WaitCounterBinding;
-use crate::telemetry::{QueryHistoryDescription, WaitCounterObservation};
 use culprit_model::TelemetryInterval;
+use culprit_model::waits::{LogRateGovernanceReason, WaitClass, WaitMechanism};
+use culprit_protocol::wait_semantics::{
+    NativeWaitMeaning, QueryWaitSemantics, WaitCaptureCoverage, WaitCaptureState, WaitDisposition,
+};
+use culprit_protocol::{QueryHistoryDescription, wait_semantics::WaitCounterObservation};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[test]
@@ -32,7 +32,7 @@ fn enabled_capture_requires_a_dictionary_but_never_establishes_read_completeness
     }
     let mut source = QueryHistoryDescription {
         acquisition_owner: None,
-        population_binding: crate::telemetry::QueryHistoryPopulationBinding::Unknown,
+        population_binding: culprit_protocol::QueryHistoryPopulationBinding::Unknown,
         population_catalog: None,
         interval: TelemetryInterval {
             native_id: "interval".into(),
@@ -74,7 +74,8 @@ fn native_log_governance_mechanisms_are_source_owned_and_every_class_has_a_disti
     ];
     for engine in roster.engines().map(|owner| owner.id()) {
         for (name, reason) in names.iter().zip(LogRateGovernanceReason::ALL) {
-            let expected = (engine == crate::engine_ids::MSSQL).then_some(WaitMechanism::LogRateGovernance(*reason));
+            let expected = (engine == culprit_portable_roster::engine_ids::MSSQL)
+                .then_some(WaitMechanism::LogRateGovernance(*reason));
             assert_eq!(crate::engines::native_spec_for_id(&engine).native_wait_mechanism(name), expected);
         }
         assert_eq!(crate::engines::native_spec_for_id(&engine).native_wait_mechanism("RBIO_RG_FUTURE_COMPONENT"), None);
@@ -88,24 +89,26 @@ fn a_wait_counter_cannot_claim_another_native_mechanism_or_engine() {
     let mut row = WaitCounterObservation {
         source: crate::source_id::WAITS.into(),
         wait_type: "RBIO_RG_STORAGE".into(),
-        mechanism: crate::engines::native_spec_for_id(&crate::engine_ids::MSSQL)
+        mechanism: crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::MSSQL)
             .native_wait_mechanism("RBIO_RG_STORAGE"),
-        scope: crate::MeasurementScope::Database,
-        reset: crate::ResetMarker::Unknown,
+        scope: culprit_model::MeasurementScope::Database,
+        reset: culprit_model::time::ResetMarker::Unknown,
         waiting_tasks_count: "9007199254740993".into(),
         wait_time_ms: "18446744073709551615".into(),
         signal_wait_time_ms: "0".into(),
         max_wait_time_ms: "0".into(),
     };
-    assert!(row.is_valid_for(crate::engine_ids::MSSQL));
-    for engine in roster.engines().map(|owner| owner.id()).filter(|engine| *engine != crate::engine_ids::MSSQL) {
+    assert!(row.is_valid_for(culprit_portable_roster::engine_ids::MSSQL));
+    for engine in
+        roster.engines().map(|owner| owner.id()).filter(|engine| *engine != culprit_portable_roster::engine_ids::MSSQL)
+    {
         assert!(!row.is_valid_for(engine));
     }
     row.mechanism = None;
-    assert!(!row.is_valid_for(crate::engine_ids::MSSQL));
-    row.mechanism =
-        crate::engines::native_spec_for_id(&crate::engine_ids::MSSQL).native_wait_mechanism("RBIO_RG_REPLICA");
-    assert!(!row.is_valid_for(crate::engine_ids::MSSQL));
+    assert!(!row.is_valid_for(culprit_portable_roster::engine_ids::MSSQL));
+    row.mechanism = crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::MSSQL)
+        .native_wait_mechanism("RBIO_RG_REPLICA");
+    assert!(!row.is_valid_for(culprit_portable_roster::engine_ids::MSSQL));
 }
 
 #[test]
@@ -115,7 +118,7 @@ fn client_result_output_has_one_native_mapping_and_keeps_the_shared_network_clas
     assert_eq!(mechanism.class(), WaitClass::Network);
     assert_eq!(serde_json::to_value(mechanism).unwrap(), serde_json::json!({"kind":"client-result-output"}));
     for engine in roster.engines().map(|owner| owner.id()) {
-        let expected = (engine == crate::engine_ids::MSSQL).then_some(mechanism);
+        let expected = (engine == culprit_portable_roster::engine_ids::MSSQL).then_some(mechanism);
         assert_eq!(
             crate::engines::native_spec_for_id(&engine).native_wait_mechanism("ASYNC_NETWORK_IO"),
             expected,
@@ -137,23 +140,23 @@ fn a_historical_output_wait_counter_keeps_exact_native_counts_without_current_pa
         source: crate::source_id::WAITS.into(),
         wait_type: "ASYNC_NETWORK_IO".into(),
         mechanism: Some(WaitMechanism::ClientResultOutput),
-        scope: crate::MeasurementScope::Server,
-        reset: crate::ResetMarker::Unknown,
+        scope: culprit_model::MeasurementScope::Server,
+        reset: culprit_model::time::ResetMarker::Unknown,
         waiting_tasks_count: "9007199254740993".into(),
         wait_time_ms: "18446744073709551615".into(),
         signal_wait_time_ms: "0".into(),
         max_wait_time_ms: "0".into(),
     };
-    assert!(row.is_valid_for(crate::engine_ids::MSSQL));
+    assert!(row.is_valid_for(culprit_portable_roster::engine_ids::MSSQL));
     let restored: WaitCounterObservation = serde_json::from_slice(&serde_json::to_vec(&row).unwrap()).unwrap();
     assert_eq!(restored, row);
     assert_eq!(restored.waiting_tasks_count, "9007199254740993");
     assert_eq!(restored.wait_time_ms, "18446744073709551615");
-    assert_eq!(restored.reset, crate::ResetMarker::Unknown);
+    assert_eq!(restored.reset, culprit_model::time::ResetMarker::Unknown);
     row.mechanism = None;
-    assert!(!row.is_valid_for(crate::engine_ids::MSSQL));
+    assert!(!row.is_valid_for(culprit_portable_roster::engine_ids::MSSQL));
     row.mechanism = Some(WaitMechanism::LogRateGovernance(LogRateGovernanceReason::ReplicaLogApply));
-    assert!(!row.is_valid_for(crate::engine_ids::MSSQL));
+    assert!(!row.is_valid_for(culprit_portable_roster::engine_ids::MSSQL));
 }
 
 #[test]
@@ -162,8 +165,8 @@ fn wait_counter_observation_rejects_malformed_counts_and_invalid_reset_markers()
         mechanism: None,
         source: crate::source_id::WAITS.into(),
         wait_type: "WRITELOG".into(),
-        scope: crate::MeasurementScope::Database,
-        reset: crate::ResetMarker::Unknown,
+        scope: culprit_model::MeasurementScope::Database,
+        reset: culprit_model::time::ResetMarker::Unknown,
         waiting_tasks_count: "0".into(),
         wait_time_ms: "1".into(),
         signal_wait_time_ms: "0".into(),
@@ -176,6 +179,6 @@ fn wait_counter_observation_rejects_malformed_counts_and_invalid_reset_markers()
         assert!(!invalid.is_valid(), "{bad}");
     }
     let mut invalid_reset = valid_wire;
-    invalid_reset.reset = crate::ResetMarker::At("unknown-time".into());
+    invalid_reset.reset = culprit_model::time::ResetMarker::At("unknown-time".into());
     assert!(!invalid_reset.is_valid());
 }

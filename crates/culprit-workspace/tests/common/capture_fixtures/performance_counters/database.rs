@@ -1,12 +1,20 @@
 //! One exact original population, shared by SDK and both physical warehouse codecs.
 use super::{
-    CollectionDescription, MeasurementScope, MeasurementValue, NativeCounterSample, NativeCounterSet, NativeIdentity,
-    PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE_PROPERTY, PERFORMANCE_COUNTER_ROWS_PROPERTY,
-    ResetMarker, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation,
-    SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, digest,
+    CollectionDescription, MeasurementScope, PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE_PROPERTY,
+    PERFORMANCE_COUNTER_ROWS_PROPERTY, ResetMarker, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+    TelemetryRecord,
 };
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::{DATABASE_PERFORMANCE_COUNTER_PROFILE, DATABASE_PERFORMANCE_NAME_PROPERTY};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    native_counters::{NativeCounterSample, NativeCounterSet},
+    plan::digest,
+    runtime_measurement::MeasurementValue,
+    time::SourceContinuity,
+};
+use culprit_protocol::SourcePartition;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DatabasePerformanceCounterCase {
     Exact,
@@ -76,7 +84,7 @@ pub fn database_performance_counter_evidence(
     let count = records.len() as u32;
     let source = CollectionDescription {
         target: culprit_model::DatabaseIdentity::server(
-            culprit_core::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             "shop",
             "fixture.invalid",
             1433,
@@ -85,7 +93,7 @@ pub fn database_performance_counter_evidence(
         .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: culprit_core::engine_ids::MSSQL,
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("private-machine-canary"),
                 native: NativeIdentity::new("private-member-canary"),

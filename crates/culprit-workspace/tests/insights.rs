@@ -3,24 +3,28 @@
 //! how to fix it, on every engine.
 
 use crate::fixture_admission::parse_plan_fixture as parse_plan;
-use culprit_core::engine_ids;
-use culprit_core::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
-use culprit_core::{EngineId, Severity};
+use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
+use culprit_model::{EngineId, Severity};
 use culprit_plans::insights::PlanInsight;
+use culprit_portable_roster::engine_ids;
 
-fn load(name: &str) -> culprit_core::Plan {
+fn load(name: &str) -> culprit_portable_roster::BuiltinPlan {
     load_from("tests/insights", name)
 }
 
-fn load_from(dir: &str, name: &str) -> culprit_core::Plan {
+fn load_from(dir: &str, name: &str) -> culprit_portable_roster::BuiltinPlan {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(dir).join(name);
     parse_plan(&std::fs::read_to_string(&path).unwrap()).unwrap_or_else(|e| panic!("{name}: {}", e.message))
 }
 
 /// What the app adds to a PostgreSQL estimate from `pg_class.reltuples` (culprit-postgres-provider `tables::fill`): the table's
 /// size on every scan of it, and the rows a sequential scan reads.
-fn with_table_size(mut plan: culprit_core::Plan, table: &str, rows: f64) -> culprit_core::Plan {
-    fn apply(n: &mut culprit_core::PlanNode, table: &str, rows: f64) {
+fn with_table_size(
+    mut plan: culprit_portable_roster::BuiltinPlan,
+    table: &str,
+    rows: f64,
+) -> culprit_portable_roster::BuiltinPlan {
+    fn apply(n: &mut culprit_model::plan::PlanNode, table: &str, rows: f64) {
         if n.object.as_deref() == Some(table) {
             n.table_rows = Some(rows);
             if n.op.contains("Seq Scan") && n.rows_read.is_none() && n.act_rows.is_none() {
@@ -37,7 +41,7 @@ fn with_table_size(mut plan: culprit_core::Plan, table: &str, rows: f64) -> culp
     plan
 }
 
-fn rules_of(plan: &culprit_core::Plan) -> Vec<String> {
+fn rules_of(plan: &culprit_portable_roster::BuiltinPlan) -> Vec<String> {
     culprit_core::analysis::plan_presentation::insights_in(
         culprit_core::analysis::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(plan)),
     )
@@ -151,11 +155,11 @@ fn sql_server_shapes() {
         "the saved 3ms native wait is below the existing admission-delay threshold, not a 3s incident"
     );
     let reservation = find("mssql-grant.sqlplan", "memory-grant");
-    assert_eq!(reservation.fix, culprit_core::t!("insight.memory_grant.oversized.fix"));
+    assert_eq!(reservation.fix, culprit_model::t!("insight.memory_grant.oversized.fix"));
     assert!(
         reservation
             .detail
-            .contains(&culprit_core::t!("insight.memory_grant.oversized.warned", warning = "Excessive Grant"))
+            .contains(&culprit_model::t!("insight.memory_grant.oversized.warned", warning = "Excessive Grant"))
     );
     let loops = find("mssql-loops.sqlplan", "nested-loops");
     assert!(loops.fix.contains("forces a loop join"), "{}", loops.fix);
@@ -172,7 +176,7 @@ fn sql_server_shapes() {
 #[test]
 fn native_grant_increase_is_statement_context_without_replacing_the_spilling_operators_allocation() {
     let plan = load("mssql-sort-spill.sqlplan");
-    assert_eq!(plan.kind, culprit_core::PlanKind::Actual);
+    assert_eq!(plan.kind, culprit_model::plan::PlanKind::Actual);
     assert_eq!(plan.facts().memory_requested_kb, Some(3232.0));
     assert_eq!(plan.facts().memory_granted_kb, Some(7328.0));
     assert_eq!(plan.facts().memory_grant_warning.as_deref(), Some("Grant Increase"));
@@ -184,12 +188,12 @@ fn native_grant_increase_is_statement_context_without_replacing_the_spilling_ope
     .into_iter()
     .find(|insight| insight.rule.as_str() == "spill")
     .unwrap();
-    assert!(spill.detail.contains(&culprit_core::t!(
+    assert!(spill.detail.contains(&culprit_model::t!(
         "insight.spill.tempdb.grant.above",
-        requested = culprit_core::format::bytes(3232.0 * 1024.0),
-        granted = culprit_core::format::bytes(7328.0 * 1024.0)
+        requested = culprit_model::format::bytes(3232.0 * 1024.0),
+        granted = culprit_model::format::bytes(7328.0 * 1024.0)
     )));
-    assert!(spill.detail.contains(&culprit_core::t!("insight.spill.tempdb.grant.scope")));
+    assert!(spill.detail.contains(&culprit_model::t!("insight.spill.tempdb.grant.scope")));
     let operator = plan.nodes().into_iter().find(|node| spill.nodes.contains(&node.id)).unwrap();
     assert_eq!(operator.runtime.as_ref().and_then(|runtime| runtime.spill_pages), Some(696.0));
     assert!(spill.fix_sql.is_none());

@@ -3,6 +3,8 @@ use culprit_core::telemetry::*;
 use culprit_evidence::analytical::test_support::retained::Fault;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_model::ErrorDetail;
+use culprit_model::{error_detail::DeliveryProblem, identity::NativeIdentity};
+use culprit_protocol::QueryHistoryPopulationBinding;
 use std::sync::atomic::Ordering;
 
 fn foreign_population_binding(empty: bool) -> Recovery {

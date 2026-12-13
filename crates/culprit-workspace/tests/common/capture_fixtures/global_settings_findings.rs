@@ -1,12 +1,17 @@
 //! Controlled original SHOW/global settings facts; canonical readers still supply all original proof.
 use super::{
-    CollectionDescription, CollectionTarget, MARIADB_SERVER_UID_NAMESPACE, NativeIdentity, NativeReadContext,
-    NativeSettingsContext, NativeSettingsFormat, SettingNature, SettingObservation, SharedResourceIdentity,
-    SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, digest,
+    CollectionDescription, MARIADB_SERVER_UID_NAMESPACE, NativeSettingsContext, NativeSettingsFormat, SettingNature,
+    SettingObservation, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
 use culprit_model::{DatabaseIdentity, MeasurementScope};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    plan::digest,
+    time::SourceContinuity,
+};
 use culprit_mysql_knowledge::{reads::Flavor, settings::GlobalVariableReading};
+use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GlobalSettingsFindingCase {
     Disabled,
@@ -45,9 +50,14 @@ pub fn global_settings_finding_evidence(
         SettingObservation::from_mysql_global_variable(GlobalVariableReading::new(flavor, name, value).unwrap())
             .unwrap()
     };
-    let target: CollectionTarget =
-        DatabaseIdentity::server(culprit_core::engine_ids::MYSQL, "native-settings", "fixture.invalid", 3306, None)
-            .into();
+    let target: CollectionTarget = DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::MYSQL,
+        "native-settings",
+        "fixture.invalid",
+        3306,
+        None,
+    )
+    .into();
     let mut records = vec![];
     if case != GlobalSettingsFindingCase::Empty {
         let mut setting = observed_setting(
@@ -86,14 +96,14 @@ pub fn global_settings_finding_evidence(
     }
     let member = match format {
         NativeSettingsFormat::MysqlGlobalVariables => SharedResourceIdentity {
-            engine: culprit_core::engine_ids::MYSQL,
+            engine: culprit_portable_roster::engine_ids::MYSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("mysql-server")
                 .qualified("server_uuid", "f54a461c-0001-4000-8000-000000000001"),
             native: NativeIdentity::new("f54a461c-0001-4000-8000-000000000001"),
         },
         NativeSettingsFormat::MariaDbGlobalVariables => SharedResourceIdentity {
-            engine: culprit_core::engine_ids::MYSQL,
+            engine: culprit_portable_roster::engine_ids::MYSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new(MARIADB_SERVER_UID_NAMESPACE),
             native: NativeIdentity::new("q83hHHfky00d9QAi5bwmy+JVlfE="),

@@ -1,9 +1,11 @@
 //! An explicit source question pays one held bounded acquisition; ordinary Activity never calls this reader.
+
 use super::*;
 #[cfg(test)]
 use culprit_core::read_adapter::FrozenObservation;
 use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, SourceProfileGuard, bind_postgres_transaction};
 use culprit_core::telemetry::PostgresQuestion;
+use culprit_model::{ActivityKey, error::Result, identity::NativeIdentity};
 #[cfg(test)]
 use culprit_postgres_provider::capture::FocusedReader;
 use culprit_postgres_provider::capture::TransactionRequest;
@@ -52,7 +54,7 @@ fn question(request: &CollectionRequest) -> Result<(&SourceReadFocus, &SourceRea
         return Err(invalid());
     };
     if focus.question != SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata)
-        || focus.target.engine() != culprit_core::engine_ids::POSTGRES
+        || focus.target.engine() != culprit_portable_roster::engine_ids::POSTGRES
         || !execution.accepts_question(focus.question)
         || !execution.matches_target(&focus.target)
     {
@@ -93,7 +95,7 @@ async fn capture_with_grammar<R: NativeRead>(
     host: &str,
     port: u16,
     request: &CollectionRequest,
-    grammar: &culprit_core::dialect::GrammarProfile,
+    grammar: &culprit_model::dialect::grammar::GrammarProfile,
 ) -> Result<FrozenObservation> {
     let (focus, execution) = question(request)?;
     let (key, statement) = participant(focus)?;

@@ -1,4 +1,11 @@
 use super::*;
+use culprit_model::{
+    MeasurementScope,
+    identity::NativeIdentity,
+    native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
+    plan::digest,
+};
+use culprit_protocol::SourcePartition;
 
 fn status(second: u32, count: u64, age: Option<u64>, instance: &str) -> Frame {
     const SOURCE: &str = "global-status";
@@ -24,7 +31,7 @@ fn status(second: u32, count: u64, age: Option<u64>, instance: &str) -> Frame {
         })
         .collect();
     let mut header =
-        source(culprit_core::engine_ids::MYSQL, "mysql-global-status", SOURCE, second, records.len() as u32);
+        source(culprit_portable_roster::engine_ids::MYSQL, "mysql-global-status", SOURCE, second, records.len() as u32);
     header.partition = SourcePartition::Target;
     header.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
         dataset: SnapshotDataset::Operational,

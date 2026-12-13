@@ -1,9 +1,8 @@
 //! Native counter intervals are independent context, never execution attribution or continuous role proof.
-use super::{
-    CommitPipelineCounterKind, Deserialize, DiagnosticCaptureRef, DiagnosticEvidenceRef, MeasurementValue,
-    NativeIdentity, Serialize, TS,
-};
-use crate::{MeasurementScope, ResetMarker};
+use super::{CommitPipelineCounterKind, Deserialize, Serialize, TS};
+use culprit_model::{MeasurementScope, time::ResetMarker};
+use culprit_model::{identity::NativeIdentity, runtime_measurement::MeasurementValue};
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]

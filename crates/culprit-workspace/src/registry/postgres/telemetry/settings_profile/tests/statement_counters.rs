@@ -1,6 +1,20 @@
 //! The counter route reuses its sibling Settings test's SAME held streaming reader and guard.
+
 use super::*;
+use culprit_model::{
+    CaptureIdentity,
+    error::ErrorCode,
+    error_detail::CollectionStop,
+    plan::{DefinitionPayload, PayloadUnavailable},
+    runtime_measurement::{MeasurementValue, RuntimeMetricKey},
+    time::canonical_time,
+    workload::StatementOrigin,
+};
 use culprit_postgres_provider::capture::{definition_budget, statement_budget};
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, StatementCounterSample, TelemetryRange,
+    TelemetryStream,
+};
 
 const POINT: &str = "2026-11-15T10:00:00.015001Z";
 const ENTRY: &str = "2026-11-13T05:00:00.000001Z";
@@ -125,10 +139,10 @@ async fn same_held_counter_reader_uses_six_charges_exact_native_entries_and_no_t
         let native = completed.observation.snapshot_acquisition_context().unwrap();
         assert_eq!(native.partition, completed.partition);
         assert_eq!(native.database_writable, Some(writable));
-        assert_eq!(counter(&rows[0]).reset, culprit_core::ResetMarker::At(canonical_time(ENTRY).unwrap()));
+        assert_eq!(counter(&rows[0]).reset, culprit_model::time::ResetMarker::At(canonical_time(ENTRY).unwrap()));
         assert_eq!(
             counter(&rows[0]).distributions[0].extrema_reset,
-            culprit_core::ResetMarker::At(canonical_time(EXTREMA).unwrap())
+            culprit_model::time::ResetMarker::At(canonical_time(EXTREMA).unwrap())
         );
         assert_ne!(
             counter(&rows[0]).identity,

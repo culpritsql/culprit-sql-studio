@@ -1,16 +1,17 @@
 use super::{
     CollectionDescription, MeasurementValue, NativeQueryIdentity, NativeReadContext, RuntimeMetricKey,
     SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceObservation, SourcePartition,
-    StateSourceCoverage, StatementCounter, StatementCounterSample, StatementCounterSnapshot,
+    StateSourceCoverage, StatementCounterSnapshot,
 };
 use crate::telemetry::StatementCounterEvidence as _;
 use crate::telemetry::{
     ExportedRecord, PagedSnapshotDescription, SnapshotCaptureHeader, SourceCompletion, StateSnapshotDescription,
     TelemetryRecord,
 };
-use crate::{DatabaseIdentity, MeasurementScope, ResetMarker, SourceState};
 use culprit_model::runtime_measurement::RuntimeMetricUnit;
 use culprit_model::{CaptureIdentity, NativeIdentity, SourceContinuity};
+use culprit_model::{MeasurementScope, coverage::SourceState, identity::DatabaseIdentity, time::ResetMarker};
+use culprit_protocol::{StatementCounter, StatementCounterSample};
 
 fn sample(errors: Option<&str>, warnings: Option<&str>) -> StatementCounterSample {
     let mut totals = vec![StatementCounter {
@@ -46,7 +47,7 @@ fn snapshot(sample: StatementCounterSample) -> StatementCounterSnapshot {
         source: "native-counters".into(),
         context: Some(Box::new(NativeReadContext {
             target: DatabaseIdentity::server(
-                crate::engine_ids::MYSQL,
+                culprit_portable_roster::engine_ids::MYSQL,
                 "private-schema-canary",
                 "private-route-canary.invalid",
                 3306,
@@ -157,7 +158,7 @@ fn typed_node_membership_survives_opaque_sharing_without_reparsing_private_nativ
     let mut input = snapshot(point);
     let context = input.context.as_mut().unwrap();
     context.target = DatabaseIdentity::server(
-        crate::engine_ids::YUGABYTE,
+        culprit_portable_roster::engine_ids::YUGABYTE,
         "private-database-canary",
         "private-route-canary.invalid",
         5433,
@@ -214,7 +215,9 @@ fn export_admission_requires_the_original_typed_member_and_native_point_bounds()
     point.member = culprit_yugabyte_knowledge::statements::node_member("0123456789abcdef0123456789abcdef");
     let mut input = snapshot(point);
     let context = input.context.as_mut().unwrap();
-    context.target = DatabaseIdentity::server(crate::engine_ids::YUGABYTE, "app", "fixture.invalid", 5433, None).into();
+    context.target =
+        DatabaseIdentity::server(culprit_portable_roster::engine_ids::YUGABYTE, "app", "fixture.invalid", 5433, None)
+            .into();
     context.partition = SourcePartition::InstanceLocal {
         member: culprit_yugabyte_knowledge::statements::node_member("0123456789abcdef0123456789abcdef"),
         epoch: Some("native-process".into()),
@@ -373,7 +376,7 @@ fn acquired_counter_rows_use_their_native_member_clock_and_preserve_actual_read_
     let context = input.context.as_mut().unwrap();
     context.partition = SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
-            engine: crate::engine_ids::MYSQL,
+            engine: culprit_portable_roster::engine_ids::MYSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("native-owner"),
             native: NativeIdentity::new("instance"),

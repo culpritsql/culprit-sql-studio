@@ -1,6 +1,7 @@
-use crate::{CheckStatus, PostureSnapshot, SnapshotDraft as Snapshot};
+use crate::SnapshotDraft as Snapshot;
 use culprit_model::finding::Category;
 use culprit_model::{Environment, Severity};
+use culprit_model::{check_evidence::CheckStatus, posture::PostureSnapshot};
 
 fn demo_mssql_snapshot() -> Snapshot {
     serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.json")).unwrap()

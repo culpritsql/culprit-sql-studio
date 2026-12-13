@@ -8,6 +8,14 @@ use crate::collector::delivery::sink::DeliveryAttempt;
 use crate::collector::delivery::sink::VerificationBudget;
 use crate::collector::delivery::sink::verify;
 use crate::collector::delivery::{recovery::RecoveryStore, sink::TelemetrySink};
+use culprit_model::{
+    error_detail::{CollectionStop, OutboxProblem},
+    plan::digest,
+};
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, DiagnosticEvidenceRef, OutboxCaptureState, OutboxLimits,
+    SourceShutdown, TelemetryStream,
+};
 
 use culprit_evidence::analytical::catalog::PhysicalCatalog;
 use culprit_evidence::analytical::evidence::EvidenceFamily;

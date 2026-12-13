@@ -1,14 +1,18 @@
 //! Synthetic source-task accounting for metadata replay; no SQL is sent or native cost qualified.
-use culprit_core::telemetry::{ReadMetricsRecorder, ReadProgress, ReadTaskOutcome, ReadWorkMetrics};
+use culprit_core::telemetry::ReadWorkMetrics;
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::plan::digest;
+use culprit_read::{ReadMetricsRecorder, ReadProgress, ReadTaskOutcome};
 use std::{sync::atomic::Ordering, time::Duration};
 
 pub const SOURCE_OVERHEAD_QUERY_COUNT: u32 = 100;
 
 pub fn source_overhead_read_metrics() -> ReadWorkMetrics {
     let recorder = ReadMetricsRecorder::with_grammar(
-        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::POSTGRES).unwrap().grammar(),
+        culprit_portable_roster::builtin_roster()
+            .require(&culprit_portable_roster::engine_ids::POSTGRES)
+            .unwrap()
+            .grammar(),
     );
     let progress = ReadProgress::default();
     progress.rows.store(u64::MAX, Ordering::Relaxed);
@@ -29,10 +33,15 @@ pub fn source_overhead_read_metrics() -> ReadWorkMetrics {
 pub fn native_source_overhead_read_metrics() -> ReadWorkMetrics {
     use culprit_core::telemetry::*;
     use culprit_model::DatabaseIdentity;
+    use culprit_model::{
+        NativeActivityIdentity,
+        identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    };
+    use culprit_protocol::{NativeReadContext, SourcePartition};
     let mut metrics = source_overhead_read_metrics();
     let context = NativeReadContext {
         target: DatabaseIdentity::server(
-            culprit_core::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             "native-cost-reader-db-canary",
             "native-cost-reader-host-canary.invalid",
             1433,
@@ -41,7 +50,7 @@ pub fn native_source_overhead_read_metrics() -> ReadWorkMetrics {
         .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: culprit_core::engine_ids::MSSQL,
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("native-cost-reader-machine-canary"),
                 native: NativeIdentity::new("native-cost-reader-instance-canary"),
@@ -108,6 +117,10 @@ pub fn assert_native_source_overhead_summary(public: &serde_json::Value, private
 
 pub fn connection_source_overhead_read_metrics() -> ReadWorkMetrics {
     use culprit_core::telemetry::*;
+    use culprit_protocol::{
+        ReadConnectionAttempt, ReadConnectionOutcome, ReadConnectionPhase, ReadConnectionStage, ReadConnectionUse,
+        ReadConnectionWork,
+    };
     let mut metrics = source_overhead_read_metrics();
     let phase = |stage, outcome, template_id| ReadConnectionPhase {
         stage,

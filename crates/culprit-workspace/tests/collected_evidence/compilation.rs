@@ -1,9 +1,20 @@
 use super::fixture::Fixture;
 use crate::common::collector::query_compilation;
 use culprit_core::evidence::RecoveryRecords;
-use culprit_core::{ErrorDetail, SourceOutcome, SourceState, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    error_detail::DeliveryProblem,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+};
+use culprit_model::{
+    coverage::{SourceOutcome, SourceState},
+    error::ErrorDetail,
+};
+use culprit_protocol::{CollectionTarget, TelemetryStream};
 use culprit_workspace::capture_fixtures::query_compilation_policy_evidence;
 use culprit_workspace::collected_resources;
 mod intervals;
@@ -39,7 +50,7 @@ async fn scan_enriched_compilation_policy_requires_full_authenticated_statement_
         Some("9007199254740993 µs")
     );
     let entry = &analysis.report.entries[0];
-    assert!(entry.explanation.contains(&culprit_core::format::duration(6_000.0)));
+    assert!(entry.explanation.contains(&culprit_model::format::duration(6_000.0)));
     assert!(entry.investigation.contains("keep the hint if"));
     assert!(entry.metrics.iter().any(|metric| metric.is("view.compilation.metric.lifetime_duration")));
     assert!(
@@ -47,7 +58,7 @@ async fn scan_enriched_compilation_policy_requires_full_authenticated_statement_
             .report
             .limitations
             .iter()
-            .any(|text| text.as_str() == culprit_core::t!("view.compilation.limit.policy"))
+            .any(|text| text.as_str() == culprit_model::t!("view.compilation.limit.policy"))
     );
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
@@ -67,7 +78,7 @@ async fn scan_enriched_compilation_policy_requires_full_authenticated_statement_
 
     // Verify the typed recompile fact is not a constant: plain SQL -> Some(false), unavailable -> None.
     let roster = culprit_portable_roster::builtin_roster();
-    let mssql_grammar = roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar();
+    let mssql_grammar = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar();
     let (plain_source, mut plain_records) = query_compilation_policy_evidence();
     native(&mut plain_records[0]).statement =
         DefinitionPayload::sql_with_grammar("SELECT id FROM dbo.orders WHERE id = 42", mssql_grammar);
@@ -81,7 +92,7 @@ async fn scan_enriched_compilation_policy_requires_full_authenticated_statement_
             .report
             .limitations
             .iter()
-            .any(|text| text.as_str() == culprit_core::t!("view.compilation.limit.policy"))
+            .any(|text| text.as_str() == culprit_model::t!("view.compilation.limit.policy"))
     );
 
     let (unavail_source, mut unavail_records) = query_compilation_policy_evidence();
@@ -97,7 +108,7 @@ async fn scan_enriched_compilation_policy_requires_full_authenticated_statement_
             .report
             .limitations
             .iter()
-            .any(|text| text.as_str() == culprit_core::t!("view.compilation.limit.policy"))
+            .any(|text| text.as_str() == culprit_model::t!("view.compilation.limit.policy"))
     );
 }
 
@@ -153,14 +164,14 @@ async fn archived_compilations_reuse_the_scan_explanation_and_retain_exact_nativ
     };
     assert!(snapshot.is_valid(), "native compilation history precedes the independent point read");
     let source_outcome = SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(&snapshot.source).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(&snapshot.source).expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     };
     let rows = snapshot.observations.iter().collect::<Vec<_>>();
     let expected =
         culprit_core::analysis::compilation::explain(culprit_core::analysis::compilation::CompilationEvidence {
-            engine: culprit_core::EngineAccess::admitted(
+            engine: culprit_model::engine_access::EngineAccess::admitted(
                 culprit_portable_roster::builtin_roster().require(&source.target.engine()).unwrap(),
             ),
             context: snapshot.context.as_ref(),
@@ -207,7 +218,7 @@ async fn archived_compilations_reuse_the_scan_explanation_and_retain_exact_nativ
             .unwrap()
             .text
             .as_deref(),
-        Some(culprit_core::t!("view.compilation.timing_unknown").as_str())
+        Some(culprit_model::t!("view.compilation.timing_unknown").as_str())
     );
     assert_eq!(fixture.recovery_object_reads(), reads_before, "inline compilation facts need no native payload reread");
     assert_eq!(analysis.context.metrics.recovery_objects, 0);
@@ -273,7 +284,7 @@ async fn native_coverage_and_missing_warehouse_rows_remain_independent_compilati
             SourceState::Partial => StateSourceCoverage::observed(name, 1, false),
             SourceState::Empty => StateSourceCoverage::collected(name, 0),
             SourceState::Unavailable => {
-                StateSourceCoverage::unavailable(name, culprit_core::ErrorCode::PermissionDenied, None)
+                StateSourceCoverage::unavailable(name, culprit_model::error::ErrorCode::PermissionDenied, None)
             }
             SourceState::NotApplicable => StateSourceCoverage::not_applicable(name),
             _ => unreachable!(),
@@ -307,7 +318,7 @@ async fn compilation_admission_rejects_foreign_subjects_formats_datasets_and_ope
         match shape {
             "shared" => {
                 source.target = CollectionTarget::Shared(SharedResourceIdentity {
-                    engine: culprit_core::engine_ids::MSSQL,
+                    engine: culprit_portable_roster::engine_ids::MSSQL,
                     kind: SharedResourceKind::Instance,
                     namespace: NativeIdentity::new("namespace"),
                     native: NativeIdentity::new("instance"),
@@ -315,7 +326,7 @@ async fn compilation_admission_rejects_foreign_subjects_formats_datasets_and_ope
             }
             "foreign-native-format" => {
                 let CollectionTarget::Database(database) = &mut source.target else { panic!() };
-                database.engine = culprit_core::engine_ids::POSTGRES;
+                database.engine = culprit_portable_roster::engine_ids::POSTGRES;
             }
             "dataset" => {
                 let SourceObservation::Snapshot { snapshot: point, header: None, scope: None } =

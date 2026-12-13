@@ -32,8 +32,8 @@ fn with_converts(converts: &str) -> Snapshot {
     plan.facts_mut().conversions = converts
         .lines()
         .filter_map(|line| line.split_once(": "))
-        .map(|(issue, expression)| culprit_core::PlanConversion {
-            issue: culprit_core::PlanConversionIssue::from_source(issue),
+        .map(|(issue, expression)| culprit_model::plan::facts::PlanConversion {
+            issue: culprit_model::plan::facts::PlanConversionIssue::from_source(issue),
             expression: expression.into(),
         })
         .collect();
@@ -91,7 +91,7 @@ fn a_mismatch_sql_server_says_stops_a_seek_is_titled_as_a_seek_not_any_use() {
 // facts add context; they do not turn the warning into proof that a refresh is needed.
 #[test]
 fn a_saved_statistics_warning_keeps_current_catalog_facts_separate() {
-    fn seek_on_priority(n: &mut culprit_core::PlanNode) -> Option<&mut culprit_core::PlanNode> {
+    fn seek_on_priority(n: &mut culprit_model::plan::PlanNode) -> Option<&mut culprit_model::plan::PlanNode> {
         if n.index.as_deref() == Some("ix_support_tickets_priority") {
             return Some(n);
         }
@@ -103,7 +103,7 @@ fn a_saved_statistics_warning_keeps_current_catalog_facts_separate() {
         workload.queries.iter_mut().find(|q| q.id == "10").and_then(|q| q.plan.as_mut()).expect("query 10's plan");
     crate::check_analysis::plan_fixture::edit(plan, |fixture| {
         let seek = seek_on_priority(&mut fixture.root).expect("the seek on priority");
-        seek.warnings.push(culprit_core::PlanWarning::MissingStatistics);
+        seek.warnings.push(culprit_model::plan::PlanWarning::MissingStatistics);
         seek.props.insert("ColumnsWithNoStatistics".into(), "priority".into());
         seek.facts_mut().columns_without_statistics = vec!["priority".into()];
     });
@@ -119,7 +119,7 @@ fn a_saved_statistics_warning_keeps_current_catalog_facts_separate() {
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let f = report.findings.iter().find(|f| f.id == "plan-warnings:10:missing-statistics").expect("the warning");
-    assert_eq!(f.actionability, culprit_core::Actionability::Information);
+    assert_eq!(f.actionability, culprit_model::finding::Actionability::Information);
     assert!(f.title.contains("captured plan") && f.title.ends_with("statistics warning on priority"), "{}", f.title);
     assert!(
         f.summary.contains(
@@ -133,7 +133,7 @@ fn a_saved_statistics_warning_keeps_current_catalog_facts_separate() {
     assert!(f.verify[0].contains("newly compiled plan") && f.verify[0].contains("original XML"));
 }
 
-fn walk(n: &mut culprit_core::PlanNode, f: &mut impl FnMut(&mut culprit_core::PlanNode)) {
+fn walk(n: &mut culprit_model::plan::PlanNode, f: &mut impl FnMut(&mut culprit_model::plan::PlanNode)) {
     f(n);
     for child in &mut n.children {
         walk(child, f);
@@ -153,7 +153,7 @@ fn busiest_with_plan(s: &Snapshot) -> String {
 
 /// `s` with statement `id` stopped: it ran for a day, two days before the data ends.
 fn stopped(mut s: Snapshot, id: &str) -> Snapshot {
-    use culprit_core::format::{epoch_seconds, iso_from_epoch};
+    use culprit_model::format::{epoch_seconds, iso_from_epoch};
     let end = s.workload.as_ref().and_then(|w| w.window_end.as_deref()).and_then(epoch_seconds).expect("an end");
     let q = query(&mut s, id);
     (q.first_seen, q.last_seen) =
@@ -170,7 +170,7 @@ fn twice(mut s: Snapshot) -> Snapshot {
 }
 
 /// `s` with `warning` on the root of statement `id`'s plan.
-fn warned(mut s: Snapshot, id: &str, warning: culprit_core::PlanWarning) -> Snapshot {
+fn warned(mut s: Snapshot, id: &str, warning: culprit_model::plan::PlanWarning) -> Snapshot {
     crate::check_analysis::plan_fixture::edit(query(&mut s, id).plan.as_mut().expect("a plan"), |plan| {
         plan.root.warnings.push(warning)
     });
@@ -185,14 +185,14 @@ fn warned(mut s: Snapshot, id: &str, warning: culprit_core::PlanWarning) -> Snap
 // locales/en.json.
 #[test]
 fn plan_warnings_say_what_the_plan_warned_in_english() {
-    use culprit_core::PlanWarning;
+    use culprit_model::plan::PlanWarning;
     assert_eq!(
         crate::check_analysis::info("plan-warnings"),
         "Plan warnings\n\
         Implicit conversions, spills, missing join predicates and missing statistics in the plans of heavy queries."
     );
     let said = |s: Snapshot| {
-        let findings = if s.server.engine == culprit_core::engine_ids::SQLITE {
+        let findings = if s.server.engine == culprit_portable_roster::engine_ids::SQLITE {
             super::run_with_additional_support("plan-warnings", &s, |support| &mut support.query_plans_or_regression)
         } else {
             super::run("plan-warnings", &s)
@@ -626,7 +626,7 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
     );
 }
 
-fn tvp_conversion_snapshot(input: Option<culprit_core::plan_facts::RelationalInput>) -> Snapshot {
+fn tvp_conversion_snapshot(input: Option<culprit_model::plan::facts::RelationalInput>) -> Snapshot {
     let mut snapshot = snapshot();
     let query = snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|query| query.id == "7").unwrap();
     query.text = "SELECT r.email FROM @Rows r WHERE r.email=@needle".into();
@@ -636,13 +636,13 @@ fn tvp_conversion_snapshot(input: Option<culprit_core::plan_facts::RelationalInp
     crate::check_analysis::plan_fixture::edit(plan, |plan| {
         plan.statement = Some(query.text.clone());
         plan.raw = None;
-        plan.kind = culprit_core::PlanKind::Actual;
+        plan.kind = culprit_model::plan::PlanKind::Actual;
         plan.root.id = 0;
-        plan.root.kind = culprit_core::NodeKind::Scan;
+        plan.root.kind = culprit_model::plan::NodeKind::Scan;
         plan.root.op = "Table Scan".into();
         plan.root.object = Some("@Rows".into());
         plan.root.names.relation = crate::plan_fixture::relation("@Rows");
-        plan.root.names.alias = Some(culprit_core::SqlIdent::new("r").unwrap());
+        plan.root.names.alias = Some(culprit_model::SqlIdent::new("r").unwrap());
         plan.root.index = None;
         plan.root.children.clear();
         plan.root.seek_predicate = None;
@@ -652,17 +652,17 @@ fn tvp_conversion_snapshot(input: Option<culprit_core::plan_facts::RelationalInp
         plan.root.act_executions = Some(1.0);
         plan.root.rows_read = Some(20_000.0);
         plan.root.props.clear();
-        plan.root.facts = culprit_core::PlanNodeFacts::default();
+        plan.root.facts = culprit_model::plan::facts::PlanNodeFacts::default();
         plan.root.facts_mut().relational_input = input;
         plan.root.facts_mut().table_alias = Some("r".into());
         plan.root.facts_mut().access_rows =
-            culprit_core::plan_facts::PlanAccessRows::new(Some(20_000.0), Some(20_000.0));
-        plan.root.warnings = vec![culprit_core::PlanWarning::ImplicitConversion];
+            culprit_model::plan::facts::PlanAccessRows::new(Some(20_000.0), Some(20_000.0));
+        plan.root.warnings = vec![culprit_model::plan::PlanWarning::ImplicitConversion];
     });
     crate::check_analysis::plan_fixture::edit(plan, |plan| {
-        plan.facts = culprit_core::PlanFacts::default();
-        plan.facts_mut().conversions = vec![culprit_core::PlanConversion {
-            issue: culprit_core::PlanConversionIssue::CardinalityEstimate,
+        plan.facts = culprit_model::plan::facts::PlanFacts::default();
+        plan.facts_mut().conversions = vec![culprit_model::plan::facts::PlanConversion {
+            issue: culprit_model::plan::facts::PlanConversionIssue::CardinalityEstimate,
             expression: expression.into(),
         }];
     });
@@ -671,7 +671,7 @@ fn tvp_conversion_snapshot(input: Option<culprit_core::plan_facts::RelationalInp
 
 #[test]
 fn a_native_tvp_conversion_finding_reuses_the_plans_type_contract_advice_and_verification() {
-    use culprit_core::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
+    use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
     let snapshot = tvp_conversion_snapshot(Some(RelationalInput {
         kind: RelationalInputKind::TableValuedParameter,
         provenance: RelationalInputProvenance::NativeParameterMetadata,
@@ -688,7 +688,7 @@ fn a_native_tvp_conversion_finding_reuses_the_plans_type_contract_advice_and_ver
         .as_ref()
         .unwrap();
     let insight = {
-        let plan: &culprit_core::Plan = plan;
+        let plan: &culprit_portable_roster::BuiltinPlan = plan;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
         let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
         culprit_core::analysis::plan_presentation::insights_in(
@@ -731,7 +731,7 @@ const TVP_CONTRACT_VERIFY: &str = "Inspect a fresh plan for the same statement w
 
 #[test]
 fn a_local_or_unresolved_input_conversion_keeps_existing_scalar_conversion_english() {
-    use culprit_core::plan_facts::{
+    use culprit_model::plan::facts::{
         RelationalInput, RelationalInputKind as Kind, RelationalInputProvenance as Provenance,
     };
     for input in [
@@ -753,13 +753,13 @@ fn a_local_or_unresolved_input_conversion_keeps_existing_scalar_conversion_engli
             finding.fix.as_ref().unwrap().summary,
             culprit_plans::insights::mismatch_fix(Some("r.email"), Some("nvarchar(64)"))
         );
-        assert_eq!(finding.verify, vec![culprit_core::t!("check.plan_warnings.verify.rescan")]);
+        assert_eq!(finding.verify, vec![culprit_model::t!("check.plan_warnings.verify.rescan")]);
     }
 }
 
 #[test]
 fn tvp_conversion_findings_do_not_merge_different_query_or_input_contracts() {
-    use culprit_core::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
+    use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
     let tvp = RelationalInput {
         kind: RelationalInputKind::TableValuedParameter,
         provenance: RelationalInputProvenance::NativeParameterMetadata,
@@ -777,7 +777,7 @@ fn tvp_conversion_findings_do_not_merge_different_query_or_input_contracts() {
             plan.root.object = Some(object.into());
             plan.root.facts_mut().relational_input = other_is_tvp.then_some(tvp);
         });
-        plan.facts_mut().conversions[0].issue = culprit_core::PlanConversionIssue::SeekPlan;
+        plan.facts_mut().conversions[0].issue = culprit_model::plan::facts::PlanConversionIssue::SeekPlan;
         snapshot.workload.as_mut().unwrap().queries.push(other);
         let report = {
             let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
@@ -805,9 +805,9 @@ fn tvp_conversion_findings_do_not_merge_different_query_or_input_contracts() {
                 assert!(finding.id.starts_with("plan-warnings:implicit-conversion:tvp:"));
                 assert_eq!(
                     fix,
-                    &culprit_core::t!("insight.implicit_conversion.fix_tvp", input = input, column = "r.email")
+                    &culprit_model::t!("insight.implicit_conversion.fix_tvp", input = input, column = "r.email")
                 );
-                assert!(finding.summary.contains(&culprit_core::t!(
+                assert!(finding.summary.contains(&culprit_model::t!(
                     "insight.implicit_conversion.summary_tvp",
                     input = input,
                     column = "r.email",
@@ -823,7 +823,7 @@ fn tvp_conversion_findings_do_not_merge_different_query_or_input_contracts() {
 
 #[test]
 fn conversion_findings_share_the_native_warning_verdict_and_exact_operator_with_plan_insights() {
-    use culprit_core::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
+    use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
     let tvp = RelationalInput {
         kind: RelationalInputKind::TableValuedParameter,
         provenance: RelationalInputProvenance::NativeParameterMetadata,
@@ -842,7 +842,7 @@ fn conversion_findings_share_the_native_warning_verdict_and_exact_operator_with_
         let query = snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|query| query.id == "7").unwrap();
         let plan = query.plan.as_mut().unwrap();
         crate::check_analysis::plan_fixture::edit(plan, |plan| plan.root.id = 1);
-        plan.facts_mut().conversions[0].issue = culprit_core::PlanConversionIssue::SeekPlan;
+        plan.facts_mut().conversions[0].issue = culprit_model::plan::facts::PlanConversionIssue::SeekPlan;
         let warning = plan.facts().conversions[0].clone();
         match case {
             "node-only" => {
@@ -856,7 +856,7 @@ fn conversion_findings_share_the_native_warning_verdict_and_exact_operator_with_
             }
             "same-owner-seek" => {
                 crate::check_analysis::plan_fixture::edit(plan, |plan| {
-                    plan.root.kind = culprit_core::NodeKind::Seek;
+                    plan.root.kind = culprit_model::plan::NodeKind::Seek;
                     plan.root.op = "Index Seek".into();
                 });
             }
@@ -864,37 +864,38 @@ fn conversion_findings_share_the_native_warning_verdict_and_exact_operator_with_
                 let input = plan.root.clone();
                 let mut peer = input.clone();
                 peer.id = if case == "duplicate-node" { 1 } else { 2 };
-                peer.kind = culprit_core::NodeKind::Seek;
+                peer.kind = culprit_model::plan::NodeKind::Seek;
                 peer.op = "Index Seek".into();
                 peer.self_cost = 100.0;
                 if case != "ambiguous-owner" {
                     peer.object = Some("shop.customers".into());
                     peer.names.relation = crate::plan_fixture::relation("shop.customers");
-                    peer.names.alias = Some(culprit_core::SqlIdent::new("x").unwrap());
+                    peer.names.alias = Some(culprit_model::SqlIdent::new("x").unwrap());
                     peer.facts_mut().table_alias = Some("x".into());
                     peer.facts_mut().relational_input = None;
                     let expression = "CONVERT_IMPLICIT(nvarchar(128),[x].[email],0)=[@peer]";
                     peer.predicate = Some(expression.into());
-                    peer.facts_mut().conversions = vec![culprit_core::PlanConversion {
-                        issue: culprit_core::PlanConversionIssue::CardinalityEstimate,
+                    peer.facts_mut().conversions = vec![culprit_model::plan::facts::PlanConversion {
+                        issue: culprit_model::plan::facts::PlanConversionIssue::CardinalityEstimate,
                         expression: expression.into(),
                     }];
                 }
                 let mut root = input.clone();
                 root.id = 0;
-                root.kind = culprit_core::NodeKind::Join;
+                root.kind = culprit_model::plan::NodeKind::Join;
                 root.op = "Hash Match".into();
                 root.object = None;
                 root.names = Default::default();
                 root.predicate = None;
-                root.facts = culprit_core::PlanNodeFacts::default();
+                root.facts = culprit_model::plan::facts::PlanNodeFacts::default();
                 root.warnings.clear();
                 root.children = vec![input, peer];
                 if case == "duplicate-node" {
                     let mut duplicate = plan.portable().clone();
                     duplicate.root = root;
-                    let error = culprit_core::Plan::from_parts(duplicate, plan.native().cloned()).unwrap_err();
-                    assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+                    let error = culprit_portable_roster::BuiltinPlan::from_parts(duplicate, plan.native().cloned())
+                        .unwrap_err();
+                    assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
                     continue;
                 }
                 crate::plan_fixture::edit(plan, |plan| plan.root = root);
@@ -908,12 +909,13 @@ fn conversion_findings_share_the_native_warning_verdict_and_exact_operator_with_
                 plan.facts_mut().conversions[0].expression = "CONVERT_IMPLICIT(nvarchar(64),[@needle],0)".into();
             }
             "other-issue" => {
-                plan.facts_mut().conversions[0].issue = culprit_core::PlanConversionIssue::Other("Future Issue".into())
+                plan.facts_mut().conversions[0].issue =
+                    culprit_model::plan::facts::PlanConversionIssue::Other("Future Issue".into())
             }
             _ => unreachable!(),
         }
         let evidence = {
-            let plan: &culprit_core::Plan = plan;
+            let plan: &culprit_portable_roster::BuiltinPlan = plan;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
             let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
             culprit_plans::insights::conversion_evidence_in(
@@ -941,16 +943,20 @@ fn conversion_findings_share_the_native_warning_verdict_and_exact_operator_with_
             assert_eq!(finding.queries[0].id, "7");
             assert_eq!(finding.queries[0].plan_node, node, "{case}");
             if matches!(case, "same-owner-seek" | "other-issue") {
-                assert_eq!(finding.actionability, culprit_core::Actionability::Information);
+                assert_eq!(finding.actionability, culprit_model::finding::Actionability::Information);
                 assert!(finding.summary.contains(&if case == "same-owner-seek" {
-                    culprit_core::t!("insight.implicit_conversion.consequence.seek_observed")
+                    culprit_model::t!("insight.implicit_conversion.consequence.seek_observed")
                 } else {
-                    culprit_core::t!("insight.implicit_conversion.consequence.other_warning")
+                    culprit_model::t!("insight.implicit_conversion.consequence.other_warning")
                 }));
             }
             assert_eq!(
                 finding.confidence,
-                if blocks_seek { culprit_core::Confidence::High } else { culprit_core::Confidence::Medium },
+                if blocks_seek {
+                    culprit_model::finding::Confidence::High
+                } else {
+                    culprit_model::finding::Confidence::Medium
+                },
                 "{case}"
             );
         } else {
@@ -973,25 +979,25 @@ fn merging_neutral_and_lost_seek_warnings_keeps_one_consistent_representative_in
                 plan.root.object = Some("shop.customers".into());
             });
             plan.facts_mut().conversions[0].issue = if neutral_is_other {
-                culprit_core::PlanConversionIssue::Other("Future Issue".into())
+                culprit_model::plan::facts::PlanConversionIssue::Other("Future Issue".into())
             } else {
                 crate::check_analysis::plan_fixture::edit(plan, |plan| {
-                    plan.root.kind = culprit_core::NodeKind::Seek;
+                    plan.root.kind = culprit_model::plan::NodeKind::Seek;
                     plan.root.op = "Index Seek".into();
                 });
-                culprit_core::PlanConversionIssue::SeekPlan
+                culprit_model::plan::facts::PlanConversionIssue::SeekPlan
             };
             let mut strong = neutral.clone();
             strong.id = "lost-seek".into();
             let plan = strong.plan.as_mut().unwrap();
             crate::check_analysis::plan_fixture::edit(plan, |plan| {
-                plan.root.kind = culprit_core::NodeKind::Scan;
+                plan.root.kind = culprit_model::plan::NodeKind::Scan;
                 plan.root.op = "Index Scan".into();
             });
             let expression = "CONVERT_IMPLICIT(nvarchar(128),[r].[email],0)=[@needle]";
             crate::check_analysis::plan_fixture::edit(plan, |plan| plan.root.predicate = Some(expression.into()));
-            plan.facts_mut().conversions[0] = culprit_core::PlanConversion {
-                issue: culprit_core::PlanConversionIssue::SeekPlan,
+            plan.facts_mut().conversions[0] = culprit_model::plan::facts::PlanConversion {
+                issue: culprit_model::plan::facts::PlanConversionIssue::SeekPlan,
                 expression: expression.into(),
             };
             workload.queries = if strong_first { vec![strong, neutral] } else { vec![neutral, strong] };
@@ -1007,15 +1013,15 @@ fn merging_neutral_and_lost_seek_warnings_keeps_one_consistent_representative_in
                 .collect();
             assert_eq!(findings.len(), 1);
             let finding = findings[0];
-            assert_eq!(finding.actionability, culprit_core::Actionability::NeedsAttention);
-            assert_eq!(finding.confidence, culprit_core::Confidence::High);
+            assert_eq!(finding.actionability, culprit_model::finding::Actionability::NeedsAttention);
+            assert_eq!(finding.confidence, culprit_model::finding::Confidence::High);
             assert!(finding.summary.contains(expression));
-            assert!(finding.summary.contains(&culprit_core::t!("check.plan_warnings.summary.blocks_seek")));
+            assert!(finding.summary.contains(&culprit_model::t!("check.plan_warnings.summary.blocks_seek")));
             assert!(
-                !finding.summary.contains(&culprit_core::t!("insight.implicit_conversion.consequence.seek_observed"))
+                !finding.summary.contains(&culprit_model::t!("insight.implicit_conversion.consequence.seek_observed"))
             );
             assert!(
-                !finding.summary.contains(&culprit_core::t!("insight.implicit_conversion.consequence.other_warning"))
+                !finding.summary.contains(&culprit_model::t!("insight.implicit_conversion.consequence.other_warning"))
             );
             assert_eq!(
                 finding.fix.as_ref().unwrap().summary,
@@ -1030,15 +1036,15 @@ fn merging_neutral_and_lost_seek_warnings_keeps_one_consistent_representative_in
 
 #[test]
 fn a_foreign_fixture_discards_the_source_owners_native_facts() {
-    use culprit_core::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
+    use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
 
     let snapshot = tvp_conversion_snapshot(Some(RelationalInput {
         kind: RelationalInputKind::TableValuedParameter,
         provenance: RelationalInputProvenance::NativeParameterMetadata,
     }));
     let original = snapshot.workload.as_ref().unwrap().query("7").unwrap().plan.as_ref().unwrap();
-    let foreign = crate::plan_fixture::for_owner(original, culprit_core::engine_ids::POSTGRES);
-    assert_eq!(foreign.engine, culprit_core::engine_ids::POSTGRES);
+    let foreign = crate::plan_fixture::for_owner(original, culprit_portable_roster::engine_ids::POSTGRES);
+    assert_eq!(foreign.engine, culprit_portable_roster::engine_ids::POSTGRES);
     assert!(foreign.native().is_none());
     assert!(foreign.root.facts().relational_input.is_none());
     assert!(foreign.facts().conversions.is_empty());
@@ -1046,7 +1052,7 @@ fn a_foreign_fixture_discards_the_source_owners_native_facts() {
 }
 
 fn counterpart_conversion_snapshot(expression: &str) -> Snapshot {
-    use culprit_core::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
+    use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
     let mut snapshot = tvp_conversion_snapshot(Some(RelationalInput {
         kind: RelationalInputKind::TableValuedParameter,
         provenance: RelationalInputProvenance::NativeParameterMetadata,
@@ -1063,17 +1069,17 @@ fn counterpart_conversion_snapshot(expression: &str) -> Snapshot {
     column.id = 2;
     column.object = Some("shop.customers".into());
     column.names.relation = crate::plan_fixture::relation("shop.customers");
-    column.names.alias = Some(culprit_core::SqlIdent::new("i").unwrap());
+    column.names.alias = Some(culprit_model::SqlIdent::new("i").unwrap());
     column.facts_mut().relational_input = None;
     column.facts_mut().table_alias = Some("i".into());
     column.predicate = Some(expression.into());
     let mut root = input.clone();
     root.id = 0;
-    root.kind = culprit_core::NodeKind::Join;
+    root.kind = culprit_model::plan::NodeKind::Join;
     root.op = "Hash Match".into();
     root.object = None;
     root.names = Default::default();
-    root.facts = culprit_core::PlanNodeFacts::default();
+    root.facts = culprit_model::plan::facts::PlanNodeFacts::default();
     root.children = vec![input, column];
     crate::check_analysis::plan_fixture::edit(plan, |plan| plan.root = root);
     plan.facts_mut().conversions[0].expression = expression.into();
@@ -1083,9 +1089,9 @@ fn counterpart_conversion_snapshot(expression: &str) -> Snapshot {
 #[test]
 fn counterpart_finding_reuses_core_guidance_and_keeps_both_native_column_roles() {
     for (issue, seeking) in [
-        (culprit_core::PlanConversionIssue::CardinalityEstimate, false),
-        (culprit_core::PlanConversionIssue::SeekPlan, true),
-        (culprit_core::PlanConversionIssue::Other("Future Issue".into()), false),
+        (culprit_model::plan::facts::PlanConversionIssue::CardinalityEstimate, false),
+        (culprit_model::plan::facts::PlanConversionIssue::SeekPlan, true),
+        (culprit_model::plan::facts::PlanConversionIssue::Other("Future Issue".into()), false),
     ] {
         let mut snapshot = counterpart_conversion_snapshot("CONVERT_IMPLICIT(nvarchar(64),[i].[email],0)=[r].[email]");
         let (fix, summary, verify, consequence) = {
@@ -1103,12 +1109,12 @@ fn counterpart_finding_reuses_core_guidance_and_keeps_both_native_column_roles()
             plan.facts_mut().conversions[0].issue = issue;
             if seeking {
                 crate::check_analysis::plan_fixture::edit(plan, |plan| {
-                    plan.root.children[1].kind = culprit_core::NodeKind::Seek;
+                    plan.root.children[1].kind = culprit_model::plan::NodeKind::Seek;
                     plan.root.children[1].op = "Index Seek".into();
                 });
             }
             let evidence = {
-                let plan: &culprit_core::Plan = plan;
+                let plan: &culprit_portable_roster::BuiltinPlan = plan;
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
                 let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
                 culprit_plans::insights::conversion_evidence_in(
@@ -1160,7 +1166,7 @@ fn counterpart_finding_reuses_core_guidance_and_keeps_both_native_column_roles()
         assert_eq!(finding.queries[0].plan_node, Some(2));
         if let Some(consequence) = consequence {
             assert!(finding.summary.contains(&consequence));
-            assert_eq!(finding.actionability, culprit_core::Actionability::Information);
+            assert_eq!(finding.actionability, culprit_model::finding::Actionability::Information);
         }
     }
 }
@@ -1220,10 +1226,10 @@ fn counterpart_findings_do_not_merge_different_input_contracts_or_borrow_native_
         plan.statement = Some(peer.text.clone());
         plan.root.children[0].object = Some("@Other".into());
         plan.root.children[0].names.relation = crate::plan_fixture::relation("@Other");
-        plan.root.children[1].kind = culprit_core::NodeKind::Seek;
+        plan.root.children[1].kind = culprit_model::plan::NodeKind::Seek;
         plan.root.children[1].op = "Index Seek".into();
     });
-    plan.facts_mut().conversions[0].issue = culprit_core::PlanConversionIssue::SeekPlan;
+    plan.facts_mut().conversions[0].issue = culprit_model::plan::facts::PlanConversionIssue::SeekPlan;
     snapshot.workload.as_mut().unwrap().queries.push(peer);
     let report = {
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -1242,10 +1248,10 @@ fn counterpart_findings_do_not_merge_different_input_contracts_or_borrow_native_
         let input = if finding.queries[0].id == "7" { "@Rows" } else { "@Other" };
         assert_eq!(
             finding.fix.as_ref().unwrap().summary,
-            culprit_core::t!("insight.implicit_conversion.fix_tvp", input = input, column = "r.email")
+            culprit_model::t!("insight.implicit_conversion.fix_tvp", input = input, column = "r.email")
         );
         if input == "@Other" {
-            assert_eq!(finding.actionability, culprit_core::Actionability::Information);
+            assert_eq!(finding.actionability, culprit_model::finding::Actionability::Information);
         }
     }
     let report = {

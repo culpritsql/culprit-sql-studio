@@ -1,4 +1,5 @@
-use culprit_core::{Plan, PortablePlan};
+use culprit_model::plan::PortablePlan;
+use culprit_portable_roster::BuiltinPlan as Plan;
 
 /// Build a new checked pair when a synthetic fixture changes its owner or tree.
 pub(crate) fn edit<R>(plan: &mut Plan, edit: impl FnOnce(&mut PortablePlan) -> R) -> R {
@@ -26,8 +27,8 @@ pub(crate) fn relation(fixture_name: &str) -> Option<culprit_model::PlanRelation
 
 /// Keep deliberately edited synthetic labels and their typed fixture names in step.
 fn fixture_names(
-    node: &mut culprit_core::PlanNode,
-    original: &std::collections::BTreeMap<u32, &culprit_core::PlanNode>,
+    node: &mut culprit_model::plan::PlanNode,
+    original: &std::collections::BTreeMap<u32, &culprit_model::plan::PlanNode>,
 ) {
     let old = original.get(&node.id);
     if old.is_none_or(|old| node.object != old.object && node.names.relation == old.names.relation) {
@@ -49,14 +50,15 @@ fn fixture_names(
     }
 }
 
-pub(crate) fn set_names(root: &mut culprit_core::PlanNode) {
+pub(crate) fn set_names(root: &mut culprit_model::plan::PlanNode) {
     fixture_names(root, &std::collections::BTreeMap::new());
 }
 
 /// Set the requested values on a real admitted snapshot before projecting its catalog onto the plan.
-pub(super) fn mark_parallel_settings(plan: &mut Plan, owner: &culprit_core::EngineId, settings: &[(&str, String)]) {
-    use culprit_core::{SnapshotDraft, engine_ids};
+pub(super) fn mark_parallel_settings(plan: &mut Plan, owner: &culprit_model::EngineId, settings: &[(&str, String)]) {
+    use culprit_core::SnapshotDraft;
     use culprit_plans::insights::{COST_THRESHOLD, DATABASE_MAXDOP, SERVER_MAXDOP};
+    use culprit_portable_roster::engine_ids;
     let json = if owner == &engine_ids::MSSQL {
         include_str!("../../../../fixtures/mssql-demo.json")
     } else {
@@ -78,7 +80,7 @@ pub(super) fn mark_parallel_settings(plan: &mut Plan, owner: &culprit_core::Engi
                 SERVER_MAXDOP => (names.server_max_degree, "server"),
                 _ => panic!("unknown setting {key}"),
             };
-            culprit_core::model::Setting {
+            culprit_model::catalog::Setting {
                 name: name.into(),
                 value: value.clone(),
                 default_value: None,

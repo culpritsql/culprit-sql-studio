@@ -1,11 +1,12 @@
-use super::{ActivityKey, ActivitySessionContext, Deserialize, Serialize, SessionLifecycle, SessionNativeContext, TS};
+use super::{ActivityKey, ActivitySessionContext, Deserialize, Serialize, SessionNativeContext, TS};
 use crate::telemetry::ActivityObservation;
+use culprit_model::identity::SessionLifecycle;
 
 /// Already-acquired pg_stat_activity backend metadata. Database OID is bound to this backend's native row.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 #[engine_owners(validate = Self::validate_admission_context)]
 pub struct PostgresSessionContext {
     #[serde(deserialize_with = "Option::deserialize")]
@@ -27,8 +28,8 @@ impl PostgresSessionContext {
 
     fn validate_admission_context(
         &self,
-        visitor: &mut crate::OwnerVisitor<'_, crate::EngineId>,
-    ) -> crate::OwnerWalkResult {
+        visitor: &mut culprit_model::OwnerVisitor<'_, culprit_model::EngineId>,
+    ) -> culprit_model::OwnerWalkResult {
         visitor.check_context(crate::engines::admission_ids::pg_format_owner)
     }
 

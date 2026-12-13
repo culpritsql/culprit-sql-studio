@@ -3,8 +3,9 @@
 use super::{Category, CheckInfo, Finding, t};
 #[cfg(test)]
 use crate::SnapshotDraft as Snapshot;
-use crate::{SnapshotBase, analysis::evidence::Requirement as Evidence};
+use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::{Contributed, Scan};
+use culprit_model::SnapshotBase;
 use std::sync::LazyLock;
 
 pub(super) static DECLARATION: LazyLock<culprit_check_kit::CheckDecl> = LazyLock::new(|| {
@@ -31,7 +32,10 @@ check!(
     evidence = &[Evidence::Pressure { signal: None, timed_files: false, complete: false }],
 );
 
-pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> crate::Result<HeldCleanupDiagnosis> {
+pub(crate) fn bind(
+    source: crate::ResolvedSnapshot<'_>,
+    base: &SnapshotBase,
+) -> culprit_model::error::Result<HeldCleanupDiagnosis> {
     let owner = crate::native_spec(source.engine());
     let retained = owner.cleanup_check_evidence(source)?;
     Ok(HeldCleanupDiagnosis::bind(
@@ -41,7 +45,7 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> 
     ))
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base())?)
 }
 

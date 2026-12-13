@@ -6,16 +6,16 @@ use crate::telemetry::{
     CollectionDescription, CollectionRequest, CollectionSelection, ExportedRecord, SettingDefaultSource, SettingNature,
     SettingObservation, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
-use crate::{MeasurementScope, SourceState};
 use culprit_model::{
     CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
+use culprit_model::{MeasurementScope, coverage::SourceState};
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition};
 
 fn source() -> CollectionDescription {
     CollectionDescription {
         target: CollectionTarget::Shared(SharedResourceIdentity {
-            engine: crate::engine_ids::MSSQL,
+            engine: culprit_portable_roster::engine_ids::MSSQL,
             kind: SharedResourceKind::Pool,
             namespace: NativeIdentity::new("logical-server").qualified("kind", "azure-sql-logical-server"),
             native: NativeIdentity::new("original-pool"),
@@ -39,7 +39,7 @@ fn source() -> CollectionDescription {
                         database
                     },
                     elastic_pool: Some(SharedResourceIdentity {
-                        engine: crate::engine_ids::MSSQL,
+                        engine: culprit_portable_roster::engine_ids::MSSQL,
                         kind: SharedResourceKind::Pool,
                         namespace: NativeIdentity::new("logical-server").qualified("kind", "azure-sql-logical-server"),
                         native: NativeIdentity::new("original-pool"),
@@ -153,7 +153,7 @@ fn native_member_guids_selected_point_role_and_clock_are_required_without_target
         match mutation {
             "engine" => {
                 let CollectionTarget::Shared(pool) = &mut value.target else { panic!() };
-                pool.engine = crate::engine_ids::POSTGRES;
+                pool.engine = culprit_portable_roster::engine_ids::POSTGRES;
             }
             "pool" => {
                 let CollectionTarget::Shared(pool) = &mut value.target else { panic!() };
@@ -213,7 +213,7 @@ fn unavailable_layout_or_permission_keeps_original_membership_and_cannot_render_
     snapshot.records = 0;
     snapshot.sources = vec![StateSourceCoverage::unavailable(
         MSSQL_POOL_SETTINGS_SOURCE.into(),
-        crate::ErrorCode::PermissionDenied,
+        culprit_model::error::ErrorCode::PermissionDenied,
         None,
     )];
     assert!(value.partition_is_consistent());
@@ -241,8 +241,14 @@ fn plain_snapshot_and_omitted_nullable_point_cannot_assert_pool_membership() {
     assert!(serde_json::from_value::<MssqlPoolSettingsMembership>(encoded).is_err());
 }
 
-fn member_database(server: &str) -> crate::DatabaseIdentity {
-    crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "recorded-member", server, 1433, None)
+fn member_database(server: &str) -> culprit_model::identity::DatabaseIdentity {
+    culprit_model::identity::DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::MSSQL,
+        "recorded-member",
+        server,
+        1433,
+        None,
+    )
 }
 
 #[test]
@@ -321,7 +327,7 @@ fn optional_visibility_failure_is_valid_only_for_a_database_target_without_an_as
     else {
         panic!()
     };
-    membership.elastic_pool_error = Some(crate::ErrorCode::PermissionDenied);
+    membership.elastic_pool_error = Some(culprit_model::error::ErrorCode::PermissionDenied);
     assert!(!membership.is_valid());
     membership.elastic_pool = None;
     source.target = membership.database.clone().into();

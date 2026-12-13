@@ -7,7 +7,7 @@ use culprit_model::locate_error;
 
 pub fn request_memory_in(
     capture: &EvidenceCapture,
-    roster: &crate::Roster,
+    roster: &culprit_model::Roster,
 ) -> Result<CollectedMemoryParticipantsAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory))?;
     input.database()?;
@@ -19,11 +19,12 @@ pub fn request_memory_in(
         context: &context,
         observations: &observations,
     };
-    let engine = crate::EngineAccess::admitted(roster.require(&capture.source().target.engine())?);
+    let engine =
+        culprit_model::engine_access::EngineAccess::admitted(roster.require(&capture.source().target.engine())?);
     let report = culprit_core::analysis::request_memory::explain_in(evidence, Some(&source), engine)
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedMemoryParticipantsAnalysis {
-        context: crate::retained_synthesis::collected_context::from_capture(capture),
+        context: culprit_evidence::original_projection::context::from_capture(capture),
         report,
     })
 }

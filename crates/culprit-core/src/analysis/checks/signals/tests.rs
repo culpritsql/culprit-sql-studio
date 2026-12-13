@@ -7,12 +7,13 @@ use super::{
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::waits::snapshot_with;
-use crate::{
-    ColumnHistogram, ConstraintIssue, ConstraintKind, IndexContention, Pressure, QueryCosts, Replica, ReplicaRole,
-    Signal, SignalUnit, TableStorage, WaitStat,
-};
+use crate::{IndexContention, Pressure, QueryCosts, TableStorage, WaitStat};
 use culprit_model::SignalScope;
 use culprit_model::{Unit, finding::Confidence};
+use culprit_model::{
+    catalog::{ColumnHistogram, ConstraintIssue, ConstraintKind},
+    resources::{Replica, ReplicaRole, Signal, SignalUnit},
+};
 use std::collections::BTreeMap;
 
 const GB: f64 = 1024.0 * 1024.0 * 1024.0;
@@ -22,13 +23,13 @@ const MB: f64 = 1024.0 * 1024.0;
 fn builtin_check_catalog_keeps_the_full_roster_applicability() {
     let roster = culprit_portable_roster::builtin_roster();
     let engines = crate::CheckEngines::Admitted(&roster);
-    let catalog = crate::i18n::scope("en", || {
+    let catalog = culprit_model::i18n::scope("en", || {
         crate::analysis::all().iter().map(|check| check.info_in(engines)).collect::<Vec<_>>()
     });
     let catalog = serde_json::to_string(&catalog).unwrap();
     println!("CHECK_CATALOG {catalog}");
     assert_eq!(
-        crate::telemetry::digest(catalog.as_bytes()),
+        culprit_model::plan::digest(catalog.as_bytes()),
         "2e48167cad2b1caa0909d0f0dce3e0c841676b79c82d0fc347a67c8f176fede3"
     );
 }
@@ -55,7 +56,7 @@ fn first_query(s: &mut Snapshot) -> &mut QueryStat {
 
 #[test]
 fn failing_runs_name_the_timeout() {
-    let mut s = snapshot_with(crate::engine_ids::MSSQL);
+    let mut s = snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
     let q = first_query(&mut s);
     q.text = "SELECT id FROM dbo.orders WHERE customer_id = @P1".into();
     q.executions = 1_000.0;
@@ -77,7 +78,7 @@ fn failing_runs_name_the_timeout() {
 
 #[test]
 fn mysql_errors_carry_the_code_not_the_message() {
-    let mut s = snapshot_with(crate::engine_ids::MYSQL);
+    let mut s = snapshot_with(culprit_portable_roster::engine_ids::MYSQL);
     let q = first_query(&mut s);
     q.text = "UPDATE `orders` SET `status` = ? WHERE `id` = ?".into();
     q.executions = 200.0;
@@ -94,7 +95,7 @@ fn mysql_errors_carry_the_code_not_the_message() {
 
 #[test]
 fn planning_share_preserves_measured_work_without_inventing_plan_reuse() {
-    let mut s = snapshot_with(crate::engine_ids::POSTGRES);
+    let mut s = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     let q = first_query(&mut s);
     q.text = "SELECT * FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.id = $1".into();
     q.executions = 10_000.0;
@@ -110,7 +111,7 @@ fn planning_share_preserves_measured_work_without_inventing_plan_reuse() {
 
 #[test]
 fn repeated_compilation_keeps_per_query_memory_separate_from_frequency_and_execution_grants() {
-    let mut snapshot = snapshot_with(crate::engine_ids::MSSQL);
+    let mut snapshot = snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
     let query = first_query(&mut snapshot);
     query.executions = 100.0;
     query.total_time_ms = 2000.0;
@@ -121,7 +122,7 @@ fn repeated_compilation_keeps_per_query_memory_separate_from_frequency_and_execu
             count: 100.0,
             total_ms: 6000.0,
             within_window: true,
-            memory: Some(crate::CompilationMemory {
+            memory: Some(culprit_model::resources::CompilationMemory {
                 average_kb: Some(32768.0),
                 last_kb: Some(16384.0),
                 maximum_kb: Some(65536.0),
@@ -144,7 +145,7 @@ fn repeated_compilation_keeps_per_query_memory_separate_from_frequency_and_execu
 
 #[test]
 fn jit_longer_than_the_query() {
-    let mut s = snapshot_with(crate::engine_ids::POSTGRES);
+    let mut s = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     let q = first_query(&mut s);
     q.text = "SELECT count(*) FROM orders WHERE status = $1".into();
     q.executions = 100.0;
@@ -162,7 +163,7 @@ fn jit_longer_than_the_query() {
 
 #[test]
 fn unknown_or_zero_jit_time_cannot_recommend_an_engine_setting() {
-    let mut snapshot = snapshot_with(crate::engine_ids::POSTGRES);
+    let mut snapshot = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     for (time, expected) in [(None, false), (Some(0.0), false), (Some(2_500.0), true)] {
         let query = first_query(&mut snapshot);
         query.text = "SELECT count(*) FROM orders WHERE status = $1".into();
@@ -177,7 +178,7 @@ fn unknown_or_zero_jit_time_cannot_recommend_an_engine_setting() {
 
 #[test]
 fn log_volume_per_row_and_share() {
-    let mut s = snapshot_with(crate::engine_ids::POSTGRES);
+    let mut s = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     let q = first_query(&mut s);
     q.text = "UPDATE orders SET note = $1 WHERE id = $2".into();
     q.rows = Some(20_000.0);
@@ -210,7 +211,7 @@ fn log_volume_per_row_and_share() {
         let server = &mut s.server;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
         let owner = roster.require(&server.engine).unwrap();
-        server.set_platform_in(Some(crate::Platform::AmazonRds), owner).unwrap()
+        server.set_platform_in(Some(culprit_model::platform::Platform::AmazonRds), owner).unwrap()
     };
     let fix = crate::analysis::checks::test_kit_run(&LogVolumeCheck, &s)[0].fix.clone().unwrap();
     assert!(fix.sql.is_none() && fix.summary.contains("DB parameter group"), "{}", fix.summary);
@@ -222,7 +223,7 @@ fn log_volume_per_row_and_share() {
 // A share of the log needs a measured volume a day: 30% of a few quiet minutes is nothing.
 #[test]
 fn a_log_share_needs_a_daily_volume() {
-    let mut s = snapshot_with(crate::engine_ids::POSTGRES);
+    let mut s = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     let q = first_query(&mut s);
     q.text = "UPDATE orders SET note = $1 WHERE id = $2".into();
     q.rows = None;
@@ -244,7 +245,7 @@ fn a_log_share_needs_a_daily_volume() {
 
 fn set(s: &mut Snapshot, name: &str, value: &str) {
     s.settings.retain(|x| x.name != name);
-    s.settings.push(crate::Setting {
+    s.settings.push(culprit_model::catalog::Setting {
         name: name.into(),
         value: value.into(),
         default_value: None,
@@ -254,7 +255,7 @@ fn set(s: &mut Snapshot, name: &str, value: &str) {
 
 #[test]
 fn lock_time_keeps_the_native_total_and_recorded_mean() {
-    let mut s = snapshot_with(crate::engine_ids::MYSQL);
+    let mut s = snapshot_with(culprit_portable_roster::engine_ids::MYSQL);
     let q = first_query(&mut s);
     q.text = "UPDATE `stock` SET `qty` = `qty` - ? WHERE `sku` = ?".into();
     q.executions = 1_000.0;
@@ -276,7 +277,7 @@ fn lock_time_keeps_the_native_total_and_recorded_mean() {
 
 #[test]
 fn big_results_with_bytes_from_the_plan_width() {
-    let mut s = snapshot_with(crate::engine_ids::POSTGRES);
+    let mut s = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     let q = first_query(&mut s);
     q.text = "SELECT id, note FROM orders WHERE created_at > $1".into();
     q.executions = 200.0;
@@ -288,7 +289,7 @@ fn big_results_with_bytes_from_the_plan_width() {
 
 #[test]
 fn result_volume_requires_observed_positive_rows_returned_to_the_client() {
-    let mut snapshot = snapshot_with(crate::engine_ids::POSTGRES);
+    let mut snapshot = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     for (sql, rows, expected) in [
         ("SELECT id FROM orders WHERE id > $1", None, false),
         ("SELECT id FROM orders WHERE id > $1", Some(0.0), false),
@@ -302,7 +303,7 @@ fn result_volume_requires_observed_positive_rows_returned_to_the_client() {
         let findings = crate::analysis::checks::test_kit_run(&BigResultCheck, &snapshot);
         assert_eq!(!findings.is_empty(), expected, "{sql} {rows:?}");
         if let Some(finding) = findings.first() {
-            assert_eq!(finding.facts.cause, Some(crate::FindingCause::ResultVolume));
+            assert_eq!(finding.facts.cause, Some(culprit_model::finding::FindingCause::ResultVolume));
             assert!(finding.fix.as_ref().unwrap().sql.is_none());
         }
     }
@@ -313,7 +314,7 @@ fn registered_result_volume_and_jit_checks_keep_live_and_retained_evidence_in_ag
     use crate::retained_synthesis::report_parts::{ReportInput, ReportPartsBuilder};
     use crate::synthesis_report::RetainedReportParts;
 
-    let mut snapshot = snapshot_with(crate::engine_ids::POSTGRES);
+    let mut snapshot = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     let sample = crate::analysis::support::tests::sample();
     let result_query = QueryStat {
         id: "result-volume-example".into(),
@@ -336,15 +337,15 @@ fn registered_result_volume_and_jit_checks_keep_live_and_retained_evidence_in_ag
     let workload = snapshot.workload.as_mut().unwrap();
     workload.queries = vec![result_query, jit_query];
     workload.total_time_ms = 14_000.0;
-    snapshot.sources.retain(|source| source.source != crate::source_id::QUERY_COSTS);
-    snapshot.sources.push(crate::SourceOutcome {
-        source: culprit_model::SourceId::parse(crate::source_id::QUERY_COSTS).unwrap(),
-        state: crate::SourceState::Partial,
+    snapshot.sources.retain(|source| source.source != culprit_model::coverage::sources::QUERY_COSTS);
+    snapshot.sources.push(culprit_model::coverage::SourceOutcome {
+        source: culprit_model::SourceId::parse(culprit_model::coverage::sources::QUERY_COSTS).unwrap(),
+        state: culprit_model::coverage::SourceState::Partial,
         reason: None,
     });
 
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
-    let owner = roster.require(&crate::engine_ids::POSTGRES).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
     let pipeline = crate::analysis::Pipeline::builtin();
     let contributions = culprit_check_kit::Contributions::default();
     let replay = |snapshot| {
@@ -366,26 +367,31 @@ fn registered_result_volume_and_jit_checks_keep_live_and_retained_evidence_in_ag
     assert_eq!(selected(&live).len(), 2);
     assert_eq!(selected(&live), selected(&replay(snapshot.clone())));
     assert!(live.findings.iter().any(|finding| {
-        finding.check == "big-result" && finding.facts.cause == Some(crate::FindingCause::ResultVolume)
+        finding.check == "big-result" && finding.facts.cause == Some(culprit_model::finding::FindingCause::ResultVolume)
     }));
     assert!(live.findings.iter().any(|finding| {
-        finding.check == "jit-overhead" && finding.facts.cause == Some(crate::FindingCause::JitCompilation)
+        finding.check == "jit-overhead"
+            && finding.facts.cause == Some(culprit_model::finding::FindingCause::JitCompilation)
     }));
 
-    let costs = snapshot.sources.iter_mut().find(|source| source.source == crate::source_id::QUERY_COSTS).unwrap();
-    costs.state = crate::SourceState::Unavailable;
+    let costs = snapshot
+        .sources
+        .iter_mut()
+        .find(|source| source.source == culprit_model::coverage::sources::QUERY_COSTS)
+        .unwrap();
+    costs.state = culprit_model::coverage::SourceState::Unavailable;
     snapshot.workload.as_mut().unwrap().queries[1].costs = None;
     let denied = replay(snapshot);
     assert!(!denied.findings.iter().any(|finding| finding.check == "jit-overhead"));
     assert!(denied.assessments.iter().any(|assessment| {
         assessment.check == "jit-overhead"
-            && assessment.status == crate::CheckStatus::InsufficientEvidence
+            && assessment.status == culprit_model::check_evidence::CheckStatus::InsufficientEvidence
             && assessment.reason.as_ref().is_some_and(|reason| !reason.is_empty())
     }));
     assert!(denied.findings.iter().any(|finding| finding.check == "big-result"));
 }
 
-fn with_pressure(engine: crate::EngineId, f: impl FnOnce(&mut Pressure)) -> Snapshot {
+fn with_pressure(engine: culprit_model::EngineId, f: impl FnOnce(&mut Pressure)) -> Snapshot {
     let mut s = snapshot_with(engine);
     let mut p = Pressure {
         base: culprit_model::resources::Pressure { uptime_hours: Some(72.0), ..Default::default() },
@@ -400,10 +406,10 @@ fn with_pressure(engine: crate::EngineId, f: impl FnOnce(&mut Pressure)) -> Snap
 fn slow_tempdb_and_log() {
     let file = |name: &str, db: &str, kind, reads: f64, read_ms: f64, writes: f64, write_ms: f64| FileIo {
         name_token: Some(
-            culprit_model::RedactionToken::parse(&format!("redacted-{}", crate::telemetry::digest(name.as_bytes())))
+            culprit_model::RedactionToken::parse(&format!("redacted-{}", culprit_model::plan::digest(name.as_bytes())))
                 .unwrap(),
         ),
-        context: crate::FileIoContext::STORAGE,
+        context: culprit_model::resources::FileIoContext::STORAGE,
         name: name.into(),
         kind,
         database: Some(db.into()),
@@ -421,7 +427,7 @@ fn slow_tempdb_and_log() {
         maximum_size: None,
         write_operation: None,
     };
-    let mut s = with_pressure(crate::engine_ids::MSSQL, |p| {
+    let mut s = with_pressure(culprit_portable_roster::engine_ids::MSSQL, |p| {
         p.files = vec![
             file("tempdev", "tempdb", FileKind::Temp, 10_000.0, 450_000.0, 100.0, 100.0),
             file("shop", "shop", FileKind::Data, 10_000.0, 30_000.0, 0.0, 0.0),
@@ -445,14 +451,14 @@ fn churn_thresholds_differ_per_engine() {
     let signal = |rate| {
         Signal::new("new-connections", "New connections", rate, SignalUnit::PerSecond, SignalScope::SinceStartup)
     };
-    let pg = with_pressure(crate::engine_ids::POSTGRES, |p| p.signals = vec![signal(3.0)]);
+    let pg = with_pressure(culprit_portable_roster::engine_ids::POSTGRES, |p| p.signals = vec![signal(3.0)]);
     assert_eq!(
         crate::analysis::checks::test_kit_run(&ConnectionChurnCheck, &pg)[0].title,
         "This database recorded 3 new connections a second on average"
     );
-    let mssql = with_pressure(crate::engine_ids::MSSQL, |p| p.signals = vec![signal(3.0)]);
+    let mssql = with_pressure(culprit_portable_roster::engine_ids::MSSQL, |p| p.signals = vec![signal(3.0)]);
     assert!(crate::analysis::checks::test_kit_run(&ConnectionChurnCheck, &mssql).is_empty());
-    let mysql = with_pressure(crate::engine_ids::MYSQL, |p| p.signals = vec![signal(40.0)]);
+    let mysql = with_pressure(culprit_portable_roster::engine_ids::MYSQL, |p| p.signals = vec![signal(40.0)]);
     assert_eq!(
         crate::test_support::granted_fix(
             &mysql,
@@ -465,7 +471,7 @@ fn churn_thresholds_differ_per_engine() {
 
 #[test]
 fn hot_rows_and_last_page() {
-    let mut s = snapshot_with(crate::engine_ids::MSSQL);
+    let mut s = snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
     let i = &mut s.indexes[0];
     let (table, index) = (i.table.clone(), i.name.clone());
     i.contention = Some(IndexContention {
@@ -480,7 +486,7 @@ fn hot_rows_and_last_page() {
     });
     let hot = crate::analysis::checks::test_kit_run(&HotRowsCheck, &s);
     assert_eq!(hot[0].title, format!("{table} has 40 recorded historical lock waits"));
-    assert_eq!(hot[0].actionability, crate::Actionability::Information);
+    assert_eq!(hot[0].actionability, culprit_model::finding::Actionability::Information);
     assert!(hot[0].summary.contains("escalated"));
     let page = crate::analysis::checks::test_kit_run(&LastPageInsertCheck, &s);
     assert_eq!(page[0].title, format!("Page-latch waits on {index}"));
@@ -502,13 +508,13 @@ fn escalating(escalations: f64, attempts: f64, lock_wait_ms: f64) -> IndexConten
 /// These synthetic counters explicitly declare a reset 12 hours before the scan. Real SQL Server metadata-cache
 /// counters have an unknown epoch; server uptime never establishes their lifetime.
 fn escalations_on(table: &str, mut first: IndexContention, mut second: IndexContention) -> Snapshot {
-    use crate::telemetry::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
-    let mut s = snapshot_with(crate::engine_ids::MSSQL);
+    use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+    let mut s = snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
     s.server.started_at = Some("2026-10-11T00:13:03Z".into());
-    first.reset = crate::ResetMarker::At("2026-10-11T00:13:03Z".into());
+    first.reset = culprit_model::time::ResetMarker::At("2026-10-11T00:13:03Z".into());
     second.reset = first.reset.clone();
     first.source_owner = Some(SharedResourceIdentity {
-        engine: crate::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Node,
         namespace: NativeIdentity::new("controlled-native-cluster"),
         native: NativeIdentity::new("controlled-native-member"),
@@ -529,7 +535,7 @@ fn escalations_on(table: &str, mut first: IndexContention, mut second: IndexCont
 
 fn reset_contention_at(s: &mut Snapshot, at: &str) {
     for c in s.indexes.iter_mut().filter_map(|index| index.contention.as_mut()) {
-        c.reset = crate::ResetMarker::At(at.into());
+        c.reset = culprit_model::time::ResetMarker::At(at.into());
     }
 }
 
@@ -538,7 +544,7 @@ fn index_contention_never_borrows_server_or_workload_uptime() {
     let mut s = escalations_on("orders", escalating(50_000.0, 0.0, 0.0), IndexContention::default());
     s.server.started_at = Some("2026-10-11T11:13:03Z".into());
     for c in s.indexes.iter_mut().filter_map(|i| i.contention.as_mut()) {
-        c.reset = crate::ResetMarker::Unknown;
+        c.reset = culprit_model::time::ResetMarker::Unknown;
         c.sequential_key = true;
         c.page_latch_waits = 50_000.0;
         c.page_latch_wait_ms = 900_000.0;
@@ -558,7 +564,7 @@ fn index_contention_never_borrows_server_or_workload_uptime() {
 fn aggregating_indexes_with_different_reset_epochs_establishes_no_rate() {
     let mut s = escalations_on("orders", escalating(20.0, 0.0, 0.0), escalating(20.0, 0.0, 0.0));
     s.indexes.last_mut().unwrap().contention.as_mut().unwrap().reset =
-        crate::ResetMarker::At("2026-10-11T06:00:00Z".into());
+        culprit_model::time::ResetMarker::At("2026-10-11T06:00:00Z".into());
     let finding = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0];
     assert_eq!(finding.severity, Severity::Low);
     assert!(!finding.is_actionable());
@@ -701,7 +707,7 @@ fn one_escalation_in_six_months_is_low_history_on_a_first_scan() {
     reset_contention_at(&mut s, "2026-04-11T12:00:00Z");
     let f = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0];
     assert_eq!(f.severity, Severity::Low);
-    assert_eq!(f.actionability, crate::Actionability::Information);
+    assert_eq!(f.actionability, culprit_model::finding::Actionability::Information);
     assert!(f.summary.contains("less than once a week on average since then: they may all be old"), "{}", f.summary);
     // A few a week since the start is Medium: likely to happen again.
     reset_contention_at(&mut s, "2026-10-01T12:00:00Z");
@@ -712,7 +718,7 @@ fn one_escalation_in_six_months_is_low_history_on_a_first_scan() {
     reset_contention_at(&mut s, "2026-10-11T12:13:03Z");
     let f = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0];
     assert_eq!(f.severity, Severity::Low);
-    assert_eq!(f.actionability, crate::Actionability::Information);
+    assert_eq!(f.actionability, culprit_model::finding::Actionability::Information);
     assert!(f.summary.contains("cover too little time to assess a rate"), "{}", f.summary);
 }
 
@@ -756,7 +762,7 @@ fn a_count_that_fell_without_a_restart_is_not_new_escalations() {
 #[test]
 fn escalations_with_none_since_the_previous_scan_are_low_history() {
     let mut s = escalations_on("orders", escalating(2.0, 0.0, 0.0), IndexContention::default());
-    s.options = Some(crate::SnapshotOptions::default().with_window_minutes(6 * 60).unwrap());
+    s.options = Some(culprit_model::snapshot_options::SnapshotOptions::default().with_window_minutes(6 * 60).unwrap());
     let q = first_query(&mut s);
     q.text = "UPDATE TOP (1000) dbo.orders SET archived = 1 WHERE archived = 0".into();
     q.plan = None;
@@ -799,7 +805,9 @@ fn all_timespan_windows_require_baseline_to_cover_the_window_before_silencing_es
         (30 * 1440, "2026-10-28T12:00:00Z", "2026-10-01T12:00:00Z"),
     ] {
         let mut s = with_earlier_scan(base.clone(), &[("pk_orders", 40.0)], None);
-        s.options = Some(crate::SnapshotOptions::default().with_window_minutes(window_minutes).unwrap());
+        s.options = Some(
+            culprit_model::snapshot_options::SnapshotOptions::default().with_window_minutes(window_minutes).unwrap(),
+        );
 
         // A baseline covering only a fraction of the selected window must never silence escalations into History.
         s.escalations_before.as_mut().unwrap().taken_at = partial_at.into();
@@ -812,7 +820,7 @@ fn all_timespan_windows_require_baseline_to_cover_the_window_before_silencing_es
         s.escalations_before.as_mut().unwrap().taken_at = full_at.into();
         let f = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0];
         assert_eq!(f.severity, Severity::Low, "window {window_minutes}m with full baseline should be Low");
-        assert_eq!(f.actionability, crate::Actionability::History, "window {window_minutes}m");
+        assert_eq!(f.actionability, culprit_model::finding::Actionability::History, "window {window_minutes}m");
         assert!(f.title.contains(", no observed increase since "), "window {window_minutes}m: {}", f.title);
     }
 }
@@ -829,7 +837,9 @@ fn a_probe_restart_cannot_reinterpret_shrinking_native_escalation_totals_as_new(
     assert_eq!(f.severity, Severity::High);
     assert!(f.title.contains("2 times since these counters were reset"), "{}", f.title);
     assert!(!f.summary.contains("restarted"), "{}", f.summary);
-    assert!(f.metrics.iter().all(|metric| !metric.is(crate::key!("check.lock_escalations.metric.since_previous"))));
+    assert!(
+        f.metrics.iter().all(|metric| !metric.is(culprit_model::key!("check.lock_escalations.metric.since_previous")))
+    );
 }
 
 #[test]
@@ -879,7 +889,7 @@ fn the_fix_starts_an_event_session_that_keeps_the_statement() {
         let server = &mut azure.server;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
         let owner = roster.require(&server.engine).unwrap();
-        server.set_platform_in(Some(crate::Platform::AzureSqlDatabase), owner).unwrap()
+        server.set_platform_in(Some(culprit_model::platform::Platform::AzureSqlDatabase), owner).unwrap()
     };
     let sql = crate::test_support::granted_fix(
         &azure,
@@ -914,7 +924,7 @@ fn lock_escalations_fix_omits_event_session_for_control_char_or_batch_splitting_
 
 #[test]
 fn untrusted_constraints_group_per_table() {
-    let mut s = snapshot_with(crate::engine_ids::MSSQL);
+    let mut s = snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
     let c = |name: &str, kind, disabled| ConstraintIssue {
         schema: "dbo".into(),
         table: "orders".into(),
@@ -934,7 +944,7 @@ fn untrusted_constraints_group_per_table() {
     let f = crate::analysis::checks::test_kit_run(&UntrustedConstraintCheck, &s);
     assert_eq!(f.len(), 1);
     assert_eq!(f[0].severity, Severity::Medium);
-    let mut pg = snapshot_with(crate::engine_ids::POSTGRES);
+    let mut pg = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     pg.constraints =
         vec![ConstraintIssue { schema: "public".into(), ..c("orders_total_check", ConstraintKind::Check, false) }];
     assert_eq!(
@@ -949,7 +959,7 @@ fn untrusted_constraints_group_per_table() {
 
 #[test]
 fn ysql_deferred_constraints_name_foreign_keys_without_postgres_planner_or_lock_promises() {
-    let mut s = snapshot_with(crate::engine_ids::YUGABYTE);
+    let mut s = snapshot_with(culprit_portable_roster::engine_ids::YUGABYTE);
     s.constraints = vec![ConstraintIssue {
         schema: "Sales".into(),
         table: "Orders".into(),
@@ -958,7 +968,7 @@ fn ysql_deferred_constraints_name_foreign_keys_without_postgres_planner_or_lock_
         disabled: false,
         inheritance_child: true,
     }];
-    s.settings.push(crate::Setting {
+    s.settings.push(culprit_model::catalog::Setting {
         name: "constraint_exclusion".into(),
         value: "on".into(),
         default_value: None,
@@ -978,9 +988,9 @@ fn ysql_deferred_constraints_name_foreign_keys_without_postgres_planner_or_lock_
     );
     assert!(fix.summary.contains("distributed scans"));
     assert!(!fix.summary.contains("SHARE UPDATE EXCLUSIVE") && !fix.summary.contains("reads and writes continue"));
-    s.sources.push(crate::SourceOutcome {
-        source: crate::coverage::SourceId::parse(crate::source_id::CONSTRAINTS).expect("a valid source identifier"),
-        state: crate::SourceState::Collected,
+    s.sources.push(culprit_model::coverage::SourceOutcome {
+        source: culprit_model::SourceId::parse(crate::source_id::CONSTRAINTS).expect("a valid source identifier"),
+        state: culprit_model::coverage::SourceState::Collected,
         reason: None,
     });
     assert!(
@@ -1015,7 +1025,7 @@ fn ysql_deferred_constraints_name_foreign_keys_without_postgres_planner_or_lock_
 
 #[test]
 fn histograms_for_guessed_filter_columns() {
-    let mut s = snapshot_with(crate::engine_ids::MYSQL);
+    let mut s = snapshot_with(culprit_portable_roster::engine_ids::MYSQL);
     let table = s.tables.iter().find(|t| t.rows.unwrap_or(0.0) >= 1_000.0).unwrap().clone();
     let q = s.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.plan.is_some()).unwrap();
     q.text = format!("SELECT * FROM `{}` WHERE `flavor` = ?", table.name);
@@ -1075,7 +1085,7 @@ fn histograms_for_guessed_filter_columns() {
 
 #[test]
 fn hot_updates_say_why() {
-    let mut s = snapshot_with(crate::engine_ids::POSTGRES);
+    let mut s = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     let t = &mut s.tables[0];
     t.updates = Some(100_000.0);
     t.storage = Some(TableStorage {
@@ -1097,7 +1107,7 @@ fn hot_updates_say_why() {
 
 #[test]
 fn bloat_needs_size_and_share() {
-    let mut s = snapshot_with(crate::engine_ids::POSTGRES);
+    let mut s = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     let t = &mut s.tables[0];
     t.data_bytes = Some(4.0 * GB);
     t.storage = Some(TableStorage { bloat_bytes: Some(2.4 * GB), ..Default::default() });
@@ -1112,10 +1122,10 @@ fn bloat_needs_size_and_share() {
 
 /// The demo's support tickets (its events on PostgreSQL) made into a table of 9.7K rows taking 2.9 GB, almost all
 /// of it large values, with two large-value columns.
-fn large_rows_snapshot(engine: crate::EngineId) -> Snapshot {
+fn large_rows_snapshot(engine: culprit_model::EngineId) -> Snapshot {
     let mut s = snapshot_with(engine.clone());
     s.taken_at = "2026-10-13T09:00:00Z".into();
-    let name = if engine == crate::engine_ids::POSTGRES { "events" } else { "support_tickets" };
+    let name = if engine == culprit_portable_roster::engine_ids::POSTGRES { "events" } else { "support_tickets" };
     let t = s.tables.iter_mut().find(|t| t.name == name).expect("the demo table");
     t.rows = Some(9_728.0);
     t.in_row_bytes = Some(31.0 * MB);
@@ -1131,7 +1141,7 @@ fn large_rows_snapshot(engine: crate::EngineId) -> Snapshot {
         [("id", "int"), ("body", body), ("attachments", attachments)].into_iter().enumerate()
     {
         s.columns.retain(|c| !(c.table == table && c.name == name));
-        s.columns.push(crate::ColumnInfo {
+        s.columns.push(culprit_model::catalog::ColumnInfo {
             schema: schema.clone(),
             table: table.clone(),
             name: name.into(),
@@ -1146,7 +1156,11 @@ fn large_rows_snapshot(engine: crate::EngineId) -> Snapshot {
 }
 
 fn large_rows_of(s: &Snapshot) -> Option<Finding> {
-    let name = if s.server.engine == crate::engine_ids::POSTGRES { "public.events" } else { "shop.support_tickets" };
+    let name = if s.server.engine == culprit_portable_roster::engine_ids::POSTGRES {
+        "public.events"
+    } else {
+        "shop.support_tickets"
+    };
     crate::analysis::checks::test_kit_run(&LargeRowsCheck, s)
         .into_iter()
         .find(|f| f.id.as_str() == format!("large-rows:{name}"))
@@ -1184,7 +1198,7 @@ fn load_ticket(s: &mut Snapshot, runs: f64) -> String {
 
 #[test]
 fn large_rows_stay_quiet_for_small_tables_small_rows_or_rows_kept_in_row() {
-    let mut s = large_rows_snapshot(crate::engine_ids::MSSQL);
+    let mut s = large_rows_snapshot(culprit_portable_roster::engine_ids::MSSQL);
     assert!(large_rows_of(&s).is_some());
     // Small rows: a million of them, 400 bytes each.
     let t = s.tables.iter_mut().find(|t| t.name == "support_tickets").unwrap();
@@ -1206,7 +1220,7 @@ fn large_rows_stay_quiet_for_small_tables_small_rows_or_rows_kept_in_row() {
 
 #[test]
 fn large_rows_name_the_table_its_columns_and_the_fix() {
-    let s = large_rows_snapshot(crate::engine_ids::MSSQL);
+    let s = large_rows_snapshot(culprit_portable_roster::engine_ids::MSSQL);
     let f = large_rows_of(&s).expect("finding");
     assert_eq!(f.title, "support_tickets holds 2.9 GB in 9.7K rows: 309 KB a row, mostly large values");
     assert!(
@@ -1228,7 +1242,7 @@ fn large_rows_name_the_table_its_columns_and_the_fix() {
 
 #[test]
 fn large_rows_read_whole_many_times_a_day_raise_it() {
-    let mut s = large_rows_snapshot(crate::engine_ids::MSSQL);
+    let mut s = large_rows_snapshot(culprit_portable_roster::engine_ids::MSSQL);
     let id = load_ticket(&mut s, 12_700.0);
     let f = large_rows_of(&s).expect("finding");
     assert_eq!(f.severity, Severity::Medium);
@@ -1254,7 +1268,7 @@ fn large_rows_read_whole_many_times_a_day_raise_it() {
 
 #[test]
 fn large_rows_say_how_fast_they_grow_since_the_previous_scan() {
-    let mut s = large_rows_snapshot(crate::engine_ids::MSSQL);
+    let mut s = large_rows_snapshot(culprit_portable_roster::engine_ids::MSSQL);
     load_ticket(&mut s, 12_700.0);
     let tables = BTreeMap::from([("shop.support_tickets".to_string(), 2_331.0 * MB)]);
     s.sizes_before = Some(crate::SizeBaseline { taken_at: "2026-10-12T09:00:00Z".into(), tables, reference: None });
@@ -1298,7 +1312,7 @@ fn large_rows_say_how_fast_they_grow_since_the_previous_scan() {
 // one write, several, both, and a statement that counted no reads.
 #[test]
 fn large_rows_restated_with_the_statements_refine_lists() {
-    let mut s = large_rows_snapshot(crate::engine_ids::MSSQL);
+    let mut s = large_rows_snapshot(culprit_portable_roster::engine_ids::MSSQL);
     let id = load_ticket(&mut s, 12_700.0);
     let f = large_rows_of(&s).expect("finding");
     let base = s.workload.as_ref().unwrap().queries.iter().find(|q| q.id == id).unwrap().clone();
@@ -1332,21 +1346,21 @@ The 9.7K rows of support_tickets take 2.9 GB: 309 KB each on average, and almost
 
 #[test]
 fn large_rows_on_postgres_count_toast() {
-    let s = large_rows_snapshot(crate::engine_ids::POSTGRES);
+    let s = large_rows_snapshot(culprit_portable_roster::engine_ids::POSTGRES);
     let f = large_rows_of(&s).expect("finding");
     assert!(f.summary.contains("PostgreSQL has already compressed them"));
     assert!(f.fix.as_ref().unwrap().summary.contains("SET COMPRESSION lz4"));
     // The demo's own text and jsonb columns can hold them too.
     assert!(f.summary.contains("(columns that can hold them: kind, payload, body and attachments)"), "{}", f.summary);
     // MySQL doesn't report the split.
-    let mut m = snapshot_with(crate::engine_ids::MYSQL);
+    let mut m = snapshot_with(culprit_portable_roster::engine_ids::MYSQL);
     m.tables.iter_mut().for_each(|t| (t.rows, t.data_bytes) = (Some(9_728.0), Some(2_931.0 * MB)));
     assert!(crate::analysis::checks::test_kit_run(&LargeRowsCheck, &m).is_empty());
 }
 
 #[test]
 fn replicas_lagging_stopped_and_slots() {
-    use crate::ReplicaCondition as C;
+    use culprit_model::resources::ReplicaCondition as C;
     let r = |name: &str, role, condition, state: Option<&str>, lag_seconds, lag_bytes| Replica {
         condition,
         state: state.map(Into::into),
@@ -1354,7 +1368,7 @@ fn replicas_lagging_stopped_and_slots() {
         lag_bytes,
         ..Replica::new(name, role)
     };
-    let s = with_pressure(crate::engine_ids::POSTGRES, |p| {
+    let s = with_pressure(culprit_portable_roster::engine_ids::POSTGRES, |p| {
         p.replicas = vec![
             r("reporting", ReplicaRole::Replica, C::Reported, Some("streaming"), Some(95.0), None),
             r("healthy", ReplicaRole::Replica, C::Reported, Some("streaming"), Some(0.4), Some(1_000.0)),
@@ -1374,10 +1388,10 @@ fn replicas_lagging_stopped_and_slots() {
     let ids = |s: &Snapshot| {
         crate::analysis::checks::test_kit_run(&ReplicaLagCheck, s).into_iter().map(|f| f.base.id).collect::<Vec<_>>()
     };
-    assert_eq!(crate::i18n::scope("fr", || ids(&s)), ids(&s));
+    assert_eq!(culprit_model::i18n::scope("fr", || ids(&s)), ids(&s));
     let mut stopped = r("from 10.0.0.5", ReplicaRole::ThisServer, C::ApplyingStopped, None, None, None);
     stopped.error = Some("1062 duplicate key".into());
-    let s = with_pressure(crate::engine_ids::MYSQL, |p| p.replicas = vec![stopped]);
+    let s = with_pressure(culprit_portable_roster::engine_ids::MYSQL, |p| p.replicas = vec![stopped]);
     let f = crate::analysis::checks::test_kit_run(&ReplicaLagCheck, &s);
     assert_eq!(f[0].title, "Replication to this server has stopped (applying stopped (SQL thread))");
     assert!(f[0].summary.contains("1062 duplicate key"));
@@ -1385,7 +1399,7 @@ fn replicas_lagging_stopped_and_slots() {
 
 #[test]
 fn bloated_default_partition_is_flagged() {
-    let mut s = snapshot_with(crate::engine_ids::POSTGRES);
+    let mut s = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     let mut part = s.tables[0].clone();
     part.name = "events_default".into();
     part.partition_of = Some("public.events".into());
@@ -1401,7 +1415,7 @@ fn bloated_default_partition_is_flagged() {
 
 #[test]
 fn expiring_range_partition_is_flagged_unless_default_exists() {
-    let mut s = snapshot_with(crate::engine_ids::POSTGRES);
+    let mut s = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     s.taken_at = "2026-10-30T12:00:00Z".into();
     let mut oct = s.tables[0].clone();
     oct.name = "events_2026_10".into();
@@ -1432,7 +1446,7 @@ fn expiring_range_partition_is_flagged_unless_default_exists() {
     );
 
     // MySQL's explicitly bounded last partition is also checked via sequence_capacity.
-    let mut mysql = snapshot_with(crate::engine_ids::MYSQL);
+    let mut mysql = snapshot_with(culprit_portable_roster::engine_ids::MYSQL);
     mysql.taken_at = "2026-10-30T12:00:00Z".into();
     mysql.tables[0].storage = Some(TableStorage {
         options: vec!["partition_bound=VALUES LESS THAN ('2026-11-01'):p202610".into()],
@@ -1447,7 +1461,7 @@ fn expiring_range_partition_is_flagged_unless_default_exists() {
     assert!(f.title.contains("(p202610) ends on 2026-11-01"), "{}", f.title);
 
     // SQL Server always retains an unbounded final range, even without an explicit MAXVALUE catalog row.
-    let mut mssql = snapshot_with(crate::engine_ids::MSSQL);
+    let mut mssql = snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
     mssql.taken_at.clone_from(&mysql.taken_at);
     mssql.tables[0].storage.clone_from(&mysql.tables[0].storage);
     assert!(
@@ -1467,11 +1481,11 @@ fn expiring_range_partition_is_flagged_unless_default_exists() {
 
 #[test]
 fn large_rows_flags_json_column_on_large_postgres_tables() {
-    let mut s = snapshot_with(crate::engine_ids::POSTGRES);
+    let mut s = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     let schema = s.tables[0].schema.clone();
     let table = s.tables[0].name.clone();
     s.tables[0].rows = Some(250_000.0);
-    s.columns.push(crate::ColumnInfo {
+    s.columns.push(culprit_model::catalog::ColumnInfo {
         schema: schema.clone(),
         table: table.clone(),
         name: "raw_event".into(),
@@ -1496,7 +1510,7 @@ fn large_rows_flags_json_column_on_large_postgres_tables() {
 
 #[test]
 fn dead_rows_and_heavy_query_surface_scale_factor_and_triggers() {
-    let mut s = snapshot_with(crate::engine_ids::POSTGRES);
+    let mut s = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     s.tables[0].rows = Some(6_000_000.0);
     s.tables[0].updates = Some(400_000.0);
     s.tables[0].dead_rows = Some(150_000.0);
@@ -1542,11 +1556,11 @@ fn dead_rows_and_heavy_query_surface_scale_factor_and_triggers() {
 
 #[test]
 fn checksum_failures_raise_high_database_attention_while_shared_connection_failures_stay_info() {
-    use crate::FileScope;
-    use crate::operations::{OperationalCounter, OperationalCounterKind};
     use culprit_model::finding::Actionability;
+    use culprit_model::resources::FileScope;
+    use culprit_model::resources::{OperationalCounter, OperationalCounterKind};
 
-    let mut s = snapshot_with(crate::engine_ids::POSTGRES);
+    let mut s = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     s.set_counters(vec![
         OperationalCounter {
             kind: OperationalCounterKind::ChecksumFailures,
@@ -1583,7 +1597,7 @@ fn checksum_failures_raise_high_database_attention_while_shared_connection_failu
 
 #[test]
 fn sequence_capacity_flags_32bit_int_primary_keys_on_hundred_million_row_tables() {
-    let mut s = snapshot_with(crate::engine_ids::POSTGRES);
+    let mut s = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     let schema = s.tables[0].schema.clone();
     let table = s.tables[0].name.clone();
     let qual = s.tables[0].qualified();
@@ -1597,7 +1611,7 @@ fn sequence_capacity_flags_32bit_int_primary_keys_on_hundred_million_row_tables(
     pk.is_primary_key = true;
     s.indexes.push(pk);
     s.columns.retain(|c| !(c.schema == schema && c.table == table && c.name == "id"));
-    s.columns.push(crate::ColumnInfo {
+    s.columns.push(culprit_model::catalog::ColumnInfo {
         schema: schema.clone(),
         table: table.clone(),
         name: "id".into(),
@@ -1618,7 +1632,7 @@ fn sequence_capacity_flags_32bit_int_primary_keys_on_hundred_million_row_tables(
 
 #[test]
 fn postgres_non_hot_updates_on_referenced_parent_escalate_fk_lock_contention() {
-    let mut s = snapshot_with(crate::engine_ids::POSTGRES);
+    let mut s = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     // `orders` in pg-demo is referenced by `order_items.order_id`.
     let orders = s.tables.iter_mut().find(|t| t.name == "orders").unwrap();
     orders.updates = Some(300_000.0);
@@ -1638,7 +1652,7 @@ fn postgres_non_hot_updates_on_referenced_parent_escalate_fk_lock_contention() {
 
 #[test]
 fn large_btree_index_on_append_only_postgres_time_series_table_recommends_brin() {
-    let mut s = snapshot_with(crate::engine_ids::POSTGRES);
+    let mut s = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     let mut events = s.tables[0].clone();
     events.schema = "public".into();
     events.name = "audit_events".into();
@@ -1678,13 +1692,13 @@ fn large_btree_index_on_append_only_postgres_time_series_table_recommends_brin()
 }
 
 fn checksum_counter_snapshot(at: &str, count: f64, since: Option<&str>) -> Snapshot {
-    use crate::operations::{OperationalCounter, OperationalCounterKind};
-    let mut snapshot = snapshot_with(crate::engine_ids::POSTGRES);
+    use culprit_model::resources::{OperationalCounter, OperationalCounterKind};
+    let mut snapshot = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     snapshot.taken_at = at.into();
     snapshot.set_counters(vec![OperationalCounter {
         kind: OperationalCounterKind::ChecksumFailures,
         subject: snapshot.server.database.clone(),
-        scope: crate::FileScope::Database,
+        scope: culprit_model::resources::FileScope::Database,
         count,
         since: since.map(str::to_owned),
         last_event_at: Some(at.into()),
@@ -1705,17 +1719,17 @@ fn genuine_cumulative_checksum_events_keep_exact_new_counts_and_database_attenti
     let [finding] = findings.as_slice() else { panic!("one genuine native checksum event counter") };
     assert_eq!(
         finding.title,
-        crate::t!(
+        culprit_model::t!(
             "check.operational_errors.title.new",
-            label = crate::t!("check.operational_errors.label.checksum_failures"),
-            count = crate::format::count(12.0)
+            label = culprit_model::t!("check.operational_errors.label.checksum_failures"),
+            count = culprit_model::format::count(12.0)
         )
     );
     assert_eq!(finding.severity, Severity::High);
-    assert_eq!(finding.actionability, crate::Actionability::NeedsAttention);
+    assert_eq!(finding.actionability, culprit_model::finding::Actionability::NeedsAttention);
     let metric = finding.metrics.iter().find(|metric| metric.key == "check.operational_errors.metric.new").unwrap();
     assert_eq!(metric.value, 12.0);
-    assert!(finding.summary.contains(&crate::t!("check.operational_errors.summary.corruption")));
+    assert!(finding.summary.contains(&culprit_model::t!("check.operational_errors.summary.corruption")));
     assert!(finding.fix.as_ref().unwrap().sql.is_none());
 }
 
@@ -1730,10 +1744,10 @@ fn checksum_counter_reset_unknown_reset_and_shrink_do_not_manufacture_new_events
         let [finding] = findings.as_slice() else { panic!("the genuine cumulative total remains visible") };
         assert_eq!(
             finding.title,
-            crate::t!(
+            culprit_model::t!(
                 "check.operational_errors.title.history",
-                label = crate::t!("check.operational_errors.label.checksum_failures"),
-                count = crate::format::count(count)
+                label = culprit_model::t!("check.operational_errors.label.checksum_failures"),
+                count = culprit_model::format::count(count)
             )
         );
         assert_eq!(

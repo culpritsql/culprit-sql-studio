@@ -1,15 +1,17 @@
 use super::*;
+use culprit_model::error_detail::CollectionStop;
 use culprit_mssql_provider::capture_budgets as budgets;
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown};
 mod profiles;
 mod selections;
 use crate::registry::mssql::MssqlBinding;
 use culprit_core::TelemetryProvider;
-use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::telemetry::MysqlDataset;
 use culprit_model::NativeIdentity;
 use culprit_mssql_provider::MssqlProvider;
+use culprit_portable_roster::engine_ids;
 use selections::{selection, worker_request};
 use std::collections::BTreeSet;
 
@@ -125,7 +127,7 @@ fn selected_subject(id: &str, kind: RecipeSubject, selection: &mut CollectionSel
 }
 fn unused_provider(host: &str) -> MssqlBinding {
     MssqlBinding(
-        MssqlProvider::new(&culprit_core::ConnectionSpec {
+        MssqlProvider::new(&culprit_protocol::connection::ConnectionSpec {
             engine: Some(engine_ids::MSSQL),
             host: host.into(),
             port: Some(1433),
@@ -226,7 +228,7 @@ fn unregistered_datasets_or_subjects_return_unsupported_without_a_native_connect
             .telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request))
             .err()
             .unwrap();
-        assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);
+        assert_eq!(error.code, culprit_model::error::ErrorCode::Unsupported);
     }
     // Pool Operational does not authorize native process CPU collection: its request is itself invalid.
     let invalid_pool_cpu = CollectionRequest {

@@ -1,6 +1,8 @@
 use super::*;
 use crate::capture_fixtures::managed_instance_resources::ManagedInstanceResourceCase;
 use crate::capture_fixtures::managed_instance_resources::managed_instance_resource_case;
+use culprit_model::{error::Result, limits::OperationGuard};
+use culprit_protocol::SourceShutdown;
 async fn analyze(
     reader: &OutboxCaptureReader,
     connection: &str,
@@ -73,8 +75,8 @@ async fn local_history_rejects_foreign_connection_small_budget_and_changed_origi
 }
 #[tokio::test]
 async fn saved_history_is_independent_idempotent_conflict_checked_and_wholly_withdrawn_when_shared() {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
-    let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     let (source, rows) = managed_instance_resource_case(ManagedInstanceResourceCase::Complete);
     let fixture = LocalCaptureFixture::with_shutdown(source.clone(), rows, SourceShutdown::Quiescent).await;
     let reader = OutboxCaptureReader::delivery(
@@ -91,7 +93,7 @@ async fn saved_history_is_independent_idempotent_conflict_checked_and_wholly_wit
     snapshot.server.database = "unrelated-current-db".into();
     assert_eq!(
         culprit_core::ResolvedSnapshot::resolve(&snapshot, &roster).err(),
-        Some(culprit_core::EngineRefusal::InvalidSource),
+        Some(culprit_model::EngineRefusal::InvalidSource),
     );
     snapshot.identity.as_mut().unwrap().database = "unrelated-current-db".into();
     crate::scan::CapturedScanEvidence::managed_instance_resources(read.clone()).unwrap().attach(&mut snapshot).unwrap();
@@ -115,5 +117,5 @@ async fn saved_history_is_independent_idempotent_conflict_checked_and_wholly_wit
     let history = shared_report.sections.managed_instance_resources().unwrap();
     assert!(history.intervals.is_empty());
     assert!(history.observed_at.is_none());
-    assert_eq!(history.source_state, culprit_core::SourceState::Unavailable);
+    assert_eq!(history.source_state, culprit_model::coverage::SourceState::Unavailable);
 }

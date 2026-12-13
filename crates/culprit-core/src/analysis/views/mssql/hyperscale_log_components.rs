@@ -29,7 +29,7 @@ pub fn explain(read: &HyperscaleLogComponentRead) -> Result<HyperscaleLogCompone
     culprit_mssql::resources::hyperscale_log_components::explain(&read.native()?)
 }
 
-fn invalid() -> crate::Error {
+fn invalid() -> culprit_model::error::Error {
     culprit_mssql::resources::hyperscale_log_components::invalid_read()
 }
 

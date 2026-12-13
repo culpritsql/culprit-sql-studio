@@ -4,7 +4,8 @@ use super::{
     Category, CheckInfo, Finding, QueryStat, first_verb, is_monitoring_query_for_check, main_statement,
     query_handle_of, squeeze, write_target_in,
 };
-use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
+use crate::analysis::evidence::Requirement as Evidence;
+use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::chatty_query::{ChattyDiagnosis, WriteKind};
 use culprit_model::t;
@@ -13,7 +14,7 @@ const ID: &str = "chatty-query";
 
 pub fn chatty_query_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: crate::CheckId::parse(ID).expect("declared check ID"),
+        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.chatty_query.info.title"),
         category: Category::Queries,
         engines: engines.where_supported(|s| s.chatty_query),
@@ -28,7 +29,7 @@ check!(
     evidence = &[Evidence::Query(QueryMeasure::Work)],
 );
 
-pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &crate::SnapshotBase) -> ChattyDiagnosis {
+pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &culprit_model::SnapshotBase) -> ChattyDiagnosis {
     let snapshot = source.wire();
     let plans = crate::CheckEngines::Admitted(source.roster()).plans();
     let grammar = source.engine().grammar();
@@ -37,7 +38,7 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &crate::SnapshotBa
         .iter()
         .enumerate()
         .filter(|(_, query)| {
-            !is_monitoring_query_for_check(query, plans) && !crate::sql::is_session_statement(&query.text)
+            !is_monitoring_query_for_check(query, plans) && !culprit_model::sql::is_session_statement(&query.text)
         })
         .map(|(position, query)| (position, write_kind(&query.text, grammar)))
         .collect();
@@ -49,18 +50,18 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &crate::SnapshotBa
     )
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
 }
 
-fn write_kind(text: &str, grammar: &crate::dialect::GrammarProfile) -> WriteKind {
+fn write_kind(text: &str, grammar: &culprit_model::dialect::grammar::GrammarProfile) -> WriteKind {
     let main = main_statement(text);
     match first_verb(main).map(|(_, verb)| verb) {
         Some("update") => match (counter_column(main), write_target_in(text, grammar)) {
             (Some(column), Some(table)) => {
                 let table = table.rsplit('.').next().unwrap_or(&table).to_string();
                 WriteKind::Counter {
-                    isolated: crate::sql::isolated_counter_update_for_grammar(text, grammar, &column),
+                    isolated: culprit_model::sql::isolated_counter_update_for_grammar(text, grammar, &column),
                     column,
                     table,
                 }
@@ -121,7 +122,7 @@ fn counter_column(text: &str) -> Option<String> {
     })
 }
 
-pub(super) fn counter_kind(query: &QueryStat, profile: &crate::Profile) -> Option<bool> {
+pub(super) fn counter_kind(query: &QueryStat, profile: &culprit_model::Profile) -> Option<bool> {
     match write_kind(&query.text, profile.grammar()) {
         WriteKind::Counter { isolated, .. } => Some(isolated),
         _ => None,

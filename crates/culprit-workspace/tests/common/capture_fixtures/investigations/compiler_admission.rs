@@ -1,16 +1,24 @@
 //! Synthetic native identities, admission points and structural receipts. No fixture qualifies production work.
 use super::{
-    ActivityPolicy, CollectionBudget, CollectionDescription, CounterUnit, DiagnosticActivityRow, DiagnosticEvidenceRef,
-    DiagnosticInvestigationIntent, ExportedRecord, FocusedRecipeKind, InvestigationFixture, MeasurementScope,
-    NativeCounterSample, NativeCounterSet, NativeIdentity, RecipeAdmission, RecipeSelector, SnapshotDataset,
-    SourceContinuity, SourceObservation, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, digest,
-    memory::request_memory_investigation_fixture, observe_diagnostic_activity,
+    CollectionDescription, DiagnosticActivityRow, DiagnosticInvestigationIntent, ExportedRecord, FocusedRecipeKind,
+    InvestigationFixture, MeasurementScope, RecipeAdmission, RecipeSelector, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, TelemetryRecord, memory::request_memory_investigation_fixture,
+    observe_diagnostic_activity,
 };
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::{
-    ActivityCompilationAdmissionFocusResult, ActivityWaitClass, CollectionRequest, CompilationAdmissionMembership,
+    ActivityCompilationAdmissionFocusResult, CollectionRequest, CompilationAdmissionMembership,
     CompilerWaiterObservation, DiagnosticFocusPlan, DiagnosticSignal, FocusSourceState,
 };
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::NativeIdentity,
+    native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+    plan::digest,
+    time::SourceContinuity,
+};
+use culprit_protocol::ActivityWaitClass;
+use culprit_protocol::{CollectionBudget, DiagnosticEvidenceRef, collector_fleet::ActivityPolicy};
 
 pub fn compiler_admission_investigation_fixture() -> InvestigationFixture {
     let roster = culprit_portable_roster::builtin_roster();

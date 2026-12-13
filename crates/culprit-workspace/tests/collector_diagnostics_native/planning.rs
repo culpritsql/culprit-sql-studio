@@ -1,4 +1,9 @@
 use super::*;
+use culprit_model::identity::SharedResourceKind;
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle,
+    collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
+};
 use culprit_read::cancellation::CollectionCancellation;
 mod page_tasks;
 mod writers;

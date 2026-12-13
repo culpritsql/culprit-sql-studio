@@ -1,7 +1,15 @@
 use super::*;
 use crate::capture_fixtures::memory_clerks::MemoryClerkCase;
 use crate::capture_fixtures::memory_clerks::memory_clerk_evidence;
-use culprit_core::{SourceState, source_id};
+use culprit_core::source_id;
+use culprit_model::coverage::SourceState;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    error::{ErrorDetail, Result},
+    error_detail::{CollectionStop, DeliveryProblem, OutboxProblem},
+    limits::OperationGuard,
+};
+use culprit_protocol::{CollectionStatus, OutboxCaptureState, SourceShutdown};
 
 async fn clerks(reader: &OutboxCaptureReader, id: &str) -> Result<LocalMemoryClerks> {
     let guard = OperationGuard::new(reader.timeout()).unwrap();
@@ -89,7 +97,7 @@ async fn native_partial_and_denied_sources_do_not_become_healthy_empty_after_a_c
             header.records = rows.len() as u32;
             header.sources[0] = StateSourceCoverage::unavailable(
                 source_id::MEMORY_CLERKS.into(),
-                culprit_core::ErrorCode::PermissionDenied,
+                culprit_model::error::ErrorCode::PermissionDenied,
                 None,
             );
         } else {
@@ -173,7 +181,7 @@ async fn both_analysis_kinds_share_the_original_filesystem_lock_and_saved_connec
         })
         .await
         .unwrap_err();
-    assert_eq!(error.code, culprit_core::ErrorCode::NotFound);
+    assert_eq!(error.code, culprit_model::error::ErrorCode::NotFound);
 }
 
 #[tokio::test]

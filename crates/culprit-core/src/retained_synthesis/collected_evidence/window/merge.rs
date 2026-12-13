@@ -1,14 +1,16 @@
 //! Merge prepared disjoint populations; the original row decoder, metric conversion and pipeline stay single-owned.
 use super::{
-    BTreeMap, CollectedQueryPopulation, CollectionDescription, NativeIdentity, OriginalProjection, PreparedPopulation,
-    PublishedResourceWindow, Result, RetainedAccess, StatementReferences, invalid, runtime_temporary_space, validation,
+    BTreeMap, CollectedQueryPopulation, CollectionDescription, OriginalProjection, PreparedPopulation,
+    PublishedResourceWindow, Result, RetainedAccess, invalid, runtime_temporary_space, validation,
 };
-use crate::collected_analysis::CollectedAnalysisLimitation;
-use crate::collected_analysis::{CollectedAnalysisLimit, CollectedQueryInput};
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::collected_evidence::{groups, limit};
-use crate::{PlanVariant, QueryStat, Spread, WaitStat, locate_error};
+use crate::{PlanVariant, QueryStat, WaitStat};
+use culprit_model::derived_diagnosis::CollectedAnalysisLimitation;
 use culprit_model::derived_diagnosis::runtime::{CapturedTotals, RuntimeSummary};
+use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedQueryInput};
+use culprit_model::{identity::NativeIdentity, runtime_measurement::StatementReferences};
+use culprit_model::{locate_error, workload::Spread};
 mod native;
 
 struct QueryParts {
@@ -239,10 +241,11 @@ fn plans(queries: &[QueryStat], limitations: &mut Vec<CollectedAnalysisLimitatio
     Ok(output)
 }
 fn merge_waits(query: &mut QueryStat, parts: &[QueryStat]) -> Result<()> {
-    let mut waits = BTreeMap::<crate::waits::WaitClass, WaitStat>::new();
+    let mut waits = BTreeMap::<culprit_model::waits::WaitClass, WaitStat>::new();
     for part in parts {
         for wait in &part.waits {
-            let class = crate::waits::WaitClass::from_label(&wait.category).ok_or_else(|| locate_error!(invalid()))?;
+            let class =
+                culprit_model::waits::WaitClass::from_label(&wait.category).ok_or_else(|| locate_error!(invalid()))?;
             if let Some(existing) = waits.get_mut(&class) {
                 existing.wait_ms = match (existing.wait_ms, wait.wait_ms) {
                     (Some(left), Some(right)) => Some(finite(left, right).ok_or_else(|| locate_error!(invalid()))?),

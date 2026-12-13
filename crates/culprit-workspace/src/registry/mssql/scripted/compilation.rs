@@ -1,7 +1,16 @@
 //! Exercise the native Query Store reader and the host's source-read binding against the original request.
+
 use super::*;
 use culprit_core::facts::mssql::{LogicalBinding, bind_activity_point, bind_reader_work};
+use culprit_model::{
+    CaptureIdentity, CaptureRevision, coverage::StateSourceCoverage, error_detail::CollectionStop, plan::digest,
+    time::SourceContinuity,
+};
 use culprit_mssql_provider::LogicalRead::QueryCompilation;
+use culprit_protocol::{
+    ActivityPopulation, ActivitySnapshotDescription, CollectionBudget, CollectionSubject, DiagnosticEvidenceRef,
+    NativeReadContext, NativeSourceReadScope, SourcePartition, SourceShutdown, TelemetryStream,
+};
 use scripted::compilation::{self, FIRST, LAST, Script, authority};
 mod selected;
 

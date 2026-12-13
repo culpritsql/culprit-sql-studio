@@ -5,17 +5,18 @@ use super::{
     PageWaitRelation, PageWaitRequestState, PayloadUnavailable, SnapshotDataset, SourceContinuity, SourceObservation,
     SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest, frame, observe,
 };
-use crate::ComponentVersion;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{ActivityWaitFocus, ActivityWaitFocusResult};
 use crate::telemetry::{
-    BuiltinRecipeSafety, CollectionManifest, CollectionRequest, CollectionSelection, CounterUnit,
-    DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, DiagnosticScope, FocusedRecipeKind,
-    MssqlSessionReadWork, NativeCounterSample, NativeCounterSet, NativeReadSettlement, NativeReadWorkIssue,
-    ReadQueryMetrics, ReadWorkMetrics, RecipeAdmission, RecipeCostReceipt, RecipeCostScope, RecipeDescriptor,
+    BuiltinRecipeSafety, CollectionManifest, CollectionRequest, CollectionSelection, DiagnosticInvestigationIntent,
+    DiagnosticInvestigationLineage, DiagnosticScope, FocusedRecipeKind, MssqlSessionReadWork, NativeReadSettlement,
+    NativeReadWorkIssue, ReadWorkMetrics, RecipeAdmission, RecipeCostReceipt, RecipeCostScope, RecipeDescriptor,
     RecipeExecutionAdmission, RecipePurpose, RecipeSelector, RecipeSubject, SnapshotSelectionFocus,
 };
+use culprit_model::ComponentVersion;
+use culprit_model::native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet};
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
+use culprit_protocol::ReadQueryMetrics;
 use culprit_protocol::{
     CollectedFile, CollectionBudget, CollectionStatus, CollectionStop, CollectionSubject, EXPORT_FORMAT_VERSION,
     ReferenceCoverage, TelemetryStream, batch_id,
@@ -60,7 +61,7 @@ fn scenario() -> Scenario {
     // These are source-owned fixture facts. Core validates their relations/accounting; only the selected source's
     // verifier can authenticate this artifact and decide whether its native work qualifies the recipe.
     let cost_source = CollectionDescription {
-        partition: crate::telemetry::SourcePartition::Target,
+        partition: culprit_protocol::SourcePartition::Target,
         target: baseline.0.target.clone(),
         source: "fixture-native-cost".into(),
         continuity: SourceContinuity::Unverified,
@@ -441,7 +442,7 @@ fn completed_result(scenario: &Scenario) -> ActivityWaitFocusResult {
 fn result_source(result: ActivityWaitFocusResult) -> CollectionDescription {
     let source = "native-page-targets".to_owned();
     CollectionDescription {
-        partition: crate::telemetry::SourcePartition::Target,
+        partition: culprit_protocol::SourcePartition::Target,
         target: result.focus.participant().target.clone(),
         source: source.clone(),
         continuity: SourceContinuity::Unverified,
@@ -640,7 +641,7 @@ fn initial_owner_metadata_rejects_wrong_selection_subject_or_a_contradictory_nat
             "subject" => {
                 manifest.request.subject = CollectionSubject::Shared {
                     resource: SharedResourceIdentity {
-                        engine: crate::engine_ids::MSSQL,
+                        engine: culprit_portable_roster::engine_ids::MSSQL,
                         kind: SharedResourceKind::Instance,
                         namespace: NativeIdentity::new("server"),
                         native: NativeIdentity::new("instance"),

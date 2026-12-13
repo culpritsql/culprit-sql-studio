@@ -1,5 +1,5 @@
 use super::{EngineId, NativeSettingsContext, NativeSettingsFormat, ServerInfo};
-use crate::DatabaseProduct;
+use culprit_model::DatabaseProduct;
 
 fn server(engine: EngineId) -> ServerInfo {
     ServerInfo {
@@ -24,42 +24,42 @@ fn native_formats_preserve_actual_products_versions_and_do_not_fill_unobserved_s
         (
             NativeSettingsFormat::PostgresSettings,
             "180006",
-            crate::engine_ids::POSTGRES,
+            culprit_portable_roster::engine_ids::POSTGRES,
             DatabaseProduct::from_static("postgres"),
             "PostgreSQL 18.6",
         ),
         (
             NativeSettingsFormat::MysqlGlobalVariables,
             "8.4.6",
-            crate::engine_ids::MYSQL,
+            culprit_portable_roster::engine_ids::MYSQL,
             DatabaseProduct::from_static("mysql"),
             "MySQL 8.4.6",
         ),
         (
             NativeSettingsFormat::MariaDbGlobalVariables,
             "11.8.9-MariaDB-ubu2404",
-            crate::engine_ids::MYSQL,
+            culprit_portable_roster::engine_ids::MYSQL,
             DatabaseProduct::from_static("mariadb"),
             "MariaDB 11.8.9",
         ),
         (
             NativeSettingsFormat::MariaDbGlobalVariables,
             "5.5.5-11.8.3-MariaDB",
-            crate::engine_ids::MYSQL,
+            culprit_portable_roster::engine_ids::MYSQL,
             DatabaseProduct::from_static("mariadb"),
             "MariaDB 11.8.3",
         ),
         (
             NativeSettingsFormat::MssqlSettings,
             "16",
-            crate::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             DatabaseProduct::from_static("mssql"),
             "SQL Server 16.0",
         ),
         (
             NativeSettingsFormat::AzureSqlManagedInstanceSettings,
             "12",
-            crate::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             DatabaseProduct::from_static("mssql"),
             "Azure SQL Managed Instance",
         ),
@@ -69,10 +69,10 @@ fn native_formats_preserve_actual_products_versions_and_do_not_fill_unobserved_s
         let mut original = server(engine.clone());
         let owner = crate::test_support::engine(&roster, &engine);
         assert!(context.apply_server_metadata_in(&mut original, owner));
-        let server_view = crate::ResolvedServer::open(&original, owner).unwrap();
+        let server_view = culprit_model::ResolvedServer::open(&original, owner).unwrap();
         assert_eq!(
             server_view.product_descriptor().map(|product| product.id),
-            Some(crate::model::wire_name(&product).as_str())
+            Some(culprit_model::wire_name(&product).as_str())
         );
         assert_eq!(original.product, display);
         assert_eq!(original.database, "selected-original");
@@ -111,7 +111,7 @@ fn unknown_mixed_unbounded_or_control_character_versions_do_not_choose_a_decoder
             .is_valid()
     );
     let context = NativeSettingsContext { format: NativeSettingsFormat::MysqlGlobalVariables, version: "8.4.6".into() };
-    let mut wrong = server(crate::engine_ids::POSTGRES);
+    let mut wrong = server(culprit_portable_roster::engine_ids::POSTGRES);
     assert!(!{
         let owner = crate::test_support::engine(&roster, &wrong.engine);
         context.apply_server_metadata_in(&mut wrong, owner)
@@ -129,7 +129,7 @@ fn retained_settings_preserve_original_product() {
     for (format, owner, raw, expected, product, version, bad_raw) in [
         (
             NativeSettingsFormat::PostgresSettings,
-            crate::engine_ids::POSTGRES,
+            culprit_portable_roster::engine_ids::POSTGRES,
             "180006",
             DatabaseProduct::from_static("postgres"),
             "PostgreSQL 18.6",
@@ -138,7 +138,7 @@ fn retained_settings_preserve_original_product() {
         ),
         (
             NativeSettingsFormat::MysqlGlobalVariables,
-            crate::engine_ids::MYSQL,
+            culprit_portable_roster::engine_ids::MYSQL,
             "8.4.6-log",
             DatabaseProduct::from_static("mysql"),
             "MySQL 8.4.6",
@@ -147,7 +147,7 @@ fn retained_settings_preserve_original_product() {
         ),
         (
             NativeSettingsFormat::MariaDbGlobalVariables,
-            crate::engine_ids::MYSQL,
+            culprit_portable_roster::engine_ids::MYSQL,
             "5.5.5-11.8.3-MariaDB",
             DatabaseProduct::from_static("mariadb"),
             "MariaDB 11.8.3",
@@ -156,7 +156,7 @@ fn retained_settings_preserve_original_product() {
         ),
         (
             NativeSettingsFormat::MssqlSettings,
-            crate::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             "16",
             DatabaseProduct::from_static("mssql"),
             "SQL Server 16.0",
@@ -165,7 +165,7 @@ fn retained_settings_preserve_original_product() {
         ),
         (
             NativeSettingsFormat::AzureSqlManagedInstanceSettings,
-            crate::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             "12",
             DatabaseProduct::from_static("mssql"),
             "Azure SQL Managed Instance",
@@ -201,10 +201,10 @@ fn retained_settings_preserve_original_product() {
             );
             if engine == owner {
                 let admitted = crate::test_support::engine(&roster, &engine);
-                let server_view = crate::ResolvedServer::open(&original, admitted).unwrap();
+                let server_view = culprit_model::ResolvedServer::open(&original, admitted).unwrap();
                 assert_eq!(
                     server_view.product_descriptor().map(|product| product.id),
-                    Some(crate::model::wire_name(&expected).as_str())
+                    Some(culprit_model::wire_name(&expected).as_str())
                 );
                 before["product"] = product.into();
                 before["version"] = version.into();

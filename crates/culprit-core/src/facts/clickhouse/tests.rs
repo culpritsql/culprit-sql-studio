@@ -3,13 +3,18 @@ use super::{
     ClickHouseFailure, ClickHouseIncident, ClickHouseInsertFailures, ClickHouseInvestigation, ClickHouseNodeMinute,
     ClickHouseNodePressure, ClickHouseObservation, ClickHouseOriginalCondition, ClickHousePartEvent,
     ClickHousePartRetention, ClickHousePressureEvent, ClickHouseQueryResources, ClickHouseReplica,
-    ClickHouseWorkerPoolMinute, ClickHouseWorkerPoolWindow, CollectionDescription, CollectionTarget,
-    DiagnosticOriginalCondition, DiagnosticScope, NativeIdentity, SharedResourceIdentity, SharedResourceKind,
-    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
-    StateSourceCoverage, TelemetryRecord, validation::point_fits,
+    ClickHouseWorkerPoolMinute, ClickHouseWorkerPoolWindow, CollectionDescription, DiagnosticOriginalCondition,
+    DiagnosticScope, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
+    validation::point_fits,
 };
 use chrono::{DateTime, Utc};
 use culprit_clickhouse_knowledge::evidence::{CLICKHOUSE_PART_RETENTION_SOURCE, CLICKHOUSE_WORKER_POOL_SOURCE};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    time::SourceContinuity,
+};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 
 #[test]
 fn original_condition_keeps_the_canonical_diagnostic_wire_and_owner() {
@@ -24,7 +29,10 @@ fn original_condition_keeps_the_canonical_diagnostic_wire_and_owner() {
     let malformed = expected.replace(r#""subject""#, r#""foreign_field""#);
     assert!(serde_json::from_str::<DiagnosticOriginalCondition>(&malformed).is_err());
     use culprit_model::engine_owners::{OwnerVisitor, OwnerWalkError};
-    assert_eq!(OwnerVisitor::walk(&condition, &mut |id| *id == crate::engine_ids::CLICKHOUSE), Ok(()));
+    assert_eq!(
+        OwnerVisitor::walk(&condition, &mut |id| *id == culprit_portable_roster::engine_ids::CLICKHOUSE),
+        Ok(())
+    );
     assert_eq!(OwnerVisitor::walk(&condition, &mut |_| false), Err(OwnerWalkError::Refused));
 }
 
@@ -95,8 +103,8 @@ fn a_replica_queue_needs_native_delay_or_a_positive_fault_to_raise_an_incident()
 #[test]
 fn a_focused_receipt_accepts_only_its_request_and_its_named_table_and_time() {
     let failure = failed_insert();
-    let mut target = crate::DatabaseIdentity::server(
-        crate::engine_ids::CLICKHOUSE,
+    let mut target = culprit_model::identity::DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::CLICKHOUSE,
         &failure.database,
         "test.example",
         8443,
@@ -275,7 +283,7 @@ fn node_warnings_require_consecutive_minutes_on_one_running_node_and_cannot_grad
     row.queued_merges = Some(1.);
     assert!(ClickHouseNodePressure::latest(&interrupted, observed, 600).is_empty());
     let node = SharedResourceIdentity {
-        engine: crate::engine_ids::CLICKHOUSE,
+        engine: culprit_portable_roster::engine_ids::CLICKHOUSE,
         kind: SharedResourceKind::Node,
         namespace: NativeIdentity::new("clickhouse-server"),
         native: NativeIdentity::new("e49222eb-6ca6-4d56-b2d7-450133305c8a").qualified("node", "node-a"),
@@ -324,7 +332,7 @@ fn node_warnings_require_consecutive_minutes_on_one_running_node_and_cannot_grad
             matches!(DiagnosticOriginalCondition::from_record(&source,&record),Some(DiagnosticOriginalCondition::ClickHouse(ClickHouseOriginalCondition {incident,subject:Some(_)})) if incident.is_shared_node())
         );
     }
-    assert_eq!(DiagnosticScope::from_source(&source).unwrap().measurement_scope, crate::MeasurementScope::Node);
+    assert_eq!(DiagnosticScope::from_source(&source).unwrap().measurement_scope, culprit_model::MeasurementScope::Node);
     source.partition = SourcePartition::Target;
     assert!(warnings.iter().all(|point| !point_fits(point, &source)));
 }
@@ -335,8 +343,8 @@ fn pressure_requires_material_native_work_and_preserves_the_exact_execution_and_
     use ClickHousePressureEvent as Event;
     let failure = failed_insert();
     let request = failure.request();
-    let mut target = crate::DatabaseIdentity::server(
-        crate::engine_ids::CLICKHOUSE,
+    let mut target = culprit_model::identity::DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::CLICKHOUSE,
         &request.database,
         "example.org",
         8443,

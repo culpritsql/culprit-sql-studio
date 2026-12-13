@@ -6,8 +6,8 @@ use culprit_model::sql::{
 use culprit_plans::redact::redact_native_in;
 
 fn assert_redacted_and_idempotent(
-    engine: &crate::EngineId,
-    grammar: &crate::dialect::GrammarProfile,
+    engine: &culprit_model::EngineId,
+    grammar: &culprit_model::dialect::grammar::GrammarProfile,
     sql: &str,
     canary: &str,
 ) {
@@ -412,8 +412,8 @@ fn unquoted_uuids_hex_tokens_booleans_and_nulls_redact_with_disclosure_parity_ac
 #[test]
 fn yugabyte_escape_string_continuation_matches_postgres_vertical_tab() {
     let roster = culprit_portable_roster::builtin_roster();
-    let pg = roster.require(&crate::engine_ids::POSTGRES).unwrap().grammar();
-    let yb = roster.require(&crate::engine_ids::YUGABYTE).unwrap().grammar();
+    let pg = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap().grammar();
+    let yb = roster.require(&culprit_portable_roster::engine_ids::YUGABYTE).unwrap().grammar();
     let sql = "SELECT E'a'\n\x0b'b\\' CANARY_YB_VTAB \\' '";
     let pg_out = redact_sql_for_grammar(sql, pg);
     let yb_out = redact_sql_for_grammar(sql, yb);
@@ -725,11 +725,11 @@ fn resource_bounds_depth_cap_strip_cap_and_unambiguous_escape_prefix_hold() {
 
     let oversize_parts = "[db].[dbo].[orders].[col] ".repeat((culprit_model::sql::MAX_REDACT_INPUT_BYTES / 26) + 2);
     assert!(oversize_parts.len() > culprit_model::sql::MAX_REDACT_INPUT_BYTES);
-    let mssql_grammar = roster.require(&crate::engine_ids::MSSQL).unwrap().grammar();
+    let mssql_grammar = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar();
     assert_eq!(redact_expression_for_grammar(&oversize_parts, mssql_grammar), "…");
 
     // Unambiguous E'...' must not roll back fail-closed truncation across earlier unambiguous identifiers.
-    for id in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
+    for id in [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::YUGABYTE] {
         let grammar = roster.require(&id).unwrap().grammar();
         let sql = r#"SELECT "orders"."esc" = E'can\'ary-pg-esc' AND "secret_dq_ident_pg'" = 987654321 AND "orders"."dir" = 'C:\' AND "orders"."tok" = 'CANARY_AFTER_DIR'"#;
         let out = redact_sql_for_grammar(sql, grammar);
@@ -866,7 +866,7 @@ fn explain_text_and_json_redaction_closes_all_five_round36_leaks_and_enforces_bo
     }
 
     // Valid engine-declared measures and metric keys still survive cleanly.
-    let pg_policy = roster.require(&crate::engine_ids::POSTGRES).unwrap().plan_policy();
+    let pg_policy = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap().plan_policy();
     let pg_measures = "Planning Time: 0.2 ms\nExecution Time: 12.5 ms\nBuffers: shared hit=10 read=2, temp written=5\nSort Method: quicksort  Memory: 25kB\nOptions: Inlining false, Optimization false, Expressions true, Deforming true\nHeap Blocks: exact=42 lossy=3\nRows Removed by Filter: 12";
     assert_eq!(redact_native_in(pg_measures, pg_policy), pg_measures);
     let pg_json =
@@ -874,7 +874,7 @@ fn explain_text_and_json_redaction_closes_all_five_round36_leaks_and_enforces_bo
     assert!(!pg_json.contains("987654321"), "{pg_json}");
     assert!(pg_json.contains("\"Plan Rows\": 100"), "{pg_json}");
 
-    let mysql_policy = roster.require(&crate::engine_ids::MYSQL).unwrap().plan_policy();
+    let mysql_policy = roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap().plan_policy();
     let mysql_json = redact_native_in(
         r#"{"Filter": "987654321", "Secret": "8kB", "query_block": {"cost_info": {"query_cost": "1.25"}}}"#,
         mysql_policy,
@@ -902,9 +902,10 @@ fn plan_tree_props_and_facts_redact_by_owner_vocabulary_across_all_six_engines()
     let roster = culprit_portable_roster::builtin_roster();
     for owner in roster.engines() {
         let id = owner.id();
-        let is_pg_family = id == crate::engine_ids::POSTGRES || id == crate::engine_ids::YUGABYTE;
-        let is_mysql = id == crate::engine_ids::MYSQL;
-        let is_mssql = id == crate::engine_ids::MSSQL;
+        let is_pg_family =
+            id == culprit_portable_roster::engine_ids::POSTGRES || id == culprit_portable_roster::engine_ids::YUGABYTE;
+        let is_mysql = id == culprit_portable_roster::engine_ids::MYSQL;
+        let is_mssql = id == culprit_portable_roster::engine_ids::MSSQL;
         let mut root = PlanNode {
             id: 0,
             names: PlanNodeNames::default(),
@@ -1006,7 +1007,7 @@ fn plan_tree_props_and_facts_redact_by_owner_vocabulary_across_all_six_engines()
             insights: None,
             view: None,
         };
-        let plan = crate::Plan::new(portable).unwrap();
+        let plan = culprit_portable_roster::BuiltinPlan::new(portable).unwrap();
         let redacted = crate::redact::redact_plan_in(crate::test_support::plan(&roster, &plan));
         let wire = serde_json::to_string(&redacted).unwrap();
         assert!(!wire.contains("CANARY_"), "{id:?} leaked canary: {wire}");
@@ -1124,7 +1125,7 @@ fn owner_scoped_plan_new_and_redact_plan_in_redacts_every_engine_native_fact_fie
     let roster = culprit_portable_roster::builtin_roster();
 
     // PG & YB owner-admitted facts: valid enums/names survive, canaries drop.
-    for id in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
+    for id in [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::YUGABYTE] {
         let portable = PortablePlan {
             engine: id.clone(),
             kind: PlanKind::Estimated,
@@ -1176,7 +1177,7 @@ fn owner_scoped_plan_new_and_redact_plan_in_redacts_every_engine_native_fact_fie
             insights: None,
             view: None,
         };
-        let plan = crate::Plan::new(portable).unwrap();
+        let plan = culprit_portable_roster::BuiltinPlan::new(portable).unwrap();
         let redacted = crate::redact::redact_plan_in(crate::test_support::plan(&roster, &plan));
         let wire = serde_json::to_string(&redacted).unwrap();
         assert!(!wire.contains("CANARY_") && !wire.contains("prod_db"), "{id:?} leaked: {wire}");
@@ -1188,7 +1189,7 @@ fn owner_scoped_plan_new_and_redact_plan_in_redacts_every_engine_native_fact_fie
 
     // MySQL owner-admitted facts.
     {
-        let id = crate::engine_ids::MYSQL;
+        let id = culprit_portable_roster::engine_ids::MYSQL;
         let portable = PortablePlan {
             engine: id.clone(),
             kind: PlanKind::Estimated,
@@ -1232,7 +1233,7 @@ fn owner_scoped_plan_new_and_redact_plan_in_redacts_every_engine_native_fact_fie
             insights: None,
             view: None,
         };
-        let plan = crate::Plan::new(portable).unwrap();
+        let plan = culprit_portable_roster::BuiltinPlan::new(portable).unwrap();
         let redacted = crate::redact::redact_plan_in(crate::test_support::plan(&roster, &plan));
         let wire = serde_json::to_string(&redacted).unwrap();
         assert!(!wire.contains("CANARY_") && !wire.contains("prod_db"), "MySQL leaked: {wire}");
@@ -1243,7 +1244,7 @@ fn owner_scoped_plan_new_and_redact_plan_in_redacts_every_engine_native_fact_fie
 
     // MSSQL owner-admitted facts.
     {
-        let id = crate::engine_ids::MSSQL;
+        let id = culprit_portable_roster::engine_ids::MSSQL;
         let portable = PortablePlan {
             engine: id.clone(),
             kind: PlanKind::Estimated,
@@ -1297,7 +1298,7 @@ fn owner_scoped_plan_new_and_redact_plan_in_redacts_every_engine_native_fact_fie
             insights: None,
             view: None,
         };
-        let plan = crate::Plan::new(portable).unwrap();
+        let plan = culprit_portable_roster::BuiltinPlan::new(portable).unwrap();
         let redacted = crate::redact::redact_plan_in(crate::test_support::plan(&roster, &plan));
         let wire = serde_json::to_string(&redacted).unwrap();
         assert!(!wire.contains("CANARY_") && !wire.contains("prod_db"), "MSSQL leaked: {wire}");
@@ -1308,7 +1309,7 @@ fn owner_scoped_plan_new_and_redact_plan_in_redacts_every_engine_native_fact_fie
 
     // SQLite owner-admitted `automatic_index`.
     {
-        let id = crate::engine_ids::SQLITE;
+        let id = culprit_portable_roster::engine_ids::SQLITE;
         let portable = PortablePlan {
             engine: id.clone(),
             kind: PlanKind::Estimated,
@@ -1353,7 +1354,7 @@ fn owner_scoped_plan_new_and_redact_plan_in_redacts_every_engine_native_fact_fie
             insights: None,
             view: None,
         };
-        let plan = crate::Plan::new(portable).unwrap();
+        let plan = culprit_portable_roster::BuiltinPlan::new(portable).unwrap();
         let redacted = crate::redact::redact_plan_in(crate::test_support::plan(&roster, &plan));
         let wire = serde_json::to_string(&redacted).unwrap();
         assert!(!wire.contains("CANARY_") && !wire.contains("attached_vault"), "SQLite leaked: {wire}");
@@ -1397,7 +1398,7 @@ fn round40_criticals_explain_operators_multiline_comments_and_user_functions_nev
     let roster = culprit_portable_roster::builtin_roster();
 
     // Critical #7: SQLite VIRTUAL TABLE INDEX tails and attached database qualifiers.
-    let sqlite_policy = roster.require(&crate::engine_ids::SQLITE).unwrap().plan_policy();
+    let sqlite_policy = roster.require(&culprit_portable_roster::engine_ids::SQLITE).unwrap().plan_policy();
     let sqlite_vtab = "|--SCAN vtab_csv VIRTUAL TABLE INDEX 0:filename=/etc/passwd&token=SECRET_VTAB";
     let sqlite_vtab_out = redact_native_in(sqlite_vtab, sqlite_policy);
     for canary in ["/etc/passwd", "SECRET_VTAB", "filename", "token"] {
@@ -1420,7 +1421,7 @@ fn round40_criticals_explain_operators_multiline_comments_and_user_functions_nev
     assert_eq!(redact_native_in(&sqlite_junk_out, sqlite_policy), sqlite_junk_out);
 
     // Critical #7: MySQL EXPLAIN TREE database qualifier stripping and arbitrary tail rejection.
-    let mysql_policy = roster.require(&crate::engine_ids::MYSQL).unwrap().plan_policy();
+    let mysql_policy = roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap().plan_policy();
     let mysql_tree = "-> Index lookup on prod_db.orders using ix (k='(cost=1 rows=1) SECRET_MYSQL')  (cost=1 rows=1)";
     let mysql_out = redact_native_in(mysql_tree, mysql_policy);
     for canary in ["prod_db", "SECRET_MYSQL"] {
@@ -1442,7 +1443,7 @@ fn round40_criticals_explain_operators_multiline_comments_and_user_functions_nev
     );
 
     // Critical #7: ClickHouse remote/URL endpoints and database qualifiers.
-    let ch_policy = roster.require(&crate::engine_ids::CLICKHOUSE).unwrap().plan_policy();
+    let ch_policy = roster.require(&culprit_portable_roster::engine_ids::CLICKHOUSE).unwrap().plan_policy();
     for (input, canaries) in [
         (
             "ReadFromRemote (prod-shard-01.internal:9000, secret_db.events)",
@@ -1462,7 +1463,7 @@ fn round40_criticals_explain_operators_multiline_comments_and_user_functions_nev
     }
 
     // Critical #7: PostgreSQL / YugabyteDB InitPlan, CTE, and 3-/4-part Foreign/Seq Scan lines.
-    for id in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
+    for id in [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::YUGABYTE] {
         let policy = roster.require(&id).unwrap().plan_policy();
         let bad_initplan = "InitPlan 1 (host=prod.internal, secret=CANARY_IP)";
         let out = redact_native_in(bad_initplan, policy);
@@ -1571,7 +1572,10 @@ fn round40_criticals_explain_operators_multiline_comments_and_user_functions_nev
             "{id:?} user_functions leaked non-ident: {wire}"
         );
         assert!(funcs.iter().any(|f| f == "fn_ok"), "{id:?} lost valid user function: {wire}");
-        if id == crate::engine_ids::MYSQL || id == crate::engine_ids::CLICKHOUSE || id == crate::engine_ids::SQLITE {
+        if id == culprit_portable_roster::engine_ids::MYSQL
+            || id == culprit_portable_roster::engine_ids::CLICKHOUSE
+            || id == culprit_portable_roster::engine_ids::SQLITE
+        {
             assert!(!wire.contains("prod_db"), "{id:?} user_functions leaked 2-part db qualifier: {wire}");
             assert!(!wire.contains("dbo"), "{id:?} user_functions must keep 1 part: {wire}");
             assert!(funcs.iter().any(|f| f == "fn_x"), "{id:?} expected fn_x: {wire}");
@@ -1580,8 +1584,8 @@ fn round40_criticals_explain_operators_multiline_comments_and_user_functions_nev
             assert!(!wire.contains("prod_db.dbo"), "{id:?} user_functions leaked 3-/4-part db qualifier: {wire}");
             assert!(funcs.iter().any(|f| f == "dbo.fn_x"), "{id:?} expected dbo.fn_x: {wire}");
         }
-        if id == crate::engine_ids::MSSQL {
-            let plan = crate::Plan::new(portable).unwrap();
+        if id == culprit_portable_roster::engine_ids::MSSQL {
+            let plan = culprit_portable_roster::BuiltinPlan::new(portable).unwrap();
             let full = crate::redact::redact_plan_in(crate::test_support::plan(&roster, &plan));
             let full_wire = serde_json::to_string(&full.portable().root.facts.user_functions).unwrap();
             assert!(!full_wire.contains("prod_srv") && !full_wire.contains("prod_db.dbo"), "{full_wire}");
@@ -1843,7 +1847,7 @@ fn digit_prefixed_plan_identifiers_preserve_valid_names_and_mask_numbers() {
     ] {
         let pg_parsed = culprit_plans::read_plan_in(
             &format!("Index Scan using {bad} on orders  (cost=0.00..1.00 rows=1 width=4)"),
-            culprit_plans::PlanSource::Hint(&crate::engine_ids::POSTGRES),
+            culprit_plans::PlanSource::Hint(&culprit_portable_roster::engine_ids::POSTGRES),
             true,
             scope,
             |_, _| {},
@@ -1854,7 +1858,7 @@ fn digit_prefixed_plan_identifiers_preserve_valid_names_and_mask_numbers() {
 
         let mysql_parsed = culprit_plans::read_plan_in(
             &format!("-> Index lookup on orders using {bad} (k=1)  (cost=1.0 rows=1)"),
-            culprit_plans::PlanSource::Hint(&crate::engine_ids::MYSQL),
+            culprit_plans::PlanSource::Hint(&culprit_portable_roster::engine_ids::MYSQL),
             true,
             scope,
             |_, _| {},
@@ -1865,7 +1869,7 @@ fn digit_prefixed_plan_identifiers_preserve_valid_names_and_mask_numbers() {
 
         let sqlite_parsed = culprit_plans::read_plan_in(
             &format!("QUERY PLAN\n|--SEARCH orders USING INDEX {bad} (k=?)"),
-            culprit_plans::PlanSource::Hint(&crate::engine_ids::SQLITE),
+            culprit_plans::PlanSource::Hint(&culprit_portable_roster::engine_ids::SQLITE),
             true,
             scope,
             |_, _| {},
@@ -1878,7 +1882,7 @@ fn digit_prefixed_plan_identifiers_preserve_valid_names_and_mask_numbers() {
 
     // EXPLAIN JSON and text plans preserve single bounded digit-leading names in name slots
     // while stripping DB qualifiers and masking digit-leading tokens in expressions and non-identifiers.
-    let pg = roster.require(&crate::engine_ids::POSTGRES).unwrap().plan_policy();
+    let pg = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap().plan_policy();
     let pg_json = redact_native_in(
         r#"{"Plan":{"Node Type":"Index Scan","Index Name":"14_sensor_readings_pkey","Relation Name":"_hyper_1_14_chunk"}}"#,
         pg,
@@ -1900,7 +1904,7 @@ fn digit_prefixed_plan_identifiers_preserve_valid_names_and_mask_numbers() {
         redact_native_in("Index Scan using 123 orders on orders  (cost=0.00..1.00 rows=1 width=4)", pg);
     assert!(!pg_class2_text.contains("123"), "PG Class-2 text leaked multi-token Index Name: {pg_class2_text}");
 
-    let mysql = roster.require(&crate::engine_ids::MYSQL).unwrap().plan_policy();
+    let mysql = roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap().plan_policy();
     let mysql_text = redact_native_in(
         "-> Index lookup on prod_db.2026orders using 14_sensor_readings_pkey (id=42)  (cost=1.0 rows=1)",
         mysql,
@@ -1948,7 +1952,7 @@ fn round42b_t1_c1_lone_cr_same_line_labels_and_nospace_colons_withhold_across_en
     }
 
     // PostgreSQL & YugabyteDB: `::` casts and colons inside string literals stay intact.
-    for id in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
+    for id in [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::YUGABYTE] {
         let policy = roster.require(&id).unwrap().plan_policy();
         assert_eq!(
             redact_native_in("Filter: (x::text = 'secret:val')", policy),
@@ -1961,7 +1965,7 @@ fn round42b_t1_c1_lone_cr_same_line_labels_and_nospace_colons_withhold_across_en
     }
 
     // MySQL: operator line without `: `, same-line `-> Filter:`, lone `\r`, and no-space `:`.
-    let mysql = roster.require(&crate::engine_ids::MYSQL).unwrap().plan_policy();
+    let mysql = roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap().plan_policy();
     for (input, canaries) in [
         (
             "-> Index lookup on orders using ix (k = 'a\nb'  Remote:prod_billing_srv)  (cost=1 rows=1)",
@@ -1985,7 +1989,7 @@ fn round42b_t1_c1_lone_cr_same_line_labels_and_nospace_colons_withhold_across_en
     }
 
     // SQLite: operator line without `: `, lone `\r`, BLOOM FILTER no-space `:`, and valid `:id` parameter survival.
-    let sqlite = roster.require(&crate::engine_ids::SQLITE).unwrap().plan_policy();
+    let sqlite = roster.require(&culprit_portable_roster::engine_ids::SQLITE).unwrap().plan_policy();
     for (input, canaries) in [
         ("|--SEARCH orders USING INDEX ix (k = 'a\nb'  Remote:prod_secret)", &["Remote", "prod_secret"][..]),
         ("|--SEARCH orders USING INDEX ix (k = 1\rRemote:prod_secret)", &["Remote", "prod_secret"][..]),
@@ -2012,7 +2016,7 @@ fn round42b_t1_h1_worker_synthetic_clickhouse_qualifiers_and_continuations() {
     // 1. PostgreSQL & YugabyteDB: `Worker N:` recurses into single-line redaction on its body,
     //    never passing arbitrary unlisted labels to SQL redaction; DB qualifiers in expressions
     //    are stripped to 2-part relations / 3-part columns; continuation lines refuse labels.
-    for id in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
+    for id in [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::YUGABYTE] {
         let policy = roster.require(&id).unwrap().plan_policy();
 
         for (input, canaries) in [
@@ -2067,7 +2071,7 @@ fn round42b_t1_h1_worker_synthetic_clickhouse_qualifiers_and_continuations() {
 
     // 2. MySQL: closed declared `<...>` synthetic target set; DB qualifiers stripped in expressions;
     //    continuation lines refuse labels.
-    let mysql = roster.require(&crate::engine_ids::MYSQL).unwrap().plan_policy();
+    let mysql = roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap().plan_policy();
     for good in [
         "-> Table scan on <temporary>  (cost=1.0 rows=1)",
         "-> Table scan on <union temporary>  (cost=1.0 rows=1)",
@@ -2117,7 +2121,7 @@ fn round42b_t1_h1_worker_synthetic_clickhouse_qualifiers_and_continuations() {
     }
 
     // 3. SQLite: DB qualifiers stripped inside parenthesized expressions (`ident_keep_parts = 1`).
-    let sqlite = roster.require(&crate::engine_ids::SQLITE).unwrap().plan_policy();
+    let sqlite = roster.require(&culprit_portable_roster::engine_ids::SQLITE).unwrap().plan_policy();
     for (input, expected_frag) in [
         ("|--SEARCH orders USING INDEX ix (attached_vault.orders.k = 1)", "orders.k = ?"),
         ("|--BLOOM FILTER ON orders (attached_vault.orders.k = 1)", "orders.k = ?"),
@@ -2131,7 +2135,7 @@ fn round42b_t1_h1_worker_synthetic_clickhouse_qualifiers_and_continuations() {
     // 4. ClickHouse: `Operator (ident)` echoes table names ONLY on declared table-reading operators,
     //    safe phase descriptions where declared, and `(…)` otherwise; sensitive storage/URL operators
     //    mask their target to `(…)`.
-    let ch = roster.require(&crate::engine_ids::CLICKHOUSE).unwrap().plan_policy();
+    let ch = roster.require(&culprit_portable_roster::engine_ids::CLICKHOUSE).unwrap().plan_policy();
     assert_eq!(redact_native_in("ReadFromMergeTree (secret_db.events)", ch), "ReadFromMergeTree (events)");
     assert_eq!(redact_native_in("ReadFromTable (secret_db.orders)", ch), "ReadFromTable (orders)");
     assert_eq!(redact_native_in("ReadFromMemoryStorage (secret_db.tmp_buf)", ch), "ReadFromMemoryStorage (tmp_buf)");
@@ -2194,7 +2198,7 @@ fn round43b_c3_adjacent_multiline_spans_stay_disjoint_and_idempotent() {
 
     // 2. Exact line-level outcomes on PostgreSQL, YugabyteDB, and MySQL, plus positive controls:
     //    adjacent valid multiline blocks stay separate, while genuinely overlapping spans still merge.
-    for id in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
+    for id in [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::YUGABYTE] {
         let policy = roster.require(&id).unwrap().plan_policy();
         assert_eq!(
             redact_native_in("Filter: (x = 'a\nb')\nForeign Scan on prod_db.public.orders /*\n*/", policy,),
@@ -2223,7 +2227,7 @@ fn round43b_c3_adjacent_multiline_spans_stay_disjoint_and_idempotent() {
         );
     }
 
-    let mysql = roster.require(&crate::engine_ids::MYSQL).unwrap().plan_policy();
+    let mysql = roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap().plan_policy();
     assert_eq!(
         redact_native_in("-> Filter: (k = 'a\nb')\n-> Table scan on prod_db.orders /*\n*/", mysql,),
         "-> Filter: (k = '?')\n…",
@@ -2541,7 +2545,7 @@ fn round43b_h6_h7_position_decides_digit_leading_plan_names_and_masks_numbers_in
     }
 
     // 4. Operator-line name slots keep digit-leading names while masking numbers in adjacent expressions.
-    let pg = roster.require(&crate::engine_ids::POSTGRES).unwrap().plan_policy();
+    let pg = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap().plan_policy();
     assert_eq!(
         redact_native_in(
             "Index Scan using 14_sensor_readings_pkey on _hyper_1_14_chunk  (cost=0.28..329.24 rows=7681 width=20)",
@@ -2549,7 +2553,7 @@ fn round43b_h6_h7_position_decides_digit_leading_plan_names_and_masks_numbers_in
         ),
         "Index Scan using 14_sensor_readings_pkey on _hyper_1_14_chunk  (cost=0.28..329.24 rows=7681 width=20)"
     );
-    let mysql = roster.require(&crate::engine_ids::MYSQL).unwrap().plan_policy();
+    let mysql = roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap().plan_policy();
     assert_eq!(
         redact_native_in(
             "-> Index lookup on prod_db.2026orders using 14_sensor_readings_pkey (k = 1_000e5)  (cost=1.0 rows=1)",
@@ -2557,12 +2561,12 @@ fn round43b_h6_h7_position_decides_digit_leading_plan_names_and_masks_numbers_in
         ),
         "-> Index lookup on 2026orders using 14_sensor_readings_pkey (k = ?)  (cost=1.0 rows=1)"
     );
-    let sqlite = roster.require(&crate::engine_ids::SQLITE).unwrap().plan_policy();
+    let sqlite = roster.require(&culprit_portable_roster::engine_ids::SQLITE).unwrap().plan_policy();
     assert_eq!(
         redact_native_in("|--SEARCH attached_vault.2026orders USING INDEX 14_sensor_readings_pkey (k = 100ms)", sqlite,),
         "|--SEARCH 2026orders USING INDEX 14_sensor_readings_pkey (k = ?)"
     );
-    let ch = roster.require(&crate::engine_ids::CLICKHOUSE).unwrap().plan_policy();
+    let ch = roster.require(&culprit_portable_roster::engine_ids::CLICKHOUSE).unwrap().plan_policy();
     assert_eq!(
         redact_native_in("ReadFromMergeTree (prod_db.14_sensor_readings_pkey)", ch),
         "ReadFromMergeTree (14_sensor_readings_pkey)"
@@ -2580,7 +2584,7 @@ fn round43b_h6_h7_position_decides_digit_leading_plan_names_and_masks_numbers_in
     let scope = crate::analysis::plan_presentation::scope(&roster);
     let index_plan = culprit_plans::read_plan_in(
         timescale_index_json,
-        culprit_plans::PlanSource::Hint(&crate::engine_ids::POSTGRES),
+        culprit_plans::PlanSource::Hint(&culprit_portable_roster::engine_ids::POSTGRES),
         true,
         scope,
         |_, _| {},
@@ -2588,7 +2592,7 @@ fn round43b_h6_h7_position_decides_digit_leading_plan_names_and_masks_numbers_in
     .unwrap();
     let scan_plan = culprit_plans::read_plan_in(
         timescale_scan_json,
-        culprit_plans::PlanSource::Hint(&crate::engine_ids::POSTGRES),
+        culprit_plans::PlanSource::Hint(&culprit_portable_roster::engine_ids::POSTGRES),
         true,
         scope,
         |_, _| {},
@@ -2618,7 +2622,11 @@ fn round43b_h6_h7_position_decides_digit_leading_plan_names_and_masks_numbers_in
 #[test]
 fn json_query_text_uses_statement_rules_and_refuses_duplicate_members() {
     let roster = culprit_portable_roster::builtin_roster();
-    for owner in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE, crate::engine_ids::MYSQL] {
+    for owner in [
+        culprit_portable_roster::engine_ids::POSTGRES,
+        culprit_portable_roster::engine_ids::YUGABYTE,
+        culprit_portable_roster::engine_ids::MYSQL,
+    ] {
         let policy = roster.require(&owner).unwrap().plan_policy();
         let original = r#"{"Query Text":"CREATE USER private_login IDENTIFIED BY 'private_password'","query":"private_request private_host","Plan":{"Filter":"customer_id = 31"}}"#;
         let public = redact_native_in(original, policy);
@@ -2634,7 +2642,7 @@ fn json_query_text_uses_statement_rules_and_refuses_duplicate_members() {
 #[test]
 fn metric_keys_use_only_their_native_value_grammar() {
     let roster = culprit_portable_roster::builtin_roster();
-    let pg = roster.require(&crate::engine_ids::POSTGRES).unwrap().plan_policy();
+    let pg = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap().plan_policy();
     let original = serde_json::json!({"Plan":{
         "Plan Rows": -987654321,
         "Total Cost": "8kB",
@@ -2660,7 +2668,7 @@ fn metric_keys_use_only_their_native_value_grammar() {
     assert_eq!(plan["Plans"][0]["Total Cost"], 1.25);
     assert_eq!(redact_native_in(&public, pg), public);
 
-    let mysql = roster.require(&crate::engine_ids::MYSQL).unwrap().plan_policy();
+    let mysql = roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap().plan_policy();
     let original = r#"{"filtered":"70%","r_filtered":"900%","data_read_per_join":"106M","read_cost":"100%"}"#;
     let public = redact_native_in(original, mysql);
     assert_eq!(
@@ -2674,7 +2682,7 @@ fn metric_keys_use_only_their_native_value_grammar() {
 #[test]
 fn operator_descriptions_require_known_owners_and_product_ids_require_known_operators() {
     let roster = culprit_portable_roster::builtin_roster();
-    let policy = roster.require(&crate::engine_ids::CLICKHOUSE).unwrap().plan_policy();
+    let policy = roster.require(&culprit_portable_roster::engine_ids::CLICKHOUSE).unwrap().plan_policy();
     let original = serde_json::json!({"Root":"SECRET_TENANT_ACME_1","Nodes":[
         {"NodeType":"ReadFromRemote", "Description":"prod-shard.internal:9000, secret_db.events","NodeId":"ReadFromRemote_4"},
         {"Node Type":"ReadFromS3", "Description":"s3://secret_host/path"},
@@ -2701,7 +2709,7 @@ fn operator_descriptions_require_known_owners_and_product_ids_require_known_oper
 #[test]
 fn undeclared_native_plan_keys_drop_at_every_depth() {
     let roster = culprit_portable_roster::builtin_roster();
-    let policy = roster.require(&crate::engine_ids::POSTGRES).unwrap().plan_policy();
+    let policy = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap().plan_policy();
     let original = r#"[{"Plan":{"Node Type":"Seq Scan","app.secret_token":"x","prod-db.internal":1,"Plans":[{"Node Type":"Sort","host=private":false}]},"api-key":"secret"}]"#;
     let public = redact_native_in(original, policy);
     assert_eq!(
@@ -2714,8 +2722,8 @@ fn undeclared_native_plan_keys_drop_at_every_depth() {
 #[test]
 fn round43b_h4_h5_sqlite_opaque_text_and_strict_ascii_colon_params() {
     let roster = culprit_portable_roster::builtin_roster();
-    let sqlite = roster.require(&crate::engine_ids::SQLITE).unwrap().plan_policy();
-    let sqlite_grammar = roster.require(&crate::engine_ids::SQLITE).unwrap().grammar();
+    let sqlite = roster.require(&culprit_portable_roster::engine_ids::SQLITE).unwrap().plan_policy();
+    let sqlite_grammar = roster.require(&culprit_portable_roster::engine_ids::SQLITE).unwrap().grammar();
 
     for (input, canaries) in [
         (
@@ -2800,7 +2808,7 @@ fn assert_separator_splits_text_plan(sep: char, label: &str) {
             );
         }
 
-        if id == crate::engine_ids::POSTGRES || id == crate::engine_ids::YUGABYTE {
+        if id == culprit_portable_roster::engine_ids::POSTGRES || id == culprit_portable_roster::engine_ids::YUGABYTE {
             assert_eq!(
                 redact_native_in(&op_tail, policy),
                 "Seq Scan on orders\n…",
@@ -2820,19 +2828,19 @@ fn assert_separator_splits_text_plan(sep: char, label: &str) {
         }
     }
 
-    let mysql = roster.require(&crate::engine_ids::MYSQL).unwrap().plan_policy();
+    let mysql = roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap().plan_policy();
     assert_eq!(
         redact_native_in(&format!("-> Table scan on orders{sep}prod_billing_srv"), mysql),
         "-> Table scan on orders\n…",
         "MySQL {label} must split operator line"
     );
-    let sqlite = roster.require(&crate::engine_ids::SQLITE).unwrap().plan_policy();
+    let sqlite = roster.require(&culprit_portable_roster::engine_ids::SQLITE).unwrap().plan_policy();
     assert_eq!(
         redact_native_in(&format!("|--SCAN orders{sep}prod_billing_srv"), sqlite),
         "|--SCAN orders\n…",
         "SQLite {label} must split operator line"
     );
-    let ch = roster.require(&crate::engine_ids::CLICKHOUSE).unwrap().plan_policy();
+    let ch = roster.require(&culprit_portable_roster::engine_ids::CLICKHOUSE).unwrap().plan_policy();
     assert_eq!(
         redact_native_in(&format!("ReadFromMergeTree (orders){sep}prod_billing_srv"), ch),
         "ReadFromMergeTree (orders)\n…",
@@ -3059,33 +3067,34 @@ fn round44a_h3_h4_qualifier_cutting_matrix_across_all_positions_quotes_comments_
                     //    Line-comment (`-- c\n`) cases contain newlines that intentionally split single-line
                     //    SQLite text lines, so keep those in JSON/PG/MySQL multiline carriers while running
                     //    single-line block/none modes across all native carriers.
-                    let native_inputs: Vec<String> =
-                        if id == crate::engine_ids::POSTGRES || id == crate::engine_ids::YUGABYTE {
-                            vec![
-                                format!("Filter: {expr}"),
-                                format!(
-                                    r#"{{"Plan":{{"Node Type":"Seq Scan","Filter":{}}}}}"#,
-                                    serde_json::to_string(&expr).unwrap()
-                                ),
-                            ]
-                        } else if id == crate::engine_ids::MYSQL {
-                            vec![
-                                format!("-> Filter: {expr}"),
-                                format!(
-                                    r#"{{"query_block":{{"table":{{"attached_condition":{}}}}}}}"#,
-                                    serde_json::to_string(&expr).unwrap()
-                                ),
-                            ]
-                        } else if id == crate::engine_ids::SQLITE && comment_mode != "line" {
-                            vec![format!("|--SEARCH orders USING INDEX ix {expr}")]
-                        } else if id == crate::engine_ids::CLICKHOUSE {
-                            vec![format!(
-                                r#"{{"Plan":{{"Node Type":"Filter","Description":{}}}}}"#,
+                    let native_inputs: Vec<String> = if id == culprit_portable_roster::engine_ids::POSTGRES
+                        || id == culprit_portable_roster::engine_ids::YUGABYTE
+                    {
+                        vec![
+                            format!("Filter: {expr}"),
+                            format!(
+                                r#"{{"Plan":{{"Node Type":"Seq Scan","Filter":{}}}}}"#,
                                 serde_json::to_string(&expr).unwrap()
-                            )]
-                        } else {
-                            vec![]
-                        };
+                            ),
+                        ]
+                    } else if id == culprit_portable_roster::engine_ids::MYSQL {
+                        vec![
+                            format!("-> Filter: {expr}"),
+                            format!(
+                                r#"{{"query_block":{{"table":{{"attached_condition":{}}}}}}}"#,
+                                serde_json::to_string(&expr).unwrap()
+                            ),
+                        ]
+                    } else if id == culprit_portable_roster::engine_ids::SQLITE && comment_mode != "line" {
+                        vec![format!("|--SEARCH orders USING INDEX ix {expr}")]
+                    } else if id == culprit_portable_roster::engine_ids::CLICKHOUSE {
+                        vec![format!(
+                            r#"{{"Plan":{{"Node Type":"Filter","Description":{}}}}}"#,
+                            serde_json::to_string(&expr).unwrap()
+                        )]
+                    } else {
+                        vec![]
+                    };
 
                     for native_in in native_inputs {
                         let out = redact_native_in(&native_in, policy);
@@ -3108,7 +3117,7 @@ fn round44a_h3_h4_qualifier_cutting_matrix_across_all_positions_quotes_comments_
 #[test]
 fn text_plan_qualifiers_survive_mixed_multiline_boundaries_only_after_disclosure() {
     let roster = culprit_portable_roster::builtin_roster();
-    let policy = roster.require(&crate::engine_ids::POSTGRES).unwrap().plan_policy();
+    let policy = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap().plan_policy();
     for separator in [
         " -- PRIVATE_COMMENT\n /* across\n two lines */ ",
         " /* PRIVATE_COMMENT\n two lines */\n ",
@@ -3129,7 +3138,7 @@ fn round44a_h3_h4_report_repros_object_labels_and_backstop() {
     let roster = culprit_portable_roster::builtin_roster();
 
     // 1. PostgreSQL & YugabyteDB exact repros + object-name labels + backstop.
-    for id in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
+    for id in [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::YUGABYTE] {
         let policy = roster.require(&id).unwrap().plan_policy();
 
         for (input, must_drop, must_keep) in [
@@ -3182,7 +3191,7 @@ fn round44a_h3_h4_report_repros_object_labels_and_backstop() {
     }
 
     // 2. MySQL exact repros + backstop.
-    let mysql = roster.require(&crate::engine_ids::MYSQL).unwrap().plan_policy();
+    let mysql = roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap().plan_policy();
     for input in [
         "-> Index lookup on orders using ix (prod_db/*c*/.orders.k = 1)  (cost=1.0 rows=1)",
         "-> Index lookup on orders using ix (prod_db.orders.\"k\" = 1)  (cost=1.0 rows=1)",
@@ -3204,7 +3213,7 @@ fn round44a_h3_h4_report_repros_object_labels_and_backstop() {
     );
 
     // 3. SQLite exact repros + backstop.
-    let sqlite = roster.require(&crate::engine_ids::SQLITE).unwrap().plan_policy();
+    let sqlite = roster.require(&culprit_portable_roster::engine_ids::SQLITE).unwrap().plan_policy();
     for input in [
         "|--SEARCH orders USING INDEX ix (attached_vault/*c*/.orders.k = 1)",
         "|--SEARCH orders USING INDEX ix (attached_vault.orders.\"k\" = 1)",
@@ -3332,7 +3341,7 @@ fn round44b_h1_class1_and_class2_reject_cc_and_cf_format_chars() {
     }
 
     // Class-1 JSON_IDENT rejects Cc/Cf format characters and over-bound names.
-    let pg = roster.require(&crate::engine_ids::POSTGRES).unwrap().plan_policy();
+    let pg = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap().plan_policy();
     let pg_bidi_json = redact_native_in(
         r#"{"Plan":{"Node Type":"Index Scan","Index Name":"ix\u202ECANARY","Relation Name":"tbl\u200BCANARY"}}"#,
         pg,
@@ -3340,7 +3349,7 @@ fn round44b_h1_class1_and_class2_reject_cc_and_cf_format_chars() {
     assert!(!pg_bidi_json.contains("CANARY"), "PG JSON_IDENT leaked Cf char: {pg_bidi_json}");
 
     // MySQL `schema_name` is a database qualifier (ident_keep_parts == 1) and must be masked in JSON too.
-    let mysql = roster.require(&crate::engine_ids::MYSQL).unwrap().plan_policy();
+    let mysql = roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap().plan_policy();
     let mysql_v2 = redact_native_in(
         r#"{"operation":"Table scan on orders","table_name":"orders","schema_name":"CANARY_MYSQL_DB","index_name":"ix\u202ECANARY"}"#,
         mysql,
@@ -3350,7 +3359,7 @@ fn round44b_h1_class1_and_class2_reject_cc_and_cf_format_chars() {
     assert!(mysql_v2.contains(r#""table_name": "orders""#), "MySQL valid table_name lost: {mysql_v2}");
 
     // Showplan XML Class-1 bracketed attributes reject Cf/BiDi chars while keeping valid bracketed names.
-    let mssql = roster.require(&crate::engine_ids::MSSQL).unwrap().plan_policy();
+    let mssql = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().plan_policy();
     let xml = r#"<ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan"><BatchSequence><Batch><Statements><StmtSimple><QueryPlan><RelOp NodeId="0" PhysicalOp="Index Scan" LogicalOp="Index Scan"><IndexScan><Object Database="[CANARY_DB]" Schema="[s.on]" Table="[bad&#x202E;CANARY]" Index="[PK]]_Orders]" Alias="[a&#x200B;CANARY]" /></IndexScan></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
     let redacted_xml = redact_native_in(xml, mssql);
     assert!(!redacted_xml.contains("CANARY"), "Showplan XML leaked DB or Cf attr: {redacted_xml}");
@@ -3916,8 +3925,8 @@ fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly
             //    on MSSQL and Postgres-owned `heap_fetches` only on Postgres; portable fields run on all 6.
             let scope_to_owner = |src: &PortablePlan| -> PortablePlan {
                 let mut owned = src.clone();
-                let is_mssql = id == crate::engine_ids::MSSQL;
-                let is_pg = id == crate::engine_ids::POSTGRES;
+                let is_mssql = id == culprit_portable_roster::engine_ids::MSSQL;
+                let is_pg = id == culprit_portable_roster::engine_ids::POSTGRES;
                 if !is_mssql {
                     owned.index_hints.clear();
                     owned.facts.changed_columns.clear();
@@ -3946,14 +3955,18 @@ fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly
             wire_plan_b.total_cost = 2_000.0;
             wire_plan_b.root.subtree_cost = 2_000.0;
             wire_plan_b.root.self_cost = 2_000.0;
-            let wire_a = crate::Plan::from_parts(wire_plan_a.clone(), None).unwrap();
-            let wire_b = crate::Plan::from_parts(wire_plan_b.clone(), None).unwrap();
-            let wire_a_redacted =
-                crate::Plan::from_parts(culprit_plans::redact::redact_portable_plan(&wire_plan_a, policy), None)
-                    .unwrap();
-            let wire_b_redacted =
-                crate::Plan::from_parts(culprit_plans::redact::redact_portable_plan(&wire_plan_b, policy), None)
-                    .unwrap();
+            let wire_a = culprit_portable_roster::BuiltinPlan::from_parts(wire_plan_a.clone(), None).unwrap();
+            let wire_b = culprit_portable_roster::BuiltinPlan::from_parts(wire_plan_b.clone(), None).unwrap();
+            let wire_a_redacted = culprit_portable_roster::BuiltinPlan::from_parts(
+                culprit_plans::redact::redact_portable_plan(&wire_plan_a, policy),
+                None,
+            )
+            .unwrap();
+            let wire_b_redacted = culprit_portable_roster::BuiltinPlan::from_parts(
+                culprit_plans::redact::redact_portable_plan(&wire_plan_b, policy),
+                None,
+            )
+            .unwrap();
             let diff = culprit_plans::compare_in(
                 (&wire_a_redacted, "Before"),
                 (&wire_b_redacted, "After"),
@@ -4071,7 +4084,7 @@ fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly
                 insights_text.push_str(&item.fix);
                 insights_text.push('\n');
             }
-            if id == crate::engine_ids::MSSQL {
+            if id == culprit_portable_roster::engine_ids::MSSQL {
                 let mssql_input = culprit_plans::insights::PlanInput::for_policy(wire_a_redacted.portable(), policy);
                 let stale = culprit_plans::insights::stale_index_statistics_in(mssql_input)
                     .expect("MSSQL plan missing statistics on seeked column must produce stale_index_statistics");
@@ -4083,7 +4096,7 @@ fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly
                 let mut col_plan = wire_a_redacted.portable().clone();
                 col_plan.root.seek_predicate = Some(format!("{} = '?'", grammar.quote_strict(hostile_col).unwrap()));
                 col_plan.root.facts.columns_without_statistics = vec![hostile_col.into()];
-                let col_wire = crate::Plan::from_parts(col_plan.clone(), None).unwrap();
+                let col_wire = culprit_portable_roster::BuiltinPlan::from_parts(col_plan.clone(), None).unwrap();
                 let stale_col = culprit_plans::insights::stale_index_statistics_in(
                     culprit_plans::insights::PlanInput::for_policy(&col_plan, policy),
                 )
@@ -4122,7 +4135,7 @@ fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly
             if parent_kind.is_some() {
                 insights_req.push(parent_raw);
             }
-            if id == crate::engine_ids::MSSQL {
+            if id == culprit_portable_roster::engine_ids::MSSQL {
                 insights_req.extend_from_slice(&[hint_rel_raw, hint_eq_raw, hint_ineq_raw, hint_inc_raw]);
             }
             assert_plan_never_unquoted(
@@ -4160,14 +4173,14 @@ fn round44b_h1_text_plan_decoders_apply_class2_before_building_sql_ident() {
         "ix; CANARY",
     ];
 
-    let parse_with = |raw: &str, id: &crate::EngineId| {
+    let parse_with = |raw: &str, id: &culprit_model::EngineId| {
         culprit_plans::read_plan_in(raw, culprit_plans::PlanSource::Hint(id), true, scope, |_, _| {}).unwrap()
     };
 
     // 1. PostgreSQL text decoder.
     for bad in bad_index_tokens {
         let raw = format!("Index Scan using {bad} on orders  (cost=0.00..1.00 rows=1 width=4)");
-        let parsed = parse_with(&raw, &crate::engine_ids::POSTGRES);
+        let parsed = parse_with(&raw, &culprit_portable_roster::engine_ids::POSTGRES);
         let root = &parsed.portable().root;
         assert!(root.index.is_none(), "PG text decoder must reject index {bad:?}, got {:?}", root.index);
         assert!(
@@ -4177,7 +4190,7 @@ fn round44b_h1_text_plan_decoders_apply_class2_before_building_sql_ident() {
         );
 
         let bmp = format!("Bitmap Index Scan on {bad}  (cost=0.00..1.00 rows=1 width=4)");
-        let parsed_bmp = parse_with(&bmp, &crate::engine_ids::POSTGRES);
+        let parsed_bmp = parse_with(&bmp, &culprit_portable_roster::engine_ids::POSTGRES);
         let root_bmp = &parsed_bmp.portable().root;
         assert!(root_bmp.index.is_none(), "PG Bitmap Index Scan must reject {bad:?}");
         assert!(root_bmp.names.index.is_none(), "PG Bitmap Index Scan names.index must reject {bad:?}");
@@ -4187,7 +4200,7 @@ fn round44b_h1_text_plan_decoders_apply_class2_before_building_sql_ident() {
         "Seq Scan on orders;CANARY  (cost=0.00..1.00 rows=1 width=4)",
         "Seq Scan on \"orders\u{202E}CANARY\"  (cost=0.00..1.00 rows=1 width=4)",
     ] {
-        let parsed = parse_with(pg_bad_rel, &crate::engine_ids::POSTGRES);
+        let parsed = parse_with(pg_bad_rel, &culprit_portable_roster::engine_ids::POSTGRES);
         let root = &parsed.portable().root;
         assert!(root.object.is_none(), "PG text decoder leaked object on {pg_bad_rel:?}: {:?}", root.object);
         assert!(
@@ -4199,13 +4212,13 @@ fn round44b_h1_text_plan_decoders_apply_class2_before_building_sql_ident() {
     }
     // Detail lines cannot smuggle header-only name keys (`Index Name`, `Relation Name`).
     let pg_detail_smuggle = "Seq Scan on orders  (cost=0.00..1.00 rows=1 width=4)\n  Index Name: 123 orders";
-    let parsed_smuggle = parse_with(pg_detail_smuggle, &crate::engine_ids::POSTGRES);
+    let parsed_smuggle = parse_with(pg_detail_smuggle, &culprit_portable_roster::engine_ids::POSTGRES);
     assert!(parsed_smuggle.portable().root.index.is_none());
     assert!(parsed_smuggle.portable().root.names.index.is_none());
 
     // Positive control: PG quoted Class-1 identifiers in text plans still decode intact.
     let pg_quoted = r#"Index Scan using "ix on ""ship""" on "sales.on hold"."orders.using part" "o on hold"  (cost=0.1..1 rows=1 width=4)"#;
-    let parsed_pg_q = parse_with(pg_quoted, &crate::engine_ids::POSTGRES);
+    let parsed_pg_q = parse_with(pg_quoted, &culprit_portable_roster::engine_ids::POSTGRES);
     assert_eq!(
         parsed_pg_q.portable().root.names.index.as_ref().map(culprit_model::plan::SqlIdent::as_str),
         Some(r#"ix on "ship""#)
@@ -4214,7 +4227,7 @@ fn round44b_h1_text_plan_decoders_apply_class2_before_building_sql_ident() {
     // 2. MySQL TREE text decoder.
     for bad in bad_index_tokens {
         let raw = format!("-> Index lookup on orders using {bad} (k=1)  (cost=1.0 rows=1)");
-        let parsed = parse_with(&raw, &crate::engine_ids::MYSQL);
+        let parsed = parse_with(&raw, &culprit_portable_roster::engine_ids::MYSQL);
         let root = &parsed.portable().root;
         assert!(root.index.is_none(), "MySQL TREE decoder must reject index {bad:?}, got {:?}", root.index);
         assert!(
@@ -4227,7 +4240,7 @@ fn round44b_h1_text_plan_decoders_apply_class2_before_building_sql_ident() {
         "-> Table scan on orders WHERE x = 'CANARY'  (cost=1.0 rows=1)",
         "-> Table scan on `orders\u{202E}CANARY`  (cost=1.0 rows=1)",
     ] {
-        let parsed = parse_with(mysql_bad_rel, &crate::engine_ids::MYSQL);
+        let parsed = parse_with(mysql_bad_rel, &culprit_portable_roster::engine_ids::MYSQL);
         let root = &parsed.portable().root;
         assert!(root.object.is_none(), "MySQL TREE leaked object on {mysql_bad_rel:?}: {:?}", root.object);
         assert!(
@@ -4240,7 +4253,7 @@ fn round44b_h1_text_plan_decoders_apply_class2_before_building_sql_ident() {
     // 3. SQLite text plan decoder.
     for bad in bad_index_tokens {
         let raw = format!("QUERY PLAN\n|--SEARCH orders USING INDEX {bad} (k=?)");
-        let parsed = parse_with(&raw, &crate::engine_ids::SQLITE);
+        let parsed = parse_with(&raw, &culprit_portable_roster::engine_ids::SQLITE);
         let step = &parsed.portable().root.children[0];
         assert!(step.index.is_none(), "SQLite text decoder must reject index {bad:?}, got {:?}", step.index);
         assert!(
@@ -4254,7 +4267,7 @@ fn round44b_h1_text_plan_decoders_apply_class2_before_building_sql_ident() {
         "QUERY PLAN\n|--SCAN attached_vault.orders",
         "QUERY PLAN\n|--SCAN \"orders\u{202E}CANARY\"",
     ] {
-        let parsed = parse_with(sqlite_bad_rel, &crate::engine_ids::SQLITE);
+        let parsed = parse_with(sqlite_bad_rel, &culprit_portable_roster::engine_ids::SQLITE);
         let step = &parsed.portable().root.children[0];
         assert!(step.object.is_none(), "SQLite text decoder leaked object on {sqlite_bad_rel:?}: {:?}", step.object);
         assert!(
@@ -4268,7 +4281,7 @@ fn round44b_h1_text_plan_decoders_apply_class2_before_building_sql_ident() {
 #[test]
 fn round44b_h2_subplan_sentinel_is_linear_on_adversarial_collision_chain() {
     let roster = culprit_portable_roster::builtin_roster();
-    let pg = roster.require(&crate::engine_ids::POSTGRES).unwrap().plan_policy().grammar();
+    let pg = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap().plan_policy().grammar();
 
     // 1. Exact FNV-1a-32 preimage hashing to 0x0000_0000 with 4096 sequential sentinel collisions.
     //    The old retry loop performs 4097 full-text scans; a linear one-pass algorithm does 1.
@@ -4446,12 +4459,12 @@ fn round47a_h2_m1_l1_and_round46b_m1_m2_r46a_m4_predicate_qualifiers_and_backsla
 
     // 4. R46a-M4 + R47a-M1 (2nd half): U+2028/U+2029 inside quoted identifiers on operator lines withhold
     //    and never emit raw U+2028/U+2029 or trailing payload.
-    let pg = roster.require(&crate::engine_ids::POSTGRES).unwrap().plan_policy();
-    let yb = roster.require(&crate::engine_ids::YUGABYTE).unwrap().plan_policy();
-    let mysql = roster.require(&crate::engine_ids::MYSQL).unwrap().plan_policy();
-    let sqlite = roster.require(&crate::engine_ids::SQLITE).unwrap().plan_policy();
-    let ch = roster.require(&crate::engine_ids::CLICKHOUSE).unwrap().plan_policy();
-    let mssql = roster.require(&crate::engine_ids::MSSQL).unwrap().plan_policy();
+    let pg = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap().plan_policy();
+    let yb = roster.require(&culprit_portable_roster::engine_ids::YUGABYTE).unwrap().plan_policy();
+    let mysql = roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap().plan_policy();
+    let sqlite = roster.require(&culprit_portable_roster::engine_ids::SQLITE).unwrap().plan_policy();
+    let ch = roster.require(&culprit_portable_roster::engine_ids::CLICKHOUSE).unwrap().plan_policy();
+    let mssql = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().plan_policy();
 
     for sep in ['\u{2028}', '\u{2029}'] {
         for (label, policy, raw) in [

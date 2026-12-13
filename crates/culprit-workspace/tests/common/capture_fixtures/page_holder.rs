@@ -1,5 +1,11 @@
 //! Native compatibility requires actual task evidence; only a separately validated positive qualifies a holder.
-use culprit_core::{Error, Result, WaitResourceKind, telemetry::*};
+
+use culprit_core::telemetry::*;
+use culprit_model::{
+    error::{Error, Result},
+    wait_resources::WaitResourceKind,
+};
+use culprit_protocol::NativeReadContext;
 
 #[derive(Default)]
 pub struct NativeHolderEvidence {

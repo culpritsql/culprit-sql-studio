@@ -1,9 +1,12 @@
 use super::fixture::Fixture;
-use culprit_core::engine_ids;
+use culprit_model::waits::{LogRateGovernanceReason, WaitMechanism};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{ObservationReadContext, TelemetryStream};
 
-use culprit_core::{SnapshotDraft as Snapshot, SourceState, telemetry::*};
+use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_model::coverage::SourceState;
 use culprit_workspace::capture_fixtures::wait_counters::WaitCounterCase;
 use culprit_workspace::collected_resources;
 
@@ -150,14 +153,14 @@ async fn pool_current_originals_and_saved_reports_keep_scope_tier_visibility_and
         snapshot.pressure.get_or_insert_with(Default::default).native.wait_counters = Some(Box::new(read.clone()));
         assert_eq!(
             culprit_core::ResolvedSnapshot::resolve(&snapshot, &roster).err(),
-            Some(culprit_core::EngineRefusal::InvalidSource),
+            Some(culprit_model::EngineRefusal::InvalidSource),
         );
         snapshot.identity.as_mut().unwrap().database = "different-current-database".into();
         let saved = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
         let expected = saved.sections.wait_counters().unwrap();
         assert_eq!(serde_json::to_value(expected).unwrap(), serde_json::to_value(&analysis.report).unwrap());
-        assert!(expected.entries.iter().all(|entry| entry.observation.scope == culprit_core::MeasurementScope::Pool
-            && entry.observation.reset == culprit_core::ResetMarker::Unknown));
+        assert!(expected.entries.iter().all(|entry| entry.observation.scope == culprit_model::MeasurementScope::Pool
+            && entry.observation.reset == culprit_model::time::ResetMarker::Unknown));
         let directory = tempfile::tempdir().unwrap();
         culprit_workspace::reports::save(directory.path(), &saved).unwrap();
         let reloaded = culprit_workspace::reports::latest(directory.path(), None).unwrap().unwrap();
@@ -180,7 +183,7 @@ async fn pool_current_originals_and_saved_reports_keep_scope_tier_visibility_and
         ) {
             assert_eq!(expected.sources[0].state, SourceState::Unavailable);
             assert!(expected.entries.is_empty());
-            assert_ne!(expected.summary, culprit_core::t!("view.wait_counters.summary.empty"));
+            assert_ne!(expected.summary, culprit_model::t!("view.wait_counters.summary.empty"));
         }
         let shared = culprit_core::redact::redact_snapshot_in(
             &culprit_core::ResolvedSnapshot::open(&saved.snapshot, &roster, owner).unwrap(),

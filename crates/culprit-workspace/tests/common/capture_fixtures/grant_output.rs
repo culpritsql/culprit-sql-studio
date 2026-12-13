@@ -1,17 +1,20 @@
 //! Controlled original inputs for canonical warehouse replay. Historical counters and current grants remain
 //! separate captures; neither native acquisition support nor a causal relationship is established by this corpus.
-use culprit_core::evidence::EvidenceCapture;
-use {
-    super::{
-        ActivitySessionContext, ActivityWait, CollectionDescription, DefinitionPayload, ExecutionGrantObservation,
-        ExecutionGrantState, ExportedRecord, GrantStatementRelationship, NativeIdentity, PayloadUnavailable,
-        SessionLifecycle, SourceObservation, SourcePartition, StateSourceCoverage, TelemetryRecord, WaitMechanism,
-    },
-    crate::capture_fixtures::{
-        assert_memory_participants_capture, request_memory::request_memory_evidence_cases,
-        resource_io::rbio_wait_evidence,
-    },
+use super::{
+    ActivitySessionContext, ActivityWait, CollectionDescription, ExecutionGrantObservation, ExecutionGrantState,
+    ExportedRecord, GrantStatementRelationship, SourceObservation, TelemetryRecord,
 };
+use crate::capture_fixtures::{
+    assert_memory_participants_capture, request_memory::request_memory_evidence_cases, resource_io::rbio_wait_evidence,
+};
+use culprit_core::evidence::EvidenceCapture;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, SessionLifecycle},
+    plan::{DefinitionPayload, PayloadUnavailable},
+    waits::WaitMechanism,
+};
+use culprit_protocol::SourcePartition;
 
 pub fn output_wait_counter_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, mut records) = rbio_wait_evidence();

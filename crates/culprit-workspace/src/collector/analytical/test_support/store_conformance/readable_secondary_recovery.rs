@@ -1,4 +1,6 @@
 use super::*;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 
 pub async fn readable_recovery_preserves_native_partiality_and_exact_private_context_while_rejecting_edited_public_rows<

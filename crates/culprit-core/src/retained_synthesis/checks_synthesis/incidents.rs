@@ -1,11 +1,14 @@
 use super::{
-    CollectionDescription, DerivedDiagnosisDescription, DerivedIncident, DerivedIncidentQuery, DiagnosticEpisode,
-    DiagnosticEvidenceRef, DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticScope, DiagnosticSignal,
-    DiagnosticSourceKind, ExportedRecord, IncidentDatabaseSelector, OutputBudget, Result, RetainedAccess,
-    TelemetryRange, TelemetryRecord, digest, explanations, incident_queries, invalid, queries,
+    CollectionDescription, DerivedIncident, DerivedIncidentQuery, DiagnosticEpisode, DiagnosticOriginalCondition,
+    DiagnosticPopulation, DiagnosticScope, DiagnosticSignal, DiagnosticSourceKind, ExportedRecord, OutputBudget,
+    Result, RetainedAccess, TelemetryRecord, explanations, incident_queries, invalid, queries,
 };
 use crate::evidence::NativeProjection;
+use culprit_model::plan::digest;
 use culprit_model::{i18n::Message, message};
+use culprit_protocol::{
+    DiagnosticEvidenceRef, IncidentDatabaseSelector, TelemetryRange, derived_diagnosis::DerivedDiagnosisDescription,
+};
 
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::locate_error;
@@ -210,7 +213,10 @@ pub(super) fn project(
     Ok(output)
 }
 
-fn append_reasons(entry: &mut crate::IncidentHistoryEntry, reasons: impl IntoIterator<Item = Message>) {
+fn append_reasons(
+    entry: &mut culprit_protocol::reports::incident_history_report::IncidentHistoryEntry,
+    reasons: impl IntoIterator<Item = Message>,
+) {
     for reason in reasons {
         if !entry.reasons.iter().any(|existing| existing.source() == Some(&reason)) {
             entry.reasons.push(reason.into());

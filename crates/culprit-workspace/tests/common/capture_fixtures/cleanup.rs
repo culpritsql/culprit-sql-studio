@@ -1,15 +1,19 @@
 //! Source-qualified cleanup points shared by both warehouse readers and offline analysis tests.
+use super::{
+    CleanupHorizon, CollectionDescription, ExportedRecord, MssqlCleanupHorizon, MssqlCleanupTransaction,
+    MssqlPersistentVersionStore, MssqlVersionCleanupSweep, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, TelemetryRecord,
+};
+use crate::capture_fixtures::{fixture, source_partitions::replica_activity_evidence_cases};
 use culprit_core::source_id;
 use culprit_model::{ErrorCode, MeasurementScope};
-use {
-    super::{
-        CleanupHorizon, CollectionDescription, CollectionTarget, CounterUnit, ExportedRecord, MssqlCleanupHorizon,
-        MssqlCleanupTransaction, MssqlPersistentVersionStore, MssqlVersionCleanupSweep, NativeActivityIdentity,
-        NativeCounterSample, SharedResourceKind, SnapshotDataset, SourceObservation, SourcePartition,
-        StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
-    },
-    crate::capture_fixtures::{fixture, source_partitions::replica_activity_evidence_cases},
+use culprit_model::{
+    NativeActivityIdentity,
+    coverage::StateSourceCoverage,
+    identity::SharedResourceKind,
+    native_counters::{CounterUnit, NativeCounterSample},
 };
+use culprit_protocol::{CollectionTarget, SourcePartition};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CleanupCase {
@@ -132,7 +136,7 @@ pub fn cleanup_evidence(case: CleanupCase) -> (CollectionDescription, Vec<Teleme
 fn native(case: CleanupCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut manifest, _) = fixture();
     let CollectionTarget::Database(database) = &mut manifest.source.target else { unreachable!() };
-    database.engine = culprit_core::engine_ids::MSSQL;
+    database.engine = culprit_portable_roster::engine_ids::MSSQL;
     let mut persistent = persistent_versions();
     if matches!(case, CleanupCase::NativeNulls | CleanupCase::UnavailableColumns) {
         persistent.pages_skipped_for_oldest_active_transaction = None;

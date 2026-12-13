@@ -2,8 +2,14 @@ use super::*;
 use crate::NewConnection;
 use crate::collector::analytical::test_support::QualificationFixture;
 use crate::collector::analytical::test_support::QualificationFixtureCase;
-use culprit_core::engine_ids;
-use culprit_core::{AuthKind, Error, ErrorCode, RecipeQualificationState};
+use culprit_core::RecipeQualificationState;
+use culprit_model::error_detail::CollectionStop;
+use culprit_model::{
+    AuthKind,
+    error::{Error, ErrorCode},
+};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::OutboxCaptureState;
 use std::{path::Path, sync::Arc};
 
 fn registration(fixture: &QualificationFixture, verifier: bool) -> ProviderRegistration {
@@ -156,7 +162,7 @@ async fn changed_saved_route_or_selected_component_cannot_borrow_another_native_
         .await
         .unwrap();
     assert_eq!(summary[0].state, RecipeQualificationState::Refused);
-    assert!(summary[0].gaps.contains(&culprit_core::RecipeQualificationGap::ConnectionChanged));
+    assert!(summary[0].gaps.contains(&culprit_protocol::RecipeQualificationGap::ConnectionChanged));
     ws.store.put("measured", original).unwrap();
     let mut another = fixture.clone();
     another.component.revision = Some("another-native-build".into());
@@ -321,7 +327,7 @@ fn harden_tls_on_next_snapshot(ws: &std::rc::Rc<Workspace>) {
             .set_settings(
                 "measured",
                 &crate::ConnectionSettings {
-                    environment: culprit_core::Environment::Development,
+                    environment: culprit_model::Environment::Development,
                     security: Some(culprit_core::ConnectionSecurity {
                         mode: Some("strict".into()),
                         ..Default::default()

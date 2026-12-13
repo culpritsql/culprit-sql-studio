@@ -1,11 +1,14 @@
 //! Exercise the installed shared history reader while its original, nonce-owned XE emitter changes.
+
 use super::MssqlBinding;
 use culprit_core::{TelemetryProvider, telemetry::*};
 use culprit_model::Result;
+use culprit_model::{CaptureIdentity, time::SourceContinuity};
 use culprit_mssql_provider::{
     capture_budgets::shared_deadlocks as shared_budget,
     native_test_support::{SystemHealthFixture, receipt_directory, run_system_health_fixture, save_cost_receipt},
 };
+use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourceShutdown, TelemetryStream};
 use culprit_read::invalid_source;
 use futures_util::FutureExt;
 use std::panic::AssertUnwindSafe;

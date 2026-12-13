@@ -1,12 +1,13 @@
-use super::{
-    ColumnSort, SortDirection, TablePreviewOptions, block_comments_for_grammar, block_comments_in_prefix_for_grammar,
-    check_for_grammar, cte_write_target_for_grammar, has_limit_for_grammar, isolated_counter_update_for_grammar,
+use culprit_model::error::Result;
+use culprit_model::sql::lexer;
+use culprit_model::sql::{
+    ColumnSort, SortDirection, TablePreviewOptions, check_for_grammar, cte_write_target_for_grammar,
+    has_limit_for_grammar, isolated_counter_update_for_grammar,
+    lexer::{block_comments_for_grammar, block_comments_in_prefix_for_grammar},
     limit_count_for_grammar, maintenance_statement_for_grammar, offset_count_for_grammar,
     read_only_statement_for_grammar, resolve_write_targets_for_grammar, single_statement_for_grammar,
     table_aliases_for_grammar, table_preview_sql_for_grammar, tables_in_for_grammar,
 };
-use crate::Result;
-use culprit_model::sql::lexer;
 
 fn comparable<T>(result: Result<T>) -> std::result::Result<T, serde_json::Value> {
     result.map_err(|error| serde_json::to_value(error).unwrap())
@@ -287,8 +288,11 @@ fn scoped_preview_matches_saved_entry() {
 
 #[test]
 fn preview_cannot_receive_grammar_from_an_excluded_or_mismatched_route() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
-    let route = crate::ConnectionSpec { engine: Some(crate::engine_ids::MYSQL), ..Default::default() };
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
+    let route = culprit_protocol::connection::ConnectionSpec {
+        engine: Some(culprit_portable_roster::engine_ids::MYSQL),
+        ..Default::default()
+    };
     let options = TablePreviewOptions {
         schema: "shop".into(),
         table: "preview-sample".into(),
@@ -296,13 +300,13 @@ fn preview_cannot_receive_grammar_from_an_excluded_or_mismatched_route() {
         order: None,
         limit: 1,
     };
-    let from_route = |owner: crate::ResolvedEngine| {
+    let from_route = |owner: culprit_model::ResolvedEngine| {
         let checked = crate::ResolvedConnection::open(&route, owner)?;
         table_preview_sql_for_grammar(checked.engine().grammar(), &options)
     };
-    let excluded = roster.require(&crate::engine_ids::MYSQL).and_then(from_route).unwrap_err();
-    let mismatched = from_route(roster.require(&crate::engine_ids::SQLITE).unwrap()).unwrap_err();
-    assert_eq!(excluded.code, crate::ErrorCode::InvalidInput);
+    let excluded = roster.require(&culprit_portable_roster::engine_ids::MYSQL).and_then(from_route).unwrap_err();
+    let mismatched = from_route(roster.require(&culprit_portable_roster::engine_ids::SQLITE).unwrap()).unwrap_err();
+    assert_eq!(excluded.code, culprit_model::error::ErrorCode::InvalidInput);
     for error in [excluded, mismatched] {
         assert!(!serde_json::to_string(&error).unwrap().contains("preview-sample"));
     }
@@ -372,8 +376,9 @@ fn scoped_write_target_resolution_matches_saved_entry() {
 #[test]
 fn the_existing_lexer_retains_exact_literal_fragments_and_all_other_views_keep_their_safety_policy() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mssql_grammar = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar();
-    let postgres_grammar = crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES).grammar();
+    let mssql_grammar = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar();
+    let postgres_grammar =
+        crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).grammar();
     use culprit_model::sql::lexer::{literal_fragments_for_grammar, literal_free_readings_for_grammar};
     assert_eq!(
         literal_fragments_for_grammar("USE HINT(/*'not a literal'*/'QUERY_PLAN_PROFILE')", mssql_grammar),

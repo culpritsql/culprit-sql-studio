@@ -1,9 +1,16 @@
 use super::{YugabyteBinding, YugabyteProvider};
 use culprit_core::TelemetryProvider;
-use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{ConnectionSpec, Environment, MeasurementScope};
-use culprit_core::{ErrorCode, Provider, telemetry::*};
+use culprit_core::{Provider, telemetry::*};
+use culprit_model::error::ErrorCode;
+use culprit_model::{
+    CaptureIdentity,
+    runtime_measurement::{RuntimeMetricKey, RuntimeMetricUnit},
+};
+use culprit_model::{Environment, MeasurementScope};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::connection::ConnectionSpec;
+use culprit_protocol::{ActivityBlockingStatus, ActivityPopulation, CollectionBudget, SourceShutdown};
 fn spec() -> ConnectionSpec {
     let mut spec = ConnectionSpec {
         engine: Some(engine_ids::YUGABYTE),
@@ -27,7 +34,7 @@ fn construction_is_offline_and_does_not_advertise_unimplemented_native_sources()
     })
     .unwrap();
     let request = CollectionRequest {
-        subject: culprit_core::telemetry::CollectionSubject::Database,
+        subject: culprit_protocol::CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
         budget: Default::default(),
     };
@@ -37,7 +44,7 @@ fn construction_is_offline_and_does_not_advertise_unimplemented_native_sources()
         [SnapshotDataset::Mssql(MssqlDataset::MissingIndexes), SnapshotDataset::Mssql(MssqlDataset::TaskSpace)]
     {
         let unsupported = CollectionRequest {
-            subject: culprit_core::telemetry::CollectionSubject::Database,
+            subject: culprit_protocol::CollectionSubject::Database,
             selection: CollectionSelection::plain_snapshot(dataset),
             ..request.clone()
         };
@@ -80,7 +87,7 @@ async fn node_snapshots_preserve_native_scope_and_export_no_postgres_heap_counte
         SnapshotDataset::RetainedPlans,
     ] {
         let request = CollectionRequest {
-            subject: culprit_core::telemetry::CollectionSubject::Database,
+            subject: culprit_protocol::CollectionSubject::Database,
             selection: CollectionSelection::plain_snapshot(dataset),
             budget: CollectionBudget { page_rows: 2, ..Default::default() },
         };
@@ -126,7 +133,7 @@ async fn node_snapshots_preserve_native_scope_and_export_no_postgres_heap_counte
             {
                 assert_eq!(sample.scope, MeasurementScope::Node);
                 assert!(sample.identity.qualifiers.contains_key("node"));
-                assert_eq!(sample.reset, culprit_core::ResetMarker::Unknown);
+                assert_eq!(sample.reset, culprit_model::time::ResetMarker::Unknown);
                 assert!(
                     sample.totals.iter().all(|metric| {
                         !matches!(metric.unit, RuntimeMetricUnit::Pages { .. })
@@ -149,7 +156,7 @@ async fn capture_source(
     selection: CollectionSelection,
 ) -> (CollectionDescription, Vec<TelemetryRecord>, ReadWorkMetrics) {
     let request = CollectionRequest {
-        subject: culprit_core::telemetry::CollectionSubject::Database,
+        subject: culprit_protocol::CollectionSubject::Database,
         selection,
         budget: Default::default(),
     };
@@ -234,7 +241,7 @@ async fn node_baseline_preserves_idle_and_waiting_context_without_docdb_lock_or_
     });
     tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
     let request = CollectionRequest {
-        subject: culprit_core::telemetry::CollectionSubject::Database,
+        subject: culprit_protocol::CollectionSubject::Database,
         selection: CollectionSelection::plain_activity(),
         budget: Default::default(),
     };
@@ -312,7 +319,7 @@ async fn retained_plan_payloads_use_the_common_inventory_and_restricted_logins_n
     restricted.password = std::env::var("CULPRIT_SMOKE_LIMITED_PASSWORD").ok().map(Into::into);
     let provider = binding(&restricted).unwrap();
     let request = CollectionRequest {
-        subject: culprit_core::telemetry::CollectionSubject::Database,
+        subject: culprit_protocol::CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::RetainedPlans),
         budget: Default::default(),
     };
@@ -325,13 +332,13 @@ async fn retained_plan_payloads_use_the_common_inventory_and_restricted_logins_n
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
-fn binding(spec: &ConnectionSpec) -> culprit_core::Result<YugabyteBinding> {
+fn binding(spec: &ConnectionSpec) -> culprit_model::error::Result<YugabyteBinding> {
     YugabyteProvider::new(spec).map(YugabyteBinding)
 }
 #[test]
 fn archive_sources_match_provider_coverage() {
     let roster = culprit_portable_roster::builtin_roster();
-    let owner = roster.require(&culprit_core::engine_ids::YUGABYTE).unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::YUGABYTE).unwrap();
     let declared = culprit_core::native_spec(owner)
         .archive_placeholder_sources()
         .iter()

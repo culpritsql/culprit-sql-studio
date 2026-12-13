@@ -2,7 +2,19 @@ use super::*;
 use crate::collector::capture::SourceFactory;
 use crate::collector::capture::collect;
 use culprit_admission::SourceGate;
-use culprit_core::{Error, ErrorCode, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::error::{Error, ErrorCode};
+use culprit_model::{
+    error::Result,
+    error_detail::CollectionStop,
+    plan::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION, digest},
+    t,
+};
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, OutboxCaptureState, OutboxLimits, ReadConnectionOutcome,
+    ReadConnectionStage, ReadConnectionUse, ReadQueryMetrics, SourceShutdown, TelemetryStream,
+};
+use culprit_read::ReadConnectionRecorder;
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::{
     Arc,

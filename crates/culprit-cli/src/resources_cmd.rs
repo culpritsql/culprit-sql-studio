@@ -5,30 +5,32 @@ use crate::{
     output::{Format, Out},
 };
 use clap::Args;
-use culprit_core::{
-    PublishedResourceCoverage, PublishedResourceCursor, PublishedResourceRequest, PublishedResourceTime,
-    PublishedResourceWindow, PublishedResources, Result, format, t, telemetry::DeliveryProblem,
-};
+use culprit_core::PublishedResources;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
+use culprit_model::{error::Result, error_detail::DeliveryProblem, format, t};
+use culprit_protocol::{
+    PublishedResourceCoverage, PublishedResourceCursor, PublishedResourceRequest, PublishedResourceTime,
+    PublishedResourceWindow,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::evidence::EvidenceConfig;
 use std::{io::Write, path::PathBuf};
 
 #[derive(Args)]
 pub(crate) struct ResourcesArgs {
-    #[arg(long,value_name="FILE",help=culprit_core::t!("evidence.cli.config"))]
+    #[arg(long,value_name="FILE",help=culprit_model::t!("evidence.cli.config"))]
     config: PathBuf,
-    #[arg(long,value_name="UTC",help=culprit_core::t!("resources.cli.as_of"))]
+    #[arg(long,value_name="UTC",help=culprit_model::t!("resources.cli.as_of"))]
     as_of: Option<String>,
-    #[arg(long,value_name="UTC",requires="until",help=culprit_core::t!("resources.cli.from"))]
+    #[arg(long,value_name="UTC",requires="until",help=culprit_model::t!("resources.cli.from"))]
     from: Option<String>,
-    #[arg(long,value_name="UTC",requires="from",help=culprit_core::t!("resources.cli.until"))]
+    #[arg(long,value_name="UTC",requires="from",help=culprit_model::t!("resources.cli.until"))]
     until: Option<String>,
-    #[arg(long,default_value_t=culprit_core::MAX_PUBLISHED_RESOURCE_PAGE_ROWS,value_parser=clap::value_parser!(u32).range(1..=i64::from(culprit_core::MAX_PUBLISHED_RESOURCE_PAGE_ROWS)),help=culprit_core::t!("resources.cli.page_rows"))]
+    #[arg(long,default_value_t=culprit_protocol::MAX_PUBLISHED_RESOURCE_PAGE_ROWS,value_parser=clap::value_parser!(u32).range(1..=i64::from(culprit_protocol::MAX_PUBLISHED_RESOURCE_PAGE_ROWS)),help=culprit_model::t!("resources.cli.page_rows"))]
     page_rows: u32,
-    #[arg(long,value_name="JSON",requires="as_of",value_parser=parse_cursor,help=culprit_core::t!("resources.cli.cursor"))]
+    #[arg(long,value_name="JSON",requires="as_of",value_parser=parse_cursor,help=culprit_model::t!("resources.cli.cursor"))]
     cursor: Option<PublishedResourceCursor>,
-    #[arg(long,default_value_t=bounded_output::DEFAULT_JSON_BYTES,help=culprit_core::t!("evidence.cli.max_output_bytes"))]
+    #[arg(long,default_value_t=bounded_output::DEFAULT_JSON_BYTES,help=culprit_model::t!("evidence.cli.max_output_bytes"))]
     max_output_bytes: usize,
 }
 impl ResourcesArgs {
@@ -48,9 +50,9 @@ impl ResourcesArgs {
         Ok(request)
     }
 }
-pub(crate) async fn run(args: ResourcesArgs, out: &Out, roster: std::sync::Arc<culprit_core::Roster>) -> Result<u8> {
+pub(crate) async fn run(args: ResourcesArgs, out: &Out, roster: std::sync::Arc<culprit_model::Roster>) -> Result<u8> {
     if !matches!(out.format(), Format::Text | Format::Json) {
-        return Err(culprit_core::Error::invalid(t!("evidence.cli.format")));
+        return Err(culprit_model::error::Error::invalid(t!("evidence.cli.format")));
     }
     bounded_output::validate_json_limit(args.max_output_bytes)?;
     let request = args.request()?;
@@ -72,17 +74,20 @@ pub(crate) async fn run(args: ResourcesArgs, out: &Out, roster: std::sync::Arc<c
         }
         text.into_bytes()
     };
-    std::io::stdout().lock().write_all(&bytes).map_err(|_| culprit_core::Error::internal(t!("cli.output_failed")))?;
+    std::io::stdout()
+        .lock()
+        .write_all(&bytes)
+        .map_err(|_| culprit_model::error::Error::internal(t!("cli.output_failed")))?;
     Ok(if report.discovery_complete { 0 } else { 2 })
 }
 fn admit_resources(
     report: &PublishedResources,
-    roster: &culprit_core::Roster,
-) -> Result<Vec<culprit_core::ResolvedEngine>> {
+    roster: &culprit_model::Roster,
+) -> Result<Vec<culprit_model::ResolvedEngine>> {
     report.resources.iter().map(|resource| roster.require(&resource.engine)).collect()
 }
 
-fn human(report: &PublishedResources, owners: &[culprit_core::ResolvedEngine]) -> String {
+fn human(report: &PublishedResources, owners: &[culprit_model::ResolvedEngine]) -> String {
     let mut lines = vec![
         t!("resources.cli.scope", as_of = preview(&report.as_of)),
         t!(
@@ -117,7 +122,7 @@ fn human(report: &PublishedResources, owners: &[culprit_core::ResolvedEngine]) -
     if report.next.is_some() {
         lines.push(t!("resources.cli.more"));
     }
-    if report.gaps.iter().any(|gap| !matches!(gap, culprit_core::PublishedResourceGap::MoreCandidates)) {
+    if report.gaps.iter().any(|gap| !matches!(gap, culprit_protocol::PublishedResourceGap::MoreCandidates)) {
         lines.push(t!("resources.cli.unavailable"));
     }
     lines.join("\n") + "\n"

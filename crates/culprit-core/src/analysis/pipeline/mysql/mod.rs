@@ -12,13 +12,13 @@ pub(super) fn explained_session_memory(snapshot: &mut Snapshot) -> Option<crate:
         let rows: Vec<_> = captured.observations.iter().collect();
         crate::analysis::session_memory::explain(&rows, source)
     } else {
-        Err(crate::Error::invalid(crate::t!("view.session_memory.invalid_capture")))
+        Err(culprit_model::error::Error::invalid(culprit_model::t!("view.session_memory.invalid_capture")))
     };
     let source_id = captured.source.clone();
-    if result.is_err() && snapshot.server.engine != crate::engine_ids::MYSQL {
+    if result.is_err() && snapshot.server.engine != culprit_portable_roster::engine_ids::MYSQL {
         return None;
     }
-    admit_explanation(snapshot, source_id, crate::message!("view.session_memory.invalid_capture"), result)
+    admit_explanation(snapshot, source_id, culprit_model::message!("view.session_memory.invalid_capture"), result)
 }
 
 mod operational_sections;

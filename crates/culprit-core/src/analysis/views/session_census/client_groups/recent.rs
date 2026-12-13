@@ -1,9 +1,10 @@
 //! A named filter of one original census; the window selects sessions, never one hour of query work.
 use super::{
-    ActivityFrameEvidence, ActivityPopulation, ClientSession, GroupDetails, MAX_PRESENTED_CLIENT_GROUPS,
-    SessionCensusClientGroups, SessionClientDatabase, entry, format, groups, t,
+    ActivityFrameEvidence, ClientSession, GroupDetails, MAX_PRESENTED_CLIENT_GROUPS, SessionCensusClientGroups,
+    SessionClientDatabase, entry, format, groups, t,
 };
-use crate::{RecentClientPopulationCoverage, SessionCensusRecentClients};
+use culprit_protocol::ActivityPopulation;
+use culprit_protocol::reports::session_census_report::{RecentClientPopulationCoverage, SessionCensusRecentClients};
 mod context;
 pub(super) use context::SessionContext;
 pub(super) use context::fields;
@@ -59,7 +60,7 @@ pub(super) fn explain(
     frame: &ActivityFrameEvidence<'_>,
     sessions: &[ClientSession<'_>],
     observed: u32,
-) -> crate::Result<SessionCensusRecentClients> {
+) -> culprit_model::error::Result<SessionCensusRecentClients> {
     let selected = SelectedSessions::from_sessions(sessions, observed);
     let coverage = coverage(frame, sessions, observed);
     let groups = groups(selected.selected.iter().copied());
@@ -174,9 +175,9 @@ fn view_source(
     coverage: RecentClientPopulationCoverage,
     selected: u32,
     unknown: u32,
-) -> crate::Result<crate::SourceOutcome> {
-    use crate::SourceState;
+) -> culprit_model::error::Result<culprit_model::coverage::SourceOutcome> {
     use RecentClientPopulationCoverage::*;
+    use culprit_model::coverage::SourceState;
     let state = match (coverage, unknown, selected) {
         (CompleteOriginalCensus, 0, 0) => SourceState::Empty,
         (CompleteOriginalCensus, 0, _) => SourceState::Collected,
@@ -188,10 +189,10 @@ fn view_source(
     } else {
         coverage_message(coverage)
     };
-    Ok(crate::SourceOutcome {
+    Ok(culprit_model::coverage::SourceOutcome {
         source: frame.native().coverage.source_id()?,
         state,
-        reason: Some(crate::LocalizedText::raw(reason)),
+        reason: Some(culprit_model::LocalizedText::raw(reason)),
     })
 }
 

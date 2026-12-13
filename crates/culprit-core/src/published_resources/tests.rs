@@ -1,4 +1,4 @@
-use super::{
+use culprit_protocol::{
     MAX_PUBLISHED_RESOURCE_PAGE_ROWS, PublishedResourceCursor, PublishedResourcePosition, PublishedResourceRequest,
     PublishedResourceWindow,
 };

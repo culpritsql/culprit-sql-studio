@@ -1,24 +1,30 @@
 //! Controlled native-shaped originals. Only the ordinary canonical writer/EOF reader produces proof handles.
-use culprit_core::NodeKind;
+use super::{
+    ActivityRequestFocus, ActivityWait, CollectionDescription, CurrentExecutionProfileAnswer,
+    CurrentExecutionProfileEvidence, DiagnosticEpisode, DiagnosticReport, DiagnosticScope, DiagnosticSignal,
+    ExportedRecord, FocusedSnapshotHeader, MssqlCurrentExecutionProfilePoint, MssqlCurrentRequestPlan,
+    MssqlExecutionOperator, MssqlExecutionOperators, MssqlExecutionOperatorsUnavailable, MssqlExecutionProfiles,
+    MssqlExecutionProfilesUnavailable, MssqlOperatorThreadCounters, MssqlOperatorThreadProfile,
+    MssqlSelectedWorkerPoint, MssqlWorkerBinding, MssqlWorkerTask, MssqlWorkerWait, SnapshotCaptureHeader,
+    SnapshotDataset, SourceObservation, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion,
+    StateSnapshotDescription, TelemetryRecord,
+};
+use crate::capture_fixtures::current_request_work::mssql::{MssqlWorkCase, mssql_current_work_evidence};
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::MssqlQuestion;
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::MeasurementScope;
-use {
-    super::{
-        ActivityCondition, ActivityPolicy, ActivityPopulation, ActivityRequestFocus, ActivitySnapshotDescription,
-        ActivityWait, CaptureIdentity, CaptureRevision, CollectionDescription, CurrentExecutionProfileAnswer,
-        CurrentExecutionProfileEvidence, DefinitionPayload, DiagnosticAnalysisStatus, DiagnosticCaptureRef,
-        DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticReport, DiagnosticScope, DiagnosticSignal, ExportedRecord,
-        FocusedRequestBinding, FocusedRequestMembership, FocusedSnapshotHeader, MssqlCurrentExecutionProfilePoint,
-        MssqlCurrentRequestPlan, MssqlExecutionOperator, MssqlExecutionOperators, MssqlExecutionOperatorsUnavailable,
-        MssqlExecutionProfiles, MssqlExecutionProfilesUnavailable, MssqlOperatorThreadCounters,
-        MssqlOperatorThreadProfile, MssqlSelectedWorkerPoint, MssqlWorkerBinding, MssqlWorkerTask, MssqlWorkerWait,
-        NativeReadContext, PayloadUnavailable, SnapshotCaptureHeader, SnapshotDataset, SourceContinuity,
-        SourceObservation, SourcePartition, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion,
-        StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, digest,
-    },
-    crate::capture_fixtures::current_request_work::mssql::{MssqlWorkCase, mssql_current_work_evidence},
+use culprit_model::plan::NodeKind;
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    coverage::StateSourceCoverage,
+    identity::{FocusedRequestBinding, FocusedRequestMembership},
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    time::SourceContinuity,
+};
+use culprit_protocol::{
+    ActivityCondition, ActivityPopulation, ActivitySnapshotDescription, DiagnosticAnalysisStatus, DiagnosticCaptureRef,
+    DiagnosticEvidenceRef, NativeReadContext, SourcePartition, collector_fleet::ActivityPolicy,
 };
 #[derive(Clone, Copy, Debug)]
 pub enum ExecutionProfileCase {
@@ -164,7 +170,7 @@ pub fn current_execution_profile_result(
     execution: &SourceReadExecutionScope,
     case: ExecutionProfileCase,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let request = focus.execution_profile_request().unwrap();
     let context = NativeReadContext {
         target: focus.target.clone(),
@@ -190,8 +196,10 @@ pub fn current_execution_profile_result(
     };
     *observed_from = "2020-01-01T12:00:03.25Z".into();
     *observed_until = "2020-01-01T12:00:03.65Z".into();
-    *plan =
-        culprit_core::telemetry::plan_in(XML, roster.require(&culprit_core::engine_ids::MSSQL).unwrap().plan_policy());
+    *plan = culprit_core::telemetry::plan_in(
+        XML,
+        roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().plan_policy(),
+    );
     let DefinitionPayload::Available { sha256, .. } = plan else { panic!() };
     let operators = MssqlExecutionOperators::Observed {
         context: cache.clone(),
@@ -209,7 +217,7 @@ pub fn current_execution_profile_result(
             index: None,
             predicate: DefinitionPayload::sql_with_grammar(
                 "[tenant]=(124)",
-                roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+                roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
             ),
             seek_predicate: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
         }],

@@ -1,17 +1,15 @@
 //! Explanations of retained native failures. These observations do not establish a current database
 //! opportunity, an exact incident count or a query that owns the exhausted resource.
 
-use crate::{
-    SourceState,
-    telemetry::{CollectionDescription, DiagnosticInputQualification, diagnostic_original_input_qualification},
-};
+use crate::telemetry::{CollectionDescription, DiagnosticInputQualification, diagnostic_original_input_qualification};
+use culprit_model::coverage::SourceState;
 use culprit_model::i18n::ReportText;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct RetainedFailureReport {
     pub incident_input: DiagnosticInputQualification,
     pub incident_input_explanation: String,
@@ -24,7 +22,7 @@ pub struct RetainedFailureReport {
     pub entries: Vec<RetainedFailureExplanation>,
 }
 
-pub use culprit_model::sections::RetainedFailureExplanation;
+use culprit_model::sections::RetainedFailureExplanation;
 
 impl RetainedFailureReport {
     /// The authenticated original header qualifies incident grouping only; raw failure evidence remains independent.

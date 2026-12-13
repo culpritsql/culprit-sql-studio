@@ -1,5 +1,6 @@
 //! Link native deadlock fixes to findings in the latest report. Parsing is owned by culprit-plans.
-use culprit_core::{DeadlockReport, Report};
+use culprit_core::Report;
+use culprit_model::deadlock::DeadlockReport;
 
 /// Keep a fix's finding link only when the latest report has that finding, so links never lead nowhere.
 pub fn link_findings(report: &mut DeadlockReport, latest: Option<&Report>) {

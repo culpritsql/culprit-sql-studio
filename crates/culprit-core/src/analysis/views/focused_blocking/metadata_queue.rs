@@ -1,6 +1,8 @@
 //! Shared wording of typed native queue evidence; no lock or SQL classification occurs in a consumer.
-use crate::blocking::{MetadataQueueIssue, MetadataQueueResource, MetadataQueueStatus};
-use crate::{MetadataQueueExplanation, MetadataQueueReport, telemetry::ActivityFrameEvidence};
+use crate::blocking::MetadataQueueResource;
+use crate::{MetadataQueueReport, telemetry::ActivityFrameEvidence};
+use culprit_model::blocking::{MetadataQueueIssue, MetadataQueueStatus};
+use culprit_model::reports::blocking_explanations::MetadataQueueExplanation;
 use culprit_model::{Result, format, t};
 use culprit_model::{
     i18n::{MessageValue, ReportText},

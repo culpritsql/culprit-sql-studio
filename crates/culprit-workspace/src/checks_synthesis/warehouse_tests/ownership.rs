@@ -1,9 +1,18 @@
 //! The archive and the directly supplied proof path have identical ownership and receipt requirements.
+
 use super::{ChecksSynthesizer, EvidenceCapture, EvidenceFamily, settings_source};
 use crate::capture_fixtures::ReadOnlyFixture;
 use culprit_core::telemetry::*;
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::Roster;
+use culprit_model::{
+    NativeActivityIdentity,
+    derived_diagnosis::{DerivedDisplayContext, DerivedInputRole, DerivedOutputCoverage},
+    error_detail::DeliveryProblem,
+    identity::SessionLifecycle,
+    time::{SourceContinuity, canonical_time},
+};
+use culprit_protocol::{ActivityCondition, CollectionTarget, DiagnosticEvidenceRef, collector_fleet::ActivityPolicy};
 use std::sync::Arc;
 
 fn analyzer(roster: Roster) -> ChecksSynthesizer {
@@ -134,7 +143,7 @@ async fn scoped_replication_redaction_preserves_the_serialized_change() {
     assert_eq!(full.description.output_coverage.changes, DerivedOutputCoverage::Evaluated);
     assert_eq!(full.description.counts.changes, 1);
     assert_eq!(full.changes.len(), 1);
-    assert_eq!(full.changes[0].change.kind, culprit_core::EventKind::Replication);
+    assert_eq!(full.changes[0].change.kind, culprit_model::events::EventKind::Replication);
     assert_eq!(serde_json::to_vec(&full.changes).unwrap(), serde_json::to_vec(&scoped.changes).unwrap());
 }
 
@@ -179,7 +188,7 @@ async fn scoped_setting_redaction_preserves_the_serialized_change() {
 async fn an_exact_foreign_activity_receipt_cannot_contribute_to_an_incident() {
     let (source, rows) =
         crate::capture_fixtures::blocking::blocking_evidence(crate::capture_fixtures::blocking::BlockingCase::Matched);
-    assert_eq!(source.target.engine(), culprit_core::engine_ids::POSTGRES);
+    assert_eq!(source.target.engine(), culprit_portable_roster::engine_ids::POSTGRES);
     let activity = ReadOnlyFixture::capture_selected(
         source,
         rows,
@@ -193,7 +202,7 @@ async fn an_exact_foreign_activity_receipt_cannot_contribute_to_an_incident() {
     let reference = original.reference(0).unwrap();
 
     let (mut source, mut rows) = crate::capture_fixtures::diagnostics::diagnostic_evidence_cases().remove(0);
-    assert_eq!(source.target.engine(), culprit_core::engine_ids::MSSQL);
+    assert_eq!(source.target.engine(), culprit_portable_roster::engine_ids::MSSQL);
     let TelemetryRecord::Operational(observation) = &mut rows[0] else { panic!() };
     let culprit_core::ObservationBody::DiagnosticRevision(saved) = &mut observation.body else { panic!() };
     let episode = DiagnosticEpisode::start(
@@ -223,10 +232,10 @@ async fn an_exact_foreign_activity_receipt_cannot_contribute_to_an_incident() {
     let display = DerivedDisplayContext { connection_alias: "Orders".into(), environment: None, database_name: None };
     for roster in [
         culprit_portable_roster::builtin_roster(),
-        culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap(),
+        culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap(),
     ] {
         let error = analyzer(roster).synthesize_captures(&primary, &[&activity], at, &display).unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     }
 }
 
@@ -337,7 +346,7 @@ async fn incident_contributors_must_share_the_scope_and_the_rows_typed_owner() {
             DerivedDisplayContext { connection_alias: "Orders".into(), environment: None, database_name: None };
         for roster in [
             culprit_portable_roster::builtin_roster(),
-            culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap(),
+            culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap(),
         ] {
             let reply = analyzer(roster).synthesize_captures(&primary, &[&activity], at, &display);
             if foreign_database || foreign_native {

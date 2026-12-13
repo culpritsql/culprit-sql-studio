@@ -1,10 +1,12 @@
 //! A single original file roster and an independently timed log point; controlled facts are not native cost proof.
 use super::{
-    CollectionDescription, SourceObservation, StateSourceCoverage, StorageCase, StorageFileSizeBasis,
-    StoragePopulation, TelemetryRecord, storage_evidence,
+    CollectionDescription, SourceObservation, StorageCase, StorageFileSizeBasis, StoragePopulation, TelemetryRecord,
+    storage_evidence,
 };
-use culprit_core::{FileScope, StorageReport};
+use culprit_core::StorageReport;
 use culprit_model::FileKind;
+use culprit_model::coverage::StateSourceCoverage;
+use culprit_model::resources::FileScope;
 const DATA_FILES_LARGE: u32 = 300;
 
 pub(super) fn evidence(case: StorageCase) -> (CollectionDescription, Vec<TelemetryRecord>) {

@@ -1,14 +1,13 @@
 //! Replay the exact operational capture with the owner facts it recorded.
 use super::{
-    CapturedOperationalRead, ClickHouseObservation, CollectionDescription, CollectionStop, DiagnosticCaptureRef,
-    DiagnosticOriginalCondition, TelemetryRecord,
+    CapturedOperationalRead, ClickHouseObservation, CollectionDescription, DiagnosticOriginalCondition,
+    TelemetryRecord,
     validation::{checked_rows, qualify_captured_observations},
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::{
-    DerivedQuery, Finding, IncidentHistoryEvidence, Result, WindowClickHouseCapture,
+    Finding, WindowClickHouseCapture,
     evidence::{EvidenceCapture, NativeProjection},
-    locate_error,
     retained_synthesis::{
         checks_synthesis::explanations::Explanation,
         collected_evidence::native_operations::{OperationalProjection, QualifiedWindowProjection},
@@ -17,8 +16,12 @@ use crate::{
 use culprit_clickhouse_knowledge::health::original as meaning;
 use culprit_clickhouse_knowledge::reads::{DeclaredRead, WorkloadLog};
 use culprit_evidence::original_projection::OriginalProjection;
+use culprit_model::error_detail::CollectionStop;
 use culprit_model::message;
 use culprit_model::{Roster, error_detail::DeliveryProblem};
+use culprit_model::{error::Result, locate_error};
+use culprit_protocol::DiagnosticCaptureRef;
+use culprit_protocol::{derived_diagnosis::DerivedQuery, reports::incident_history_report::IncidentHistoryEvidence};
 
 pub(crate) struct Projection;
 

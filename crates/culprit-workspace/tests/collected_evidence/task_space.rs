@@ -1,7 +1,13 @@
 use super::fixture::Fixture;
-use culprit_core::{SnapshotDraft as Snapshot, SourceOutcome, SourceState, telemetry::*};
+use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_model::coverage::{SourceOutcome, SourceState};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, SessionLifecycle, SharedResourceIdentity, SharedResourceKind},
+};
+use culprit_protocol::{CollectionTarget, TelemetryStream};
 use culprit_workspace::capture_fixtures::task_space::task_space_evidence_cases;
 use culprit_workspace::collected_resources;
 
@@ -69,12 +75,12 @@ async fn authenticated_task_investigation_reuses_pure_explanations_and_keeps_ori
         let expected = culprit_core::analysis::task_space::explain(
             &observations(&rows),
             Some(&SourceOutcome {
-                source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),
+                source: culprit_model::SourceId::parse(&coverage.source).expect("a valid source identifier"),
                 state: coverage.state,
                 reason: None,
             }),
-            culprit_core::EngineAccess::admitted(
-                culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+            culprit_model::engine_access::EngineAccess::admitted(
+                culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
             ),
         )
         .unwrap();
@@ -84,7 +90,7 @@ async fn authenticated_task_investigation_reuses_pure_explanations_and_keeps_ori
         scan.identity = Some(database.clone());
         scan.sources.retain(|source| source.source.as_str() != coverage.source);
         scan.sources.push(SourceOutcome {
-            source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),
+            source: culprit_model::SourceId::parse(&coverage.source).expect("a valid source identifier"),
             state: coverage.state,
             reason: None,
         });
@@ -236,7 +242,7 @@ async fn task_analysis_rejects_wrong_dataset_subject_scope_and_independent_check
             }
             "shared-target" => {
                 source.target = CollectionTarget::Shared(SharedResourceIdentity {
-                    engine: culprit_core::engine_ids::MSSQL,
+                    engine: culprit_portable_roster::engine_ids::MSSQL,
                     kind: SharedResourceKind::Instance,
                     namespace: NativeIdentity::new("native-host"),
                     native: NativeIdentity::new("native-instance"),

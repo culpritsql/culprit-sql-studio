@@ -1,4 +1,5 @@
 //! Actual sealed original captures drive synthetic admission tests; no fixture qualifies production native cost.
+
 use super::{
     runtime::Runtime,
     support::{Frame, Harness, capture_frame},
@@ -9,6 +10,7 @@ use crate::collector::diagnostics::DiagnosticPolicies;
 use crate::collector::diagnostics::drain_pending;
 use crate::collector::fleet::scheduler::Outcome;
 use culprit_core::telemetry::*;
+use culprit_protocol::{CollectionSubject, DiagnosticLifecycle, collector_fleet::ActivityPolicy};
 use culprit_read::cancellation::CollectionCancellation;
 
 pub(in crate::collector::fleet::investigations) fn focused_frame(focus: &PageTaskHolderFocus) -> Frame {

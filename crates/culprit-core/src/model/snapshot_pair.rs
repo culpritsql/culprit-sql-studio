@@ -10,14 +10,16 @@ use culprit_mssql::suspect_pages::{SuspectPagesRead, validate_scan_read};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::{
-    Observation, Plan, Result, SNAPSHOT_FORMAT, WorkloadNative, WorkloadPlanSlot,
+    Observation, SNAPSHOT_FORMAT, WorkloadNative, WorkloadPlanSlot,
     advice::{PlanCacheUse, TuningAdvice},
     model::{MssqlIndexExt, MssqlTableExt},
-    runtime_population::RuntimePopulationProperties,
     signals::{ContentionBaseline, DocdbIndex, DocdbTable, EscalationBaseline, HypertableStorage, IndexContention},
     telemetry::{CompilationBaseline, ResourceMeasurement},
     waits::PressureNative,
 };
+use culprit_model::error::Result;
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_protocol::runtime_population::RuntimePopulationProperties;
 
 use super::{SnapshotDraft, scan_request::RecordedScanRequest};
 
@@ -29,7 +31,7 @@ mod workload_rows;
 pub(crate) use workload_rows::portable_temporary;
 
 /// Native facts as received from one snapshot owner. Indexed companions address original row positions.
-#[derive(Clone, Debug, crate::EngineOwners)]
+#[derive(Clone, Debug, culprit_model::EngineOwners)]
 pub struct SnapshotNative {
     pub owner: EngineId,
     pub observations: Vec<Observation>,
@@ -50,7 +52,7 @@ pub struct SnapshotNative {
     pub redaction_stamps: Option<culprit_model::RedactionStamps>,
 }
 
-#[derive(Clone, Debug, crate::EngineOwners)]
+#[derive(Clone, Debug, culprit_model::EngineOwners)]
 pub struct TableNative {
     pub schema: String,
     pub name: String,
@@ -59,7 +61,7 @@ pub struct TableNative {
     pub docdb: Option<DocdbTable>,
 }
 
-#[derive(Clone, Debug, crate::EngineOwners)]
+#[derive(Clone, Debug, culprit_model::EngineOwners)]
 pub struct IndexNative {
     pub schema: String,
     pub table: String,
@@ -127,7 +129,7 @@ impl SnapshotNative {
 
     pub fn record_request(
         &mut self,
-        options: &crate::SnapshotOptions,
+        options: &culprit_model::snapshot_options::SnapshotOptions,
     ) -> Option<portable_resources::ScanRequestSummary> {
         let request = RecordedScanRequest::from_options(Some(options));
         self.native_workload_selector = request.native_workload_selector;
@@ -136,7 +138,7 @@ impl SnapshotNative {
 }
 
 /// A checked pair. Editing an intake draft requires assembling a fresh pair before it becomes saved evidence.
-#[derive(Clone, Debug, crate::EngineOwners)]
+#[derive(Clone, Debug, culprit_model::EngineOwners)]
 #[engine_owners(owner = Self::admission_owner)]
 pub struct Snapshot {
     base: SnapshotBase,
@@ -180,7 +182,7 @@ impl Snapshot {
         }
         validate_suspect_pages(&fields.server, fields.identity.as_ref(), native.suspect_pages.as_ref())?;
         if let Some(catalog) = &fields.runtime_populations {
-            crate::runtime_population::NativeRuntimePopulationCatalog::from_catalog(
+            culprit_protocol::runtime_population::NativeRuntimePopulationCatalog::from_catalog(
                 catalog,
                 &native.population_properties,
             )?;
@@ -205,7 +207,7 @@ impl Snapshot {
         &self.native
     }
 
-    pub(crate) fn recorded_options(&self) -> Result<Option<crate::SnapshotOptions>> {
+    pub(crate) fn recorded_options(&self) -> Result<Option<culprit_model::snapshot_options::SnapshotOptions>> {
         RecordedScanRequest {
             scan_request: self.base.fields().scan_request.clone(),
             native_workload_selector: self.native.native_workload_selector.clone(),
@@ -267,7 +269,7 @@ impl SnapshotDraft {
 }
 
 impl TryFrom<SnapshotDraft> for Snapshot {
-    type Error = crate::Error;
+    type Error = culprit_model::error::Error;
 
     fn try_from(draft: SnapshotDraft) -> Result<Self> {
         if draft.format != SNAPSHOT_FORMAT {
@@ -415,7 +417,7 @@ impl SnapshotDraft {
 }
 
 pub(super) fn validate_suspect_pages(
-    server: &crate::ServerInfo,
+    server: &culprit_model::ServerInfo,
     identity: Option<&culprit_model::DatabaseIdentity>,
     read: Option<&SuspectPagesRead>,
 ) -> Result<()> {
@@ -465,8 +467,8 @@ impl<'de> Deserialize<'de> for Snapshot {
     }
 }
 
-fn invalid_pair() -> crate::Error {
-    crate::telemetry::CollectionStop::InvalidPage.error()
+fn invalid_pair() -> culprit_model::error::Error {
+    culprit_model::error_detail::CollectionStop::InvalidPage.error()
 }
 
 fn split_waits(values: Vec<crate::WaitStat>) -> (Vec<portable_waits::WaitStat>, BTreeMap<usize, String>) {
@@ -515,7 +517,7 @@ fn join_waits(values: Vec<portable_waits::WaitStat>, mut native: BTreeMap<usize,
 #[cfg(test)]
 mod tests {
     use super::{BTreeMap, Snapshot, SnapshotBase, SnapshotDraft, WorkloadPlanSlot};
-    use crate::Plan;
+    use culprit_portable_roster::BuiltinPlan as Plan;
 
     fn demo() -> SnapshotDraft {
         serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap()
@@ -574,7 +576,7 @@ mod tests {
         assert!(serde_json::from_value::<Snapshot>(wire).is_err());
         let checked = Snapshot::try_from(draft).unwrap();
         let mut foreign = checked.native.clone();
-        foreign.owner = crate::engine_ids::SQLITE;
+        foreign.owner = culprit_portable_roster::engine_ids::SQLITE;
         assert!(Snapshot::from_parts(checked.base.clone(), foreign).is_err());
 
         let mut dangling = checked.native;
@@ -584,14 +586,15 @@ mod tests {
 
     #[test]
     fn plans_with_the_same_owner_and_operator_id_cannot_swap_native_companions() {
-        use crate::{AnyNativePlan, PlanPageServerIo, plan::MssqlPlanFacts};
+        use culprit_mssql_portable::plan::{MssqlPlanFacts, page_server_io::PlanPageServerIo};
+        use culprit_portable_roster::AnyNativePlan;
 
         for plan_id in [None, Some("shared-plan-id".to_owned())] {
             let mut draft: SnapshotDraft =
                 serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
             let rows = &mut draft.workload.as_mut().unwrap().queries;
             for (index, query) in rows[..2].iter_mut().enumerate() {
-                let mut portable = crate::plan::plan_fixture(crate::engine_ids::MSSQL);
+                let mut portable = crate::plan::plan_fixture(culprit_portable_roster::engine_ids::MSSQL);
                 portable.statement = Some(format!("SELECT {index}"));
                 let facts = MssqlPlanFacts {
                     page_server_io: BTreeMap::from([(

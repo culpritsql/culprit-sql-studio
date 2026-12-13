@@ -1,12 +1,18 @@
-use culprit_core::engine_ids;
+use culprit_portable_roster::engine_ids;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use culprit_core::changes::{ChangeRequest, Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods};
-use culprit_core::{
-    Error, ExplainMode, LiveState, Plan, Provider, QueryProgress, Result, ResultSet, Roster, ServerInfo,
-    SnapshotDraft as Snapshot, SnapshotOptions, TimelineSource, telemetry::NativeIdentity,
+use culprit_core::{LiveState, Provider, QueryProgress, SnapshotDraft as Snapshot};
+use culprit_model::changes::{ChangeRequest, Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods};
+use culprit_model::{
+    Roster, ServerInfo,
+    error::{Error, Result},
+    identity::NativeIdentity,
+    interactive::{ExplainMode, ResultSet},
+    snapshot_options::SnapshotOptions,
+    workload::TimelineSource,
 };
+use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_workspace::{NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
 
 #[derive(Clone)]
@@ -17,7 +23,7 @@ struct PlanSource {
 
 #[async_trait]
 impl Provider for PlanSource {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(self.first.engine)).unwrap()
     }
 
@@ -112,9 +118,9 @@ fn workspace(path: &std::path::Path, roster: Roster, provider: PlanSource, input
         .add(NewConnection {
             name: "sample".into(),
             input: input.into(),
-            auth: Some(culprit_core::AuthKind::PASSWORD),
+            auth: Some(culprit_model::AuthKind::PASSWORD),
             password: Some("plan-source-fixture".into()),
-            environment: culprit_core::Environment::Development,
+            environment: culprit_model::Environment::Development,
             ..Default::default()
         })
         .unwrap();
@@ -139,7 +145,7 @@ fn postgres_wire_plan(depth: usize) -> Plan {
     let wire = serde_json::from_str(&wire).unwrap();
     let parsed = culprit_postgres_portable::plan::from_value(
         &wire,
-        culprit_core::PlanKind::Estimated,
+        culprit_model::plan::PlanKind::Estimated,
         Some("SELECT id FROM orders"),
         None,
     )
@@ -195,7 +201,7 @@ async fn postgres_workload_plans_survive_live_analysis_and_saved_snapshot_and_re
             .expect("the workload keeps its deep plan")
     }
 
-    let depth = culprit_core::MAX_PLAN_DEPTH;
+    let depth = culprit_model::plan::MAX_PLAN_DEPTH;
     let dir = tempfile::tempdir().unwrap();
     let plan = postgres_wire_plan(depth);
     let full = workspace(
@@ -262,7 +268,7 @@ fn saved_plan_json_nesting_error_does_not_depend_on_the_roster() {
         let workspace = Workspace::open_in(dir.path(), Arc::new(roster));
         let (error, roster, native, profile) = observe_policy(|| workspace.reports().analyze_file(&path).unwrap_err());
         assert_eq!((roster, native, profile), (0, 0, 0));
-        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
         serde_json::to_value(error).unwrap()
     });
     assert_eq!(errors[0], errors[1]);
@@ -299,7 +305,7 @@ async fn query_store_distinguishes_a_missing_plan_pair_from_a_refused_pair() {
     )
     .unwrap();
     let scoped = workspace(dir.path(), root_only(), PlanSource { first: first.clone(), second: Some(foreign) }, input);
-    let expected = culprit_core::Error::from(root_only().resolve(&engine_ids::YUGABYTE).unwrap_err());
+    let expected = culprit_model::error::Error::from(root_only().resolve(&engine_ids::YUGABYTE).unwrap_err());
     let refused = scoped.timeline().changes("sample", &request).await.unwrap_err();
     assert_eq!(serde_json::to_value(refused).unwrap(), serde_json::to_value(expected).unwrap());
 

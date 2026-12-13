@@ -1,9 +1,10 @@
 use super::{ChattyQueryCheck, Finding};
 use crate::SnapshotDraft as Snapshot;
-use crate::{QueryWaitCoverage, WaitStat, telemetry::WaitClass};
+use crate::WaitStat;
+use culprit_model::waits::{QueryWaitCoverage, WaitClass};
 
 fn counter() -> Snapshot {
-    let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::MSSQL);
+    let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
     let workload = snapshot.workload.as_mut().unwrap();
     workload.queries.truncate(1);
     let query = &mut workload.queries[0];

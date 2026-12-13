@@ -1,6 +1,9 @@
 use super::fixture::Fixture;
-use culprit_core::{SourceState, page_server_read_report::PageServerReadEntryIdentity, telemetry::*};
+use culprit_core::{page_server_read_report::PageServerReadEntryIdentity, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_model::coverage::SourceState;
+use culprit_model::identity::NativeIdentity;
+use culprit_protocol::TelemetryStream;
 use culprit_workspace::capture_fixtures::page_server_reads::assert_page_server_read_capture;
 use culprit_workspace::capture_fixtures::page_server_reads::page_server_read_evidence_cases;
 use culprit_workspace::collected_resources;
@@ -66,7 +69,7 @@ async fn original_runtime_fragments_reuse_the_pure_explanation_with_no_definitio
                     .as_deref(),
                 Some("9007199254740993")
             );
-            assert!(entry.explanation.limitations.contains(&culprit_core::t!("view.page_server_reads.limit.origin")));
+            assert!(entry.explanation.limitations.contains(&culprit_model::t!("view.page_server_reads.limit.origin")));
         }
     }
 }
@@ -123,7 +126,7 @@ async fn generic_multi_fragment_plan_projection_discloses_omission_while_raw_exp
         selected
             .limitations
             .iter()
-            .any(|limit| limit.reason == culprit_core::collected_analysis::CollectedAnalysisLimit::MetricNotProjected)
+            .any(|limit| limit.reason == culprit_model::derived_diagnosis::CollectedAnalysisLimit::MetricNotProjected)
     );
     let runtime = fixture.read_families(&[EvidenceFamily::QueryRuntime]).await;
     let original = collected_resources::page_server_reads(&runtime, None).unwrap();
@@ -195,7 +198,7 @@ async fn missing_rows_or_publication_keep_the_original_selection_as_an_explicit_
         assert_eq!(analysis.context.source, case.source);
         assert!(analysis.report.entries.is_empty());
         assert_eq!(analysis.report.source_state, Some(SourceState::Partial));
-        assert!(analysis.report.limitations.contains(&culprit_core::t!("view.page_server_reads.limit.read")));
+        assert!(analysis.report.limitations.contains(&culprit_model::t!("view.page_server_reads.limit.read")));
         assert_eq!(fixture.recovery_object_reads(), before);
     }
 }

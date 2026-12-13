@@ -1,7 +1,9 @@
 //! Pure interpretation of authenticated native recovery context. Long-running reads and aggregate deltas are not causes.
+
 use crate::telemetry::*;
 use culprit_model::i18n::ReportText;
 use culprit_model::{Result, locate_error};
+use culprit_model::{error_detail::CollectionStop, identity::BlockingRequestState};
 use culprit_model::{i18n::Message, message};
 
 pub fn explain(
@@ -24,7 +26,7 @@ pub fn explain(
             ReportText::from(message!("view.secondary_recovery.limit.endpoints")),
         ],
     };
-    if answer.source_state == crate::SourceState::Partial {
+    if answer.source_state == culprit_model::coverage::SourceState::Partial {
         report.limitations.push(ReportText::from(message!("view.secondary_recovery.limit.partial")));
     }
     let Some(observation) = observation else { return Ok(report) };

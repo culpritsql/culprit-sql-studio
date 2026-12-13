@@ -3,7 +3,8 @@
 use std::fmt::Write as _;
 
 use super::yugabyte::ClusterWaits;
-use culprit_core::{FileScope, ResolvedSnapshot, facts::CountersSummary, format, source_id, t};
+use culprit_core::{ResolvedSnapshot, facts::CountersSummary, source_id};
+use culprit_model::{format, resources::FileScope, t};
 
 pub struct RetainedOverview<'a> {
     cluster: ClusterWaits<'a>,
@@ -79,7 +80,7 @@ impl<'a> RetainedOverview<'a> {
             writeln!(
                 text,
                 "{} · {}: {recorded} {}",
-                culprit_core::wire_name(&c.kind).replace('-', " "),
+                culprit_model::wire_name(&c.kind).replace('-', " "),
                 c.subject,
                 t!("cli.waits.counter_not_incident")
             )
@@ -142,7 +143,8 @@ fn flag_label(value: Option<bool>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::{SnapshotDraft, SourceOutcome, SourceState};
+    use culprit_core::SnapshotDraft;
+    use culprit_model::coverage::{SourceOutcome, SourceState};
     use culprit_model::{LocalizedText, SourceId};
 
     #[test]

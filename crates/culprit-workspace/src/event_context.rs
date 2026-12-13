@@ -10,7 +10,12 @@ use crate::{
 };
 use culprit_checks::history::{periods, trends::Counters};
 use culprit_core::analysis::history::counters;
-use culprit_core::{EngineAccess, Error, ErrorCode, OwnerVisitor, ResolvedEngine, Result, t};
+use culprit_model::{
+    OwnerVisitor, ResolvedEngine,
+    engine_access::EngineAccess,
+    error::{Error, ErrorCode, Result},
+    t,
+};
 
 pub struct Timeline<'a> {
     pub(crate) connections: Connections<'a>,
@@ -57,7 +62,7 @@ impl Timeline<'_> {
                     counters: latest.as_ref().and_then(|report| counters(&report.snapshot)),
                     log: workload.and_then(|w| w.log.clone()),
                     windowed: workload.map(|w| w.is_windowed()),
-                    since: workload.and_then(|w| w.window_start.as_deref()).and_then(culprit_core::changes::epoch),
+                    since: workload.and_then(|w| w.window_start.as_deref()).and_then(culprit_model::changes::epoch),
                     taken_at: latest.map(|r| r.snapshot.taken_at),
                 })
             })
@@ -74,14 +79,16 @@ impl Timeline<'_> {
         }
         // A database with no statement history of its own (SQLite) has no two periods to compare.
         if !engine.spec().abilities().periods {
-            return Err(culprit_core::EngineAccess::admitted(engine).refused(culprit_core::Ability::Periods));
+            return Err(
+                culprit_model::engine_access::EngineAccess::admitted(engine).refused(culprit_model::Ability::Periods)
+            );
         }
         let windowed = context.windowed.unwrap_or(engine.spec().evidence_presentation().workload_windowed_by_default);
         if windowed {
             let (baseline, recent) = changes::resolve(request, (context.since.unwrap_or(now - 86_400.0), now))?;
             let observed = self.connections.observed_provider_at_route_in(route, self.reports.roster).await?;
             let provider = observed.provider();
-            let compared = crate::operation::within(culprit_core::limits::OBSERVE_TIMEOUT, async {
+            let compared = crate::operation::within(culprit_model::limits::OBSERVE_TIMEOUT, async {
                 if let Some(data) = self.connections.forget_rejected_on(
                     name,
                     Some(route),
@@ -93,7 +100,7 @@ impl Timeline<'_> {
                         .is_some_and(|population| data.population.as_ref() != Some(population))
                         || data.population.as_ref().is_some_and(|population| !population.is_valid())
                     {
-                        return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error());
+                        return Err(culprit_model::error_detail::CollectionStop::SourceChanged.error());
                     }
                     let compare_name = name.to_owned();
                     let compare_options = options.clone();
@@ -172,7 +179,7 @@ impl Timeline<'_> {
     ) -> Result<()> {
         require_job_event_owners(&live, EngineAccess::admitted(engine))?;
         let (Some(start), Some(end)) =
-            (culprit_core::changes::epoch(&out.baseline.start), culprit_core::changes::epoch(&out.recent.end))
+            (culprit_model::changes::epoch(&out.baseline.start), culprit_model::changes::epoch(&out.recent.end))
         else {
             return Ok(());
         };
@@ -292,12 +299,12 @@ impl Timeline<'_> {
     fn edit_marks<T>(&self, route: &SavedRoute, edit: impl FnOnce(&std::path::Path) -> Result<T>) -> Result<T> {
         let _lock = crate::private_fs::lock(&self.reports.paths.connections_file())
             .map_err(|error| Error::internal(error.to_string()))?;
-        self.connections.current_route_row_locked(route)?.ok_or_else(culprit_core::SessionActionTarget::changed)?;
+        self.connections.current_route_row_locked(route)?.ok_or_else(culprit_protocol::SessionActionTarget::changed)?;
         edit(&self.reports.paths.reports_dir(&route.stored.id))
     }
 
     /// What the cloud measured for a connection's server through the person's own cloud sign-in.
-    pub async fn cloud(&self, name: &str, request: &EventsRequest) -> Result<culprit_core::CloudSignals> {
+    pub async fn cloud(&self, name: &str, request: &EventsRequest) -> Result<culprit_model::cloud::CloudSignals> {
         let range = request.range()?;
         let route = self.connections.saved_route(name)?;
         self.cloud_in_range(&route, request, range).await
@@ -307,7 +314,7 @@ impl Timeline<'_> {
         &self,
         route: &SavedRoute,
         request: &EventsRequest,
-    ) -> Result<culprit_core::CloudSignals> {
+    ) -> Result<culprit_model::cloud::CloudSignals> {
         self.cloud_in_range(route, request, request.range()?).await
     }
 
@@ -316,7 +323,7 @@ impl Timeline<'_> {
         route: &SavedRoute,
         request: &EventsRequest,
         (start, end): (f64, f64),
-    ) -> Result<culprit_core::CloudSignals> {
+    ) -> Result<culprit_model::cloud::CloudSignals> {
         self.connections.require_current_route(route)?;
         let engine = self.reports.roster.require(&route.stored.engine)?;
         let connection = cloud::metadata(engine, &route.name, &route.stored.host, route.stored.database.as_deref());
@@ -340,17 +347,22 @@ fn require_job_event_owners(events: &[culprit_core::ChangeEvent], owner: EngineA
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::{error::ErrorCode, t};
+
     use super::*;
-    use culprit_core::changes::{CompareOptions, Period, PeriodData};
-    use culprit_core::{
-        ChangeEvent, EventKind, EventSource, JobAcquisitionReference, JobExecutionEvent, JobExecutionIdentity,
-        JobExecutionReference, JobExecutionStatus, telemetry::digest,
+    use culprit_core::{ChangeEvent, JobExecutionEvent, JobExecutionIdentity, JobExecutionReference};
+    use culprit_model::changes::{CompareOptions, Period, PeriodData};
+    use culprit_model::{
+        JobExecutionStatus,
+        events::{EventKind, EventSource},
+        plan::digest,
+        reports::jobs::JobAcquisitionReference,
     };
 
     #[tokio::test]
     async fn invalid_event_range_is_refused_before_selecting_engine_policy() {
         let home = tempfile::tempdir().unwrap();
-        let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
         let narrow = crate::Workspace::open_in(home.path(), std::sync::Arc::new(roster));
         let full =
             crate::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
@@ -438,7 +450,7 @@ mod tests {
             .changes("orders", &changes::ChangeRequest { cloud: Some(false), ..Default::default() })
             .await
             .unwrap_err();
-        assert_eq!(error.message, culprit_core::SessionActionTarget::changed().message);
+        assert_eq!(error.message, culprit_protocol::SessionActionTarget::changed().message);
     }
 
     #[tokio::test]
@@ -454,7 +466,7 @@ mod tests {
                 ..Default::default()
             })
             .unwrap();
-        let engine = workspace.roster().require(&culprit_core::engine_ids::POSTGRES).unwrap();
+        let engine = workspace.roster().require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
         let times = ["2026-01-01T10:00:00Z", "2026-01-01T10:01:00Z", "2026-01-01T10:02:00Z", "2026-01-01T10:03:00Z"];
         let data = PeriodData {
             baseline: Period { start: times[0].into(), end: times[1].into() },

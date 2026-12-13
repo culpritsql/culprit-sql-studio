@@ -1,5 +1,6 @@
 use super::{SourceQualification, Summary, append_remaining_limitations, native_metrics, native_work_summary};
-use culprit_core::{format, query_runtime_report::QueryRuntimeFragmentReport, t};
+use culprit_core::query_runtime_report::QueryRuntimeFragmentReport;
+use culprit_model::{format, t};
 pub fn runtime_fragments(report: &QueryRuntimeFragmentReport) -> String {
     let entries = report
         .entries

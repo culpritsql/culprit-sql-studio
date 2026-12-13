@@ -1,5 +1,10 @@
 use super::*;
 use culprit_model::presentation::section::Section;
+use culprit_model::{
+    Environment, Severity,
+    error::{Error, FailureClass, HttpFailure, StorageCode},
+    format, t,
+};
 use culprit_workspace::reports::fixtures::ReportFixture;
 
 #[path = "../../../../tests/support/disclosure.rs"]
@@ -35,7 +40,9 @@ async fn provisioned_scan_and_verify_publish_the_real_file_query_log_without_lit
     let workspace = Workspace::create_in(root.path().join("workspace"), roster, Arc::new(Memory::default())).unwrap();
     disclosure_scan::install_scan(&workspace, root.path());
     let owner = workspace.begin_provider_read(culprit_core::ProviderReadKind::Scan).unwrap();
-    let result = workspace.scan("local", &culprit_core::SnapshotOptions::default(), owner.operation().unwrap()).await;
+    let result = workspace
+        .scan("local", &culprit_model::snapshot_options::SnapshotOptions::default(), owner.operation().unwrap())
+        .await;
     let report = owner.finish_call(result).into_result().unwrap();
     let admitted = culprit_workspace::resolve_report(&report, workspace.roster()).unwrap();
     let disclosed = disclosure::report(&admitted).unwrap();
@@ -110,14 +117,14 @@ fn compact_saved_scan_json_preserves_both_counter_populations_without_private_or
         coverage,
         &observations,
         true,
-        culprit_core::EngineAccess::admitted(
-            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+        culprit_model::engine_access::EngineAccess::admitted(
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
         ),
     )
     .unwrap();
     let selected = culprit_core::analysis::performance_counters::unavailable(
         culprit_core::PerformanceCounterPopulation::SelectedDatabase,
-        &culprit_core::message!("view.performance_counters.sharing_withheld"),
+        &culprit_model::message!("view.performance_counters.sharing_withheld"),
     );
     report.put_native_fixture(culprit_core::NativeDetail::PerformanceCounters(vec![shared, selected]));
     let value = serde_json::to_value(report_json(&report, Some(Path::new("saved-report.json")))).unwrap();
@@ -172,7 +179,7 @@ fn compact_scan_history_stays_visible_without_an_event_finding_or_private_origin
             engine: scan.snapshot.server.engine.clone(),
             scan_id: Some(scan.snapshot.id.clone()),
             database: scan.snapshot.identity.clone(),
-            taken_at: culprit_core::UtcInstant::parse(&scan.snapshot.taken_at).unwrap(),
+            taken_at: culprit_model::UtcInstant::parse(&scan.snapshot.taken_at).unwrap(),
         };
         assert!(history.header.provenance.database.is_some());
         let original = serde_json::to_value(&history).unwrap();
@@ -229,7 +236,7 @@ fn markdown_scan_preserves_historical_counts_and_limits_as_bounded_text_without_
     scan.findings.clear();
     let mut history = suspect_history(SuspectPageHistoryCase::Active);
     history.body.values.iter_mut().find(|value| value.key == "database").unwrap().cell =
-        culprit_core::SectionCell::Text { text: "shop\n```\n<img src=x> [link](javascript:test)\u{1b}[31m".into() };
+        culprit_model::SectionCell::Text { text: "shop\n```\n<img src=x> [link](javascript:test)\u{1b}[31m".into() };
     let original = serde_json::to_value(&history).unwrap();
     scan.set_generic(vec![history]);
     let output = markdown_report(&scan);
@@ -243,10 +250,10 @@ fn markdown_scan_preserves_historical_counts_and_limits_as_bounded_text_without_
 
 #[test]
 fn cli_error_documents_add_only_the_rule_to_a_located_error() {
-    use culprit_core::telemetry::DeliveryProblem;
+    use culprit_model::error_detail::DeliveryProblem;
 
     let plain = DeliveryProblem::Transport.error();
-    let located = culprit_core::locate_error!(plain.clone(), "delivery.operation.deadline");
+    let located = culprit_model::locate_error!(plain.clone(), "delivery.operation.deadline");
     for format in [Format::Json, Format::Text] {
         let out = Out { format, color: false };
         let render = |error| {
@@ -290,9 +297,9 @@ fn service_text_and_json_show_the_storage_code_without_private_detail() {
 
 #[test]
 fn native_detail_is_only_in_immediate_text_error_output() {
-    use culprit_core::error::{DatabaseCode, DatabaseFailure};
+    use culprit_model::error::{DatabaseCode, DatabaseFailure};
     let error = Error::database(
-        culprit_core::ErrorCode::QueryFailed,
+        culprit_model::error::ErrorCode::QueryFailed,
         DatabaseFailure::Syntax,
         DatabaseCode::sql_state("42601"),
     )
@@ -330,7 +337,7 @@ fn cli_storage_diagnostics_use_the_admitted_namespace_display() {
     let error = Error::internal("unchanged").with_class(FailureClass::Io { kind, code: Some(native) });
     assert_eq!(diagnostic_lines(error.diagnostic()).last().as_deref(), Some("SQLite error 13"));
     let error = Error::internal("unchanged")
-        .with_class(FailureClass::Io { kind: culprit_core::error::IoFailure::Other, code: Some(StorageCode::Os(13)) });
+        .with_class(FailureClass::Io { kind: culprit_model::error::IoFailure::Other, code: Some(StorageCode::Os(13)) });
     let expected = t!("cli.error.os_code", code = "13");
     assert_eq!(diagnostic_lines(error.diagnostic()).last().as_deref(), Some(expected.as_str()));
 }
@@ -375,23 +382,34 @@ fn report_json_has_one_version_and_shape_with_or_without_a_saved_path() {
 
 #[test]
 fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_operational_and_report_fields() {
-    use culprit_core::telemetry::{
-        CaptureIdentity, CollectionTarget, DiagnosticEvidenceRef, FocusedRequestBinding, FocusedRequestMembership,
-        MaintenanceCommand, NativeReadContext, NativeRecordIdentity, ObservationReadContext, SourcePartition,
-        TelemetryStream,
-    };
+    use culprit_core::telemetry::MaintenanceCommand;
     use culprit_core::{
-        AnalysisOrigin, AnalysisProvenance, BaselinePurpose, BaselineReference, ComponentVersion, DatabaseIdentity,
-        MaintenanceProgressEntry, MaintenanceProgressReport, MemoryClerkEntry, MemoryClerkReport, ObservedWaitResource,
+        MaintenanceProgressEntry, MaintenanceProgressReport, MemoryClerkEntry, MemoryClerkReport,
         PageWaitActivityReference, PageWaitBlockingBasis, PageWaitBlockingParticipation, PageWaitExplanation,
-        PageWaitRecordedIncident, PageWaitRecordedRequest, PageWaitReport, PipelineProvenance, PoolSettingsReport,
-        ReplicationReport, ReportEvidence, ScanReference, SourceOutcome, SourceState, StatementWorkReport,
-        StorageReport, TaskAllocationActivity, TaskSpaceCurrentRequest, TaskSpaceExplanation, TaskSpaceReport,
-        TempdbMetadataMemoryReport, WaitCounterReport, WaitResourceKind, engine_ids,
+        PageWaitRecordedIncident, PageWaitRecordedRequest, PageWaitReport, PoolSettingsReport, ReplicationReport,
+        ReportEvidence, StatementWorkReport, StorageReport, TaskAllocationActivity, TaskSpaceCurrentRequest,
+        TaskSpaceExplanation, TaskSpaceReport, TempdbMetadataMemoryReport,
     };
     use culprit_model::{
         ActivityKey, NativeActivityIdentity, NativeIdentity, NativeQueryIdentity, StateSourceCoverage,
         plan::{ActivityClient, DefinitionPayload},
+    };
+    use culprit_model::{
+        CaptureIdentity,
+        identity::{FocusedRequestBinding, FocusedRequestMembership},
+    };
+    use culprit_model::{
+        ComponentVersion,
+        analysis_provenance::{AnalysisOrigin, AnalysisProvenance, PipelineProvenance},
+        coverage::{SourceOutcome, SourceState},
+        identity::{BaselinePurpose, BaselineReference, DatabaseIdentity, ScanReference},
+        wait_resources::{ObservedWaitResource, WaitResourceKind},
+    };
+    use culprit_portable_roster::engine_ids;
+    use culprit_protocol::reports::wait_counter_report::WaitCounterReport;
+    use culprit_protocol::{
+        CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, ObservationReadContext,
+        SourcePartition, TelemetryStream,
     };
 
     let native_context = |host: &str, db: &str| NativeReadContext {
@@ -795,7 +813,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         limitations: vec![],
         entries: vec![MemoryClerkEntry {
             observation_key: "clerk-1".into(),
-            scope: culprit_core::MeasurementScope::Server,
+            scope: culprit_model::MeasurementScope::Server,
             clerk_type: "MEMORYCLERK_SQLBUFFERPOOL".into(),
             name: "canary-clerk-name".into(),
             memory_node_id: "0".into(),
@@ -979,12 +997,14 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
 
 #[test]
 fn redacted_report_strips_provenance_baseline_stamps_identities_measurement_and_scan_id() {
-    use culprit_core::{
-        AnalysisOrigin, AnalysisProvenance, BaselinePurpose, BaselineReference, ComponentVersion, DatabaseIdentity,
-        MeasurementContext, MeasurementPeriod, MeasurementScope, MeasurementSource, PipelineProvenance, ResetMarker,
-        ScanReference, engine_ids, telemetry::NativeIdentity,
+    use culprit_model::{
+        ComponentVersion, MeasurementScope,
+        analysis_provenance::{AnalysisOrigin, AnalysisProvenance, PipelineProvenance},
+        identity::{BaselinePurpose, BaselineReference, DatabaseIdentity, NativeIdentity, ScanReference},
+        time::{MeasurementContext, MeasurementPeriod, MeasurementSource, ResetMarker},
     };
     use culprit_model::{RedactionStamps, RedactionToken, SensitiveKind};
+    use culprit_portable_roster::engine_ids;
     use culprit_workspace::export::{ExportOptions, report_html_in, report_markdown_in};
     use std::collections::BTreeMap;
 
@@ -1124,9 +1144,11 @@ fn redacted_report_strips_provenance_baseline_stamps_identities_measurement_and_
 
 #[test]
 fn redacted_report_masks_generic_sections_finding_identities_facts_and_refinement_ids() {
-    use culprit_core::{
-        CatalogObjectRef, FileKind, FindingId, GenericSection, LocalizedText, RefinementDecision, RefinementOutcome,
-        SectionCell, SectionStatus, SourceState, Subject, SubjectKind, UtcInstant,
+    use culprit_model::{
+        FileKind, FindingId, GenericSection, LocalizedText, SectionCell, SectionStatus, UtcInstant,
+        coverage::SourceState,
+        finding::{CatalogObjectRef, Subject, SubjectKind},
+        refinement::{RefinementDecision, RefinementOutcome},
     };
     use culprit_model::{
         SectionBody, SectionColumn, SectionEntry, SectionHeader, SectionProvenance, SectionReason, SectionSource,
@@ -1225,7 +1247,7 @@ fn redacted_report_masks_generic_sections_finding_identities_facts_and_refinemen
                 },
                 SectionValue {
                     key: "retained_rows".into(),
-                    label: LocalizedText::new(culprit_core::message!("view.suspect_pages.retained")),
+                    label: LocalizedText::new(culprit_model::message!("view.suspect_pages.retained")),
                     cell: SectionCell::Text { text: LocalizedText::raw("42") },
                 },
             ],
@@ -1263,7 +1285,7 @@ fn redacted_report_masks_generic_sections_finding_identities_facts_and_refinemen
     assert_eq!(sec.header.provenance.scan_id.as_deref(), Some(published.snapshot.id.as_str()));
     // Exact count survives in section body.
     assert_eq!(sec.body.values[1].cell, SectionCell::Text { text: LocalizedText::raw("42") });
-    assert_eq!(sec.body.values[1].label.text(), culprit_core::t!("view.suspect_pages.retained"));
+    assert_eq!(sec.body.values[1].label.text(), culprit_model::t!("view.suspect_pages.retained"));
 
     let raw_json = serde_json::to_string(&published).unwrap();
     let cli_json = serde_json::to_string(&report_json(&published, None)).unwrap();
@@ -1306,13 +1328,12 @@ fn redacted_report_masks_generic_sections_finding_identities_facts_and_refinemen
 
 #[test]
 fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapshot_canaries() {
-    use culprit_core::telemetry::{CaptureIdentity, DiagnosticEvidenceRef, NativeRecordIdentity, TelemetryStream};
     use culprit_core::{
-        CheckAssessment, CheckStatus, FindingId, Metric, ObservedWaitResource, PageWaitActivityReference,
-        PageWaitBlockingContext, PageWaitBlockingParticipation, PageWaitExplanation, PageWaitReport,
-        PageWaitTaskReference, SourceState, TaskAllocationActivity, TaskSpaceCurrentRequest, TaskSpaceExplanation,
-        TaskSpaceReport, WaitResourceKind,
+        PageWaitActivityReference, PageWaitBlockingContext, PageWaitBlockingParticipation, PageWaitExplanation,
+        PageWaitReport, PageWaitTaskReference, TaskAllocationActivity, TaskSpaceCurrentRequest, TaskSpaceExplanation,
+        TaskSpaceReport,
     };
+    use culprit_model::CaptureIdentity;
     use culprit_model::catalog::{TableDdl, TableDdlItem};
     use culprit_model::finding::{ForeignKeyIndex, IndexNote, PlanIndexUse, RunsSaid};
     use culprit_model::i18n::Message;
@@ -1321,6 +1342,13 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
         ActivityKey, ActivityScopeBasis, NativeActivityIdentity, NativeIdentity, NativeQueryIdentity, RedactionStamps,
         RedactionToken, SensitiveKind, Severity, plan::DefinitionPayload,
     };
+    use culprit_model::{
+        FindingId, Metric,
+        check_evidence::{CheckAssessment, CheckStatus},
+        coverage::SourceState,
+        wait_resources::{ObservedWaitResource, WaitResourceKind},
+    };
+    use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity, TelemetryStream};
     use culprit_workspace::export::{ExportOptions, report_html_in, report_markdown_in};
     use std::collections::BTreeMap;
 
@@ -1880,12 +1908,13 @@ fn cli_import_review_renders_not_imported_options_counts_and_skipped_notices_wit
 
 #[test]
 fn drift_disclosure_sanitizes_identifiers_renders_catalog_messages_and_withholds_banners_and_database() {
-    use culprit_core::{Drift, DriftItem, DriftKind, DriftPresence, DriftSide, Environment};
+    use culprit_core::{Drift, DriftItem, DriftKind, DriftPresence, DriftSide};
+    use culprit_model::Environment;
 
     let side = |conn: &str, db: &str, product: &str, version: &str| DriftSide {
         connection: conn.into(),
         environment: Environment::Staging,
-        engine: culprit_core::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         product: product.into(),
         version: version.into(),
         database: db.into(),
@@ -1971,12 +2000,13 @@ fn drift_disclosure_sanitizes_identifiers_renders_catalog_messages_and_withholds
 
 #[test]
 fn cli_drift_disclosure_covers_column_and_setting_items() {
-    use culprit_core::{Drift, DriftItem, DriftKind, DriftPresence, DriftSide, Environment};
+    use culprit_core::{Drift, DriftItem, DriftKind, DriftPresence, DriftSide};
+    use culprit_model::Environment;
 
     let side = |conn: &str, db: &str| DriftSide {
         connection: conn.into(),
         environment: Environment::Staging,
-        engine: culprit_core::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         product: "SQL Server 2022".into(),
         version: "16.0.4295.3".into(),
         database: db.into(),
@@ -2033,9 +2063,11 @@ fn cli_drift_disclosure_covers_column_and_setting_items() {
 
 #[test]
 fn cli_changes_json_redacts_sql_identities_and_untrusted_prose() {
-    use culprit_core::changes::{Period, PeriodStats, PlanSwitch, QueryChange};
-    use culprit_core::events::{ChangeEvent, EventAction, EventKind, EventLink, EventSource};
-    use culprit_core::{ChangeStatus, Changes, LocalizedText, TimelineSource, telemetry::NativeIdentity};
+    use culprit_core::Changes;
+    use culprit_core::events::ChangeEvent;
+    use culprit_model::changes::{Period, PeriodStats, PlanSwitch, QueryChange};
+    use culprit_model::events::{EventAction, EventKind, EventLink, EventSource};
+    use culprit_model::{LocalizedText, changes::ChangeStatus, identity::NativeIdentity, workload::TimelineSource};
 
     let mut event = ChangeEvent::new(
         EventKind::Index,
@@ -2054,7 +2086,7 @@ fn cli_changes_json_redacts_sql_identities_and_untrusted_prose() {
 
     let changes = Changes {
         connection: "prod".into(),
-        engine: culprit_core::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         source: TimelineSource::IntervalHistory,
         population: Some(NativeIdentity::new("canary-pop-id").qualified("db", "canary_pop_db")),
         baseline: Period { start: "2026-10-11T06:00:00Z".into(), end: "2026-10-11T10:00:00Z".into() },
@@ -2124,7 +2156,7 @@ fn cli_changes_json_redacts_sql_identities_and_untrusted_prose() {
     assert_eq!(projected["queries"][0]["object_name"], "shop.usp_secret_orders");
 
     let mut foreign = changes;
-    foreign.engine = culprit_core::EngineId::from_static("unknown-engine");
+    foreign.engine = culprit_model::EngineId::from_static("unknown-engine");
     assert!(diff::changes_json(&foreign).is_err(), "unadmitted engine must fail closed");
 }
 
@@ -2132,8 +2164,11 @@ fn cli_changes_json_redacts_sql_identities_and_untrusted_prose() {
 fn cli_query_progress_json_redacts_statement_plan_session_and_withholds_context() {
     use culprit_core::QueryProgress;
 
-    let mut progress =
-        QueryProgress::unobserved("canary-sess-99", culprit_core::engine_ids::MSSQL, "2026-10-11T12:00:00Z".into());
+    let mut progress = QueryProgress::unobserved(
+        "canary-sess-99",
+        culprit_portable_roster::engine_ids::MSSQL,
+        "2026-10-11T12:00:00Z".into(),
+    );
     progress.running = Some(true);
     progress.elapsed_ms = Some(1250.0);
     progress.statement = Some("SELECT * FROM shop.orders WHERE api_key = N'CANARY_PROGRESS_SQL_SECRET'".into());
@@ -2145,7 +2180,7 @@ fn cli_query_progress_json_redacts_statement_plan_session_and_withholds_context(
             "availability": "available",
             "title": "CANARY_PSR_PROGRESS_TITLE",
             "summary": "CANARY_PSR_PROGRESS_SUMMARY",
-            "metrics": [culprit_core::Metric::new("CANARY_PSR_METRIC_LABEL", 5.0, culprit_core::Unit::Count)],
+            "metrics": [culprit_model::Metric::new("CANARY_PSR_METRIC_LABEL", 5.0, culprit_model::Unit::Count)],
             "limitations": ["CANARY_PSR_PROGRESS_LIMIT"],
             "investigate": "CANARY_PSR_PROGRESS_INV",
             "verify": "CANARY_PSR_PROGRESS_VERIFY"
@@ -2189,7 +2224,7 @@ fn cli_query_progress_json_redacts_statement_plan_session_and_withholds_context(
     portable.raw = Some("<ShowPlanXML>CANARY_RAW_PLAN_SECRET</ShowPlanXML>".into());
     portable.statement = Some("SELECT 1 WHERE token = N'CANARY_PLAN_STMT_SECRET'".into());
     portable.root.predicate = Some("secret_col = N'CANARY_PLAN_PRED_SECRET'".into());
-    progress.plan = Some(culprit_core::Plan::from_parts(portable, None).unwrap());
+    progress.plan = Some(culprit_portable_roster::BuiltinPlan::from_parts(portable, None).unwrap());
 
     let projected = views::query_progress_json(&progress, false).unwrap();
     let serialized = serde_json::to_string(&projected).unwrap();
@@ -2222,7 +2257,7 @@ fn cli_query_progress_json_redacts_statement_plan_session_and_withholds_context(
     assert_ne!(projected["request_key"], "canary-request-key-77");
 
     let mut foreign = progress;
-    foreign.engine = culprit_core::EngineId::from_static("unknown-engine");
+    foreign.engine = culprit_model::EngineId::from_static("unknown-engine");
     assert!(views::query_progress_json(&foreign, false).is_err(), "unadmitted engine must fail closed");
 }
 
@@ -2235,7 +2270,7 @@ fn cli_index_advice_json_redacts_sql_identifiers_prose_and_finding_ids() {
 
     let advice = IndexAdvice {
         connection: "prod".into(),
-        engine: Some(culprit_core::engine_ids::MSSQL),
+        engine: Some(culprit_portable_roster::engine_ids::MSSQL),
         taken_at: "2026-10-11T12:00:00Z".into(),
         counters: "CANARY_COUNTERS_TEXT".into(),
         candidates: vec![IndexCandidate {
@@ -2343,10 +2378,10 @@ fn cli_index_advice_json_redacts_sql_identifiers_prose_and_finding_ids() {
     assert_eq!(projected["candidates"][0]["schema"], culprit_model::REDACTED_PLACEHOLDER);
     assert_eq!(projected["candidates"][0]["table"], "orders");
     assert_eq!(projected["cleanups"][0]["size_bytes"], 4096.0);
-    assert_eq!(projected["candidates"][0]["reason"], culprit_core::t!("engine.reporting.index.optimizer"));
-    assert_eq!(projected["candidates"][0]["verify"][0], culprit_core::t!("view.advisor.plan_scan.verify_compare"));
-    assert_eq!(projected["cleanups"][0]["reason"], culprit_core::t!("engine.reporting.index.unused"));
-    assert_eq!(projected["tables"][0]["reason"], culprit_core::t!("engine.reporting.index.scan_heavy"));
+    assert_eq!(projected["candidates"][0]["reason"], culprit_model::t!("engine.reporting.index.optimizer"));
+    assert_eq!(projected["candidates"][0]["verify"][0], culprit_model::t!("view.advisor.plan_scan.verify_compare"));
+    assert_eq!(projected["cleanups"][0]["reason"], culprit_model::t!("engine.reporting.index.unused"));
+    assert_eq!(projected["tables"][0]["reason"], culprit_model::t!("engine.reporting.index.scan_heavy"));
 
     let mut missing_engine = advice;
     missing_engine.engine = None;

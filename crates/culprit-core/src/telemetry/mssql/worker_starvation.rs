@@ -1,11 +1,12 @@
 //! Bind the native worker point to its original read and the host activity index.
 use super::{CollectionDescription, QueueKind, Result, SnapshotDataset};
 use crate::telemetry::{
-    ActivityEvidence, ActivityObservation, ActivityWaitClass, ActivityWaitOwner, DiagnosticOriginalCondition,
-    SnapshotCaptureHeader, SourceObservation, SourceReadQuestion, TelemetryRecord,
+    ActivityEvidence, ActivityObservation, DiagnosticOriginalCondition, SnapshotCaptureHeader, SourceObservation,
+    SourceReadQuestion, TelemetryRecord,
 };
 use crate::telemetry::{MssqlDataset, MssqlQuestion};
 use culprit_model::{ActivityScopeBasis, NativeActivityIdentity};
+use culprit_protocol::{ActivityWaitClass, ActivityWaitOwner};
 
 pub use culprit_mssql::request_work::workers::{
     MAX_WORKER_REQUESTS, MAX_WORKER_TASKS, MAX_WORKER_WAITERS, MssqlWorkerBinding, MssqlWorkerTask, MssqlWorkerWait,
@@ -54,7 +55,7 @@ pub fn worker_starvation_evidence(point: &MssqlWorkerStarvationPoint) -> Result<
 }
 
 /// Bounded Gold query detail; the entire native point remains retained and independently readable.
-pub const MAX_PRESENTED_WORKER_ACTORS: usize = (crate::derived_diagnosis::MAX_DERIVED_QUERIES - 1) / 4;
+pub const MAX_PRESENTED_WORKER_ACTORS: usize = (culprit_protocol::derived_diagnosis::MAX_DERIVED_QUERIES - 1) / 4;
 
 pub fn worker_point_fits_source(point: &MssqlWorkerStarvationPoint, source: &CollectionDescription) -> bool {
     let SourceObservation::Snapshot {

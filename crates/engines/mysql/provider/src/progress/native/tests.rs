@@ -59,7 +59,7 @@ async fn current_stage_requires_the_native_statement_parent_not_a_matching_threa
         vec![("nesting_event_id", 99u64.into())],
         vec![("thread_id", 108u64.into())],
         vec![("nesting_event_type", "STAGE".into())],
-        vec![("nesting_event_id", Value::NULL)],
+        vec![("nesting_event_id", Value::Null)],
     ] {
         let mut io = Read::with(vec![Ok(vec![stage_row(&changes)])]);
         assert_eq!(
@@ -82,7 +82,7 @@ async fn current_stage_requires_the_native_statement_parent_not_a_matching_threa
 #[tokio::test]
 async fn untimed_native_stage_and_zero_work_estimate_are_preserved_without_a_completion_or_timer_order_claim() {
     let mut io = Read::with(vec![Ok(vec![stage_row(&[
-        ("timer_wait_ps", Value::NULL),
+        ("timer_wait_ps", Value::Null),
         ("work_completed", 9u64.into()),
         ("work_estimated", 0u64.into()),
     ])])]);
@@ -142,7 +142,7 @@ async fn foreign_schema_is_unavailable_and_oversized_sql_does_not_discard_native
         StatementRead::Foreign
     ));
     let mut io =
-        Read::with(vec![Ok(vec![statement_row(&[("sql_text", Value::NULL), ("sql_text_bytes", 1000u64.into())])])]);
+        Read::with(vec![Ok(vec![statement_row(&[("sql_text", Value::Null), ("sql_text_bytes", 1000u64.into())])])]);
     let StatementRead::Observed(point) =
         super::statement(&mut io, 7, "shop", true, 100, crate::fixture_owner().grammar()).await.unwrap()
     else {
@@ -155,7 +155,7 @@ async fn foreign_schema_is_unavailable_and_oversized_sql_does_not_discard_native
 #[tokio::test]
 async fn zero_native_statement_timer_origin_does_not_require_a_duration_or_become_a_utc_clock() {
     let mut io =
-        Read::with(vec![Ok(vec![statement_row(&[("timer_start", 0u64.into()), ("elapsed_ps", Value::NULL)])])]);
+        Read::with(vec![Ok(vec![statement_row(&[("timer_start", 0u64.into()), ("elapsed_ps", Value::Null)])])]);
     let StatementRead::Observed(point) =
         super::statement(&mut io, 7, "shop", true, 16 * 1024, crate::fixture_owner().grammar()).await.unwrap()
     else {

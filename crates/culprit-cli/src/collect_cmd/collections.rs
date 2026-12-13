@@ -1,8 +1,6 @@
 //! Names accepted by collect once come from the selected provider's advertised recipes.
-use culprit_core::{
-    Result,
-    telemetry::{CollectionSelection, RecipeDescriptor, RecipeSelector, TelemetryCollection},
-};
+use culprit_core::telemetry::{CollectionSelection, RecipeDescriptor, RecipeSelector, TelemetryCollection};
+use culprit_model::error::Result;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
@@ -43,7 +41,10 @@ impl SnapshotNames {
     }
     pub(super) fn resolve(&self, name: &str) -> Result<CollectionSelection> {
         self.0.get(name).and_then(Option::as_ref).cloned().ok_or_else(|| {
-            culprit_core::Error::new(culprit_core::ErrorCode::Unsupported, culprit_core::t!("collection.unsupported"))
+            culprit_model::error::Error::new(
+                culprit_model::error::ErrorCode::Unsupported,
+                culprit_model::t!("collection.unsupported"),
+            )
         })
     }
 }

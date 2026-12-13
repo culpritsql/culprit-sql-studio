@@ -1,12 +1,15 @@
 //! Controlled native fraction inputs use the real common capture/archive path; they qualify no engine or cost.
+use super::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord};
+use crate::capture_fixtures::fixture;
 use culprit_model::{MeasurementScope, ResetMarker};
-use {
-    super::{
-        CollectionDescription, CounterNature, CounterRatioGap, CounterRatioKind, CounterRatioSupport, CounterUnit,
-        MeasurementValue, NativeCounterRatio, NativeCounterSample, NativeCounterSet, NativeIdentity, SnapshotDataset,
-        SourceObservation, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::NativeIdentity,
+    native_counters::{
+        CounterNature, CounterRatioGap, CounterRatioKind, CounterRatioSupport, CounterUnit, NativeCounterRatio,
+        NativeCounterSample, NativeCounterSet,
     },
-    crate::capture_fixtures::fixture,
+    runtime_measurement::MeasurementValue,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

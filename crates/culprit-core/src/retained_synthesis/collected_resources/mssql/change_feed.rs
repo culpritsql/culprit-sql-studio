@@ -10,7 +10,7 @@ pub fn change_feed(capture: &EvidenceCapture) -> Result<CollectedChangeFeedAnaly
     let report =
         culprit_core::telemetry::change_feed_from_original(capture.source(), &rows, capture.is_read_complete())?;
     Ok(CollectedChangeFeedAnalysis {
-        context: crate::retained_synthesis::collected_context::from_capture(capture),
+        context: culprit_evidence::original_projection::context::from_capture(capture),
         report: Box::new(report),
     })
 }

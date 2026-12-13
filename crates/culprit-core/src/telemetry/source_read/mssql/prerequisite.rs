@@ -2,17 +2,19 @@ use super::{
     CurrentExecutionPrerequisite, MssqlQuestion, NativeQueryIdentity, TelemetryRecord, cleanup_attention,
     retains_query_compilation_record,
 };
-use crate::Result;
 use crate::telemetry::mssql::worker_starvation;
 use crate::telemetry::source_read::{basis_is_activity, basis_is_operational};
 use crate::telemetry::{
-    ActivityCondition, ActivityRequestFocus, ActivityWaitClass, CachedStatementContext, CollectionDescription,
-    CompilationAdmissionReport, DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal,
-    ExportedRecord, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
-    StatementOrigin, query_store_query_identity_is_complete, query_store_query_incarnation_key,
+    ActivityRequestFocus, CachedStatementContext, CollectionDescription, CompilationAdmissionReport, DiagnosticEpisode,
+    DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal, ExportedRecord, SourceReadExecutionScope,
+    SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, query_store_query_identity_is_complete,
+    query_store_query_incarnation_key,
 };
+use culprit_model::error::Result;
 use culprit_model::i18n::Message;
+use culprit_model::workload::StatementOrigin;
 use culprit_model::{ActivityScopeBasis, NativeActivityIdentity, ObservationBounds};
+use culprit_protocol::{ActivityCondition, ActivityWaitClass};
 use culprit_protocol::{
     CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, TelemetryStream,
 };
@@ -21,7 +23,7 @@ use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum MssqlPrerequisite {
     CompilationAdmission {
         report: Box<CompilationAdmissionReport>,

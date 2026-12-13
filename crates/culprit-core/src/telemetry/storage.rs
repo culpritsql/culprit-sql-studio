@@ -1,11 +1,12 @@
 //! Exact storage points keep allocation populations separate from a visible database-file census.
 use super::{
-    CollectionDescription, CollectionStop, CollectionTarget, Deserialize, Error, ObservationBounds,
-    ObservationReadContext, OperationalSpace, PagedCaptureHeader, Result, Serialize, SnapshotDataset,
-    SourceObservation, StateSourceCoverage, TS,
+    CollectionDescription, Deserialize, Error, OperationalSpace, PagedCaptureHeader, Result, Serialize,
+    SnapshotDataset, SourceObservation, TS,
 };
 #[cfg(test)]
-use crate::FileKind;
+use culprit_model::FileKind;
+use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop, time::ObservationBounds};
+use culprit_protocol::{CollectionTarget, ObservationReadContext};
 
 pub use culprit_mssql::resources::space::StoragePopulation;
 use culprit_mssql::resources::space::read::{self as storage, StorageObservationRow, StorageRow};
@@ -13,7 +14,7 @@ use culprit_mssql::resources::space::read::{self as storage, StorageObservationR
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct StoragePointRef {
     pub source: String,
     pub key: String,
@@ -22,7 +23,7 @@ pub struct StoragePointRef {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct StorageRead {
     pub target: CollectionTarget,
     pub context: ObservationReadContext,
@@ -36,9 +37,9 @@ impl StorageRead {
         observations: Vec<crate::Observation>,
         read_complete: bool,
     ) -> Result<Self> {
-        let header = source.observation.snapshot().ok_or_else(|| crate::locate_error!(storage_invalid()))?;
+        let header = source.observation.snapshot().ok_or_else(|| culprit_model::locate_error!(storage_invalid()))?;
         if header.dataset != SnapshotDataset::Operational {
-            return Err(crate::locate_error!(storage_invalid()));
+            return Err(culprit_model::locate_error!(storage_invalid()));
         }
         let sources = header.sources.iter().filter(|source| Self::recognizes(&source.source)).cloned().collect();
         let observations = observations.into_iter().filter(|row| Self::recognizes(&row.source)).collect();
@@ -49,7 +50,7 @@ impl StorageRead {
             observations,
             read_complete,
         };
-        read.is_valid().then_some(read).ok_or_else(|| crate::locate_error!(storage_invalid()))
+        read.is_valid().then_some(read).ok_or_else(|| culprit_model::locate_error!(storage_invalid()))
     }
     pub fn recognizes(source: &str) -> bool {
         storage::recognizes(source)

@@ -1,24 +1,27 @@
-use {
-    super::{
-        CollectionDescription, DefinitionPayload, ExecutionGrantObservation, ExecutionGrantResourceObservation,
-        ExecutionGrantState, GrantStatementRelationship, MssqlStoredTempdbDataLimits,
-        MssqlWorkloadGroupTempdbObservation, NativeIdentity, ObjectDefinitionFact, RequestGrantAssociation,
-        SharedResourceKind, SourceObservation, SourcePartition, StateSourceCoverage, TelemetryRecord,
-    },
-    crate::capture_fixtures::{
-        grant_output::output_wait_grant_evidence,
-        object_definitions::parameters::{ParameterEvidenceCase, parameter_evidence},
-        observations::request_memory_evidence,
-    },
+use super::{
+    CollectionDescription, ExecutionGrantObservation, ExecutionGrantResourceObservation, ExecutionGrantState,
+    GrantStatementRelationship, MssqlStoredTempdbDataLimits, MssqlWorkloadGroupTempdbObservation, ObjectDefinitionFact,
+    RequestGrantAssociation, SourceObservation, TelemetryRecord,
 };
+use crate::capture_fixtures::{
+    grant_output::output_wait_grant_evidence,
+    object_definitions::parameters::{ParameterEvidenceCase, parameter_evidence},
+    observations::request_memory_evidence,
+};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, SharedResourceKind},
+    plan::DefinitionPayload,
+};
+use culprit_protocol::SourcePartition;
 
 /// Current reservations and waiters share a bounded read, not an inferred causal edge. Unknown request ownership
 /// remains present in the partial case; zero-row cases retain native empty and unavailable qualification.
 pub fn request_memory_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let sql = DefinitionPayload::sql_with_grammar(
         "SELECT payload FROM dbo.orders WHERE customer_id=9264",
-        roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+        roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
     );
     let (source, rows) = request_memory_evidence(sql, true);
     let TelemetryRecord::Operational(culprit_core::Observation {
@@ -218,7 +221,7 @@ fn record(grant: ExecutionGrantObservation) -> TelemetryRecord {
 /// The same original native resource roster distinguishes a rebuild's reservation from an affected rebuild.
 /// Partial visibility retains the positive participants without claiming that they caused the queue.
 pub fn maintenance_memory_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let (source, rows) = reservation_demand_evidence_cases().remove(0);
     [(ExecutionGrantState::Granted, true), (ExecutionGrantState::Waiting, true), (ExecutionGrantState::Granted, false)]
         .into_iter()
@@ -236,12 +239,12 @@ pub fn maintenance_memory_evidence_cases() -> Vec<(CollectionDescription, Vec<Te
                     unreachable!()
                 };
                 if grant.state == maintenance_state {
-                    let grammar = roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar();
+                    let grammar = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar();
                     let raw = "ALTER INDEX ix_orders_customer ON dbo.orders REBUILD";
                     let request = grant.request.as_mut().unwrap();
                     request.statement = DefinitionPayload::sql_with_grammar(raw, grammar);
                     request.statement_maintenance =
-                        Some(culprit_core::maintenance::StatementMaintenance::classify_for_grammar(raw, grammar));
+                        Some(culprit_model::StatementMaintenance::classify_for_grammar(raw, grammar));
                 }
             }
             let mut source = source.clone();

@@ -1,9 +1,18 @@
 use super::fixture::Fixture;
-use culprit_core::engine_ids;
+use culprit_model::{
+    CaptureIdentity,
+    coverage::StateSourceCoverage,
+    native_counters::{CounterNature, CounterUnit},
+    plan::digest,
+    runtime_measurement::MeasurementValue,
+};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{CollectionTarget, SourcePartition, TelemetryStream};
 
-use culprit_core::{SourceState, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_model::coverage::SourceState;
 use culprit_workspace::capture_fixtures::instance_resources::InstanceResourceCase;
 
 #[tokio::test]
@@ -145,7 +154,7 @@ async fn original_per_scheduler_rows_replay_all_states_exact_fields_and_independ
                 Some(if case == SchedulerCase::MeasuredZero { "0" } else { "9007199254740993" })
             );
             assert_eq!(queue.nature, Some(CounterNature::Gauge));
-            assert_eq!(queue.reset, Some(culprit_core::ResetMarker::Unknown));
+            assert_eq!(queue.reset, Some(culprit_model::time::ResetMarker::Unknown));
             let expected_state = if matches!(case, SchedulerCase::NativePartial | SchedulerCase::UnqualifiedOwner) {
                 SourceState::Partial
             } else {
@@ -171,7 +180,7 @@ async fn original_per_scheduler_rows_replay_all_states_exact_fields_and_independ
         }
         if case == SchedulerCase::UnqualifiedOwner {
             assert!(!schedulers.context.as_ref().unwrap().native().unwrap().has_qualified_local_owner());
-            assert!(schedulers.limitations.contains(&culprit_core::t!("view.schedulers.limit.owner")));
+            assert!(schedulers.limitations.contains(&culprit_model::t!("view.schedulers.limit.owner")));
         }
         assert_eq!(schedulers.entries_limited, case == SchedulerCase::Limited);
         assert!(schedulers.entries.len() <= 256);
@@ -214,7 +223,7 @@ async fn successful_scheduler_originals_survive_an_independently_unavailable_ins
     header.records -= 1;
     header.sources[0] = StateSourceCoverage::unavailable(
         INSTANCE_RESOURCES_SOURCE.into(),
-        culprit_core::ErrorCode::PermissionDenied,
+        culprit_model::error::ErrorCode::PermissionDenied,
         None,
     );
     assert!(source.partition_is_consistent());
@@ -269,7 +278,7 @@ async fn modern_scheduler_originals_keep_layout_absence_nulls_and_unqualified_sp
             } else {
                 assert_eq!(field.availability, culprit_core::SchedulerFieldAvailability::Observed);
                 assert!(field.value.is_some() && field.unqualified.is_none());
-                assert_eq!(field.reset, Some(culprit_core::ResetMarker::Unknown));
+                assert_eq!(field.reset, Some(culprit_model::time::ResetMarker::Unknown));
             }
         }
         assert_eq!(fixture.recovery_object_reads(), opened);
@@ -299,7 +308,7 @@ async fn original_numa_populations_keep_exact_fields_coverage_clocks_and_nulls_w
                 for field in &entry.fields {
                     if field.unit.is_some() {
                         assert_eq!(field.nature, Some(CounterNature::Gauge));
-                        assert_eq!(field.reset, Some(culprit_core::ResetMarker::Unknown));
+                        assert_eq!(field.reset, Some(culprit_model::time::ResetMarker::Unknown));
                     }
                 }
             }
@@ -329,7 +338,7 @@ async fn missing_original_numa_body_keeps_native_counts_and_withdraws_complete_r
     assert!(!nodes.read_complete);
     assert_eq!(nodes.populations[1].native_rows, 1);
     assert_eq!(nodes.populations[1].observed_rows, 0);
-    assert_eq!(nodes.populations[1].source_state, culprit_core::SourceState::Partial);
+    assert_eq!(nodes.populations[1].source_state, culprit_model::coverage::SourceState::Partial);
 }
 #[test]
 fn foreign_or_unknown_native_node_owner_dataset_or_counter_semantics_cannot_export() {
@@ -486,7 +495,7 @@ fn imported_cpu_original_conflicts_withdraw_interval_even_beyond_display_cap_and
     let mut cpu_originals = culprit_core::facts::mssql::process_cpu_originals(&snapshot);
     for _ in 0..MAX_RECORDED_OPERATIONAL_READS {
         cpu_originals
-            .push(RecordedOperationalRead::Unavailable { reason: culprit_core::message!("view.process_cpu.invalid") });
+            .push(RecordedOperationalRead::Unavailable { reason: culprit_model::message!("view.process_cpu.invalid") });
     }
     cpu_originals.push(RecordedOperationalRead::Captured { read: Box::new(conflict) });
     culprit_core::facts::mssql::set_process_cpu_originals(&mut snapshot, cpu_originals);
@@ -580,8 +589,8 @@ fn changed_native_cpu_counter_or_owner_cannot_borrow_an_original_structural_rece
 
 fn replay_cpu_originals(
     snapshot: &culprit_core::SnapshotDraft,
-    roster: &culprit_core::Roster,
-    owner: culprit_core::ResolvedEngine,
+    roster: &culprit_model::Roster,
+    owner: culprit_model::ResolvedEngine,
 ) -> Box<culprit_core::InstanceResourceReport> {
     let report = culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], roster, owner).unwrap();
     Box::new(report.sections.instance_resources().unwrap().clone())

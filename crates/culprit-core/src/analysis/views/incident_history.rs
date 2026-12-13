@@ -1,13 +1,21 @@
 //! Immutable revisions are history, not a reconstruction of the live controller's working set.
 
-use crate::{
-    IncidentHistoryEntry, IncidentHistoryEvidence, IncidentHistoryProvenance, IncidentHistoryReport,
-    MAX_INCIDENT_HISTORY_REVISIONS, SourceState, telemetry::*,
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_protocol::{
+    ActivityCondition, DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle, MAX_DIAGNOSTIC_EPISODES,
+    NativeRecordIdentity, SourceWorkState, collector_fleet::DiagnosticAnalysisIssue,
 };
+
+use crate::telemetry::*;
+use culprit_model::coverage::SourceState;
 use culprit_model::{Result, format, locate_error, t};
 use culprit_model::{
     i18n::{Message, MessageValue, ReportText},
     message,
+};
+use culprit_protocol::reports::incident_history_report::{
+    IncidentHistoryEntry, IncidentHistoryEvidence, IncidentHistoryProvenance, IncidentHistoryReport,
+    MAX_INCIDENT_HISTORY_REVISIONS,
 };
 use std::collections::BTreeMap;
 mod mssql;
@@ -118,14 +126,14 @@ fn entry(
         scope_label: message!(
             "view.incident_history.native_scope",
             scope = MessageValue::keyword(match episode.scope.measurement_scope {
-                crate::MeasurementScope::Database => "database",
-                crate::MeasurementScope::Pool => "pool",
-                crate::MeasurementScope::Node => "node",
-                crate::MeasurementScope::Cluster => "cluster",
-                crate::MeasurementScope::Server => "server",
-                crate::MeasurementScope::Session => "session",
-                crate::MeasurementScope::File => "file",
-                crate::MeasurementScope::Unknown => "other",
+                culprit_model::MeasurementScope::Database => "database",
+                culprit_model::MeasurementScope::Pool => "pool",
+                culprit_model::MeasurementScope::Node => "node",
+                culprit_model::MeasurementScope::Cluster => "cluster",
+                culprit_model::MeasurementScope::Server => "server",
+                culprit_model::MeasurementScope::Session => "session",
+                culprit_model::MeasurementScope::File => "file",
+                culprit_model::MeasurementScope::Unknown => "other",
             })
         )
         .into(),
@@ -371,7 +379,10 @@ fn issue_message(issue: &DiagnosticAnalysisIssue) -> Message {
         DiagnosticAnalysisIssue::MissingNativeIdentity => "identity",
         DiagnosticAnalysisIssue::NativeContextGone => "gone",
         DiagnosticAnalysisIssue::SourceChanged => "changed",
-        DiagnosticAnalysisIssue::SourceUnavailable { code: Some(crate::ErrorCode::PermissionDenied), .. } => "denied",
+        DiagnosticAnalysisIssue::SourceUnavailable {
+            code: Some(culprit_model::error::ErrorCode::PermissionDenied),
+            ..
+        } => "denied",
         DiagnosticAnalysisIssue::SourceUnavailable { .. } => "source",
         DiagnosticAnalysisIssue::BudgetExhausted => "budget",
         DiagnosticAnalysisIssue::Unsupported => "unsupported",
@@ -381,7 +392,7 @@ fn issue_message(issue: &DiagnosticAnalysisIssue) -> Message {
     };
     message!("view.incident_history.issue", reason = MessageValue::keyword(reason))
 }
-fn invalid() -> crate::Error {
+fn invalid() -> culprit_model::error::Error {
     DeliveryProblem::Integrity.error()
 }
 

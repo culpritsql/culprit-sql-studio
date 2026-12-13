@@ -1,6 +1,13 @@
 use super::*;
 use culprit_core::{MemoryParticipantExplanation, telemetry::*};
 use culprit_model::i18n::ReportText;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    error_detail::DeliveryProblem,
+    identity::NativeIdentity,
+    plan::{DefinitionPayload, PayloadUnavailable},
+};
+use culprit_protocol::ObservationReadContext;
 
 fn original_grant() -> ExecutionGrantObservation {
     let grant: ExecutionGrantObservation = serde_json::from_value(json!({
@@ -61,7 +68,7 @@ fn a_qualified_reference_cannot_select_another_session_request_transaction_or_na
         }
         assert_eq!(
             qualified_grant_request(&entry, &grant).unwrap_err().detail,
-            Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
             "{field}"
         );
     }
@@ -88,7 +95,7 @@ fn compact_shared_admission_resource_keeps_signed_exact_zero_and_unknown_values_
     assert_eq!(
         value,
         json!({
-            "qualification":culprit_core::t!("view.request_memory.resource.limit"),
+            "qualification":culprit_model::t!("view.request_memory.resource.limit"),
             "available_kibibytes":"-64", "granted_kibibytes":"9007199254740993", "grantee_count":"0", "waiter_count":null,
         })
     );
@@ -126,7 +133,7 @@ fn compact_group_tempdb_keeps_shared_current_peak_reset_and_abort_history_withou
     assert_eq!(value["limit_violations"], "3");
     assert!(value["stored_limits"].is_object());
     assert_eq!(value["stored_limits"]["fixed_mebibytes"], Value::Null);
-    assert_eq!(value["qualification"], culprit_core::t!("view.request_memory.tempdb.limit"));
+    assert_eq!(value["qualification"], culprit_model::t!("view.request_memory.tempdb.limit"));
     for private in [
         "private-source-proof-canary",
         "private-instance-canary",
@@ -168,7 +175,7 @@ fn bounded_database_property_disclosure_retains_recorded_check_metadata_without_
     let path = directory.0.join("snapshot.json");
     for (native, expected) in [
         (Some("2019-12-28T23:10:00.003"), Some("2019-12-28T23:10:00.003".to_owned())),
-        (Some("1900-01-01T00:00:00.000"), Some(culprit_core::t!("view.database_properties.checkdb_not_recorded"))),
+        (Some("1900-01-01T00:00:00.000"), Some(culprit_model::t!("view.database_properties.checkdb_not_recorded"))),
         (None, None),
     ] {
         let mut snapshot: culprit_core::SnapshotDraft =
@@ -183,8 +190,8 @@ fn bounded_database_property_disclosure_retains_recorded_check_metadata_without_
         culprit_core::facts::mssql::set_database_properties(
             &mut snapshot,
             Some(Box::new(DatabasePropertiesRead {
-                target: culprit_core::DatabaseIdentity::server(
-                    culprit_core::engine_ids::MSSQL,
+                target: culprit_model::identity::DatabaseIdentity::server(
+                    culprit_portable_roster::engine_ids::MSSQL,
                     "sample",
                     "fixture.invalid",
                     1433,
@@ -222,7 +229,7 @@ fn bounded_database_property_disclosure_retains_recorded_check_metadata_without_
             value["limitations"]
                 .as_array()
                 .unwrap()
-                .contains(&json!(culprit_core::t!("core.engines.mssql.integrity_history")))
+                .contains(&json!(culprit_model::t!("core.engines.mssql.integrity_history")))
         );
         assert!(!serde_json::to_string(&value).unwrap().contains("1900-01-01"));
         assert!(value.get("age_seconds").is_none() && value.get("fix_sql").is_none());

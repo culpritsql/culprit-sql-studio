@@ -1,17 +1,28 @@
 use super::*;
 use crate::reports::fixtures::{ReportFixture, set_section};
 use culprit_core::ResolvedSnapshot;
-use culprit_core::{DatabaseIdentity, JobEntryRow, Metric, Report, SourceOutcome, SourceState, telemetry::*};
+use culprit_core::{Report, telemetry::*};
 use culprit_model::presentation::section::public_jobs;
+use culprit_model::{
+    JobEntryRow, Metric,
+    coverage::{SourceOutcome, SourceState},
+    identity::DatabaseIdentity,
+};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    plan::digest,
+};
+use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 const FROM: &str = "2026-11-15T12:00:00.123456Z";
 const UNTIL: &str = "2026-11-15T12:00:01.123456Z";
 fn resolved(report: &Report) -> ResolvedSnapshot<'_> {
-    static ROSTER: std::sync::LazyLock<culprit_core::Roster> =
+    static ROSTER: std::sync::LazyLock<culprit_model::Roster> =
         std::sync::LazyLock::new(culprit_portable_roster::builtin_roster);
     ResolvedSnapshot::open(&report.snapshot, &ROSTER, ROSTER.require(&report.snapshot.server.engine).unwrap()).unwrap()
 }
 
-fn publish(output: &mut Value, report: &Report) -> culprit_core::Result<()> {
+fn publish(output: &mut Value, report: &Report) -> culprit_model::error::Result<()> {
     let snapshot = resolved(report);
     let admitted = crate::resolve_report(report, snapshot.roster())?;
     ReportSections::retained(&admitted)?.write_json(output, Some(JOB_ENTRY_LIMIT));
@@ -93,7 +104,7 @@ fn report() -> Box<Report> {
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/pg-demo.report.json")))
             .unwrap();
     let database = DatabaseIdentity::server(
-        culprit_core::engine_ids::POSTGRES,
+        culprit_portable_roster::engine_ids::POSTGRES,
         "private-job-database",
         "private-job-host.invalid",
         5432,
@@ -150,14 +161,14 @@ fn report() -> Box<Report> {
         .sources
         .retain(|source| !matches!(source.source.as_str(), TIMESCALE_JOBS_SOURCE | TIMESCALE_JOB_RUNS_SOURCE));
     report.snapshot.sources.push(SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(TIMESCALE_JOBS_SOURCE).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(TIMESCALE_JOBS_SOURCE).expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     });
     let snapshot = resolved(&report);
     let history = culprit_core::analysis::jobs::explain_snapshot(
         snapshot.wire(),
-        culprit_core::EngineAccess::admitted(snapshot.engine()),
+        culprit_model::engine_access::EngineAccess::admitted(snapshot.engine()),
         snapshot.roster(),
     )
     .unwrap();
@@ -195,7 +206,7 @@ fn stale_or_missing_derived_reports_never_replace_the_original_native_jobs() {
     let mut expected = json!({});
     publish(&mut expected, &report).unwrap();
     let mut stale = culprit_core::analysis::jobs::published_section(resolved(&report)).unwrap().unwrap();
-    stale.header.provenance.taken_at = culprit_core::UtcInstant::parse(&report.snapshot.taken_at).unwrap();
+    stale.header.provenance.taken_at = culprit_model::UtcInstant::parse(&report.snapshot.taken_at).unwrap();
     stale.rows[0].entry.explanation = "STALE-PRIVATE-EXPLANATION".into();
     report.set_jobs(Some(Box::new(stale)));
     let mut stale = report.sections.job_history().unwrap().clone();
@@ -218,9 +229,9 @@ fn valid_foreign_carriers_are_refused_even_when_a_cached_report_claims_matching_
         let mut report = report();
         match changed {
             "database" => report.snapshot.server.database = "different-database".into(),
-            "engine" => report.snapshot.server.engine = culprit_core::engine_ids::MYSQL,
+            "engine" => report.snapshot.server.engine = culprit_portable_roster::engine_ids::MYSQL,
             "endpoint" => report.snapshot.bind_identity(DatabaseIdentity::server(
-                culprit_core::engine_ids::POSTGRES,
+                culprit_portable_roster::engine_ids::POSTGRES,
                 "private-job-database",
                 "different.invalid",
                 5432,
@@ -247,7 +258,7 @@ fn valid_foreign_carriers_are_refused_even_when_a_cached_report_claims_matching_
         assert!(report.sections.job_history().is_some(), "a stale cached view must not admit foreign facts");
         let mut output = json!({});
         let refusal = publish(&mut output, &report).unwrap_err();
-        assert_eq!(refusal.code, culprit_core::ErrorCode::InvalidInput, "{changed}");
+        assert_eq!(refusal.code, culprit_model::error::ErrorCode::InvalidInput, "{changed}");
         assert!(output.get("job_section").is_none(), "{changed}");
     }
 }
@@ -264,7 +275,7 @@ fn unknown_outer_identity_retains_independent_native_points_with_the_shared_name
             .as_array()
             .unwrap()
             .iter()
-            .any(|limit| limit["text"] == culprit_core::t!("view.observations.limit.namespace"))
+            .any(|limit| limit["text"] == culprit_model::t!("view.observations.limit.namespace"))
     );
 }
 #[test]
@@ -276,9 +287,9 @@ fn source_only_failure_remains_explicit_and_a_stale_cached_view_cannot_resurrect
         .sources
         .retain(|source| !matches!(source.source.as_str(), TIMESCALE_JOBS_SOURCE | TIMESCALE_JOB_RUNS_SOURCE));
     report.snapshot.sources.push(SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(TIMESCALE_JOBS_SOURCE).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(TIMESCALE_JOBS_SOURCE).expect("a valid source identifier"),
         state: SourceState::Unavailable,
-        reason: Some(culprit_core::LocalizedText::raw("Native permission denied.")),
+        reason: Some(culprit_model::LocalizedText::raw("Native permission denied.")),
     });
     assert!(report.sections.job_history().is_some());
     let mut output = json!({});
@@ -293,11 +304,11 @@ fn source_only_failure_remains_explicit_and_a_stale_cached_view_cannot_resurrect
 #[test]
 fn agent_projection_identifies_original_jobs_and_steps_without_borrowing_current_definitions() {
     let mut report = report();
-    report.snapshot.server.engine = culprit_core::engine_ids::MSSQL;
+    report.snapshot.server.engine = culprit_portable_roster::engine_ids::MSSQL;
     report.snapshot.identity = None;
     report.rebind_section_provenance();
     let member = SharedResourceIdentity {
-        engine: culprit_core::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("PRIVATE-AGENT-MACHINE"),
         native: NativeIdentity::new("PRIVATE-AGENT-SERVER"),
@@ -401,7 +412,7 @@ fn agent_projection_identifies_original_jobs_and_steps_without_borrowing_current
             StateSourceCoverage::observed(MSSQL_AGENT_HISTORY_SOURCE.into(), 2, false),
             StateSourceCoverage::unavailable(
                 MSSQL_AGENT_CONTEXT_SOURCE.into(),
-                culprit_core::ErrorCode::PermissionDenied,
+                culprit_model::error::ErrorCode::PermissionDenied,
                 None,
             ),
         ],
@@ -476,9 +487,9 @@ fn agent_service_states_keep_their_native_labels_and_exclude_unselected_text() {
     };
     let mut history = row.clone();
     history.source = culprit_model::SourceId::parse(MSSQL_AGENT_HISTORY_SOURCE).unwrap();
-    let history = publish_row(culprit_core::engine_ids::MSSQL, history);
+    let history = publish_row(culprit_portable_roster::engine_ids::MSSQL, history);
     assert_eq!(history["metrics"], json!([]));
-    let output = publish_row(culprit_core::engine_ids::MSSQL, row);
+    let output = publish_row(culprit_portable_roster::engine_ids::MSSQL, row);
     let metrics = output["metrics"].as_array().unwrap();
     assert_eq!(metrics.len(), 4);
     assert!(metrics[0].to_string().contains("SQL Server Agent (instance A)"));
@@ -489,7 +500,7 @@ fn agent_service_states_keep_their_native_labels_and_exclude_unselected_text() {
 
 #[test]
 fn mysql_event_compact_output_uses_exact_original_reference_without_runtime_or_private_body_inference() {
-    let unknown = culprit_core::t!("view.mysql_events.unknown");
+    let unknown = culprit_model::t!("view.mysql_events.unknown");
     for last_started in ["2026-11-19T13:00:00", unknown.as_str()] {
         let row = JobEntryRow {
             source: culprit_model::SourceId::parse(MYSQL_SCHEDULED_EVENTS_SOURCE).unwrap(),
@@ -506,15 +517,15 @@ fn mysql_event_compact_output_uses_exact_original_reference_without_runtime_or_p
                 Metric::text("unselected definer", "PRIVATE-DEFINER-CANARY").keyed("unselected-event-definer"),
             ],
             entry: culprit_model::SectionEntry {
-                title: culprit_core::t!("view.mysql_events.event.title").into(),
-                explanation: culprit_core::t!("view.mysql_events.event.unknown").into(),
+                title: culprit_model::t!("view.mysql_events.event.title").into(),
+                explanation: culprit_model::t!("view.mysql_events.event.unknown").into(),
                 values: vec![],
-                investigation: vec![culprit_core::t!("view.mysql_events.investigate").into()],
-                verification: vec![culprit_core::t!("view.mysql_events.verify").into()],
+                investigation: vec![culprit_model::t!("view.mysql_events.investigate").into()],
+                verification: vec![culprit_model::t!("view.mysql_events.verify").into()],
             },
         };
         let observation_key = row.observation_key.clone();
-        let output = publish_row(culprit_core::engine_ids::MYSQL, row);
+        let output = publish_row(culprit_portable_roster::engine_ids::MYSQL, row);
         assert!(output["job_id"].is_null());
         assert_eq!(output["source"], MYSQL_SCHEDULED_EVENTS_SOURCE);
         assert_eq!(output["observation_key"], observation_key);
@@ -541,7 +552,7 @@ fn mysql_event_compact_output_uses_exact_original_reference_without_runtime_or_p
     }
 }
 
-fn publish_row(engine: culprit_core::EngineId, row: JobEntryRow) -> Value {
+fn publish_row(engine: culprit_model::EngineId, row: JobEntryRow) -> Value {
     // Use the producer's declaration without a client-side copy of its field policy.
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&engine).unwrap();

@@ -7,10 +7,10 @@ use super::{
 };
 use crate::telemetry::diagnostics::OriginalCaptureClassifier;
 use crate::telemetry::{
-    CounterIncidentFrame, DeliveryProblem, DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSourceKind,
-    MAX_DIAGNOSTIC_INPUTS, OriginalObservationVerdict, ProviderIncident, diagnostic_original_observed_until,
-    diagnostic_original_source_kind,
+    CounterIncidentFrame, DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSourceKind, MAX_DIAGNOSTIC_INPUTS,
+    OriginalObservationVerdict, ProviderIncident, diagnostic_original_observed_until, diagnostic_original_source_kind,
 };
+use culprit_model::error_detail::DeliveryProblem;
 use culprit_protocol::{DiagnosticEvidenceRef, MAX_DIAGNOSTIC_EPISODES, NativeRecordIdentity};
 
 pub struct DiagnosticOriginalRow<'a> {
@@ -20,7 +20,7 @@ pub struct DiagnosticOriginalRow<'a> {
 impl DiagnosticOriginalRow<'_> {
     pub(super) fn verify(&self, source: &CollectionDescription, input: &DiagnosticCaptureRef) -> Result<()> {
         if self.reference.capture_ref() != *input {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         self.reference.validate_canonical_record(source, self.record)
     }
@@ -64,9 +64,9 @@ impl DiagnosticOriginalEvidence {
         input: &DiagnosticCaptureRef,
         rows: &[DiagnosticOriginalRow<'_>],
     ) -> Result<Self> {
-        let kind = diagnostic_original_source_kind(source).ok_or_else(|| crate::locate_error!(invalid()))?;
+        let kind = diagnostic_original_source_kind(source).ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         if source.observation.snapshot().is_some_and(|snapshot| rows.len() != snapshot.records as usize) {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         let classifier = OriginalCaptureClassifier::new(kind, source, rows)?;
         let mut healthy_subjects = std::collections::HashMap::new();
@@ -82,7 +82,7 @@ impl DiagnosticOriginalEvidence {
             }
             let key = row.reference.key()?;
             if !references.insert(key.clone()) {
-                return Err(crate::locate_error!(invalid()));
+                return Err(culprit_model::locate_error!(invalid()));
             }
             let Some(condition) = classifier.condition(row.record) else { continue };
             let signal = DiagnosticSignal::OriginalObservation {
@@ -171,7 +171,7 @@ impl DiagnosticOriginalEvidence {
         for incident in incidents {
             let condition = DiagnosticOriginalCondition::Provider { incident };
             let reference =
-                condition.counter_interval().ok_or_else(|| crate::locate_error!(invalid()))?.after().clone();
+                condition.counter_interval().ok_or_else(|| culprit_model::locate_error!(invalid()))?.after().clone();
             let signal = DiagnosticSignal::OriginalObservation { native_key: reference.native_key.clone(), condition };
             self.groups.insert(signal.key()?, OriginalGroup { signal, references: vec![reference], verdict: None });
         }
@@ -310,9 +310,9 @@ impl DiagnosticOriginalEvidence {
                     || checkpoint.target != source.target
             })
         {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
-        let at = diagnostic_original_observed_until(source).ok_or_else(|| crate::locate_error!(invalid()))?;
+        let at = diagnostic_original_observed_until(source).ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         let mut episodes = previous
             .into_iter()
             .flat_map(|checkpoint| &checkpoint.episodes)
@@ -320,14 +320,14 @@ impl DiagnosticOriginalEvidence {
             .collect::<BTreeMap<_, _>>();
         let keys = evidence.group_keys()?.into_iter().collect::<BTreeSet<_>>();
         for episode in historical {
-            let key = episode.original_group_key()?.ok_or_else(|| crate::locate_error!(invalid()))?;
+            let key = episode.original_group_key()?.ok_or_else(|| culprit_model::locate_error!(invalid()))?;
             if !episode.is_valid()
                 || episode.retained_in_checkpoint()
                 || !keys.contains(&key)
                 || episode.scope.target.telemetry_id()? != source.target.telemetry_id()?
                 || episodes.insert(episode.id.clone(), episode.clone()).is_some()
             {
-                return Err(crate::locate_error!(invalid()));
+                return Err(culprit_model::locate_error!(invalid()));
             }
         }
         let mut by_condition = BTreeMap::new();
@@ -336,18 +336,18 @@ impl DiagnosticOriginalEvidence {
                 && episode.scope.key()? == scope.key()?
                 && by_condition.insert(episode.signal.key()?, episode.id.clone()).is_some()
             {
-                return Err(crate::locate_error!(invalid()));
+                return Err(culprit_model::locate_error!(invalid()));
             }
         }
         let mut revisions = Vec::new();
         let mut observed = BTreeSet::new();
         for (key, group) in &evidence.groups {
-            let reference = group.references.first().ok_or_else(|| crate::locate_error!(invalid()))?;
+            let reference = group.references.first().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
             let before = by_condition.get(key).and_then(|id| episodes.get(id)).cloned();
             let mut episode = match &before {
                 Some(before) => {
                     if ObservationBounds::new(&before.last_seen_at, at).is_none() {
-                        return Err(crate::locate_error!(invalid()));
+                        return Err(culprit_model::locate_error!(invalid()));
                     }
                     let mut next = before.clone();
                     next.lifecycle = if next.signal.is_capture_point() {
@@ -408,7 +408,7 @@ impl DiagnosticOriginalEvidence {
             return Err(DeliveryProblem::Capacity.error());
         }
         if !checkpoint.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         Ok(DiagnosticObservationUpdate { revisions, checkpoint, focuses: vec![] })
     }

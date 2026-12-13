@@ -1,8 +1,10 @@
 //! Cold verification reloads the exact paired original captures, never a current baseline or native reader.
+
 use super::*;
 use culprit_core::evidence::NativeRange;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::locate_error;
+use culprit_protocol::DiagnosticEvidenceRef;
 
 pub(super) async fn authenticate_episode(
     store: &dyn RecoveryRead<NativeRange>,

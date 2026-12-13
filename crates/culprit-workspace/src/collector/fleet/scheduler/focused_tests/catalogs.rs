@@ -1,5 +1,6 @@
 use super::*;
 use culprit_core::telemetry::MssqlDataset;
+use culprit_protocol::{SourceWorkState, collector_fleet::ActivityPolicy};
 
 fn catalog_inventory() -> FleetInventory {
     let mut inventory = single_target(900);

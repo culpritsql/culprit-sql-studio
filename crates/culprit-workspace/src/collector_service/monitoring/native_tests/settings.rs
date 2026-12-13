@@ -1,5 +1,8 @@
 //! Actual Standard enrollment and automatic Settings Gold, using the same owned source/canonical archive owners.
+
 use super::*;
+use culprit_model::derived_diagnosis::DerivedGuidance;
+use culprit_protocol::{CollectionStatus, OutboxLimits, SourcePartition, derived_diagnosis::DerivedFindingScope};
 
 const CONNECTION: &str = "owned-builtin-pg-settings";
 const EXPECTED_VALUE_ENV: &str = "CULPRIT_NATIVE_PG_SETTINGS_EXPECTED_AUTOVACUUM";
@@ -83,7 +86,7 @@ async fn prove(fixture: &mut MaintenanceFixture) {
     assert_eq!(original.source.partition, SourcePartition::Target);
     let values = original.settings.iter().filter(|setting| setting.name == "autovacuum").collect::<Vec<_>>();
     let [setting] = values.as_slice() else { panic!("actual startup setting missing or ambiguous") };
-    assert_eq!(setting.scope, culprit_core::MeasurementScope::Server);
+    assert_eq!(setting.scope, culprit_model::MeasurementScope::Server);
     assert_eq!(setting.native_context.as_deref(), Some("sighup"));
     assert_eq!(setting.native_source.as_deref(), Some("command line"));
     assert_eq!(setting.value_in_use.as_deref(), Some(expected.as_str()));
@@ -98,7 +101,7 @@ async fn prove(fixture: &mut MaintenanceFixture) {
         "healthy startup is not credited as the planted positive"
     );
     if let [finding] = matched.as_slice() {
-        assert_eq!(finding.finding.title, culprit_core::t!("check.config.autovacuum.title"));
+        assert_eq!(finding.finding.title, culprit_model::t!("check.config.autovacuum.title"));
         assert!(finding.finding.fix.as_ref().unwrap().sql.is_none());
         assert_eq!(finding.guidance, DerivedGuidance::HistoricalRequiresFreshVerification);
         assert!(finding.query.is_none() && finding.cause.is_none());
@@ -126,7 +129,7 @@ async fn prove(fixture: &mut MaintenanceFixture) {
                     .finding_evaluations
                     .checks
                     .iter()
-                    .any(|state| state.status == culprit_core::CheckStatus::Unavailable)
+                    .any(|state| state.status == culprit_model::check_evidence::CheckStatus::Unavailable)
             );
             assessed_settings = true;
         }

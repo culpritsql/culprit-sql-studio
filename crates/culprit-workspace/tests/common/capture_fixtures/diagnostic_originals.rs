@@ -1,19 +1,18 @@
 //! Controlled original facts reuse existing native-shaped corpora. They are not runtime/native qualification.
-use {
-    super::{
-        ActivitySessionContext, CollectionDescription, CollectionTarget, MSSQL_DATABASE_EVENTS_SOURCE,
-        MssqlExtendedEventKind, NativePlanIdentityExt, NativeQueryIdentityExt, NativeReadContext, SessionLifecycle,
-        SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
-        StateSourceCoverage, StorageWaitObservation, TelemetryRecord, YSQL_ASH_SOURCE, YsqlStorageOperation,
-        YsqlStorageRequest, YsqlStorageWaitEvidence, digest, ysql_operational_source,
-    },
-    crate::capture_fixtures::{
-        cleanup::{CleanupCase, cleanup_evidence},
-        native_failures::native_failure_evidence_cases,
-        observations::memory_failure_evidence,
-        task_space::task_space_evidence_cases,
-    },
+use super::{
+    ActivitySessionContext, CollectionDescription, MSSQL_DATABASE_EVENTS_SOURCE, MssqlExtendedEventKind,
+    NativePlanIdentityExt, NativeQueryIdentityExt, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+    StorageWaitObservation, TelemetryRecord, YSQL_ASH_SOURCE, YsqlStorageOperation, YsqlStorageRequest,
+    YsqlStorageWaitEvidence, ysql_operational_source,
 };
+use crate::capture_fixtures::{
+    cleanup::{CleanupCase, cleanup_evidence},
+    native_failures::native_failure_evidence_cases,
+    observations::memory_failure_evidence,
+    task_space::task_space_evidence_cases,
+};
+use culprit_model::{coverage::StateSourceCoverage, identity::SessionLifecycle, plan::digest, time::SourceContinuity};
+use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiagnosticOriginalCase {
@@ -58,15 +57,17 @@ pub fn diagnostic_original_evidence(case: DiagnosticOriginalCase) -> (Collection
             | MssqlDatabaseExtendedEvent
     ) {
         let engine = match case {
-            PostgresFailure => culprit_core::engine_ids::POSTGRES,
-            MssqlExtendedEvent | MssqlRoutineError | MssqlDatabaseExtendedEvent => culprit_core::engine_ids::MSSQL,
-            _ => culprit_core::engine_ids::MYSQL,
+            PostgresFailure => culprit_portable_roster::engine_ids::POSTGRES,
+            MssqlExtendedEvent | MssqlRoutineError | MssqlDatabaseExtendedEvent => {
+                culprit_portable_roster::engine_ids::MSSQL
+            }
+            _ => culprit_portable_roster::engine_ids::MYSQL,
         };
         let (mut source, mut rows) =
             native_failure_evidence_cases().into_iter().find(|(source, _)| source.target.engine() == engine).unwrap();
         if case == MssqlDatabaseExtendedEvent {
             let mut database = culprit_model::DatabaseIdentity::server(
-                culprit_core::engine_ids::MSSQL,
+                culprit_portable_roster::engine_ids::MSSQL,
                 "azure-events-db",
                 "azure-events.database.windows.net",
                 1433,
@@ -344,7 +345,7 @@ pub fn ysql_storage_wait_evidence() -> (CollectionDescription, Vec<TelemetryReco
     let row = reading.observation("2020-01-01T11:55:00Z", "2020-01-01T12:00:00Z").unwrap();
     let source = CollectionDescription {
         target: culprit_model::DatabaseIdentity::server(
-            culprit_core::engine_ids::YUGABYTE,
+            culprit_portable_roster::engine_ids::YUGABYTE,
             "app",
             "route.invalid",
             5433,

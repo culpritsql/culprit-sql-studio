@@ -1,8 +1,15 @@
 use super::*;
 use crate::capture_fixtures::page_writers::PageWriterCase;
 use crate::capture_fixtures::page_writers::page_writer_evidence;
-use culprit_core::{SourceOutcome, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::coverage::SourceOutcome;
 use culprit_model::i18n::ReportText;
+use culprit_model::{
+    format,
+    identity::SessionLifecycle,
+    plan::{ActivityClient, DefinitionPayload, PayloadUnavailable, REDACTION_VERSION},
+    t,
+};
 
 fn report(case: PageWriterCase, row_available: bool, source_available: bool) -> PageWaitWriterReport {
     report_with(case, row_available, source_available, |_| {})
@@ -39,8 +46,7 @@ fn report_with(
     let mut row = row.as_ref().clone();
     change(&mut row);
     let outcome = SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(&snapshot.sources[0].source)
-            .expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(&snapshot.sources[0].source).expect("a valid source identifier"),
         state: snapshot.sources[0].state,
         reason: None,
     };
@@ -49,7 +55,7 @@ fn report_with(
         &source.snapshot_read_context().unwrap(),
         row_available.then_some(&row),
         source_available.then_some(&outcome),
-        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
     )
     .unwrap()
 }

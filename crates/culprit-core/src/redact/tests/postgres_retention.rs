@@ -1,12 +1,16 @@
 use crate::telemetry::{RetentionHorizon, RetentionObservation, RetentionSnapshot};
 use crate::{
-    CleanupHolder, CollectorNote, OpenTransaction, Replica, ReplicaRole, SnapshotDraft, SourceOutcome, SourceState,
-    TransactionActivity,
+    SnapshotDraft,
     redact::{redact_snapshot_in, visit_snapshot_sensitive},
     telemetry::{
         CleanupHorizon, RetentionCoverage, RetentionQueryContext, RetentionQueryRelationship, RetentionSourceCoverage,
-        RetentionTransactionContext, StateSourceCoverage, WaitCounterSnapshot,
+        RetentionTransactionContext, WaitCounterSnapshot,
     },
+};
+use culprit_model::{
+    CollectorNote,
+    coverage::{SourceOutcome, SourceState, StateSourceCoverage},
+    resources::{CleanupHolder, OpenTransaction, Replica, ReplicaRole, TransactionActivity},
 };
 use culprit_model::{
     MeasurementScope, NativeActivityIdentity, NativeIdentity, NativeQueryIdentity, RedactionStamps, RedactionToken,
@@ -107,7 +111,7 @@ fn original() -> SnapshotDraft {
         state: SourceState::Collected,
         reason: None,
     });
-    snapshot.notes.push(CollectorNote::recorded(SOURCE, crate::message!("view.cleanup.invalid")));
+    snapshot.notes.push(CollectorNote::recorded(SOURCE, culprit_model::message!("view.cleanup.invalid")));
     snapshot
 }
 

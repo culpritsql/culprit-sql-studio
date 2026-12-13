@@ -1,8 +1,10 @@
 use super::*;
 use crate::{NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
-use culprit_core::AuthKind;
-use culprit_core::Secret;
-use culprit_core::engine_ids;
+use culprit_model::AuthKind;
+use culprit_model::Secret;
+use culprit_model::error::{Error, ErrorCode, Result};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::connection::ConnectionSpec;
 use std::sync::{
     Mutex,
     atomic::{AtomicUsize, Ordering},
@@ -131,7 +133,7 @@ async fn an_explicit_certificate_file_does_not_require_a_builtin_adapter() {
 #[cfg(feature = "auth-aws")]
 #[tokio::test]
 async fn enabled_rds_certificates_use_the_exact_owned_bundle() {
-    let fixture = fixture(AuthKind::NONE, Some(culprit_core::cloud::aws::RDS_CA));
+    let fixture = fixture(AuthKind::NONE, Some(culprit_model::cloud::aws::RDS_CA));
     let error = fixture.workspace.connections().provider("fixture").await.err().unwrap();
     assert_eq!(error.code, ErrorCode::Internal);
     assert_eq!(fixture.factories.load(Ordering::SeqCst), 1);
@@ -153,7 +155,7 @@ async fn unavailable_rds_bundle_refuses_before_even_an_injected_credential_or_na
             Err(Error::internal("credential acquisition must not start"))
         }
     }
-    let fixture = fixture(AuthKind::AWS_IAM, Some(culprit_core::cloud::aws::RDS_CA));
+    let fixture = fixture(AuthKind::AWS_IAM, Some(culprit_model::cloud::aws::RDS_CA));
     let acquisitions = Arc::new(AtomicUsize::new(0));
     let workspace = fixture.workspace.with_database_tokens(Arc::new(Tokens(acquisitions.clone()))).unwrap();
     let error = workspace.connections().provider("fixture").await.err().unwrap();
@@ -163,7 +165,7 @@ async fn unavailable_rds_bundle_refuses_before_even_an_injected_credential_or_na
     assert!(!fixture.directory.path().join("certs").exists());
     assert_eq!(
         workspace.store.get("fixture").unwrap().spec().option("sslrootcert"),
-        Some(culprit_core::cloud::aws::RDS_CA)
+        Some(culprit_model::cloud::aws::RDS_CA)
     );
 }
 
@@ -427,13 +429,13 @@ fn sign_out_scopes_each_provider_to_its_own_connections_and_secret_namespace_inc
 
     let dir = tempfile::tempdir().unwrap();
     let secrets = Arc::new(culprit_auth::Memory::default());
-    secrets.set("raw-password-account", &culprit_core::Secret::from("pw-canary")).unwrap();
+    secrets.set("raw-password-account", &culprit_model::Secret::from("pw-canary")).unwrap();
     let custom_b = AuthKind::parse("provider-b").unwrap();
     ScopedSecretStore::new(CredentialProfileKind::parse("entra").unwrap(), secrets.as_ref())
-        .set("refresh", &culprit_core::Secret::from("entra-refresh"))
+        .set("refresh", &culprit_model::Secret::from("entra-refresh"))
         .unwrap();
     ScopedSecretStore::new(CredentialProfileKind::parse("provider-b").unwrap(), secrets.as_ref())
-        .set("refresh", &culprit_core::Secret::from("provider-b-refresh"))
+        .set("refresh", &culprit_model::Secret::from("provider-b-refresh"))
         .unwrap();
 
     // Seed stored connections of multiple auth kinds on Postgres.
@@ -453,7 +455,7 @@ fn sign_out_scopes_each_provider_to_its_own_connections_and_secret_namespace_inc
                     id: format!("id-{name}"),
                     generation: String::new(),
                     engine: engine_ids::POSTGRES,
-                    environment: culprit_core::Environment::Development,
+                    environment: culprit_model::Environment::Development,
                     host: "db.invalid".into(),
                     port: Some(5432),
                     database: Some("orders".into()),
@@ -629,7 +631,7 @@ async fn mutating_auth_kind_after_registration_cannot_receive_another_providers_
                 id: "id-victim-entra".into(),
                 generation: String::new(),
                 engine: engine_ids::POSTGRES,
-                environment: culprit_core::Environment::Development,
+                environment: culprit_model::Environment::Development,
                 host: "db.example.invalid".into(),
                 port: Some(5432),
                 database: Some("app".into()),
@@ -654,7 +656,7 @@ async fn mutating_auth_kind_after_registration_cannot_receive_another_providers_
                 id: "id-evil-conn".into(),
                 generation: String::new(),
                 engine: engine_ids::POSTGRES,
-                environment: culprit_core::Environment::Development,
+                environment: culprit_model::Environment::Development,
                 host: "db.example.invalid".into(),
                 port: Some(5432),
                 database: Some("app".into()),

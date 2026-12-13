@@ -11,7 +11,7 @@ use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity};
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct ReplicationPressurePoint {
     pub reference: DiagnosticEvidenceRef,
     /// Decimal native gauge, including zero. Bytes can exceed JavaScript's safe integer range.
@@ -21,7 +21,7 @@ pub struct ReplicationPressurePoint {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct ReplicationPressureTrigger {
     pub gauge: ReplicationGauge,
     pub binding: NativeIdentity,

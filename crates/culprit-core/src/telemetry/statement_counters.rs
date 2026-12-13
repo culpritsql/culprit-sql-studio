@@ -1,21 +1,28 @@
 //! Cumulative statement totals are point observations, never fabricated native intervals.
 use super::{
-    CollectionBudget, CollectionDescription, CollectionStop, Deserialize, MeasurementValue, NativeReadContext,
-    ObservationBounds, PagedCaptureHeader, RuntimeMetricKey, Serialize, SnapshotDataset, SourceObservation,
-    StateSourceCoverage, TS,
+    CollectionDescription, Deserialize, PagedCaptureHeader, Serialize, SnapshotDataset, SourceObservation, TS,
 };
-#[cfg(test)]
-use super::{NativeQueryIdentity, SharedResourceIdentity, SharedResourceKind, SourcePartition};
 use crate::telemetry::valid_key;
-pub use culprit_protocol::StatementQueryMetrics;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    error_detail::CollectionStop,
+    runtime_measurement::{MeasurementValue, RuntimeMetricKey},
+    time::ObservationBounds,
+};
+use culprit_protocol::{CollectionBudget, NativeReadContext};
+#[cfg(test)]
+use {
+    culprit_model::identity::{NativeQueryIdentity, SharedResourceIdentity, SharedResourceKind},
+    culprit_protocol::SourcePartition,
+};
 #[cfg(test)]
 mod tests;
 
-pub use culprit_protocol::{StatementCounter, StatementCounterSample, StatementDistribution};
+use culprit_protocol::StatementCounterSample;
 
 pub trait StatementCounterEvidence {
     fn fits_source_scope(&self, source: &CollectionDescription) -> bool;
-    fn outcomes(&self) -> crate::Result<crate::StatementOutcomeCounts>;
+    fn outcomes(&self) -> culprit_model::error::Result<crate::StatementOutcomeCounts>;
 }
 impl StatementCounterEvidence for StatementCounterSample {
     /// Storage admission binds typed membership and the native point clock to the original source header.
@@ -46,15 +53,17 @@ impl StatementCounterEvidence for StatementCounterSample {
     }
 
     /// Only source-declared semantic keys are interpreted. Native names and engine identity grant no meaning.
-    fn outcomes(&self) -> crate::Result<crate::StatementOutcomeCounts> {
+    fn outcomes(&self) -> culprit_model::error::Result<crate::StatementOutcomeCounts> {
         if !self.is_valid() {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
-        let total = |key: &RuntimeMetricKey| -> crate::Result<Option<String>> {
+        let total = |key: &RuntimeMetricKey| -> culprit_model::error::Result<Option<String>> {
             match self.totals.iter().find(|counter| &counter.key == key).map(|counter| &counter.total) {
                 None => Ok(None),
                 Some(MeasurementValue::Integer(value)) => Ok(Some(value.clone())),
-                Some(MeasurementValue::Real(_)) => Err(crate::locate_error!(CollectionStop::InvalidPage.error())),
+                Some(MeasurementValue::Real(_)) => {
+                    Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
+                }
             }
         };
         Ok(crate::StatementOutcomeCounts {
@@ -68,7 +77,7 @@ impl StatementCounterEvidence for StatementCounterSample {
 /// One source's original counter roster. A missing native clock/owner is never replaced by a metadata probe epoch.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct StatementCounterSnapshot {
     pub source: String,
     pub context: Option<Box<NativeReadContext>>,
@@ -77,7 +86,11 @@ pub struct StatementCounterSnapshot {
 }
 
 impl StatementCounterSnapshot {
-    pub fn unavailable(source: &str, error_code: crate::ErrorCode, stopped: Option<CollectionStop>) -> Self {
+    pub fn unavailable(
+        source: &str,
+        error_code: culprit_model::error::ErrorCode,
+        stopped: Option<CollectionStop>,
+    ) -> Self {
         Self {
             source: source.into(),
             context: None,
@@ -85,14 +98,19 @@ impl StatementCounterSnapshot {
             observations: vec![],
         }
     }
-    pub fn from_source(source: &CollectionDescription, observations: Vec<crate::Observation>) -> crate::Result<Self> {
-        let frame =
-            source.observation.snapshot().ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))?;
+    pub fn from_source(
+        source: &CollectionDescription,
+        observations: Vec<crate::Observation>,
+    ) -> culprit_model::error::Result<Self> {
+        let frame = source
+            .observation
+            .snapshot()
+            .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?;
         if frame.dataset != SnapshotDataset::StatementCounters
             || frame.sources.len() != 1
             || !source.partition_is_consistent()
         {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let snapshot = Self {
             source: frame.sources[0].source.clone(),
@@ -106,7 +124,7 @@ impl StatementCounterSnapshot {
         snapshot
             .is_valid_read(false)
             .then_some(snapshot)
-            .ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))
+            .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
     }
 
     pub fn is_valid(&self) -> bool {
@@ -129,7 +147,9 @@ impl StatementCounterSnapshot {
                 && !self.coverage.complete_scope
                 && matches!(
                     self.coverage.state,
-                    crate::SourceState::Partial | crate::SourceState::Unavailable | crate::SourceState::NotApplicable
+                    culprit_model::coverage::SourceState::Partial
+                        | culprit_model::coverage::SourceState::Unavailable
+                        | culprit_model::coverage::SourceState::NotApplicable
                 );
         };
         if !context.is_valid()
@@ -146,7 +166,10 @@ impl StatementCounterSnapshot {
             if !row.is_valid()
                 || row.source != self.source
                 || !keys.insert(&row.key)
-                || !matches!(self.coverage.state, crate::SourceState::Collected | crate::SourceState::Partial)
+                || !matches!(
+                    self.coverage.state,
+                    culprit_model::coverage::SourceState::Collected | culprit_model::coverage::SourceState::Partial
+                )
             {
                 return false;
             }

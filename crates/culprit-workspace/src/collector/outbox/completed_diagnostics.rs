@@ -1,10 +1,12 @@
 //! A thin selection on the existing canonical worker, never a second journal/decoder/history store.
+
 use super::{
     OutboxDelivery,
     completed_capture::{CaptureLookup, CompletedCapture, CompletedCaptureBudget, CompletedCaptureRead},
 };
 use culprit_core::telemetry::*;
 use culprit_model::{Result, limits::OperationHandle};
+use culprit_protocol::DiagnosticCaptureRef;
 
 #[derive(Debug)]
 pub struct CompletedDiagnostics {

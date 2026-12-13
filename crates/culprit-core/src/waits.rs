@@ -6,23 +6,15 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub use crate::model::WaitStat;
-pub use culprit_model::resources::{
-    CleanupHolder, OpenTransaction, Signal, SignalStatus, SignalUnit, TransactionActivity, signal_id,
-};
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_model::wait_categories::{
-    WaitSampleCategory, category_class, category_gist_in, category_info_in, known_category_class,
-};
-pub use culprit_model::waits::{
-    ActivityCategory, ActivityEvent, ActivityHistory, ActivityPeriod, ActivityQuery, ActivityReport, QueryWaitCoverage,
-    SignalScope, WaitCategory, WaitClass, WaitMechanism, WaitMechanismSummary, WaitQuery, WaitScope, WaitsReport,
-};
+use culprit_model::resources::Signal;
+use culprit_model::wait_categories::{WaitSampleCategory, category_info_in};
+use culprit_model::waits::WaitClass;
 
 /// A live sample retains the source's native category names, like live and captured wait rows.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
 #[ts(export)]
 pub struct WaitSample {
-    pub engine: crate::EngineId,
+    pub engine: culprit_model::EngineId,
     pub taken_at: String,
     pub seconds: f64,
     pub method: String,
@@ -53,7 +45,10 @@ where
 }
 
 impl WaitSample {
-    pub fn categories_in<'a>(&'a self, profile: &'a crate::Profile) -> impl Iterator<Item = WaitSampleCategory<'a>> {
+    pub fn categories_in<'a>(
+        &'a self,
+        profile: &'a culprit_model::Profile,
+    ) -> impl Iterator<Item = WaitSampleCategory<'a>> {
         self.categories.iter().map(move |category| {
             let duration_ms = category.measured_wait_ms();
             WaitSampleCategory {
@@ -69,7 +64,7 @@ impl WaitSample {
 /// Pressure signals from cheap counters, collected with every scan.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Default)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct Pressure {
     #[serde(flatten)]
     #[ts(flatten)]
@@ -80,7 +75,7 @@ pub struct Pressure {
 }
 
 /// Original measurements that cannot be reconstructed from normalized pressure values.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, culprit_model::EngineOwners)]
 pub struct PressureNative {
     /// Shared native point retained independently of optional-read admission or selected-database grading.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -116,7 +111,7 @@ pub struct PressureNative {
     /// does not establish pressure, a query owner or a cause. Source coverage retains partial reads.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub resource_counters: Option<Vec<crate::telemetry::NativeCounterSet>>,
+    pub resource_counters: Option<Vec<culprit_model::native_counters::NativeCounterSet>>,
 }
 impl std::ops::Deref for Pressure {
     type Target = culprit_model::resources::Pressure;
@@ -159,7 +154,8 @@ pub fn bind_wait_sample(read: culprit_model::waits::WaitSample) -> crate::WaitSa
 
 #[cfg(test)]
 mod tests {
-    use super::{QueryWaitCoverage, WaitClass, WaitStat};
+    use super::WaitStat;
+    use culprit_model::waits::{QueryWaitCoverage, WaitClass};
 
     fn query_with_waits() -> crate::QueryStat {
         serde_json::from_value(serde_json::json!({
@@ -208,7 +204,7 @@ mod tests {
     #[test]
     fn a_native_timer_is_observed_without_assuming_it_covers_every_lock_kind() {
         let mut query = query_with_waits();
-        query.spread = Some(crate::Spread { lock_ms: Some(0.0), ..Default::default() });
+        query.spread = Some(culprit_model::workload::Spread { lock_ms: Some(0.0), ..Default::default() });
         assert_eq!(query.observed_wait_ms(WaitClass::Lock), Some(0.0));
         assert_eq!(query.measured_wait_ms(WaitClass::Lock), None);
         assert_eq!(query.measured_wait_ms(WaitClass::Io), None);
@@ -276,7 +272,7 @@ mod tests {
         });
         query.waits_coverage =
             Some(QueryWaitCoverage { classes: vec![WaitClass::Io, WaitClass::Lock], complete: true });
-        query.spread = Some(crate::Spread { lock_ms: Some(15.0), ..Default::default() });
+        query.spread = Some(culprit_model::workload::Spread { lock_ms: Some(15.0), ..Default::default() });
         query.invalidate_wait_class(WaitClass::Lock);
         assert_eq!(query.observed_wait_ms(WaitClass::Lock), None);
         assert_eq!(query.measured_wait_ms(WaitClass::Lock), None);
@@ -307,12 +303,16 @@ mod tests {
                 WaitClass::Compilation,
                 WaitClass::Other,
             ] {
-                let (label, meaning) = crate::waits::category_info_in(class, fixture_owner.spec());
+                let (label, meaning) = culprit_model::wait_categories::category_info_in(class, fixture_owner.spec());
                 let key = class.key();
                 out.push(format!("{engine:?} {key}: {label} | {meaning}"));
                 // Its gist is the meaning's first sentence, word for word as a tile has always said it.
                 let first = meaning.find(". ").map_or(meaning.as_str(), |end| &meaning[..=end]);
-                assert_eq!(crate::waits::category_gist_in(class, fixture_owner.spec()), first, "{engine:?} {key}");
+                assert_eq!(
+                    culprit_model::wait_categories::category_gist_in(class, fixture_owner.spec()),
+                    first,
+                    "{engine:?} {key}"
+                );
             }
         }
         let got = out.join("\n");
@@ -407,7 +407,7 @@ EngineId("clickhouse") other: Everything else | ClickHouse reports query duratio
 
     #[test]
     fn engine_categories_share_keys() {
-        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
         assert_eq!(WaitClass::classify("Network"), WaitClass::Network);
         assert_eq!(WaitClass::classify("Tran Log IO"), WaitClass::Log);
         assert_eq!(WaitClass::classify("Log Rate Governor"), WaitClass::LogGovernance);
@@ -416,9 +416,9 @@ EngineId("clickhouse") other: Everything else | ClickHouse reports query duratio
         assert_eq!(WaitClass::classify("Table IO"), WaitClass::Rows);
         assert_eq!(WaitClass::classify("Idle"), WaitClass::Other);
         assert_eq!(
-            crate::waits::category_info_in(
+            culprit_model::wait_categories::category_info_in(
                 WaitClass::Network,
-                crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES).spec()
+                crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).spec()
             )
             .0,
             "Sending results"

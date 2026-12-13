@@ -1,13 +1,12 @@
 //! Host wire bindings for retained native events.
-pub use culprit_protocol::{DeadlockEvent, EventHistoryDescription};
 
 #[cfg(test)]
 mod tests {
-    use super::DeadlockEvent;
     use culprit_model::plan::{
         deadlock::{DeadlockPattern, DeadlockProcess},
         digest,
     };
+    use culprit_protocol::DeadlockEvent;
 
     #[test]
     fn scoped_deadlock_event_redaction_matches_saved_for_each_engine() {

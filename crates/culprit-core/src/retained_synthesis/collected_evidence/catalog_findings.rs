@@ -1,12 +1,14 @@
 //! Standalone database catalog, index, constraint, sequence, and statistics captures feed pure schema/maintenance
 //! checks without requiring a QueryHistory or StatementCounters capture.
 use super::{
-    AnalysisOrigin, AnalysisPolicy, CollectedAnalysisLimit, CollectedAnalysisLimitation, OriginalProjection, Result,
-    RetainedAccess, Roster, catalogs, finish_retained_report, invalid, limit,
+    AnalysisOrigin, AnalysisPolicy, OriginalProjection, Result, RetainedAccess, Roster, catalogs,
+    finish_retained_report, invalid, limit,
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::evidence::NativeProjection;
-use crate::{Capability, CatalogObjectRef, DerivedContextIssue, Report, locate_error, telemetry::*};
+use crate::{Report, telemetry::*};
+use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation};
+use culprit_model::{Capability, derived_diagnosis::DerivedContextIssue, finding::CatalogObjectRef, locate_error};
 use std::collections::BTreeMap;
 
 pub type CatalogProvenance = BTreeMap<CatalogObjectRef, Vec<(u16, usize)>>;
@@ -40,7 +42,7 @@ pub fn analyze_catalog_originals_in(
     originals: &[&dyn OriginalProjection<NativeProjection>],
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     roster: &Roster,
-    owner: crate::ResolvedEngine,
+    owner: culprit_model::ResolvedEngine,
 ) -> Result<RetainedCatalogAnalysis> {
     let source = primary.source();
     let database = source.target.database().ok_or_else(|| locate_error!(invalid()))?.clone();
@@ -69,7 +71,7 @@ pub fn analyze_catalog_originals_in(
     let policy = AnalysisPolicy {
         analysis_key: &analysis_key,
         pipeline,
-        origin: crate::AnalysisOrigin::RetainedInput,
+        origin: culprit_model::analysis_provenance::AnalysisOrigin::RetainedInput,
         catalogs: &empty_catalogs,
     };
     let mut snapshot = super::snapshot(primary, database, None, !primary.is_read_complete(), &policy, engine)?;

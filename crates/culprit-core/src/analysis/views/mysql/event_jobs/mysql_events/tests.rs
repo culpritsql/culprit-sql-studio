@@ -33,11 +33,17 @@ fn read() -> MysqlEventsSnapshot {
     );
     MysqlEventsSnapshot {
         context: NativeReadContext {
-            target: crate::DatabaseIdentity::server(crate::engine_ids::MYSQL, "shop", "fixture.invalid", 3306, None)
-                .into(),
+            target: culprit_model::identity::DatabaseIdentity::server(
+                culprit_portable_roster::engine_ids::MYSQL,
+                "shop",
+                "fixture.invalid",
+                3306,
+                None,
+            )
+            .into(),
             partition: SourcePartition::InstanceLocal {
                 member: Some(SharedResourceIdentity {
-                    engine: crate::engine_ids::MYSQL,
+                    engine: culprit_portable_roster::engine_ids::MYSQL,
                     kind: SharedResourceKind::Instance,
                     namespace: NativeIdentity::new("mysql-server")
                         .qualified("server_uuid", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
@@ -68,7 +74,7 @@ fn report(snapshot: MysqlEventsSnapshot) -> JobsReport {
             snapshot: Box::new(snapshot),
             read_complete: true,
         }),
-        crate::analysis::test_access(&crate::engine_ids::MYSQL),
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MYSQL),
         &culprit_portable_roster::builtin_roster(),
     )
     .unwrap()
@@ -107,7 +113,7 @@ fn partial_visibility_and_missing_original_body_never_become_empty_success() {
             snapshot: Box::new(read),
             read_complete: false,
         }),
-        crate::analysis::test_access(&crate::engine_ids::MYSQL),
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MYSQL),
         &culprit_portable_roster::builtin_roster(),
     )
     .unwrap();
@@ -132,9 +138,9 @@ fn permission_unsupported_and_known_empty_share_no_generic_failure_or_health_ver
             StateSourceCoverage::unavailable(
                 MYSQL_SCHEDULED_EVENTS_SOURCE.into(),
                 if layout == MysqlEventCatalogLayout::PermissionDenied {
-                    crate::ErrorCode::PermissionDenied
+                    culprit_model::error::ErrorCode::PermissionDenied
                 } else {
-                    crate::ErrorCode::Unsupported
+                    culprit_model::error::ErrorCode::Unsupported
                 },
                 None,
             )
@@ -176,22 +182,25 @@ fn shared_section_preserves_the_native_wording_and_source_without_inventing_a_ru
     let read = read();
     let target = read.context.target.database().unwrap().clone();
     let key = read.observations[0].key.clone();
-    let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::MYSQL);
+    let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MYSQL);
     snapshot.server.database = target.database.clone();
     snapshot.bind_identity(target);
     snapshot.set_jobs_fact(Some(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::ScheduledEvents {
         snapshot: Box::new(read),
         read_complete: true,
     })));
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MYSQL]).unwrap();
-    let owner = roster.require(&crate::engine_ids::MYSQL).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap();
     let report = crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
     let native = &report.sections.job_history().unwrap().entries[0].row;
     let section = report.sections.jobs().unwrap();
     let [published] = section.rows.as_slice() else { panic!("expected the observed scheduled event") };
     assert_eq!(published.entry, native.entry);
-    assert_eq!(published.entry.title.source(), Some(&crate::message!("view.mysql_events.event.title")));
-    assert_eq!(published.entry.investigation[0].source(), Some(&crate::message!("view.mysql_events.investigate")));
+    assert_eq!(published.entry.title.source(), Some(&culprit_model::message!("view.mysql_events.event.title")));
+    assert_eq!(
+        published.entry.investigation[0].source(),
+        Some(&culprit_model::message!("view.mysql_events.investigate"))
+    );
     assert_eq!(published.source.as_str(), MYSQL_SCHEDULED_EVENTS_SOURCE);
     assert_eq!(published.observation_key, key);
     assert_eq!((published.state, published.occurred_at.as_ref()), (None, None));
@@ -203,7 +212,7 @@ fn shared_section_preserves_the_native_wording_and_source_without_inventing_a_ru
 #[test]
 fn mysql_job_projection_requires_the_source_owner() {
     let source = read();
-    let access = crate::analysis::test_access(&crate::engine_ids::POSTGRES);
+    let access = crate::analysis::test_access(&culprit_portable_roster::engine_ids::POSTGRES);
     let error = access.require_owner(source.context.target.engine()).unwrap_err();
     let executions = report(source.clone()).executions;
     let projected = explain(

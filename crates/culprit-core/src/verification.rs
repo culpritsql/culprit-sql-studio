@@ -5,12 +5,12 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::finding::{Finding, Report};
-use crate::{format, t};
+use culprit_model::{format, t};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum VerifyStatus {
     /// In the earlier scan, gone from the new one, and the check ran.
     Fixed,
@@ -24,7 +24,7 @@ pub enum VerifyStatus {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct VerifiedFinding {
     pub id: String,
     pub title: String,
@@ -39,7 +39,7 @@ pub struct VerifiedFinding {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct Verification {
     pub connection: String,
     /// Exact saved inputs, when they have report IDs. Clients must not substitute a newer cache entry.
@@ -71,7 +71,7 @@ pub fn compare_reports(before: &Report, after: &Report, ids: &[String]) -> Verif
         let query_evidence = was
             .as_ref()
             .or(now.as_ref())
-            .is_some_and(|f| !f.queries.is_empty() || f.subject.kind == crate::SubjectKind::Query);
+            .is_some_and(|f| !f.queries.is_empty() || f.subject.kind == culprit_model::finding::SubjectKind::Query);
         let incompatible = identity.reason().or_else(|| {
             (query_evidence && before.snapshot.workload.is_some() && after.snapshot.workload.is_some())
                 .then(|| measurement.reason())
@@ -117,7 +117,7 @@ pub fn compare_reports(before: &Report, after: &Report, ids: &[String]) -> Verif
                     )),
                 }
             }
-            (Some(was), None) if was.verification_basis == crate::VerificationBasis::CounterChange => VerifiedFinding {
+            (Some(was), None) if was.verification_basis == culprit_model::finding::VerificationBasis::CounterChange => VerifiedFinding {
                 id: id.clone(), title: was.title.clone(), status: VerifyStatus::Unknown,
                 before: Some(was.impact.label.clone()), after: None,
                 note: Some(t!("model.verify.cumulative_counters")),
@@ -171,7 +171,7 @@ pub fn compare_reports(before: &Report, after: &Report, ids: &[String]) -> Verif
         .filter(|f| {
             identity.allows_comparison()
                 && (measurement.allows_comparison()
-                    || (f.queries.is_empty() && f.subject.kind != crate::SubjectKind::Query))
+                    || (f.queries.is_empty() && f.subject.kind != culprit_model::finding::SubjectKind::Query))
                 && f.is_actionable()
                 && !before.findings.iter().any(|b| b.id == f.id)
                 && !targets.iter().any(|id| id == f.id.as_str())
@@ -200,7 +200,7 @@ pub fn compare_reports(before: &Report, after: &Report, ids: &[String]) -> Verif
 fn still_present_note(was: &Finding, now: &Finding, after: &Report) -> Option<String> {
     if !now.is_actionable() {
         let kind = match now.actionability {
-            crate::Actionability::History => "history",
+            culprit_model::finding::Actionability::History => "history",
             _ => "information",
         };
         return Some(t!("model.verify.retained_as_context", kind = kind));
@@ -249,24 +249,27 @@ mod counter_verification_tests {
     use super::{Report, VerifiedFinding, VerifyStatus, compare_reports, still_present_note, summary};
     #[test]
     fn losing_counters_never_proves_a_fix_on_any_provider() {
-        for engine in
-            [crate::engine_ids::MSSQL, crate::engine_ids::POSTGRES, crate::engine_ids::MYSQL, crate::engine_ids::SQLITE]
-        {
+        for engine in [
+            culprit_portable_roster::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::POSTGRES,
+            culprit_portable_roster::engine_ids::MYSQL,
+            culprit_portable_roster::engine_ids::SQLITE,
+        ] {
             let mut before: Report =
                 serde_json::from_str(include_str!("../../../fixtures/mssql-demo.report.json")).unwrap();
             before.snapshot.server.engine = engine.clone();
             before.snapshot.identity.as_mut().unwrap().engine = engine.clone();
             before.findings.truncate(1);
-            before.findings[0].verification_basis = crate::VerificationBasis::CounterChange;
+            before.findings[0].verification_basis = culprit_model::finding::VerificationBasis::CounterChange;
             let mut after = before.clone();
             after.findings.clear();
             let result = compare_reports(&before, &after, &[]);
             assert_eq!(result.findings[0].status, VerifyStatus::Unknown, "{engine:?}");
             // A schema change with normal rescan evidence can still be confirmed gone.
-            before.findings[0].verification_basis = crate::VerificationBasis::Rescan;
+            before.findings[0].verification_basis = culprit_model::finding::VerificationBasis::Rescan;
             let check = before.findings[0].check.as_str();
             let assessment = after.assessments.iter_mut().find(|a| a.check == check).unwrap();
-            assessment.status = crate::CheckStatus::Assessed;
+            assessment.status = culprit_model::check_evidence::CheckStatus::Assessed;
             assessment.reason = None;
             assert_eq!(compare_reports(&before, &after, &[]).findings[0].status, VerifyStatus::Fixed);
         }
@@ -278,13 +281,15 @@ mod counter_verification_tests {
             serde_json::from_str(include_str!("../../../fixtures/mssql-demo.report.json")).unwrap();
         before.findings.truncate(1);
         let finding = &mut before.findings[0];
-        finding.verification_basis = crate::VerificationBasis::Rescan;
+        finding.verification_basis = culprit_model::finding::VerificationBasis::Rescan;
         let check = finding.check.to_string();
         let mut after = before.clone();
         after.findings.clear();
-        for status in
-            [crate::CheckStatus::Unavailable, crate::CheckStatus::InsufficientEvidence, crate::CheckStatus::Findings]
-        {
+        for status in [
+            culprit_model::check_evidence::CheckStatus::Unavailable,
+            culprit_model::check_evidence::CheckStatus::InsufficientEvidence,
+            culprit_model::check_evidence::CheckStatus::Findings,
+        ] {
             let assessment = after.assessments.iter_mut().find(|a| a.check == check).unwrap();
             assessment.status = status;
             assessment.reason = Some("Only part of the required source was collected.".into());
@@ -295,10 +300,10 @@ mod counter_verification_tests {
         after.assessments.retain(|a| a.check != check);
         assert_eq!(compare_reports(&before, &after, &[]).findings[0].status, VerifyStatus::Unknown);
         // Positive evidence of inapplicability (e.g. the last foreign key was dropped) can establish absence.
-        after.assessments.push(crate::CheckAssessment {
+        after.assessments.push(culprit_model::check_evidence::CheckAssessment {
             check,
             title: String::new(),
-            status: crate::CheckStatus::NotApplicable,
+            status: culprit_model::check_evidence::CheckStatus::NotApplicable,
             reason: Some("The complete catalog contains no such objects.".into()),
             assessed_queries: Vec::new(),
         });
@@ -342,7 +347,9 @@ mod counter_verification_tests {
         now.impact.score = was.impact.score * 0.2;
         now.impact.label = "1% of DB time".into();
         out.push(still_present_note(&was, &now, &before).unwrap_or_default());
-        for actionability in [crate::Actionability::History, crate::Actionability::Information] {
+        for actionability in
+            [culprit_model::finding::Actionability::History, culprit_model::finding::Actionability::Information]
+        {
             now.actionability = actionability;
             out.push(still_present_note(&was, &now, &before).unwrap_or_default());
         }

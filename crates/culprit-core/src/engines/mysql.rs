@@ -1,10 +1,10 @@
 //! MySQL and MariaDB, told apart by the server's product where they differ.
 
 use super::{
-    ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, NativeEngineSpec, OperationalDashboard,
-    SettingChange, key,
+    ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, NativeEngineSpec, OperationalDashboard, key,
 };
 use crate::retained_synthesis::collected_evidence::catalogs;
+use culprit_model::SettingChange;
 
 #[cfg(test)]
 mod connection_outcome_tests;
@@ -12,7 +12,7 @@ mod connection_outcome_tests;
 pub(super) struct Mysql;
 
 const ARCHIVE_PLACEHOLDERS: &[&str] = &{
-    const SOURCES: &[crate::Source] = culprit_mysql_knowledge::reads::sources::ALL;
+    const SOURCES: &[culprit_model::coverage::Source] = culprit_mysql_knowledge::reads::sources::ALL;
     const OWNED_COUNT: usize = SOURCES.len() - 1;
     let mut owned = [""; OWNED_COUNT];
     let mut next = 0;
@@ -60,9 +60,9 @@ pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnaly
         non_config_settings: &["performance_schema_digest_lost"],
         short_plan_rule_labels: culprit_mysql_knowledge::plan_labels::SHORT_PLAN_RULE_LABELS,
         connection_detail_signals: &[
-            crate::signal_id::SESSION_LENGTH,
-            crate::signal_id::THREAD_CACHE_MISSES,
-            crate::signal_id::SESSIONS_ABANDONED,
+            culprit_model::resources::signal_id::SESSION_LENGTH,
+            culprit_model::resources::signal_id::THREAD_CACHE_MISSES,
+            culprit_model::resources::signal_id::SESSIONS_ABANDONED,
         ],
     };
 
@@ -83,8 +83,8 @@ impl NativeEngineSpec for Mysql {
         source == culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE
     }
 
-    fn replica_statuses(&self, role: crate::ReplicaRole) -> super::ReplicaStatuses {
-        if role == crate::ReplicaRole::ThisServer {
+    fn replica_statuses(&self, role: culprit_model::resources::ReplicaRole) -> super::ReplicaStatuses {
+        if role == culprit_model::resources::ReplicaRole::ThisServer {
             super::ReplicaStatuses { states: &["No", "Connecting"], ..Default::default() }
         } else {
             super::ReplicaStatuses::default()
@@ -131,8 +131,8 @@ impl NativeEngineSpec for Mysql {
     fn prepared_owner_checks<'a>(
         &self,
         source: crate::ResolvedSnapshot<'a>,
-        base: &'a crate::SnapshotBase,
-    ) -> crate::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
+        base: &'a culprit_model::SnapshotBase,
+    ) -> culprit_model::error::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
         use crate::analysis::checks::mysql::{cluster_health, missing_histogram, row_lock_waits};
         Ok(vec![
             Box::new(cluster_health::bind(source, base)),
@@ -152,9 +152,9 @@ impl NativeEngineSpec for Mysql {
     fn configuration_check<'s>(
         &self,
         snapshot: &'s crate::SnapshotDraft,
-        access: crate::EngineAccess,
-        _plans: crate::CheckPlans<'_>,
-    ) -> crate::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
+        access: culprit_model::engine_access::EngineAccess,
+        _plans: culprit_model::engine_access::CheckPlans<'_>,
+    ) -> culprit_model::error::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
         access.require_owner(&snapshot.server.engine)?;
         access.require_owner(culprit_mysql_knowledge::ID)?;
         Ok(Some(Box::new(culprit_mysql_knowledge::checks::ConfigDiagnosis)))
@@ -164,7 +164,7 @@ impl NativeEngineSpec for Mysql {
         culprit_mysql_knowledge::settings::recognizes_public_setting(scope, name)
     }
 
-    fn record_profile(&self) -> Option<&'static super::Profile> {
+    fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
         Some(&culprit_mysql_portable::PROFILE)
     }
 
@@ -202,8 +202,8 @@ impl NativeEngineSpec for Mysql {
     fn commit_counter_kind(
         &self,
         source: &str,
-        _set: &crate::telemetry::NativeCounterSet,
-        counter: &crate::telemetry::NativeCounterSample,
+        _set: &culprit_model::native_counters::NativeCounterSet,
+        counter: &culprit_model::native_counters::NativeCounterSample,
     ) -> Option<crate::CommitPipelineCounterKind> {
         culprit_mysql_knowledge::operations::redo_counter(source, counter).map(|meaning| {
             use crate::CommitPipelineCounterKind as Kind;
@@ -226,15 +226,15 @@ impl NativeEngineSpec for Mysql {
         MissingWaitEvidence::InstrumentedWaits
     }
 
-    fn native_wait_class(&self, native_type: &str) -> Option<crate::telemetry::WaitClass> {
+    fn native_wait_class(&self, native_type: &str) -> Option<culprit_model::waits::WaitClass> {
         culprit_mysql_knowledge::activity::wait_instrument(native_type).map(|(class, _)| class)
     }
 
     fn connection_outcome_profile(
         &self,
         source: &str,
-        counters: &crate::telemetry::NativeCounterSet,
-    ) -> Option<crate::ConnectionOutcomeProfile> {
+        counters: &culprit_model::native_counters::NativeCounterSet,
+    ) -> Option<culprit_model::resources::ConnectionOutcomeProfile> {
         culprit_mysql_knowledge::operations::connection_outcome_profile(source, counters)
     }
 
@@ -256,7 +256,7 @@ impl NativeEngineSpec for Mysql {
     fn wait_report_notes(
         &self,
         snapshot: &crate::SnapshotDraft,
-        _scope: crate::WaitScope,
+        _scope: culprit_model::waits::WaitScope,
         _io_timing_change: Option<&SettingChange>,
     ) -> Vec<String> {
         culprit_mysql_knowledge::checks::wait_report_notes(&snapshot.server)

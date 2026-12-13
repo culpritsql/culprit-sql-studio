@@ -2,8 +2,8 @@ use super::{
     Snapshot, compared_to, counters_may_be_reset, duplicate_index, filter_equalities, filtered_scan, fits_index_filter,
     same_literal, unindexed_fk, unused_index, watched_long_enough, widen_fix, widen_index, write_cost, write_cost_of,
 };
-use crate::NodeKind;
 use crate::engines::ExistingIndexAdvice as Widening;
+use culprit_model::plan::NodeKind;
 mod usage_scope;
 
 #[test]
@@ -60,7 +60,10 @@ fn hiding_filter_literals_preserves_equality_and_statement_coverage() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::analysis::checks::indexes::redundant_indexes_in(snapshot, crate::EngineAccess::admitted(owner))
+            crate::analysis::checks::indexes::redundant_indexes_in(
+                snapshot,
+                culprit_model::engine_access::EngineAccess::admitted(owner),
+            )
         }
         .len(),
         {
@@ -68,7 +71,10 @@ fn hiding_filter_literals_preserves_equality_and_statement_coverage() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::analysis::checks::indexes::redundant_indexes_in(snapshot, crate::EngineAccess::admitted(owner))
+            crate::analysis::checks::indexes::redundant_indexes_in(
+                snapshot,
+                culprit_model::engine_access::EngineAccess::admitted(owner),
+            )
         }
         .len()
     );
@@ -208,13 +214,13 @@ fn foreign_key_column_type_mismatch_is_flagged_without_false_positives_on_aliase
         .find(|f| f.id.starts_with("unindexed-fk:") && !f.id.contains("type-mismatch:") && !f.id.contains("uuid-text:"))
         .expect("unindexed fk finding");
     assert!(cascade_fk.summary.contains("ON DELETE CASCADE"), "{}", cascade_fk.summary);
-    assert_eq!(cascade_fk.facts.index_advice, Some(crate::IndexAdviceRole::Add));
+    assert_eq!(cascade_fk.facts.index_advice, Some(culprit_model::finding::IndexAdviceRole::Add));
 
     // UUID stored as varchar(36) on an indexed column of a large table is flagged.
     let tbl_schema = s.tables[0].schema.clone();
     let tbl_name = s.tables[0].name.clone();
     s.tables[0].rows = Some(250_000.0);
-    s.columns.push(crate::ColumnInfo {
+    s.columns.push(culprit_model::catalog::ColumnInfo {
         schema: tbl_schema.clone(),
         table: tbl_name.clone(),
         name: "external_uuid".into(),
@@ -307,7 +313,7 @@ fn yugabyte_absence_needs_historical_member_coverage_and_native_reset_dates() {
     s.server.started_at = Some("2026-01-01T00:00:00Z".into());
     assert!(unused_index(&s).is_empty(), "an old coordinator does not date index usage");
     let usage = s.sources.iter_mut().find(|o| o.source == crate::source_id::DOCDB_INDEX_USAGE).unwrap();
-    usage.state = crate::SourceState::Collected;
+    usage.state = culprit_model::coverage::SourceState::Collected;
     usage.reason = None;
     s.set_index_usage_scope(Some(crate::operations::IndexUsageScope::ObservedMembers));
     assert!(unused_index(&s).is_empty(), "complete totals with unknown reset dates cannot establish a week");
@@ -321,7 +327,7 @@ fn yugabyte_absence_needs_historical_member_coverage_and_native_reset_dates() {
         "independent epochs do not supply a common rate denominator"
     );
     s.sources.iter_mut().find(|o| o.source == crate::source_id::DOCDB_INDEX_USAGE).unwrap().state =
-        crate::SourceState::Partial;
+        culprit_model::coverage::SourceState::Partial;
     assert!(unused_index(&s).is_empty(), "a skipped node can contain the missing reads");
 }
 
@@ -341,14 +347,14 @@ fn widening_bringing_back_and_write_costs_say_what_they_said() {
     };
     let mut out = Vec::new();
     let mut clickhouse = base.clone();
-    clickhouse.server.engine = crate::engine_ids::CLICKHOUSE;
+    clickhouse.server.engine = culprit_portable_roster::engine_ids::CLICKHOUSE;
     assert!(matches!(widen_index(&clickhouse, &plain, &cols(&["created_at"])), Widening::Refused(_)));
     for engine in [
-        crate::engine_ids::MSSQL,
-        crate::engine_ids::POSTGRES,
-        crate::engine_ids::YUGABYTE,
-        crate::engine_ids::MYSQL,
-        crate::engine_ids::SQLITE,
+        culprit_portable_roster::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::POSTGRES,
+        culprit_portable_roster::engine_ids::YUGABYTE,
+        culprit_portable_roster::engine_ids::MYSQL,
+        culprit_portable_roster::engine_ids::SQLITE,
     ] {
         for version in ["16.0", "11.4", "MariaDB"] {
             let mut s = base.clone();
@@ -586,7 +592,7 @@ reset none: Some("shop.orders had no writes in what its counters cover, which ma
 
 #[test]
 fn foreign_key_text_aliases_keep_their_engine_specific_compatibility() {
-    let sample = crate::analysis::waits::snapshot_with(crate::engine_ids::POSTGRES);
+    let sample = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     let fk = sample.foreign_keys[0].clone();
     let column = |schema: &str, table: &str, name: &str| {
         sample
@@ -600,9 +606,11 @@ fn foreign_key_text_aliases_keep_their_engine_specific_compatibility() {
     child.data_type = "citext".into();
     let mut parent = column(&fk.ref_schema, &fk.ref_table, &fk.ref_columns[0]);
     parent.data_type = "varchar(80)".into();
-    for (engine, mismatched) in
-        [(crate::engine_ids::POSTGRES, false), (crate::engine_ids::YUGABYTE, false), (crate::engine_ids::MSSQL, true)]
-    {
+    for (engine, mismatched) in [
+        (culprit_portable_roster::engine_ids::POSTGRES, false),
+        (culprit_portable_roster::engine_ids::YUGABYTE, false),
+        (culprit_portable_roster::engine_ids::MSSQL, true),
+    ] {
         let mut snapshot = crate::analysis::waits::snapshot_with(engine.clone());
         snapshot.foreign_keys = vec![fk.clone()];
         snapshot.columns = vec![child.clone(), parent.clone()];

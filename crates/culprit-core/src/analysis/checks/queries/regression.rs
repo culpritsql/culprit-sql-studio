@@ -1,9 +1,10 @@
 //! Bind the portable timeline-regression diagnosis to Core's registered check slot.
 
-use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
+use crate::analysis::evidence::Requirement as Evidence;
 use crate::analysis::support::query_handle_of;
 use crate::{Finding, PlanVariant};
 use culprit_check_kit::Scan;
+use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_checks::regression::{PlanVariantTiming, RegressionDiagnosis};
 use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::{Result, t};
@@ -27,7 +28,7 @@ impl PlanVariantTiming for PlanVariant {
 
 pub fn regression_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: crate::CheckId::parse("regression").expect("declared check ID"),
+        id: culprit_model::CheckId::parse("regression").expect("declared check ID"),
         title: t!("check.regression.info.title"),
         category: Category::Queries,
         engines: engines.where_supported(|s| s.query_plans_or_regression),
@@ -46,9 +47,9 @@ fn portable_query_handle(q: &culprit_model::workload::QueryStat) -> String {
     query_handle_of(q).words()
 }
 
-pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &crate::SnapshotBase) -> RegressionDiagnosis {
+pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &culprit_model::SnapshotBase) -> RegressionDiagnosis {
     RegressionDiagnosis::bind(
-        crate::CheckId::parse("regression").expect("declared check ID"),
+        culprit_model::CheckId::parse("regression").expect("declared check ID"),
         crate::analysis::portable::application_queries(source, base),
         portable_query_handle,
     )

@@ -33,7 +33,7 @@ fn predates(before: &str, after: &str) -> bool {
 }
 
 /// Hours a growth baseline must be behind the scan: under that, a size difference is noise turned into a rate.
-const GROWTH_MIN_HOURS: f64 = crate::PER_DAY_MIN_HOURS;
+const GROWTH_MIN_HOURS: f64 = culprit_model::workload::PER_DAY_MIN_HOURS;
 /// Scans read, newest first, looking for one old enough of the same database.
 const GROWTH_CANDIDATES: usize = 5;
 
@@ -63,7 +63,7 @@ pub fn apply_operations(
     if !operations::has_baseline_inputs(snapshot) {
         return;
     }
-    let minutes = snapshot.options.as_ref().map_or(crate::MINUTES_PER_DAY, |o| o.window_in_minutes());
+    let minutes = snapshot.options.as_ref().map_or(culprit_model::window::MINUTES_PER_DAY, |o| o.window_in_minutes());
     let Some(window) = CounterWindow::new(&snapshot.taken_at, minutes) else { return };
     let immediate = immediate
         .filter(|p| p.id != snapshot.id && p.same_database(snapshot))

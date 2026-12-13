@@ -1,7 +1,12 @@
 //! One controlled plugin check serves both authenticated intake adapters.
+
 use super::*;
 use culprit_core::SnapshotDraft;
 use culprit_model::finding::Finding as PortableFinding;
+use culprit_model::{
+    Severity,
+    finding::{Actionability, Category, CheckInfo, Confidence, Impact, Subject, SubjectKind, VerificationBasis},
+};
 
 const CAPTURE_CHECK: &str = "controlled-capture";
 
@@ -11,7 +16,7 @@ pub(super) struct CaptureFinding {
 impl Check for CaptureFinding {
     fn info_in(&self, engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
-            id: culprit_core::CheckId::parse(CAPTURE_CHECK).expect("declared check ID"),
+            id: culprit_model::CheckId::parse(CAPTURE_CHECK).expect("declared check ID"),
             title: "Controlled capture".into(),
             category: Category::Queries,
             engines: engines.where_supported(|_| true),
@@ -22,14 +27,14 @@ impl Check for CaptureFinding {
     fn run_in(
         &self,
         _: &SnapshotDraft,
-        _engine: culprit_core::EngineAccess,
-        _plans: culprit_core::CheckPlans<'_>,
+        _engine: culprit_model::engine_access::EngineAccess,
+        _plans: culprit_model::engine_access::CheckPlans<'_>,
     ) -> Vec<Finding> {
-        let check = culprit_core::CheckId::parse(CAPTURE_CHECK).expect("declared check ID");
+        let check = culprit_model::CheckId::parse(CAPTURE_CHECK).expect("declared check ID");
         (0..if self.many { 150 } else { 1 })
             .map(|number| Finding {
                 base: PortableFinding {
-                    id: culprit_core::FindingId::new(&check, &number.to_string()).expect("fixture finding ID"),
+                    id: culprit_model::FindingId::new(&check, &number.to_string()).expect("fixture finding ID"),
                     check: check.clone(),
                     category: Category::Queries,
                     severity: Severity::Low,

@@ -20,7 +20,7 @@ fn answer() -> TemporaryResourceAnswer {
     selected.native_key = NativeRecordIdentity::Operational { source: "task space".into(), key: "task".into() };
     let partition = SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
-            engine: crate::engine_ids::MSSQL,
+            engine: culprit_portable_roster::engine_ids::MSSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("private-namespace"),
             native: NativeIdentity::new("private-member"),
@@ -28,8 +28,8 @@ fn answer() -> TemporaryResourceAnswer {
         epoch: Some("private-db-process-epoch".into()),
     };
     let basis_context = NativeReadContext {
-        target: crate::DatabaseIdentity::server(
-            crate::engine_ids::MSSQL,
+        target: culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
             "private-database",
             "private-host",
             1433,

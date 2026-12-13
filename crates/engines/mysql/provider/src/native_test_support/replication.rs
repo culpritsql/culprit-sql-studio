@@ -196,9 +196,8 @@ impl NativeClock {
     }
 }
 
-#[async_trait::async_trait]
 impl QueryRead for ShowRows<'_> {
-    async fn read(&mut self, sql: &str, parameters: Vec<mysql_async::Value>, row_limit: usize) -> Result<Vec<Rec>> {
+    async fn read(&mut self, sql: &str, parameters: Vec<crate::rows::Value>, row_limit: usize) -> Result<Vec<Rec>> {
         let rows = self.reader.read(sql, parameters, row_limit).await?;
         self.native = rows
             .iter()

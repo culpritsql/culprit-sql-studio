@@ -13,7 +13,7 @@ use culprit_protocol::{CollectionTarget, SourcePartition};
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 #[engine_owners(owner = Self::admission_owner)]
 pub enum ProviderIncidentSource {
     PostgresDatabase,
@@ -34,7 +34,7 @@ pub enum ProviderIncidentSource {
     TimescaleJobs,
 }
 impl ProviderIncidentSource {
-    pub(super) fn admission_owner(&self) -> Option<crate::EngineId> {
+    pub(super) fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         match self {
             Self::PostgresDatabase
             | Self::PostgresSequences
@@ -133,7 +133,7 @@ impl ProviderIncidentSource {
             }
             _ => None,
         };
-        let database_on_instance = |engine: crate::EngineId| {
+        let database_on_instance = |engine: culprit_model::EngineId| {
             database(engine.clone()) && instance.is_some_and(|member| member.engine == engine)
         };
         let shared_instance = |engine| matches!(target, CollectionTarget::Shared(resource) if Some(resource) == instance && resource.engine == engine);

@@ -4,14 +4,14 @@ use super::{
     ObjectDefinitionRecord, SnapshotDataset, SourceState, TelemetryRecord, cached_definition, cached_payload_plan,
     cached_payload_sql, hydration_native_inputs, qualified_source,
 };
-use culprit_core::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
 use culprit_core::telemetry::MssqlCurrentTypeSchemaStatus;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::{
-    MssqlCatalogIndexColumn, MssqlCurrentTableType, MssqlCurrentTypeColumn, MssqlCurrentTypeIndex,
-    MssqlCurrentTypeModule, MssqlCurrentTypeParameter, MssqlCurrentTypeSchema, MssqlObjectIdentity,
-    MssqlRelationalInputBinding,
+    MssqlCurrentTableType, MssqlCurrentTypeColumn, MssqlCurrentTypeIndex, MssqlCurrentTypeModule,
+    MssqlCurrentTypeParameter, MssqlCurrentTypeSchema, MssqlRelationalInputBinding,
 };
+use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
+use culprit_mssql_portable::plan::{MssqlCatalogIndexColumn, MssqlObjectIdentity};
 
 pub fn object_definition_bound_join_evidence() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
     let [_, (sql, raw_xml)] = hydration_native_inputs();

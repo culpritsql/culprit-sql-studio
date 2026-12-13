@@ -2,19 +2,23 @@
 mod session_authority;
 pub(crate) mod support;
 
-use culprit_core::engine_ids;
+use culprit_portable_roster::engine_ids;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
 use async_trait::async_trait;
-use culprit_core::{
-    AuthKind, ConnectionSpec, Environment, Error, ErrorCode, ErrorDetail, ExplainMode, LiveState, Plan, Provider,
-    Result, ResultSet, ServerInfo, SessionAction, SessionActionOutcome, SessionActionRequest, SessionActionTarget,
-    SnapshotOptions,
-    telemetry::{CollectionStop, SourceShutdown},
+use culprit_core::{LiveState, Provider, SessionActionRequest};
+use culprit_model::{
+    AuthKind, Environment, ServerInfo, SessionAction,
+    error::{Error, ErrorCode, ErrorDetail, Result},
+    error_detail::CollectionStop,
+    interactive::{ExplainMode, ResultSet},
+    snapshot_options::SnapshotOptions,
 };
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_protocol::{SessionActionOutcome, SessionActionTarget, SourceShutdown, connection::ConnectionSpec};
 use culprit_workspace::{NewConnection, ProviderRegistration, Workspace};
 
 struct State {
@@ -55,7 +59,7 @@ impl Default for State {
 struct NativeAction(Arc<State>);
 #[async_trait]
 impl Provider for NativeAction {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
     fn source_shutdown(&self) -> SourceShutdown {
@@ -162,7 +166,7 @@ async fn request(workspace: &Workspace, action: SessionAction) -> SessionActionR
         .action_request_in("42", action, crate::fixture_admission::fixture_roster())
         .unwrap()
 }
-async fn debt(workspace: &Workspace) -> culprit_core::telemetry::CollectionAdmissionStatus {
+async fn debt(workspace: &Workspace) -> culprit_protocol::CollectionAdmissionStatus {
     workspace.collection_admission_status().await.unwrap()
 }
 
@@ -304,11 +308,11 @@ async fn changed_native_source_session_request_or_statement_cannot_be_replaced_b
                 3 => current.context.database_writable = Some(false),
                 4 => {
                     current.context.partition =
-                        culprit_core::telemetry::SourcePartition::InstanceLocal { member: None, epoch: None }
+                        culprit_protocol::SourcePartition::InstanceLocal { member: None, epoch: None }
                 }
                 _ => {
                     current.context.target =
-                        culprit_core::telemetry::CollectionTarget::Database(culprit_core::DatabaseIdentity::server(
+                        culprit_protocol::CollectionTarget::Database(culprit_model::identity::DatabaseIdentity::server(
                             engine_ids::POSTGRES,
                             "other",
                             "other.fixture.invalid",

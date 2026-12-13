@@ -1,9 +1,15 @@
 use super::fixture::Fixture;
-use culprit_core::{SourceOutcome, SourceState, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
+use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::i18n::ReportText;
+use culprit_model::{
+    CaptureIdentity,
+    plan::{DefinitionPayload, REDACTION_VERSION, digest},
+};
+use culprit_protocol::{SourcePartition, TelemetryStream};
 use culprit_workspace::capture_fixtures::page_writers::PageWriterCase;
 use culprit_workspace::capture_fixtures::page_writers::page_writer_evidence;
 use culprit_workspace::collected_resources;
@@ -41,13 +47,13 @@ async fn original_writer_replay_keeps_end_leaf_insert_candidates_separate_from_l
         assert_eq!(
             result.report.entries[0]
                 .explanation
-                .contains(&culprit_core::t!("view.page_writers.insert_hotspot.candidate")),
+                .contains(&culprit_model::t!("view.page_writers.insert_hotspot.candidate")),
             terminal
         );
         assert!(
             !result.report.entries[1]
                 .explanation
-                .contains(&culprit_core::t!("view.page_writers.insert_hotspot.candidate"))
+                .contains(&culprit_model::t!("view.page_writers.insert_hotspot.candidate"))
         );
         assert_eq!(result.report.entries[1].relation, PageWriterRelation::ReadOnlyPlan);
         assert_eq!(focus.target.header.next_file_id, Some(0));
@@ -55,17 +61,17 @@ async fn original_writer_replay_keeps_end_leaf_insert_candidates_separate_from_l
         if terminal {
             assert_eq!(
                 result.report.entries[0].investigation,
-                culprit_core::t!("view.page_writers.insert_hotspot.investigate")
+                culprit_model::t!("view.page_writers.insert_hotspot.investigate")
             );
             assert!(
                 result.report.entries[0]
                     .explanation
-                    .contains(&culprit_core::t!("view.page_writers.insert_hotspot.identity"))
+                    .contains(&culprit_model::t!("view.page_writers.insert_hotspot.identity"))
             );
         } else {
             assert_eq!(
                 result.report.entries[0].investigation,
-                culprit_core::t!("view.page_writers.investigate.target")
+                culprit_model::t!("view.page_writers.investigate.target")
             );
         }
         let content = writer_content(&result.report);
@@ -81,7 +87,7 @@ async fn authenticated_writer_rosters_replay_the_same_native_access_relationship
         let context = source.snapshot_read_context().unwrap();
         let coverage = &source.observation.snapshot().unwrap().sources[0];
         let outcome = SourceOutcome {
-            source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),
+            source: culprit_model::SourceId::parse(&coverage.source).expect("a valid source identifier"),
             state: coverage.state,
             reason: None,
         };
@@ -90,7 +96,7 @@ async fn authenticated_writer_rosters_replay_the_same_native_access_relationship
             &context,
             Some(native),
             Some(&outcome),
-            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
         )
         .unwrap();
         let fixture = Fixture::new(source.clone(), records.clone()).await;
@@ -179,7 +185,7 @@ fn privacy_guard_excludes_only_focus_identity_and_still_catches_literal_content(
         &context,
         Some(native),
         None,
-        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
     )
     .unwrap();
     assert_eq!(report.focus_key, focus.key().unwrap());

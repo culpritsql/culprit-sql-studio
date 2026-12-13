@@ -1,23 +1,27 @@
 use crate::{
-    DatabaseIdentity, PlanPolicy,
     analysis::mssql_plan_capture::{
         CachedInputContext, PlanInputOrigin, parse_cached_definition, parse_cached_statement,
     },
-    engine_ids,
-    engines::ResolvedEngine,
     facts::{EngineFact, MssqlFact},
-    plan_facts::RelationalInputKind,
     telemetry::{
-        CachedStatementContext, CachedStatementIdentity, CaptureIdentity, CaptureRevision, CollectionDescription,
-        DefinitionPayload, ExportedRecord, MssqlCachedDefinition, MssqlCachedPayload, MssqlDataset,
-        MssqlModuleParameters, MssqlRelationalInputBinding, NativeReadContext, ObjectDefinitionFact,
-        ObjectDefinitionRecord, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-        StateSnapshotDescription, StateSourceCoverage, StatementOrigin, TelemetryRecord, bind_cached_relational_inputs,
-        digest, plan_in,
+        CachedStatementContext, CachedStatementIdentity, CollectionDescription, ExportedRecord, MssqlCachedDefinition,
+        MssqlCachedPayload, MssqlDataset, MssqlModuleParameters, MssqlRelationalInputBinding, ObjectDefinitionFact,
+        ObjectDefinitionRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
+        bind_cached_relational_inputs, plan_in,
     },
+};
+use culprit_model::{
+    CaptureIdentity, CaptureRevision, PlanPolicy, ResolvedEngine,
+    coverage::StateSourceCoverage,
+    identity::DatabaseIdentity,
+    plan::{DefinitionPayload, digest, facts::RelationalInputKind},
+    time::SourceContinuity,
+    workload::StatementOrigin,
 };
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_mssql_portable::plan::sql::mssql_procedure_table_parameters;
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{NativeReadContext, SourcePartition};
 
 fn mssql_owner() -> ResolvedEngine {
     culprit_portable_roster::builtin_roster().require(&engine_ids::MSSQL).unwrap()

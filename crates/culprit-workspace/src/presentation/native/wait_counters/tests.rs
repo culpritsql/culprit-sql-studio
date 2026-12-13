@@ -2,6 +2,8 @@ use super::*;
 use crate::capture_fixtures::wait_counters::WaitCounterCase;
 use crate::capture_fixtures::wait_counters::wait_counter_evidence;
 use culprit_core::telemetry::*;
+use culprit_model::t;
+use culprit_protocol::reports::wait_counter_report::WaitCounterReport;
 
 fn report(case: WaitCounterCase) -> WaitCounterReport {
     let (source, rows) = wait_counter_evidence(case);
@@ -37,7 +39,7 @@ fn unavailable_and_empty_are_distinct_and_inconsistent_signal_never_becomes_reso
     let unavailable = report(WaitCounterCase::Denied);
     let empty = report(WaitCounterCase::Empty);
     assert_ne!(wait_counters(&unavailable), wait_counters(&empty));
-    assert_eq!(unavailable.sources[0].state, culprit_core::SourceState::Unavailable);
+    assert_eq!(unavailable.sources[0].state, culprit_model::coverage::SourceState::Unavailable);
     let inconsistent = report(WaitCounterCase::InconsistentSignal);
     assert_eq!(inconsistent.entries[0].resource_wait_time_ms, None);
     let text = wait_counters(&inconsistent);
@@ -66,11 +68,12 @@ fn pool_native_corpus_keeps_shared_scope_unqualified_tiers_and_exact_counts_in_b
         }
         if !report.entries.is_empty() {
             assert!(text.contains("9007199254740993"));
-            assert!(report.entries[0].metrics.iter().any(
-                |metric| metric.text.as_deref() == Some(culprit_core::t!("view.wait_counters.scope.pool").as_str())
-            ));
+            assert!(
+                report.entries[0].metrics.iter().any(|metric| metric.text.as_deref()
+                    == Some(culprit_model::t!("view.wait_counters.scope.pool").as_str()))
+            );
         }
-        if report.sources[0].state == culprit_core::SourceState::Unavailable {
+        if report.sources[0].state == culprit_model::coverage::SourceState::Unavailable {
             assert!(!text.contains(&t!("view.wait_counters.summary.empty")));
         }
         for private in ["logical_database_guid", "physical_database_guid", "11111111-1111-1111-1111-111111111111"] {

@@ -1,7 +1,11 @@
 use super::fixture::Fixture;
 use super::*;
-use culprit_core::collected_analysis::CollectedRuntimeTimeTotal;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_model::derived_diagnosis::CollectedRuntimeTimeTotal;
+use culprit_model::{
+    derived_diagnosis::CollectedAnalysisLimit,
+    runtime_measurement::{MeasurementValue, RuntimeMetricKey},
+};
 use culprit_workspace::capture_fixtures::queries::query_runtime_fragment_evidence;
 #[tokio::test]
 async fn unknown_duration_mean_keeps_exact_population_executions_and_original_endpoints_but_no_time_denominator() {
@@ -26,7 +30,7 @@ async fn unknown_duration_mean_keeps_exact_population_executions_and_original_en
     assert_eq!(report.entries[1].executions, "3");
     assert_eq!(
         report.entries[0].metrics[0].statistics[0].text.as_deref(),
-        Some(culprit_core::t!("view.runtime_fragments.unknown").as_str())
+        Some(culprit_model::t!("view.runtime_fragments.unknown").as_str())
     );
     assert!(report.entries[0].metrics[0].statistics[1].text.as_deref().unwrap().contains("9007199254740993"));
     assert_eq!(report.entries[1].native.native.qualifiers["execution_type"], "3");

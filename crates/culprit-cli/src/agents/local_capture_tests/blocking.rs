@@ -1,4 +1,11 @@
 use super::*;
+use culprit_model::{
+    ActivityKey, NativeActivityIdentity,
+    coverage::SourceState,
+    identity::{FocusedRequestBinding, FocusedRequestMembership, NativeIdentity},
+    plan::{ActivityClient, DefinitionPayload},
+};
+use culprit_protocol::{ActivityWaitOwner, DiagnosticCaptureRef};
 use culprit_workspace::LocalCaptureAnalysisKind;
 use culprit_workspace::capture_fixtures::blocking::BlockingCase;
 use culprit_workspace::capture_fixtures::blocking::blocking_evidence;
@@ -75,14 +82,14 @@ async fn genuine_two_capture_blocking_analysis_retains_exact_original_binding_an
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
-        let (error, value) = culprit_core::i18n::scope_async(
+        let (error, value) = culprit_model::i18n::scope_async(
             "fr",
             analyze(&server, &fixture.manifest.capture.observation_id, LocalCaptureAnalysisKind::Blocking),
         )
         .await;
         assert!(!error, "{binding:?}/{membership:?}: {value}");
         let view = &value["blocking"];
-        assert_eq!(view["title"], culprit_core::i18n::scope("en", || culprit_core::t!("view.blocking.title")));
+        assert_eq!(view["title"], culprit_model::i18n::scope("en", || culprit_model::t!("view.blocking.title")));
         assert_eq!(view["binding"], json!(binding));
         assert_eq!(view["membership"], json!(membership));
         assert_eq!(view["request_end"], json!(request_end));
@@ -134,7 +141,10 @@ async fn genuine_two_capture_blocking_analysis_retains_exact_original_binding_an
         if state == SourceState::Unavailable {
             assert_eq!(view["membership"], json!(FocusedRequestMembership::Unavailable));
             assert!(view["chains"].as_array().unwrap().is_empty());
-            assert_eq!(value["followup"]["native_error_code"], json!(culprit_core::ErrorCode::PermissionDenied));
+            assert_eq!(
+                value["followup"]["native_error_code"],
+                json!(culprit_model::error::ErrorCode::PermissionDenied)
+            );
         }
         for private in [
             "manifest_sha256",
@@ -180,7 +190,10 @@ async fn blocking_presentation_limits_graph_details_without_truncating_original_
                 "SELECT '{PRIVATE_OWNER_LITERAL}', {}, 'private-literal-canary' FROM orders",
                 (0..100).map(|index| format!("column_{index}")).collect::<Vec<_>>().join(",")
             ),
-            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::POSTGRES).unwrap().grammar(),
+            culprit_portable_roster::builtin_roster()
+                .require(&culprit_portable_roster::engine_ids::POSTGRES)
+                .unwrap()
+                .grammar(),
         );
         rows.push(owner.into());
     }
@@ -235,7 +248,7 @@ async fn idle_or_prepared_owners_never_gain_previous_sql_or_a_current_administra
             owner.statement = DefinitionPayload::sql_with_grammar(
                 "SELECT private_prior_batch_column FROM orders WHERE tenant_id=9264",
                 culprit_portable_roster::builtin_roster()
-                    .require(&culprit_core::engine_ids::POSTGRES)
+                    .require(&culprit_portable_roster::engine_ids::POSTGRES)
                     .unwrap()
                     .grammar(),
             );

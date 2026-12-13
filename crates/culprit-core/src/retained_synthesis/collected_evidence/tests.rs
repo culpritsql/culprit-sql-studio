@@ -1,14 +1,25 @@
 use super::{
-    AnalysisOrigin, AnalysisPolicy, DeliveryProblem, EvidenceGap, OriginalProjection, Result, RetainedAccess, Roster,
-    SourceState, analyze_catalog_originals_in, analyze_in, analyze_operational_original_in,
-    analyze_original_for_findings, analyze_original_with_catalogs_in, catalogs, operational, settings, snapshot,
-    source_id, statement_counters,
+    AnalysisOrigin, AnalysisPolicy, DeliveryProblem, OriginalProjection, Result, RetainedAccess, Roster, SourceState,
+    analyze_catalog_originals_in, analyze_in, analyze_operational_original_in, analyze_original_for_findings,
+    analyze_original_with_catalogs_in, catalogs, operational, settings, snapshot, source_id, statement_counters,
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::evidence::EvidenceCapture;
 use crate::evidence::NativeProjection;
-use crate::{EngineId, telemetry::*};
+use crate::telemetry::*;
 use culprit_evidence::analytical::evidence::*;
+use culprit_model::EngineId;
+use culprit_model::{
+    catalog::NativeCatalogDefinition,
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    native_counters::NativeCounterSet,
+    plan::digest,
+    time::SourceContinuity,
+};
+use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use culprit_protocol::EvidenceGap;
+use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, ReferenceCoverage, SourcePartition, TelemetryStream};
 use std::sync::Arc;
 
 use crate::test_support::captures::{self, ReadOnlyFixture};
@@ -16,8 +27,9 @@ use crate::test_support::captures::{self, ReadOnlyFixture};
 #[tokio::test]
 async fn registering_native_ids_does_not_add_unavailable_sources_to_unrelated_archives() {
     let pipeline = culprit_core::analysis::Pipeline::builtin();
-    let mssql_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    let postgres_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    let mssql_roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let postgres_roster =
+        culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     let full_roster = culprit_portable_roster::builtin_roster();
     let (source, rows) = captures::backup_history();
     let mssql = ReadOnlyFixture::capture_selected(
@@ -33,7 +45,7 @@ async fn registering_native_ids_does_not_add_unavailable_sources_to_unrelated_ar
         &catalogs::CatalogContext::default(),
         &pipeline,
         &mssql_roster,
-        mssql_roster.require(&crate::engine_ids::MSSQL).unwrap(),
+        mssql_roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
     )
     .unwrap();
     let (source, rows) = captures::settings();
@@ -48,22 +60,22 @@ async fn registering_native_ids_does_not_add_unavailable_sources_to_unrelated_ar
     let settings = settings::analyze_settings_original_impl(
         &postgres.verified_original().unwrap(),
         &pipeline,
-        RetainedAccess::resolve(&postgres_roster, crate::engine_ids::POSTGRES).unwrap(),
+        RetainedAccess::resolve(&postgres_roster, culprit_portable_roster::engine_ids::POSTGRES).unwrap(),
     )
     .unwrap();
     let settings_full = settings::analyze_settings_original_impl(
         &postgres.verified_original().unwrap(),
         &pipeline,
-        RetainedAccess::resolve(&full_roster, crate::engine_ids::POSTGRES).unwrap(),
+        RetainedAccess::resolve(&full_roster, culprit_portable_roster::engine_ids::POSTGRES).unwrap(),
     )
     .unwrap();
 
-    let backup_posture = [(crate::POSTURE_SOURCE, SourceState::Collected)];
+    let backup_posture = [(culprit_model::posture::POSTURE_SOURCE, SourceState::Collected)];
     for (report, roster, engine, native, state, expected_extra) in [
         (
             backup.report,
             &mssql_roster,
-            crate::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             MSSQL_BACKUP_HISTORY_SOURCE,
             SourceState::Partial,
             backup_posture.as_slice(),
@@ -71,16 +83,16 @@ async fn registering_native_ids_does_not_add_unavailable_sources_to_unrelated_ar
         (
             settings.report,
             &postgres_roster,
-            crate::engine_ids::POSTGRES,
-            source_id::SETTINGS,
+            culprit_portable_roster::engine_ids::POSTGRES,
+            culprit_model::coverage::sources::SETTINGS,
             SourceState::Collected,
             &[],
         ),
         (
             settings_full.report,
             &full_roster,
-            crate::engine_ids::POSTGRES,
-            source_id::SETTINGS,
+            culprit_portable_roster::engine_ids::POSTGRES,
+            culprit_model::coverage::sources::SETTINGS,
             SourceState::Collected,
             &[],
         ),
@@ -89,7 +101,7 @@ async fn registering_native_ids_does_not_add_unavailable_sources_to_unrelated_ar
         let snapshot = &report.snapshot;
         assert_eq!(snapshot.server.engine, engine);
         assert_eq!(snapshot.source_outcome(native).unwrap().state, state);
-        let owns_sections = engine == crate::engine_ids::MSSQL;
+        let owns_sections = engine == culprit_portable_roster::engine_ids::MSSQL;
         for id in [
             DATABASE_PROPERTIES_SOURCE,
             INSTANCE_RESOURCES_SOURCE,
@@ -141,7 +153,7 @@ async fn sql_server_suspect_pages_archive_keeps_selected_evidence_distinct_from_
     assert!(matches!(&source.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) }));
     let original = archive.verified_original().unwrap();
     let roster = culprit_portable_roster::builtin_roster();
-    let owner = roster.require(&crate::engine_ids::MSSQL).unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     let pipeline = culprit_core::analysis::Pipeline::builtin();
     let catalogs = catalogs::CatalogContext::default();
     let policy = AnalysisPolicy {
@@ -158,7 +170,7 @@ async fn sql_server_suspect_pages_archive_keeps_selected_evidence_distinct_from_
     culprit_core::ResolvedReport::resolve(&report, &roster).unwrap();
     let section = report.section(source_id::SUSPECT_PAGES).unwrap();
     assert_eq!(section.header.provenance.scan_id.as_deref(), Some(report.snapshot.id.as_str()));
-    assert_eq!(section.header.status, culprit_core::SectionStatus::Unavailable);
+    assert_eq!(section.header.status, culprit_model::SectionStatus::Unavailable);
     assert!(section.body.values.is_empty());
     assert!(section.header.observed_rows.is_none());
 }
@@ -171,8 +183,8 @@ fn suspect_page_history_is_a_selected_report_for_every_coverage_state() {
     for coverage in [
         StateSourceCoverage::observed(id.into(), 1, true),
         StateSourceCoverage::observed(id.into(), 1, false),
-        StateSourceCoverage::unavailable(id.into(), crate::ErrorCode::PermissionDenied, None),
-        StateSourceCoverage::unavailable(id.into(), crate::ErrorCode::Unsupported, None),
+        StateSourceCoverage::unavailable(id.into(), culprit_model::error::ErrorCode::PermissionDenied, None),
+        StateSourceCoverage::unavailable(id.into(), culprit_model::error::ErrorCode::Unsupported, None),
     ] {
         let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else {
             panic!("expected suspect page history");
@@ -189,12 +201,17 @@ impl culprit_core::analysis::Prepare for NeverPrepare {
         "refused-original"
     }
 
-    fn prepare_in_roster(&self, _: &mut Snapshot, _: crate::EngineAccess, _: &crate::Roster) -> crate::Result<()> {
+    fn prepare_in_roster(
+        &self,
+        _: &mut Snapshot,
+        _: culprit_model::engine_access::EngineAccess,
+        _: &culprit_model::Roster,
+    ) -> culprit_model::error::Result<()> {
         panic!("an excluded original reached the analysis pipeline");
     }
 }
 
-fn assert_owner_refusal(error: crate::Error, roster: &Roster, engine: EngineId) {
+fn assert_owner_refusal(error: culprit_model::error::Error, roster: &Roster, engine: EngineId) {
     let expected = roster.require(&engine).unwrap_err();
     assert_eq!((error.code, error.message, error.hint), (expected.code, expected.message, expected.hint));
 }
@@ -244,7 +261,7 @@ async fn scoped_query_and_catalog_replay_refuse_before_running_the_pipeline() {
     assert_eq!(serde_json::to_vec(&replayed.report).unwrap(), serde_json::to_vec(&admitted.report).unwrap());
     assert_eq!(serde_json::to_vec(&replayed.limitations).unwrap(), serde_json::to_vec(&admitted.limitations).unwrap());
 
-    let excluded = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
+    let excluded = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
     let pipeline = pipeline.with_prepare(Arc::new(NeverPrepare));
     let error = analyze_in(&queries, None, &pipeline, &excluded).unwrap_err();
     assert_owner_refusal(error, &excluded, queries.source().target.engine());
@@ -277,8 +294,13 @@ fn snapshot_source(
 
 #[tokio::test]
 async fn standalone_catalog_keeps_tables_with_an_unqualified_partial_companion() {
-    let mut pg =
-        crate::DatabaseIdentity::server(crate::engine_ids::POSTGRES, "orders", "orders.example.test", 5432, None);
+    let mut pg = culprit_model::identity::DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::POSTGRES,
+        "orders",
+        "orders.example.test",
+        5432,
+        None,
+    );
     pg.incarnation = Some("orders-owner".into());
     let target: CollectionTarget = pg.into();
     let tables = snapshot_source(target.clone(), "native-tables", SnapshotDataset::Tables, 1);
@@ -286,7 +308,7 @@ async fn standalone_catalog_keeps_tables_with_an_unqualified_partial_companion()
         tables.source.clone(),
         NativeCounterSet {
             identity: NativeIdentity::new("orders"),
-            scope: crate::MeasurementScope::Database,
+            scope: culprit_model::MeasurementScope::Database,
             counters: vec![],
             ratios: vec![],
             ratio_gaps: vec![],
@@ -323,7 +345,7 @@ async fn standalone_catalog_keeps_tables_with_an_unqualified_partial_companion()
     let mut inconsistent_source = partial.source().clone();
     inconsistent_source.partition = SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
-            engine: crate::engine_ids::MYSQL,
+            engine: culprit_portable_roster::engine_ids::MYSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("other-instance"),
             native: NativeIdentity::new("other-process"),
@@ -341,18 +363,18 @@ async fn standalone_catalog_keeps_tables_with_an_unqualified_partial_companion()
         &[&tables],
         &pipeline,
         &full,
-        full.require(&crate::engine_ids::POSTGRES).unwrap(),
+        full.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap(),
     )
     .unwrap();
     assert_eq!(tables_only.report.snapshot.tables[0].name, "orders");
     let expected_report = digest(&serde_json::to_vec(&tables_only.report).unwrap());
-    let narrow = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    let narrow = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     for (roster, matches_saved_catalog) in [(&full, true), (&narrow, false)] {
-        let owner = roster.require(&crate::engine_ids::POSTGRES).unwrap();
+        let owner = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
         let primary_only = analyze_catalog_originals_in(&tables, &[&tables], &pipeline, roster, owner).unwrap();
         let originals: [&dyn OriginalProjection<NativeProjection>; 2] = [&tables, &partial];
         let context = catalogs::CatalogContext::from_catalog_primary_in(&tables, &originals, roster).unwrap();
-        assert_eq!(context.issues(), [crate::DerivedContextIssue::UnqualifiedCatalogScope]);
+        assert_eq!(context.issues(), [culprit_model::derived_diagnosis::DerivedContextIssue::UnqualifiedCatalogScope]);
         assert_eq!(context.inputs(), [0]);
         assert_eq!(context.projected_datasets(), [SnapshotDataset::Tables]);
         let analysis = analyze_catalog_originals_in(&tables, &originals, &pipeline, roster, owner).unwrap();
@@ -373,7 +395,7 @@ async fn standalone_catalog_keeps_tables_with_an_unqualified_partial_companion()
         assert_eq!(analysis.report.snapshot.columns[0].name, "order_id");
 
         let originals: [&dyn OriginalProjection<NativeProjection>; 2] = [&tables, &inconsistent];
-        let expected = Some(crate::ErrorDetail::Delivery(DeliveryProblem::Integrity));
+        let expected = Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity));
         let error = catalogs::CatalogContext::from_catalog_primary_in(&tables, &originals, roster).err().unwrap();
         assert_eq!(error.detail, expected);
         let error = analyze_catalog_originals_in(&tables, &originals, &pipeline, roster, owner).err().unwrap();
@@ -413,8 +435,13 @@ async fn column_catalog(target: CollectionTarget, column: &str, sequence: u64) -
 
 async fn foreign_column_catalog() -> EvidenceCapture {
     use crate::facts::{EngineFact, MssqlFact};
-    let mut target =
-        crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "orders", "orders.example.test", 1433, None);
+    let mut target = culprit_model::identity::DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::MSSQL,
+        "orders",
+        "orders.example.test",
+        1433,
+        None,
+    );
     target.incarnation = Some("orders-owner".into());
     let source = snapshot_source(target.into(), "native-columns", SnapshotDataset::Columns, 1);
     let definition = MssqlColumnDefinition {
@@ -483,11 +510,11 @@ async fn catalog_context_is_bound_to_its_primary_receipt_before_roster_lookup() 
     let pipeline = culprit_core::analysis::Pipeline::builtin().with_prepare(Arc::new(NeverPrepare));
     for roster in [
         culprit_portable_roster::builtin_roster(),
-        culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap(),
+        culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap(),
     ] {
         let error =
             analyze_original_with_catalogs_in(&other, later.range_id(), &pipeline, &context, &roster).unwrap_err();
-        assert_eq!(error.detail, Some(crate::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     }
 }
 
@@ -535,9 +562,9 @@ async fn scoped_query_and_operational_replay_require_the_catalogs_exact_target()
     )
     .await;
     let original = primary.verified_original().unwrap();
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     let pipeline = culprit_core::analysis::Pipeline::builtin();
-    let owner = roster.require(&crate::engine_ids::POSTGRES).unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
     let scope = RetainedAccess::resolve(&roster, owner.id()).unwrap();
     let query_catalogs = catalogs::CatalogContext::from_originals_with(&original, &[&same], scope).unwrap();
     let mut observed = false;
@@ -550,10 +577,12 @@ async fn scoped_query_and_operational_replay_require_the_catalogs_exact_target()
     })
     .unwrap();
     assert!(observed);
-    for roster in [&roster, &culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap()] {
+    for roster in
+        [&roster, &culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap()]
+    {
         let result = analyze_original_with_catalogs_in(&original, primary.range_id(), &pipeline, &standalone, roster);
         assert!(
-            matches!(result, Err(error) if error.detail == Some(crate::ErrorDetail::Delivery(DeliveryProblem::Integrity)))
+            matches!(result, Err(error) if error.detail == Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)))
         );
     }
     let mut foreign_was_projected = false;
@@ -563,12 +592,12 @@ async fn scoped_query_and_operational_replay_require_the_catalogs_exact_target()
             Ok(())
         });
     assert!(
-        matches!(refused, Err(ref error) if error.detail == Some(crate::ErrorDetail::Delivery(DeliveryProblem::Integrity)))
+        matches!(refused, Err(ref error) if error.detail == Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)))
     );
     assert!(!foreign_was_projected);
     let refused = analyze_original_with_catalogs_in(&original, primary.range_id(), &pipeline, &other_target, &roster);
     assert!(matches!(refused, Err(ref error) if error.detail ==
-        Some(crate::ErrorDetail::Delivery(DeliveryProblem::Integrity))));
+        Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity))));
 
     let (counter_source, counter_rows) = captures::statement_work();
     let counters = ReadOnlyFixture::capture_selected(
@@ -594,7 +623,7 @@ async fn scoped_query_and_operational_replay_require_the_catalogs_exact_target()
     else {
         panic!("counter-only replay accepted a foreign catalog");
     };
-    assert_eq!(error.detail, Some(crate::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
 
     let operation = ReadOnlyFixture::capture_selected(
         snapshot_source(target, "native-operation", SnapshotDataset::Operational, 0),
@@ -608,12 +637,13 @@ async fn scoped_query_and_operational_replay_require_the_catalogs_exact_target()
     let operation_catalogs = catalogs::CatalogContext::from_originals_with(&operation, &[&same], scope).unwrap();
     let admitted = analyze_operational_original_in(&operation, &operation_catalogs, &pipeline, &roster, owner).unwrap();
     assert!(admitted.report.snapshot.columns.iter().any(|column| column.name == "observed_column"));
-    let other = culprit_portable_roster::builtin_roster().require(&crate::engine_ids::SQLITE).unwrap();
+    let other =
+        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::SQLITE).unwrap();
     for (catalog, owner) in [(&operation_catalogs, other), (&foreign, owner), (&query_catalogs, owner)] {
         let Err(error) = analyze_operational_original_in(&operation, catalog, &pipeline, &roster, owner) else {
             panic!("foreign catalog or handle reached retained operational projection");
         };
-        assert_eq!(error.detail, Some(crate::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     }
 }
 
@@ -621,19 +651,24 @@ async fn scoped_query_and_operational_replay_require_the_catalogs_exact_target()
 struct CheckScopeProbe(std::sync::Mutex<Vec<Vec<EngineId>>>);
 
 impl crate::Check for CheckScopeProbe {
-    fn info_in(&self, engines: crate::CheckEngines<'_>) -> crate::CheckInfo {
+    fn info_in(&self, engines: crate::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
         self.0.lock().unwrap().push(engines.roster().engines().map(|owner| owner.id()).collect());
-        crate::CheckInfo {
-            id: crate::CheckId::parse("archive-check-scope").expect("declared check ID"),
+        culprit_model::finding::CheckInfo {
+            id: culprit_model::CheckId::parse("archive-check-scope").expect("declared check ID"),
             title: "Archive check scope".into(),
-            category: crate::Category::Queries,
+            category: culprit_model::finding::Category::Queries,
             engines: engines.where_supported(|_| true),
-            requires: vec![crate::Capability::GenericPlans],
+            requires: vec![culprit_model::Capability::GenericPlans],
             description: "Records the scope of archive check metadata".into(),
         }
     }
 
-    fn run_in(&self, _: &Snapshot, _: crate::EngineAccess, _: crate::CheckPlans<'_>) -> Vec<crate::Finding> {
+    fn run_in(
+        &self,
+        _: &Snapshot,
+        _: culprit_model::engine_access::EngineAccess,
+        _: culprit_model::engine_access::CheckPlans<'_>,
+    ) -> Vec<crate::Finding> {
         vec![]
     }
 }
@@ -691,7 +726,7 @@ async fn retained_snapshot_uses_only_the_supplied_check_catalog() {
     assert!(!calls.is_empty());
     assert!(calls.iter().all(|scope| scope == &expected_owners), "{calls:?}");
 
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     let mut scoped_missing = vec![];
     check.0.lock().unwrap().clear();
     analyze_original_for_findings(&original, capture.range_id(), &pipeline, &catalogs, &roster, &mut |report| {
@@ -701,7 +736,7 @@ async fn retained_snapshot_uses_only_the_supplied_check_catalog() {
     assert_eq!(scoped_missing, full);
     let calls = std::mem::take(&mut *check.0.lock().unwrap());
     assert!(!calls.is_empty());
-    assert!(calls.iter().all(|scope| scope.as_slice() == [crate::engine_ids::POSTGRES]), "{calls:?}");
+    assert!(calls.iter().all(|scope| scope.as_slice() == [culprit_portable_roster::engine_ids::POSTGRES]), "{calls:?}");
 }
 
 struct HeaderOnlyOriginal<'a>(&'a dyn OriginalProjection<NativeProjection>, Option<&'a CollectionDescription>);
@@ -747,7 +782,7 @@ impl OriginalProjection<NativeProjection> for HeaderOnlyOriginal<'_> {
 #[tokio::test]
 async fn standalone_catalog_checks_the_dataset_and_ignores_non_catalog_context_before_admission() {
     let (activity, rows) = captures::activity();
-    assert_eq!(activity.target.engine(), crate::engine_ids::MSSQL);
+    assert_eq!(activity.target.engine(), culprit_portable_roster::engine_ids::MSSQL);
     let activity = ReadOnlyFixture::capture_selected(
         activity,
         rows,
@@ -770,12 +805,17 @@ async fn standalone_catalog_checks_the_dataset_and_ignores_non_catalog_context_b
     };
     assert_eq!(serde_json::to_vec(&scoped).unwrap(), serde_json::to_vec(&saved).unwrap());
 
-    let mut pg =
-        crate::DatabaseIdentity::server(crate::engine_ids::POSTGRES, "orders", "orders.example.test", 5432, None);
+    let mut pg = culprit_model::identity::DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::POSTGRES,
+        "orders",
+        "orders.example.test",
+        5432,
+        None,
+    );
     pg.incarnation = Some("orders".into());
     let columns = column_catalog(pg.into(), "name", 421).await;
     let columns = columns.verified_original().unwrap();
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     let context = catalogs::CatalogContext::from_catalog_primary_in(
         &columns,
         &[&columns, &HeaderOnlyOriginal(&activity, None)],
@@ -790,9 +830,14 @@ async fn standalone_catalog_checks_the_dataset_and_ignores_non_catalog_context_b
 async fn scoped_catalog_admits_and_qualifies_its_authenticated_native_rows() {
     let (source, rows) = captures::check_constraints();
     let mut pg = source.clone();
-    pg.target =
-        crate::DatabaseIdentity::server(crate::engine_ids::POSTGRES, "orders", "orders.example.test", 5432, None)
-            .into();
+    pg.target = culprit_model::identity::DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::POSTGRES,
+        "orders",
+        "orders.example.test",
+        5432,
+        None,
+    )
+    .into();
     pg.partition = SourcePartition::Target;
     let foreign = ReadOnlyFixture::capture_selected_for_foreign_owner_refusal(
         pg,
@@ -823,7 +868,7 @@ async fn scoped_catalog_admits_and_qualifies_its_authenticated_native_rows() {
     .await;
     let foreign = foreign.verified_original().unwrap();
     let matching = matching.verified_original().unwrap();
-    let narrow = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    let narrow = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     let Err(error) = catalogs::CatalogContext::from_catalog_primary_in(&foreign, &[&foreign], &narrow) else {
         panic!("the header cannot admit a foreign constraint row");
     };
@@ -832,11 +877,11 @@ async fn scoped_catalog_admits_and_qualifies_its_authenticated_native_rows() {
     let Err(error) = catalogs::CatalogContext::from_catalog_primary_in(&foreign, &[&foreign], &full) else {
         panic!("an admitted engine's constraint still cannot belong to another engine's original");
     };
-    assert_eq!(error.detail, Some(crate::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     assert_eq!(serde_json::to_value(error).unwrap(), restricted_error);
     let pipeline = culprit_core::analysis::Pipeline::builtin().with_prepare(Arc::new(NeverPrepare));
     for roster in [&full, &narrow] {
-        let owner = full.require(&crate::engine_ids::POSTGRES).unwrap();
+        let owner = full.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
         let error = analyze_catalog_originals_in(&foreign, &[&foreign], &pipeline, roster, owner)
             .err()
             .expect("catalog analysis must validate the original before running checks");
@@ -853,15 +898,20 @@ async fn scoped_catalog_admits_and_qualifies_its_authenticated_native_rows() {
     let Err(error) = catalogs::CatalogContext::from_catalog_primary_in(&matching, &[&matching], &narrow) else {
         panic!("the valid SQL Server catalog must still be admitted");
     };
-    assert_owner_refusal(error, &narrow, crate::engine_ids::MSSQL);
+    assert_owner_refusal(error, &narrow, culprit_portable_roster::engine_ids::MSSQL);
     let context = catalogs::CatalogContext::from_catalog_primary_in(&matching, &[&matching], &full).unwrap();
     assert_eq!(context.projected_datasets(), [SnapshotDataset::CheckConstraints]);
 }
 
 #[tokio::test]
 async fn standalone_catalog_rejects_a_mismatched_primary_slot_before_admission() {
-    let mut pg =
-        crate::DatabaseIdentity::server(crate::engine_ids::POSTGRES, "orders", "orders.example.test", 5432, None);
+    let mut pg = culprit_model::identity::DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::POSTGRES,
+        "orders",
+        "orders.example.test",
+        5432,
+        None,
+    );
     pg.incarnation = Some("orders".into());
     let primary = column_catalog(pg.clone().into(), "name", 437).await;
     let substituted = column_catalog(pg.into(), "name", 438).await;
@@ -869,9 +919,11 @@ async fn standalone_catalog_rejects_a_mismatched_primary_slot_before_admission()
     let substituted = substituted.verified_original().unwrap();
     let pipeline = culprit_core::analysis::Pipeline::builtin().with_prepare(Arc::new(NeverPrepare));
     let full = culprit_portable_roster::builtin_roster();
-    let owner = full.require(&crate::engine_ids::POSTGRES).unwrap();
+    let owner = full.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
     let expected = serde_json::to_value(DeliveryProblem::Integrity.error()).unwrap();
-    for roster in [&full, &culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap()] {
+    for roster in
+        [&full, &culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap()]
+    {
         let error = catalogs::CatalogContext::from_catalog_primary_in(&primary, &[&substituted], roster).err().unwrap();
         assert_eq!(serde_json::to_value(error).unwrap(), expected);
         let error = analyze_catalog_originals_in(&primary, &[&substituted], &pipeline, roster, owner).err().unwrap();
@@ -881,45 +933,49 @@ async fn standalone_catalog_rejects_a_mismatched_primary_slot_before_admission()
 
 #[tokio::test]
 async fn standalone_catalog_requires_companion_ownership_before_reporting_qualification() {
-    let mut pg =
-        crate::DatabaseIdentity::server(crate::engine_ids::POSTGRES, "orders", "orders.example.test", 5432, None);
+    let mut pg = culprit_model::identity::DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::POSTGRES,
+        "orders",
+        "orders.example.test",
+        5432,
+        None,
+    );
     pg.incarnation = Some("orders".into());
     let primary = column_catalog(pg.into(), "name", 430).await;
     let companion = foreign_column_catalog().await;
     let primary = primary.verified_original().unwrap();
     let companion = companion.verified_original().unwrap();
     let originals: [&dyn OriginalProjection<NativeProjection>; 2] = [&primary, &companion];
-    let narrow = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    let narrow = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     let full = culprit_portable_roster::builtin_roster();
-    let owner = full.require(&crate::engine_ids::POSTGRES).unwrap();
+    let owner = full.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
     let pipeline = culprit_core::analysis::Pipeline::builtin();
 
     let Err(error) = catalogs::CatalogContext::from_catalog_primary_in(&primary, &originals, &narrow) else {
         panic!("the excluded companion affected qualification");
     };
-    assert_owner_refusal(error, &narrow, crate::engine_ids::MSSQL);
+    assert_owner_refusal(error, &narrow, culprit_portable_roster::engine_ids::MSSQL);
     let Err(error) = analyze_catalog_originals_in(&primary, &originals, &pipeline, &narrow, owner) else {
         panic!("the excluded companion affected the catalog report");
     };
-    assert_owner_refusal(error, &narrow, crate::engine_ids::MSSQL);
+    assert_owner_refusal(error, &narrow, culprit_portable_roster::engine_ids::MSSQL);
 
     let context = catalogs::CatalogContext::from_catalog_primary_in(&primary, &originals, &full).unwrap();
     let analysis = analyze_catalog_originals_in(&primary, &originals, &pipeline, &full, owner).unwrap();
-    assert_eq!(context.issues(), [crate::DerivedContextIssue::UnqualifiedCatalogScope]);
+    assert_eq!(context.issues(), [culprit_model::derived_diagnosis::DerivedContextIssue::UnqualifiedCatalogScope]);
     assert_eq!(analysis.issues, context.issues());
     assert_eq!(context.inputs(), [0]);
 }
 
 #[tokio::test]
 async fn registered_operational_meaning_is_exact_and_runs_after_owner_and_catalog_admission() {
-    use crate::retained_synthesis::collected_evidence::native_operations::{
-        MeaningKey, NativeMeaning, OperationalProjection,
-    };
+    use crate::retained_synthesis::collected_evidence::native_operations::{NativeMeaning, OperationalProjection};
+    use culprit_protocol::MeaningKey;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct Projection(Arc<AtomicUsize>);
     impl OperationalProjection for Projection {
-        fn populate(&self, _: &CapturedOperationalRead, _: &mut Snapshot, _: &crate::Roster) -> Result<()> {
+        fn populate(&self, _: &CapturedOperationalRead, _: &mut Snapshot, _: &culprit_model::Roster) -> Result<()> {
             self.0.fetch_add(1, Ordering::SeqCst);
             Ok(())
         }
@@ -930,15 +986,15 @@ async fn registered_operational_meaning_is_exact_and_runs_after_owner_and_catalo
             &self,
             _: &dyn OriginalProjection<NativeProjection>,
             _: &crate::Finding,
-        ) -> Result<Option<crate::DerivedQuery>> {
+        ) -> Result<Option<culprit_protocol::derived_diagnosis::DerivedQuery>> {
             Ok(None)
         }
     }
 
     let full = culprit_portable_roster::builtin_roster();
-    let engine = crate::engine_ids::POSTGRES;
+    let engine = culprit_portable_roster::engine_ids::POSTGRES;
     let owner = full.require(&engine).unwrap();
-    let target = CollectionTarget::Database(crate::DatabaseIdentity::server(
+    let target = CollectionTarget::Database(culprit_model::identity::DatabaseIdentity::server(
         engine.clone(),
         "orders",
         "fixture.invalid",
@@ -962,7 +1018,7 @@ async fn registered_operational_meaning_is_exact_and_runs_after_owner_and_catalo
     registry.register(key.clone(), projection.clone()).unwrap();
     assert_eq!(
         registry.register(key, projection).unwrap_err().detail,
-        Some(crate::ErrorDetail::Delivery(DeliveryProblem::Conflict)),
+        Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Conflict)),
     );
     let mut unrelated = original.source().clone();
     unrelated.source = "different-source".into();
@@ -971,7 +1027,7 @@ async fn registered_operational_meaning_is_exact_and_runs_after_owner_and_catalo
     let projection = registry.for_original(original.source()).unwrap();
     assert!(projection.is_some());
     let pipeline = culprit_core::analysis::Pipeline::builtin();
-    let excluded = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
+    let excluded = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
     assert!(
         operational::analyze_operational_original_registered(
             &original,

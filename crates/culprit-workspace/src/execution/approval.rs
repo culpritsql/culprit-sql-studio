@@ -6,7 +6,10 @@ use std::{
 };
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use culprit_core::{Error, ErrorCode, Result, t};
+use culprit_model::{
+    error::{Error, ErrorCode, Result},
+    t,
+};
 use ring::{
     hmac,
     rand::{SecureRandom, SystemRandom},
@@ -163,7 +166,7 @@ mod tests {
         let wrong_text =
             approvals.consume(&route, &approvals.issue(&route, &statements).unwrap(), "SELECT 1").err().unwrap();
         let wrong_route = approvals.issue(&route, &statements).unwrap();
-        workspace.connections().set_environment("orders", culprit_core::Environment::Production).unwrap();
+        workspace.connections().set_environment("orders", culprit_model::Environment::Production).unwrap();
         let fresh = connections.saved_route("orders").unwrap();
         let changed = approvals.consume(&fresh, &wrong_route, sql).err().unwrap();
         let token = approvals.issue(&route, &statements).unwrap();

@@ -84,7 +84,7 @@ fn retain_wait_window(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mysql_async::Value;
+    use crate::rows::Value;
 
     fn row() -> Rec {
         Rec::from_values(vec![
@@ -93,7 +93,7 @@ mod tests {
             ("native_type", Value::from("status_counter")),
             ("value", Value::UInt(91)),
             ("count_reset", Value::UInt(3)),
-            ("purge_limit", Value::NULL),
+            ("purge_limit", Value::Null),
             ("enabled_at", Value::from("2026-01-01T00:00:00Z")),
             ("reset_at", Value::from("2026-01-02T00:00:00Z")),
             ("observed_at", Value::from("2026-01-03T00:00:00Z")),
@@ -120,16 +120,16 @@ mod tests {
     #[test]
     fn missing_clocks_members_or_disabled_instruments_do_not_gain_measurement_authority() {
         let unqualified = row().with_fields(&[
-            ("reset_at", Value::NULL),
-            ("enabled_at", Value::NULL),
-            ("member", Value::NULL),
+            ("reset_at", Value::Null),
+            ("enabled_at", Value::Null),
+            ("member", Value::Null),
             ("count_reset", Value::UInt(0)),
         ]);
         let set = read(&unqualified, Flavor::Mariadb);
         assert!(!set.properties.contains_key("counter_member"));
         assert_eq!(set.counters[1].reset, ResetMarker::Unknown);
         assert_eq!(set.counters[1].value.integer(), Some(0));
-        let absent = read(&unqualified.with_fields(&[("count_reset", Value::NULL)]), Flavor::Mariadb);
+        let absent = read(&unqualified.with_fields(&[("count_reset", Value::Null)]), Flavor::Mariadb);
         assert_eq!(absent.counters.len(), 1);
         let disabled = read(&row().with_fields(&[("enabled", Value::from("0"))]), Flavor::Mysql);
         assert!(disabled.counters.is_empty());

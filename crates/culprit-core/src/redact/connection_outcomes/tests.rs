@@ -1,10 +1,19 @@
-use super::{
-    CollectionStop, ConnectionOutcomeSnapshot, CounterNature, CounterUnit, MeasurementValue, NativeCounterSample,
-    NativeCounterSet, NativeIdentity, ObservationReadContext, ResetMarker, StateSourceCoverage, redact,
-};
+use super::{ConnectionOutcomeSnapshot, ResetMarker, redact};
 use crate::redact::visit;
-use crate::{ConnectionOutcomeMetricKind, ConnectionOutcomeObservation, DatabaseIdentity, MeasurementScope};
+use culprit_model::{
+    MeasurementScope,
+    identity::DatabaseIdentity,
+    resources::{ConnectionOutcomeMetricKind, ConnectionOutcomeObservation},
+};
 use culprit_model::{RedactionStamps, RedactionToken, SensitiveKind, StampLookup};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    error_detail::CollectionStop,
+    identity::NativeIdentity,
+    native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
+    runtime_measurement::MeasurementValue,
+};
+use culprit_protocol::ObservationReadContext;
 use std::collections::BTreeMap;
 
 fn stamp(read: &ConnectionOutcomeSnapshot) -> RedactionStamps {
@@ -43,7 +52,7 @@ fn sample() -> Box<ConnectionOutcomeSnapshot> {
     };
     Box::new(ConnectionOutcomeSnapshot {
         target: DatabaseIdentity::server(
-            crate::engine_ids::POSTGRES,
+            culprit_portable_roster::engine_ids::POSTGRES,
             "fixture",
             "private-native-host",
             5432,
@@ -87,10 +96,10 @@ fn invalid_original_identity_is_withheld_with_a_stable_visible_gap_when_sharing(
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     assert!(shared.pressure.as_ref().unwrap().native.connection_outcomes.is_none());
     let source = shared.sources.iter().find(|source| source.source == crate::source_id::SESSIONS).unwrap();
-    assert_eq!(source.state, crate::SourceState::Unavailable);
+    assert_eq!(source.state, culprit_model::coverage::SourceState::Unavailable);
     assert_eq!(
-        source.reason.as_ref().and_then(crate::LocalizedText::source).cloned(),
-        Some(crate::message!("view.connection_outcomes.invalid"))
+        source.reason.as_ref().and_then(culprit_model::LocalizedText::source).cloned(),
+        Some(culprit_model::message!("view.connection_outcomes.invalid"))
     );
     assert!(shared.notes.iter().any(|note| note.collector == crate::source_id::SESSIONS));
     let json = serde_json::to_string(&shared).unwrap();
@@ -112,18 +121,18 @@ fn a_forged_public_issue_with_private_arguments_is_still_masked() {
         serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.record_unavailable_evidence(
         crate::source_id::SESSIONS,
-        crate::i18n::Message::catalog(
-            crate::key!("view.connection_outcomes.invalid"),
-            &[("private", crate::i18n::MessageValue::Text("private-argument-canary".into()))],
+        culprit_model::i18n::Message::catalog(
+            culprit_model::key!("view.connection_outcomes.invalid"),
+            &[("private", culprit_model::i18n::MessageValue::Text("private-argument-canary".into()))],
         ),
     );
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     assert!(!serde_json::to_string(&shared).unwrap().contains("private-argument-canary"));
     let source = shared.sources.iter().find(|source| source.source == crate::source_id::SESSIONS).unwrap();
-    assert_eq!(source.state, crate::SourceState::Unavailable);
+    assert_eq!(source.state, culprit_model::coverage::SourceState::Unavailable);
     let reason = source.reason.as_ref().unwrap();
-    assert_eq!(reason.source(), Some(&crate::message!("core.redact.collection_omitted")));
-    assert_eq!(reason.text(), crate::t!("core.redact.collection_omitted"));
+    assert_eq!(reason.source(), Some(&culprit_model::message!("core.redact.collection_omitted")));
+    assert_eq!(reason.text(), culprit_model::t!("core.redact.collection_omitted"));
 }
 
 fn unmapped_row(source: &str, identity: &str) -> ConnectionOutcomeObservation {
@@ -303,7 +312,7 @@ fn masking_collisions_withhold_the_carrier_without_overwriting_evidence_and_keep
         let original = serde_json::to_value(&read).unwrap();
         assert_eq!(
             redact(read.clone(), &stamps.lookup()).unwrap_err().detail,
-            Some(crate::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)),
+            Some(culprit_model::error::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)),
             "{kind}"
         );
         let mut snapshot: crate::SnapshotDraft =
@@ -313,10 +322,10 @@ fn masking_collisions_withhold_the_carrier_without_overwriting_evidence_and_keep
         let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
         assert!(shared.pressure.as_ref().unwrap().native.connection_outcomes.is_none(), "{kind}");
         let source = shared.sources.iter().find(|source| source.source == crate::source_id::SESSIONS).unwrap();
-        assert_eq!(source.state, crate::SourceState::Unavailable);
+        assert_eq!(source.state, culprit_model::coverage::SourceState::Unavailable);
         assert_eq!(
-            source.reason.as_ref().and_then(crate::LocalizedText::source).cloned(),
-            Some(crate::message!("view.connection_outcomes.invalid"))
+            source.reason.as_ref().and_then(culprit_model::LocalizedText::source).cloned(),
+            Some(culprit_model::message!("view.connection_outcomes.invalid"))
         );
         let json = serde_json::to_string(&shared).unwrap();
         assert!(!json.contains("private"), "{kind}");

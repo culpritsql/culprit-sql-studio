@@ -1,4 +1,11 @@
 use culprit_core::telemetry::MssqlDataset;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::NativeIdentity,
+    plan::{ActivityClient, DefinitionPayload, digest},
+    time::SourceContinuity,
+};
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 mod blocking;
 mod compiler_admission;
 mod maintenance_progress;
@@ -6,9 +13,9 @@ mod memory;
 mod page_task_holders;
 mod source_read;
 use super::*;
-use culprit_core::ObservedWaitResource;
-use culprit_core::WaitResourceKind;
 use culprit_core::evidence::capture_context;
+use culprit_model::wait_resources::ObservedWaitResource;
+use culprit_model::wait_resources::WaitResourceKind;
 
 use culprit_evidence::analytical::catalog::PhysicalCatalog;
 use culprit_evidence::delivery::recovery::reopen;
@@ -17,7 +24,7 @@ fn focused_source() -> CollectionDescription {
     let roster = culprit_portable_roster::builtin_roster();
     let mut baseline = culprit_workspace::capture_fixtures::activity::activity_evidence_cases().remove(0).0;
     baseline.target = culprit_model::DatabaseIdentity::server(
-        culprit_core::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::MSSQL,
         "private-target-db",
         "private-endpoint.invalid",
         1433,
@@ -27,7 +34,7 @@ fn focused_source() -> CollectionDescription {
     let mut original =
         culprit_workspace::capture_fixtures::activity::activity_observation(DefinitionPayload::sql_with_grammar(
             "SELECT private_original_query FROM dbo.orders WHERE id=9264",
-            roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+            roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
         ));
     original.database = Some("private-target-db".into());
     original.client = Some(ActivityClient {
@@ -59,7 +66,7 @@ fn focused_source() -> CollectionDescription {
     let focus = ActivityWaitFocus {
         participant: ActivityRequestFocus {
             database_writable: None,
-            partition: culprit_core::telemetry::SourcePartition::Target,
+            partition: culprit_protocol::SourcePartition::Target,
             parent,
             target: baseline.target.clone(),
             source: baseline.source.clone(),
@@ -80,7 +87,7 @@ fn focused_source() -> CollectionDescription {
     };
     assert!(result.is_valid());
     CollectionDescription {
-        partition: culprit_core::telemetry::SourcePartition::Target,
+        partition: culprit_protocol::SourcePartition::Target,
         target: baseline.target,
         source: culprit_core::source_id::PAGE_WAIT_TARGETS.into(),
         continuity: SourceContinuity::Unverified,
@@ -194,7 +201,7 @@ fn diagnostic_analysis_time_remains_typed_context_and_never_becomes_a_native_obs
 
 #[test]
 fn automatic_lineage_preserves_approval_identity_without_its_private_scope_or_sql() {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let mut source = focused_source();
     let SourceObservation::Snapshot {
         header: None,
@@ -217,7 +224,7 @@ fn automatic_lineage_preserves_approval_identity_without_its_private_scope_or_sq
     intent.qualification.measured_mut().unwrap().read_metrics.templates[0].statement =
         DefinitionPayload::sql_with_grammar(
             "SELECT private_qualification_query FROM private_cost_observer WHERE label='private-client'",
-            roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+            roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
         );
     intent.qualification.measured_mut().unwrap().read_metrics.native_session_work =
         culprit_workspace::capture_fixtures::source_overhead::native_source_overhead_read_metrics().native_session_work;

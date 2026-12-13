@@ -5,7 +5,7 @@ pub(crate) fn explain(snapshot: &Snapshot) -> Option<Box<ManagedInstanceResource
         Box::new(match original {
             RecordedManagedInstanceResourceRead::Captured { read } => {
                 crate::analysis::managed_instance_resources::explain_captured(read).unwrap_or_else(|_| {
-                    ManagedInstanceResourceReport::unavailable(&crate::message!("view.mi_resources.invalid"))
+                    ManagedInstanceResourceReport::unavailable(&culprit_model::message!("view.mi_resources.invalid"))
                 })
             }
             RecordedManagedInstanceResourceRead::Unavailable { reason } => {

@@ -1,9 +1,11 @@
-use culprit_core::{ErrorCode, SourceState, observation::DeclaredSample, telemetry::*};
+use culprit_core::{observation::DeclaredSample, telemetry::*};
 use culprit_evidence::analytical::{
     RowProjection,
     evidence::{EvidenceFamily, EvidenceReadBudget},
     indexes::IndexKey,
 };
+use culprit_model::{coverage::SourceState, error::ErrorCode};
+use culprit_protocol::TelemetryStream;
 
 use culprit_core::evidence::{CommittedRange, EvidenceCapture};
 use culprit_store_clickhouse::catalog::SchemaCatalog;
@@ -60,7 +62,7 @@ pub(super) fn assert_readback(
     assert_eq!(header.observed_until, "2020-01-01T12:00:01.000000000Z");
     let context = suspect_page_context(capture.source()).unwrap();
     assert!(context.has_qualified_local_owner());
-    assert_eq!(context.target.engine(), culprit_core::engine_ids::MSSQL);
+    assert_eq!(context.target.engine(), culprit_portable_roster::engine_ids::MSSQL);
     assert_eq!(context.target.database().unwrap().database, "shop");
     assert_eq!(context.database_writable, Some(true));
 

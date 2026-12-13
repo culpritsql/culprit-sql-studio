@@ -1,8 +1,9 @@
 //! Convert selected, authenticated originals into inputs for native operational analysis.
 use crate::evidence::NativeProjection;
-use crate::telemetry::{CapturedOperationalRead, CapturedSnapshotPosition, TelemetryRecord, TelemetryStream};
+use crate::telemetry::{CapturedOperationalRead, CapturedSnapshotPosition, TelemetryRecord};
 use culprit_evidence::original_projection::{OriginalProjection, references::ordered_stream};
 use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
+use culprit_protocol::TelemetryStream;
 
 /// Reconstruct selected operational observations for native analysis.
 pub fn operational_read(original: &dyn OriginalProjection<NativeProjection>) -> Result<CapturedOperationalRead> {

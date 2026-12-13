@@ -15,7 +15,7 @@ pub fn last_page_insert_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
         id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.last_page_insert.info.title"),
         category: Category::Indexes,
-        engines: vec![crate::engine_ids::MSSQL],
+        engines: vec![culprit_portable_roster::engine_ids::MSSQL],
         requires: vec![],
         description: t!("check.last_page_insert.info.description"),
     })
@@ -56,6 +56,6 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> 
     PageLatchDiagnosis::bind(Contributed::new(crate::analysis::portable::scan_origin(source, base), readings))
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
 }

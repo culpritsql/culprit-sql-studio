@@ -2,11 +2,13 @@
 use super::{EngineFact, mysql::MysqlRecords, postgres::PostgresRecords};
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::checks_synthesis::explanations::{Explanation, MssqlRetainedExplanation};
-use crate::{
-    Engine, Result, Roster,
-    telemetry::{ActivityClient, DefinitionPayload, DiagnosticReport},
-};
+use crate::telemetry::DiagnosticReport;
 use culprit_evidence::original_projection::OriginalProjection;
+use culprit_model::{
+    Engine, Roster,
+    error::Result,
+    plan::{ActivityClient, DefinitionPayload},
+};
 
 impl EngineFact {
     pub(crate) fn retained_focused_explanation(
@@ -19,7 +21,7 @@ impl EngineFact {
     ) -> Result<Explanation> {
         match self {
             Self::Mssql(fact) => fact.focused_report(report, original, position, owner, roster),
-            _ => Err(crate::locate_error!(culprit_model::error_detail::DeliveryProblem::Integrity.error())),
+            _ => Err(culprit_model::locate_error!(culprit_model::error_detail::DeliveryProblem::Integrity.error())),
         }
     }
 

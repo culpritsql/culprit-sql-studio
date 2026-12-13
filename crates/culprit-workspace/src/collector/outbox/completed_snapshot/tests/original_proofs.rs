@@ -1,5 +1,8 @@
 //! Projection checks immutable proof from the canonical read; it never reopens files or reissues positions.
+
 use super::*;
+use culprit_model::plan::digest;
+use culprit_protocol::OutboxCaptureState;
 
 fn change_counter(snapshot: &mut CompletedSnapshot) {
     let TelemetryRecord::Operational(row) = &mut snapshot.records[0].record else { panic!() };

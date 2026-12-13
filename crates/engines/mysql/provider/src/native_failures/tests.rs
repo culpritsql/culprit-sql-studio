@@ -4,9 +4,9 @@ use crate::native::error_log::{
     tests::{AT, row},
 };
 use crate::read::test_support::Read;
+use crate::rows::Value;
 use culprit_model::SourceState;
 use culprit_protocol::SourceShutdown;
-use mysql_async::Value;
 
 #[test]
 fn scan_and_collection_share_native_ceilings_while_preserving_every_stricter_caller_field() {

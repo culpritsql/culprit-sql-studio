@@ -2,6 +2,13 @@ use super::super::retained::{Capture, Factory, read_capture};
 use super::*;
 use crate::collector::capture::collect_once;
 use culprit_admission::SourceGate;
+use culprit_model::{
+    error::{ErrorCode, Result},
+    error_detail::CollectionStop,
+    plan::DefinitionPayload,
+    replication::NativeReplicationSample,
+};
+use culprit_protocol::{CollectionBudget, CollectionStatus, CollectionSubject, ReadQueryMetrics, SourceShutdown};
 use culprit_read::cancellation::CollectionCancellation;
 use std::path::Path;
 

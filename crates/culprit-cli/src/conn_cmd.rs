@@ -5,7 +5,7 @@ use clap::{
     Args, Subcommand,
     builder::{PossibleValue, TypedValueParser},
 };
-use culprit_core::{AuthKind, Environment, Error, ResolvedEngine, ResolvedServer, Roster, Secret};
+use culprit_model::{AuthKind, Environment, ResolvedEngine, ResolvedServer, Roster, Secret, error::Error};
 use culprit_workspace::{Cloud, ImportSource, NewConnection, Workspace};
 
 use crate::output::Out;
@@ -132,9 +132,9 @@ impl AddArgs {
         self.url.expose_secret()
     }
 
-    pub(crate) fn argv_password_warning(&self, engine: Option<culprit_core::EngineId>) -> Option<String> {
+    pub(crate) fn argv_password_warning(&self, engine: Option<culprit_model::EngineId>) -> Option<String> {
         culprit_workspace::connstr::has_password(self.url_text(), engine)
-            .then(|| culprit_core::t!("cli.password_in_url_warning"))
+            .then(|| culprit_model::t!("cli.password_in_url_warning"))
     }
 }
 
@@ -156,7 +156,7 @@ fn auth_choices() -> impl TypedValueParser<Value = AuthKind> {
     crate::arguments::choices(METHODS.iter().map(|kind| (kind.as_str(), kind.clone())))
 }
 
-pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culprit_core::Result<u8> {
+pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culprit_model::error::Result<u8> {
     match command {
         ConnCommand::List => {
             let connections = ws.connections().list()?;
@@ -179,16 +179,16 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
             let found = match args.cloud {
                 Cloud::Azure => {
                     if !args.regions.is_empty() {
-                        return Err(Error::invalid(culprit_core::t!("cli.discover.region_aws")));
+                        return Err(Error::invalid(culprit_model::t!("cli.discover.region_aws")));
                     }
-                    out.progress(&culprit_core::t!("cli.discover.searching_azure"));
+                    out.progress(&culprit_model::t!("cli.discover.searching_azure"));
                     ws.connections().discover_azure(&args.terms).await?
                 }
                 Cloud::Aws => {
                     let message = if args.regions.is_empty() {
-                        culprit_core::t!("cli.discover.searching_aws_all")
+                        culprit_model::t!("cli.discover.searching_aws_all")
                     } else {
-                        culprit_core::t!("cli.discover.searching_aws", regions = args.regions.join(", "))
+                        culprit_model::t!("cli.discover.searching_aws", regions = args.regions.join(", "))
                     };
                     out.progress(&message);
                     ws.connections().discover_aws(&args.regions, &args.terms).await?
@@ -237,7 +237,7 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
             if let Some(warning) = &removal.warning {
                 out.warning(warning);
             }
-            out.done_with_warnings(&culprit_core::t!("cli.removed", name = &name), removal.warning.as_slice());
+            out.done_with_warnings(&culprit_model::t!("cli.removed", name = &name), removal.warning.as_slice());
             Ok(0)
         }
         ConnCommand::Add(args) => {
@@ -252,12 +252,12 @@ async fn run_add_command(
     out: &Out,
     stdin: impl std::io::Read,
     emit_warning: impl FnOnce(&str),
-) -> culprit_core::Result<u8> {
+) -> culprit_model::error::Result<u8> {
     let engine = args.engine.clone();
     let argv_warning = args.argv_password_warning(engine.clone());
     if !args.replace && ws.connections().id(&args.name).is_ok() {
-        return Err(Error::invalid(culprit_core::t!("engine.connection.name_taken", name = &args.name))
-            .with_hint(culprit_core::t!("engine.connection.replace_hint")));
+        return Err(Error::invalid(culprit_model::t!("engine.connection.name_taken", name = &args.name))
+            .with_hint(culprit_model::t!("engine.connection.replace_hint")));
     }
     let mut new = NewConnection {
         security: None,
@@ -283,7 +283,7 @@ async fn run_add_command(
     let attempt = if args.no_test {
         None
     } else {
-        out.progress(&culprit_core::t!("cli.testing", name = &args.name));
+        out.progress(&culprit_model::t!("cli.testing", name = &args.name));
         let attempt = ws.observed_probe(culprit_workspace::ProbeRequest::Draft(&new), std::convert::identity).await?;
         if let Err(error) = attempt.require_connected() {
             out.observed_probe(&attempt, ws.roster())?;
@@ -313,19 +313,24 @@ async fn run_add_command(
     Ok(0)
 }
 
-async fn run_set_password<F, Fut>(ws: &Workspace, name: &str, out: &Out, read_password: F) -> culprit_core::Result<u8>
+async fn run_set_password<F, Fut>(
+    ws: &Workspace,
+    name: &str,
+    out: &Out,
+    read_password: F,
+) -> culprit_model::error::Result<u8>
 where
     F: FnOnce(String) -> Fut,
-    Fut: std::future::Future<Output = culprit_core::Result<password::PasswordInput>>,
+    Fut: std::future::Future<Output = culprit_model::error::Result<password::PasswordInput>>,
 {
     ws.connections().validate_password_target(name)?;
-    let prompt = culprit_core::t!("cli.password_prompt", name = name);
+    let prompt = culprit_model::t!("cli.password_prompt", name = name);
     let password = match read_password(prompt).await? {
         password::PasswordInput::Line(password) => password,
         password::PasswordInput::Interrupted(status) => return Ok(status),
     };
     let info = ws.connections().set_password(name, &password)?;
-    out.done(&culprit_core::t!("cli.password_stored", name = &info.name));
+    out.done(&culprit_model::t!("cli.password_stored", name = &info.name));
     Ok(0)
 }
 
@@ -334,7 +339,7 @@ fn read_password_stdin_if_requested<R: Read>(
     new: &mut NewConnection,
     password_stdin: bool,
     stdin: R,
-) -> culprit_core::Result<()> {
+) -> culprit_model::error::Result<()> {
     if !password_stdin {
         return Ok(());
     }
@@ -346,8 +351,8 @@ fn read_password_stdin_if_requested<R: Read>(
 fn admitted_rows<'a, T>(
     rows: &'a [T],
     roster: &Roster,
-    id: impl Fn(&T) -> &culprit_core::EngineId,
-) -> culprit_core::Result<Vec<(&'a T, ResolvedEngine)>> {
+    id: impl Fn(&T) -> &culprit_model::EngineId,
+) -> culprit_model::error::Result<Vec<(&'a T, ResolvedEngine)>> {
     rows.iter().map(|row| Ok((row, roster.require(id(row))?))).collect()
 }
 
@@ -355,10 +360,10 @@ fn save_discoveries(
     ws: &Workspace,
     found: &culprit_workspace::DiscoveryResult,
     include_production: bool,
-) -> culprit_core::Result<Vec<culprit_workspace::ConnectionInfo>> {
+) -> culprit_model::error::Result<Vec<culprit_workspace::ConnectionInfo>> {
     if found.has_more || !found.warnings.is_empty() {
-        return Err(Error::invalid(culprit_core::t!("cli.discover.incomplete"))
-            .with_hint(culprit_core::t!("cli.discover.incomplete_hint")));
+        return Err(Error::invalid(culprit_model::t!("cli.discover.incomplete"))
+            .with_hint(culprit_model::t!("cli.discover.incomplete_hint")));
     }
     ws.connections().add_discoveries(
         found
@@ -368,7 +373,10 @@ fn save_discoveries(
     )
 }
 
-fn cleanup_result<T>(result: culprit_core::Result<T>, warning: Option<&str>) -> culprit_core::Result<T> {
+fn cleanup_result<T>(
+    result: culprit_model::error::Result<T>,
+    warning: Option<&str>,
+) -> culprit_model::error::Result<T> {
     result.map_err(|error| {
         let Some(warning) = warning else { return error };
         let hint = error.hint.as_deref().map_or_else(|| warning.to_owned(), |hint| format!("{hint} {warning}"));
@@ -411,7 +419,7 @@ mod tests {
         let (connection, owner) = admitted[0];
         assert_eq!(crate::output::engine_name(connection, owner), "MariaDB");
 
-        let excluded = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
+        let excluded = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
         let error = admitted_rows(&rows, &excluded, |row| &row.engine).unwrap_err();
         assert_eq!(error.message, "Can't tell which database engine this is");
         assert_eq!(error.hint.as_deref(), Some("mysql"));
@@ -419,7 +427,8 @@ mod tests {
 
     #[test]
     fn discovery_save_checks_all_aliases_before_writing_any_row() {
-        use super::{AuthKind, Environment, NewConnection, Workspace, save_discoveries};
+        use super::{NewConnection, Workspace, save_discoveries};
+        use culprit_model::{AuthKind, Environment};
         use culprit_workspace::{Cloud, DiscoveredDatabase, DiscoveryResult};
         use std::sync::Arc;
 
@@ -435,7 +444,7 @@ mod tests {
         let row = |alias: &str, host: &str| DiscoveredDatabase {
             alias: alias.into(),
             cloud: Cloud::Aws,
-            engine: culprit_core::engine_ids::POSTGRES,
+            engine: culprit_portable_roster::engine_ids::POSTGRES,
             environment: Environment::Development,
             server: alias.into(),
             host: host.into(),
@@ -456,7 +465,7 @@ mod tests {
             ..Default::default()
         };
         let error = save_discoveries(&ws, &found, false).unwrap_err();
-        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
         assert!(error.message.contains("taken"));
         assert_eq!(ws.connections().get("taken").unwrap().host, "existing.example");
         assert!(ws.connections().get("first").is_err(), "a rejected discovery batch committed its first row");
@@ -472,7 +481,7 @@ mod tests {
     fn cleanup_warning_survives_a_failed_follow_up() {
         let warning = "cleanup warning";
         let error = super::cleanup_result::<()>(
-            Err(culprit_core::Error::internal("retirement failed").with_hint("original hint")),
+            Err(culprit_model::error::Error::internal("retirement failed").with_hint("original hint")),
             Some(warning),
         )
         .unwrap_err();
@@ -523,15 +532,17 @@ mod tests {
 
     #[test]
     fn set_password_and_draft_validation_check_existence_roster_driver_and_auth() {
-        use super::{AuthKind, NewConnection, Workspace};
-        use culprit_core::{EngineId, ErrorCode, Roster, engine_ids};
+        use super::{NewConnection, Workspace};
+        use culprit_model::AuthKind;
+        use culprit_model::{EngineId, Roster, error::ErrorCode};
+        use culprit_portable_roster::engine_ids;
         use std::sync::Arc;
 
         static NO_DRIVER_ID: EngineId = EngineId::from_static("fixture-cli-nodriver");
-        static NO_DRIVER_PROFILE: std::sync::OnceLock<&'static culprit_core::Profile> = std::sync::OnceLock::new();
+        static NO_DRIVER_PROFILE: std::sync::OnceLock<&'static culprit_model::Profile> = std::sync::OnceLock::new();
         let nodriver_profile = *NO_DRIVER_PROFILE.get_or_init(|| {
             let base = culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES).unwrap().spec();
-            Box::leak(Box::new(culprit_core::Profile {
+            Box::leak(Box::new(culprit_model::Profile {
                 id: &NO_DRIVER_ID,
                 debug_name: "FixtureCliNoDriver",
                 products: base.products,
@@ -644,19 +655,21 @@ mod tests {
 
     #[tokio::test]
     async fn set_password_command_refuses_before_prompting_on_missing_excluded_missing_driver_or_non_password() {
-        use super::{AuthKind, NewConnection, Workspace, password};
+        use super::{NewConnection, Workspace, password};
         use crate::output::Out;
-        use culprit_core::{EngineId, ErrorCode, Roster, engine_ids};
+        use culprit_model::AuthKind;
+        use culprit_model::{EngineId, Roster, error::ErrorCode};
+        use culprit_portable_roster::engine_ids;
         use std::sync::{
             Arc,
             atomic::{AtomicUsize, Ordering},
         };
 
         static NO_DRIVER_ID: EngineId = EngineId::from_static("fixture-cli-prompt-nodriver");
-        static NO_DRIVER_PROFILE: std::sync::OnceLock<&'static culprit_core::Profile> = std::sync::OnceLock::new();
+        static NO_DRIVER_PROFILE: std::sync::OnceLock<&'static culprit_model::Profile> = std::sync::OnceLock::new();
         let nodriver_profile = *NO_DRIVER_PROFILE.get_or_init(|| {
             let base = culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES).unwrap().spec();
-            Box::leak(Box::new(culprit_core::Profile {
+            Box::leak(Box::new(culprit_model::Profile {
                 id: &NO_DRIVER_ID,
                 debug_name: "FixtureCliPromptNoDriver",
                 products: base.products,
@@ -695,7 +708,7 @@ mod tests {
                 NO_DRIVER_ID.clone(),
                 culprit_workspace::ProviderRegistration::new(
                     NO_DRIVER_ID.clone(),
-                    Arc::new(|_, _| Err(culprit_core::Error::internal("seeder factory"))),
+                    Arc::new(|_, _| Err(culprit_model::error::Error::internal("seeder factory"))),
                     culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
                     vec![],
                 )
@@ -755,9 +768,10 @@ mod tests {
 
     #[tokio::test]
     async fn add_command_validates_draft_before_emitting_argv_password_warning() {
-        use super::{AddArgs, AuthKind, Environment, Workspace, ssh::SshArgs};
+        use super::{AddArgs, Workspace, ssh::SshArgs};
         use crate::output::Out;
-        use culprit_core::{ErrorCode, Secret};
+        use culprit_model::{AuthKind, Environment};
+        use culprit_model::{Secret, error::ErrorCode};
         use std::sync::{
             Arc,
             atomic::{AtomicUsize, Ordering},
@@ -808,7 +822,7 @@ mod tests {
         oversized.push_str(&"x".repeat(65 * 1024));
         let err = super::read_password_stdin_if_requested(&ws, &mut new, true, oversized.as_bytes())
             .expect_err("overlong stdin password must be refused");
-        assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(err.code, culprit_model::error::ErrorCode::InvalidInput);
         let json = serde_json::to_string(&err).unwrap();
         assert!(!json.contains("CANARY_OVERLONG_PW_"), "error leaked stdin password: {json}");
         assert!(new.password.is_none());

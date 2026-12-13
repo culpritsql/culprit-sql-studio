@@ -1,5 +1,9 @@
 use super::*;
-use culprit_core::error::FailureClass;
+use culprit_model::error::FailureClass;
+use culprit_model::{
+    error::{Error, ErrorCode, HttpFailure, Result},
+    t,
+};
 use culprit_notify::{
     DeduplicationState, DispatchBatchResult, OutboundHttpResponse, RedactedAlertEvent, ResponseBodyError,
 };

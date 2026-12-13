@@ -1,7 +1,8 @@
 //! Register the PostgreSQL owner's dead-row diagnosis with this snapshot's cleanup evidence.
 
 use crate::Finding;
-use crate::analysis::evidence::{Requirement as Evidence, TableMeasure};
+use crate::analysis::evidence::Requirement as Evidence;
+use culprit_check_kit::evidence::requirements::TableMeasure;
 use culprit_check_kit::{Contributed, Scan};
 use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::{Capability, CheckId, SnapshotBase, t};
@@ -14,7 +15,7 @@ pub fn dead_rows_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
         id: CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.dead_rows.info.title"),
         category: Category::Maintenance,
-        engines: vec![crate::engine_ids::POSTGRES],
+        engines: vec![culprit_portable_roster::engine_ids::POSTGRES],
         requires: vec![Capability::TableStats],
         description: t!("check.dead_rows.info.description"),
     })
@@ -36,7 +37,7 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> 
     )
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     Ok(culprit_checks::analyze(scan, source.roster(), &[&bind(source, scan.base())])?
         .into_iter()
         .map(Finding::from)

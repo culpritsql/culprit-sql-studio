@@ -1,9 +1,13 @@
 use crate::AzureCloud;
-use culprit_core::cloud::{
+use culprit_model::cloud::{
     CloudPoint, CloudProvider, CloudSeries, CloudSignals, CloudUnit, Rule, ThrottleKind, episodes,
 };
-use culprit_core::engine_ids;
-use culprit_core::{EngineId, Error, ErrorCode, Result, format, key, t};
+use culprit_model::{
+    EngineId,
+    error::{Error, ErrorCode, Result},
+    format, key, t,
+};
+use culprit_portable_roster::engine_ids;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -263,13 +267,13 @@ pub(crate) fn azure_judge(
         if points.is_empty() {
             continue;
         }
-        let mut s = CloudSeries::new(metric, &culprit_core::i18n::t(label, &[]), *unit, points);
+        let mut s = CloudSeries::new(metric, &culprit_model::i18n::t(label, &[]), *unit, points);
         let sku_words = sku.clone();
         // The sentence `key` says of a metric near its tier's limit.
         let limit_detail = move |key: &'static str| {
             let sku_words = sku_words.clone();
             move |worst: f64, lasted: &str| {
-                culprit_core::i18n::t(
+                culprit_model::i18n::t(
                     key,
                     &[
                         ("worst", format::digits(format!("{worst:.0}")).into()),

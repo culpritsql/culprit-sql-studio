@@ -5,10 +5,11 @@ use super::{
     StateSnapshotDescription, StateSourceCoverage, backup_history_context,
 };
 use crate::telemetry::MssqlDataset;
-use crate::telemetry::{CollectionRequest, CollectionSelection, ExportedRecord, TelemetryRecord, digest};
+use crate::telemetry::{CollectionRequest, CollectionSelection, ExportedRecord, TelemetryRecord};
 use crate::telemetry::{MAX_MSSQL_BACKUP_HISTORY_ROWS, MSSQL_BACKUP_HISTORY_SOURCE};
-use crate::{ErrorCode, SourceState};
+use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, NativeIdentity};
+use culprit_model::{coverage::SourceState, error::ErrorCode};
 use culprit_mssql::backup_history::backup_history_roster_is_unique;
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition};
 const DATABASE: &str = "10000000-0000-0000-0000-000000000001";
@@ -164,11 +165,11 @@ fn raw_history_rows_require_exact_original_source_database_role_member_and_nativ
     }
     let mut foreign = original.clone();
     let CollectionTarget::Database(database) = &mut foreign.context.target else { unreachable!() };
-    database.engine = crate::engine_ids::POSTGRES;
+    database.engine = culprit_portable_roster::engine_ids::POSTGRES;
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut foreign.context.partition else {
         unreachable!()
     };
-    member.engine = crate::engine_ids::POSTGRES;
+    member.engine = culprit_portable_roster::engine_ids::POSTGRES;
     assert!(foreign.context.has_qualified_local_owner());
     assert!(!foreign.is_valid());
 }

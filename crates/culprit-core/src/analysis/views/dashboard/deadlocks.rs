@@ -6,7 +6,11 @@ use culprit_model::finding::DashboardSignalSlot;
 
 use super::{Report, Tile, map_tile, signal_tiles::collector_note};
 
-pub(super) fn deadlocks(report: &Report, profile: &Profile, refused: &dyn Fn(crate::Ability) -> crate::Error) -> Tile {
+pub(super) fn deadlocks(
+    report: &Report,
+    profile: &Profile,
+    refused: &dyn Fn(culprit_model::Ability) -> culprit_model::error::Error,
+) -> Tile {
     let s = &report.snapshot;
     let finding_id = report
         .findings
@@ -24,7 +28,7 @@ pub(super) fn deadlocks(report: &Report, profile: &Profile, refused: &dyn Fn(cra
         server: &s.server,
         taken_at: &s.taken_at,
         profile,
-        collector_note: collector_note(s, &[crate::source_id::DEADLOCKS]),
+        collector_note: collector_note(s, &[culprit_model::coverage::sources::DEADLOCKS]),
         finding_id,
         max_actionable_severity,
         refused,

@@ -1,10 +1,19 @@
 //! Same normal enrollment/controller/Gold path, supplied by nonce-owned native MySQL/MariaDB actors.
+
 use super::native_support::{archive, history, synthesis};
 use super::*;
 use crate::collector::{fleet::FleetJournal, outbox::DiagnosticInput};
 use crate::{NewConnection, secrets::Memory};
-use culprit_core::{AuthKind, Environment};
+use culprit_model::{AuthKind, Environment};
+use culprit_model::{
+    NativeActivityIdentity,
+    identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
+};
 use culprit_mysql_provider::native_test_support::{self as owned, BlockingFixture};
+use culprit_protocol::{
+    ActivityWaitOwner, CollectionBudget, CollectionStatus, CollectionSubject, DiagnosticEvidenceRef,
+    DiagnosticLifecycle, FleetCollectionEvent, OutboxLimits, collector_fleet::MonitoringPolicy,
+};
 use std::{path::Path, sync::Arc, time::Duration};
 
 const CONNECTION: &str = "owned-builtin-mysql";
@@ -35,7 +44,10 @@ async fn normal_builtin_mysql_incident_resolves_at_the_real_default_cadence_and_
     })
     .await;
 }
-fn configured(source: &culprit_core::ConnectionSpec, directory: &Path) -> (CollectorConfig, Workspace, Enrollment) {
+fn configured(
+    source: &culprit_protocol::connection::ConnectionSpec,
+    directory: &Path,
+) -> (CollectorConfig, Workspace, Enrollment) {
     let mut config = super::super::tests::config(directory);
     config.source_credentials.clear();
     config.monitoring = MonitoringPolicy::Standard { budget: CollectionBudget::default() };
@@ -58,7 +70,7 @@ fn configured(source: &culprit_core::ConnectionSpec, directory: &Path) -> (Colle
                 source.port.unwrap(),
                 source.database.as_ref().unwrap()
             ),
-            engine: Some(culprit_core::engine_ids::MYSQL),
+            engine: Some(culprit_portable_roster::engine_ids::MYSQL),
             environment: Environment::Local,
             auth: Some(AuthKind::PASSWORD),
             password_env: Some("CULPRIT_SMOKE_PASSWORD".into()),

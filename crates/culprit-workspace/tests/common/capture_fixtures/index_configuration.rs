@@ -1,15 +1,15 @@
 //! Manufactured original catalog states, using the existing authenticated collection and physical codecs.
-use serde_json::json;
-use {
-    super::{
-        CollectionDescription, MAX_MSSQL_CONFIGURATION_PARTITIONS, MssqlIndexConfiguration, MssqlObjectIdentity,
-        SourceObservation, StateSourceCoverage, TelemetryRecord,
-    },
-    crate::capture_fixtures::{
-        columnstore::columnstore_configuration_evidence_cases,
-        table_full_text::{TableFullTextCase, table_full_text_evidence},
-    },
+use super::{
+    CollectionDescription, MAX_MSSQL_CONFIGURATION_PARTITIONS, MssqlIndexConfiguration, SourceObservation,
+    TelemetryRecord,
 };
+use crate::capture_fixtures::{
+    columnstore::columnstore_configuration_evidence_cases,
+    table_full_text::{TableFullTextCase, table_full_text_evidence},
+};
+use culprit_model::coverage::StateSourceCoverage;
+use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use serde_json::json;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IndexConfigurationCase {
     Mixed,
@@ -98,9 +98,9 @@ pub fn index_configuration_evidence(case: IndexConfigurationCase) -> (Collection
     };
     header.records = rows.len() as u32;
     let name = if case == IndexConfigurationCase::Heap {
-        culprit_core::source_id::TABLES
+        culprit_model::coverage::sources::TABLES
     } else {
-        culprit_core::source_id::INDEXES
+        culprit_model::coverage::sources::INDEXES
     };
     header.sources = vec![if case == IndexConfigurationCase::Denied {
         StateSourceCoverage::unavailable(name.into(), culprit_model::ErrorCode::PermissionDenied, None)

@@ -1,11 +1,14 @@
-use culprit_core::{
-    Error, ErrorCode,
-    telemetry::{CollectionStop, DefinitionPayload, PayloadUnavailable, ReadStopCount, ReadWorkMetrics},
+use culprit_core::telemetry::ReadWorkMetrics;
+use culprit_model::{
+    error::{Error, ErrorCode},
+    error_detail::CollectionStop,
+    plan::{DefinitionPayload, PayloadUnavailable},
 };
 use culprit_mssql_provider::{
     native_test_support::scripted::{ScriptError, record_read_error_metrics},
     sources::{ALL, AVAILABILITY_GROUP_STATE, GEO_REPLICATION_LINKS},
 };
+use culprit_protocol::ReadStopCount;
 use std::collections::BTreeSet;
 
 #[test]
@@ -21,10 +24,10 @@ fn archive_sources_match_provider_coverage() {
     expected.retain(|source| !dedicated.contains(source));
     expected.extend([
         culprit_core::source_id::CURRENT_EXECUTION_PROFILE,
-        culprit_core::source_id::DEADLOCKS,
-        culprit_core::source_id::READABLE_SECONDARY_RECOVERY,
+        culprit_model::coverage::sources::DEADLOCKS,
+        culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE,
         culprit_protocol::activity::ACTIVITY_SESSIONS_SOURCE,
-        culprit_core::source_id::WORKLOAD,
+        culprit_model::coverage::sources::WORKLOAD,
     ]);
     expected.extend(culprit_core::source_id::ARCHIVE_FRAMEWORK_SOURCES);
     assert_eq!(declared, expected);

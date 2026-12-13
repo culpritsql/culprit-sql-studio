@@ -1,4 +1,5 @@
 //! One selected projection over the existing lock layouts/decoder. No sys TEMPTABLE or formatted-query work.
+use crate::rows::Value;
 use crate::{
     connect::Flavor,
     native::{self, metadata::Metadata},
@@ -9,7 +10,6 @@ pub(crate) use culprit_mysql_knowledge::lock_capture::{
     METADATA_INSTRUMENT_SQL, SelectedLockEdge as Edge, SelectedLockFamily as Family, decode_instrument_enabled,
     decode_selected_edge, selected_lock_query,
 };
-use mysql_async::Value;
 
 pub(crate) struct Edges {
     pub edges: Vec<Edge>,

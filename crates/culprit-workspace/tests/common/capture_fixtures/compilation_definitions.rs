@@ -1,10 +1,15 @@
 //! Independent native compiler and original Query Store definition selections retain their own capture proofs.
 use super::{
-    CollectionDescription, CollectionTarget, DefinitionPayload, MssqlQueryCompilation, NativeQueryIdentityExt,
-    PayloadUnavailable, QueryDefinition, QueryHistoryDescription, QueryHistoryPopulationBinding, SourceObservation,
-    StatementOrigin, TelemetryInterval, TelemetryRecord, digest,
+    CollectionDescription, MssqlQueryCompilation, NativeQueryIdentityExt, QueryDefinition, SourceObservation,
+    TelemetryRecord,
 };
 use culprit_core::query_store_statement_report::QueryStoreStatementBinding;
+use culprit_model::{
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    time::TelemetryInterval,
+    workload::StatementOrigin,
+};
+use culprit_protocol::{CollectionTarget, QueryHistoryDescription, QueryHistoryPopulationBinding};
 
 pub struct CompilationDefinitionCase {
     pub name: &'static str,
@@ -48,7 +53,7 @@ pub fn compilation_definition_evidence_cases() -> Vec<CompilationDefinitionCase>
 }
 
 fn case(name: &'static str) -> CompilationDefinitionCase {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let [mut baseline, mut current] = crate::capture_fixtures::compilation_intervals::compilation_interval_evidence();
     native(&mut baseline.1[0]).compilations = "10".into();
     native(&mut current.1[0]).compilations = "12".into();
@@ -68,7 +73,7 @@ fn case(name: &'static str) -> CompilationDefinitionCase {
             value.source_text_bytes = Some((sql.encode_utf16().count() * 2).to_string());
             value.sql = DefinitionPayload::sql_with_grammar(
                 sql,
-                roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+                roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
             );
             expensive_directive = false;
         }
@@ -137,7 +142,7 @@ fn case(name: &'static str) -> CompilationDefinitionCase {
             value.source_text_bytes = Some((sql.encode_utf16().count() * 2).to_string());
             value.sql = DefinitionPayload::sql_with_grammar(
                 &sql,
-                roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+                roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
             );
         }
         _ => unreachable!(),
@@ -159,7 +164,7 @@ fn case(name: &'static str) -> CompilationDefinitionCase {
 fn definitions(
     current: &(CollectionDescription, Vec<TelemetryRecord>),
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let mut source = current.0.clone();
     source.source = "original-query-store-definitions".into();
     source.observation = SourceObservation::QueryHistory(QueryHistoryDescription {
@@ -193,7 +198,7 @@ fn definitions(
         source_text_bytes: Some((sql.encode_utf16().count() * 2).to_string()),
         sql: DefinitionPayload::sql_with_grammar(
             sql,
-            roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+            roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
         ),
     });
     (source, vec![record])

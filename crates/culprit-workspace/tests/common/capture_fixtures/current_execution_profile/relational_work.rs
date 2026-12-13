@@ -4,16 +4,17 @@ use super::CurrentExecutionProfileEvidence;
 #[cfg(test)]
 use super::ExportedRecord;
 use super::{
-    CollectionDescription, DefinitionPayload, ExecutionProfileCase, ExecutionProfileFixture, MssqlCurrentRequestPlan,
+    CollectionDescription, ExecutionProfileCase, ExecutionProfileFixture, MssqlCurrentRequestPlan,
     MssqlExecutionOperator, MssqlExecutionOperators, MssqlExecutionOperatorsUnavailable, MssqlExecutionProfiles,
-    NodeKind, PayloadUnavailable, SourceReadExecutionScope, SourceReadFocus, TelemetryRecord, basis_with_exchange_wait,
-    current_execution_profile_result, digest, fixture_from_basis,
+    SourceReadExecutionScope, SourceReadFocus, TelemetryRecord, basis_with_exchange_wait,
+    current_execution_profile_result, fixture_from_basis,
 };
-use culprit_core::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
 use culprit_core::telemetry::{
     MssqlCurrentPlanUnavailable, MssqlExecutionRelationalInputs, MssqlModuleParameters, MssqlRelationalInputBinding,
     mssql_request_statement_identity,
 };
+use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
+use culprit_model::plan::{DefinitionPayload, NodeKind, PayloadUnavailable, digest};
 const SQL: &str = "SELECT r.id FROM @Rows r";
 const HEADER: &str = "CREATE PROC dbo.consume @Rows dbo.RowsType READONLY AS ";
 const DECLARE: &str = "DECLARE @Rows TABLE(id int); ";
@@ -64,11 +65,13 @@ impl ExecutionRelationalCase {
     }
 }
 pub fn current_execution_profile_relational_fixture(case: ExecutionRelationalCase) -> ExecutionProfileFixture {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let (source, mut rows) = basis_with_exchange_wait(None);
     let TelemetryRecord::Activity(original) = &mut rows[0] else { panic!() };
-    original.statement =
-        DefinitionPayload::sql_with_grammar(SQL, roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar());
+    original.statement = DefinitionPayload::sql_with_grammar(
+        SQL,
+        roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
+    );
     original.statement_identity = Some(
         mssql_request_statement_identity("AABB", (case.prefix().encode_utf16().count() * 2).try_into().unwrap(), -1, 7)
             .unwrap(),
@@ -82,7 +85,7 @@ pub fn current_execution_profile_relational_result(
     execution: &SourceReadExecutionScope,
     case: ExecutionRelationalCase,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let original = if matches!(case, ExecutionRelationalCase::Ended) {
         ExecutionProfileCase::ChangedRequest
     } else {
@@ -101,7 +104,10 @@ pub fn current_execution_profile_relational_result(
     };
     assert_eq!(
         point.statement,
-        DefinitionPayload::sql_with_grammar(SQL, roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar())
+        DefinitionPayload::sql_with_grammar(
+            SQL,
+            roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar()
+        )
     );
     let local = matches!(case, ExecutionRelationalCase::LocalTableVariable);
     let unknown =
@@ -123,8 +129,10 @@ pub fn current_execution_profile_relational_result(
     context.source_text_bytes =
         Some(((case.prefix().encode_utf16().count() + SQL.encode_utf16().count()) * 2).to_string());
     context.source_text_complete = true;
-    *plan =
-        culprit_core::telemetry::plan_in(&xml, roster.require(&culprit_core::engine_ids::MSSQL).unwrap().plan_policy());
+    *plan = culprit_core::telemetry::plan_in(
+        &xml,
+        roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().plan_policy(),
+    );
     let DefinitionPayload::Available { sha256, .. } = plan else { panic!() };
     let input = RelationalInput {
         kind: if unknown {
@@ -249,9 +257,10 @@ pub fn current_execution_profile_relational_result(
 #[cfg(test)]
 mod tests {
     use super::{
-        CurrentExecutionProfileEvidence, ExecutionRelationalCase, ExportedRecord, RelationalInputKind, TelemetryRecord,
+        CurrentExecutionProfileEvidence, ExecutionRelationalCase, ExportedRecord, TelemetryRecord,
         current_execution_profile_relational_fixture,
     };
+    use culprit_model::plan::facts::RelationalInputKind;
 
     #[test]
     fn consistent_originals_preserve_serial_kind_runtime_counts_and_every_explicit_missing_boundary() {

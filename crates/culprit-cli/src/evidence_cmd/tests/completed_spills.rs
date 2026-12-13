@@ -1,8 +1,9 @@
 use super::*;
+use culprit_model::{error_detail::DeliveryProblem, t};
 
 #[test]
 fn completed_spills_selects_optional_definitions_without_a_second_read_budget() {
-    let range = culprit_core::telemetry::digest(b"original-definitions");
+    let range = culprit_model::plan::digest(b"original-definitions");
     for recovery in [false, true] {
         let mut options = vec!["--definitions-range", range.as_str(), "--max-queries", "7"];
         if recovery {
@@ -22,7 +23,7 @@ fn completed_spills_selects_optional_definitions_without_a_second_read_budget() 
 
 #[tokio::test]
 async fn invalid_same_or_unrelated_definition_ranges_fail_before_config_or_credentials() {
-    let original = culprit_core::telemetry::digest(b"archive-population-capture");
+    let original = culprit_model::plan::digest(b"archive-population-capture");
     for range in ["../outside", "", original.as_str()] {
         let mut args = analyze_args("completed-spills", &["--definitions-range", range]);
         args.common.config = std::env::temp_dir().join("culprit-spill-config-must-not-open.json");
@@ -35,10 +36,10 @@ async fn invalid_same_or_unrelated_definition_ranges_fail_before_config_or_crede
             .await
             .unwrap_err()
             .detail,
-            Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract))
+            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::InvalidContract))
         );
     }
-    let definition = culprit_core::telemetry::digest(b"definition");
+    let definition = culprit_model::plan::digest(b"definition");
     for mode in ["queries", "cached-plans", "statement-work", "source-overhead", "maintenance-progress"] {
         let args = analyze_args(mode, &["--definitions-range", &definition]);
         let error = run(

@@ -5,12 +5,11 @@ use ts_rs::TS;
 
 mod review;
 pub(crate) mod route;
-pub use culprit_model::connection_security::{ConnectionSecurityMode, ConnectionSecuritySpec};
 pub use review::{ConnectionReview, ReviewedTlsMode};
 pub use route::ConnectionSecuritySpecExt;
 
 #[cfg(test)]
-use crate::{AuthKind, ConnectionSpec};
+use {culprit_model::AuthKind, culprit_protocol::connection::ConnectionSpec};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
 #[ts(export)]

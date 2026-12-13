@@ -3,6 +3,7 @@ use async_trait::async_trait;
 use culprit_core::evidence::NativeRange;
 use culprit_core::evidence::{RangeManifest, RecoveryPage};
 use culprit_evidence::delivery::heads::DiagnosticHeadPage;
+use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 
 #[async_trait]
@@ -92,7 +93,7 @@ impl RecoveryStore<NativeRange> for ObjectRecoveryStore {
     }
     async fn diagnostic_input_pending(
         &self,
-        input: &culprit_core::telemetry::DiagnosticCaptureRef,
+        input: &culprit_protocol::DiagnosticCaptureRef,
         controller_version: u32,
     ) -> Result<bool> {
         let (root, _) = self.root().await?;

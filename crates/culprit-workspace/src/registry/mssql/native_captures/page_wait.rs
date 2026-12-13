@@ -1,7 +1,12 @@
 //! Compare the original page-wait incident with a later read after its native actors settle.
+
 use super::{Captured, OwnedCaptures, require_readable_capture};
-use culprit_core::{
-    Error, PageWaitActivityEvidence, PageWaitReport, Result, SourceOutcome, WaitResourceKind, telemetry::*,
+use culprit_core::{PageWaitActivityEvidence, PageWaitReport, telemetry::*};
+use culprit_model::{ActivityScopeBasis, plan::DefinitionPayload};
+use culprit_model::{
+    coverage::SourceOutcome,
+    error::{Error, Result},
+    wait_resources::WaitResourceKind,
 };
 use culprit_mssql_provider::native_test_support::{
     PageFixture, WRITER_APPLICATIONS, WRITERS_PER_PATTERN, receipt_directory, run_page_case, save_cost_receipt,
@@ -95,12 +100,12 @@ async fn prove(fixture: &mut PageFixture<'_>) -> Result<()> {
         culprit_core::analysis::page_waits::explain(
             &[],
             Some(&SourceOutcome {
-                source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),
+                source: culprit_model::SourceId::parse(&coverage.source).expect("a valid source identifier"),
                 state: coverage.state,
                 reason: None,
             }),
             Some(PageWaitActivityEvidence::Focused { source, original: &focus.participant, frame }),
-            culprit_core::EngineAccess::admitted(owner()),
+            culprit_model::engine_access::EngineAccess::admitted(owner()),
         )
     })?;
     require_original_incident(&focus, &report)?;
@@ -243,7 +248,7 @@ fn require_original_incident(focus: &ActivityWaitFocus, report: &PageWaitReport)
 }
 
 fn owner() -> culprit_model::ResolvedEngine {
-    culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap()
+    culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap()
 }
 
 mod tests;

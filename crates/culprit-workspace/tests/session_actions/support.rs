@@ -1,11 +1,9 @@
-use culprit_core::{
-    DatabaseIdentity, EngineId, LiveState, Session, SessionAction, SessionActionRequest, SessionActionRoute,
-    SessionActionTarget,
-    telemetry::{
-        ActivityKey, CollectionTarget, NativeActivityIdentity, NativeIdentity, NativeReadContext,
-        SharedResourceIdentity, SharedResourceKind, SourcePartition,
-    },
+use culprit_core::{LiveState, SessionActionRequest, SessionActionRoute};
+use culprit_model::{
+    ActivityKey, EngineId, NativeActivityIdentity, SessionAction,
+    identity::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind},
 };
+use culprit_protocol::{CollectionTarget, NativeReadContext, Session, SessionActionTarget, SourcePartition};
 
 /// Structurally valid synthetic native facts; this fixture supplies no production identity or cost authority.
 pub(crate) fn target(engine: EngineId, session: &str) -> SessionActionTarget {
@@ -69,7 +67,7 @@ pub(crate) fn live(engine: EngineId, id: &str) -> LiveState {
 pub(crate) fn unbound_request(connection: &str, action: SessionAction) -> SessionActionRequest {
     SessionActionRequest {
         route: SessionActionRoute { connection: connection.into(), revision: "0".repeat(64) },
-        target: target(culprit_core::engine_ids::POSTGRES, "42"),
+        target: target(culprit_portable_roster::engine_ids::POSTGRES, "42"),
         action,
     }
 }

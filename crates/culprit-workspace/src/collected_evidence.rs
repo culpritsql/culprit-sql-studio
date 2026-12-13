@@ -2,7 +2,10 @@
 pub use culprit_core::retained_synthesis::collected_evidence::*;
 
 #[cfg(test)]
-use culprit_core::{SnapshotDraft as Snapshot, collected_analysis::*, telemetry::DeliveryProblem};
+use {
+    culprit_core::{SnapshotDraft as Snapshot, collected_analysis::*},
+    culprit_model::error_detail::DeliveryProblem,
+};
 
 #[cfg(test)]
 #[path = "collected_evidence/advice_tests.rs"]

@@ -1,13 +1,14 @@
 //! Immutable targeted questions and source-issued cost approvals. Structural validity is never native admission.
 use super::{
-    CollectionBudget, CollectionDescription, CollectionRequest, CollectionStop, CollectionTarget, Deserialize,
-    DiagnosticCaptureRef, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocus, Error, FocusedRecipeKind,
-    NativeReadSettlement, ReadWorkMetrics, RecipeDescriptor, RecipeExecutionAdmission, RecipePurpose, RecipeSelector,
-    Result, Serialize, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, TS, digest, source_read,
-    valid_digest,
+    CollectionDescription, CollectionRequest, Deserialize, DiagnosticEpisode, DiagnosticFocus, Error,
+    FocusedRecipeKind, NativeReadSettlement, ReadWorkMetrics, RecipeDescriptor, RecipeExecutionAdmission,
+    RecipePurpose, RecipeSelector, Result, Serialize, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion,
+    TS, source_read,
 };
-use crate::ComponentVersion;
 use crate::telemetry::valid_key;
+use culprit_model::ComponentVersion;
+use culprit_model::{error_detail::CollectionStop, plan::digest, valid_digest};
+use culprit_protocol::{CollectionBudget, CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef};
 mod admission;
 mod execution;
 mod retained;
@@ -21,7 +22,7 @@ pub use scope::RecipeCostScope;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct RecipeCostReceipt {
     pub recipe_id: String,
     pub recipe_version: u32,
@@ -43,7 +44,7 @@ pub struct RecipeCostReceipt {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct DiagnosticInvestigationIntent {
     pub episode_id: String,
     pub episode_revision: String,
@@ -94,7 +95,7 @@ impl DiagnosticInvestigationIntent {
 
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         hash(&("diagnostic-investigation-intent-v1", self))
     }
@@ -102,7 +103,7 @@ impl DiagnosticInvestigationIntent {
     /// New baselines, recipe versions and revisions cannot create competing outstanding work for this same stage.
     pub fn episode_stage_key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         if let Some(focus) = self.focus.population_participant() {
             // One native population belongs to this exact original capture, even if several incident rows
@@ -133,7 +134,7 @@ pub(super) fn question_stage_key(
     target: &CollectionTarget,
 ) -> Result<String> {
     if !valid_digest(episode_id) {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     match question {
         QuestionStage::Native(selector) => {
@@ -151,7 +152,7 @@ pub(super) fn question_stage_key(
 }
 
 fn hash(value: &impl Serialize) -> Result<String> {
-    serde_json::to_vec(value).map(|bytes| digest(&bytes)).map_err(|_| crate::locate_error!(invalid()))
+    serde_json::to_vec(value).map(|bytes| digest(&bytes)).map_err(|_| culprit_model::locate_error!(invalid()))
 }
 
 fn invalid() -> Error {
@@ -169,7 +170,7 @@ impl RecipeSelector {
         execution_target: &CollectionTarget,
     ) -> Result<String> {
         if !self.requires_original_population() || !original.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         hash(&("diagnostic-activity-population-stage-v1", original, self, execution_target.telemetry_id()?))
     }

@@ -18,14 +18,17 @@ async fn actual_startup_mcp_route_reanalyzes_one_original_census_with_exact_valu
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
-        let (error, value) = culprit_core::i18n::scope_async(
+        let (error, value) = culprit_model::i18n::scope_async(
             "fr",
             analyze(&server, &fixture.manifest.capture.observation_id, LocalCaptureAnalysisKind::SessionCensus),
         )
         .await;
         assert!(!error, "{case:?}: {value}");
         let report = &value["session_census"];
-        assert_eq!(report["title"], culprit_core::i18n::scope("en", || culprit_core::t!("view.session_census.title")));
+        assert_eq!(
+            report["title"],
+            culprit_model::i18n::scope("en", || culprit_model::t!("view.session_census.title"))
+        );
         assert_eq!(report["native_read_bounds"], json!({"from":native.observed_from,"until":native.observed_until}));
         assert_eq!(
             report["logical_database"],

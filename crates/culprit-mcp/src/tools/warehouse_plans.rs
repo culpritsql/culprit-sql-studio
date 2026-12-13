@@ -1,11 +1,15 @@
 //! Source-free archived execution-plan insights and side-by-side plan comparison over verified recovery artifacts.
+
 use super::{
     warehouse::{arguments, check},
     *,
 };
-use culprit_core::{
-    Plan, WarehouseArtifactQuery, WarehouseArtifactReport, WarehouseArtifactTextRead,
-    telemetry::{DefinitionContentKind, DeliveryProblem, DiagnosticEvidenceRef},
+use culprit_core::WarehouseArtifactReport;
+use culprit_model::error::{Error, Result};
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_protocol::{
+    DefinitionContentKind, DiagnosticEvidenceRef, WarehouseArtifactQuery, WarehouseArtifactTextRead,
 };
 use culprit_read::cancellation::CollectionCancellation;
 
@@ -16,7 +20,7 @@ pub(crate) const WAREHOUSE_PLAN_COMPARE_TOOL: &str = "warehouse_plan_compare";
 #[serde(deny_unknown_fields)]
 pub(super) struct WarehousePlanInsightsArgs {
     #[schemars(schema_with = "super::warehouse::resource_schema")]
-    resource: culprit_core::PublishedResourceSelector,
+    resource: culprit_protocol::PublishedResourceSelector,
     /// Return the opaque plan evidence reference unchanged.
     #[schemars(with = "rmcp::model::JsonObject")]
     reference: DiagnosticEvidenceRef,
@@ -26,7 +30,7 @@ pub(super) struct WarehousePlanInsightsArgs {
 #[serde(deny_unknown_fields)]
 pub(super) struct WarehousePlanCompareArgs {
     #[schemars(schema_with = "super::warehouse::resource_schema")]
-    resource: culprit_core::PublishedResourceSelector,
+    resource: culprit_protocol::PublishedResourceSelector,
     /// Return the opaque baseline plan evidence reference unchanged.
     #[schemars(with = "rmcp::model::JsonObject")]
     plan_a: DiagnosticEvidenceRef,
@@ -40,25 +44,25 @@ pub(super) struct WarehousePlanCompareArgs {
 }
 
 pub(super) fn insights_definition() -> Tool {
-    culprit_core::i18n::scope("en", || {
+    culprit_model::i18n::scope("en", || {
         Tool::new(
             super::ToolId::WarehousePlanInsights.name(),
-            format!("{}{DATA_NOTE}", culprit_core::t!("mcp.warehouse_plan_insights.description")),
+            format!("{}{DATA_NOTE}", culprit_model::t!("mcp.warehouse_plan_insights.description")),
             super::ToolId::WarehousePlanInsights.input_schema(),
         )
-        .with_title(culprit_core::t!("mcp.warehouse_plan_insights.title"))
+        .with_title(culprit_model::t!("mcp.warehouse_plan_insights.title"))
         .with_annotations(ToolAnnotations::new().read_only(true).destructive(false).open_world(false))
     })
 }
 
 pub(super) fn compare_definition() -> Tool {
-    culprit_core::i18n::scope("en", || {
+    culprit_model::i18n::scope("en", || {
         Tool::new(
             super::ToolId::WarehousePlanCompare.name(),
-            format!("{}{DATA_NOTE}", culprit_core::t!("mcp.warehouse_plan_compare.description")),
+            format!("{}{DATA_NOTE}", culprit_model::t!("mcp.warehouse_plan_compare.description")),
             super::ToolId::WarehousePlanCompare.input_schema(),
         )
-        .with_title(culprit_core::t!("mcp.warehouse_plan_compare.title"))
+        .with_title(culprit_model::t!("mcp.warehouse_plan_compare.title"))
         .with_annotations(ToolAnnotations::new().read_only(true).destructive(false).open_world(false))
     })
 }
@@ -89,7 +93,7 @@ fn extract_verified_plan(
             }
         }
     }
-    Err(Error::not_found(culprit_core::t!("mcp.warehouse_plan.not_found")))
+    Err(Error::not_found(culprit_model::t!("mcp.warehouse_plan.not_found")))
 }
 
 impl CulpritMcp {
@@ -146,7 +150,7 @@ impl CulpritMcp {
             || label_a.chars().any(char::is_control)
             || label_b.chars().any(char::is_control)
         {
-            return Err(ToolFailure::InvalidArguments(Error::invalid(culprit_core::t!(
+            return Err(ToolFailure::InvalidArguments(Error::invalid(culprit_model::t!(
                 "mcp.warehouse.invalid_arguments"
             ))));
         }
@@ -188,7 +192,7 @@ impl CulpritMcp {
         let (plan_a, collected_a, _) = extract_verified_plan(&rep_a, &ref_a)?;
         let (plan_b, collected_b, _) = extract_verified_plan(&rep_b, &ref_b)?;
         if plan_a.engine != plan_b.engine {
-            return Err(Error::invalid(culprit_core::t!("mcp.warehouse_plan.engine_mismatch")).into());
+            return Err(Error::invalid(culprit_model::t!("mcp.warehouse_plan.engine_mismatch")).into());
         }
         let before = self.ws.plan_view(&plan_a)?;
         let after = self.ws.plan_view(&plan_b)?;
@@ -241,13 +245,20 @@ impl CulpritMcp {
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::error_detail::DeliveryProblem;
+    use culprit_portable_roster::BuiltinPlan as Plan;
+    use culprit_protocol::{
+        DefinitionContentKind, DiagnosticEvidenceRef, WarehouseArtifactQuery, WarehouseArtifactTextRead,
+    };
+
     use super::super::incidents::tests::{Host, body, report, zero_work};
     use super::*;
     use crate::WarehouseDelegation;
-    use culprit_core::{
-        NodeKind, Report, WarehouseArtifactRecord, WarehouseArtifactScope, WarehouseArtifactText,
-        WarehouseDefinitionArtifact, WarehouseFleetFreshness, WarehouseFleetReport, WarehouseFleetRow,
-        WindowNativeClock, telemetry::DefinitionPayload,
+    use culprit_core::{Report, WarehouseArtifactRecord, WarehouseDefinitionArtifact};
+    use culprit_model::plan::{DefinitionPayload, NodeKind};
+    use culprit_protocol::{
+        WarehouseArtifactScope, WarehouseArtifactText, WarehouseFleetFreshness, WarehouseFleetReport,
+        WarehouseFleetRow, WindowNativeClock,
     };
     use culprit_workspace::{
         WarehouseArtifactsTask, WarehouseFleetReader, WarehouseFleetTask, WarehouseIncidentReader,
@@ -263,7 +274,7 @@ mod tests {
     impl WarehouseFleetReader for MockWarehouse {
         fn fleet<'a>(
             &'a self,
-            request: &'a culprit_core::WarehouseFleetRequest,
+            request: &'a culprit_protocol::WarehouseFleetRequest,
             _: &'a CollectionCancellation,
         ) -> WarehouseFleetTask<'a> {
             let mut out = self.fleet_report.clone();
@@ -275,21 +286,21 @@ mod tests {
     impl WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for MockWarehouse {
         fn resources<'a>(
             &'a self,
-            _: &'a culprit_core::PublishedResourceRequest,
+            _: &'a culprit_protocol::PublishedResourceRequest,
             _: &'a CollectionCancellation,
         ) -> WarehouseResourcesTask<'a> {
             Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
         }
         fn window<'a>(
             &'a self,
-            _: &'a culprit_core::WarehouseWindowQuery,
+            _: &'a culprit_protocol::WarehouseWindowQuery,
             _: &'a CollectionCancellation,
         ) -> WarehouseWindowTask<'a> {
             Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
         }
         fn incident<'a>(
             &'a self,
-            _: &'a culprit_core::PublishedResourceSelector,
+            _: &'a culprit_protocol::PublishedResourceSelector,
             _: &'a str,
             _: &'a CollectionCancellation,
         ) -> WarehouseIncidentTask<'a> {
@@ -356,7 +367,7 @@ mod tests {
             },
             records: vec![WarehouseArtifactRecord {
                 reference,
-                engine: culprit_core::engine_ids::MSSQL,
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 scope: WarehouseArtifactScope::Database { database: host.selector().database, label: "ExactDB".into() },
                 source: "mssql.query-store".into(),
                 native_clock: WindowNativeClock::Unknown,
@@ -401,8 +412,11 @@ mod tests {
         let (plan_seek, plan_scan) = demo_plans();
 
         let fleet_report = WarehouseFleetReport {
-            request: culprit_core::WarehouseFleetRequest { as_of: "2026-11-25T12:05:00Z".into(), ..Default::default() },
-            summary: culprit_core::WarehouseFleetSummary {
+            request: culprit_protocol::WarehouseFleetRequest {
+                as_of: "2026-11-25T12:05:00Z".into(),
+                ..Default::default()
+            },
+            summary: culprit_protocol::WarehouseFleetSummary {
                 evaluated_resources: 1,
                 attention_resources: 1,
                 active_incidents: 1,
@@ -411,9 +425,9 @@ mod tests {
                 stale_or_partial_resources: 0,
             },
             rows: vec![WarehouseFleetRow {
-                resource_id: culprit_core::telemetry::digest(b"r1"),
+                resource_id: culprit_model::plan::digest(b"r1"),
                 selector: host.selector(),
-                engine: culprit_core::engine_ids::MSSQL,
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 database_name: "ExactDB".into(),
                 connection_alias: Some("orders-prod".into()),
                 environment: Some("production".into()),

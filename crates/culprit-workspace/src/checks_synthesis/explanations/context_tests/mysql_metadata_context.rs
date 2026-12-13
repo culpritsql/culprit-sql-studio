@@ -3,6 +3,11 @@ use crate::capture_fixtures::mysql_metadata_context::MetadataLockContextCase as 
 use crate::capture_fixtures::mysql_metadata_context::metadata_lock_context_result;
 use crate::capture_fixtures::mysql_metadata_context::metadata_lock_original;
 use culprit_core::telemetry::MysqlQuestion;
+use culprit_model::derived_diagnosis::DerivedAttributionStatus;
+use culprit_protocol::{
+    CollectionStatus, SourcePartition,
+    collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
+};
 async fn scenario(
     case: Case,
     sequence: u64,
@@ -185,7 +190,7 @@ async fn a_recorded_answer_without_its_selected_native_cohort_keeps_history_and_
             .entry
             .reasons
             .iter()
-            .any(|reason| reason == &culprit_core::t!("view.metadata_queue.candidate.missing"))
+            .any(|reason| reason == &culprit_model::t!("view.metadata_queue.candidate.missing"))
     );
 }
 
@@ -200,7 +205,9 @@ async fn mysql_and_mariadb_permission_unavailable_and_three_ticket_cohorts_never
         let [incident] = output.incidents.as_slice() else { panic!() };
         assert!(incident.culprit_queries.is_empty());
         assert_eq!(incident.attribution_status, DerivedAttributionStatus::CandidatesOnly);
-        assert!(answer.evidence.issues.contains(&culprit_core::blocking::MetadataQueueIssue::PendingBlockerNotExposed));
+        assert!(
+            answer.evidence.issues.contains(&culprit_model::blocking::MetadataQueueIssue::PendingBlockerNotExposed)
+        );
         assert!(!incident.mechanism.as_deref().unwrap_or_default().to_ascii_lowercase().contains("escalat"));
     }
 

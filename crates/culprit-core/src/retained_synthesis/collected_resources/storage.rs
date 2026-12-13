@@ -22,7 +22,7 @@ pub fn storage(capture: &EvidenceCapture) -> Result<CollectedStorageAnalysis> {
     let read = StorageRead::from_source(capture.source(), rows, capture.is_read_complete())
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedStorageAnalysis {
-        context: crate::retained_synthesis::collected_context::from_capture(capture),
+        context: culprit_evidence::original_projection::context::from_capture(capture),
         report: Box::new(
             culprit_core::analysis::storage::explain(&read)
                 .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?,

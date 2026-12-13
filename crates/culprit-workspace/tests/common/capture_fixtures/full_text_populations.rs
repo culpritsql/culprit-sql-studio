@@ -1,12 +1,18 @@
 //! One original runtime corpus; SDK, local captures and both stores reuse these same rows and gaps.
 use super::{
     CollectionDescription, MSSQL_FULL_TEXT_POPULATIONS_SOURCE, MssqlFullTextPopulation,
-    MssqlFullTextPopulationMetadata, MssqlFullTextPopulationTarget, MssqlObjectIdentity, NativeIdentity,
-    NativeReadContext, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity,
-    SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
+    MssqlFullTextPopulationMetadata, MssqlFullTextPopulationTarget, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, TelemetryRecord,
 };
 use culprit_core::telemetry::MssqlDataset;
 use culprit_model::{DatabaseIdentity, ErrorCode};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    time::SourceContinuity,
+};
+use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use culprit_protocol::{NativeReadContext, SourcePartition};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FullTextPopulationCase {
@@ -36,7 +42,7 @@ impl FullTextPopulationCase {
 pub fn full_text_population_evidence(case: FullTextPopulationCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let context = NativeReadContext {
         target: DatabaseIdentity::server(
-            culprit_core::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             "original-search-db",
             "original.invalid",
             1433,
@@ -45,7 +51,7 @@ pub fn full_text_population_evidence(case: FullTextPopulationCase) -> (Collectio
         .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: culprit_core::engine_ids::MSSQL,
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("native-machine"),
                 native: NativeIdentity::new("native-member"),

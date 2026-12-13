@@ -1,15 +1,20 @@
 //! An application embedding the engine can plug in its own checks and its own provider; scans, `checks` and offline analysis
 //! all go through them.
 
-use culprit_core::engine_ids;
+use culprit_portable_roster::engine_ids;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use culprit_core::{
-    AuthKind, Capability, Category, Check, CheckInfo, EngineId, Environment, Error, ErrorCode, ExplainMode, Finding,
-    LiveState, Plan, Provider, Result, ResultSet, ServerInfo, SnapshotDraft as Snapshot, SnapshotOptions,
+use culprit_core::{Check, Finding, LiveState, Provider, SnapshotDraft as Snapshot};
+use culprit_model::{
+    AuthKind, Capability, EngineId, Environment, ServerInfo,
+    error::{Error, ErrorCode, Result},
+    finding::{Category, CheckInfo},
+    interactive::{ExplainMode, ResultSet},
+    snapshot_options::SnapshotOptions,
 };
+use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_workspace::saved::SaveQuery;
 use culprit_workspace::{NewConnection, Workspace};
 
@@ -23,13 +28,14 @@ fn temp_home(tag: &str) -> PathBuf {
     dir
 }
 
-fn provisioned_workspace(dir: PathBuf, roster: Arc<culprit_core::Roster>) -> Workspace {
+fn provisioned_workspace(dir: PathBuf, roster: Arc<culprit_model::Roster>) -> Workspace {
     Workspace::create_in(dir, roster, Arc::new(culprit_workspace::secrets::Memory::default())).unwrap()
 }
 
 #[test]
 fn a_runtime_provider_lists_its_own_recipes_without_a_compiled_provider_or_factory_call() {
     use culprit_core::telemetry::*;
+    use culprit_protocol::CollectionBudget;
     let root = tempfile::tempdir().unwrap();
     let declaration = RecipeDescriptor {
         id: "external.focused-page".into(),
@@ -95,14 +101,14 @@ async fn retained_native_plans_open_offline_without_borrowing_current_catalog_or
     let q = &mut snapshot.workload.as_mut().unwrap().queries[0];
     let mut cached = crate::fixture_admission::parse_native_plan_fixture(
         include_str!("../../engines/yugabyte/provider/tests/data/qpm.json"),
-        culprit_core::engine_ids::YUGABYTE,
+        culprit_portable_roster::engine_ids::YUGABYTE,
     )
     .unwrap();
     cached.facts_mut().constants_redacted = true;
     q.plan_history = Some(culprit_core::PlanHistory {
-        source: culprit_core::LocalizedText::raw("yb_pg_stat_plans"),
-        kind: culprit_core::PlanHistoryKind::Cache,
-        note: culprit_core::LocalizedText::raw("Retained cache periods are independent of statement statistics"),
+        source: culprit_model::LocalizedText::raw("yb_pg_stat_plans"),
+        kind: culprit_model::workload::PlanHistoryKind::Cache,
+        note: culprit_model::LocalizedText::raw("Retained cache periods are independent of statement statistics"),
         captured_plan_id: Some("-123".into()),
         captured_plan: Some(cached),
     });
@@ -167,12 +173,12 @@ async fn completion_uses_the_registered_catalog_and_retains_columns_when_a_suppl
     assert!(catalog.truncated);
 }
 
-struct Marker(Arc<culprit_core::Roster>);
+struct Marker(Arc<culprit_model::Roster>);
 
 impl Check for Marker {
     fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
-            id: culprit_core::CheckId::parse("acme.marker").expect("declared check ID"),
+            id: culprit_model::CheckId::parse("acme.marker").expect("declared check ID"),
             title: "Marker".into(),
             category: Category::Configuration,
             engines: vec![engine_ids::POSTGRES],
@@ -184,14 +190,14 @@ impl Check for Marker {
     fn run_in(
         &self,
         snapshot: &Snapshot,
-        engine: culprit_core::EngineAccess,
-        _plans: culprit_core::CheckPlans<'_>,
+        engine: culprit_model::engine_access::EngineAccess,
+        _plans: culprit_model::engine_access::CheckPlans<'_>,
     ) -> Vec<Finding> {
         let owner = engine.resolved();
         let report = culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], &self.0, owner).unwrap();
         let mut f = report.findings.into_iter().next().expect("the demo has findings");
-        f.check = culprit_core::CheckId::parse("acme.marker").expect("declared check ID");
-        f.id = culprit_core::FindingId::new(&f.check, "demo").expect("fixture finding ID");
+        f.check = culprit_model::CheckId::parse("acme.marker").expect("declared check ID");
+        f.id = culprit_model::FindingId::new(&f.check, "demo").expect("fixture finding ID");
         vec![f]
     }
 }
@@ -201,7 +207,7 @@ pub(super) struct Replay;
 
 #[async_trait]
 impl Provider for Replay {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
 
@@ -245,7 +251,7 @@ impl Provider for Replay {
             "/* culprit */ replay catalog databases" => vec![vec!["replay-db".into()]],
             "/* culprit */ replay optional tables" => return Err(Error::invalid("optional catalog unavailable")),
             _ => {
-                assert!(limit <= culprit_core::limits::MAX_RESULT_ROWS);
+                assert!(limit <= culprit_model::limits::MAX_RESULT_ROWS);
                 Vec::new()
             }
         };
@@ -257,7 +263,7 @@ impl Provider for Replay {
     }
 
     async fn execute(&self, _: &str, limit: usize) -> Result<ResultSet> {
-        assert!(limit <= culprit_core::limits::MAX_RESULT_ROWS);
+        assert!(limit <= culprit_model::limits::MAX_RESULT_ROWS);
         Ok(ResultSet {
             columns: vec![],
             rows: vec![],
@@ -274,7 +280,7 @@ struct Explains;
 
 #[async_trait]
 impl Provider for Explains {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
 
@@ -299,8 +305,8 @@ impl Provider for Explains {
         let mut plan = self.explain(sql, ExplainMode::Estimated).await?;
         plan.edit_portable(|plan_fields| {
             plan_fields.root.op = "Index Scan".into();
-            plan_fields.root.kind = culprit_core::NodeKind::Seek;
-            let index = culprit_core::SqlIdent::new("<13542>btree_hypothetical_ix")?;
+            plan_fields.root.kind = culprit_model::plan::NodeKind::Seek;
+            let index = culprit_model::SqlIdent::new("<13542>btree_hypothetical_ix")?;
             plan_fields.root.index = Some(index.as_str().to_owned());
             plan_fields.root.names.index = Some(index);
             plan_fields.root.self_cost = (plan_fields.root.self_cost * 0.05).max(1.0);
@@ -344,7 +350,7 @@ const SPILLED_SORT: &str = r#"[{"Plan": {
 #[cfg(feature = "postgres")]
 #[async_trait]
 impl Provider for NativeText {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
 
@@ -433,7 +439,7 @@ struct SharedResourceReplay {
 
 #[async_trait]
 impl Provider for SharedResourceReplay {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(self.engine)).unwrap()
     }
 
@@ -443,7 +449,7 @@ impl Provider for SharedResourceReplay {
 
     async fn acquire(&self, _: &str, options: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         assert!(options.collect_shared_resources);
-        let file = fixture().with_file_name(format!("{}-demo.json", culprit_core::wire_name(&self.engine)));
+        let file = fixture().with_file_name(format!("{}-demo.json", culprit_model::wire_name(&self.engine)));
         let mut snapshot: Snapshot = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
         snapshot.options = Some(options.clone());
         match self.evidence {
@@ -474,6 +480,8 @@ impl Provider for SharedResourceReplay {
 
 fn instance_resources_read() -> culprit_core::telemetry::InstanceResourceRead {
     use culprit_core::telemetry::*;
+    use culprit_model::coverage::StateSourceCoverage;
+    use culprit_protocol::ObservationReadContext;
     let observation = serde_json::from_str(include_str!("../../../fixtures/instance-resources.native.json")).unwrap();
     let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_577_880_000);
     let read = InstanceResourceRead {
@@ -488,6 +496,14 @@ fn instance_resources_read() -> culprit_core::telemetry::InstanceResourceRead {
 
 fn memory_clerk_read() -> culprit_core::telemetry::CapturedOperationalRead {
     use culprit_core::telemetry::*;
+    use culprit_model::{
+        CaptureIdentity, CaptureRevision,
+        coverage::StateSourceCoverage,
+        identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+        plan::digest,
+        time::SourceContinuity,
+    };
+    use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, SourcePartition};
     let resource = SharedResourceIdentity {
         engine: engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
@@ -548,8 +564,9 @@ async fn scan_shared_resource_replay(
 }
 
 fn assert_shared_resource_fallbacks(snapshot: &Snapshot, expected: usize) {
-    use culprit_core::{LocalizedText, source_id};
-    let reason = LocalizedText::new(culprit_core::message!("provider.optional_source.unreported"));
+    use culprit_core::source_id;
+    use culprit_model::LocalizedText;
+    let reason = LocalizedText::new(culprit_model::message!("provider.optional_source.unreported"));
     assert_eq!(
         snapshot
             .sources
@@ -579,7 +596,7 @@ async fn a_plugged_in_provider_can_answer_shared_resources_with_matching_typed_c
 
 #[tokio::test]
 async fn a_plugged_in_provider_cannot_claim_another_engines_shared_resources() {
-    use culprit_core::{ErrorDetail, telemetry::CollectionStop};
+    use culprit_model::{error::ErrorDetail, error_detail::CollectionStop};
 
     // InstanceResourceRead is SQL Server evidence. The acquisition boundary rejects the
     // mismatched native owner before the workspace can record any optional-source fallback.
@@ -885,11 +902,14 @@ async fn reads_run_freely_and_production_writes_need_confirmation() {
             .expect("save connection");
     }
     let path = |r: ResultSet| r.messages[0].clone();
-    let mut preview = culprit_core::TablePreviewOptions {
+    let mut preview = culprit_model::sql::TablePreviewOptions {
         schema: "public".into(),
         table: "orders".into(),
         filter: Some("id > 1".into()),
-        order: Some(culprit_core::ColumnSort { column: "id".into(), direction: culprit_core::SortDirection::Desc }),
+        order: Some(culprit_model::sql::ColumnSort {
+            column: "id".into(),
+            direction: culprit_model::sql::SortDirection::Desc,
+        }),
         limit: 100,
     };
     for name in ["prod", "dev"] {
@@ -973,7 +993,7 @@ async fn verify_index_compares_baseline_and_hypothetical_plans_and_validates_ddl
 
 struct ObservedRecordedRequest {
     source_id: Option<String>,
-    native_identity: Option<culprit_core::telemetry::NativeQueryIdentity>,
+    native_identity: Option<culprit_model::identity::NativeQueryIdentity>,
 }
 #[derive(Clone)]
 struct RecordedRequestProvider {
@@ -982,7 +1002,7 @@ struct RecordedRequestProvider {
 }
 #[async_trait]
 impl Provider for RecordedRequestProvider {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
     async fn probe(&self) -> Result<ServerInfo> {
@@ -996,9 +1016,9 @@ impl Provider for RecordedRequestProvider {
         let mut snapshot = recorded();
         let workload = snapshot.workload.as_mut().unwrap();
         workload.kind = Some(if self.query_log {
-            culprit_core::WorkloadKind::QueryLog
+            culprit_model::WorkloadKind::QueryLog
         } else {
-            culprit_core::WorkloadKind::StatementStats
+            culprit_model::WorkloadKind::StatementStats
         });
         let query = workload.queries.first_mut().unwrap();
         query.id = "opaque/model/id/that-is-not-native".into();
@@ -1006,7 +1026,7 @@ impl Provider for RecordedRequestProvider {
         query.plan_id = None;
         query.plans.clear();
         query.plan_history = None;
-        query.native_identity = (!self.query_log).then(|| culprit_core::telemetry::NativeQueryIdentity {
+        query.native_identity = (!self.query_log).then(|| culprit_model::identity::NativeQueryIdentity {
             query_id: "-777".into(),
             qualifiers: std::collections::BTreeMap::from([
                 ("userid".into(), "10".into()),
@@ -1021,7 +1041,7 @@ impl Provider for RecordedRequestProvider {
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
         Explains.explain(sql, mode).await
     }
-    async fn explain_recorded(&self, statement: culprit_core::RecordedStatement<'_>) -> Result<Plan> {
+    async fn explain_recorded(&self, statement: culprit_protocol::RecordedStatement<'_>) -> Result<Plan> {
         self.requests.lock().unwrap().push(ObservedRecordedRequest {
             source_id: statement.source_id().map(str::to_owned),
             native_identity: statement.native_identity().cloned(),
@@ -1109,12 +1129,15 @@ impl culprit_cloud::PostureProvider for CloudPostureStub {
     fn recognizes(&self, conn: &culprit_cloud::CloudConnection) -> bool {
         conn.host.ends_with(".posture.invalid")
     }
-    async fn read_posture(&self, _: &culprit_cloud::CloudConnection) -> Result<culprit_core::PostureSnapshot> {
+    async fn read_posture(
+        &self,
+        _: &culprit_cloud::CloudConnection,
+    ) -> Result<culprit_model::posture::PostureSnapshot> {
         if self.fail {
             return Err(Error::new(ErrorCode::PermissionDenied, "ARM Resource Graph access denied")
                 .with_hint("Sign in with az login"));
         }
-        Ok(culprit_core::PostureSnapshot {
+        Ok(culprit_model::posture::PostureSnapshot {
             public_network_access: Some(true),
             tls_enforced: Some(false),
             backup_retention_days: Some(2),
@@ -1127,7 +1150,7 @@ struct DbPostureReplay;
 
 #[async_trait]
 impl Provider for DbPostureReplay {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
     async fn probe(&self) -> Result<ServerInfo> {
@@ -1140,7 +1163,7 @@ impl Provider for DbPostureReplay {
     ) -> Result<culprit_core::SnapshotAcquisition> {
         let mut s = recorded();
         s.environment = Environment::Production;
-        s.set_posture(Some(Box::new(culprit_core::PostureSnapshot {
+        s.set_posture(Some(Box::new(culprit_model::posture::PostureSnapshot {
             unencrypted_sessions: Some(3),
             ..Default::default()
         })));
@@ -1225,7 +1248,7 @@ async fn plugged_in_posture_provider_merges_with_db_posture_and_never_fails_scan
     })
     .await
     .expect("cloud posture failure must never fail a scan");
-    assert!(degraded.snapshot.notes.iter().any(|n| n.collector == culprit_core::POSTURE_SOURCE));
+    assert!(degraded.snapshot.notes.iter().any(|n| n.collector == culprit_model::posture::POSTURE_SOURCE));
     assert!(
         degraded.findings.iter().any(|f| f.check == "unencrypted-connections"),
         "DB-observed posture findings still evaluate when cloud control-plane posture is denied"
@@ -1238,11 +1261,11 @@ async fn missing_driver_refuses_before_reading_secrets_minting_tokens_or_opening
     use culprit_workspace::secrets::{Memory, SecretStore};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    static NO_DRIVER_ID: culprit_core::EngineId = culprit_core::EngineId::from_static("fixture-plugin-nodriver");
-    static NO_DRIVER_PROFILE: std::sync::OnceLock<&'static culprit_core::Profile> = std::sync::OnceLock::new();
+    static NO_DRIVER_ID: culprit_model::EngineId = culprit_model::EngineId::from_static("fixture-plugin-nodriver");
+    static NO_DRIVER_PROFILE: std::sync::OnceLock<&'static culprit_model::Profile> = std::sync::OnceLock::new();
     let nodriver_profile = *NO_DRIVER_PROFILE.get_or_init(|| {
         let base = culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES).unwrap().spec();
-        Box::leak(Box::new(culprit_core::Profile {
+        Box::leak(Box::new(culprit_model::Profile {
             id: &NO_DRIVER_ID,
             debug_name: "FixturePluginNoDriver",
             products: base.products,
@@ -1255,7 +1278,7 @@ async fn missing_driver_refuses_before_reading_secrets_minting_tokens_or_opening
             reporting: base.reporting,
         }))
     });
-    let roster = Arc::new(culprit_core::Roster::new([nodriver_profile], &[&NO_DRIVER_ID]).unwrap());
+    let roster = Arc::new(culprit_model::Roster::new([nodriver_profile], &[&NO_DRIVER_ID]).unwrap());
 
     struct CountingSecrets {
         inner: Memory,
@@ -1263,11 +1286,11 @@ async fn missing_driver_refuses_before_reading_secrets_minting_tokens_or_opening
         writes: Arc<AtomicUsize>,
     }
     impl SecretStore for CountingSecrets {
-        fn get(&self, account: &str) -> Result<Option<culprit_core::Secret>> {
+        fn get(&self, account: &str) -> Result<Option<culprit_model::Secret>> {
             self.reads.fetch_add(1, Ordering::SeqCst);
             self.inner.get(account)
         }
-        fn set(&self, account: &str, secret: &culprit_core::Secret) -> Result<()> {
+        fn set(&self, account: &str, secret: &culprit_model::Secret) -> Result<()> {
             self.writes.fetch_add(1, Ordering::SeqCst);
             self.inner.set(account, secret)
         }
@@ -1396,7 +1419,7 @@ async fn missing_driver_refuses_before_reading_secrets_minting_tokens_or_opening
                 .probe(
                     culprit_workspace::ProbeRequest::Ssh {
                         name: name,
-                        ssh: Some(culprit_core::SshConfig {
+                        ssh: Some(culprit_protocol::connection::SshConfig {
                             destination: "canary-bastion.invalid".into(),
                             port: None,
                             identity_file: None,

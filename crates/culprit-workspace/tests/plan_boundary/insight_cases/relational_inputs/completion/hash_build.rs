@@ -1,4 +1,10 @@
-use culprit_core::engines::ids;
+use culprit_model::{
+    PortablePlanRule,
+    plan::{NodeKind, PlanNode, PlanWarning},
+    t,
+};
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_portable_roster::engine_ids as ids;
 
 use super::*;
 
@@ -182,7 +188,7 @@ fn accurate_large_hash_build_and_independent_spill_evidence_do_not_create_harmfu
     crate::plan_boundary::fixture::edit(&mut plan, |fixture| {
         let hash = &mut fixture.root.children[0];
         hash.warnings.push(PlanWarning::Spill);
-        hash.runtime = Some(culprit_core::NodeRuntime { spill_pages: Some(128.0), ..Default::default() });
+        hash.runtime = Some(culprit_model::actual::NodeRuntime { spill_pages: Some(128.0), ..Default::default() });
     });
     let observed = insight_items(&plan);
     assert!(observed.iter().any(|insight| insight.rule == PortablePlanRule::Spill.id()));

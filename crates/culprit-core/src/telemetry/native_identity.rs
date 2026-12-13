@@ -1,12 +1,14 @@
 //! Native identifiers remain source-owned; common collection code interprets no provider-specific components.
 use super::{
-    CollectionDescription, CollectionStop, NativePlanIdentity, NativePlanIdentityExt, NativeQueryIdentity,
-    NativeQueryIdentityExt, PlanDefinition, QueryDefinition, Result,
+    CollectionDescription, NativePlanIdentityExt, NativeQueryIdentityExt, PlanDefinition, QueryDefinition, Result,
 };
 pub(crate) use culprit_model::identity::native_properties_valid;
-pub use culprit_model::identity::{MAX_NATIVE_QUALIFIERS, NativeIdentity};
+use culprit_model::{
+    error_detail::CollectionStop,
+    identity::{NativePlanIdentity, NativeQueryIdentity},
+};
 
-pub use culprit_model::runtime_measurement::{NativeDefinitionReference, StatementReferences};
+use culprit_model::runtime_measurement::StatementReferences;
 
 pub trait StatementReferencesExt {
     fn bind_query_definition<'a>(
@@ -30,7 +32,7 @@ impl StatementReferencesExt for StatementReferences {
         definition: Option<&'a QueryDefinition>,
     ) -> Result<Option<&'a QueryDefinition>> {
         if !self.is_valid() {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let Some(reference) = &self.query else { return Ok(None) };
         let Some(id) = &reference.definition_id else { return Ok(None) };
@@ -41,7 +43,7 @@ impl StatementReferencesExt for StatementReferences {
         if identity.definition_id(source)? != *id
             || definition.is_some_and(|value| value.id != *id || value.identity != identity)
         {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(definition)
     }
@@ -70,7 +72,7 @@ impl StatementReferencesExt for StatementReferences {
                     || value.query_definition_id.as_ref().is_some_and(|parent| parent != query_id)
             })
         {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         // An independent cache entry is retained context, not this runtime's definition namespace.
         Ok(definition.filter(|value| value.query_definition_id.as_ref() == Some(query_id)))

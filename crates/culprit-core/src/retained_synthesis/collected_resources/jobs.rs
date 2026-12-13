@@ -2,9 +2,10 @@
 use super::{CapturedState, DeliveryProblem, EvidenceCapture, Result, SnapshotDataset, TelemetryRecord, invalid};
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::remap_integrity;
-use crate::{collected_resource_analysis::CollectedJobsAnalysis, facts::EngineFact, locate_error};
+use crate::{collected_resource_analysis::CollectedJobsAnalysis, facts::EngineFact};
 use culprit_evidence::original_projection::OriginalProjection;
-pub fn jobs_in(capture: &EvidenceCapture, roster: &crate::Roster) -> Result<CollectedJobsAnalysis> {
+use culprit_model::locate_error;
+pub fn jobs_in(capture: &EvidenceCapture, roster: &culprit_model::Roster) -> Result<CollectedJobsAnalysis> {
     CapturedState::sources(capture, SnapshotDataset::Jobs)?;
     let original = capture.verified_original()?;
     let snapshot = from_original(&original)?;
@@ -14,11 +15,15 @@ pub fn jobs_in(capture: &EvidenceCapture, roster: &crate::Roster) -> Result<Coll
         roster,
     )?;
     let owner = roster.require(&capture.source().target.engine())?;
-    let report = culprit_core::analysis::jobs::explain(&snapshot, crate::EngineAccess::admitted(owner), roster)
-        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
+    let report = culprit_core::analysis::jobs::explain(
+        &snapshot,
+        culprit_model::engine_access::EngineAccess::admitted(owner),
+        roster,
+    )
+    .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     let section = culprit_core::analysis::jobs::retained_section(owner, &report)?;
     Ok(CollectedJobsAnalysis {
-        context: crate::retained_synthesis::collected_context::from_capture(capture),
+        context: culprit_evidence::original_projection::context::from_capture(capture),
         report,
         section,
     })

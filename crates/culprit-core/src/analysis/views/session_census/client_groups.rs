@@ -1,9 +1,12 @@
 //! One original census owns both session deduplication and observed client-label totals.
+
 use super::{field, number};
-use crate::{
-    SessionCensusClientGroup, SessionCensusClientGroups, SessionClientDatabase, SessionClientGroupKey, telemetry::*,
-};
+use crate::telemetry::*;
+use culprit_model::NativeActivityIdentity;
 use culprit_model::{format, t};
+use culprit_protocol::reports::session_census_report::{
+    SessionCensusClientGroup, SessionCensusClientGroups, SessionClientDatabase, SessionClientGroupKey,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_PRESENTED_CLIENT_GROUPS: usize = 64;
@@ -11,7 +14,7 @@ mod recent;
 
 pub(super) struct ClientReports {
     pub captured: SessionCensusClientGroups,
-    pub recent: crate::SessionCensusRecentClients,
+    pub recent: culprit_protocol::reports::session_census_report::SessionCensusRecentClients,
 }
 struct ClientSession<'a> {
     facts: SessionFacts<'a>,
@@ -93,7 +96,7 @@ enum GroupDetails {
     Recent,
 }
 
-pub(super) fn explain(frame: &ActivityFrameEvidence<'_>) -> crate::Result<ClientReports> {
+pub(super) fn explain(frame: &ActivityFrameEvidence<'_>) -> culprit_model::error::Result<ClientReports> {
     let identities = frame.rows().map(|row| &row.observation.key.session).collect::<BTreeSet<_>>();
     let verified = frame.is_qualified() && frame.read_complete();
     let sessions = if verified {
@@ -269,7 +272,9 @@ fn entry(key: SessionClientGroupKey, group: Group<'_, '_>, details: GroupDetails
     SessionCensusClientGroup { key, observed_sessions, observed_requests: group.requests, limitations, fields }
 }
 
-fn time_fields(sessions: &[&ClientSession<'_>]) -> Vec<crate::SessionCensusField> {
+fn time_fields(
+    sessions: &[&ClientSession<'_>],
+) -> Vec<culprit_protocol::reports::session_census_report::SessionCensusField> {
     match sessions.first().map(|session| session.facts.times) {
         Some(SessionTimes::OffsetFree { .. }) => {
             let login = sessions

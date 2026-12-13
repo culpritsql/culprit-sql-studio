@@ -2,13 +2,13 @@
 //! dashboard's tiles and a plan's warnings.
 
 use crate::dashboard::TileKey;
-use crate::finding::Actionability;
-use crate::model::Capability;
-use crate::plan::PlanWarning;
+use culprit_model::Capability;
+use culprit_model::finding::Actionability;
+use culprit_model::plan::PlanWarning;
 
 #[test]
 fn capabilities_are_said_in_each_engines_words() {
-    let label_for: fn(Capability, crate::ResolvedEngine) -> String = Capability::label_for_in;
+    let label_for: fn(Capability, culprit_model::ResolvedEngine) -> String = Capability::label_for_in;
     let all = [
         (Capability::IntervalHistory, "Query Store"),
         (Capability::PlanCache, "Plan cache statistics"),
@@ -32,24 +32,27 @@ fn capabilities_are_said_in_each_engines_words() {
     }
     let roster = culprit_portable_roster::builtin_roster();
     for (engine, estimated) in [
-        (crate::engine_ids::MSSQL, "Estimated plans (SHOWPLAN)"),
-        (crate::engine_ids::POSTGRES, "Estimated plans (EXPLAIN)"),
-        (crate::engine_ids::YUGABYTE, "Estimated plans (EXPLAIN)"),
-        (crate::engine_ids::MYSQL, "Estimated plans (EXPLAIN)"),
-        (crate::engine_ids::SQLITE, "Estimated plans (EXPLAIN QUERY PLAN)"),
-        (crate::engine_ids::CLICKHOUSE, "Estimated plans (EXPLAIN)"),
+        (culprit_portable_roster::engine_ids::MSSQL, "Estimated plans (SHOWPLAN)"),
+        (culprit_portable_roster::engine_ids::POSTGRES, "Estimated plans (EXPLAIN)"),
+        (culprit_portable_roster::engine_ids::YUGABYTE, "Estimated plans (EXPLAIN)"),
+        (culprit_portable_roster::engine_ids::MYSQL, "Estimated plans (EXPLAIN)"),
+        (culprit_portable_roster::engine_ids::SQLITE, "Estimated plans (EXPLAIN QUERY PLAN)"),
+        (culprit_portable_roster::engine_ids::CLICKHOUSE, "Estimated plans (EXPLAIN)"),
     ] {
         let owner = roster.require(&engine).unwrap();
         for (capability, ordinary) in all {
             let expected = match capability {
                 Capability::EstimatedPlans => estimated,
-                Capability::IntervalHistory if engine != crate::engine_ids::MSSQL => "query-store",
+                Capability::IntervalHistory if engine != culprit_portable_roster::engine_ids::MSSQL => "query-store",
                 Capability::StatementStats
-                    if engine != crate::engine_ids::POSTGRES && engine != crate::engine_ids::YUGABYTE =>
+                    if engine != culprit_portable_roster::engine_ids::POSTGRES
+                        && engine != culprit_portable_roster::engine_ids::YUGABYTE =>
                 {
                     "statement-stats"
                 }
-                Capability::PerformanceSchema if engine != crate::engine_ids::MYSQL => "performance-schema",
+                Capability::PerformanceSchema if engine != culprit_portable_roster::engine_ids::MYSQL => {
+                    "performance-schema"
+                }
                 _ => ordinary,
             };
             assert_eq!(label_for(capability, owner), expected, "{engine:?}");
@@ -59,8 +62,9 @@ fn capabilities_are_said_in_each_engines_words() {
 
 #[test]
 fn terminal_database_history_and_application_logs_have_distinct_capabilities() {
-    use crate::WorkloadKind;
-    let owner = culprit_portable_roster::builtin_roster().require(&crate::engine_ids::CLICKHOUSE).unwrap();
+    use culprit_model::WorkloadKind;
+    let owner =
+        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::CLICKHOUSE).unwrap();
     let terminal = Capability::TerminalQueryLog;
     let application = Capability::QueryLog;
     assert_eq!(terminal.id(), "terminal-query-log");

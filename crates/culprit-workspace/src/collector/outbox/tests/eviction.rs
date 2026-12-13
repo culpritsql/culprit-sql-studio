@@ -4,6 +4,15 @@ use crate::collector::delivery::file_store::FileRecoveryStore;
 use crate::collector::delivery::recovery::*;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::*;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    error_detail::{DeliveryProblem, OutboxProblem},
+    plan::digest,
+};
+use culprit_protocol::{
+    ActivityPopulation, ActivitySnapshotDescription, CollectionSubject, OutboxCaptureState, OutboxLimits,
+    SourcePartition, SourceShutdown, SourceWorkState, TelemetryStream,
+};
 
 pub(in crate::collector::outbox) async fn remote_box(
     root: &Path,

@@ -1,12 +1,20 @@
-use culprit_core::engines::ids;
+use culprit_model::{
+    plan::{NodeKind, PlanWarning},
+    t,
+};
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_portable_roster::engine_ids as ids;
 
 use super::*;
 
 const CONVERSION: &str = "CONVERT_IMPLICIT(nvarchar(64),[a].[name],0)=[@p]";
 const OTHER_CONVERSION: &str = "CONVERT_IMPLICIT(int,[b].[id],0)=[@q]";
 
-fn warning(issue: culprit_core::PlanConversionIssue, expression: &str) -> culprit_core::PlanConversion {
-    culprit_core::PlanConversion { issue, expression: expression.into() }
+fn warning(
+    issue: culprit_model::plan::facts::PlanConversionIssue,
+    expression: &str,
+) -> culprit_model::plan::facts::PlanConversion {
+    culprit_model::plan::facts::PlanConversion { issue, expression: expression.into() }
 }
 
 fn converted_plan() -> Plan {
@@ -31,7 +39,10 @@ fn concern(plan: &Plan) -> PlanInsight {
 
 #[test]
 fn node_only_native_conversion_warnings_keep_their_original_operator_and_verdict() {
-    for issue in [culprit_core::PlanConversionIssue::SeekPlan, culprit_core::PlanConversionIssue::CardinalityEstimate] {
+    for issue in [
+        culprit_model::plan::facts::PlanConversionIssue::SeekPlan,
+        culprit_model::plan::facts::PlanConversionIssue::CardinalityEstimate,
+    ] {
         let mut plan = converted_plan();
         crate::plan_boundary::fixture::edit(&mut plan, |plan| {
             plan.root.children[0].predicate = None;
@@ -44,7 +55,7 @@ fn node_only_native_conversion_warnings_keep_their_original_operator_and_verdict
         assert_eq!(evidence.column(), "a.name");
         assert_eq!(evidence.target(), "nvarchar(64)");
         assert!(evidence.has_native_warning());
-        assert_eq!(evidence.blocks_seek(), issue == culprit_core::PlanConversionIssue::SeekPlan);
+        assert_eq!(evidence.blocks_seek(), issue == culprit_model::plan::facts::PlanConversionIssue::SeekPlan);
         assert_eq!(concern(&plan).nodes, vec![1]);
     }
 }
@@ -52,10 +63,10 @@ fn node_only_native_conversion_warnings_keep_their_original_operator_and_verdict
 #[test]
 fn an_unrelated_costlier_converted_seek_cannot_downgrade_another_native_seek_warning() {
     let mut plan = converted_plan();
-    plan.facts_mut().conversions = vec![warning(culprit_core::PlanConversionIssue::SeekPlan, CONVERSION)];
+    plan.facts_mut().conversions = vec![warning(culprit_model::plan::facts::PlanConversionIssue::SeekPlan, CONVERSION)];
     crate::plan_boundary::fixture::edit(&mut plan, |plan| {
         plan.root.children[1].facts_mut().conversions =
-            vec![warning(culprit_core::PlanConversionIssue::CardinalityEstimate, OTHER_CONVERSION)]
+            vec![warning(culprit_model::plan::facts::PlanConversionIssue::CardinalityEstimate, OTHER_CONVERSION)]
     });
     let evidence = conversion_evidence_in(crate::plan_boundary::portable_input(&plan)).unwrap();
     assert!(evidence.blocks_seek());
@@ -69,7 +80,7 @@ fn an_unrelated_costlier_converted_seek_cannot_downgrade_another_native_seek_war
 #[test]
 fn a_seek_that_owns_the_same_conversion_retains_seek_plan_without_an_estimate_or_harm_claim() {
     let mut plan = converted_plan();
-    plan.facts_mut().conversions = vec![warning(culprit_core::PlanConversionIssue::SeekPlan, CONVERSION)];
+    plan.facts_mut().conversions = vec![warning(culprit_model::plan::facts::PlanConversionIssue::SeekPlan, CONVERSION)];
     crate::plan_boundary::fixture::edit(&mut plan, |plan| {
         plan.root.children[0].kind = NodeKind::Seek;
         plan.root.children[0].op = "Index Seek".into();
@@ -85,7 +96,7 @@ fn a_seek_that_owns_the_same_conversion_retains_seek_plan_without_an_estimate_or
 #[test]
 fn a_statement_conversion_with_ambiguous_native_owners_keeps_the_warning_without_a_link() {
     let mut plan = converted_plan();
-    plan.facts_mut().conversions = vec![warning(culprit_core::PlanConversionIssue::SeekPlan, CONVERSION)];
+    plan.facts_mut().conversions = vec![warning(culprit_model::plan::facts::PlanConversionIssue::SeekPlan, CONVERSION)];
     let mut duplicate = plan.root.children[0].clone();
     duplicate.id = 2;
     duplicate.kind = NodeKind::Seek;
@@ -100,7 +111,7 @@ fn a_statement_conversion_with_ambiguous_native_owners_keeps_the_warning_without
 fn duplicate_native_node_ids_cannot_supply_an_operator_even_for_a_node_scoped_warning() {
     let mut plan = converted_plan().portable().clone();
     plan.root.children[0].facts_mut().conversions =
-        vec![warning(culprit_core::PlanConversionIssue::SeekPlan, CONVERSION)];
+        vec![warning(culprit_model::plan::facts::PlanConversionIssue::SeekPlan, CONVERSION)];
     plan.root.children[1].id = 1;
     assert_eq!(Plan::new(plan.clone()).unwrap_err().message, t!("collection.invalid_source"));
     let input = PlanInput::for_policy(&plan, culprit_mssql_portable::PLAN_POLICY);
@@ -115,7 +126,8 @@ fn native_as_equivalence_binds_only_the_complete_canonical_reference() {
         [("[a].[name]", true), ("[a].[name] + 1", false), ("[a].[name] COLLATE Latin1_General_100_CI_AS", false)]
     {
         let mut plan = converted_plan();
-        plan.facts_mut().conversions = vec![warning(culprit_core::PlanConversionIssue::SeekPlan, CONVERSION)];
+        plan.facts_mut().conversions =
+            vec![warning(culprit_model::plan::facts::PlanConversionIssue::SeekPlan, CONVERSION)];
         crate::plan_boundary::fixture::edit(&mut plan, |plan| {
             plan.root.children[0].predicate =
                 Some(format!("CONVERT_IMPLICIT(nvarchar(64),[dbo].[Items].[name] AS {suffix},0)=[@p]"))
@@ -130,10 +142,10 @@ fn native_as_equivalence_binds_only_the_complete_canonical_reference() {
 fn scalar_only_conversions_cannot_supply_a_column_warning_or_operator() {
     let mut plan = converted_plan();
     let scalar = "CONVERT_IMPLICIT(nvarchar(64),[@p],0)";
-    plan.facts_mut().conversions = vec![warning(culprit_core::PlanConversionIssue::SeekPlan, scalar)];
+    plan.facts_mut().conversions = vec![warning(culprit_model::plan::facts::PlanConversionIssue::SeekPlan, scalar)];
     crate::plan_boundary::fixture::edit(&mut plan, |plan| {
         plan.root.children[0].facts_mut().conversions =
-            vec![warning(culprit_core::PlanConversionIssue::CardinalityEstimate, scalar)];
+            vec![warning(culprit_model::plan::facts::PlanConversionIssue::CardinalityEstimate, scalar)];
         plan.root.children[0].predicate = Some(scalar.into());
         plan.root.children[1].seek_predicate = None;
     });
@@ -155,7 +167,7 @@ fn a_plain_condition_retains_its_existing_per_row_words_without_an_engine_seek_v
 fn an_unrecognized_native_issue_does_not_become_a_cardinality_estimate_verdict() {
     let mut plan = converted_plan();
     plan.facts_mut().conversions =
-        vec![warning(culprit_core::PlanConversionIssue::Other("Future Issue".into()), CONVERSION)];
+        vec![warning(culprit_model::plan::facts::PlanConversionIssue::Other("Future Issue".into()), CONVERSION)];
     let evidence = conversion_evidence_in(crate::plan_boundary::portable_input(&plan)).unwrap();
     assert_eq!(evidence.effect(), ConversionEffect::OtherWarning);
     let insight = concern(&plan);
@@ -166,7 +178,7 @@ fn an_unrecognized_native_issue_does_not_become_a_cardinality_estimate_verdict()
 #[test]
 fn a_complete_but_foreign_native_as_reference_cannot_bind_an_unrelated_seek() {
     let mut plan = converted_plan();
-    plan.facts_mut().conversions = vec![warning(culprit_core::PlanConversionIssue::SeekPlan, CONVERSION)];
+    plan.facts_mut().conversions = vec![warning(culprit_model::plan::facts::PlanConversionIssue::SeekPlan, CONVERSION)];
     crate::plan_boundary::fixture::edit(&mut plan, |plan| {
         plan.root.children[0].predicate = None;
         plan.root.children[1].seek_predicate =
@@ -190,7 +202,7 @@ fn ambiguous_operator_ids_are_rejected_before_binding_conversion_evidence() {
 fn a_scalar_native_warning_does_not_lend_its_issue_to_an_unrelated_per_row_conversion() {
     let mut plan = converted_plan();
     let scalar = "CONVERT_IMPLICIT(nvarchar(64),[@p],0)";
-    plan.facts_mut().conversions = vec![warning(culprit_core::PlanConversionIssue::SeekPlan, scalar)];
+    plan.facts_mut().conversions = vec![warning(culprit_model::plan::facts::PlanConversionIssue::SeekPlan, scalar)];
     crate::plan_boundary::fixture::edit(&mut plan, |plan| {
         plan.warnings.push(PlanWarning::ImplicitConversion);
         plan.root.children[0].predicate = Some(scalar.into());

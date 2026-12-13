@@ -32,7 +32,7 @@ fn discard_uses_human_stderr_and_preserves_the_json_report_and_error_streams() {
         command.output().unwrap()
     };
 
-    let notice = culprit_core::t!("notify.store.discarded");
+    let notice = culprit_model::t!("notify.store.discarded");
     for format in ["text", "json"] {
         fs::write(&path, old).unwrap();
         for (dry, first_real) in [(true, false), (false, true), (false, false)] {
@@ -53,7 +53,7 @@ fn discard_uses_human_stderr_and_preserves_the_json_report_and_error_streams() {
         }
     }
     let stamp = "2026-11-25T12:00:00Z";
-    let input = json!({"evaluated_at":stamp,"regressions":[{"engine":culprit_core::engine_ids::POSTGRES,"resource_id":"shop","regression_id":"slow",
+    let input = json!({"evaluated_at":stamp,"regressions":[{"engine":culprit_portable_roster::engine_ids::POSTGRES,"resource_id":"shop","regression_id":"slow",
         "connection_alias":"shop","observed_until":stamp,"title":"","summary":""}]});
     fs::write(&batch, serde_json::to_vec(&input).unwrap()).unwrap();
     for format in ["text", "json"] {
@@ -81,7 +81,7 @@ fn discard_uses_human_stderr_and_preserves_the_json_report_and_error_streams() {
         let stderr = String::from_utf8(refusal.stderr).unwrap();
         assert!(!refusal.status.success());
         assert!(!stderr.contains(&notice));
-        assert!(stderr.contains(&culprit_core::t!("notify.store.preserved")));
+        assert!(stderr.contains(&culprit_model::t!("notify.store.preserved")));
         assert_eq!(fs::read(&path).unwrap(), old);
     }
 }

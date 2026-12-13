@@ -4,7 +4,12 @@
 //! coverage note so downstream checks report `Insufficient` rather than a false clean bill of health.
 
 use crate::{AwsCloud, AzureCloud, CloudConnection, discovery as discover, metrics};
-use culprit_core::{EngineId, Error, ErrorCode, PostureSnapshot, Result, t};
+use culprit_model::{
+    EngineId,
+    error::{Error, ErrorCode, Result},
+    posture::PostureSnapshot,
+    t,
+};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -188,15 +193,15 @@ pub(crate) async fn read_aws_posture(client: &AwsCloud, connection: &CloudConnec
 mod tests {
     use crate::{CloudConnection, CloudHttp, CloudServices, JsonReply, PostureProvider, providers::*};
     use async_trait::async_trait;
-    use culprit_core::engine_ids;
-    use culprit_core::{PostureSnapshot, Result};
+    use culprit_model::{error::Result, posture::PostureSnapshot};
+    use culprit_portable_roster::engine_ids;
     use serde_json::json;
     use std::sync::Arc;
 
     struct MockAzureTokens;
     #[async_trait]
     impl culprit_auth::BearerTokenProvider for MockAzureTokens {
-        async fn bearer_token(&self, _: &str) -> Result<culprit_core::Secret> {
+        async fn bearer_token(&self, _: &str) -> Result<culprit_model::Secret> {
             Ok("fake-arm-token".into())
         }
     }
@@ -212,7 +217,7 @@ mod tests {
     struct MockAzureHttp;
     #[async_trait]
     impl CloudHttp for MockAzureHttp {
-        async fn get_bearer(&self, _: &str, _: &culprit_core::Secret, _: u64) -> Result<JsonReply> {
+        async fn get_bearer(&self, _: &str, _: &culprit_model::Secret, _: u64) -> Result<JsonReply> {
             unreachable!()
         }
     }

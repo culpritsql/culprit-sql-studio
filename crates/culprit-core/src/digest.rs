@@ -4,11 +4,11 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::finding::{Fix, Severity};
+use culprit_model::{Fix, Severity};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct Digest {
     pub connection: String,
     /// "Azure SQL Database", "PostgreSQL 17.2".
@@ -47,15 +47,15 @@ pub struct Digest {
     /// The deadlocks the scan read, grouped by pattern; `count` is `None` when they couldn't be read (see `note`).
     pub deadlocks: Option<DigestDeadlocks>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub identity: Option<crate::measurement::DatabaseIdentity>,
+    pub identity: Option<culprit_model::identity::DatabaseIdentity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub measurement: Option<crate::measurement::MeasurementContext>,
+    pub measurement: Option<culprit_model::time::MeasurementContext>,
 }
 
 /// One of the queries that used the most database time. Its statement is redacted: literal values are placeholders.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct DigestTopQuery {
     /// The query's id in the report (`culprit show <connection> <id>`).
     pub id: String,
@@ -83,7 +83,7 @@ pub struct DigestTopQuery {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct DigestIndexAdvice {
     /// Indexes to create, most valuable first, capped like the findings.
     pub create: Vec<DigestIndexCreate>,
@@ -100,7 +100,7 @@ pub struct DigestIndexAdvice {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct DigestIndexCreate {
     /// `schema.table`.
     pub table: String,
@@ -120,7 +120,7 @@ pub struct DigestIndexCreate {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct DigestIndexDrop {
     /// "unused", "duplicate", "prefix", "overlap", or "azure" when Azure SQL's automatic tuning recommends it.
     pub kind: String,
@@ -140,7 +140,7 @@ pub struct DigestIndexDrop {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct DigestDeadlocks {
     /// Deadlocks the scan read; `None` when it couldn't tell (no graphs to read, see `note`).
     pub count: Option<u32>,
@@ -163,7 +163,7 @@ pub struct DigestDeadlocks {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct DigestDeadlockPattern {
     /// "key-lookup", "lock-conversion", "opposite-order", "lock-escalation", "parallelism" or "cycle".
     pub pattern: String,
@@ -185,7 +185,7 @@ pub struct DigestDeadlockPattern {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct DigestCounts {
     /// Findings about the database as it runs now.
     pub active: u32,
@@ -199,7 +199,7 @@ pub struct DigestCounts {
 /// Database time per day, from the query history's timeline.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct DigestDay {
     /// Database time in the last 24 hours, in milliseconds.
     pub last_ms: f64,
@@ -209,7 +209,7 @@ pub struct DigestDay {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct DigestChanges {
     /// When the previous digest's scan was taken (UTC, ISO 8601).
     pub taken_at: String,
@@ -227,14 +227,14 @@ pub struct DigestChanges {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct DigestFinding {
     /// The finding's stable id (`culprit show <connection> <id>` opens it): what digests are compared by.
     pub id: String,
     pub title: String,
     pub severity: Severity,
-    pub actionability: crate::Actionability,
-    pub verification_basis: crate::VerificationBasis,
+    pub actionability: culprit_model::finding::Actionability,
+    pub verification_basis: culprit_model::finding::VerificationBasis,
     /// Share of database time behind it, 0–1, when it is about queries.
     pub db_time_share: Option<f64>,
     /// How big it is in a few words: "11% of DB time", "2.0 MB unused".
@@ -270,7 +270,7 @@ pub struct DigestFinding {
 /// placeholders, so it can be posted where the database's data must not go.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct DigestDetail {
     /// "high", "medium" or "low".
     pub confidence: String,
@@ -284,7 +284,7 @@ pub struct DigestDetail {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct DigestMetric {
     pub label: String,
     /// Formatted: "18%", "87K", "0.12 ms".
@@ -293,7 +293,7 @@ pub struct DigestMetric {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct DigestQuery {
     /// "10% of database time · 87K runs a day · 0.12 ms on average".
     pub stats: String,

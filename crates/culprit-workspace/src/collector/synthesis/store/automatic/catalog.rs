@@ -1,8 +1,11 @@
 //! Bounded retained catalog heads are acquisition-time context, never proof of a historical executor or DDL continuity.
+
 use super::*;
 use crate::collector::outbox::repository::{CaptureTx, JournalRead};
 use crate::collector::synthesis::MAX_SYNTHESIS_RETAINED_VERSIONS;
 use culprit_model::locate_error;
+use culprit_model::time::{ObservationBounds, canonical_time};
+use culprit_protocol::DiagnosticCaptureRef;
 
 fn dataset(source: &CollectionDescription) -> Option<SnapshotDataset> {
     let dataset = source.observation.snapshot()?.dataset;

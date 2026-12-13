@@ -1,15 +1,17 @@
 //! One provider-free native-counter corpus serves warehouse and SDK conformance without another reader/parser.
+use super::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord};
+use crate::capture_fixtures::assert_operational_capture;
 use culprit_core::ConnectionOutcomeSnapshot;
 use culprit_model::{EngineId, MeasurementScope, ResetMarker, SourceState};
-use std::collections::BTreeMap;
-use {
-    super::{
-        CollectionDescription, CounterNature, CounterUnit, MeasurementValue, NativeCounterSample, NativeCounterSet,
-        NativeIdentity, ObservationReadContext, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-        StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
-    },
-    crate::capture_fixtures::assert_operational_capture,
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::NativeIdentity,
+    native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
+    runtime_measurement::MeasurementValue,
+    time::SourceContinuity,
 };
+use culprit_protocol::{ObservationReadContext, SourcePartition};
+use std::collections::BTreeMap;
 
 pub fn connection_outcome_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
     let postgres = postgres_row(true, 180000, ResetMarker::At("2020-01-01T00:00:00Z".into()));
@@ -34,27 +36,31 @@ pub fn connection_outcome_evidence_cases() -> Vec<(CollectionDescription, Vec<Te
     );
     let mysql = mysql_rows();
     vec![
-        capture(culprit_core::engine_ids::POSTGRES, vec![postgres.clone(), unrelated], SourceState::Collected),
-        capture(culprit_core::engine_ids::POSTGRES, vec![unknown], SourceState::Collected),
         capture(
-            culprit_core::engine_ids::POSTGRES,
+            culprit_portable_roster::engine_ids::POSTGRES,
+            vec![postgres.clone(), unrelated],
+            SourceState::Collected,
+        ),
+        capture(culprit_portable_roster::engine_ids::POSTGRES, vec![unknown], SourceState::Collected),
+        capture(
+            culprit_portable_roster::engine_ids::POSTGRES,
             vec![postgres_row(false, 130000, ResetMarker::Unknown)],
             SourceState::Collected,
         ),
         // Actual field presence wins over a supporting version label, including compatible/backported layouts.
         capture(
-            culprit_core::engine_ids::POSTGRES,
+            culprit_portable_roster::engine_ids::POSTGRES,
             vec![postgres_row(true, 130000, ResetMarker::Unknown)],
             SourceState::Collected,
         ),
-        capture(culprit_core::engine_ids::POSTGRES, vec![postgres], SourceState::Partial),
-        capture(culprit_core::engine_ids::POSTGRES, vec![], SourceState::Unavailable),
-        capture(culprit_core::engine_ids::MYSQL, mysql.clone(), SourceState::Collected),
-        capture(culprit_core::engine_ids::MYSQL, mysql, SourceState::Partial),
-        capture(culprit_core::engine_ids::MYSQL, vec![], SourceState::Empty),
-        capture(culprit_core::engine_ids::MYSQL, vec![], SourceState::Unavailable),
+        capture(culprit_portable_roster::engine_ids::POSTGRES, vec![postgres], SourceState::Partial),
+        capture(culprit_portable_roster::engine_ids::POSTGRES, vec![], SourceState::Unavailable),
+        capture(culprit_portable_roster::engine_ids::MYSQL, mysql.clone(), SourceState::Collected),
+        capture(culprit_portable_roster::engine_ids::MYSQL, mysql, SourceState::Partial),
+        capture(culprit_portable_roster::engine_ids::MYSQL, vec![], SourceState::Empty),
+        capture(culprit_portable_roster::engine_ids::MYSQL, vec![], SourceState::Unavailable),
         capture(
-            culprit_core::engine_ids::POSTGRES,
+            culprit_portable_roster::engine_ids::POSTGRES,
             vec![point(
                 "pg_stat_archiver",
                 NativeCounterSet {
@@ -227,7 +233,8 @@ fn capture(
     }
     if counts.is_empty() {
         counts.insert(
-            if engine == culprit_core::engine_ids::POSTGRES { "pg_stat_database" } else { "global-status" }.into(),
+            if engine == culprit_portable_roster::engine_ids::POSTGRES { "pg_stat_database" } else { "global-status" }
+                .into(),
             0,
         );
     }
@@ -246,7 +253,7 @@ fn capture(
             engine.clone(),
             "application",
             "fixture.invalid",
-            if engine == culprit_core::engine_ids::POSTGRES { 5432 } else { 3306 },
+            if engine == culprit_portable_roster::engine_ids::POSTGRES { 5432 } else { 3306 },
             None,
         )
         .into(),

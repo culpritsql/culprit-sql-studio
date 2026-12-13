@@ -1,6 +1,14 @@
 use super::*;
 use culprit_core::facts::{EngineFact, MssqlFact};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    coverage::SourceState,
+    error::{Error, ErrorCode},
+    error_detail::CollectionStop,
+    plan::digest,
+};
+use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, SourceShutdown, TelemetryStream};
 
 fn task_row() -> NativeRow {
     replace(

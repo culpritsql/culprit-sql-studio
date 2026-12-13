@@ -5,8 +5,12 @@ pub mod metrics;
 pub mod posture;
 pub mod providers;
 use async_trait::async_trait;
-use culprit_core::error::HttpFailure;
-use culprit_core::{Error, ErrorCode, Result, Roster, t};
+use culprit_model::error::HttpFailure;
+use culprit_model::{
+    Roster,
+    error::{Error, ErrorCode, Result},
+    t,
+};
 pub use discovery::{Cloud, DiscoveredDatabase, DiscoveryResult};
 pub use providers::{AwsCloud, AzureCloud};
 use serde_json::Value;
@@ -35,13 +39,13 @@ pub struct JsonReply {
 }
 #[async_trait]
 pub trait CloudHttp: Send + Sync {
-    async fn get_bearer(&self, url: &str, token: &culprit_core::Secret, max_bytes: u64) -> Result<JsonReply>;
+    async fn get_bearer(&self, url: &str, token: &culprit_model::Secret, max_bytes: u64) -> Result<JsonReply>;
 
     /// Retain the failure class from headers when the transport can observe them.
     async fn get_bearer_observed(
         &self,
         url: &str,
-        token: &culprit_core::Secret,
+        token: &culprit_model::Secret,
         max_bytes: u64,
     ) -> Result<(JsonReply, HttpFailure)> {
         let reply = self.get_bearer(url, token, max_bytes).await?;
@@ -65,13 +69,13 @@ pub trait MetricsProvider: Send + Sync {
     fn name(&self) -> &str;
     fn recognizes(&self, connection: &CloudConnection) -> bool;
     async fn resolve(&self, connection: &CloudConnection) -> Result<Value>;
-    async fn read(&self, metadata: &Value, start: f64, end: f64) -> Result<culprit_core::CloudSignals>;
+    async fn read(&self, metadata: &Value, start: f64, end: f64) -> Result<culprit_model::cloud::CloudSignals>;
 }
 #[async_trait]
 pub trait PostureProvider: Send + Sync {
     fn name(&self) -> &str;
     fn recognizes(&self, connection: &CloudConnection) -> bool;
-    async fn read_posture(&self, connection: &CloudConnection) -> Result<culprit_core::PostureSnapshot>;
+    async fn read_posture(&self, connection: &CloudConnection) -> Result<culprit_model::posture::PostureSnapshot>;
 }
 pub trait MetricsCache: Send + Sync {
     fn read(&self) -> Option<Vec<u8>>;
@@ -140,7 +144,7 @@ impl CloudServices {
         self.posture.push(provider);
         self
     }
-    pub async fn posture(&self, connection: &CloudConnection) -> Result<culprit_core::PostureSnapshot> {
+    pub async fn posture(&self, connection: &CloudConnection) -> Result<culprit_model::posture::PostureSnapshot> {
         let provider = self.posture.iter().find(|provider| provider.recognizes(connection)).ok_or_else(|| {
             Error::new(ErrorCode::Unsupported, t!("engine.cloud.not_cloud", name = &connection.name))
                 .with_hint(t!("engine.cloud.not_cloud_hint"))
@@ -195,7 +199,7 @@ impl CloudServices {
         start: f64,
         end: f64,
         refresh: bool,
-    ) -> Result<culprit_core::CloudSignals> {
+    ) -> Result<culprit_model::cloud::CloudSignals> {
         let provider = self.metrics.iter().find(|provider| provider.recognizes(connection)).ok_or_else(|| {
             Error::new(ErrorCode::Unsupported, t!("engine.cloud.not_cloud", name = &connection.name))
                 .with_hint(t!("engine.cloud.not_cloud_hint"))

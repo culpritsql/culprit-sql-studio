@@ -1,5 +1,7 @@
 use super::*;
 use culprit_core::telemetry::MssqlDataset;
+use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
+use culprit_protocol::SourceShutdown;
 use culprit_workspace::capture_fixtures::instance_resources::process_cpu_profile::ProcessCpuIntervalCase;
 use culprit_workspace::capture_fixtures::instance_resources::process_cpu_profile::process_cpu_interval_evidence;
 
@@ -144,7 +146,7 @@ async fn conflicting_completed_cpu_attempts_are_rejected_before_any_factory_or_o
     })
     .await
     .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Conflict)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Conflict)));
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
 }
 
@@ -190,7 +192,7 @@ async fn exact_repeated_originals_remain_idempotent_without_an_invented_two_poin
 
 #[tokio::test]
 async fn expired_original_worker_queue_does_not_open_the_native_scan_factory() {
-    use culprit_core::limits::OperationGuard;
+    use culprit_model::limits::OperationGuard;
     use culprit_workspace::collector::outbox::CompletedCaptureLookup;
     use std::time::Duration;
     let [(source, rows), _] = process_cpu_interval_evidence(ProcessCpuIntervalCase::Exact);
@@ -249,7 +251,7 @@ async fn expired_original_worker_queue_does_not_open_the_native_scan_factory() {
     settled.unwrap();
     assert_eq!(
         outcome.unwrap_err().detail,
-        Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::TimedOut))
+        Some(culprit_model::error::ErrorDetail::CollectionStopped(CollectionStop::TimedOut))
     );
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
     assert_eq!(state.acquisitions.load(Ordering::SeqCst), 0);

@@ -5,7 +5,7 @@
 use culprit_admission::durable_fs::{UserDirectory, json_bytes};
 use std::path::{Path, PathBuf};
 
-use culprit_core::{Error, Result};
+use culprit_model::error::{Error, Result};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -38,11 +38,11 @@ pub fn init(options: &InitOptions) -> Result<InitReport> {
             && name.len() <= 64
             && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
         if !ok {
-            return Err(Error::invalid(culprit_core::t!("mcp.error.connection_name")));
+            return Err(Error::invalid(culprit_model::t!("mcp.error.connection_name")));
         }
     }
     if !options.dir.is_dir() {
-        return Err(Error::not_found(culprit_core::t!("mcp.error.project_directory")));
+        return Err(Error::not_found(culprit_model::t!("mcp.error.project_directory")));
     }
     // Validate every input before creating a directory or publishing any content.
     let project = UserDirectory::open(&options.dir).map_err(|_| unreadable_project_file())?;
@@ -145,7 +145,7 @@ Every command takes a connection name and prints JSON with `--json`. Errors are 
 const MAX_INIT_FILE_BYTES: u64 = 4 * 1024 * 1024;
 
 fn unreadable_project_file() -> Error {
-    Error::invalid(culprit_core::t!("mcp.error.project_file_unreadable"))
+    Error::invalid(culprit_model::t!("mcp.error.project_file_unreadable"))
 }
 
 fn optional<T>(result: std::io::Result<T>) -> Result<Option<T>> {
@@ -208,7 +208,7 @@ fn with_section(existing: Option<&str>, section: &str) -> Result<String> {
 }
 
 fn project_file_rejected() -> String {
-    culprit_core::t!("mcp.error.project_file_rejected")
+    culprit_model::t!("mcp.error.project_file_rejected")
 }
 
 /// Set the Culprit server while keeping every other configured server.
@@ -236,6 +236,8 @@ fn mcp_json(existing: Option<&str>, connections: &[String]) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::error::Error;
+
     use super::*;
     use std::fs;
 
@@ -287,7 +289,7 @@ mod tests {
         assert!(original.len() < limit);
         fs::write(&config, &original).unwrap();
         let error = init(&options).unwrap_err();
-        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
         assert_eq!(error.message, REJECTED);
         assert_nothing_new(&dir);
         assert_eq!(fs::read_to_string(&config).unwrap(), original);
@@ -297,7 +299,7 @@ mod tests {
         let original = "x".repeat(limit);
         fs::write(&agents, &original).unwrap();
         let error = init(&options).unwrap_err();
-        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
         assert_eq!(error.message, REJECTED);
         assert!(!dir.join(".claude").exists());
         assert!(!dir.join(".mcp.json").exists());
@@ -385,7 +387,7 @@ mod tests {
     const REJECTED: &str = "This project file could not be used, so nothing was written.";
 
     fn assert_refusal(dir: &Path, error: &Error) {
-        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
         assert_eq!(error.message, UNREADABLE, "refusal must be the catalog sentence");
         assert!(error.hint.is_none());
         assert!(!error.message.contains("CANARY_MCP"));

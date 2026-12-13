@@ -1,7 +1,7 @@
 //! Shared file and stdin admission for local commands.
 
 use culprit_admission::durable_fs;
-use culprit_core::{Error, ErrorCode, Result};
+use culprit_model::error::{Error, ErrorCode, Result};
 use std::path::Path;
 
 pub const MAX_SQL_BYTES: u64 = 16 * 1024 * 1024;
@@ -25,6 +25,8 @@ pub fn invalid_file(path: &Path, cause: std::io::Error) -> Error {
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::error::ErrorCode;
+
     use super::*;
 
     #[test]

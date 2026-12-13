@@ -1,6 +1,7 @@
 //! Project native relationships/options only after the original complete-scope and generation checks.
 use super::super::{CatalogContext, ObjectDefinitionFact, SnapshotDataset};
-use crate::{DerivedContextIssue as Issue, source_id};
+use crate::source_id;
+use culprit_model::derived_diagnosis::DerivedContextIssue as Issue;
 use culprit_mssql::synthesis::catalog_projection::{
     MssqlTableOption, PartitionProjection, TriggerProjection, constraints_source_outcome, project_partition_option,
     project_trigger_option,
@@ -31,7 +32,7 @@ impl CatalogContext {
                 if let Some(issue) = key.constraint_issue() {
                     super::super::super::record_provenance(
                         &mut self.provenance,
-                        crate::CatalogObjectRef::Constraint {
+                        culprit_model::finding::CatalogObjectRef::Constraint {
                             schema: issue.schema.clone(),
                             table: issue.table.clone(),
                             name: issue.name.clone(),
@@ -44,7 +45,7 @@ impl CatalogContext {
                 let fk = key.as_ref().clone().into_foreign_key();
                 super::super::super::record_provenance(
                     &mut self.provenance,
-                    crate::CatalogObjectRef::ForeignKey {
+                    culprit_model::finding::CatalogObjectRef::ForeignKey {
                         schema: fk.schema.clone(),
                         table: fk.table.clone(),
                         name: fk.name.clone(),
@@ -64,7 +65,7 @@ impl CatalogContext {
                 if let Some(issue) = check.constraint_issue() {
                     super::super::super::record_provenance(
                         &mut self.provenance,
-                        crate::CatalogObjectRef::Constraint {
+                        culprit_model::finding::CatalogObjectRef::Constraint {
                             schema: issue.schema.clone(),
                             table: issue.table.clone(),
                             name: issue.name.clone(),
@@ -136,10 +137,12 @@ impl CatalogContext {
         }
         let assessed = self.projected_datasets.contains(&SnapshotDataset::ForeignKeys)
             && self.projected_datasets.contains(&SnapshotDataset::CheckConstraints);
-        let any = self
-            .sources
-            .iter()
-            .any(|source| matches!(source.source.as_str(), source_id::FOREIGN_KEYS | source_id::CHECK_CONSTRAINTS));
+        let any = self.sources.iter().any(|source| {
+            matches!(
+                source.source.as_str(),
+                culprit_model::coverage::sources::FOREIGN_KEYS | source_id::CHECK_CONSTRAINTS
+            )
+        });
         if any {
             self.sources.push(constraints_source_outcome(assessed, self.constraints.is_empty()));
         }

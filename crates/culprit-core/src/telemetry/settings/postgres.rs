@@ -1,6 +1,6 @@
 //! Native PostgreSQL configuration values share one checked scan/retained projection.
 use super::{SettingDefaultSource, SettingNature, SettingObservation};
-use crate::{MeasurementScope, Setting};
+use culprit_model::{MeasurementScope, catalog::Setting};
 use culprit_protocol::CollectionStop;
 
 mod read;
@@ -9,7 +9,8 @@ pub use read::{
     PostgresSettingsAdviceLimit, PostgresSettingsContext, PostgresSettingsRead,
 };
 
-pub(in crate::telemetry::settings) const SETTINGS_ENGINE: crate::EngineId = crate::engine_ids::POSTGRES;
+pub(in crate::telemetry::settings) const SETTINGS_ENGINE: culprit_model::EngineId =
+    culprit_portable_roster::engine_ids::POSTGRES;
 
 use culprit_postgres_knowledge::{family::settings, settings::applies_to_role};
 
@@ -67,7 +68,7 @@ impl SettingObservation {
     }
 
     /// Bind an owner-decoded row to the shared settings observation envelope.
-    pub fn from_family_setting(row: settings::SettingRow, node: Option<&str>) -> crate::Result<Self> {
+    pub fn from_family_setting(row: settings::SettingRow, node: Option<&str>) -> culprit_model::error::Result<Self> {
         let scope = row.scope(if node.is_some() { MeasurementScope::Node } else { MeasurementScope::Server });
         let observation = Self {
             source: settings::SOURCE.into(),

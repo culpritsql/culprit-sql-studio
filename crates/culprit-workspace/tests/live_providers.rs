@@ -1,10 +1,11 @@
 //! Real collection against a disposable database owned by dev/smoke-providers.py.
-#[cfg(feature = "sqlite")]
-use culprit_core::engine_ids;
-use culprit_core::{
-    AuthKind, ConnectionSpec, EngineId, Environment, LocalizedText, SnapshotDraft as Snapshot, SnapshotOptIn,
-    SnapshotOptions, SourceState,
+use culprit_core::{SnapshotDraft as Snapshot, SnapshotOptIn};
+use culprit_model::{
+    AuthKind, EngineId, Environment, LocalizedText, coverage::SourceState, snapshot_options::SnapshotOptions,
 };
+#[cfg(feature = "sqlite")]
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::connection::ConnectionSpec;
 use culprit_workspace::{NewConnection, Workspace};
 use std::time::Duration;
 
@@ -92,7 +93,7 @@ fn assert_requested_outcomes(
 ) {
     let engine = baseline.server.engine.clone();
     assert_eq!(snapshot.server.engine, engine);
-    let generic_reason = LocalizedText::new(culprit_core::message!("provider.optional_source.unreported"));
+    let generic_reason = LocalizedText::new(culprit_model::message!("provider.optional_source.unreported"));
     let mut collector_outcomes = Vec::new();
     let mut fallbacks = Vec::new();
     for outcome in &snapshot.sources {
@@ -143,19 +144,18 @@ fn clickhouse_live_comparison_rejects_an_unlisted_opt_in_outcome_beside_the_fall
     snapshot.sources[0].state = SourceState::Unavailable;
     let opt_in = SnapshotOptIn::SharedResources;
     let source = opt_in.fallback_source();
-    let reason = culprit_core::message!("provider.optional_source.unreported");
-    snapshot.sources.push(culprit_core::SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(source).expect("a valid source identifier"),
+    let reason = culprit_model::message!("provider.optional_source.unreported");
+    snapshot.sources.push(culprit_model::coverage::SourceOutcome {
+        source: culprit_model::SourceId::parse(source).expect("a valid source identifier"),
         state: SourceState::Unavailable,
         reason: Some(LocalizedText::new(reason.clone())),
     });
-    snapshot.notes.push(culprit_core::CollectorNote::recorded(source, reason));
+    snapshot.notes.push(culprit_model::CollectorNote::recorded(source, reason));
     let known = Default::default();
     assert_requested_outcomes(&baseline, &snapshot, &[opt_in], &known);
 
-    snapshot.sources.push(culprit_core::SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse("fixture-new-shared-detail")
-            .expect("a valid source identifier"),
+    snapshot.sources.push(culprit_model::coverage::SourceOutcome {
+        source: culprit_model::SourceId::parse("fixture-new-shared-detail").expect("a valid source identifier"),
         state: SourceState::Empty,
         reason: None,
     });
@@ -221,7 +221,7 @@ async fn live_registered_provider_accounts_for_each_opt_in_from_collector_outcom
         .connections()
         .add(NewConnection {
             name: "opt-ins".into(),
-            input: format!("{}://127.0.0.1:{}?{query}", culprit_core::wire_name(&engine), spec.port.unwrap()).into(),
+            input: format!("{}://127.0.0.1:{}?{query}", culprit_model::wire_name(&engine), spec.port.unwrap()).into(),
             database: spec.database,
             user: spec.user,
             password: spec.password,
@@ -433,26 +433,26 @@ impl culprit_cloud::PostureProvider for PostureWitness {
     async fn read_posture(
         &self,
         _: &culprit_cloud::CloudConnection,
-    ) -> culprit_core::Result<culprit_core::PostureSnapshot> {
+    ) -> culprit_model::error::Result<culprit_model::posture::PostureSnapshot> {
         panic!("this endpoint has no cloud posture")
     }
 }
 
 #[cfg(feature = "sqlite")]
 struct AnalysisWitness {
-    roster: std::sync::Arc<culprit_core::Roster>,
+    roster: std::sync::Arc<culprit_model::Roster>,
     calls: std::sync::atomic::AtomicUsize,
 }
 
 #[cfg(feature = "sqlite")]
 impl culprit_core::Check for AnalysisWitness {
-    fn info_in(&self, engines: culprit_core::CheckEngines<'_>) -> culprit_core::CheckInfo {
+    fn info_in(&self, engines: culprit_core::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
         let culprit_core::CheckEngines::Admitted(roster) = engines;
         assert!(std::ptr::eq(roster, self.roster.as_ref()));
-        culprit_core::CheckInfo {
-            id: culprit_core::CheckId::parse("replay-witness").expect("declared check ID"),
+        culprit_model::finding::CheckInfo {
+            id: culprit_model::CheckId::parse("replay-witness").expect("declared check ID"),
             title: "Replay witness".into(),
-            category: culprit_core::Category::Queries,
+            category: culprit_model::finding::Category::Queries,
             engines: engines.where_supported(|_| true),
             requires: vec![],
             description: "Witness for resolved replay".into(),
@@ -462,8 +462,8 @@ impl culprit_core::Check for AnalysisWitness {
     fn run_in(
         &self,
         snapshot: &Snapshot,
-        engine: culprit_core::EngineAccess,
-        plans: culprit_core::CheckPlans<'_>,
+        engine: culprit_model::engine_access::EngineAccess,
+        plans: culprit_model::engine_access::CheckPlans<'_>,
     ) -> Vec<culprit_core::Finding> {
         let engine = engine.resolved();
         let expected = self.roster.resolve(&engine_ids::SQLITE).unwrap();
@@ -496,7 +496,7 @@ async fn scan_admits_an_engine_without_a_driver_as_a_distinct_refusal() {
     assert!(matches!(
         workspace.resolve_driver(&engine_ids::POSTGRES),
         Err(culprit_workspace::registry::DriverAdmissionError::Refused(
-            culprit_core::EngineRefusal::DriverNotInstalled { id }
+            culprit_model::EngineRefusal::DriverNotInstalled { id }
         )) if id == engine_ids::POSTGRES
     ));
     let options = SnapshotOptions::default();
@@ -505,7 +505,7 @@ async fn scan_admits_an_engine_without_a_driver_as_a_distinct_refusal() {
     })
     .await
     .unwrap_err();
-    assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);
+    assert_eq!(error.code, culprit_model::error::ErrorCode::Unsupported);
 }
 
 fn degraded_from(baseline: &Snapshot, restricted: &Snapshot) -> bool {
@@ -590,10 +590,14 @@ async fn sqlite_telemetry_survives_outbox_restart_and_analytical_projection() {
 #[cfg(feature = "collector")]
 async fn telemetry_roundtrip(spec: ConnectionSpec, activity: bool) {
     use culprit_core::evidence::Envelope;
-    use culprit_core::{AuthKind, telemetry::*};
+    use culprit_core::telemetry::*;
     use culprit_evidence::analytical::catalog::LogicalCatalog;
     use culprit_evidence::analytical::projection;
     use culprit_evidence::delivery::contract::Contract;
+    use culprit_model::AuthKind;
+    use culprit_protocol::{
+        CollectionBudget, CollectionStatus, CollectionSubject, TelemetryStream, collector_fleet::ActivityPolicy,
+    };
     use culprit_read::cancellation::CollectionCancellation;
     use culprit_workspace::collector::outbox::Outbox;
     use culprit_workspace::{NewConnection, Workspace};
@@ -652,7 +656,7 @@ async fn telemetry_roundtrip(spec: ConnectionSpec, activity: bool) {
     }
     for (number, selection) in selections.into_iter().enumerate() {
         let request = CollectionRequest {
-            subject: culprit_core::telemetry::CollectionSubject::Database,
+            subject: culprit_protocol::CollectionSubject::Database,
             selection: selection.clone(),
             budget: CollectionBudget { page_rows: 2, max_snapshot_rows: 10000, max_pages: 1000, ..Default::default() },
         };
@@ -719,7 +723,7 @@ async fn telemetry_roundtrip(spec: ConnectionSpec, activity: bool) {
 #[tokio::test]
 #[ignore = "requires an owned disposable database from dev/smoke-providers.py"]
 async fn live_measured_plan_reports_confirmed_protection_without_changing_data() {
-    use culprit_core::{ExplainMode, plan_facts::ExecutionProtection};
+    use culprit_model::{interactive::ExplainMode, plan::facts::ExecutionProtection};
     let spec = connection();
     let engine = spec.engine.clone().unwrap();
     let provider = culprit_workspace::registry::provider(&spec).unwrap();

@@ -1,9 +1,11 @@
 //! Local original compilation history uses the same pure view, without fabricating an archive capture.
+
 use super::*;
 use crate::collector::outbox::CompletedSnapshot;
 use culprit_core::CompilationReport;
 use culprit_core::analysis::compilation::CompilationEvidence;
 use culprit_core::telemetry::MssqlDataset;
+use culprit_model::{error::Result, error_detail::DeliveryProblem};
 
 /// The canonical local read remains available once, independently of its derived explanation. This value is
 /// deliberately not serializable: it cannot masquerade as an archive EvidenceCapture or a freshly acquired read.
@@ -25,7 +27,7 @@ impl CompletedCompilationAnalysis {
 /// separate explicit actions; the physical execution header never replaces Query Store's Target data context.
 pub fn completed_compilation(
     original: CompletedSnapshot,
-    owner: culprit_core::ResolvedEngine,
+    owner: culprit_model::ResolvedEngine,
 ) -> Result<CompletedCompilationAnalysis> {
     let source = original.source();
     let native = source.observation.snapshot().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
@@ -44,10 +46,10 @@ pub fn completed_compilation(
             _ => Err(invalid()),
         })
         .collect::<Result<Vec<_>>>()?;
-    let outcome = state::read_outcome(coverage, rows.len(), original.is_read_complete())?;
+    let outcome = culprit_model::coverage::read_outcome(coverage, rows.len(), original.is_read_complete())?;
     let context = source.snapshot_read_context()?;
     let report = culprit_core::analysis::compilation::explain(CompilationEvidence {
-        engine: culprit_core::EngineAccess::admitted(owner),
+        engine: culprit_model::engine_access::EngineAccess::admitted(owner),
         context: Some(&context),
         observations: &rows,
         source: Some(&outcome),

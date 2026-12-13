@@ -1,13 +1,18 @@
 use super::{MssqlQualificationReadWork, NativeReadSettlement, ReadPhaseAccounting, tasks};
-use crate::telemetry::ReadMetricsRecorder;
-use crate::telemetry::{DefinitionPayload, ReadProgress, ReadTaskOutcome, ReadWorkMetrics, digest};
+use crate::telemetry::ReadWorkMetrics;
 use crate::telemetry::{NativeSessionReadSummary, NativeSessionReadWork};
+use culprit_model::plan::{DefinitionPayload, digest};
 use culprit_protocol::{CollectionBudget, SourcePartition};
+use culprit_read::ReadMetricsRecorder;
+use culprit_read::{ReadProgress, ReadTaskOutcome};
 use std::time::Duration;
 
 fn metrics(queries: u32) -> ReadWorkMetrics {
     let recorder = ReadMetricsRecorder::with_grammar(
-        culprit_portable_roster::builtin_roster().require(&crate::engine_ids::MSSQL).unwrap().grammar(),
+        culprit_portable_roster::builtin_roster()
+            .require(&culprit_portable_roster::engine_ids::MSSQL)
+            .unwrap()
+            .grammar(),
     );
     for _ in 0..queries {
         let id = recorder.begin("SELECT /* culprit */ N'private-paid-phase-canary'");
@@ -195,13 +200,13 @@ fn malformed_and_oversized_auxiliary_metrics_do_not_expand_native_evidence_limit
     paid.observer.metrics.templates[0].statement = DefinitionPayload::Available {
         sha256: culprit_model::Digest::sha256(text.as_bytes()),
         text: text.clone(),
-        redaction_version: crate::telemetry::REDACTION_VERSION,
+        redaction_version: culprit_model::plan::REDACTION_VERSION,
         recompile_on_execution: None,
     };
     paid.preparation.metrics.templates[0].statement = DefinitionPayload::Available {
         sha256: culprit_model::Digest::sha256(text.as_bytes()),
         text,
-        redaction_version: crate::telemetry::REDACTION_VERSION,
+        redaction_version: culprit_model::plan::REDACTION_VERSION,
         recompile_on_execution: None,
     };
     let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(

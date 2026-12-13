@@ -4,6 +4,10 @@ use crate::capture_fixtures::{
     mysql_events::{MysqlEventsCase, mysql_events_evidence},
 };
 use culprit_model::SectionStatus;
+use culprit_protocol::{
+    DEFAULT_WAREHOUSE_WINDOW_PAGE_ROWS, PublishedResourceRequest, PublishedResourceWindow, WarehouseWindowQuery,
+    WarehouseWindowView,
+};
 use std::sync::Arc;
 
 async fn selected_window(source: CollectionDescription, rows: Vec<TelemetryRecord>) -> WarehouseWindowReport {

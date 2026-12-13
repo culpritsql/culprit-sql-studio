@@ -1,10 +1,11 @@
 //! The built-in union binds captured rows and source policies to portable file framing.
 use super::{
-    CollectedFile, CollectionBudget, CollectionDescription, CollectionRequest, CollectionSelection, CollectionStop,
-    DiagnosticInvestigationLineage, ReadWorkMetrics, Result, SourceCompletion, SourceObservation, TelemetryCollection,
-    TelemetryRecord, TelemetryStream,
+    CollectionDescription, CollectionRequest, CollectionSelection, DiagnosticInvestigationLineage, ReadWorkMetrics,
+    Result, SourceCompletion, SourceObservation, TelemetryCollection, TelemetryRecord,
 };
+use culprit_model::error_detail::CollectionStop;
 use culprit_protocol::CaptureFileDomain;
+use culprit_protocol::{CollectedFile, CollectionBudget, TelemetryStream};
 
 pub struct BuiltinCaptureFiles;
 

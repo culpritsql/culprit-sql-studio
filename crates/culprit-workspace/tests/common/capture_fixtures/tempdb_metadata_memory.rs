@@ -1,18 +1,20 @@
 //! Native-shaped metadata points use existing authenticated CounterSet captures; no source or cost is qualified.
-use culprit_model::MeasurementScope;
-use std::collections::BTreeMap;
-use {
-    super::{
-        CollectionDescription, CounterUnit, MSSQL_TEMPDB_METADATA_CONSUMER_KIND, MSSQL_TEMPDB_METADATA_CONSUMERS,
-        MSSQL_TEMPDB_METADATA_FEATURE_KIND, NativeCounterSample, NativeCounterSet, NativeIdentity, SourceObservation,
-        StateSourceCoverage, TelemetryRecord, TempdbMetadataConsumer, TempdbMetadataFeature,
-        tempdb_metadata_memory_owner_is_qualified, tempdb_metadata_memory_source_is_valid,
-    },
-    crate::capture_fixtures::{
-        assert_operational_capture,
-        memory_clerks::{MemoryClerkCase, memory_clerk_evidence},
-    },
+use super::{
+    CollectionDescription, MSSQL_TEMPDB_METADATA_CONSUMER_KIND, MSSQL_TEMPDB_METADATA_CONSUMERS,
+    MSSQL_TEMPDB_METADATA_FEATURE_KIND, SourceObservation, TelemetryRecord, TempdbMetadataConsumer,
+    TempdbMetadataFeature, tempdb_metadata_memory_owner_is_qualified, tempdb_metadata_memory_source_is_valid,
 };
+use crate::capture_fixtures::{
+    assert_operational_capture,
+    memory_clerks::{MemoryClerkCase, memory_clerk_evidence},
+};
+use culprit_model::MeasurementScope;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::NativeIdentity,
+    native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TempdbMetadataMemoryCase {

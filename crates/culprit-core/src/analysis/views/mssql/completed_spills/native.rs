@@ -57,8 +57,8 @@ pub fn explain_snapshot(snapshot: &crate::SnapshotDraft) -> Result<Option<Comple
         };
     }
     match snapshot.compare_target_namespace(&read.description.target) {
-        crate::Comparison::Compatible => explain_read(read).map(Some),
-        crate::Comparison::Incompatible(crate::ComparisonReason::UnknownIdentity) => {
+        culprit_model::time::Comparison::Compatible => explain_read(read).map(Some),
+        culprit_model::time::Comparison::Incompatible(culprit_model::time::ComparisonReason::UnknownIdentity) => {
             explain_read(read).map(|mut report| {
                 owner::append_namespace_limitation(&mut report.limitations);
                 Some(report)

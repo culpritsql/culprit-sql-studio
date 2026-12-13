@@ -1,15 +1,23 @@
 use super::{
-    CaptureIdentity, CaptureRevision, CapturedReadRef, CapturedRecordReference, CapturedStreamRows,
-    CollectionDescription, CollectionTarget, DefinitionCoverage, DefinitionPayload, DiagnosticEvidenceRef,
-    MssqlQueryCompilation, NativeDefinitionReference, NativeIdentity, NativeMeasurementKey, NativeQueryIdentity,
-    NativeQueryIdentityExt, NativeReadContext, PageServerReadAvailability, PageServerReadStatistics,
-    PayloadUnavailable, QueryDefinition, QueryHistoryDescription, QueryHistoryPopulationBinding,
-    QueryStoreDefinitionEvidence, QueryStoreDefinitionRecord, QueryStoreStatementBinding, ReferenceCoverage, Result,
-    RuntimeMeasurement, SourceContinuity, SourceObservation, SourcePartition, StatementOrigin, StatementReferences,
-    TelemetryInterval, TelemetryRecord, TelemetryStream, digest, runtime_query_identity,
+    CapturedReadRef, CapturedRecordReference, CapturedStreamRows, CollectionDescription, MssqlQueryCompilation,
+    NativeQueryIdentityExt, PageServerReadAvailability, PageServerReadStatistics, QueryDefinition,
+    QueryStoreDefinitionEvidence, QueryStoreDefinitionRecord, QueryStoreStatementBinding, Result, RuntimeMeasurement,
+    SourceObservation, TelemetryRecord, runtime_query_identity,
 };
-use crate::{SourceOutcome, SourceState};
+use culprit_model::coverage::{SourceOutcome, SourceState};
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    identity::{NativeIdentity, NativeQueryIdentity},
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    runtime_measurement::{NativeDefinitionReference, NativeMeasurementKey, StatementReferences},
+    time::{SourceContinuity, TelemetryInterval},
+    workload::StatementOrigin,
+};
 use culprit_model::{DatabaseIdentity, DatabaseLocation};
+use culprit_protocol::{
+    CollectionTarget, DefinitionCoverage, DiagnosticEvidenceRef, NativeReadContext, QueryHistoryDescription,
+    QueryHistoryPopulationBinding, ReferenceCoverage, SourcePartition, TelemetryStream,
+};
 
 struct Fixture {
     runtime_source: CollectionDescription,
@@ -21,7 +29,8 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Self {
-        let mut database = DatabaseIdentity::server(crate::engine_ids::MSSQL, "db", "fixture.invalid", 1433, None);
+        let mut database =
+            DatabaseIdentity::server(culprit_portable_roster::engine_ids::MSSQL, "db", "fixture.invalid", 1433, None);
         database.incarnation = Some("original-query-store-database".into());
         let source = CollectionDescription {
             target: database.into(),
@@ -66,7 +75,7 @@ impl Fixture {
             timings: Default::default(),
             memory: None,
             seconds_since_first_compile: 3600,
-            reset: crate::ResetMarker::Unknown,
+            reset: culprit_model::time::ResetMarker::Unknown,
         };
         let compilation = crate::Observation::sample(
             "original-compiler-source",
@@ -145,10 +154,10 @@ impl Fixture {
             context_available: false,
             source_text_bytes: None,
             sql: {
-                let engine_id = crate::engine_ids::MSSQL;
+                let engine_id = culprit_portable_roster::engine_ids::MSSQL;
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();
-                crate::telemetry::DefinitionPayload::sql_with_grammar(
+                culprit_model::plan::DefinitionPayload::sql_with_grammar(
                     "SELECT id FROM dbo.orders WHERE tenant_id=81724",
                     owner.grammar(),
                 )
@@ -312,7 +321,7 @@ impl Fixture {
         };
         let read = self.definition_read(selected)?;
         crate::analysis::compilation::explain(crate::analysis::compilation::CompilationEvidence {
-            engine: crate::analysis::test_access(&crate::engine_ids::MSSQL),
+            engine: crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
             context: Some(&self.compiler_context),
             observations: &[&self.compilation],
             source: Some(&outcome),
@@ -547,10 +556,10 @@ fn origin_and_shortened_verified_sql_remain_separate_from_runtime_causation() {
     let expected = format!("SELECT id,{},", columns[..24].join(", "));
     assert_eq!(expected.chars().count(), 503);
     fixture.definitions[0].sql = {
-        let engine_id = crate::engine_ids::MSSQL;
+        let engine_id = culprit_portable_roster::engine_ids::MSSQL;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
         let owner = roster.require(&engine_id).unwrap();
-        crate::telemetry::DefinitionPayload::sql_with_grammar(
+        culprit_model::plan::DefinitionPayload::sql_with_grammar(
             &format!("SELECT id,{} FROM dbo.orders", columns.join(", ")),
             owner.grammar(),
         )
@@ -562,7 +571,7 @@ fn origin_and_shortened_verified_sql_remain_separate_from_runtime_causation() {
     assert!(statement.preview_truncated);
     assert_eq!(statement.preview.as_deref(), Some(expected.as_str()));
     assert!(statement.definition.is_some());
-    assert!(report.limitations.iter().any(|text| text == &crate::t!("view.page_server_reads.limit.origin")));
+    assert!(report.limitations.iter().any(|text| text == &culprit_model::t!("view.page_server_reads.limit.origin")));
 }
 
 #[test]
@@ -572,7 +581,7 @@ fn an_empty_companion_still_rejects_foreign_engine_partition_and_malformed_nativ
         match case {
             "engine" => {
                 let CollectionTarget::Database(database) = &mut fixture.definition_source.target else { panic!() };
-                database.engine = crate::engine_ids::POSTGRES;
+                database.engine = culprit_portable_roster::engine_ids::POSTGRES;
             }
             "partition" => {
                 fixture.definition_source.partition = SourcePartition::InstanceLocal { member: None, epoch: None }

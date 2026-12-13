@@ -1,21 +1,25 @@
 //! One source-owned definition population shared by warehouse and SDK tests, without native work.
-#[cfg(test)]
-use super::REDACTION_VERSION;
-use culprit_core::telemetry::MssqlDataset;
-use culprit_model::{EngineId, MeasurementScope, SourceState};
-use {
-    super::{
-        CachedStatementContext, CachedStatementIdentity, CatalogExpression, CollectionDescription, CollectionTarget,
-        CounterNature, CounterUnit, DefinitionPayload, MAX_CATALOG_EXPRESSION_BYTES, MssqlCachedDefinition,
-        MssqlCachedPayload, MssqlModuleParameters, MssqlRetainedPlanDefinition, NativeCatalogDefinition,
-        NativeCounterSample, NativeCounterSet, NativeIdentity, NativePlanIdentity, NativePlanIdentityExt,
-        NativeQueryIdentity, NativeQueryIdentityExt, NativeRetainedPlan, ObjectDefinitionFact, ObjectDefinitionRecord,
-        PayloadUnavailable, PlanDefinition, QueryDefinition, SharedResourceIdentity, SharedResourceKind,
-        SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
-        StateSourceCoverage, StatementOrigin, TelemetryRecord, digest,
-    },
-    crate::capture_fixtures::{assert_operational_capture, fixture},
+use super::{
+    CachedStatementContext, CachedStatementIdentity, CollectionDescription, MssqlCachedDefinition, MssqlCachedPayload,
+    MssqlModuleParameters, MssqlRetainedPlanDefinition, NativePlanIdentityExt, NativeQueryIdentityExt,
+    NativeRetainedPlan, ObjectDefinitionFact, ObjectDefinitionRecord, PlanDefinition, QueryDefinition, SnapshotDataset,
+    SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
+use crate::capture_fixtures::{assert_operational_capture, fixture};
+use culprit_core::telemetry::MssqlDataset;
+#[cfg(test)]
+use culprit_model::plan::REDACTION_VERSION;
+use culprit_model::{EngineId, MeasurementScope, SourceState};
+use culprit_model::{
+    catalog::{CatalogExpression, MAX_CATALOG_EXPRESSION_BYTES, NativeCatalogDefinition},
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, NativePlanIdentity, NativeQueryIdentity, SharedResourceIdentity, SharedResourceKind},
+    native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    time::SourceContinuity,
+    workload::StatementOrigin,
+};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 
 pub mod bound_joins;
 
@@ -49,7 +53,7 @@ pub fn object_definition_evidence_cases() -> Vec<(CollectionDescription, Vec<Tel
     oversized.statement = missing_payload(PayloadUnavailable::Oversized);
     oversized.statement.source_utf16_bytes = Some("1000000".into());
     let mut cases = vec![case(
-        culprit_core::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::MSSQL,
         SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
         vec![
             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -77,20 +81,20 @@ pub fn object_definition_evidence_cases() -> Vec<(CollectionDescription, Vec<Tel
         batch_plan: cached_payload_plan(RETAINED_PLAN),
     };
     cases.push(case(
-        culprit_core::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::MSSQL,
         SnapshotDataset::RetainedPlans,
         vec![ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
             culprit_core::facts::MssqlFact::MssqlRetainedPlan(Box::new(retained)),
         ))],
         SourceState::Collected,
     ));
-    for engine in [culprit_core::engine_ids::POSTGRES, culprit_core::engine_ids::MYSQL] {
+    for engine in [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::MYSQL] {
         cases.push(generic_case(engine));
     }
     let mut changed = cached.clone();
     changed.module_parameters = None;
     cases.push(case(
-        culprit_core::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::MSSQL,
         SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
         vec![ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
             culprit_core::facts::MssqlFact::MssqlCachedDefinition(Box::new(changed)),
@@ -98,7 +102,7 @@ pub fn object_definition_evidence_cases() -> Vec<(CollectionDescription, Vec<Tel
         SourceState::Collected,
     ));
     cases.push(case(
-        culprit_core::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::MSSQL,
         SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
         vec![ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
             culprit_core::facts::MssqlFact::MssqlCachedDefinition(Box::new(cached)),
@@ -107,13 +111,13 @@ pub fn object_definition_evidence_cases() -> Vec<(CollectionDescription, Vec<Tel
     ));
     for state in [SourceState::Empty, SourceState::Unavailable] {
         cases.push(case(
-            culprit_core::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
             vec![],
             state,
         ));
     }
-    for engine in [culprit_core::engine_ids::POSTGRES, culprit_core::engine_ids::MYSQL] {
+    for engine in [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::MYSQL] {
         for (state, reason) in [
             (SourceState::Collected, None),
             (SourceState::Partial, Some(PayloadUnavailable::Missing)),
@@ -135,7 +139,7 @@ pub fn object_definition_recovery_only_evidence() -> (CollectionDescription, Vec
     definition.context.source_text_bytes = definition.statement.source_utf16_bytes.clone();
     definition.estimated_plan = missing_payload(PayloadUnavailable::NotCollected);
     case(
-        culprit_core::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::MSSQL,
         SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
         vec![ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
             culprit_core::facts::MssqlFact::MssqlCachedDefinition(Box::new(definition)),
@@ -205,7 +209,7 @@ pub fn object_definition_hydration_evidence() -> (CollectionDescription, Vec<Tel
         assert!(text.len() > 1024 && text.len() < 32 * 1024);
     }
     case(
-        culprit_core::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::MSSQL,
         SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
         vec![
             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -272,7 +276,7 @@ pub fn object_definition_retained_input_evidence() -> (CollectionDescription, Ve
         batch_plan: cached_payload_plan(&xml),
     };
     case(
-        culprit_core::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::MSSQL,
         SnapshotDataset::RetainedPlans,
         vec![ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
             culprit_core::facts::MssqlFact::MssqlRetainedPlan(Box::new(retained)),
@@ -317,14 +321,14 @@ fn cached_definition() -> MssqlCachedDefinition {
 }
 
 fn cached_payload_sql(raw: &str) -> MssqlCachedPayload {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
-    let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     cached_payload(raw, DefinitionPayload::sql_with_grammar(raw, owner.grammar()))
 }
 
 fn cached_payload_plan(raw: &str) -> MssqlCachedPayload {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
-    let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     cached_payload(raw, culprit_core::telemetry::plan_in(raw, owner.plan_policy()))
 }
 
@@ -350,7 +354,7 @@ fn source(engine: EngineId, dataset: SnapshotDataset, count: usize, state: Sourc
     database.engine = engine.clone();
     let name = "native-object-definitions".to_owned();
     CollectionDescription {
-        partition: culprit_core::telemetry::SourcePartition::Target,
+        partition: culprit_protocol::SourcePartition::Target,
         target,
         source: "object-definition-capture".into(),
         continuity: SourceContinuity::Unverified,
@@ -369,10 +373,10 @@ fn source(engine: EngineId, dataset: SnapshotDataset, count: usize, state: Sourc
 }
 
 pub(super) fn qualified_source(dataset: SnapshotDataset, count: usize, state: SourceState) -> CollectionDescription {
-    let mut source = source(culprit_core::engine_ids::MSSQL, dataset, count, state);
+    let mut source = source(culprit_portable_roster::engine_ids::MSSQL, dataset, count, state);
     source.partition = SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
-            engine: culprit_core::engine_ids::MSSQL,
+            engine: culprit_portable_roster::engine_ids::MSSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("private-cache-machine-canary"),
             native: NativeIdentity::new("private-cache-instance-canary"),
@@ -474,7 +478,7 @@ fn generic_case(engine: EngineId) -> (CollectionDescription, Vec<TelemetryRecord
             engine_version: Some("fixture-native-version".into()),
             native_properties: Default::default(),
             source_text_bytes: None,
-            plan: if engine == culprit_core::engine_ids::POSTGRES {
+            plan: if engine == culprit_portable_roster::engine_ids::POSTGRES {
                 culprit_core::telemetry::plan_in(
                     "[{\"Plan\":{\"Node Type\":\"Seq Scan\",\"Relation Name\":\"items\"}}]",
                     roster.require(&engine).unwrap().plan_policy(),
@@ -552,9 +556,9 @@ pub fn assert_object_definition_capture(
 #[cfg(test)]
 mod tests {
     use super::{
-        DefinitionPayload, ObjectDefinitionFact, ObjectDefinitionRecord, REDACTION_VERSION, SQL, TelemetryRecord,
-        cached_definition, cached_payload_sql,
+        ObjectDefinitionFact, ObjectDefinitionRecord, SQL, TelemetryRecord, cached_definition, cached_payload_sql,
     };
+    use culprit_model::plan::{DefinitionPayload, REDACTION_VERSION};
 
     #[test]
     fn opaque_native_digests_do_not_count_as_sensitive_definition_text() {

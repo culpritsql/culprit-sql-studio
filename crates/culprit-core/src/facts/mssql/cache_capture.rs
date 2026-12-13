@@ -1,12 +1,16 @@
 //! Bind a connected native cache read to its admitted dataset or exact retained-plan question.
+
 use super::{bind_cached_definition, bind_retained_definition};
 use crate::{
-    Observation, ObservationBody, Result,
+    Observation, ObservationBody,
     facts::{EngineFact, MssqlFact},
     read_adapter::{BoundPagedReader, PageBinding, SnapshotRecord, SnapshotSource},
     telemetry::*,
 };
+use culprit_model::error::Result;
+use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mssql::plan_capture::cache::{CacheFocus, CacheHeader, CacheRead, CacheRow};
+use culprit_protocol::SourcePartition;
 use culprit_read::NativePagedCapture;
 use std::convert::Infallible;
 pub const fn cache_dataset(read: CacheRead) -> SnapshotDataset {

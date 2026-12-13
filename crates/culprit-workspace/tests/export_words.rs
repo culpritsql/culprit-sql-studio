@@ -86,7 +86,7 @@ fn the_browser_demos_plan_exports_are_the_exports_of_the_samples() {
                 crate::fixture_admission::fixture_diff_file(
                     (&a, &name_a),
                     (&b, &name_b),
-                    culprit_core::export::ExportFormat::Markdown,
+                    culprit_model::plan::export::ExportFormat::Markdown,
                     &options,
                     "2026-11-22 12:30 UTC",
                 )
@@ -98,7 +98,7 @@ fn the_browser_demos_plan_exports_are_the_exports_of_the_samples() {
                 crate::fixture_admission::fixture_diff_file(
                     (&a, &name_a),
                     (&b, &name_b),
-                    culprit_core::export::ExportFormat::Html,
+                    culprit_model::plan::export::ExportFormat::Html,
                     &options,
                     "2026-11-22 12:30 UTC",
                 )
@@ -113,7 +113,7 @@ fn the_browser_demos_plan_exports_are_the_exports_of_the_samples() {
             crate::fixture_admission::fixture_plan_file(
                 &a,
                 &name_a,
-                culprit_core::export::ExportFormat::Markdown,
+                culprit_model::plan::export::ExportFormat::Markdown,
                 &options,
                 "2026-11-22 12:30 UTC",
             )
@@ -122,7 +122,7 @@ fn the_browser_demos_plan_exports_are_the_exports_of_the_samples() {
             crate::fixture_admission::fixture_plan_file(
                 &b,
                 &name_b,
-                culprit_core::export::ExportFormat::Markdown,
+                culprit_model::plan::export::ExportFormat::Markdown,
                 &options,
                 "2026-11-22 12:30 UTC",
             )
@@ -165,7 +165,7 @@ fn the_browser_demos_finding_pages_are_the_pages_of_the_demo_reports() {
 #[test]
 fn export_notes_apply_the_same_disclosure_as_the_share_title_before_rendering() {
     use crate::fixture_admission::{admit_report, fixture_diff_file, fixture_plan_file};
-    use culprit_core::export::ExportFormat;
+    use culprit_model::plan::export::ExportFormat;
 
     const TITLE: &str = "Author heading 'QqNoteHeading197aXz'";
     const DETAIL: &str = "Author detail \"QqNoteDetail47mZ\"";
@@ -232,7 +232,7 @@ fn plan_pages_say_what_they_said() {
                     &crate::fixture_admission::fixture_plan_file(
                         plan,
                         name,
-                        culprit_core::export::ExportFormat::Html,
+                        culprit_model::plan::export::ExportFormat::Html,
                         &redacted,
                         "2026-11-22 12:30 UTC"
                     )
@@ -266,7 +266,7 @@ fn plan_pages_say_what_they_said() {
                 &crate::fixture_admission::fixture_plan_file(
                     plan,
                     "A plan",
-                    culprit_core::export::ExportFormat::Markdown,
+                    culprit_model::plan::export::ExportFormat::Markdown,
                     &raw,
                     "2026-11-22 12:30 UTC"
                 )
@@ -277,7 +277,7 @@ fn plan_pages_say_what_they_said() {
                 &crate::fixture_admission::fixture_plan_file(
                     plan,
                     "A plan",
-                    culprit_core::export::ExportFormat::Html,
+                    culprit_model::plan::export::ExportFormat::Html,
                     &raw,
                     "2026-11-22 12:30 UTC"
                 )
@@ -496,11 +496,11 @@ fn verification_markdown_says_what_it_said() {
         after.snapshot.taken_at = at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         let gone = after.findings.remove(0);
         if let Some(assessed) = after.assessments.iter_mut().find(|a| a.check == gone.check.as_str()) {
-            assessed.status = culprit_core::CheckStatus::Assessed;
+            assessed.status = culprit_model::check_evidence::CheckStatus::Assessed;
             assessed.reason = None;
         }
         let mut added = after.findings[0].clone();
-        added.id = culprit_core::FindingId::parse("missing-index:shop.brand_new(col)").expect("fixture finding ID");
+        added.id = culprit_model::FindingId::parse("missing-index:shop.brand_new(col)").expect("fixture finding ID");
         added.title = "A new finding".into();
         after.findings.push(added);
         let mut v = compare_reports(&before, &after, &[]);

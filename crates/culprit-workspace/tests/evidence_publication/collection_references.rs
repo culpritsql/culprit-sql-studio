@@ -1,3 +1,9 @@
+use culprit_model::{
+    identity::{NativeIdentity, NativePlanIdentity, NativeQueryIdentity},
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    runtime_measurement::{NativeDefinitionReference, NativeMeasurementKey, StatementReferences},
+    workload::StatementOrigin,
+};
 mod memory;
 
 use culprit_core::telemetry::*;

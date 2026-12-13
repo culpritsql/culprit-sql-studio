@@ -1,6 +1,11 @@
 use super::*;
 use crate::capture_fixtures::investigations::shared::shared_investigation_fixture;
 use crate::collector::capture::CollectionAdmissionWindow;
+use culprit_model::{
+    error::ErrorDetail,
+    error_detail::{CollectionStop, OutboxProblem},
+};
+use culprit_protocol::{CollectionBudget, CollectionTarget, SourceWorkState, collector_fleet::ActivityPolicy};
 
 #[tokio::test]
 async fn an_admitted_shared_question_requires_its_sealed_owner_before_route_credentials_or_allocation() {

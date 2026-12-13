@@ -2,9 +2,11 @@
 //! SQL Server (`mssql`), PostgreSQL (`postgres`), MySQL and MariaDB (`mysql`), and SQLite (`sqlite`).
 
 use crate::analysis::evidence::Requirement as Evidence;
-use crate::analysis::support::{Handle, check_query_plan, statement_handle_of};
 pub(crate) use crate::analysis::support::{app_queries_in, query_handle};
-use crate::{EngineAccess, Finding, SnapshotDraft as Snapshot};
+use crate::analysis::support::{check_query_plan, statement_handle_of};
+use crate::{Finding, SnapshotDraft as Snapshot};
+use culprit_check_kit::statement_handle::Handle;
+use culprit_model::engine_access::EngineAccess;
 use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::t;
 
@@ -36,14 +38,14 @@ check!(
 pub(crate) fn run(
     source: crate::ResolvedSnapshot<'_>,
     scan: &culprit_check_kit::Scan<'_>,
-) -> crate::Result<Vec<Finding>> {
+) -> culprit_model::error::Result<Vec<Finding>> {
     let Some(check) = kit_check(source)? else { return Ok(Vec::new()) };
     Ok(check.run(scan)?.into_iter().map(Finding::from).collect())
 }
 
 pub(crate) fn kit_check<'s>(
     source: crate::ResolvedSnapshot<'s>,
-) -> crate::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
+) -> culprit_model::error::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
     crate::native_spec(source.engine()).configuration_check(
         source.wire(),
         EngineAccess::admitted(source.engine()),
@@ -60,7 +62,10 @@ pub(crate) fn is_on(v: &str) -> bool {
 }
 
 /// SQL shape identifies a candidate, but aggregate lock waits cannot establish what caused a wait.
-pub(crate) fn row_versioning_candidate(query: &crate::QueryStat, plans: Option<crate::CheckPlans<'_>>) -> bool {
+pub(crate) fn row_versioning_candidate(
+    query: &crate::QueryStat,
+    plans: Option<culprit_model::engine_access::CheckPlans<'_>>,
+) -> bool {
     matches!(statement_handle_of(&query.text), Handle::Read(_))
         && crate::analysis::queries::kind_of_with_plan(query, check_query_plan(query, plans).map(|p| p.wire()))
             != crate::analysis::queries::StatementKind::Locking

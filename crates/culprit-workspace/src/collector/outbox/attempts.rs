@@ -1,9 +1,12 @@
 //! The existing manifest attests an allocated attempt independently of native success or diagnostic consumption.
+
 use super::{artifacts, capture_directory, problem, read_identity, repository, storage};
 use crate::collector::failure::{io_failure, io_failure_at};
 use culprit_core::telemetry::*;
 use culprit_model::Result;
 use culprit_model::locate_error;
+use culprit_model::{CaptureIdentity, error_detail::OutboxProblem, plan::digest};
+use culprit_protocol::{OutboxCaptureState, collector_fleet::DiagnosticAttemptReceipt};
 use std::path::Path;
 
 impl super::CaptureStore {

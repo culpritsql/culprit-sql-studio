@@ -1,8 +1,14 @@
 use super::{
-    CollectionDescription, CollectionTarget, MssqlDatabaseFile, NativeIdentity, OperationalSpace,
-    SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-    StateSnapshotDescription, StateSourceCoverage, StorageFileSizeBasis, StoragePopulation, TelemetryRecord, digest,
+    CollectionDescription, MssqlDatabaseFile, OperationalSpace, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, StorageFileSizeBasis, StoragePopulation, TelemetryRecord,
 };
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    plan::digest,
+    time::SourceContinuity,
+};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 pub mod file_summary;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,7 +89,7 @@ pub fn storage_evidence(case: StorageCase) -> (CollectionDescription, Vec<Teleme
         space.used_bytes = None;
         file.size_basis = StorageFileSizeBasis::Unknown;
         file.native_type = "255".into();
-        file.kind = culprit_core::FileKind::Other;
+        file.kind = culprit_model::FileKind::Other;
         file.type_description = None;
         file.used_pages = None;
         file.database_is_snapshot = None;
@@ -122,7 +128,7 @@ pub fn storage_evidence(case: StorageCase) -> (CollectionDescription, Vec<Teleme
     };
     let source = CollectionDescription {
         target: culprit_model::DatabaseIdentity::server(
-            culprit_core::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             "sample",
             "fixture.invalid",
             1433,
@@ -153,8 +159,8 @@ fn shared_tempdb_log(case: StorageCase) -> (CollectionDescription, Vec<Telemetry
         unreachable!()
     };
     data.population = StoragePopulation::SharedTempdbDataFiles;
-    data.kind = culprit_core::FileKind::Temp;
-    data.scope = culprit_core::FileScope::Server;
+    data.kind = culprit_model::FileKind::Temp;
+    data.scope = culprit_model::resources::FileScope::Server;
     data.database = None;
     data.native_name = None;
     data.total_bytes = Some("1048576".into());
@@ -165,7 +171,7 @@ fn shared_tempdb_log(case: StorageCase) -> (CollectionDescription, Vec<Telemetry
     data.parts.clear();
     let mut log = data.clone();
     log.population = StoragePopulation::SharedTempdbTransactionLog;
-    log.kind = culprit_core::FileKind::Log;
+    log.kind = culprit_model::FileKind::Log;
     log.native_name = Some("tempdb".into());
     log.total_bytes = Some("9007199254740993".into());
     log.used_bytes = Some("1".into());
@@ -191,7 +197,7 @@ fn shared_tempdb_log(case: StorageCase) -> (CollectionDescription, Vec<Telemetry
         )));
     }
     let owner = SharedResourceIdentity {
-        engine: culprit_core::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("original-native-tempdb-machine")
             .qualified("kind", "sql-server-network-machine"),

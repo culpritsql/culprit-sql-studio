@@ -1,5 +1,6 @@
 use super::*;
 use clap::Parser;
+use culprit_model::ComponentVersion;
 #[test]
 fn query_asset_generation_is_namespace_configured_and_accepts_no_manual_hash_or_native_connection() {
     let base = [

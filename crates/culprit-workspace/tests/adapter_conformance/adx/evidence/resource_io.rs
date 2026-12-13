@@ -1,5 +1,7 @@
 use super::*;
-use culprit_core::engine_ids;
+use culprit_model::{coverage::StateSourceCoverage, error_detail::DeliveryProblem, resources::DataIoAccounting};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::TelemetryStream;
 use serde_json::Value;
 use std::sync::atomic::Ordering;
 
@@ -47,7 +49,7 @@ async fn real_capture_seal_restart_commit_and_projection_readback_preserve_accou
                 assert_eq!(point.waiting_tasks_count, "9007199254740993");
                 assert_eq!(point.wait_time_ms, "9007199254740993");
                 assert_eq!(point.signal_wait_time_ms, "0");
-                assert_eq!(point.reset, culprit_core::ResetMarker::Unknown);
+                assert_eq!(point.reset, culprit_model::time::ResetMarker::Unknown);
                 assert_eq!(
                     point.mechanism,
                     culprit_core::native_spec(
@@ -102,7 +104,11 @@ async fn changed_accounting_mechanism_exact_value_scope_or_null_projection_fails
             .read_capture(&fixture.range, &[family], EvidenceReadBudget::default(), Some(fixture.recovery.as_ref()))
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{mutation}");
+        assert_eq!(
+            error.detail,
+            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+            "{mutation}"
+        );
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
     }
 }
@@ -145,7 +151,7 @@ async fn an_unavailable_native_wait_source_remains_unavailable_after_a_complete_
     snapshot.records = 0;
     snapshot.sources[0] = StateSourceCoverage::unavailable(
         culprit_core::source_id::WAITS.into(),
-        culprit_core::ErrorCode::PermissionDenied,
+        culprit_model::error::ErrorCode::PermissionDenied,
         None,
     );
     let fixture = collected(source.clone(), vec![]).await;
@@ -159,8 +165,8 @@ async fn an_unavailable_native_wait_source_remains_unavailable_after_a_complete_
     assert!(capture.records().is_empty());
     assert_eq!(capture.source(), &source);
     let native = capture.source().observation.snapshot().unwrap();
-    assert_eq!(native.sources[0].state, culprit_core::SourceState::Unavailable);
-    assert_eq!(native.sources[0].error_code, Some(culprit_core::ErrorCode::PermissionDenied));
+    assert_eq!(native.sources[0].state, culprit_model::coverage::SourceState::Unavailable);
+    assert_eq!(native.sources[0].error_code, Some(culprit_model::error::ErrorCode::PermissionDenied));
     assert!(!native.sources[0].complete_scope);
 }
 
@@ -190,7 +196,7 @@ async fn genuine_resource_role_capture_seal_restart_and_readback_preserve_all_di
         assert_eq!(point.metrics.len(), 11);
         assert_eq!(point.metrics[0].value, Some(0.0));
         assert_eq!(point.metrics[3].value, None);
-        assert_eq!(point.metrics[7].scope, culprit_core::MeasurementScope::Server);
+        assert_eq!(point.metrics[7].scope, culprit_model::MeasurementScope::Server);
         assert_eq!(capture.metrics().queries, 3);
         assert_eq!(capture.metrics().recovery_objects, 0);
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
@@ -239,7 +245,11 @@ async fn changed_role_presence_identity_or_dimensions_fail_original_resource_pro
             )
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{mutation}");
+        assert_eq!(
+            error.detail,
+            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+            "{mutation}"
+        );
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
     }
 }

@@ -1,6 +1,9 @@
 //! Native clerk sets reuse the existing physical codec, publication proof and exact original receipts.
+
 use super::*;
 use crate::capture_fixtures::memory_clerks::MemoryClerkCase;
+use culprit_model::{error_detail::DeliveryProblem, identity::SharedResourceKind, native_counters::CounterNature};
+use culprit_protocol::{CollectionTarget, TelemetryStream};
 use std::sync::atomic::Ordering;
 
 async fn collected<H: StoreEvidenceHarness>(

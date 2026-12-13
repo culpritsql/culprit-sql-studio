@@ -1,5 +1,9 @@
 //! Separate native maintenance and blocking reads retain their own evidence and never reconstruct an old owner.
-use crate::{BlockingReport, MaintenanceProgressReport, Result, telemetry::*};
+
+use crate::{BlockingReport, MaintenanceProgressReport, telemetry::*};
+use culprit_model::error::Result;
+use culprit_model::{error_detail::CollectionStop, time::ObservationBounds};
+use culprit_protocol::DiagnosticEvidenceRef;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -46,6 +50,6 @@ pub fn maintenance_blocking_focus<'a>(
     Ok(original)
 }
 
-fn invalid() -> crate::Error {
+fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
 }

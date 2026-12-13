@@ -1,8 +1,16 @@
 //! The MCP scan publishes only the saved route granted at dispatch or its own committed query-log successor.
+
 use super::*;
-use culprit_core::{
-    AuthKind, ExplainMode, LiveState, Plan, Provider, ResultSet, ServerInfo, SnapshotDraft as Snapshot,
+use culprit_core::{LiveState, Provider, SnapshotDraft as Snapshot};
+use culprit_model::{
+    AuthKind, ServerInfo,
+    interactive::{ExplainMode, ResultSet},
 };
+use culprit_model::{
+    error::{Error, ErrorCode, Result},
+    snapshot_options::SnapshotOptions,
+};
+use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_workspace::{NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -43,8 +51,8 @@ struct PausedScan {
 
 #[async_trait::async_trait]
 impl Provider for PausedScan {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
-        culprit_portable_roster::builtin_roster().require(&(culprit_core::engine_ids::SQLITE)).unwrap()
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::SQLITE)).unwrap()
     }
 
     async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
@@ -100,9 +108,9 @@ impl Fixture {
         )
         .unwrap()
         .with_provider(
-            culprit_core::engine_ids::SQLITE,
+            culprit_portable_roster::engine_ids::SQLITE,
             ProviderRegistration::new(
-                culprit_core::engine_ids::SQLITE,
+                culprit_portable_roster::engine_ids::SQLITE,
                 Arc::new(move |_, _| {
                     factory_probe.opened.fetch_add(1, Ordering::SeqCst);
                     Ok(Box::new(PausedScan { probe: factory_probe.clone(), snapshot: snapshot.clone(), fails }))
@@ -120,7 +128,7 @@ impl Fixture {
                     name: name.into(),
                     input: database.to_string_lossy().into_owned().into(),
                     auth: Some(AuthKind::NONE),
-                    engine: Some(culprit_core::engine_ids::SQLITE),
+                    engine: Some(culprit_portable_roster::engine_ids::SQLITE),
                     ..Default::default()
                 })
                 .unwrap();
@@ -250,7 +258,7 @@ async fn verify_publishes_only_the_exact_successor_that_linked_its_query_log() {
             }
             assert!(fixture.server.ws.connections().get(ALIAS).unwrap().query_log.is_some());
             if edit {
-                fixture.server.ws.connections().set_environment(ALIAS, culprit_core::Environment::Production).unwrap();
+                fixture.server.ws.connections().set_environment(ALIAS, culprit_model::Environment::Production).unwrap();
             }
             fixture.probe.release.notify_one();
             let reply = verify.await.expect("verify did not settle");
@@ -279,7 +287,7 @@ async fn scan_and_verify_publish_setup_errors_after_linking_their_log() {
         RecoveryLabel, RecoveryTransport, SavedAdmissionTarget, SourceAdmission, SourceAdmissionScope,
         SourceAdmissionStart, observation_identity,
     };
-    use culprit_core::telemetry::CollectionStop;
+    use culprit_model::error_detail::CollectionStop;
 
     for tool in ["scan", "verify"] {
         let fixture = Fixture::new(false);

@@ -1,5 +1,6 @@
 use super::{WaitClass, network_wait};
-use crate::{QueryWaitCoverage, SnapshotDraft as Snapshot, WaitStat};
+use crate::{SnapshotDraft as Snapshot, WaitStat};
+use culprit_model::waits::QueryWaitCoverage;
 use culprit_model::{Severity, Unit, format};
 
 const MSSQL: &str = include_str!("../../../../../../../fixtures/mssql-demo.json");

@@ -1,11 +1,18 @@
 //! Eventual production admission and existing collector/manifest owner; no fake verifier or native workload.
+
 use super::operational::OwnedServer;
 use crate::collector::analytical::test_support::native_capture::OwnedCaptures;
 use crate::collector::capture::{self, SourceFactory};
 use crate::registry::mysql::{recipe_catalog, verify_builtin_safety};
 use culprit_admission::SourceGate;
-use culprit_core::{Provider, Result, engine_ids, telemetry::*};
+use culprit_core::{Provider, telemetry::*};
+use culprit_model::error::Result;
+use culprit_model::{error_detail::CollectionStop, plan::digest};
 use culprit_mysql_provider::{declared_reads, native_test_support::require_owned_settings};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -101,7 +108,7 @@ async fn owned_settings_profile_seals_eighteen_actual_phases_with_current_member
     for row in &captured.records {
         let TelemetryRecord::Setting(setting) = &row.record else { panic!() };
         assert!(names.insert(setting.name.clone()));
-        assert_eq!(setting.scope, culprit_core::MeasurementScope::Server);
+        assert_eq!(setting.scope, culprit_model::MeasurementScope::Server);
         assert_eq!(setting.native_context.as_deref(), Some("global"));
         assert_eq!(setting.value, None);
         assert_eq!(setting.native_is_default, None);

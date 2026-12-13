@@ -1,17 +1,24 @@
 //! Archive authentication permits archive reads. It supplies no live query grant.
 
-use culprit_core::{EngineId, EngineRefusal, Error, Plan, Result, Roster, WarehouseDefinitionArtifact, t};
+use culprit_core::WarehouseDefinitionArtifact;
 use culprit_model::disclosure::{SqlDisclosure, publish_plan};
 use culprit_model::plan::WireShape;
+use culprit_model::{
+    EngineId, EngineRefusal, Roster,
+    error::{Error, Result},
+    t,
+};
 use culprit_plans::export::{
     html::page,
     markdown::{change_word, footer, redaction_note, text},
     svg::escape,
 };
 use culprit_plans::{CompareCatalogs, PlanDiff, compare_in, export_plan_in};
+use culprit_portable_roster::BuiltinPlan as Plan;
 use std::fmt::Write as _;
 
-use crate::{ExportDiffBody, ExportFormat, ExportOptions, ExportPlanBody, decode_plan_pair, exported_at, plan_scope};
+use crate::{ExportDiffBody, ExportPlanBody, decode_plan_pair, exported_at, plan_scope};
+use culprit_model::plan::export::{ExportFormat, ExportOptions};
 
 pub(crate) fn plan(plan: &Plan, roster: &Roster) -> Result<Plan> {
     let scope = plan_scope(roster);
@@ -67,7 +74,7 @@ fn projected_options(mut options: ExportOptions, policy: SqlDisclosure) -> Expor
     options
 }
 
-pub(crate) fn export_plan(request: ExportPlanBody, roster: &Roster) -> Result<crate::ExportFile> {
+pub(crate) fn export_plan(request: ExportPlanBody, roster: &Roster) -> Result<culprit_model::plan::export::ExportFile> {
     let scope = plan_scope(roster);
     let plan = scope.rebuild_returned(WireShape::returned(request.plan.get())?)?;
     let admitted = scope.open(&plan)?;
@@ -86,7 +93,7 @@ pub(crate) fn export_plan(request: ExportPlanBody, roster: &Roster) -> Result<cr
     )
 }
 
-pub(crate) fn export_diff(request: ExportDiffBody, roster: &Roster) -> Result<crate::ExportFile> {
+pub(crate) fn export_diff(request: ExportDiffBody, roster: &Roster) -> Result<culprit_model::plan::export::ExportFile> {
     let scope = plan_scope(roster);
     let [before_plan, after_plan] = decode_plan_pair(&scope, &request.a, &request.b)?;
     let [a, b] = scope.open_pair(&before_plan, &after_plan)?;
@@ -114,7 +121,11 @@ pub(crate) fn export_diff(request: ExportDiffBody, roster: &Roster) -> Result<cr
             .collect(),
         notes: request.options.notes.iter().map(|note| a_policy.opaque(&note.title).to_owned()).collect(),
     };
-    Ok(crate::ExportFile { name: name.into(), contents: render(&summary, &exported_at()), format: request.format })
+    Ok(culprit_model::plan::export::ExportFile {
+        name: name.into(),
+        contents: render(&summary, &exported_at()),
+        format: request.format,
+    })
 }
 
 /// Archive exports display only published text. Rendering never needs the two source plans.

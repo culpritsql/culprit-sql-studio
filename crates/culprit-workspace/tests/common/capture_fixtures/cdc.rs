@@ -2,11 +2,11 @@
 use super::{
     CollectionDescription, MSSQL_CDC_ERRORS_SOURCE, MSSQL_CDC_SCANS_SOURCE, MSSQL_CDC_STATUS_SOURCE, MssqlCdcData,
     MssqlCdcError, MssqlCdcObservation, MssqlCdcPermission, MssqlCdcScanSession, MssqlCdcStatus, SnapshotDataset,
-    SourceContinuity, SourceObservation, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
-    cdc_header_is_valid,
+    SourceObservation, StateSnapshotDescription, TelemetryRecord, cdc_header_is_valid,
 };
 use culprit_core::telemetry::MssqlDataset;
 use culprit_model::ErrorCode;
+use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CdcCase {
     ErrorAndProgress,

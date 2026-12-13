@@ -1,5 +1,15 @@
 use super::*;
 use crate::collector::{capture::CollectionAdmissionWindow, outbox::Outbox};
+use culprit_model::{
+    error::Result,
+    error_detail::CollectionStop,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+};
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, FileFeedPosition, OutboxCaptureState, OutboxLimits,
+    SourceWorkState,
+};
 use serde_json::json;
 use std::fs;
 use std::io::Write;
@@ -16,7 +26,7 @@ impl Fixture {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let resource = SharedResourceIdentity {
-            engine: culprit_core::engine_ids::POSTGRES,
+            engine: culprit_portable_roster::engine_ids::POSTGRES,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("system-identifier"),
             native: NativeIdentity::new("member"),
@@ -215,7 +225,7 @@ async fn mixed_native_generations_and_unbound_inventories_cannot_advance_a_file(
 async fn explicit_fleet_capture_needs_only_a_saved_route_and_reopens_the_original_after_disconnect() {
     use crate::collector::fleet::{FleetJournal, FleetRunner};
     use crate::{NewConnection, Workspace};
-    use culprit_core::{AuthKind, Environment};
+    use culprit_model::{AuthKind, Environment};
     let fixture = Fixture::new();
     let mut config = super::super::tests::config(fixture.dir.path());
     let workspace =
@@ -226,7 +236,7 @@ async fn explicit_fleet_capture_needs_only_a_saved_route_and_reopens_the_origina
             name: "postgres".into(),
             input: "postgresql://monitor@127.0.0.1:1/postgres".into(),
             environment: Environment::Development,
-            engine: Some(culprit_core::engine_ids::POSTGRES),
+            engine: Some(culprit_portable_roster::engine_ids::POSTGRES),
             database: None,
             user: None,
             password: None,
@@ -271,7 +281,7 @@ async fn explicit_fleet_capture_needs_only_a_saved_route_and_reopens_the_origina
     let status = outbox.status(16, None).await.unwrap();
     let diagnosis = status.entries.iter().find(|e| e.request.collection() == TelemetryCollection::Diagnostics).unwrap();
     let budget = crate::collector::outbox::CompletedCaptureBudget::default();
-    let operation = culprit_core::limits::OperationGuard::new(budget.timeout).unwrap();
+    let operation = culprit_model::limits::OperationGuard::new(budget.timeout).unwrap();
     let reference = outbox
         .delivery()
         .with_completed_diagnostics(
@@ -386,7 +396,7 @@ async fn a_revoked_route_cannot_publish_the_completed_file_page_or_move_its_posi
         .add(crate::NewConnection {
             name: name.into(),
             input: "postgres://reader@fixture.example.test/orders".into(),
-            auth: Some(culprit_core::AuthKind::NONE),
+            auth: Some(culprit_model::AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -404,7 +414,7 @@ async fn a_revoked_route_cannot_publish_the_completed_file_page_or_move_its_posi
     let authority = crate::connection::CaptureRoutePublication::new(connections.durable_routes(), route);
     let (page, rows) = segments::read(&fixture.feed, None, limits(&fixture.request.budget)).unwrap();
     assert_eq!(rows.len(), 1);
-    workspace.connections().set_environment(name, culprit_core::Environment::Production).unwrap();
+    workspace.connections().set_environment(name, culprit_model::Environment::Production).unwrap();
     let error = lease.finish_file_page_in(page, rows, authority).await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
     assert!(outbox.file_feed_position(&fixture.feed.id).await.unwrap().is_none());

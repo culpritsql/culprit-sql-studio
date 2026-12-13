@@ -1,6 +1,9 @@
 //! Working checkpoints may retire resolved episodes. Acceptance follows retained authenticated revisions.
+
 use super::archive::RetainedRevision;
 use super::*;
+use culprit_model::{error::Result, error_detail::DeliveryProblem};
+use culprit_protocol::DiagnosticEvidenceRef;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(in crate::collector_service::monitoring) struct NativeHistory {
@@ -48,12 +51,14 @@ pub(in crate::collector_service::monitoring) fn for_episode(
         references: ordered.values().map(|row| row.reference.clone()).collect(),
     })
 }
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::error::Error {
     DeliveryProblem::Integrity.error()
 }
 
 #[cfg(test)]
 mod tests {
+    use culprit_protocol::DiagnosticLifecycle;
+
     use super::*;
     use crate::collected_evidence::RetainedEvidenceFixture;
 

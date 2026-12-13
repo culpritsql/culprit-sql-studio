@@ -1,4 +1,5 @@
 //! Completed population receipts precede any recovery work, including after actual local eviction.
+
 use super::*;
 use crate::collector::delivery::file_store::FileRecoveryStore;
 use crate::collector::delivery::recovery::*;
@@ -9,7 +10,9 @@ use culprit_core::evidence::RecoveryPage;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::heads::DiagnosticHeadPage;
 use culprit_evidence::delivery::{mutations::*, recovery::*};
+use culprit_model::{CaptureIdentity, error_detail::OutboxProblem, plan::digest};
 use culprit_model::{ErrorDetail, Result};
+use culprit_protocol::{CapturedRange, DiagnosticCaptureRef, OutboxCaptureState};
 use culprit_read::cancellation::CollectionCancellation;
 use std::{path::Path, sync::atomic::AtomicUsize};
 

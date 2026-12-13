@@ -1,8 +1,24 @@
 use super::*;
-use culprit_core::engine_ids;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead as _;
 use culprit_model::Error;
+use culprit_model::{
+    error_detail::OutboxProblem,
+    identity::{NativeIdentity, NativePlanIdentity, NativeQueryIdentity},
+    plan::{DefinitionPayload, digest},
+    runtime_measurement::{
+        MeasurementValue, NativeDefinitionReference, NativeMeasurementKey, RuntimeMetric, RuntimeMetricKey,
+        RuntimeMetricUnit, StatementReferences,
+    },
+    time::{SourceContinuity, TelemetryInterval},
+    workload::StatementOrigin,
+};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    CollectionBudget, DeliveryEntry, FleetCollectionEvent, OutboxCaptureState, OutboxLimits, QuarantineCounts,
+    QueryHistoryDescription, QueryHistoryPopulationBinding, RecoveredQuarantine, SourcePartition, SourceShutdown,
+    TelemetryStream,
+};
 mod attempts;
 mod delivery_worker;
 mod discard;
@@ -19,7 +35,7 @@ mod synthesis;
 
 pub(super) fn request() -> CollectionRequest {
     CollectionRequest {
-        subject: culprit_core::telemetry::CollectionSubject::Database,
+        subject: culprit_protocol::CollectionSubject::Database,
         selection: culprit_core::telemetry::CollectionSelection::QueryHistory {
             from: "2020-01-01T06:00:00Z".into(),
             until: "2020-01-01T07:00:00Z".into(),
@@ -32,13 +48,13 @@ pub(super) fn source() -> CollectionDescription {
         culprit_model::DatabaseIdentity::server(engine_ids::MSSQL, "fixture", "fixture.invalid", 1433, None);
     database.incarnation = Some("native-fixture-guid".into());
     CollectionDescription {
-        partition: culprit_core::telemetry::SourcePartition::Target,
+        partition: culprit_protocol::SourcePartition::Target,
         target: database.into(),
         source: "query_store".into(),
         observation: culprit_core::telemetry::SourceObservation::QueryHistory(
-            culprit_core::telemetry::QueryHistoryDescription {
+            culprit_protocol::QueryHistoryDescription {
                 acquisition_owner: None,
-                population_binding: culprit_core::telemetry::QueryHistoryPopulationBinding::Unknown,
+                population_binding: culprit_protocol::QueryHistoryPopulationBinding::Unknown,
                 population_catalog: None,
                 waits: None,
                 interval: TelemetryInterval {
@@ -127,7 +143,7 @@ pub(super) fn records(stream: TelemetryStream) -> Vec<TelemetryRecord> {
         TelemetryStream::QueryWaits => vec![],
         TelemetryStream::QueryDefinitions => vec![TelemetryRecord::QueryDefinition(QueryDefinition {
             variant_family: None,
-            origin: culprit_core::telemetry::StatementOrigin::Unknown,
+            origin: culprit_model::workload::StatementOrigin::Unknown,
             monitoring_template_id: None,
             id: identity.query.definition_id(&source).unwrap(),
             identity: identity.query,
@@ -219,7 +235,7 @@ pub(crate) async fn complete(outbox: &mut Outbox) -> CollectionManifest {
 
 // A plugin can supply a native query definition without any Query Store-specific metrics.
 // Generate the definition ID from the same database identity that owns the capture.
-fn marked_query_history(engine: &culprit_core::EngineId) -> (CollectionDescription, QueryDefinition) {
+fn marked_query_history(engine: &culprit_model::EngineId) -> (CollectionDescription, QueryDefinition) {
     let snapshot = disclosure_snapshot::marked_snapshot(engine);
     let query = &snapshot.workload.as_ref().unwrap().queries[0];
     let (from, until) = request().bounds().unwrap();
@@ -1197,7 +1213,7 @@ async fn list_scoped_observation_ids_returns_empty_on_uninitialized_outbox_and_f
 
     // 1. Nonexistent outbox directory -> empty list, not Storage error.
     let missing = base.join("never-created");
-    let guard = culprit_core::limits::OperationGuard::new(std::time::Duration::from_secs(5)).unwrap();
+    let guard = culprit_model::limits::OperationGuard::new(std::time::Duration::from_secs(5)).unwrap();
     let ids = Outbox::list_scoped_observation_ids(&missing, route, authority.clone(), guard.handle())
         .await
         .expect("nonexistent outbox directory should yield empty id list");
@@ -1206,7 +1222,7 @@ async fn list_scoped_observation_ids_returns_empty_on_uninitialized_outbox_and_f
     // 2. Empty existing outbox directory (no captures/, identity.json, or journal) -> empty list.
     let empty = base.join("empty-dir");
     std::fs::create_dir_all(&empty).unwrap();
-    let guard = culprit_core::limits::OperationGuard::new(std::time::Duration::from_secs(5)).unwrap();
+    let guard = culprit_model::limits::OperationGuard::new(std::time::Duration::from_secs(5)).unwrap();
     let ids = Outbox::list_scoped_observation_ids(&empty, route, authority.clone(), guard.handle())
         .await
         .expect("empty uninitialized outbox directory should yield empty id list");
@@ -1215,7 +1231,7 @@ async fn list_scoped_observation_ids_returns_empty_on_uninitialized_outbox_and_f
     // 3. Partially damaged outbox (captures/ exists without identity.json) -> fails closed.
     let damaged = base.join("damaged");
     std::fs::create_dir_all(damaged.join("captures")).unwrap();
-    let guard = culprit_core::limits::OperationGuard::new(std::time::Duration::from_secs(5)).unwrap();
+    let guard = culprit_model::limits::OperationGuard::new(std::time::Duration::from_secs(5)).unwrap();
     assert!(
         Outbox::list_scoped_observation_ids(&damaged, route, authority, guard.handle()).await.is_err(),
         "partially damaged outbox must fail closed"

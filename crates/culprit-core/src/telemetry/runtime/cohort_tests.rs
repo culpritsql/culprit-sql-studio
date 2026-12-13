@@ -1,6 +1,6 @@
-use super::{
-    MeasurementValue, NativeMeasurementKey, RuntimeMeasurement, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit,
-    WaitMeasurement,
+use super::RuntimeMeasurement;
+use culprit_model::runtime_measurement::{
+    MeasurementValue, NativeMeasurementKey, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit, WaitMeasurement,
 };
 use culprit_model::{NativeIdentity, runtime_measurement::StatementReferences};
 

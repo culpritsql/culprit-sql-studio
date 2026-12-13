@@ -1,19 +1,20 @@
 //! Versioned native catalog facts are definitions, independent of counters and rendered messages.
-#[cfg(test)]
-use super::MssqlObjectIdentity;
-use super::{
-    CollectionStop, DefinitionPayload, Deserialize, NativeIdentity, NativeRetainedPlan, PayloadUnavailable,
-    QueryDefinition, Result, Serialize, TS, digest, valid_digest,
-};
+use super::{Deserialize, NativeRetainedPlan, QueryDefinition, Result, Serialize, TS};
 use crate::telemetry::valid_key;
+use culprit_model::{
+    error_detail::CollectionStop,
+    identity::NativeIdentity,
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    valid_digest,
+};
+#[cfg(test)]
+use culprit_mssql_portable::plan::MssqlObjectIdentity;
 mod mssql;
 pub(in crate::telemetry) use super::primitives::valid_local_time as local_time;
 pub(crate) use mssql::MssqlDefinitionFact;
 pub use mssql::{MssqlCatalogAvailability, MssqlIndexPresentation};
 
-pub use culprit_model::catalog::{
-    CatalogExpression, MAX_CATALOG_EXPRESSION_BYTES, NativeCatalogCounters, NativeCatalogDefinition,
-};
+use culprit_model::catalog::{CatalogExpression, NativeCatalogDefinition};
 
 /// Bind one selected family row to its admitted database and existing record envelope.
 pub fn bind_family_catalog(
@@ -42,7 +43,7 @@ pub fn bind_family_catalog(
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum ObjectDefinitionFact {
     Statement(Box<QueryDefinition>),
     RetainedPlan(Box<NativeRetainedPlan>),
@@ -56,7 +57,7 @@ impl ObjectDefinitionFact {
             Self::RetainedPlan(plan) => Ok(plan.definition.id.clone()),
             Self::Statement(statement) => serde_json::to_vec(&statement.identity)
                 .map(|bytes| digest(&bytes))
-                .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error())),
+                .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error())),
             Self::Engine(fact) => fact.definition_key(),
         }
     }
@@ -68,7 +69,7 @@ impl ObjectDefinitionFact {
             Self::Engine(fact) => fact.is_valid_definition(),
         }
     }
-    fn redact(&mut self, profile: &crate::Profile) -> Result<()> {
+    fn redact(&mut self, profile: &culprit_model::Profile) -> Result<()> {
         let grammar = profile.grammar();
         match self {
             Self::NativeCatalog(catalog) => catalog.redact(grammar),
@@ -84,7 +85,7 @@ impl ObjectDefinitionFact {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct ObjectDefinitionRecord {
     pub source: String,
     pub key: String,
@@ -93,9 +94,9 @@ pub struct ObjectDefinitionRecord {
     pub fact: ObjectDefinitionFact,
 }
 impl ObjectDefinitionRecord {
-    pub(super) fn for_export(&self, profile: &crate::Profile) -> Result<Self> {
+    pub(super) fn for_export(&self, profile: &culprit_model::Profile) -> Result<Self> {
         if !self.is_valid() {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let mut fact = self.fact.clone();
         fact.redact(profile)?;
@@ -103,11 +104,13 @@ impl ObjectDefinitionRecord {
     }
     pub fn new(source: String, fact: ObjectDefinitionFact) -> Result<Self> {
         let key = fact.key()?;
-        let version =
-            digest(&serde_json::to_vec(&fact).map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))?);
+        let version = digest(
+            &serde_json::to_vec(&fact)
+                .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?,
+        );
         let record = Self { source, key, version, fact };
         if !record.is_valid() {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(record)
     }
@@ -123,14 +126,13 @@ impl ObjectDefinitionRecord {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        CatalogExpression, DefinitionPayload, MAX_CATALOG_EXPRESSION_BYTES, MssqlObjectIdentity, PayloadUnavailable,
-    };
+    use super::{DefinitionPayload, MssqlObjectIdentity, PayloadUnavailable};
+    use culprit_model::catalog::{CatalogExpression, MAX_CATALOG_EXPRESSION_BYTES};
 
     #[test]
     fn catalog_expressions_keep_native_versions_and_bound_bodies() {
-        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-        let mssql_grammar = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar();
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+        let mssql_grammar = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar();
         let first =
             CatalogExpression::sql_for_grammar("(N'first-secret')", mssql_grammar, MAX_CATALOG_EXPRESSION_BYTES);
         let second =
@@ -149,13 +151,13 @@ mod tests {
     }
     #[test]
     fn redaction_growth_cannot_exceed_the_requested_or_absolute_body_limit() {
-        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
         for limit in [MAX_CATALOG_EXPRESSION_BYTES, 1024] {
             let raw = "''+".repeat((limit - 2) / 3) + "''";
             assert!(raw.len() <= limit);
             let expression = CatalogExpression::sql_for_grammar(
                 &raw,
-                crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar(),
+                crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar(),
                 limit,
             );
             assert!(expression.is_valid());

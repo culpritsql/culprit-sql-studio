@@ -1,7 +1,10 @@
 //! Remote archive acknowledgement is independent of publication and remains durable while a baseline stays local.
+
 use super::*;
 use culprit_core::evidence::CommittedRange;
+use culprit_model::error_detail::{DeliveryProblem, OutboxProblem};
 use culprit_model::locate_error;
+use culprit_protocol::{OutboxCaptureState, SourceWorkState};
 impl Files {
     pub(super) fn next_archive(&mut self) -> Result<Option<String>> {
         self.materialize_connection_control()?;

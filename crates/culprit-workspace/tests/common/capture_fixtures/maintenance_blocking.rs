@@ -1,19 +1,22 @@
 //! Controlled, independently sealed maintenance and blocking points share one exact original Activity focus.
-use culprit_core::MaintenanceDirection;
-use {
-    super::{
-        ActivityCaptureHeader, ActivityObservation, ActivityWait, ActivityWaitOwner, CollectionDescription,
-        DefinitionPayload, ExportedRecord, FocusedRequestMembership, FocusedRequestResult, MaintenanceCommand,
-        NativeIdentity, PostgresIndexBuildProgress, PostgresMaintenanceProgressObservation, PostgresMaintenanceWork,
-        SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
-        StateSourceCoverage, TelemetryRecord,
-    },
-    crate::capture_fixtures::{
-        activity::{activity_evidence_cases, activity_observation},
-        blocking::{BlockingCase, blocking_evidence},
-        fixture,
-    },
+use super::{
+    ActivityCaptureHeader, ActivityObservation, ActivityWait, CollectionDescription, ExportedRecord,
+    FocusedRequestResult, MaintenanceCommand, PostgresIndexBuildProgress, PostgresMaintenanceProgressObservation,
+    PostgresMaintenanceWork, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
+use crate::capture_fixtures::{
+    activity::{activity_evidence_cases, activity_observation},
+    blocking::{BlockingCase, blocking_evidence},
+    fixture,
+};
+use culprit_core::MaintenanceDirection;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::{FocusedRequestMembership, NativeIdentity},
+    plan::DefinitionPayload,
+    time::SourceContinuity,
+};
+use culprit_protocol::{ActivityWaitOwner, SourcePartition};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MaintenanceBlockingCase {
@@ -159,10 +162,10 @@ pub fn maintenance_blocking_evidence(case: MaintenanceBlockingCase) -> Maintenan
 /// One original Activity frame carries each independent maintenance blocking direction.
 /// Current statement context never establishes which statement acquired a session's locks.
 pub fn maintenance_activity_evidence(direction: MaintenanceDirection) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let (mut source, _) = activity_evidence_cases().remove(0);
     let current = |session: &str, sql: &str| {
-        let grammar = roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar();
+        let grammar = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar();
         let mut row = activity_observation(DefinitionPayload::sql_with_grammar(sql, grammar));
         row.statement_maintenance = Some(culprit_model::StatementMaintenance::classify_for_grammar(sql, grammar));
         row.key.session.id = session.into();

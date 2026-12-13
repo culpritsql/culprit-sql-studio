@@ -1,8 +1,6 @@
 use crate::analysis::views::cleanup::native_reference;
-use crate::{
-    CleanupExplanation,
-    telemetry::{MssqlCleanupHorizon, MssqlPersistentVersionStore},
-};
+use crate::telemetry::{MssqlCleanupHorizon, MssqlPersistentVersionStore};
+use culprit_model::cleanup_report::CleanupExplanation;
 
 mod persistent_versions;
 mod transactions;

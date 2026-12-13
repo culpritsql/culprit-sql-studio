@@ -1,10 +1,14 @@
 //! Native progress is validated and worded after the provider's read owner finishes.
-#[cfg(test)]
-use culprit_core::engine_ids;
-use culprit_core::{
-    EngineAccess, EngineRefusal, Error, OwnerVisitor, OwnerWalkError, Profile, QueryProgress, ResolvedEngine, Result,
-    Roster, Session, engines::PlanView, t, telemetry::ActivityFrameEvidence,
+use culprit_core::{QueryProgress, engines::PlanView, telemetry::ActivityFrameEvidence};
+use culprit_model::{
+    EngineRefusal, OwnerVisitor, OwnerWalkError, Profile, ResolvedEngine, Roster,
+    engine_access::EngineAccess,
+    error::{Error, Result},
+    t,
 };
+#[cfg(test)]
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::Session;
 use std::collections::BTreeMap;
 
 #[cfg(test)]
@@ -70,8 +74,12 @@ pub(super) fn present_in(
         return Err(invalid());
     }
     // The reply, wire envelope and portable plan each consume one level of the owner walk.
-    if progress.plan.as_ref().is_some_and(|plan| plan.depth() > usize::from(culprit_core::MAX_OWNER_DEPTH - 3)) {
-        return Err(culprit_core::plan::too_deep());
+    if progress
+        .plan
+        .as_ref()
+        .is_some_and(|plan| plan.depth() > usize::from(culprit_model::engine_owners::MAX_OWNER_DEPTH - 3))
+    {
+        return Err(culprit_model::plan::too_deep());
     }
     validate_session_point(&progress)?;
     // Discard provider-supplied projections and walk the whole live reply, including a plan we may omit.
@@ -117,10 +125,7 @@ thread_local! {
     pub(crate) static PLAN_PRESENTATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn admitted_plan_policy(
-    progress: &QueryProgress,
-    roster: &Roster,
-) -> Result<Option<culprit_core::engines::PlanPolicy>> {
+fn admitted_plan_policy(progress: &QueryProgress, roster: &Roster) -> Result<Option<culprit_model::PlanPolicy>> {
     let Some(plan) = &progress.plan else { return Ok(None) };
     require_plan_owner(plan)?;
     let Ok(engine) = roster.resolve(&plan.engine) else { return Ok(None) };
@@ -128,7 +133,7 @@ fn admitted_plan_policy(
     Ok(Some(engine.plan_policy()))
 }
 
-pub(super) fn require_plan_owner(plan: &culprit_core::Plan) -> Result<()> {
+pub(super) fn require_plan_owner(plan: &culprit_portable_roster::BuiltinPlan) -> Result<()> {
     OwnerVisitor::walk(plan, &mut |id| *id == plan.engine).map_err(walk_error)
 }
 

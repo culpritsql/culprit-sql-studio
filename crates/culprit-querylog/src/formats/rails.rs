@@ -45,7 +45,7 @@ fn started_at(line: &str) -> Option<Moment> {
     let rest = line.trim_start().strip_prefix("Started ")?;
     let at = rest.rfind(" at ")?;
     let stamp = rest[at + 4..].trim();
-    let epoch = culprit_core::format::epoch_seconds(stamp)?;
+    let epoch = culprit_model::format::epoch_seconds(stamp)?;
     Some(Moment { epoch, zoned: stamp.contains(['+', 'Z']) || stamp.rfind('-').is_some_and(|p| p > 10) })
 }
 

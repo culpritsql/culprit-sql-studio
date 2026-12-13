@@ -150,8 +150,8 @@ pub(crate) async fn read_histograms<R: QueryRead>(
         return Ok(Vec::new());
     }
     let sql = culprit_mysql_knowledge::workload::histogram_query(digests, max_bins)?;
-    let mut parameters = vec![mysql_async::Value::from(database)];
-    parameters.extend(digests.iter().map(|digest| mysql_async::Value::from(digest.as_str())));
+    let mut parameters = vec![crate::rows::Value::from(database)];
+    parameters.extend(digests.iter().map(|digest| crate::rows::Value::from(digest.as_str())));
     let rows = reader.read(&sql, parameters, max_bins + 1).await?;
     if rows.len() > max_bins {
         return Err(CollectionStop::RowLimit.error());
@@ -201,7 +201,7 @@ pub(crate) async fn read_summary<R: QueryRead>(
     max_digests: usize,
 ) -> Result<Vec<Rec>> {
     let sql = culprit_mysql_knowledge::workload::summary_query(columns, max_digests)?;
-    reader.read(&sql, vec![mysql_async::Value::from(database)], max_digests + 1).await
+    reader.read(&sql, vec![crate::rows::Value::from(database)], max_digests + 1).await
 }
 
 pub(crate) fn identity(row: &Rec, database: &str) -> Result<NativeIdentity> {
@@ -230,7 +230,7 @@ pub(crate) fn valid_observation(distribution: RuntimeDistribution) -> RuntimeDis
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mysql_async::Value;
+    use crate::rows::Value;
     fn row(low: u64, high: u64, samples: u64) -> Rec {
         Rec::from_values(vec![
             ("digest", Value::from("query")),

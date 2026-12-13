@@ -4,14 +4,18 @@ use super::{
     SourceObservation, SourcePartition, managed_instance_observation,
 };
 use crate::telemetry::{
-    CapturedSnapshotPosition, ExportedRecord, MssqlCatalogAvailability, ResourceLimitBasis, ResourceSampleRecord,
-    ResourceStatistic, SampleHistoryHeader, TelemetryRecord, digest,
+    CapturedSnapshotPosition, ExportedRecord, MssqlCatalogAvailability, ResourceSampleRecord, TelemetryRecord,
 };
-use crate::{MeasurementScope, SourceState};
 use culprit_model::{
     CaptureIdentity, CaptureRevision, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity,
     StateSourceCoverage,
 };
+use culprit_model::{MeasurementScope, coverage::SourceState};
+use culprit_model::{
+    plan::digest,
+    resources::{ResourceLimitBasis, ResourceStatistic},
+};
+use culprit_protocol::SampleHistoryHeader;
 use culprit_protocol::{
     CollectionStop, CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext,
     SampleHistoryDescription,
@@ -53,7 +57,7 @@ fn measurement() -> MssqlManagedInstanceResourceSample {
 }
 fn source() -> CollectionDescription {
     let owner = SharedResourceIdentity {
-        engine: crate::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("reader-machine"),
         native: NativeIdentity::new("reader-instance"),
@@ -127,8 +131,8 @@ fn native_interval_totals_and_wide_storage_decimals_are_distinct_from_the_cpu_me
 #[test]
 fn native_interval_claims_its_owner_after_structural_validation() {
     use culprit_model::roster::ValueAdmissionError;
-    let mssql = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    let postgres = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    let mssql = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let postgres = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     let mut row = measurement();
     assert_eq!(mssql.admit_value(&row), Ok(()));
     assert!(matches!(postgres.admit_value(&row), Err(ValueAdmissionError::Refused(_))));
@@ -200,7 +204,7 @@ fn only_the_original_known_mi_reader_can_bind_the_selected_history_source() {
         match mutation {
             "engine" => {
                 let CollectionTarget::Shared(owner) = &mut changed.target else { panic!() };
-                owner.engine = crate::engine_ids::POSTGRES;
+                owner.engine = culprit_portable_roster::engine_ids::POSTGRES;
             }
             "target" => {
                 let CollectionTarget::Shared(owner) = &mut changed.target else { panic!() };

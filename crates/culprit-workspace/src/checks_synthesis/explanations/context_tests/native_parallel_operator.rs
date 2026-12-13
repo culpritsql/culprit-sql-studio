@@ -8,6 +8,7 @@
 //! 4. Gate release retires the parallel actor -> ended `CurrentExecutionProfile` + post-recovery `Activity` -> canonical
 //!    reopen -> active & resolved Gold `DerivedDiagnosis` (`CandidatesOnly`, zero `culprit_queries`, table + predicate +
 //!    conditional lock remedy, and explicit non-skew / independent-endpoint caveats).
+
 use super::*;
 use crate::collector::{
     analytical::test_support::native_capture::{Captured, OwnedCaptures},
@@ -17,10 +18,18 @@ use crate::collector::{
 use crate::registry::mssql::fixture_source::{FixtureSource, capture_request};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
-use culprit_core::limits::OperationGuard;
 use culprit_core::telemetry::MssqlQuestion;
+use culprit_model::limits::OperationGuard;
+use culprit_model::{
+    ActivityScopeBasis, NativeActivityIdentity, derived_diagnosis::DerivedAttributionStatus, error::Result,
+    identity::FocusedRequestMembership, key, t,
+};
 use culprit_mssql_provider::native_test_support::{
     self, PARALLEL_APPLICATION, PARALLEL_MATCHING_ROWS, ParallelOperatorFixture, SourceEndpoint,
+};
+use culprit_protocol::{
+    ActivityCondition, CollectionStatus, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle,
+    collector_fleet::ActivityPolicy,
 };
 use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;

@@ -1,5 +1,10 @@
 use super::*;
-use culprit_core::{MeasurementScope, ResetMarker};
+use culprit_model::{MeasurementScope, time::ResetMarker};
+use culprit_model::{
+    error_detail::DeliveryProblem,
+    runtime_measurement::{MeasurementValue, RuntimeMetricKey},
+};
+use culprit_protocol::{SourcePartition, StatementCounterSample, TelemetryStream};
 use std::sync::atomic::Ordering;
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
@@ -78,8 +83,8 @@ async fn statement_points_replay_exact_native_node_populations_counts_and_missin
                     measured_zero |= value == "0";
                 }
             }
-            partial_source |=
-                source.observation.snapshot().unwrap().sources[0].state == culprit_core::SourceState::Partial;
+            partial_source |= source.observation.snapshot().unwrap().sources[0].state
+                == culprit_model::coverage::SourceState::Partial;
         }
     }
     assert!(large_count && measured_zero && missing_work && partial_source);
@@ -163,7 +168,11 @@ async fn changed_node_epoch_or_block_count_fails_the_original_receipt_before_rec
             )
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{changed}");
+        assert_eq!(
+            error.detail,
+            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+            "{changed}"
+        );
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened, "{changed}");
     }
 }

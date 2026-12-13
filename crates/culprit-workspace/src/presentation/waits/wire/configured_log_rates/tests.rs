@@ -1,6 +1,8 @@
 use super::*;
 use crate::reports::fixtures::{ReportFixture, set_section};
 use culprit_core::telemetry::*;
+use culprit_model::{coverage::StateSourceCoverage, time::canonical_time};
+use culprit_protocol::{NativeReadContext, SourcePartition};
 
 fn report() -> Report {
     let mut report: Report = serde_json::from_str(include_str!(concat!(
@@ -8,8 +10,8 @@ fn report() -> Report {
         "/../../fixtures/mssql-demo.report.json"
     )))
     .unwrap();
-    let mut target = culprit_core::DatabaseIdentity::server(
-        culprit_core::engine_ids::MSSQL,
+    let mut target = culprit_model::identity::DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::MSSQL,
         "app",
         "private-host-canary",
         1433,
@@ -96,7 +98,7 @@ fn invalid_sharing_marker_remains_unavailable_and_cannot_reuse_a_stale_positive_
     report.snapshot.pressure.as_mut().unwrap().native.configured_log_rates = None;
     report.snapshot.record_unavailable_evidence(
         CONFIGURED_LOG_RATES_SOURCE,
-        culprit_core::message!("view.configured_log_rates.invalid"),
+        culprit_model::message!("view.configured_log_rates.invalid"),
     );
     let admitted = crate::resolve_snapshot(&report.snapshot, &roster).unwrap();
     report.snapshot = culprit_core::redact::redact_snapshot_in(&admitted).unwrap();

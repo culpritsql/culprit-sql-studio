@@ -1,6 +1,14 @@
 use super::*;
 use crate::reports::fixtures::{ReportFixture, set_section};
-use culprit_core::{SourceOutcome, SourceState, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::coverage::{SourceOutcome, SourceState};
+use culprit_model::{
+    CaptureIdentity,
+    identity::{NativeIdentity, NativePlanIdentity, NativeQueryIdentity},
+    plan::{PayloadUnavailable, digest},
+    workload::StatementOrigin,
+};
+use culprit_protocol::TelemetryStream;
 
 fn data(count: usize) -> Box<Report> {
     let mut data: Box<Report> = serde_json::from_str(include_str!(concat!(
@@ -50,16 +58,17 @@ fn data(count: usize) -> Box<Report> {
         })
         .collect();
     data.snapshot.sources = vec![SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(culprit_core::source_id::QUERY_STORE)
+        source: culprit_model::SourceId::parse(culprit_core::source_id::QUERY_STORE)
             .expect("a valid source identifier"),
         state: SourceState::Partial,
-        reason: Some(culprit_core::LocalizedText::raw("private-native-error-canary")),
+        reason: Some(culprit_model::LocalizedText::raw("private-native-error-canary")),
     }];
     data
 }
 
 fn redacted_policy() -> SqlDisclosure {
-    let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let engine =
+        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     SqlDisclosure::redacted(engine)
 }
 
@@ -143,7 +152,7 @@ fn native_null_zero_and_non_applicability_do_not_change_the_original_read_outcom
         if availability == PageServerReadAvailability::Available {
             let metric = metrics.iter().find(|metric| metric["key"] == "view.page_server_reads.metric.last").unwrap();
             let expected =
-                last.map(str::to_owned).unwrap_or_else(|| culprit_core::t!("view.page_server_reads.unknown"));
+                last.map(str::to_owned).unwrap_or_else(|| culprit_model::t!("view.page_server_reads.unknown"));
             assert_eq!(metric["text"], expected);
         }
     }

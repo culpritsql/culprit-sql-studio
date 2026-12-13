@@ -1,6 +1,7 @@
 //! A desktop response is a local, granted view. Persistence continues to carry typed SQL.
-use culprit_core::{Report, Result, Roster};
+use culprit_core::Report;
 use culprit_model::{AdviceDisclosure, EngineId, EngineOwners, PresentedJson};
+use culprit_model::{Roster, error::Result};
 use serde::Serialize;
 
 pub(super) fn granted<T: Serialize + EngineOwners<EngineId> + ?Sized>(

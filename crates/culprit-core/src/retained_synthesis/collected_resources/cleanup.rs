@@ -3,13 +3,15 @@ use crate::evidence::NativeProjection;
 mod mssql;
 mod postgres;
 use super::{
-    DeliveryProblem, EvidenceCapture, EvidenceFamily, ObservationBounds, Result, SharedResourceKind,
-    SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourcePartition, TelemetryRecord, TelemetryStream,
-    invalid, read_outcome,
+    DeliveryProblem, EvidenceCapture, EvidenceFamily, Result, SnapshotCaptureHeader, SnapshotDataset,
+    SourceObservation, TelemetryRecord, invalid,
 };
 use crate::retained_synthesis::remap_integrity;
-use crate::{CleanupReport, collected_resource_analysis::CollectedCleanupAnalysis, locate_error, source_id};
+use crate::{collected_resource_analysis::CollectedCleanupAnalysis, source_id};
 use culprit_evidence::original_projection::OriginalProjection;
+use culprit_model::{cleanup_report::CleanupReport, locate_error};
+use culprit_model::{coverage::read_outcome, identity::SharedResourceKind, time::ObservationBounds};
+use culprit_protocol::{SourcePartition, TelemetryStream};
 use mssql::RetainedCleanupCoverage;
 use postgres::RetainedHolderBounds;
 
@@ -28,7 +30,7 @@ pub fn cleanup(capture: &EvidenceCapture) -> Result<CollectedCleanupAnalysis> {
     let original = capture.verified_original()?;
     let report = from_original(&original)?;
     Ok(CollectedCleanupAnalysis {
-        context: crate::retained_synthesis::collected_context::from_capture(capture),
+        context: culprit_evidence::original_projection::context::from_capture(capture),
         report,
     })
 }
@@ -57,7 +59,7 @@ pub fn from_original(original: &dyn OriginalProjection<NativeProjection>) -> Res
         native.dataset == SnapshotDataset::Cleanup && matches!(source.partition, SourcePartition::InstanceLocal { .. });
     if local_cleanup {
         let context = source.snapshot_read_context()?;
-        if context.target.engine() != crate::engine_ids::MSSQL
+        if context.target.engine() != culprit_portable_roster::engine_ids::MSSQL
             || !context.has_qualified_local_owner()
             || !matches!(context.partition, SourcePartition::InstanceLocal { member: Some(ref member), .. }
                 if member.kind == SharedResourceKind::Instance)

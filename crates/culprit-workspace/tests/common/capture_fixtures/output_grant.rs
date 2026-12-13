@@ -1,18 +1,21 @@
 //! Controlled canonical shapes reuse native memory fixtures; these originals do not qualify production work.
+use super::{
+    CollectionDescription, DiagnosticActivityRow, DiagnosticEpisode, DiagnosticSignal, ExportedRecord,
+    GrantStatementRelationship, SnapshotDataset, SourceObservation, SourceReadExecutionScope, SourceReadFocus,
+    SourceReadQuestion, StateSnapshotDescription, TelemetryRecord, observe_diagnostic_activity,
+};
+use crate::capture_fixtures::{
+    investigations::memory::request_memory_investigation_fixture, observations::request_memory_evidence,
+};
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::MssqlQuestion;
-use {
-    super::{
-        ActivityPolicy, CollectionDescription, DefinitionPayload, DiagnosticActivityRow, DiagnosticEpisode,
-        DiagnosticEvidenceRef, DiagnosticSignal, ExportedRecord, GrantStatementRelationship, NativeIdentity,
-        NativeReadContext, PayloadUnavailable, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-        SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, StateSnapshotDescription, StateSourceCoverage,
-        TelemetryRecord, digest, observe_diagnostic_activity,
-    },
-    crate::capture_fixtures::{
-        investigations::memory::request_memory_investigation_fixture, observations::request_memory_evidence,
-    },
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::NativeIdentity,
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    time::SourceContinuity,
 };
+use culprit_protocol::{DiagnosticEvidenceRef, NativeReadContext, SourcePartition, collector_fleet::ActivityPolicy};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OutputGrantCase {
     Held,

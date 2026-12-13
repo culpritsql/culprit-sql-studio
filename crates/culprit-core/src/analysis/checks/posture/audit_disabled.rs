@@ -1,8 +1,9 @@
 //! Register the portable posture rule in the prepared report pipeline.
 
 use crate::Finding;
-use crate::analysis::evidence::{PostureMeasure, Requirement as Evidence};
+use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::Scan;
+use culprit_check_kit::evidence::requirements::PostureMeasure;
 use culprit_checks::posture::audit_disabled as portable;
 use culprit_model::{
     CheckId,
@@ -35,7 +36,7 @@ pub(super) fn bind(input: super::PostureInput<'_>) -> portable::PostureDiagnosis
     portable::bind(input, CheckId::parse(ID).expect("declared check ID"))
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     let binding = bind(super::project(source.wire(), scan.base()));
     Ok(culprit_checks::analyze(scan, source.roster(), &[&binding])?.into_iter().map(Finding::from).collect())
 }

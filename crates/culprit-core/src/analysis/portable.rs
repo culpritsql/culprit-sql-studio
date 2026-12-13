@@ -1,7 +1,8 @@
 //! Compose every available portable diagnosis using the same ordered check slots.
 
-use crate::{EngineAccess, ResolvedSnapshot};
+use crate::ResolvedSnapshot;
 use culprit_check_kit::{Check, Contributed, Contributions, Scan};
+use culprit_model::engine_access::EngineAccess;
 use culprit_model::{EngineRefusal, Result, Roster, SectionProvenance, SnapshotBase, finding::Finding};
 
 use crate::analysis::{checks, plugin_scan};

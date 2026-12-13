@@ -1,7 +1,11 @@
 //! Static assignments and explicit source/recovery/target dependencies; configuration contains no credentials.
+
 use crate::recovery_config::RecoveryConfig;
 use culprit_auth::CredentialProfile;
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::error::Result;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_protocol::{CollectionSubject, OutboxLimits, collector_fleet::MonitoringPolicy};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -82,6 +86,6 @@ impl CollectorConfig {
     }
 }
 
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::error::Error {
     DeliveryProblem::InvalidContract.error()
 }

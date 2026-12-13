@@ -1,5 +1,6 @@
 use super::*;
 use CacheRead::{Definitions as CachedDefinitions, RetainedPlans, Runtime as CachedRuntime};
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
 #[derive(Clone, Copy)]
 enum Owner {
     Stable,
@@ -43,8 +44,8 @@ fn source(
         ],
     );
     let epoch = || match owner {
-        Owner::Hidden => Err(ScriptError::Source(culprit_core::Error::new(
-            culprit_core::ErrorCode::PermissionDenied,
+        Owner::Hidden => Err(ScriptError::Source(culprit_model::error::Error::new(
+            culprit_model::error::ErrorCode::PermissionDenied,
             "owned test epoch is hidden",
         ))),
         _ => Ok(vec![instance_epoch(100)]),
@@ -247,7 +248,7 @@ async fn cached_definition_json_prerequisite_is_independent_of_runtime_and_retai
     let native = replace(&authority(3, Some(false)), &[("major", Val::Int(12))]);
     let (mut definitions, trace) =
         source(CachedDefinitions, 3, Owner::Stable, native.clone(), native, native_row(CachedDefinitions));
-    assert_eq!(definitions.describe().await.unwrap_err().code, culprit_core::ErrorCode::Unsupported);
+    assert_eq!(definitions.describe().await.unwrap_err().code, culprit_model::error::ErrorCode::Unsupported);
     assert_eq!(definitions.query_count(), 3);
     assert_eq!(trace.stream_count(), 0);
     assert_eq!(definitions.close().await, SourceShutdown::Quiescent);
@@ -288,7 +289,7 @@ async fn unsupported_native_platform_still_refuses_before_cache_work() {
         let native = authority(edition, Some(false));
         let (mut source, trace) =
             source(RetainedPlans, edition, Owner::Stable, native.clone(), native, native_row(RetainedPlans));
-        assert_eq!(source.describe().await.unwrap_err().code, culprit_core::ErrorCode::Unsupported);
+        assert_eq!(source.describe().await.unwrap_err().code, culprit_model::error::ErrorCode::Unsupported);
         assert_eq!(source.query_count(), 1);
         assert_eq!(trace.stream_count(), 0);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);

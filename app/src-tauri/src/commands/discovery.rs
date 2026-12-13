@@ -2,7 +2,7 @@
 use super::localization::AppLang;
 use super::workspace::{Ws, blocking_workspace};
 use crate::requests;
-use culprit_core::Result;
+use culprit_model::error::Result;
 use culprit_workspace::{ConnectionInfo, ImportSelection};
 use tauri::State;
 

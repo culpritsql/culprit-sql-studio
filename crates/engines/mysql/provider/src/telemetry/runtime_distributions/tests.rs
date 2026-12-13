@@ -1,9 +1,9 @@
 use super::*;
+use crate::rows::Value;
 use crate::{read::test_support::Read, rows::Rec};
 use culprit_model::SourceState;
 use culprit_protocol::{CollectionReadFields, TelemetryStream, connection::ConnectionSpec};
 use culprit_read::FrozenStream;
-use mysql_async::Value;
 
 const DIGEST: &str = "0123456789abcdef0123456789abcdef";
 

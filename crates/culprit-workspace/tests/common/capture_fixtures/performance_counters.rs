@@ -1,12 +1,21 @@
 //! Native-shaped fixed counters use the existing authentic Operational capture and shared Details codec.
 use super::{
-    CollectionDescription, CollectionTarget, CounterRatioKind, CounterRatioSupport, CounterUnit, MeasurementValue,
-    NativeCounterRatio, NativeCounterSample, NativeCounterSet, NativeIdentity, PERFORMANCE_COUNTER_CLOCK_PROPERTY,
-    PERFORMANCE_COUNTER_PROFILE, PERFORMANCE_COUNTER_PROFILE_PROPERTY, PERFORMANCE_COUNTER_ROWS_PROPERTY,
-    SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, digest,
+    CollectionDescription, PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE,
+    PERFORMANCE_COUNTER_PROFILE_PROPERTY, PERFORMANCE_COUNTER_ROWS_PROPERTY, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, TelemetryRecord,
 };
 use culprit_model::{MeasurementScope, ResetMarker};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    native_counters::{
+        CounterRatioKind, CounterRatioSupport, CounterUnit, NativeCounterRatio, NativeCounterSample, NativeCounterSet,
+    },
+    plan::digest,
+    runtime_measurement::MeasurementValue,
+    time::SourceContinuity,
+};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 pub mod common;
 pub mod database;
 pub mod resource_governor;
@@ -64,7 +73,7 @@ pub fn performance_counter_evidence(case: PerformanceCounterCase) -> (Collection
         .unwrap(),
     ));
     let member = SharedResourceIdentity {
-        engine: culprit_core::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("native-instance-namespace"),
         native: NativeIdentity::new("native-instance-a"),

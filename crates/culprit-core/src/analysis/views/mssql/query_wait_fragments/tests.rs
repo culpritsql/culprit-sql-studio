@@ -1,12 +1,25 @@
 use super::{explain, unavailable};
-use crate::{SourceState, query_wait_report::QueryWaitFragmentEntry, telemetry::*};
+use crate::{query_wait_report::QueryWaitFragmentEntry, telemetry::*};
+use culprit_model::coverage::SourceState;
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    identity::NativeIdentity,
+    plan::digest,
+    runtime_measurement::{
+        MeasurementValue, NativeMeasurementKey, RuntimeMetricUnit, StatementReferences, WaitMeasurement,
+    },
+    time::{SourceContinuity, TelemetryInterval},
+};
 use culprit_model::{format, t};
 use culprit_mssql::query_store::wait_fragments::MAX_QUERY_WAIT_DETAIL_ENTRIES;
+use culprit_protocol::{
+    QueryHistoryDescription, QueryHistoryPopulationBinding, ReferenceCoverage, SourcePartition, TelemetryStream,
+};
 
 fn original(count: usize) -> CapturedQueryHistoryRead {
     let source = CollectionDescription {
-        target: crate::DatabaseIdentity::server(
-            crate::engine_ids::POSTGRES,
+        target: culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::POSTGRES,
             "original-db",
             "original.invalid",
             5432,
@@ -157,7 +170,7 @@ fn native_null_partial_and_empty_are_distinct_from_missing_or_withdrawn_original
     assert_eq!(empty.selected_rows, Some(0));
     assert!(empty.entries.is_empty());
     assert!(empty.read.is_some());
-    let missing = unavailable(&crate::message!("view.query_wait_fragments.sharing_withheld"));
+    let missing = unavailable(&culprit_model::message!("view.query_wait_fragments.sharing_withheld"));
     assert_eq!(missing.selected_rows, None);
     assert_eq!(missing.source_state, SourceState::Unavailable);
     assert!(missing.read.is_none() && missing.description.is_none());

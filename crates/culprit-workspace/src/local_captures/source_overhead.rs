@@ -1,10 +1,10 @@
 //! Only the authorized manifest inspection owner constructs local sanitized acquisition metadata.
-#[cfg(feature = "collector")]
-use culprit_core::telemetry::{CollectionStatus, DeliveryProblem};
 use culprit_core::{
-    CapturedSourceAcquisition, EngineId, HistoricalSourceOverhead, RecordedSourceAcquisition, Result, Roster,
-    SourceOverheadReport,
+    CapturedSourceAcquisition, HistoricalSourceOverhead, RecordedSourceAcquisition, SourceOverheadReport,
 };
+use culprit_model::{EngineId, Roster, error::Result};
+#[cfg(feature = "collector")]
+use {culprit_model::error_detail::DeliveryProblem, culprit_protocol::CollectionStatus};
 
 #[derive(Debug)]
 pub struct LocalSourceOverhead {
@@ -82,13 +82,13 @@ impl LocalSourceOverhead {
 mod tests {
     use super::*;
     use crate::collector::outbox::CaptureBinding;
-    use culprit_core::telemetry::{
-        CaptureIdentity, CaptureRevision, CollectionStatus, CollectionStop, ReadWorkSummary, digest,
-    };
+    use culprit_core::telemetry::ReadWorkSummary;
     use culprit_core::{
         CapturedSourceAcquisition, HistoricalSourceOverhead, RecordedSourceAcquisition, SourceAcquisitionSeal,
         SourceOverheadCaptureSummary,
     };
+    use culprit_model::{CaptureIdentity, CaptureRevision, error_detail::CollectionStop, plan::digest};
+    use culprit_protocol::CollectionStatus;
 
     fn sealed_incomplete(connection: &str, binding: CaptureBinding) -> LocalSourceOverhead {
         let original = CapturedSourceAcquisition::captured(

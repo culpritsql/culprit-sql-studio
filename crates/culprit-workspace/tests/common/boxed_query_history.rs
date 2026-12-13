@@ -1,10 +1,16 @@
 //! Controlled boxed native history is sealed through the real Outbox/warehouse corpus helpers.
 //! No copied database GUID, fake replica role, or production cost qualification is supplied here.
 use culprit_core::telemetry::{
-    CaptureIdentity, CollectionDescription, ExportedRecord, NativeIdentity, NativePlanIdentityExt,
-    NativeQueryIdentityExt, NativeReadContext, PageServerReadAvailability, PageServerReadStatistics,
-    QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry, SharedResourceIdentity, SharedResourceKind,
-    SourceCompletion, SourceObservation, SourcePartition, TelemetryRecord, digest,
+    CollectionDescription, ExportedRecord, NativePlanIdentityExt, NativeQueryIdentityExt, PageServerReadAvailability,
+    PageServerReadStatistics, SourceCompletion, SourceObservation, TelemetryRecord,
+};
+use culprit_model::{
+    CaptureIdentity,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    plan::digest,
+};
+use culprit_protocol::{
+    NativeReadContext, QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry, SourcePartition,
 };
 
 pub(crate) fn boxed_query_history_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
@@ -14,7 +20,7 @@ pub(crate) fn boxed_query_history_evidence() -> (CollectionDescription, Vec<Tele
         .find(|case| case.name == "single_fragment_with_definitions")
         .unwrap();
     case.source.target = culprit_model::DatabaseIdentity::server(
-        culprit_core::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::MSSQL,
         "owned-history",
         "native-instance.invalid",
         1433,
@@ -26,7 +32,7 @@ pub(crate) fn boxed_query_history_evidence() -> (CollectionDescription, Vec<Tele
         target: case.source.target.clone(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: culprit_core::engine_ids::MSSQL,
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("native-machine").qualified("kind", "sql-server-network-machine"),
                 native: NativeIdentity::new("native-machine\\NATIVE").qualified("kind", "sql-server-instance"),
@@ -85,15 +91,15 @@ pub(crate) fn boxed_query_history_evidence() -> (CollectionDescription, Vec<Tele
     }
     let mut completed = case.source.query_history().unwrap().clone();
     completed.acquisition_owner.as_mut().unwrap().observed_until = "2020-01-01T08:00:01.123456789Z".into();
-    completed.population_catalog = Some(culprit_core::NativeRuntimePopulationCatalog {
-        membership: culprit_core::RuntimePopulationMembership::ObservedWindow {
+    completed.population_catalog = Some(culprit_protocol::runtime_population::NativeRuntimePopulationCatalog {
+        membership: culprit_model::workload::RuntimePopulationMembership::ObservedWindow {
             from: culprit_model::UtcInstant::parse(&completed.interval.from).unwrap(),
             until: culprit_model::UtcInstant::parse(&completed.interval.until).unwrap(),
         },
         source: culprit_core::source_id::QUERY_STORE.into(),
         partitioned: true,
         requires_selection: false,
-        populations: vec![culprit_core::NativeRuntimePopulation {
+        populations: vec![culprit_protocol::runtime_population::NativeRuntimePopulation {
             identity: NativeIdentity::new("1"),
             native_properties: [("replica_group_id".into(), "1".into())].into(),
         }],

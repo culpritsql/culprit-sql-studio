@@ -1,5 +1,6 @@
 use super::{SourceQualification, Summary, render_summary};
-use culprit_core::{SessionCensusReport, format, t};
+use culprit_model::{format, t};
+use culprit_protocol::reports::session_census_report::SessionCensusReport;
 
 const MAX_FIELD_PREVIEW_CHARACTERS: usize = 512;
 
@@ -49,8 +50,8 @@ pub fn session_census(report: &SessionCensusReport) -> String {
 
 fn render_client_groups(
     text: &mut String,
-    groups: &culprit_core::SessionCensusClientGroups,
-    sources: Option<&[culprit_core::SourceOutcome]>,
+    groups: &culprit_protocol::reports::session_census_report::SessionCensusClientGroups,
+    sources: Option<&[culprit_model::coverage::SourceOutcome]>,
 ) {
     text.push_str("\n\n");
     text.push_str(&groups.title);
@@ -71,7 +72,10 @@ fn render_client_groups(
     }
     render_group_entries(text, groups);
 }
-fn render_group_entries(text: &mut String, groups: &culprit_core::SessionCensusClientGroups) {
+fn render_group_entries(
+    text: &mut String,
+    groups: &culprit_protocol::reports::session_census_report::SessionCensusClientGroups,
+) {
     for group in groups.entries.iter().take(crate::presentation::text::BRIEF_FINDING_LIMIT) {
         text.push('\n');
         for limitation in &group.limitations {
@@ -82,7 +86,7 @@ fn render_group_entries(text: &mut String, groups: &culprit_core::SessionCensusC
     }
 }
 
-fn render_fields(text: &mut String, fields: &[culprit_core::SessionCensusField]) {
+fn render_fields(text: &mut String, fields: &[culprit_protocol::reports::session_census_report::SessionCensusField]) {
     for field in fields {
         text.push('\n');
         text.push_str(&t!(
@@ -91,7 +95,7 @@ fn render_fields(text: &mut String, fields: &[culprit_core::SessionCensusField])
             value = field
                 .value
                 .as_deref()
-                .map(|value| culprit_core::format::escaped_preview(value, MAX_FIELD_PREVIEW_CHARACTERS).text)
+                .map(|value| culprit_model::format::escaped_preview(value, MAX_FIELD_PREVIEW_CHARACTERS).text)
                 .unwrap_or_else(|| t!("ui.memory_failures.not_reported"))
         ));
     }

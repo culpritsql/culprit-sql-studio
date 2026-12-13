@@ -1,8 +1,16 @@
 use super::*;
 use crate::capture_fixtures::baseline_profile::baseline_profile_expectation;
 use culprit_core::TelemetryProvider;
-use culprit_core::engine_ids;
 use culprit_core::read_adapter::SourceProfileGuard;
+use culprit_model::{
+    error::{Error, ErrorCode, Result},
+    error_detail::CollectionStop,
+    plan::digest,
+};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, CollectionTarget, NativeReadContext, SourcePartition, SourceShutdown,
+};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -129,7 +137,7 @@ async fn wrong_database_member_process_or_role_and_missing_initial_owner_stop_be
         let (mut reader, profile, _) = profiled(&expected, true);
         if field == "missing-owner" {
             reader.original.replies[1] =
-                Err(Error::new(ErrorCode::PermissionDenied, culprit_core::t!("collection.unsupported")));
+                Err(Error::new(ErrorCode::PermissionDenied, culprit_model::t!("collection.unsupported")));
         }
         let failure =
             capture_with_profile(&mut reader, "fixture.invalid", 5432, &request(), Some(&profile)).await.err().unwrap();
@@ -175,7 +183,7 @@ async fn a_retired_actual_builtin_source_never_authenticates_or_runs_owned_set()
     let flag = active.clone();
     let expected = context(true).await;
     let admission = baseline_profile_expectation(&request(), &expected, move || flag.load(Ordering::Acquire));
-    let provider = crate::registry::postgres::PostgresBinding::new(&culprit_core::ConnectionSpec {
+    let provider = crate::registry::postgres::PostgresBinding::new(&culprit_protocol::connection::ConnectionSpec {
         engine: Some(engine_ids::POSTGRES),
         host: "no-native-dispatch.invalid".into(),
         database: Some("shop".into()),
@@ -194,7 +202,7 @@ async fn a_retired_actual_builtin_source_never_authenticates_or_runs_owned_set()
 
 #[tokio::test]
 async fn native_route_retirement_cannot_authenticate_or_send_the_pending_setup_batch() {
-    use culprit_core::{ConnectionEndpoint, ConnectionTransport};
+    use culprit_protocol::connection::{ConnectionEndpoint, ConnectionTransport};
     use std::sync::atomic::AtomicUsize;
     struct RetiringRoute {
         active: Arc<AtomicBool>,
@@ -213,7 +221,7 @@ async fn native_route_retirement_cannot_authenticate_or_send_the_pending_setup_b
     let original = context(true).await;
     let admission = baseline_profile_expectation(&request(), &original, move || flag.load(Ordering::Acquire));
     let calls = Arc::new(AtomicUsize::new(0));
-    let provider = crate::registry::postgres::PostgresBinding::new(&culprit_core::ConnectionSpec {
+    let provider = crate::registry::postgres::PostgresBinding::new(&culprit_protocol::connection::ConnectionSpec {
         engine: Some(engine_ids::POSTGRES),
         host: "no-native-dispatch.invalid".into(),
         database: Some("shop".into()),
@@ -288,7 +296,7 @@ async fn builtin_activity_retires_at_every_existing_dispatch_and_never_heals_unk
         let (mut reader, profile, _) = builtin_profiled(true);
         if missing {
             reader.original.replies[1] =
-                Err(Error::new(ErrorCode::PermissionDenied, culprit_core::t!("collection.unsupported")));
+                Err(Error::new(ErrorCode::PermissionDenied, culprit_model::t!("collection.unsupported")));
         } else {
             reader.original.replies[3] = Ok(vec![metadata_with_role(
                 "2020-01-01T06:00:00.200000Z",

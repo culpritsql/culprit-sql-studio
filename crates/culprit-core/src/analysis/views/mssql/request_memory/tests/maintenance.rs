@@ -1,10 +1,13 @@
 use super::{associated, context, observation};
 use crate::analysis::views::request_memory::{RequestMemoryEvidence, explain_in};
-use crate::{
-    MemoryParticipantExplanation, MemoryParticipantMechanism, MemoryParticipantsReport, SourceOutcome, SourceState,
-    telemetry::*,
-};
+use crate::{MemoryParticipantExplanation, MemoryParticipantMechanism, MemoryParticipantsReport, telemetry::*};
+use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::t;
+use culprit_model::{
+    identity::{NativeIdentity, SessionLifecycle, SharedResourceKind},
+    plan::{DefinitionPayload, PayloadUnavailable},
+};
+use culprit_protocol::{NativeReadContext, SourcePartition};
 
 const REBUILD: &str = "ALTER INDEX ix_orders_customer ON dbo.orders REBUILD";
 
@@ -16,12 +19,12 @@ fn native_context() -> NativeReadContext {
 }
 
 fn set_mssql_statement(request: &mut ActivityObservation, raw: &str) {
-    let engine_id = crate::engine_ids::MSSQL;
+    let engine_id = culprit_portable_roster::engine_ids::MSSQL;
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
     let owner = roster.require(&engine_id).unwrap();
-    request.statement = crate::telemetry::DefinitionPayload::sql_with_grammar(raw, owner.grammar());
+    request.statement = culprit_model::plan::DefinitionPayload::sql_with_grammar(raw, owner.grammar());
     request.statement_maintenance =
-        Some(crate::maintenance::StatementMaintenance::classify_for_grammar(raw, owner.grammar()));
+        Some(culprit_model::StatementMaintenance::classify_for_grammar(raw, owner.grammar()));
 }
 
 fn rows() -> Vec<ExecutionGrantObservation> {
@@ -53,11 +56,11 @@ fn report(rows: &[ExecutionGrantObservation], state: SourceState) -> MemoryParti
     explain_in(
         RequestMemoryEvidence { context: &native_context(), observations: &rows.iter().collect::<Vec<_>>() },
         Some(&SourceOutcome {
-            source: crate::coverage::SourceId::parse("current request memory").expect("a valid source identifier"),
+            source: culprit_model::SourceId::parse("current request memory").expect("a valid source identifier"),
             state,
             reason: None,
         }),
-        crate::analysis::test_access(&crate::engine_ids::MSSQL),
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
     )
     .unwrap()
 }
@@ -183,7 +186,7 @@ fn another_resource_or_missing_shared_owner_cannot_lend_maintenance_context_to_a
         let report = explain_in(
             RequestMemoryEvidence { context: &native, observations: &rows.iter().collect::<Vec<_>>() },
             None,
-            crate::analysis::test_access(&crate::engine_ids::MSSQL),
+            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
         )
         .unwrap();
         assert!(
@@ -256,7 +259,7 @@ fn native_scope_clock_and_negative_generation_evidence_cannot_be_repaired_by_mai
             explain_in(
                 RequestMemoryEvidence { context: &native_context(), observations: &rows.iter().collect::<Vec<_>>() },
                 None,
-                crate::analysis::test_access(&crate::engine_ids::MSSQL)
+                crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL)
             )
             .is_err(),
             "{changed}"

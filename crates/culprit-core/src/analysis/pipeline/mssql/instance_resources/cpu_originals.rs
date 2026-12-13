@@ -28,8 +28,8 @@ pub(super) fn attach(
         positions,
         crate::analysis::instance_resources::explain_cpu_recorded,
         unavailable_cpu_original,
-        crate::message!("view.process_cpu.invalid"),
-        |shown, total| crate::message!("view.process_cpu.limited", shown = shown, total = total),
+        culprit_model::message!("view.process_cpu.invalid"),
+        |shown, total| culprit_model::message!("view.process_cpu.limited", shown = shown, total = total),
     );
     match reports {
         Some(reports) => Some(with_cpu_originals(current, reports, interval)),

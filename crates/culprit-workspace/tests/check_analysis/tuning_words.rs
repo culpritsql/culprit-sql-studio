@@ -3,7 +3,8 @@
 //! locales/en.json.
 
 use crate::check_analysis::pins::{fixture, info, pin, pin_text, run, set};
-use culprit_core::{PlanCacheUse, Platform, QueryFamily, SnapshotDraft as Snapshot};
+use culprit_core::{PlanCacheUse, SnapshotDraft as Snapshot};
+use culprit_model::{platform::Platform, workload::QueryFamily};
 
 fn family(sample: &str, variants: f64, ids: &[&str]) -> QueryFamily {
     QueryFamily {
@@ -242,7 +243,7 @@ fn single_use_plans_say_where_the_setting_is_kept() {
     }
     pin(
         "query_family_plan_cache",
-        &culprit_core::engine_ids::MSSQL,
+        &culprit_portable_roster::engine_ids::MSSQL,
         &all,
         r#"id: query-family:plan-cache · Medium · High · score 28.666666666666664 · share None
 title: Ad hoc plans with one lookup fill 67% of the cache (2.0 GB)
@@ -294,8 +295,9 @@ verify: Re-scan after a day: ad hoc entries with one lookup take a smaller share
 // ── tuning-advice ────────────────────────────────────────────────────────────────────────────────────────────────
 
 use culprit_core::{
-    AutomaticTuningOption, ForcedPlan, PlanNode, QueryHint, RecommendedIndex, TuningAdvice, TuningRecommendation,
+    AutomaticTuningOption, ForcedPlan, QueryHint, RecommendedIndex, TuningAdvice, TuningRecommendation,
 };
+use culprit_model::plan::PlanNode;
 
 fn correction(desired: &str, actual: &str, reason: Option<&str>) -> Vec<AutomaticTuningOption> {
     vec![AutomaticTuningOption {
@@ -349,7 +351,7 @@ fn query_hint_failures_keep_replica_scopes_and_clear_the_observed_replica() {
     for group in ["1", "2"] {
         let finding = hints.iter().find(|finding| finding.id.ends_with(&format!("replica:{group}"))).unwrap();
         assert!(
-            super::granted_fix(&culprit_core::engine_ids::MSSQL, finding)
+            super::granted_fix(&culprit_portable_roster::engine_ids::MSSQL, finding)
                 .unwrap()
                 .contains(&format!("@replica_group_id = {group};"))
         );
@@ -654,7 +656,7 @@ fn forced_plans_are_listed_with_who_forced_them() {
     }
     pin(
         "tuning_advice_forced_plans",
-        &culprit_core::engine_ids::MSSQL,
+        &culprit_portable_roster::engine_ids::MSSQL,
         &all,
         r#"id: tuning-advice:forced-plans · Low · High · score 8.2 · share None
 title: Automatic tuning forced a plan in Query Store
@@ -1173,7 +1175,7 @@ fn a_low_azure_score_gives_way_to_a_heavy_statement() {
     all.extend(advice(&recommended(vec![recommend("support_tickets", &["customer_id", "status"], &[], 3.0)])));
     pin(
         "tuning_advice_heavy_statement",
-        &culprit_core::engine_ids::MSSQL,
+        &culprit_portable_roster::engine_ids::MSSQL,
         &all,
         r#"id: tuning-advice:create-index:shop.support_tickets(customer_id,status) · Low · Medium · score 8.3 · share None
 title: Azure SQL recommends an index on support_tickets (customer_id and status)

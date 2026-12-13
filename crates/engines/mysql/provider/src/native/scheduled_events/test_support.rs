@@ -52,10 +52,10 @@ pub(crate) fn event(name: &str) -> Rec {
         ("time_zone", Value::from("SYSTEM")),
         ("interval_value", Value::from("1")),
         ("interval_field", Value::from("DAY")),
-        ("execute_at", Value::NULL),
+        ("execute_at", Value::Null),
         ("starts", Value::from("2026-11-20T13:00:00.000000")),
-        ("ends", Value::NULL),
-        ("last_started", Value::NULL),
+        ("ends", Value::Null),
+        ("last_started", Value::Null),
         ("created", Value::from("2026-11-20T10:00:00.000000")),
         ("last_altered", Value::from("2026-11-20T10:00:00.000000")),
         ("observed_at", Value::from("2026-11-20T12:00:01.000000Z")),
@@ -99,7 +99,7 @@ pub(crate) fn empty() -> Rec {
             "last_altered",
         ]
         .into_iter()
-        .map(|name| (name, Value::NULL))
+        .map(|name| (name, Value::Null))
         .collect::<Vec<_>>(),
     )
 }

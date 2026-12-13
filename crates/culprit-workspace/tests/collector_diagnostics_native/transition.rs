@@ -1,4 +1,9 @@
 use super::*;
+use culprit_model::{
+    error_detail::{CollectionStop, DeliveryProblem},
+    plan::digest,
+};
+use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue};
 
 #[tokio::test]
 async fn admission_revisions_keep_incident_history_and_do_not_replay_native_collection() {

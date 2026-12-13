@@ -1,10 +1,16 @@
 use crate::telemetry::PERFORMANCE_COUNTER_PROFILE_PROPERTY;
 use crate::telemetry::{
-    CounterNature, CounterRatioKind, CounterRatioSupport, CounterUnit, DATABASE_PERFORMANCE_COUNTER_PROFILE,
-    MSSQL_COMMON_COUNTER_PROFILE, MeasurementValue, NativeCounterRatio, NativeCounterSample, NativeCounterSet,
-    PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE, PERFORMANCE_COUNTER_ROWS_PROPERTY,
+    DATABASE_PERFORMANCE_COUNTER_PROFILE, MSSQL_COMMON_COUNTER_PROFILE, PERFORMANCE_COUNTER_CLOCK_PROPERTY,
+    PERFORMANCE_COUNTER_PROFILE, PERFORMANCE_COUNTER_ROWS_PROPERTY,
 };
 use culprit_model::NativeIdentity;
+use culprit_model::{
+    native_counters::{
+        CounterNature, CounterRatioKind, CounterRatioSupport, CounterUnit, NativeCounterRatio, NativeCounterSample,
+        NativeCounterSet,
+    },
+    runtime_measurement::MeasurementValue,
+};
 pub(super) fn sample() -> NativeCounterSet {
     let object = "SQLServer:Buffer Manager";
     let counters = [
@@ -17,8 +23,8 @@ pub(super) fn sample() -> NativeCounterSet {
         value: MeasurementValue::Integer(value.into()),
         unit: CounterUnit::Count,
         nature,
-        scope: crate::MeasurementScope::Server,
-        reset: crate::ResetMarker::Unknown,
+        scope: culprit_model::MeasurementScope::Server,
+        reset: culprit_model::time::ResetMarker::Unknown,
         native_object: object.into(),
         native_name: name.into(),
         native_instance: None,
@@ -28,7 +34,7 @@ pub(super) fn sample() -> NativeCounterSet {
     NativeCounterSet {
         identity: NativeIdentity::new("sys.dm_os_performance_counters")
             .qualified("native_object", "sys.dm_os_performance_counters"),
-        scope: crate::MeasurementScope::Server,
+        scope: culprit_model::MeasurementScope::Server,
         counters,
         ratio_gaps: vec![],
         ratios: vec![NativeCounterRatio {
@@ -93,7 +99,7 @@ fn same_read_base_scope_clock_and_native_type_are_independent_requirements() {
         match field {
             "object" => changed.counters[1].native_object = "other:Buffer Manager".into(),
             "instance" => changed.counters[1].native_instance = Some("other".into()),
-            "scope" => changed.counters[1].scope = crate::MeasurementScope::Database,
+            "scope" => changed.counters[1].scope = culprit_model::MeasurementScope::Database,
             "clock" => changed.ratios[0].observed_at = None,
             "type" => {
                 changed.counters[1].native_type = Some("65792".into());

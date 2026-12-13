@@ -1,10 +1,10 @@
 use crate::analysis::views::jobs::executions::{JobsReadDescriptor, reference};
 use crate::analysis::views::jobs::invalid;
 use crate::{
-    JobAcquisitionReference, JobEntry, JobEntryKind, JobExecution, JobExecutionDiagnostics, JobExecutionIdentity,
-    JobExecutionPlacement, JobExecutionProjection, JobExecutionTime, JobsReport, MAX_JOB_EXECUTION_ENTRIES,
-    telemetry::*,
+    JobEntry, JobEntryKind, JobExecution, JobExecutionDiagnostics, JobExecutionIdentity, JobExecutionProjection,
+    JobExecutionTime, JobsReport, telemetry::*,
 };
+use culprit_model::reports::jobs::{JobAcquisitionReference, JobExecutionPlacement, MAX_JOB_EXECUTION_ENTRIES};
 use culprit_model::{Result, locate_error};
 
 pub(crate) mod executions;
@@ -43,8 +43,8 @@ impl crate::analysis::views::jobs::NativeSchedule for TimescaleJobsSnapshot {
         read_complete: bool,
         maximum: usize,
         executions: JobExecutionProjection,
-        engine: crate::EngineAccess,
-        _roster: &crate::Roster,
+        engine: culprit_model::engine_access::EngineAccess,
+        _roster: &culprit_model::Roster,
     ) -> Result<JobsReport> {
         explain_bounded(self, read_complete, maximum, executions, engine)
     }
@@ -55,7 +55,7 @@ pub(crate) fn explain_bounded(
     read_complete: bool,
     max_entries: usize,
     executions: JobExecutionProjection,
-    engine: crate::EngineAccess,
+    engine: culprit_model::engine_access::EngineAccess,
 ) -> Result<JobsReport> {
     engine.require_owner(snapshot.context.target.engine())?;
     let view =

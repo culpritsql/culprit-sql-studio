@@ -90,16 +90,16 @@ impl NativeEngineSpec for Sqlite {
     fn bind_scan_checks<'a>(
         &self,
         snapshot: &'a crate::SnapshotDraft,
-    ) -> crate::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
+    ) -> culprit_model::error::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
         Ok(vec![LOGGED_ERRORS_CHECK.for_snapshot(snapshot)?, WAL_CHECK.for_snapshot(snapshot)?])
     }
 
     fn configuration_check<'s>(
         &self,
         _snapshot: &'s crate::SnapshotDraft,
-        _access: crate::EngineAccess,
-        _plans: crate::CheckPlans<'_>,
-    ) -> crate::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
+        _access: culprit_model::engine_access::EngineAccess,
+        _plans: culprit_model::engine_access::CheckPlans<'_>,
+    ) -> culprit_model::error::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
         Ok(Some(Box::new(culprit_sqlite_knowledge::checks::ConfigDiagnosis)))
     }
 
@@ -108,7 +108,7 @@ impl NativeEngineSpec for Sqlite {
             && culprit_sqlite_knowledge::file::FilePragma::ALL.iter().any(|pragma| pragma.name() == name)
     }
 
-    fn record_profile(&self) -> Option<&'static super::Profile> {
+    fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
         Some(&culprit_sqlite_portable::PROFILE)
     }
 
@@ -158,14 +158,17 @@ impl NativeEngineSpec for Sqlite {
 
     fn compare_engine_observations(&self, previous: &crate::SnapshotDraft, current: &mut crate::SnapshotDraft) {
         if let Some(health) = crate::facts::sqlite::file_health_mut(current) {
-            health.record_baseline(crate::facts::sqlite::file_health(previous), crate::ScanReference::from(previous));
+            health.record_baseline(
+                crate::facts::sqlite::file_health(previous),
+                culprit_model::identity::ScanReference::from(previous),
+            );
         }
     }
 
     fn snapshot_baseline_reference<'a>(
         &self,
         snapshot: &'a crate::SnapshotDraft,
-    ) -> Option<&'a crate::operations::CounterReading> {
+    ) -> Option<&'a culprit_model::measurement::CounterReading> {
         crate::facts::sqlite::file_health(snapshot).and_then(|s| s.before.as_ref())
     }
 

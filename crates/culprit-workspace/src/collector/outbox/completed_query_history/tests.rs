@@ -2,7 +2,9 @@ use super::*;
 use crate::capture_fixtures::page_server_reads::page_server_read_evidence_cases;
 use crate::collector::analytical::test_support::LocalCaptureFixture;
 use crate::collector::outbox::CompletedCaptureLookup;
+use culprit_model::error_detail::{CollectionStop, DeliveryProblem, OutboxProblem};
 use culprit_model::{ErrorDetail, limits::OperationGuard};
+use culprit_protocol::{CollectionStatus, OutboxCaptureState, SourceShutdown, TelemetryStream};
 use std::time::Duration;
 
 async fn fixture(case: &str) -> LocalCaptureFixture {

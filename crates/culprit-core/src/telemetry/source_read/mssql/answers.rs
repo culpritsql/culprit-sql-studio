@@ -2,10 +2,10 @@ use super::{
     CurrentExecutionProfileAnswer, MssqlPrerequisite, MssqlQuestion, OutputGrantRetentionAnswer,
     QueryCompilationAnswer, RelationalInputAnswer, TemporaryResourceAnswer, WorkerStarvationAnswer,
 };
-use crate::Result;
 use crate::telemetry::source_read::answer::SourceReadOriginals;
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{DiagnosticEpisode, SourceReadFocus, SourceReadPrerequisite};
+use culprit_model::error::Result;
 use culprit_model::i18n::Message;
 
 native_answers!(MssqlAnswer, MssqlQuestion,
@@ -97,7 +97,7 @@ impl DiagnosticEpisode {
                 self.complete_source_read(originals.intent, originals.source, originals.capture)
             }
             MssqlQuestion::CompilationHistory | MssqlQuestion::HyperscaleLogComponents => {
-                Err(crate::locate_error!(invalid()))
+                Err(culprit_model::locate_error!(invalid()))
             }
         }
     }

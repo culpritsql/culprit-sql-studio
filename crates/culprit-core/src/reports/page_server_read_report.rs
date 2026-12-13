@@ -1,13 +1,15 @@
 //! Explanations retain the original runtime/plan identity. Remote read statistics establish no current owner.
 use crate::{
-    SourceState,
     collected_analysis::CollectedEvidenceContext,
     query_store_statement_report::{QueryStoreDefinitionRead, QueryStoreStatementExplanation},
-    telemetry::{
-        CapturedReadRef, CapturedRecordReference, NativeIdentity, NativeMeasurementKey, NativePlanIdentity,
-        PageServerReadAvailability, ReferenceCoverage,
-    },
+    telemetry::{CapturedReadRef, CapturedRecordReference, PageServerReadAvailability},
 };
+use culprit_model::{
+    coverage::SourceState,
+    identity::{NativeIdentity, NativePlanIdentity},
+    runtime_measurement::NativeMeasurementKey,
+};
+use culprit_protocol::ReferenceCoverage;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -17,7 +19,7 @@ pub use culprit_mssql::query_store::page_server_reads::report::PageServerReadExp
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum PageServerReadEntryIdentity {
     RuntimeFragment {
         reference: Box<CapturedRecordReference>,
@@ -35,7 +37,7 @@ pub enum PageServerReadEntryIdentity {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct PageServerReadEntry {
     pub identity: PageServerReadEntryIdentity,
     pub executions: String,
@@ -48,7 +50,7 @@ pub struct PageServerReadEntry {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct PageServerReadReport {
     pub source: String,
     /// Original source capability, distinct from whether any selected execution rows exist.

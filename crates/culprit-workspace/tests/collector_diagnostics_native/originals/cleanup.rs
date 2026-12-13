@@ -1,7 +1,12 @@
 use super::*;
-use culprit_core::{CleanupHolder, TransactionActivity};
 use culprit_model::DatabaseIdentity;
 use culprit_model::MeasurementScope;
+use culprit_model::resources::{CleanupHolder, TransactionActivity};
+use culprit_model::{
+    NativeActivityIdentity, coverage::StateSourceCoverage, identity::NativeIdentity, plan::PayloadUnavailable,
+    resources::CLEANUP_ATTENTION_AGE_SECONDS, time::SourceContinuity,
+};
+use culprit_protocol::{CollectionTarget, DiagnosticLifecycle, SourcePartition};
 
 const OBSERVED: &str = "2020-01-01T12:00:00.5Z";
 const NATIVE: [&str; 3] = ["pg_replication_slots", "pg_stat_activity", "pg_prepared_xacts"];
@@ -67,7 +72,7 @@ fn frame(holders: Vec<RetentionObservation>, primary: bool) -> (CollectionDescri
         CollectionDescription {
             source: "postgres-cleanup".into(),
             target: CollectionTarget::Database(DatabaseIdentity::server(
-                culprit_core::engine_ids::POSTGRES,
+                culprit_portable_roster::engine_ids::POSTGRES,
                 "shop",
                 "route.invalid",
                 5432,

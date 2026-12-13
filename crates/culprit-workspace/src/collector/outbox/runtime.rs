@@ -1,4 +1,5 @@
 //! Outbox transactions retain file ownership on a blocking worker while async source cancellation remains runnable.
+
 use super::{Files, OutboxQuarantines, Reservation, extensions, problem};
 use crate::collector::{
     blocking_state::{BlockingAccess, BlockingState},
@@ -7,7 +8,12 @@ use crate::collector::{
 use culprit_core::telemetry::*;
 use culprit_model::Result;
 use culprit_model::locate_error;
+use culprit_model::{CaptureIdentity, error_detail::OutboxProblem};
 use culprit_protocol::{ArchiveCandidate, ArchiveOutbox, ArchivePage, SourceShutdown};
+use culprit_protocol::{
+    CapturedRange, OutboxLimits, OutboxRecovery, OutboxReplay, SourceWorkState,
+    collector_fleet::DiagnosticAttemptReceipt,
+};
 use std::{path::Path, sync::Arc};
 
 pub struct Outbox {

@@ -1,13 +1,18 @@
 use super::{CompilationEvidence, CompilationReport, MssqlQueryCompilation, Result, SourceOutcome};
-use crate::{CompilationMemory, ResetMarker, SourceState, telemetry::*};
 use culprit_model::t;
+use culprit_model::{coverage::SourceState, resources::CompilationMemory, time::ResetMarker};
+use culprit_model::{
+    identity::NativeQueryIdentity,
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    workload::StatementOrigin,
+};
 
 pub(crate) fn explain_native(
     observations: &[&crate::Observation],
     source: Option<&SourceOutcome>,
 ) -> Result<CompilationReport> {
     super::explain(CompilationEvidence {
-        engine: crate::analysis::test_access(&crate::engine_ids::MSSQL),
+        engine: crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
         context: None,
         observations,
         source,
@@ -158,7 +163,7 @@ fn empty_unavailable_partial_and_unknown_sources_never_become_healthy_compilatio
         let source = SourceOutcome {
             source: culprit_model::SourceId::parse(row.source.as_ref()).unwrap(),
             state,
-            reason: Some(crate::LocalizedText::raw("qualification")),
+            reason: Some(culprit_model::LocalizedText::raw("qualification")),
         };
         let report = explain_native(&[], Some(&source)).unwrap();
         assert_eq!(report.source_state, Some(state));

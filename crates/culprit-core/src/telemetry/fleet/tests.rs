@@ -1,7 +1,8 @@
 use super::{
-    ActivityPolicy, CollectionBudget, CollectionSubject, FleetInventory, FleetSchedule, FleetTarget,
-    MAX_HISTORY_LOOKBACK_SECONDS, NativeIdentity, ScheduledCollection, SharedResourceIdentity, SharedResourceKind,
+    ActivityPolicy, CollectionBudget, CollectionSubject, FleetInventory, FleetSchedule, FleetTarget, NativeIdentity,
+    ScheduledCollection, SharedResourceIdentity, SharedResourceKind,
 };
+use culprit_protocol::collector_fleet::MAX_HISTORY_LOOKBACK_SECONDS;
 
 fn schedule() -> FleetSchedule {
     FleetSchedule {
@@ -15,7 +16,7 @@ fn schedule() -> FleetSchedule {
 fn target(connection: &str, shard: &str, group: &str) -> FleetTarget {
     FleetTarget {
         id: connection.into(),
-        subject: crate::telemetry::CollectionSubject::Database,
+        subject: culprit_protocol::CollectionSubject::Database,
         connection: connection.into(),
         shard: shard.into(),
         admission_group: group.into(),
@@ -26,7 +27,7 @@ fn pool_owner(connection: &str, shard: &str, group: &str) -> FleetTarget {
     let mut shared = target(connection, shard, group);
     shared.subject = CollectionSubject::Shared {
         resource: SharedResourceIdentity {
-            engine: crate::engine_ids::MSSQL,
+            engine: culprit_portable_roster::engine_ids::MSSQL,
             kind: SharedResourceKind::Pool,
             namespace: NativeIdentity::new("logical-server"),
             native: NativeIdentity::new("pool"),

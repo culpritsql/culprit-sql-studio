@@ -1,5 +1,15 @@
 //! Persisted synthetic stages exercise journal ownership, never source permission or production cost qualification.
+
 use super::*;
+use culprit_model::{
+    error_detail::DeliveryProblem,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    plan::digest,
+};
+use culprit_protocol::{
+    CollectionBudget, CollectionTarget, DiagnosticEvidenceRef, MAX_DIAGNOSTIC_EPISODES, SourcePartition,
+    collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
+};
 const MAX_FOCUSED_STAGES_PER_EPISODE: usize = NativeSchedule::MAX_FOCUSED_STAGES_PER_EPISODE;
 use culprit_model::MeasurementScope;
 

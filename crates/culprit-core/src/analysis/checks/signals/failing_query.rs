@@ -1,7 +1,8 @@
 //! Bind native error classifications and advice to admitted application statements.
 
 use super::{Category, CheckInfo, Finding, log_lock_waits, query_handle_of, t};
-use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
+use crate::analysis::evidence::Requirement as Evidence;
+use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::failing_query::FailureDiagnosis;
 
@@ -9,7 +10,7 @@ const ID: &str = "failing-query";
 
 pub fn failing_query_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: crate::CheckId::parse(ID).expect("declared check ID"),
+        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.failing_query.info.title"),
         category: Category::Queries,
         engines: engines.where_supported(|s| s.failing_query),
@@ -24,7 +25,7 @@ check!(
     evidence = &[Evidence::Query(QueryMeasure::Failures)],
 );
 
-pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &crate::SnapshotBase) -> FailureDiagnosis {
+pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &culprit_model::SnapshotBase) -> FailureDiagnosis {
     let snapshot = source.wire();
     let profile = source.engine().spec();
     let queries = crate::analysis::portable::application_query_positions(source)
@@ -45,6 +46,6 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &crate::SnapshotBa
     )
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
 }

@@ -1,7 +1,11 @@
 use std::process::Stdio;
 
-use culprit_core::{Error, ErrorCode, Result, SshConfig, t};
+use culprit_model::{
+    error::{Error, ErrorCode, Result},
+    t,
+};
 use culprit_process::Command;
+use culprit_protocol::connection::SshConfig;
 
 use super::config::Target;
 use crate::program;

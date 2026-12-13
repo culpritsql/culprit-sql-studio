@@ -1,7 +1,7 @@
 use super::*;
+use crate::rows::Value;
 use crate::{read::test_support::Read, rows::Rec};
 use culprit_model::{Error, ErrorCode};
-use mysql_async::Value;
 use test_support::*;
 
 async fn live(io: &mut Read) -> Result<MysqlProgress> {
@@ -114,8 +114,8 @@ async fn absent_and_hidden_processlist_rows_are_unknown_while_only_observed_slee
         (
             vec![session_point(&[
                 ("command", "Sleep".into()),
-                ("sql_text", Value::NULL),
-                ("sql_text_bytes", Value::NULL),
+                ("sql_text", Value::Null),
+                ("sql_text_bytes", Value::Null),
             ])],
             Some(false),
         ),

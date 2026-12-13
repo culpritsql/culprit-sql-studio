@@ -1,5 +1,7 @@
 //! Controlled native-shaped points through the same common view; no native cost or current-owner claim.
+
 use culprit_core::telemetry::*;
+use culprit_model::error_detail::DeliveryProblem;
 use culprit_workspace::capture_fixtures::instance_resources::InstanceResourceCase;
 use culprit_workspace::capture_fixtures::instance_resources::ProcessCpuCase;
 use culprit_workspace::capture_fixtures::instance_resources::instance_resource_cpu_evidence;
@@ -9,7 +11,7 @@ use culprit_workspace::capture_fixtures::instance_resources::schedulers::instanc
 use std::{collections::BTreeMap, path::PathBuf};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    culprit_core::i18n::scope("en", generate)
+    culprit_model::i18n::scope("en", generate)
 }
 fn generate() -> Result<(), Box<dyn std::error::Error>> {
     let mut cases: BTreeMap<String, serde_json::Value> = BTreeMap::new();
@@ -29,7 +31,7 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
                 let TelemetryRecord::Operational(row) = row else { return Err(DeliveryProblem::Integrity.error()) };
                 Ok(row)
             })
-            .collect::<culprit_core::Result<Vec<_>>>()?;
+            .collect::<culprit_model::error::Result<Vec<_>>>()?;
         let read = culprit_core::telemetry::instance_resource_read(&source, &rows, true)?;
         let report = culprit_core::analysis::instance_resources::explain(&read)?;
         cases.insert(name.into(), serde_json::json!({"read":read,"report":report}));
@@ -48,7 +50,7 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
                 TelemetryRecord::Operational(row) => Ok(row),
                 _ => Err(DeliveryProblem::Integrity.error()),
             })
-            .collect::<culprit_core::Result<Vec<_>>>()?;
+            .collect::<culprit_model::error::Result<Vec<_>>>()?;
         let read = culprit_core::telemetry::instance_resource_read(&source, &rows, true)?;
         let report = culprit_core::analysis::instance_resources::explain_source(&source, &rows, true)?;
         cases.insert(name.into(), serde_json::json!({"read":read,"report":report}));
@@ -74,7 +76,7 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
                 TelemetryRecord::Operational(row) => Ok(row),
                 _ => Err(DeliveryProblem::Integrity.error()),
             })
-            .collect::<culprit_core::Result<Vec<_>>>()?;
+            .collect::<culprit_model::error::Result<Vec<_>>>()?;
         let read = culprit_core::telemetry::instance_resource_read(&source, &rows, true)?;
         let report = culprit_core::analysis::instance_resources::explain_source(&source, &rows, true)?;
         cases.insert(name.into(), serde_json::json!({"read":read,"report":report}));
@@ -96,7 +98,7 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
                 TelemetryRecord::Operational(row) => Ok(row),
                 _ => Err(DeliveryProblem::Integrity.error()),
             })
-            .collect::<culprit_core::Result<Vec<_>>>()?;
+            .collect::<culprit_model::error::Result<Vec<_>>>()?;
         let report = culprit_core::analysis::instance_resources::explain_source(&source, &rows, true)?;
         cases.insert(name.into(), serde_json::json!({"source":source,"report":report}));
     }

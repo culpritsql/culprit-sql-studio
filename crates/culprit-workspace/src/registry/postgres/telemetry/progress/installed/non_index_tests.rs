@@ -1,4 +1,6 @@
 use super::{test_support::*, *};
+use culprit_model::{error_detail::CollectionStop, identity::FocusedRequestMembership};
+use culprit_protocol::CollectionBudget;
 
 fn maintenance_point(snapshot: &MaintenanceProgressSnapshot) -> &PostgresMaintenanceProgressObservation {
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(

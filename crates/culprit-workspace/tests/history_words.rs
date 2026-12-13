@@ -5,9 +5,11 @@
 
 use culprit_core::analysis::history;
 use culprit_core::analysis::history_diff::diff_in;
-use culprit_core::{
-    Capability, ChangeEvent, ConstraintIssue, ConstraintKind, EngineAccess, ForeignKey, Report, Setting,
-    SnapshotDraft as Snapshot,
+use culprit_core::{ChangeEvent, Report, SnapshotDraft as Snapshot};
+use culprit_model::{
+    Capability,
+    catalog::{ConstraintIssue, ConstraintKind, ForeignKey, Setting},
+    engine_access::EngineAccess,
 };
 
 use crate::export_words::pin;
@@ -29,7 +31,7 @@ fn said(events: &[ChangeEvent]) -> String {
                 e.action,
                 e.after.as_deref().unwrap_or("-"),
                 e.title,
-                e.detail.as_ref().map(culprit_core::LocalizedText::text).unwrap_or("-")
+                e.detail.as_ref().map(culprit_model::LocalizedText::text).unwrap_or("-")
             )
         })
         .collect::<Vec<_>>()
@@ -141,7 +143,7 @@ fn pair() -> (Snapshot, Snapshot) {
 #[test]
 fn every_change_between_two_scans_says_what_it_said() {
     let (before, after) = pair();
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     let access = EngineAccess::admitted(roster.require(&after.server.engine).unwrap());
     let mut out = vec![said(&diff_in(Some(&before), &after, Vec::new(), access))];
     // The first scan: the server started, and statistics dated since.
@@ -193,7 +195,7 @@ fn counters_that_started_over_say_what_they_said() {
     let mut reset = after.clone();
     let w = reset.workload.as_mut().unwrap();
     w.window_start = Some("2026-10-11T07:00:00Z".into());
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     let access = EngineAccess::admitted(roster.require(&after.server.engine).unwrap());
     let out = [
         said(&diff_in(Some(&before), &all, Vec::new(), access)),
@@ -216,7 +218,7 @@ fn a_replicas_usage_counters_say_why_they_are_set_aside() {
         out.push(format!(
             "reason: {}\nfix: {}",
             missing.reason,
-            missing.fix.as_ref().map(culprit_core::LocalizedText::text).unwrap_or("-")
+            missing.fix.as_ref().map(culprit_model::LocalizedText::text).unwrap_or("-")
         ));
     }
     pin("history-replica", &out.join("\n"));

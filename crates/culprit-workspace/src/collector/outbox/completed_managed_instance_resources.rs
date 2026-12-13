@@ -1,11 +1,14 @@
 //! The existing canonical worker authenticates one selected `TelemetryStream::ResourceSamples` capture and its saved connection.
+
 use super::{
     OutboxDelivery,
     completed_capture::{CaptureLookup, CaptureRoute, CompletedCapture, CompletedCaptureBudget, CompletedCaptureRead},
 };
 use culprit_core::telemetry::*;
+use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_model::{Result, limits::OperationHandle};
+use culprit_protocol::{DiagnosticCaptureRef, collector_fleet::DiagnosticAttemptReceipt};
 use culprit_read::cancellation::CollectionCancellation;
 #[derive(Debug)]
 pub struct CompletedResourceSamples {

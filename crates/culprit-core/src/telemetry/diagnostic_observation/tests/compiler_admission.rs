@@ -6,9 +6,10 @@ use super::{
 };
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
-    ActivityCompilationAdmissionFocusResult, ActivityRequestFocus, ActivityWaitClass, CompilationAdmissionMembership,
+    ActivityCompilationAdmissionFocusResult, ActivityRequestFocus, CompilationAdmissionMembership,
     CompilerWaiterObservation, DiagnosticCompilerRow, DiagnosticReport, analyze_diagnostic_compilation_admission,
 };
+use culprit_protocol::ActivityWaitClass;
 
 fn baseline() -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>) {
     let mut row = actor();

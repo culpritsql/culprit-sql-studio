@@ -7,11 +7,12 @@ use super::{
 use crate::telemetry::PostgresQuestion;
 use crate::telemetry::source_read::{ObservationOrdinal, invalid};
 use crate::telemetry::{
-    ActivityRequestFocus, BlockingRequestState, DiagnosticLifecycle, LocalResourceReadScope,
-    POSTGRES_TRANSACTION_METADATA_SOURCE, SourceReadAnswer, SourceReadExecutionScope, SourceReadStageState,
-    SourceReadStages, TelemetryRecord, TransactionMetadataWait, transaction_metadata_fits_source,
+    ActivityRequestFocus, POSTGRES_TRANSACTION_METADATA_SOURCE, SourceReadAnswer, SourceReadExecutionScope,
+    SourceReadStageState, SourceReadStages, TelemetryRecord, TransactionMetadataWait, transaction_metadata_fits_source,
 };
+use culprit_model::identity::BlockingRequestState;
 use culprit_model::{ActivityKey, NativeIdentity, ObservationBounds};
+use culprit_protocol::{DiagnosticLifecycle, LocalResourceReadScope};
 use culprit_protocol::{NativeReadContext, NativeRecordIdentity, TelemetryStream};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -19,7 +20,7 @@ use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct TransactionMetadataContinuation {
     /// Exact first selected native point. Its body is authenticated separately before a new native admission.
     pub previous: DiagnosticEvidenceRef,
@@ -33,7 +34,7 @@ impl TransactionMetadataContinuation {
             && matches!(&self.previous.native_key, NativeRecordIdentity::Operational { source, .. }
                 if source == POSTGRES_TRANSACTION_METADATA_SOURCE)
             && self.request.is_valid()
-            && self.request.target.engine() == crate::engine_ids::POSTGRES
+            && self.request.target.engine() == culprit_portable_roster::engine_ids::POSTGRES
             && self.request.database_writable.is_some()
             && self.previous.capture != self.request.parent.capture
             && self.request.original.wait.as_ref().and_then(|wait| wait.class) == Some(self.mechanism.class())
@@ -53,7 +54,10 @@ impl TransactionMetadataContinuation {
             && first.observation.as_ref() == Some(&self.previous)
             && first.mechanism == self.mechanism
             && first.request_end == Some(BlockingRequestState::SameStatement)
-            && matches!(first.source_state, crate::SourceState::Collected | crate::SourceState::Partial)
+            && matches!(
+                first.source_state,
+                culprit_model::coverage::SourceState::Collected | culprit_model::coverage::SourceState::Partial
+            )
             && LocalResourceReadScope::from_context(&first.result_context)
                 .is_ok_and(|scope| scope.matches_context(&self.request_context()))
             && ObservationBounds::new(&first.result_context.observed_until, &self.request.original_observed_at)
@@ -134,7 +138,7 @@ impl SourceReadFocus {
         row: &ExportedRecord,
     ) -> Result<Option<Self>> {
         if !episode.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         if episode.lifecycle != DiagnosticLifecycle::Active
             || episode
@@ -187,7 +191,7 @@ impl SourceReadFocus {
             ),
         };
         if !focus.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         Ok(Some(focus))
     }

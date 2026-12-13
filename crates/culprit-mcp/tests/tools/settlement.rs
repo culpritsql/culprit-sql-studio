@@ -1,6 +1,14 @@
 //! Exercise cancellation on both sides of durable report writes and approved reads through the public MCP entry point.
+
 use super::*;
-use culprit_core::{Error, ErrorCode};
+use culprit_model::error::{Error, ErrorCode};
+use culprit_model::{
+    AuthKind, ServerInfo,
+    error::Result,
+    interactive::{ExplainMode, ResultSet},
+    snapshot_options::SnapshotOptions,
+};
+use culprit_portable_roster::BuiltinPlan as Plan;
 use tokio::sync::Notify;
 
 struct PausedAnalysis {
@@ -10,12 +18,12 @@ struct PausedAnalysis {
 }
 
 impl culprit_core::Check for PausedAnalysis {
-    fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> culprit_core::CheckInfo {
-        culprit_core::CheckInfo {
-            id: culprit_core::CheckId::parse("test.report-settlement").expect("declared check ID"),
+    fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
+        culprit_model::finding::CheckInfo {
+            id: culprit_model::CheckId::parse("test.report-settlement").expect("declared check ID"),
             title: "test".into(),
-            category: culprit_core::Category::Queries,
-            engines: vec![culprit_core::engine_ids::MSSQL],
+            category: culprit_model::finding::Category::Queries,
+            engines: vec![culprit_portable_roster::engine_ids::MSSQL],
             requires: vec![],
             description: String::new(),
         }
@@ -24,8 +32,8 @@ impl culprit_core::Check for PausedAnalysis {
     fn run_in(
         &self,
         snapshot: &culprit_core::SnapshotDraft,
-        _engine: culprit_core::EngineAccess,
-        _plans: culprit_core::CheckPlans<'_>,
+        _engine: culprit_model::engine_access::EngineAccess,
+        _plans: culprit_model::engine_access::CheckPlans<'_>,
     ) -> Vec<culprit_core::Finding> {
         if snapshot.id != self.original {
             self.entered.notify_one();
@@ -187,8 +195,8 @@ impl ReadSteps {
 
 #[async_trait]
 impl Provider for PausedRead {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
-        culprit_portable_roster::builtin_roster().require(&(culprit_core::engine_ids::MSSQL)).unwrap()
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::MSSQL)).unwrap()
     }
     async fn probe(&self) -> Result<ServerInfo> {
         self.replay.probe().await
@@ -211,7 +219,7 @@ impl Provider for PausedRead {
         self.entered.notify_one();
         self.release.notified().await;
         if self.refuse {
-            return Err(Error::database(ErrorCode::QueryFailed, culprit_core::error::DatabaseFailure::Other, None)
+            return Err(Error::database(ErrorCode::QueryFailed, culprit_model::error::DatabaseFailure::Other, None)
                 .attach_native_detail(PRIVATE_READ_ERROR.into()));
         }
         let mut result = self.replay.run(sql, rows).await?;
@@ -341,7 +349,7 @@ async fn assert_approved_read_settlement(loss: Option<QueryGrantLoss>, provider_
                     .add(culprit_workspace::NewConnection {
                         name: alias.into(),
                         input: "mssql://reader@replacement.invalid/orders".into(),
-                        auth: Some(culprit_core::AuthKind::PASSWORD),
+                        auth: Some(culprit_model::AuthKind::PASSWORD),
                         ..Default::default()
                     })
                     .unwrap();
@@ -495,8 +503,8 @@ async fn approved_read_hides_a_real_outer_timeout_after_a_query_downgrade() {
         } else {
             assert!(reply.0);
             assert_eq!(reply.1["error"]["code"], "timeout");
-            assert_eq!(reply.1["error"]["message"], culprit_core::t!("mcp.error.timeout"));
-            assert_eq!(reply.1["error"]["hint"], culprit_core::t!("mcp.error.timeout_hint"));
+            assert_eq!(reply.1["error"]["message"], culprit_model::t!("mcp.error.timeout"));
+            assert_eq!(reply.1["error"]["hint"], culprit_model::t!("mcp.error.timeout_hint"));
         }
     }
 
@@ -516,7 +524,7 @@ fn round_four_once_polled_request_is_owned_before_spawn() {
     drop(runtime);
     let rows = f.ws.audit_log(2).unwrap();
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].message, Some(culprit_core::telemetry::CollectionStop::Cancelled.error().message));
+    assert_eq!(rows[0].message, Some(culprit_model::error_detail::CollectionStop::Cancelled.error().message));
     assert!(rows[0].connection.is_none());
     assert!(f.ws.timeline().marks("replay-demo").unwrap().is_empty());
 }
@@ -557,7 +565,7 @@ fn round_four_shutdown_settles_the_published_approval() {
             Some(if obstruct {
                 "The operation was interrupted. A pending approval may remain.".into()
             } else {
-                culprit_core::telemetry::CollectionStop::Cancelled.error().message
+                culprit_model::error_detail::CollectionStop::Cancelled.error().message
             })
         );
     }
@@ -611,11 +619,11 @@ impl culprit_cloud::MetricsProvider for Metrics {
     async fn resolve(&self, _: &culprit_cloud::CloudConnection) -> Result<Value> {
         Ok(Value::Null)
     }
-    async fn read(&self, _: &Value, start: f64, end: f64) -> Result<culprit_core::CloudSignals> {
+    async fn read(&self, _: &Value, start: f64, end: f64) -> Result<culprit_model::cloud::CloudSignals> {
         self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let iso = |t: f64| chrono::DateTime::from_timestamp(t as i64, 0).unwrap().to_rfc3339();
-        Ok(culprit_core::CloudSignals {
-            provider: culprit_core::cloud::CloudProvider::Azure,
+        Ok(culprit_model::cloud::CloudSignals {
+            provider: culprit_model::cloud::CloudProvider::Azure,
             service: self.service.clone(),
             resource: "fixture".into(),
             tier: None,
@@ -781,7 +789,7 @@ async fn round_four_scans_record_new_sqlite_query_log_links_even_when_collection
         f.ws.connections()
             .add(NewConnection {
                 name: connection.into(),
-                engine: Some(culprit_core::engine_ids::SQLITE),
+                engine: Some(culprit_portable_roster::engine_ids::SQLITE),
                 input: database.display().to_string().into(),
                 auth: Some(AuthKind::NONE),
                 ..Default::default()

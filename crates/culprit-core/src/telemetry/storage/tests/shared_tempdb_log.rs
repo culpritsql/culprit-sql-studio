@@ -3,13 +3,14 @@ use super::{
     SharedResourceIdentity, SharedResourceKind, SourceObservation, SourcePartition, SpaceAllocation,
     StateSourceCoverage, StoragePopulation, StorageRead, TelemetryRecord, rows, snapshot_source,
 };
-use crate::FileScope;
 use crate::telemetry::SpaceAllocationKind;
-use crate::telemetry::{OperationalSpace, OperationalSpaceExt, digest};
+use crate::telemetry::{OperationalSpace, OperationalSpaceExt};
+use culprit_model::plan::digest;
+use culprit_model::resources::FileScope;
 
 fn source() -> CollectionDescription {
     let owner = SharedResourceIdentity {
-        engine: crate::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("native-machine").qualified("kind", "sql-server-network-machine"),
         native: NativeIdentity::new("native-instance").qualified("kind", "sql-server-instance"),
@@ -97,7 +98,7 @@ fn database_routes_unknown_epochs_and_other_shared_kinds_never_acquire_tempdb_lo
                 match change {
                     "pool" => owner.kind = SharedResourceKind::Pool,
                     "node" => owner.kind = SharedResourceKind::Node,
-                    _ => owner.engine = crate::engine_ids::POSTGRES,
+                    _ => owner.engine = culprit_portable_roster::engine_ids::POSTGRES,
                 }
                 let SourcePartition::InstanceLocal { member, .. } = &mut source.partition else { unreachable!() };
                 *member = Some(owner.clone());

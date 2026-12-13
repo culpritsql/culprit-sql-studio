@@ -1,19 +1,20 @@
 //! A result-output request can ask about its reservation; the answer never identifies a slow client or network cause.
 use super::{MssqlAnswer, MssqlPrerequisite, TelemetryRecord};
-use crate::Result;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::MssqlQuestion;
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
     ActivityRequestFocus, CollectionDescription, DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent,
-    DiagnosticSignal, ExecutionGrantObservation, ExportedRecord, LocalResourceReadScope,
-    MAX_REQUEST_MEMORY_OBSERVATIONS, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadAnswer,
-    SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState,
-    WaitMechanism,
+    DiagnosticSignal, ExecutionGrantObservation, ExportedRecord, MAX_REQUEST_MEMORY_OBSERVATIONS,
+    SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadAnswer, SourceReadExecutionScope,
+    SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState,
 };
 use culprit_model::ObservationBounds;
+use culprit_model::error::Result;
 use culprit_model::i18n::ReportText;
+use culprit_model::waits::WaitMechanism;
 use culprit_mssql::request_work::memory::focus::GrantPoint;
+use culprit_protocol::LocalResourceReadScope;
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, TelemetryStream};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -22,13 +23,13 @@ use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct OutputGrantRetentionAnswer {
     pub basis: DiagnosticEvidenceRef,
     pub basis_context: NativeReadContext,
     pub result: DiagnosticCaptureRef,
     pub result_context: NativeReadContext,
-    pub source_state: crate::SourceState,
+    pub source_state: culprit_model::coverage::SourceState,
     /// Exact matched native reservation, not a claim that an output wait was still present or caused a peer's wait.
     #[serde(deserialize_with = "Option::deserialize")]
     pub subject: Option<DiagnosticEvidenceRef>,
@@ -58,7 +59,7 @@ impl SourceReadFocus {
         row: &ExportedRecord,
     ) -> Result<Option<Self>> {
         if !episode.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         if episode.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention)).is_some()
             || !matches!(&episode.signal, DiagnosticSignal::ClientResultOutput { statement_identity: Some(_), .. })
@@ -71,7 +72,7 @@ impl SourceReadFocus {
             || reference.batch_id != row.batch_id
             || reference.payload_sha256 != row.payload_sha256()?
         {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         let Some(request) = episode.original_request_focus(source, original, reference)? else { return Ok(None) };
         if !request.is_output_memory_focus() {
@@ -86,7 +87,7 @@ impl SourceReadFocus {
             }),
         };
         if !focus.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         Ok(Some(focus))
     }
@@ -100,14 +101,14 @@ impl OutputGrantRetentionAnswer {
         capture: &DiagnosticCaptureRef,
         rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
     ) -> Result<Self> {
-        let request = focus.output_request().ok_or_else(|| crate::locate_error!(invalid()))?;
+        let request = focus.output_request().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         let SourceObservation::Snapshot {
             snapshot,
             header: Some(SnapshotCaptureHeader::SourceRead(header)),
             scope: Some(_),
         } = &source.observation
         else {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         };
         let scope = SourceReadExecutionScope::from_context(focus.question, &header.execution)?;
         if !focus.matches_basis(original_source, original, &scope)
@@ -122,7 +123,7 @@ impl OutputGrantRetentionAnswer {
             || rows.len() != snapshot.records as usize
             || rows.len() > MAX_REQUEST_MEMORY_OBSERVATIONS
         {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         let point = GrantPoint::new(
             request.request_origin(),
@@ -130,21 +131,21 @@ impl OutputGrantRetentionAnswer {
             &header.execution.observed_until,
             None,
         )
-        .ok_or_else(|| crate::locate_error!(invalid()))?;
+        .ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         let mut grants = Vec::with_capacity(rows.len());
         for (ordinal, (receipt, row)) in rows.iter().enumerate() {
             if receipt.capture_ref() != *capture || receipt.row_ordinal as usize != ordinal {
-                return Err(crate::locate_error!(invalid()));
+                return Err(culprit_model::locate_error!(invalid()));
             }
             let original = super::original_point(source, receipt, row)?;
             let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                 crate::facts::MssqlFact::ExecutionGrant(grant),
             )) = &original.body
             else {
-                return Err(crate::locate_error!(invalid()));
+                return Err(culprit_model::locate_error!(invalid()));
             };
             if !crate::telemetry::request_grant_fits_source(grant, source) {
-                return Err(crate::locate_error!(invalid()));
+                return Err(culprit_model::locate_error!(invalid()));
             }
             grants.push(grant.as_ref());
         }
@@ -169,7 +170,7 @@ impl OutputGrantRetentionAnswer {
                 .map(str::to_owned),
         };
         if !answer.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         Ok(answer)
     }
@@ -200,14 +201,14 @@ impl OutputGrantRetentionAnswer {
                 .flatten()
                 .all(|value| value.parse::<u64>().is_ok_and(|count| count.to_string() == *value))
             && match self.source_state {
-                crate::SourceState::Collected => self.subject.is_some(),
-                crate::SourceState::Partial => true,
-                crate::SourceState::Empty | crate::SourceState::Unavailable | crate::SourceState::NotApplicable => {
-                    self.subject.is_none()
-                }
+                culprit_model::coverage::SourceState::Collected => self.subject.is_some(),
+                culprit_model::coverage::SourceState::Partial => true,
+                culprit_model::coverage::SourceState::Empty
+                | culprit_model::coverage::SourceState::Unavailable
+                | culprit_model::coverage::SourceState::NotApplicable => self.subject.is_none(),
             }
     }
-    pub fn matches_subject_wait(&self, grant: &ExecutionGrantObservation, engine: crate::EngineId) -> bool {
+    pub fn matches_subject_wait(&self, grant: &ExecutionGrantObservation, engine: culprit_model::EngineId) -> bool {
         self.observed_output_wait_ms.as_deref() == output_wait_ms(grant, engine.clone())
     }
     pub fn matches_prerequisite(&self, prerequisite: &SourceReadPrerequisite) -> bool {
@@ -224,7 +225,7 @@ impl OutputGrantRetentionAnswer {
         std::iter::once(&self.basis).chain(self.subject.iter()).chain(&self.peers)
     }
 }
-fn output_wait_ms(grant: &ExecutionGrantObservation, engine: crate::EngineId) -> Option<&str> {
+fn output_wait_ms(grant: &ExecutionGrantObservation, engine: culprit_model::EngineId) -> Option<&str> {
     grant
         .request
         .as_ref()?
@@ -249,13 +250,15 @@ impl DiagnosticEpisode {
         capture: &DiagnosticCaptureRef,
         rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
     ) -> Result<Self> {
-        let DiagnosticFocus::SourceRead { focus } = &intent.focus else { return Err(crate::locate_error!(invalid())) };
+        let DiagnosticFocus::SourceRead { focus } = &intent.focus else {
+            return Err(culprit_model::locate_error!(invalid()));
+        };
         if !self.is_valid()
             || !self.needs_question(&intent.focus)
             || !intent.matches_episode(self)
             || !intent.matches_result_source(source)
         {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         let answer =
             OutputGrantRetentionAnswer::from_originals(focus, original_source, original, source, capture, rows)?;

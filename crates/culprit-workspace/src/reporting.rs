@@ -2,9 +2,12 @@
 //! and optional redaction keys. It never opens a provider.
 
 use crate::{ReportSummary, analysis, export, redaction_ingress::RedactionIngress, reports, store::Paths};
-use culprit_core::{
-    Check, CheckEngines, CheckPlans, Drift, EngineAccess, EngineRefusal, Error, Report, ResolvedReport,
-    ResolvedSnapshot, Result, Roster, SnapshotDraft as Snapshot, t,
+use culprit_core::{Check, CheckEngines, Drift, Report, ResolvedReport, ResolvedSnapshot, SnapshotDraft as Snapshot};
+use culprit_model::{
+    EngineRefusal, Roster,
+    engine_access::{CheckPlans, EngineAccess},
+    error::{Error, Result},
+    t,
 };
 use std::sync::Arc;
 
@@ -30,7 +33,7 @@ impl LocalSavedReport<'_> {
 
     pub fn require_current(&self) -> Result<()> {
         self.workspace.connections().require_current_route(&self.route).map_err(|error| {
-            if error.detail == Some(culprit_core::ErrorDetail::SessionActionChanged) {
+            if error.detail == Some(culprit_model::error::ErrorDetail::SessionActionChanged) {
                 crate::store::connection_not_found(&self.route.name)
             } else {
                 error
@@ -40,7 +43,7 @@ impl LocalSavedReport<'_> {
 
     pub async fn scan(
         &mut self,
-        options: &culprit_core::SnapshotOptions,
+        options: &culprit_model::snapshot_options::SnapshotOptions,
         observation: culprit_core::ProviderOperationObservation,
     ) -> Result<culprit_core::ProviderCall<Box<Report>>> {
         let (call, successor) =
@@ -83,7 +86,7 @@ impl crate::Workspace {
 const ROUTE_REPORT_DENIED: &str = "workspace.report.route_denied";
 
 pub(crate) fn report_route_denied(name: &str) -> Error {
-    culprit_core::locate_error!(crate::store::connection_not_found(name), "workspace.report.route_denied")
+    culprit_model::locate_error!(crate::store::connection_not_found(name), "workspace.report.route_denied")
 }
 
 impl crate::agent::AgentRead<'_> {
@@ -135,7 +138,7 @@ impl<'a> ReportSelection<'a> {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ReportOptions<'a> {
     pub window_minutes: Option<u32>,
-    pub population: Option<&'a culprit_core::telemetry::NativeIdentity>,
+    pub population: Option<&'a culprit_model::identity::NativeIdentity>,
 }
 
 impl ReportOptions<'_> {
@@ -187,7 +190,7 @@ pub struct Reports<'a> {
     pub(crate) blocking: crate::BlockingPool,
     pub(crate) paths: &'a Paths,
     pub(crate) store: &'a crate::store::Store,
-    pub(crate) roster: &'a Arc<culprit_core::Roster>,
+    pub(crate) roster: &'a Arc<culprit_model::Roster>,
     pub(crate) checks: &'a [Arc<dyn Check>],
     pub(crate) secrets: Option<&'a Arc<dyn crate::secrets::SecretStore>>,
 }
@@ -294,7 +297,7 @@ impl Reports<'_> {
         route: &crate::connection::SavedRoute,
         report_id: Option<&str>,
         window: Option<u32>,
-        population: Option<&culprit_core::telemetry::NativeIdentity>,
+        population: Option<&culprit_model::identity::NativeIdentity>,
     ) -> Result<Option<Report>> {
         let Some(RouteReportInput { path, input, .. }) =
             self.route_report_input(route, report_id, window, population, reports::ReplayPurpose::Analyze)?
@@ -309,7 +312,7 @@ impl Reports<'_> {
         route: &crate::connection::SavedRoute,
         report_id: Option<&str>,
         window: Option<u32>,
-        population: Option<&culprit_core::telemetry::NativeIdentity>,
+        population: Option<&culprit_model::identity::NativeIdentity>,
         purpose: reports::ReplayPurpose,
     ) -> Result<Option<RouteReportInput>> {
         let window = crate::window::validate_optional_minutes(window)?;
@@ -498,7 +501,7 @@ impl Reports<'_> {
     fn digest_with_owner(
         &self,
         options: DigestOptions<'_>,
-    ) -> Result<(culprit_core::Digest, culprit_core::ResolvedEngine)> {
+    ) -> Result<(culprit_core::Digest, culprit_model::ResolvedEngine)> {
         let DigestOptions { name, report, since, top, top_queries } = options;
         // A digest is posted where the database's data must not go: every report it reads is checked again from its
         // redacted snapshot, so titles, headlines and details can only quote SQL the lexer has already redacted.
@@ -708,7 +711,7 @@ impl Reports<'_> {
     }
 
     /// Wait categories and their queries. A selected report can have no recorded waits.
-    pub fn waits(&self, name: &str, target: ReportTarget<'_>) -> Result<Option<culprit_core::WaitsReport>> {
+    pub fn waits(&self, name: &str, target: ReportTarget<'_>) -> Result<Option<culprit_model::waits::WaitsReport>> {
         let report = self.selected(name, target)?.ok_or_else(|| {
             Error::not_found(t!("engine.reporting.no_report_yet", name = name))
                 .with_hint(t!("engine.reporting.no_report_yet_hint"))
@@ -765,7 +768,7 @@ fn rebase_input(
     path: &std::path::Path,
     input: analysis::Input,
     roster: &Roster,
-) -> Result<(analysis::Input, culprit_core::ResolvedEngine)> {
+) -> Result<(analysis::Input, culprit_model::ResolvedEngine)> {
     let engine = resolve_snapshot(&input.snapshot, roster)?.engine();
     Ok((rebase_admitted_input(path, input, roster, engine)?, engine))
 }
@@ -774,7 +777,7 @@ fn rebase_digest_input(
     path: &std::path::Path,
     input: analysis::Input,
     roster: &Roster,
-) -> Result<(analysis::Input, culprit_core::ResolvedEngine)> {
+) -> Result<(analysis::Input, culprit_model::ResolvedEngine)> {
     let engine = roster.require(&input.snapshot.server.engine)?;
     ResolvedSnapshot::open_prioritizing_plan_owners(&input.snapshot, roster, engine)?;
     Ok((rebase_admitted_input(path, input, roster, engine)?, engine))
@@ -784,7 +787,7 @@ fn rebase_admitted_input(
     path: &std::path::Path,
     mut input: analysis::Input,
     roster: &Roster,
-    engine: culprit_core::ResolvedEngine,
+    engine: culprit_model::ResolvedEngine,
 ) -> Result<analysis::Input> {
     if let Some(dir) = path.parent() {
         reports::rebase_on_scans_in(dir, &mut input.snapshot, roster, engine)?;
@@ -806,7 +809,7 @@ pub fn resolve_report<'a>(report: &'a Report, roster: &'a Roster) -> Result<Reso
     ResolvedReport::resolve(report, roster).map_err(admission_error)
 }
 
-pub(crate) fn scope(engine: culprit_core::ResolvedEngine, roster: &Roster) -> (EngineAccess, CheckPlans<'_>) {
+pub(crate) fn scope(engine: culprit_model::ResolvedEngine, roster: &Roster) -> (EngineAccess, CheckPlans<'_>) {
     (EngineAccess::admitted(engine), CheckEngines::Admitted(roster).plans())
 }
 
@@ -821,7 +824,7 @@ fn with_details_in(
     report: &Report,
     mut digest: culprit_core::Digest,
     roster: &Roster,
-    engine: culprit_core::ResolvedEngine,
+    engine: culprit_model::ResolvedEngine,
     masker: Option<&IdentityMasker<'_>>,
     previous: Option<&Report>,
 ) -> Result<culprit_core::Digest> {

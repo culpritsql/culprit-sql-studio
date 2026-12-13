@@ -1,6 +1,7 @@
 //! One selected lock point shares Activity/native lock decoders and the held read owner.
 use super::*;
 use crate::read::{OwnedRead, QueryRead, SameConnection};
+use crate::rows::Value;
 use culprit_model::{
     ObservationBounds,
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
@@ -15,7 +16,6 @@ use culprit_protocol::{
     MAX_BLOCKING_PARTICIPANTS, NativeReadContext, activity::BlockingClosureStatus, request_work::RequestOrigin,
 };
 use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
-use mysql_async::Value;
 mod edges;
 mod metadata_context;
 #[cfg(feature = "native-test-support")]

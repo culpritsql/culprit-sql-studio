@@ -1,6 +1,11 @@
 use super::*;
 use culprit_core::telemetry::MssqlQuestion;
 use culprit_evidence::delivery::evidence::RowReceipt;
+use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest, valid_digest};
+use culprit_protocol::{
+    ActivityWaitClass, DiagnosticCaptureRef, DiagnosticEvidenceRef, TelemetryStream,
+    collector_fleet::DiagnosticAnalysisIssue,
+};
 use serde_json::{Map, Value, json};
 
 #[tokio::test]

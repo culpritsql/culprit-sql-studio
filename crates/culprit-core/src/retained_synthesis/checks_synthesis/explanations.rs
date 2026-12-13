@@ -13,15 +13,22 @@ use mssql::agent_steps;
 mod job_history;
 use super::incidents::resolve;
 use super::{
-    ActivityFrameRow, ActivityWaitOwner, Blocking, CapturedOperationalRead, DefinitionPayload,
-    DerivedAttributionStatus, DerivedCaller, DerivedIncidentQuery, DiagnosticEpisode, DiagnosticLifecycle,
-    DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal, EngineId, FocusedRequestBinding,
-    FocusedRequestMembership, IncidentHistoryEvidence, MAX_DERIVED_SQL_BYTES, NativeReadContext, ResolvedEngine,
+    ActivityFrameRow, Blocking, CapturedOperationalRead, DerivedCaller, DerivedIncidentQuery, DiagnosticEpisode,
+    DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal, EngineId, IncidentHistoryEvidence, ResolvedEngine,
     Result, RetainedAccess, Roster, SnapshotDataset, SourceOutcome, TelemetryRecord, invalid,
 };
 use crate::retained_synthesis::collected_evidence::native_operations::declared_meaning;
-use crate::{LocalCaptureAnalysisKind as Kind, LocalSnapshotReport, locate_error};
+use crate::{LocalCaptureAnalysisKind as Kind, LocalSnapshotReport};
 use culprit_evidence::original_projection::{OriginalOwners, OriginalProjection};
+use culprit_model::locate_error;
+use culprit_model::{
+    derived_diagnosis::DerivedAttributionStatus,
+    identity::{FocusedRequestBinding, FocusedRequestMembership},
+    plan::DefinitionPayload,
+};
+use culprit_protocol::{
+    ActivityWaitOwner, DiagnosticLifecycle, NativeReadContext, derived_diagnosis::MAX_DERIVED_SQL_BYTES,
+};
 use postgres::timescale;
 #[derive(Default)]
 pub struct Explanation {
@@ -224,7 +231,7 @@ pub fn native_rows(original: &dyn OriginalProjection<NativeProjection>) -> Resul
 fn source(read: &CapturedOperationalRead, name: &str) -> Result<SourceOutcome> {
     let coverage = read.source_coverage(name).ok_or_else(|| locate_error!(invalid()))?;
     let rows = read.observations.iter().filter(|row| row.source == name).count();
-    crate::retained_synthesis::collected_resources::read_outcome(coverage, rows, read.read_complete)
+    culprit_model::coverage::read_outcome(coverage, rows, read.read_complete)
 }
 pub fn current_work(
     original: &dyn OriginalProjection<NativeProjection>,
@@ -351,7 +358,7 @@ fn enrich_blocking_root_cause(
     }
     let chain = match original.source().observation.focused_blocking_result() {
         Some((snapshot, result)) => {
-            if snapshot.coverage.error_code == Some(crate::ErrorCode::PermissionDenied)
+            if snapshot.coverage.error_code == Some(culprit_model::error::ErrorCode::PermissionDenied)
                 || result.binding != FocusedRequestBinding::Matched
                 || result.membership != FocusedRequestMembership::Observed
             {
@@ -369,7 +376,7 @@ fn enrich_blocking_root_cause(
         let first = matches.next()?;
         matches.next().is_none().then_some(first.observation)
     });
-    let idle_with_open_tx = chain.head_kind == crate::blocking::HeadKind::IdleInTransaction
+    let idle_with_open_tx = chain.head_kind == culprit_protocol::blocking::HeadKind::IdleInTransaction
         || head_obs.is_some_and(|obs| {
             let state = obs.state.to_ascii_lowercase();
             (obs.idle || state == "sleeping" || state.contains("idle in transaction"))
@@ -405,7 +412,7 @@ fn enrich_blocking_root_cause(
         );
     }
 
-    let is_object_data_lock = engine == crate::engine_ids::MSSQL
+    let is_object_data_lock = engine == culprit_portable_roster::engine_ids::MSSQL
         && chain
             .lock
             .as_ref()

@@ -1,8 +1,13 @@
 use super::*;
+use culprit_model::{
+    coverage::SourceState,
+    identity::{FocusedRequestBinding, FocusedRequestMembership},
+};
+use culprit_protocol::TelemetryStream;
 use std::collections::BTreeSet;
 
 fn non_index(source: &CollectionDescription, rows: &[TelemetryRecord]) -> bool {
-    source.target.engine() == culprit_core::engine_ids::POSTGRES
+    source.target.engine() == culprit_portable_roster::engine_ids::POSTGRES
         && rows.iter().any(|row| {
             matches!(
                 row,

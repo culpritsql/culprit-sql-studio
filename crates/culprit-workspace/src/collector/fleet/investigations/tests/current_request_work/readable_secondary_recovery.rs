@@ -1,8 +1,11 @@
 //! The real planner/scheduler/Outbox operate on canonically sealed controlled originals; no production cost is qualified.
+
 use super::*;
 use crate::capture_fixtures::readable_secondary_recovery::ReadableSecondaryCase as Case;
 use crate::capture_fixtures::readable_secondary_recovery::readable_secondary_original;
 use crate::capture_fixtures::readable_secondary_recovery::readable_secondary_result;
+use culprit_model::plan::digest;
+use culprit_protocol::{ActivityCondition, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue};
 
 async fn runtime(child_qualified: bool) -> Runtime {
     let original = readable_secondary_original(culprit_model::EngineId::from_static("postgres"));

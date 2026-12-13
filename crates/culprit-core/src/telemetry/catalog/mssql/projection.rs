@@ -1,6 +1,7 @@
 //! Install the owner-projected catalog into the concrete snapshot, retaining native extensions.
 use crate::telemetry::{MssqlIndexSnapshot, MssqlTableSnapshot, SettingObservation};
-use crate::{IndexStat, Setting, TableStat};
+use crate::{IndexStat, TableStat};
+use culprit_model::catalog::Setting;
 pub use culprit_mssql::catalog::projection::MssqlIndexPresentation;
 
 use culprit_mssql::catalog::projection::{CatalogRows, ProjectedIndex, ProjectedTable};

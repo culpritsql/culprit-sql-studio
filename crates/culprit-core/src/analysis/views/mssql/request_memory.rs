@@ -1,15 +1,16 @@
 //! Bind execution-reservation observations to the owner's pure request-memory interpreter.
 use crate::{
-    MaintenanceClassification, MaintenanceKind, MemoryGrantAdmission, MemoryParticipantExplanation,
-    MemoryParticipantMechanism, MemoryParticipantReference, MemoryParticipantsReport, SourceOutcome,
-    maintenance::classify_maintenance_for_grammar,
-    telemetry::{ExecutionGrantObservation, NativeReadContext},
+    MaintenanceClassification, MemoryGrantAdmission, MemoryParticipantExplanation, MemoryParticipantMechanism,
+    MemoryParticipantReference, MemoryParticipantsReport, maintenance::classify_maintenance_for_grammar,
+    telemetry::ExecutionGrantObservation,
 };
 use culprit_model::Result;
+use culprit_model::{MaintenanceKind, coverage::SourceOutcome};
 use culprit_mssql::request_work::memory::{
     participants::{ReservationMechanism, qualified_participants},
     report::{RequestMemoryAdmission, RequestMemoryEntry, RequestMemoryPresentation, render_participants},
 };
+use culprit_protocol::NativeReadContext;
 
 pub struct RequestMemoryEvidence<'a> {
     pub context: &'a NativeReadContext,
@@ -21,7 +22,7 @@ pub struct RequestMemoryEvidence<'a> {
 pub fn explain_in(
     evidence: RequestMemoryEvidence<'_>,
     source: Option<&SourceOutcome>,
-    engine: crate::EngineAccess,
+    engine: culprit_model::engine_access::EngineAccess,
 ) -> Result<MemoryParticipantsReport> {
     engine.require_owner(evidence.context.target.engine())?;
     let cases = qualified_participants(evidence.context, evidence.observations, source, |request| {

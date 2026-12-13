@@ -1,7 +1,28 @@
 //! Genuine canonical stage/commit/projection proofs feed the actual database/time service. No native source runs.
+
 use super::{super::IncidentRequest, lifecycle::fixture::Fixture};
 use crate::collected_resources::references;
 use culprit_core::evidence::CommittedRange;
+use culprit_model::{
+    ComponentVersion,
+    analysis_provenance::AnalysisOrigin,
+    coverage::StateSourceCoverage,
+    derived_diagnosis::{
+        DerivedAttributionStatus, DerivedDiagnosisCounts, DerivedDisplayContext, DerivedInputRole,
+        DerivedOutputCoverage, DerivedOutputCoverageSet, DerivedOutputGap,
+    },
+    error::{self, ErrorDetail},
+    error_detail::{CollectionStop, DeliveryProblem},
+    key,
+    time::SourceContinuity,
+};
+use culprit_protocol::{
+    ActivityCondition, CollectionTarget, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef,
+    DiagnosticLifecycle, IncidentDatabaseSelector, IncidentEvidenceAvailability, IncidentReadGap, NativeRecordIdentity,
+    PublishedResourceSelector, SourcePartition, TelemetryStream,
+    collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
+    derived_diagnosis::{DERIVED_DIAGNOSIS_SOURCE, DerivedDiagnosisDescription, DerivedInputReference},
+};
 
 use culprit_core::{telemetry::*, *};
 use culprit_evidence::analytical::evidence::*;
@@ -27,7 +48,7 @@ pub(super) async fn scenario() -> Scenario {
         .iter()
         .find(|row| matches!(&row.row().record,TelemetryRecord::Activity(row) if row.key.request.is_some()))
         .unwrap();
-    let original = references::from_record(&baseline, actor).unwrap();
+    let original = culprit_evidence::original_projection::references::from_record(&baseline, actor).unwrap();
     let NativeRecordIdentity::Activity(key) = &original.native_key else { panic!() };
     let episode = DiagnosticEpisode::start(
         DiagnosticScope::from_source(&source).unwrap(),

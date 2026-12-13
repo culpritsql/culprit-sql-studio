@@ -1,5 +1,7 @@
 use super::support::*;
-use culprit_core::{ReplicaRole, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::resources::ReplicaRole;
+use culprit_model::{replication::NativeReplicationSample, runtime_measurement::MeasurementValue};
 use futures_util::FutureExt;
 use std::{collections::BTreeMap, time::Duration};
 
@@ -124,7 +126,7 @@ async fn real_streaming_sender_receiver_and_slot_share_native_identity_across_sc
                         .measurements
                         .counters
                         .iter()
-                        .all(|counter| counter.reset == culprit_core::ResetMarker::Unknown)
+                        .all(|counter| counter.reset == culprit_model::time::ResetMarker::Unknown)
                 );
             }
             assert!(

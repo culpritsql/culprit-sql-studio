@@ -1,7 +1,7 @@
 use super::*;
 use crate::connect::{Connector, Flavor};
+use crate::rows::Value;
 use culprit_model::{DatabaseIdentity, SharedResourceIdentity};
-use mysql_async::Value;
 
 #[derive(Clone, Debug)]
 pub(crate) struct ConnectionContext {

@@ -1,14 +1,14 @@
 //! Discover native closed intervals before scheduling history captures. Metadata availability is not data continuity.
 
-pub use culprit_protocol::collector_fleet::{
-    IntervalDiscoveryPage, IntervalDiscoveryRequest, MAX_INTERVAL_DISCOVERY_ROWS, MAX_INTERVAL_DISCOVERY_SECONDS,
-};
-
 #[cfg(test)]
 mod tests {
-    use super::{IntervalDiscoveryPage, IntervalDiscoveryRequest, MAX_INTERVAL_DISCOVERY_ROWS};
-    use crate::DatabaseIdentity;
-    use crate::telemetry::{CollectionBudget, CollectionRequest, CollectionSelection, TelemetryInterval};
+    use crate::telemetry::{CollectionRequest, CollectionSelection};
+    use culprit_model::identity::DatabaseIdentity;
+    use culprit_model::time::TelemetryInterval;
+    use culprit_protocol::CollectionBudget;
+    use culprit_protocol::collector_fleet::{
+        IntervalDiscoveryPage, IntervalDiscoveryRequest, MAX_INTERVAL_DISCOVERY_ROWS,
+    };
 
     #[test]
     fn metadata_discovery_can_span_a_week_without_weakening_the_capture_window_limit() {
@@ -16,7 +16,7 @@ mod tests {
         discovery.from = "2026-11-03T08:00:00Z".into();
         discovery.validate().unwrap();
         let capture = CollectionRequest {
-            subject: crate::telemetry::CollectionSubject::Database,
+            subject: culprit_protocol::CollectionSubject::Database,
             selection: CollectionSelection::QueryHistory {
                 from: discovery.from.clone(),
                 until: discovery.until.clone(),
@@ -38,8 +38,14 @@ mod tests {
     }
     fn page() -> IntervalDiscoveryPage {
         IntervalDiscoveryPage {
-            partition: crate::telemetry::SourcePartition::Target,
-            database: DatabaseIdentity::server(crate::engine_ids::MSSQL, "db", "fixture.invalid", 1433, None),
+            partition: culprit_protocol::SourcePartition::Target,
+            database: DatabaseIdentity::server(
+                culprit_portable_roster::engine_ids::MSSQL,
+                "db",
+                "fixture.invalid",
+                1433,
+                None,
+            ),
             source: crate::source_id::QUERY_STORE.into(),
             observed_at: "2026-11-10T08:01:00Z".into(),
             metadata_from: Some("2026-11-01T00:00:00Z".into()),

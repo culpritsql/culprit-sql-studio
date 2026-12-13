@@ -1,7 +1,10 @@
 //! Sharing preserves valid counter relationships; it never repairs malformed native evidence.
+
 use super::redact_read_context;
-use crate::{Result, telemetry::*};
+use crate::telemetry::*;
 use culprit_model::StampLookup;
+use culprit_model::error::Result;
+use culprit_model::error_detail::CollectionStop;
 
 pub(super) fn redact(
     mut read: Box<StatementCounterSnapshot>,

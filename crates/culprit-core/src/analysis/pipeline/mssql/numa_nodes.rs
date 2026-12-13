@@ -5,12 +5,12 @@ pub(crate) fn explain(snapshot: &Snapshot) -> Option<Vec<crate::InstanceResource
         &crate::facts::mssql::numa_nodes(snapshot),
         crate::analysis::instance_resources::explain_numa_recorded,
         culprit_mssql::resources::instance::report::numa_nodes::unavailable,
-        crate::message!("view.numa_nodes.invalid"),
+        culprit_model::message!("view.numa_nodes.invalid"),
         |shown, total| {
-            crate::message!(
+            culprit_model::message!(
                 "view.numa_nodes.limited",
-                shown = crate::format::digits(shown.to_string()),
-                total = crate::format::digits(total.to_string())
+                shown = culprit_model::format::digits(shown.to_string()),
+                total = culprit_model::format::digits(total.to_string())
             )
         },
     )

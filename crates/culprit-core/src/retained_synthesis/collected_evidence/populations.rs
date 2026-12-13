@@ -1,12 +1,12 @@
 //! Execution-population membership comes only from the authenticated source's native bindings.
-use super::{CollectedQueryPopulation, Result, invalid};
+use super::{Result, invalid};
 use crate::evidence::NativeProjection;
-use crate::telemetry::{
-    ExportedRecord, NativeIdentity, QueryExecutionPopulation, QueryHistoryPopulationBinding, RuntimeMeasurement,
-    TelemetryRecord, WaitMeasurement,
-};
+use crate::telemetry::{ExportedRecord, RuntimeMeasurement, TelemetryRecord};
 use culprit_evidence::original_projection::OriginalProjection;
+use culprit_model::derived_diagnosis::CollectedQueryPopulation;
 use culprit_model::locate_error;
+use culprit_model::{identity::NativeIdentity, runtime_measurement::WaitMeasurement};
+use culprit_protocol::{QueryExecutionPopulation, QueryHistoryPopulationBinding};
 use std::collections::BTreeMap;
 
 #[derive(Default)]
@@ -81,7 +81,9 @@ fn selected(
 ) -> Result<Vec<CollectedQueryPopulation>> {
     let history = capture.source().query_history().ok_or_else(|| locate_error!(invalid()))?;
     if requested.is_some_and(|population| !population.is_valid()) {
-        return Err(locate_error!(crate::Error::invalid(crate::t!("engine.changes.population_invalid"))));
+        return Err(locate_error!(culprit_model::error::Error::invalid(culprit_model::t!(
+            "engine.changes.population_invalid"
+        ))));
     }
     match &history.population_binding {
         QueryHistoryPopulationBinding::Unknown if requested.is_none() => Ok(vec![CollectedQueryPopulation::Unknown]),
@@ -108,6 +110,9 @@ fn selected(
     }
 }
 
-fn unavailable() -> crate::Error {
-    crate::Error::new(crate::ErrorCode::Unsupported, crate::t!("model.workload.population_unavailable"))
+fn unavailable() -> culprit_model::error::Error {
+    culprit_model::error::Error::new(
+        culprit_model::error::ErrorCode::Unsupported,
+        culprit_model::t!("model.workload.population_unavailable"),
+    )
 }

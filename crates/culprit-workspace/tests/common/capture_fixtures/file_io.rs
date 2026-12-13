@@ -1,10 +1,13 @@
-use super::{
-    CollectionDescription, FileIoCounters, FileSize, FileSizeLimit, SnapshotDataset, SourceContinuity,
-    SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
-};
-use culprit_core::{FileIoContext, FileScope, IoAccounting};
+use super::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use culprit_model::FileKind;
+use culprit_model::resources::{FileIoContext, FileScope, IoAccounting};
 use culprit_model::{ResetMarker, SourceState};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    resources::{FileIoCounters, FileSize, FileSizeLimit},
+    time::SourceContinuity,
+};
+use culprit_protocol::SourcePartition;
 
 /// Native counters and independent catalog gauges. The large queue values fit native bigint; logical catalog
 /// sizes remain realistic int-page values. These points establish no delta, pressure grade or reset lifetime.
@@ -150,7 +153,7 @@ fn capture(files: Vec<FileIoCounters>, state: SourceState) -> (CollectionDescrip
     assert_eq!(coverage.state, state);
     let source = CollectionDescription {
         target: culprit_model::DatabaseIdentity::server(
-            culprit_core::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             "app",
             "fixture.invalid",
             1433,

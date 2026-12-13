@@ -1,11 +1,12 @@
 //! Ordinary configuration findings use native settings, the installed Pipeline and the common Gold rows.
 use super::{
-    DerivedContextIssue, DerivedFinding, DerivedFindingScope, DiagnosticEvidenceRef, Finding, FindingContext,
-    IncidentDatabaseSelector, MeasurementScope, NativeSettingsFormat, PostgresSettingsAdviceLimit, Result,
-    RetainedAccess, SettingObservation, SnapshotDataset, SubjectKind, TelemetryRecord, finding_rows,
+    DerivedFinding, Finding, FindingContext, MeasurementScope, NativeSettingsFormat, PostgresSettingsAdviceLimit,
+    Result, RetainedAccess, SettingObservation, SnapshotDataset, SubjectKind, TelemetryRecord, finding_rows,
 };
 use crate::evidence::NativeProjection;
 use culprit_evidence::original_projection::OriginalProjection;
+use culprit_model::derived_diagnosis::DerivedContextIssue;
+use culprit_protocol::{DiagnosticEvidenceRef, IncidentDatabaseSelector, derived_diagnosis::DerivedFindingScope};
 
 pub(super) fn supports(original: &dyn OriginalProjection<NativeProjection>) -> bool {
     original.source().observation.snapshot_acquisition_context().is_some()
@@ -69,7 +70,7 @@ fn references(
             matches!(&row.row().record, TelemetryRecord::Setting(setting)
             if (setting.name == finding.subject.name
                 && matches!(setting.scope, MeasurementScope::Server | MeasurementScope::Node | MeasurementScope::Database))
-                || (engine.id() == crate::engine_ids::MSSQL
+                || (engine.id() == culprit_portable_roster::engine_ids::MSSQL
                     && mssql_setting_matches(&finding.subject.name, setting)))
         })
         .map(|(position, _)| original.reference(position))

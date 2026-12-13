@@ -1,8 +1,13 @@
 //! Supply portable index-age and replica rules with admitted observations.
 use super::{EventHistory, ResolvedEngine, ScanHistory, Snapshot, index_event};
-use crate::{BaselinePurpose, BaselineReference, Capability, ChangeEvent, Result, ScanReference};
+use crate::ChangeEvent;
 use culprit_checks::history::{HISTORY_SECONDS, ages, replica};
 use culprit_model::period::epoch;
+use culprit_model::{
+    Capability,
+    error::Result,
+    identity::{BaselinePurpose, BaselineReference, ScanReference},
+};
 
 /// Bound cold reads while looking for an earlier observation of this database.
 pub const MAX_BACKFILL: usize = 30;
@@ -13,7 +18,7 @@ pub fn date_new_indexes(
     current: &[ChangeEvent],
     engine: ResolvedEngine,
 ) -> Result<Vec<BaselineReference>> {
-    crate::ResolvedServer::open(&snapshot.server, engine)?;
+    culprit_model::ResolvedServer::open(&snapshot.server, engine)?;
     let Some(now) = epoch(&snapshot.taken_at) else { return Ok(Vec::new()) };
     let EventHistory { events, mut inputs } = history.events(snapshot, now - HISTORY_SECONDS, now)?;
     let known: Vec<_> = events.iter().chain(current).map(index_event).collect();
@@ -64,7 +69,7 @@ fn unique_references(inputs: Vec<ScanReference>) -> Vec<BaselineReference> {
 
 /// When the source cannot date enabling or resetting its counters, only observed continuity counts.
 fn uses_observed_counters(s: &Snapshot, engine: ResolvedEngine) -> bool {
-    crate::ResolvedServer::open(&s.server, engine)
+    culprit_model::ResolvedServer::open(&s.server, engine)
         .ok()
         .and_then(|server| server.product_descriptor())
         .is_some_and(|product| product.has_userstat_index_counters)

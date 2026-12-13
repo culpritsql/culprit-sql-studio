@@ -1,10 +1,19 @@
 use super::*;
+use culprit_model::{
+    error_detail::DeliveryProblem,
+    plan::{DefinitionPayload, PayloadUnavailable},
+};
+use culprit_protocol::TelemetryStream;
 mod comparison;
 
-use culprit_core::{ErrorDetail, SourceOutcome, SourceState, t};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
+use culprit_model::{
+    coverage::{SourceOutcome, SourceState},
+    error::ErrorDetail,
+    t,
+};
 use culprit_workspace::capture_fixtures::cache_entry_memory::CacheEntryMemoryCase;
 use culprit_workspace::collected_resources;
 
@@ -27,8 +36,7 @@ async fn authenticated_cache_objects_reuse_the_pure_view_and_preserve_exact_focu
     {
         let native = source.observation.snapshot().unwrap();
         let outcome = SourceOutcome {
-            source: culprit_core::coverage::SourceId::parse(&native.sources[0].source)
-                .expect("a valid source identifier"),
+            source: culprit_model::SourceId::parse(&native.sources[0].source).expect("a valid source identifier"),
             state: native.sources[0].state,
             reason: None,
         };
@@ -245,7 +253,7 @@ async fn partial_empty_and_unavailable_native_coverage_remain_distinct_from_read
         if case == CacheEntryMemoryCase::UnavailableSource {
             assert_eq!(
                 analysis.context.source.observation.snapshot().unwrap().sources[0].error_code,
-                Some(culprit_core::ErrorCode::PermissionDenied)
+                Some(culprit_model::error::ErrorCode::PermissionDenied)
             );
         }
         assert!(!analysis.report.limitations.is_empty(), "a selected cache read never proves workload absence");

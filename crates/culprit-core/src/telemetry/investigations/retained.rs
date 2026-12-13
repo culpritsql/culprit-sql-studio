@@ -38,7 +38,7 @@ impl DiagnosticInvestigationLineage {
     /// Parent/cost artifact authentication and selected-source authority remain separate caller-owned checks.
     pub fn reconstruct(&self, focus: &DiagnosticFocus) -> Result<DiagnosticInvestigationIntent> {
         if !valid_digest(&self.intent_key) || *focus != self.focus {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         let intent = DiagnosticInvestigationIntent {
             episode_id: self.episode_id.clone(),
@@ -51,7 +51,7 @@ impl DiagnosticInvestigationLineage {
             execution: self.execution.clone(),
         };
         if intent.key()? != self.intent_key {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         Ok(intent)
     }
@@ -66,7 +66,7 @@ impl DiagnosticInvestigationLineage {
     pub fn intent_for_source(&self, source: &CollectionDescription) -> Result<DiagnosticInvestigationIntent> {
         let intent = self.reconstruct(&self.focus)?;
         if !intent.matches_result_source(source) {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         Ok(intent)
     }
@@ -86,7 +86,7 @@ impl DiagnosticInvestigationLineage {
             || intent.subject() != request.subject
             || intent.selection()? != request.selection
         {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         Ok(intent)
     }

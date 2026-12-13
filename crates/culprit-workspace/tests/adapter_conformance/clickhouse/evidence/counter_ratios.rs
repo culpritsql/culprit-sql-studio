@@ -1,5 +1,7 @@
 //! Both destinations use the common counter model, projection, publication and original receipt validator.
+
 use super::*;
+use culprit_protocol::TelemetryStream;
 use culprit_workspace::capture_fixtures::counter_ratios::CounterRatioCase;
 use std::sync::atomic::Ordering;
 

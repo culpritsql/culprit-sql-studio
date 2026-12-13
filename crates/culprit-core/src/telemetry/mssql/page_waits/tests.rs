@@ -3,11 +3,10 @@ use super::{
     PageWaitObject, PageWaitObservation, PageWaitRecheck, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
     PageWaitSnapshot, PageWaitTargetKind, WaitResourceKind, classify_sql_server_page_header,
 };
-use crate::telemetry::{
-    ActivityClient, ActivityWait, ActivityWaitOwner, DefinitionPayload, REDACTION_VERSION, TelemetryRecord,
-    UnknownWaitOwner, digest,
-};
+use crate::telemetry::{ActivityWait, TelemetryRecord};
+use culprit_model::plan::{ActivityClient, DefinitionPayload, REDACTION_VERSION, digest};
 use culprit_model::{ActivityScopeBasis, NativeIdentity};
+use culprit_protocol::{ActivityWaitOwner, UnknownWaitOwner};
 mod index_operations;
 mod shared;
 mod tasks;
@@ -434,8 +433,9 @@ fn ordinary_redaction_preserves_native_client_context_and_the_payload_inventory_
         host: Some("page-host-canary".into()),
     });
     let key = value.key().unwrap();
-    let redaction_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    value.redact_for_grammar(redaction_roster.require(&crate::engine_ids::MSSQL).unwrap().grammar());
+    let redaction_roster =
+        culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    value.redact_for_grammar(redaction_roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar());
     assert!(value.is_valid());
     assert_eq!(value.key().unwrap(), key);
     assert_eq!(value.request.client.as_ref().unwrap().application.as_deref(), Some("page-application-canary"));
@@ -563,8 +563,8 @@ fn coordinate_validation_does_not_parse_source_native_tokens_or_compare_incarnat
 
 #[test]
 fn original_page_header_can_only_be_admitted_by_its_sql_server_owner() {
-    let owner = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    let foreign = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    let owner = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let foreign = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     let value = target();
     let bytes = serde_json::to_vec(&value).unwrap();
     let restored: MappedPageTarget = serde_json::from_slice(&bytes).unwrap();

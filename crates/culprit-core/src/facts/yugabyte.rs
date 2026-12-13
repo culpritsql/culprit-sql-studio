@@ -1,10 +1,14 @@
 //! YugabyteDB native facts (`YugabyteFact`).
 
+use culprit_model::identity::NativeIdentity;
+use culprit_protocol::NativeReadContext;
+
 use crate::facts::EngineFact;
 use crate::operations::{NodeResources, TerminationHistory};
 use crate::telemetry::*;
-use crate::waits::ActivityHistory;
-use crate::{MeasurementScope, Observation, ObservationBody, SnapshotDraft as Snapshot, source_id};
+use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot, source_id};
+use culprit_model::MeasurementScope;
+use culprit_model::waits::ActivityHistory;
 
 pub use culprit_yugabyte_knowledge::evidence::YugabyteFact;
 
@@ -26,7 +30,7 @@ pub(super) trait YugabyteEnvelope {
     -> bool;
     fn redact_maintenance_statement(&mut self, redact_fn: &dyn Fn(&mut NativeIdentity));
     fn maintenance_statement(&self) -> Option<&NativeIdentity>;
-    fn maintenance_progress_entry(&self) -> crate::Result<crate::MaintenanceProgressEntry>;
+    fn maintenance_progress_entry(&self) -> culprit_model::error::Result<crate::MaintenanceProgressEntry>;
 }
 
 impl YugabyteEnvelope for YugabyteFact<MaintenanceProgressSnapshot> {
@@ -243,12 +247,15 @@ pub fn maintenance_progress_read(snapshot: &Snapshot) -> Option<&MaintenanceProg
 /// Attach a plan finalized by its native owner to the host report.
 pub fn bind_plan(
     plan: culprit_model::plan::PlanWire<culprit_yugabyte_portable::plan::OwnerFacts>,
-) -> crate::Result<crate::Plan> {
+) -> culprit_model::error::Result<culprit_portable_roster::BuiltinPlan> {
     if plan.engine_id() != &culprit_yugabyte_portable::ID {
         return Err(culprit_model::EngineRefusal::InvalidSource.into());
     }
     let (portable, native) = plan.into_parts();
-    crate::Plan::from_parts(portable, native.map(|facts| crate::AnyNativePlan::Yugabyte(Box::new(facts))))
+    culprit_portable_roster::BuiltinPlan::from_parts(
+        portable,
+        native.map(|facts| culprit_portable_roster::AnyNativePlan::Yugabyte(Box::new(facts))),
+    )
 }
 
 pub fn bind_sessions(
@@ -271,7 +278,8 @@ pub fn bind_sessions(
     }
 }
 pub fn bind_progress(read: culprit_yugabyte_knowledge::interactive::YsqlProgress) -> crate::QueryProgress {
-    let mut progress = crate::QueryProgress::unobserved(&read.session, crate::engine_ids::YUGABYTE, read.taken_at);
+    let mut progress =
+        crate::QueryProgress::unobserved(&read.session, culprit_portable_roster::engine_ids::YUGABYTE, read.taken_at);
     progress.running = read.running;
     progress.state = read.state;
     progress.wait = read.wait;

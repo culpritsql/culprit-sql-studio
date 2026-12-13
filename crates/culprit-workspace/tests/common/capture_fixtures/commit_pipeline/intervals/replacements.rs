@@ -1,9 +1,10 @@
 //! A closer original replaces a source-capture endpoint before any native ownership/reset matching.
 use super::{
-    CollectionTarget, CommitPipelineFixture, CommitPipelineIntervalCase, CommitPipelineOriginalFixture,
-    SourceObservation, SourcePartition, bounds, commit_pipeline_interval_fixture, duplicate,
+    CommitPipelineFixture, CommitPipelineIntervalCase, CommitPipelineOriginalFixture, SourceObservation, bounds,
+    commit_pipeline_interval_fixture, duplicate,
 };
 use culprit_core::MAX_COMMIT_PIPELINE_FACTS;
+use culprit_protocol::{CollectionTarget, SourcePartition};
 
 enum Change {
     Epoch,

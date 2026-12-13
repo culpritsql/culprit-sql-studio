@@ -1,11 +1,15 @@
 //! Composed request-memory explanation and focused grant participation tests routed through `MssqlBinding`.
+
 use super::*;
 use culprit_core::{
-    MemoryParticipantMechanism, SourceOutcome,
+    MemoryParticipantMechanism,
     analysis::request_memory::{RequestMemoryEvidence, explain_in},
-    coverage::SourceId,
     facts::{EngineFact, MssqlFact},
 };
+use culprit_model::{SourceId, coverage::SourceOutcome};
+use culprit_model::{coverage::SourceState, engine_access::EngineAccess, error_detail::CollectionStop};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 
 fn plain_request() -> CollectionRequest {
     CollectionRequest {
@@ -76,8 +80,8 @@ async fn bound_ungranted_native_null_and_zero_keep_distinct_granted_metrics_in_r
         let [entry] = report.entries.as_slice() else { panic!("one explained waiter") };
         assert_eq!(entry.qualified_request.as_ref(), grant.request.as_ref().map(|request| &request.key));
         assert_eq!(entry.observation_identity, grant.identity);
-        assert!(entry.explanation.contains(&culprit_core::t!("view.request_memory.waiting.explanation")));
-        let known_zero_granted = culprit_core::t!("view.request_memory.metric.granted", n = "0");
+        assert!(entry.explanation.contains(&culprit_model::t!("view.request_memory.waiting.explanation")));
+        let known_zero_granted = culprit_model::t!("view.request_memory.metric.granted", n = "0");
         assert_eq!(entry.explanation.contains(&known_zero_granted), expected == Some("0"));
         assert_eq!(grant, &original, "rendering never normalizes native NULL into zero");
     }
@@ -193,9 +197,9 @@ async fn bound_native_shortfall_accepts_composed_reservation_advice_without_losi
     )
     .unwrap();
     let entry = report.entries.iter().find(|entry| entry.observation_key == waiter.key().unwrap()).unwrap();
-    assert!(entry.investigation.contains(&culprit_core::t!("view.request_memory.demand.larger_investigation")));
-    assert!(entry.investigation.contains(&culprit_core::t!("view.request_memory.resource.investigation")));
-    assert!(entry.explanation.contains(&culprit_core::t!("view.request_memory.resource.limit")));
+    assert!(entry.investigation.contains(&culprit_model::t!("view.request_memory.demand.larger_investigation")));
+    assert!(entry.investigation.contains(&culprit_model::t!("view.request_memory.resource.investigation")));
+    assert!(entry.explanation.contains(&culprit_model::t!("view.request_memory.resource.limit")));
 }
 
 #[tokio::test]

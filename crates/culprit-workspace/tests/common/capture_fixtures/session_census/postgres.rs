@@ -1,25 +1,33 @@
 //! Native-shaped PostgreSQL caller labels and generations, shared by canonical SDK/Outbox/store consumers.
 use super::{
-    ActivityCensusRead, ActivityCounters, ActivityObservation, ActivityPopulation, ActivityScopeBasis,
-    CollectionDescription, NativeActivityIdentity, SessionLifecycle, SessionNativeContext, SourceObservation,
-    StateSourceCoverage, TelemetryRecord,
+    ActivityCensusRead, ActivityObservation, CollectionDescription, SessionNativeContext, SourceObservation,
+    TelemetryRecord,
 };
-use culprit_core::telemetry::{
-    ActivityBlockingStatus, ActivityClient, ActivitySessionContext, ActivitySnapshotDescription, ActivityWait,
-    DefinitionPayload, PayloadUnavailable, PostgresSessionContext, digest,
-};
+use culprit_core::telemetry::{ActivitySessionContext, ActivityWait, PostgresSessionContext};
+use culprit_model::plan::{ActivityClient, DefinitionPayload, PayloadUnavailable, digest};
 use culprit_model::{ActivityKey, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity};
+use culprit_model::{
+    ActivityScopeBasis, NativeActivityIdentity, coverage::StateSourceCoverage, identity::SessionLifecycle,
+};
 use culprit_model::{DatabaseIdentity, MeasurementScope};
 use culprit_protocol::SourcePartition;
+use culprit_protocol::{ActivityBlockingStatus, ActivitySnapshotDescription};
+use culprit_protocol::{ActivityPopulation, activity::ActivityCounters};
 
 pub(super) fn shared_labels() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let epoch = digest(b"postgres-database-process-native-generation");
     let source = CollectionDescription {
-        target: DatabaseIdentity::server(culprit_core::engine_ids::POSTGRES, "db", "fixture.invalid", 5432, None)
-            .into(),
+        target: DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::POSTGRES,
+            "db",
+            "fixture.invalid",
+            5432,
+            None,
+        )
+        .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: culprit_core::engine_ids::POSTGRES,
+                engine: culprit_portable_roster::engine_ids::POSTGRES,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("123456789").qualified("kind", "postgres-system-identifier"),
                 native: NativeIdentity::new("127.0.0.1").qualified("port", "5432"),

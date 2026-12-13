@@ -1,12 +1,20 @@
 //! A focused native lookup names one authenticated original participant, never a new broad population.
 use super::{
-    ActivityObservation, ActivityScopeBasis, CollectionDescription, CollectionStop, CollectionSubject,
-    CollectionTarget, Deserialize, DiagnosticEvidenceRef, NativeIdentity, NativeRecordIdentity, ObservationBounds,
-    PageWaitObservation, PageWaitRelation, PageWaitRequestState, Result, Serialize, SourcePartition, TS,
-    TelemetryStream, canonical_time, digest,
+    ActivityObservation, CollectionDescription, Deserialize, PageWaitObservation, PageWaitRelation,
+    PageWaitRequestState, Result, Serialize, TS,
 };
 use crate::telemetry::valid_key;
-use crate::{ObservedWaitResource, WaitResourceKind};
+use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
+use culprit_model::{
+    ActivityScopeBasis,
+    error_detail::CollectionStop,
+    identity::NativeIdentity,
+    plan::digest,
+    time::{ObservationBounds, canonical_time},
+};
+use culprit_protocol::{
+    CollectionSubject, CollectionTarget, DiagnosticEvidenceRef, NativeRecordIdentity, SourcePartition, TelemetryStream,
+};
 
 mod blocking;
 mod current_request_work;
@@ -30,7 +38,7 @@ pub use request_memory::{ActivityRequestMemoryFocusResult, RequestMemoryMembersh
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 #[engine_owners(owner = Self::admission_owner)]
 pub struct ActivityRequestFocus {
     pub parent: DiagnosticEvidenceRef,
@@ -51,7 +59,7 @@ pub struct ActivityRequestFocus {
 }
 
 impl ActivityRequestFocus {
-    fn admission_owner(&self) -> Option<crate::EngineId> {
+    fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         Some(self.target.engine())
     }
 
@@ -155,18 +163,18 @@ impl ActivityRequestFocus {
 
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         serde_json::to_vec(self)
             .map(|bytes| digest(&bytes))
-            .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
+            .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
     }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct ActivityWaitFocus {
     pub participant: ActivityRequestFocus,
     pub resource: ObservedWaitResource,
@@ -207,11 +215,11 @@ impl ActivityWaitFocus {
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         serde_json::to_vec(self)
             .map(|bytes| digest(&bytes))
-            .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
+            .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
     }
 }
 
@@ -221,7 +229,7 @@ mod tests;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum FocusSourceState {
     Matched,
     Changed,
@@ -231,7 +239,7 @@ pub enum FocusSourceState {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct ActivityWaitFocusResult {
     pub focus: ActivityWaitFocus,
     pub observed_from: String,

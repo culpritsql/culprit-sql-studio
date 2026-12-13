@@ -1,4 +1,5 @@
 //! Existing scheduler/Outbox owners run sealed synthetic native facts. These are not native cost approvals.
+
 use super::{
     runtime::Runtime,
     support::{Frame, Harness, capture_frame},
@@ -12,6 +13,12 @@ use crate::collector::outbox::DiagnosticInputState;
 use crate::collector::outbox::DiagnosticUpdate;
 use crate::collector::outbox::Outbox;
 use culprit_core::telemetry::*;
+use culprit_model::{error_detail::CollectionStop, plan::digest};
+use culprit_protocol::{
+    ActivityCondition, CollectionStatus, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticLifecycle,
+    NativeReadContext, batch_id,
+    collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
+};
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::atomic::Ordering;
 mod recovery;

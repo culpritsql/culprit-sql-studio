@@ -2,6 +2,8 @@ use super::*;
 use crate::capture_fixtures::replication::{
     ReplicationCase, assert_replication_capture, replication_evidence, replication_evidence_cases,
 };
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::ReplicationSamples];

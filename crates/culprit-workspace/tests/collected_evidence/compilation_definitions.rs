@@ -2,6 +2,11 @@ use super::fixture::Fixture;
 use culprit_core::{query_store_statement_report::QueryStoreStatementBinding, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
+use culprit_model::{
+    plan::{DefinitionPayload, PayloadUnavailable},
+    workload::StatementOrigin,
+};
+use culprit_protocol::TelemetryStream;
 use culprit_workspace::capture_fixtures::compilation_definitions::{
     compilation_definition_evidence_cases, short_unicode_select,
 };
@@ -202,7 +207,7 @@ async fn short_unicode_previews_cannot_supply_policy_before_exact_native_definit
 
     // Non-constant check: plain SQL yields Some(false), unavailable yields None.
     let roster = culprit_portable_roster::builtin_roster();
-    let mssql_grammar = roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar();
+    let mssql_grammar = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar();
     let plain = DefinitionPayload::sql_with_grammar("SELECT id FROM dbo.orders WHERE id = 42", mssql_grammar);
     assert_eq!(plain.recompile_on_execution(), Some(false));
     let unavailable = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };

@@ -1,12 +1,15 @@
 use super::{super::EvidenceSession, lifecycle::fixture::Fixture};
 
-use culprit_core::{
-    ErrorDetail, t,
-    telemetry::{CollectionStatus, CollectionStop, DeliveryProblem, ReadWorkMetrics},
-};
+use culprit_core::telemetry::ReadWorkMetrics;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
+use culprit_model::{
+    error::ErrorDetail,
+    error_detail::{CollectionStop, DeliveryProblem},
+    t,
+};
+use culprit_protocol::CollectionStatus;
 use culprit_read::cancellation::CollectionCancellation;
 use std::{sync::atomic::Ordering, time::Duration};
 

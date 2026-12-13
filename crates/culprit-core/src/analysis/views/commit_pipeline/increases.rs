@@ -1,5 +1,7 @@
 //! Endpoint quantities are independent of native admission. Transaction and catalog rules stay separate.
-use super::{CommitPipelineReport, MAX_COMMIT_PIPELINE_FACTS, NativeReadContext, ObservationBounds, Original, Result};
+use super::{CommitPipelineReport, MAX_COMMIT_PIPELINE_FACTS, Original};
+use culprit_model::{error::Result, time::ObservationBounds};
+use culprit_protocol::NativeReadContext;
 mod allocations;
 mod transactions;
 

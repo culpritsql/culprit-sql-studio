@@ -1,14 +1,14 @@
 use super::{WaitResourceKind, fixture};
-use crate::Result;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
-    ActivityFrameEvidence, ActivityObservation, ActivityPopulation, ActivitySessionContext,
-    ActivitySnapshotDescription, DiagnosticAnalysisIssue, DiagnosticFocus, DiagnosticFocusPlan, ExportedRecord,
-    SessionLifecycle, SourceObservation, StateSnapshotDescription, TelemetryRecord, digest,
-    plan_page_task_holder_focus,
+    ActivityFrameEvidence, ActivityObservation, ActivitySessionContext, DiagnosticFocus, DiagnosticFocusPlan,
+    ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord, plan_page_task_holder_focus,
 };
 use crate::telemetry::{CollectionDescription, PageWaitObservation, SnapshotDataset};
+use culprit_model::error::Result;
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_model::{identity::SessionLifecycle, plan::digest};
+use culprit_protocol::{ActivityPopulation, ActivitySnapshotDescription, collector_fleet::DiagnosticAnalysisIssue};
 use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, SourcePartition};
 mod incidents;
 
@@ -45,7 +45,7 @@ impl Scenario {
                 observed_from: focus.participant.original_observed_at.clone(),
                 at: focus.participant.original_observed_at,
                 observed_until: "2026-11-13T09:59:59.1Z".into(),
-                scope: crate::MeasurementScope::Database,
+                scope: culprit_model::MeasurementScope::Database,
                 population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
                 native_rows: 1,
                 observations: 1,

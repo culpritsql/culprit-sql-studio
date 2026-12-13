@@ -1,5 +1,8 @@
 use culprit_core::analysis::managed_instance_resources::{ManagedInstanceResourceEvidence, explain};
-use culprit_core::{SourceState, t, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::error_detail::CollectionStop;
+use culprit_model::{coverage::SourceState, t};
+use culprit_protocol::{CollectionTarget, SampleHistoryHeader};
 use culprit_workspace::capture_fixtures::managed_instance_resources::ManagedInstanceResourceCase;
 use culprit_workspace::capture_fixtures::managed_instance_resources::managed_instance_resource_case;
 fn rows(records: Vec<TelemetryRecord>) -> Vec<MssqlManagedInstanceResourceSample> {
@@ -127,7 +130,7 @@ fn foreign_source_unknown_reader_or_changed_native_values_cannot_supply_the_repo
             "source" => source.source = "resources".into(),
             "engine" => {
                 let CollectionTarget::Shared(owner) = &mut source.target else { panic!() };
-                owner.engine = culprit_core::engine_ids::POSTGRES;
+                owner.engine = culprit_portable_roster::engine_ids::POSTGRES;
             }
             "reader" => {
                 let SourceObservation::SampleHistory {

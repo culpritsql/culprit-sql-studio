@@ -1,6 +1,15 @@
 //! Controlled native query histories for warehouse and archive window comparisons.
+
 use crate::capture_fixtures::query_cohorts::{QueryCohortCase, query_cohort_evidence};
-use culprit_core::{PublishedResourceWindow, RuntimePopulationMembership, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::workload::RuntimePopulationMembership;
+use culprit_model::{
+    identity::{NativePlanIdentity, NativeQueryIdentity},
+    runtime_measurement::NativeMeasurementKey,
+    time::TelemetryInterval,
+};
+use culprit_protocol::CollectionTarget;
+use culprit_protocol::PublishedResourceWindow;
 
 pub fn window(from: u32, until: u32) -> PublishedResourceWindow {
     PublishedResourceWindow {

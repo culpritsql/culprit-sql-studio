@@ -1,7 +1,10 @@
 use super::{admit_explanation, t};
 use crate::SnapshotDraft as Snapshot;
 
-pub(super) fn explain(snapshot: &mut Snapshot, access: crate::EngineAccess) -> Option<Box<crate::StatementWorkReport>> {
+pub(super) fn explain(
+    snapshot: &mut Snapshot,
+    access: culprit_model::engine_access::EngineAccess,
+) -> Option<Box<crate::StatementWorkReport>> {
     let captured = snapshot.statement_work()?;
     let source = captured.source.clone();
     let same_database = captured.context.as_deref().is_none_or(|context| {
@@ -14,9 +17,9 @@ pub(super) fn explain(snapshot: &mut Snapshot, access: crate::EngineAccess) -> O
     let result = if same_database {
         crate::analysis::statement_work::explain_in(captured, true, access).map(Box::new)
     } else {
-        Err(crate::Error::invalid(t!("view.statement_work.invalid")))
+        Err(culprit_model::error::Error::invalid(t!("view.statement_work.invalid")))
     };
-    admit_explanation(snapshot, source, crate::message!("view.statement_work.invalid"), result)
+    admit_explanation(snapshot, source, culprit_model::message!("view.statement_work.invalid"), result)
 }
 
 #[cfg(test)]

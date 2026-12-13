@@ -1,10 +1,20 @@
 use super::*;
 use culprit_admission::recovery_config::{RecoveryConfig, RecoveryOptions};
 use culprit_auth::CredentialProfile;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    error::Result,
+    error_detail::{CollectionStop, DeliveryProblem},
+    format,
+    plan::{DefinitionPayload, digest},
+    workload::StatementOrigin,
+};
+use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef};
 
-use culprit_core::{Roster, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
 use culprit_evidence::delivery::object_store::transport::ObjectReadTransport;
+use culprit_model::Roster;
 use culprit_workspace::capture_fixtures::ReadOnlyFixture;
 use culprit_workspace::evidence::{EvidenceRecoveryProvider, EvidenceStoreConfig, EvidenceStoreProvider};
 use culprit_workspace::presentation::native;
@@ -154,13 +164,13 @@ async fn command_plan_replay_keeps_foreign_formats_unavailable_on_both_rosters()
     let (source, mut query_rows) = culprit_workspace::capture_fixtures::query_cohorts::query_cohort_evidence(
         culprit_workspace::capture_fixtures::query_cohorts::QueryCohortCase::PlanVariation,
     );
-    assert_eq!(source.target.engine(), culprit_core::engine_ids::POSTGRES);
+    assert_eq!(source.target.engine(), culprit_portable_roster::engine_ids::POSTGRES);
     for row in &mut query_rows {
         if let TelemetryRecord::PlanDefinition(plan) = row {
             plan.plan = culprit_core::telemetry::plan_in(
                 FOREIGN_PLAN,
                 culprit_portable_roster::builtin_roster()
-                    .require(&culprit_core::engine_ids::POSTGRES)
+                    .require(&culprit_portable_roster::engine_ids::POSTGRES)
                     .unwrap()
                     .plan_policy(),
             );
@@ -171,7 +181,7 @@ async fn command_plan_replay_keeps_foreign_formats_unavailable_on_both_rosters()
     let (source, mut cached_rows) =
         culprit_workspace::capture_fixtures::object_definitions::object_definition_evidence_cases()
             .into_iter()
-            .find(|(source, _)| source.target.engine() == culprit_core::engine_ids::POSTGRES)
+            .find(|(source, _)| source.target.engine() == culprit_portable_roster::engine_ids::POSTGRES)
             .unwrap();
     let mut found = false;
     for row in &mut cached_rows {
@@ -180,7 +190,7 @@ async fn command_plan_replay_keeps_foreign_formats_unavailable_on_both_rosters()
         retained.definition.plan = culprit_core::telemetry::plan_in(
             FOREIGN_PLAN,
             culprit_portable_roster::builtin_roster()
-                .require(&culprit_core::engine_ids::POSTGRES)
+                .require(&culprit_portable_roster::engine_ids::POSTGRES)
                 .unwrap()
                 .plan_policy(),
         );
@@ -193,8 +203,10 @@ async fn command_plan_replay_keeps_foreign_formats_unavailable_on_both_rosters()
         [(&query_fixture, "queries", "plan-unavailable"), (&cached_fixture, "cached-plans", "unusable-plan")]
     {
         let full = service(fixture, culprit_portable_roster::builtin_roster());
-        let narrow =
-            service(fixture, culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap());
+        let narrow = service(
+            fixture,
+            culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap(),
+        );
         let mut expected = Vec::new();
         let mut actual = Vec::new();
         assert_eq!(analyze(fixture, &full, mode, Format::Json, &mut expected).await.unwrap(), 0);
@@ -230,10 +242,12 @@ async fn command_refuses_an_excluded_wait_capture_and_an_excluded_empty_plan_cap
 
     for (mode, fixture) in [("wait-counters", &waits), ("cached-plans", &cached)] {
         let mut output = Vec::new();
-        let scoped =
-            service(fixture, culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap());
+        let scoped = service(
+            fixture,
+            culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap(),
+        );
         let refused = analyze(fixture, &scoped, mode, Format::Json, &mut output).await.unwrap_err();
-        let expected = scoped.roster().require(&culprit_core::engine_ids::MSSQL).unwrap_err();
+        let expected = scoped.roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap_err();
         assert_eq!((refused.code, refused.message, refused.hint), (expected.code, expected.message, expected.hint));
         assert!(output.is_empty());
 
@@ -301,7 +315,7 @@ async fn command_does_not_disclose_an_owner_for_a_missing_original() {
     let mut previous = None;
     for roster in [
         culprit_portable_roster::builtin_roster(),
-        culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap(),
+        culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap(),
     ] {
         let scoped = service(&fixture, roster);
         let Err(refusal) = read_captures(&scoped, &request, &Default::default(), &token).await else {
@@ -324,11 +338,11 @@ async fn compiler_selectors_refuse_duplicate_ranges_before_the_archive_opens() {
     let refusal = run(
         EvidenceCommand::Analyze(args),
         &Out::new(Format::Json),
-        Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap()),
+        Arc::new(culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap()),
     )
     .await
     .unwrap_err();
-    assert_eq!(refusal.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
+    assert_eq!(refusal.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
 }
 
 #[tokio::test]
@@ -339,7 +353,7 @@ async fn metadata_only_source_overhead_refuses_before_emitting() {
     let token = CollectionCancellation::default();
     let mut session = admitted.session(EvidenceReadBudget::default(), &token).unwrap();
     let metadata = session.read_metadata(&fixture.manifest.range_id).await.unwrap();
-    let narrow = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
+    let narrow = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
     let mut output = Vec::new();
     let mut sink =
         EvidenceOutput { format: Format::Json, limit: bounded_output::DEFAULT_JSON_BYTES, writer: &mut output };
@@ -427,16 +441,17 @@ async fn raw_and_saved_resource_routes_admit_the_selected_original_before_output
 async fn memory_failures_qualifies_the_native_dataset_before_admission() {
     let (source, rows) = culprit_workspace::capture_fixtures::native_failures::native_failure_evidence_cases()
         .into_iter()
-        .find(|(source, _)| source.target.engine() == culprit_core::engine_ids::MSSQL)
+        .find(|(source, _)| source.target.engine() == culprit_portable_roster::engine_ids::MSSQL)
         .unwrap();
     let wrong = ReadOnlyFixture::capture(source, rows).await;
     let (source, rows) = culprit_workspace::capture_fixtures::observations::memory_failure_evidence();
     let matching = ReadOnlyFixture::capture(source, rows).await;
-    let restricted = || culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
+    let restricted =
+        || culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
     for (fixture, roster, expected) in [
         (&wrong, culprit_portable_roster::builtin_roster(), DeliveryProblem::UnsupportedSchema.error()),
         (&wrong, restricted(), DeliveryProblem::UnsupportedSchema.error()),
-        (&matching, restricted(), restricted().require(&culprit_core::engine_ids::MSSQL).unwrap_err()),
+        (&matching, restricted(), restricted().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap_err()),
     ] {
         let scoped = service(fixture, roster);
         let mut output = Vec::new();
@@ -444,8 +459,10 @@ async fn memory_failures_qualifies_the_native_dataset_before_admission() {
         assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(expected).unwrap());
         assert!(output.is_empty());
     }
-    let scoped =
-        service(&matching, culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap());
+    let scoped = service(
+        &matching,
+        culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap(),
+    );
     let mut output = Vec::new();
     assert_eq!(analyze(&matching, &scoped, "memory-failures", Format::Json, &mut output).await.unwrap(), 0);
     assert!(!output.is_empty());
@@ -470,7 +487,8 @@ async fn page_wait_companion_with_an_exact_receipt_must_match_the_native_scope_f
             .into_iter()
             .find(|(source, rows)| {
                 rows.is_empty()
-                    && source.observation.snapshot().unwrap().sources[0].state == culprit_core::SourceState::Partial
+                    && source.observation.snapshot().unwrap().sources[0].state
+                        == culprit_model::coverage::SourceState::Partial
             })
             .unwrap();
         page.target = parent.target.clone();
@@ -515,7 +533,7 @@ async fn page_wait_companion_with_an_exact_receipt_must_match_the_native_scope_f
         let token = CollectionCancellation::default();
         for excluded in [false, true] {
             let roster = if excluded {
-                culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap()
+                culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap()
             } else {
                 culprit_portable_roster::builtin_roster()
             };
@@ -529,7 +547,7 @@ async fn page_wait_companion_with_an_exact_receipt_must_match_the_native_scope_f
                 let expected = if wrong_scope {
                     CollectionStop::InvalidPage.error()
                 } else {
-                    service.roster().require(&culprit_core::engine_ids::MSSQL).unwrap_err()
+                    service.roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap_err()
                 };
                 assert_eq!(serde_json::to_value(result.unwrap_err()).unwrap(), serde_json::to_value(expected).unwrap());
                 assert!(text.is_empty());
@@ -570,7 +588,10 @@ async fn blocking_command_keeps_the_focused_postgres_backend_context() {
     let expected = serde_json::to_value(&saved).unwrap();
     for service in [
         full,
-        service(&fixture, culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap()),
+        service(
+            &fixture,
+            culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap(),
+        ),
     ] {
         let mut output = Vec::new();
         assert_eq!(analyze(&fixture, &service, "blocking", Format::Json, &mut output).await.unwrap(), 0);
@@ -589,7 +610,7 @@ async fn malformed_focus_refuses_before_excluded_owner_on_retained_blocking() {
     let fixture = ReadOnlyFixture::capture(source, rows).await;
     for roster in [
         culprit_portable_roster::builtin_roster(),
-        culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap(),
+        culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap(),
     ] {
         let scoped = service(&fixture, roster);
         let mut output = Vec::new();
@@ -615,7 +636,10 @@ async fn compilation_checks_conflicting_original_sql_before_admission_and_baseli
     };
     native.statement = DefinitionPayload::sql_with_grammar(
         "SELECT status FROM dbo.orders OPTION(RECOMPILE)",
-        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+        culprit_portable_roster::builtin_roster()
+            .require(&culprit_portable_roster::engine_ids::MSSQL)
+            .unwrap()
+            .grammar(),
     );
     native.origin = StatementOrigin::Application;
     let definitions = ReadOnlyFixture::capture_at(
@@ -689,14 +713,14 @@ async fn compilation_checks_conflicting_original_sql_before_admission_and_baseli
     for add_second_fault in [false, true] {
         for roster in [
             culprit_portable_roster::builtin_roster(),
-            culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap(),
+            culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap(),
         ] {
             let error = present(&conflict, add_second_fault, roster).await;
             assert_eq!(serde_json::to_vec(&error).unwrap(), serde_json::to_vec(&integrity).unwrap());
         }
     }
-    let narrow = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
-    let expected = narrow.require(&culprit_core::engine_ids::MSSQL).unwrap_err();
+    let narrow = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
+    let expected = narrow.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap_err();
     let error = present(&matched, false, narrow).await;
     assert_eq!(serde_json::to_vec(&error).unwrap(), serde_json::to_vec(&expected).unwrap());
 }

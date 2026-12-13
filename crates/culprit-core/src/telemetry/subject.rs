@@ -1,10 +1,16 @@
 //! A connection is a route; the requested subject is the resource whose native identity the adapter must verify.
-use super::{
-    CollectionBudget, CollectionStop, Deserialize, Result, Serialize, SharedResourceIdentity, SharedResourceKind, TS,
-    TelemetryCollection, canonical_time,
+use super::{Deserialize, Result, Serialize, TS, TelemetryCollection};
+use culprit_model::{
+    error_detail::CollectionStop,
+    identity::{SharedResourceIdentity, SharedResourceKind},
+    time::canonical_time,
 };
+use culprit_protocol::CollectionBudget;
 #[cfg(test)]
-use super::{CollectionSubject, CollectionTarget, NativeIdentity};
+use {
+    culprit_model::identity::NativeIdentity,
+    culprit_protocol::{CollectionSubject, CollectionTarget},
+};
 
 pub const MAX_RESOURCE_COLLECTIONS: usize = 32;
 
@@ -54,7 +60,7 @@ impl ResourceDiscoveryRequest {
             })
             || !serde_json::to_vec(resources).is_ok_and(|bytes| bytes.len() <= self.budget.page_bytes as usize)
         {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(())
     }
@@ -69,7 +75,7 @@ mod tests {
 
     fn pool(namespace: &str) -> SharedResourceIdentity {
         SharedResourceIdentity {
-            engine: crate::engine_ids::MSSQL,
+            engine: culprit_portable_roster::engine_ids::MSSQL,
             kind: SharedResourceKind::Pool,
             namespace: NativeIdentity::new(namespace),
             native: NativeIdentity::new("pool"),
@@ -84,8 +90,8 @@ mod tests {
         assert!(subject.accepts(&matching));
         assert_eq!(subject.assignment_key("connection-a").unwrap(), subject.assignment_key("connection-b").unwrap());
         assert!(!subject.accepts(&CollectionTarget::Shared(pool("server-two"))));
-        let database = CollectionTarget::Database(crate::DatabaseIdentity::server(
-            crate::engine_ids::MSSQL,
+        let database = CollectionTarget::Database(culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
             "member",
             "fixture.invalid",
             1433,

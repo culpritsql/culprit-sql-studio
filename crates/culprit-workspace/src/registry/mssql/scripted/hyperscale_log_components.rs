@@ -1,11 +1,19 @@
 //! Exercise the native Hyperscale log-components reader and its host binding on standalone and source-read scopes.
+
 use super::*;
 use capture_budgets::hyperscale_log_components as bounded_budget;
 use culprit_core::{
     facts::mssql::{LogicalBinding, bind_reader_work},
     read_adapter::{BoundPagedReader, SnapshotSource},
 };
+use culprit_model::{
+    CaptureIdentity, CaptureRevision, coverage::StateSourceCoverage, plan::digest, time::SourceContinuity,
+};
 use culprit_mssql_provider::{LogicalCapture, LogicalRead::HyperscaleLogComponents, SourceReadMetrics};
+use culprit_protocol::{
+    ActivityPopulation, ActivitySnapshotDescription, ActivityWaitClass, CollectionBudget, CollectionSubject,
+    DiagnosticEvidenceRef, NativeSourceReadScope, SourcePartition, SourceShutdown,
+};
 use culprit_read::ReadBatch;
 use scripted::{StreamScript, cache as cache_rows};
 
@@ -151,7 +159,7 @@ fn log_rate_request() -> CollectionRequest {
             observed_from: original.original_observed_at.clone(),
             observed_until: original.original_observed_at.clone(),
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
-            scope: culprit_core::MeasurementScope::Database,
+            scope: culprit_model::MeasurementScope::Database,
             native_rows: 1,
             observations: 1,
             coverage: StateSourceCoverage::observed(original.source, 1, true),

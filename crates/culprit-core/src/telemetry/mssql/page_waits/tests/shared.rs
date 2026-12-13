@@ -4,13 +4,12 @@ use super::{
 };
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
-    ActivityWaitOwner, ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord,
-};
-use crate::telemetry::{
     CollectionDescription, MSSQL_SHARED_TEMPDB_DATABASE_KIND, MSSQL_TEMPDB_PRIMARY_FILE_KIND, SnapshotDataset,
 };
+use crate::telemetry::{ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use culprit_model::SharedResourceKind;
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_protocol::ActivityWaitOwner;
 use culprit_protocol::NativeReadContext;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
@@ -20,7 +19,7 @@ fn shared_observation() -> PageWaitObservation {
     row.request.wait.as_mut().unwrap().identified_resources = vec![row.resource.clone()];
     row.observed_address.as_mut().unwrap().database_id = 2;
     let resource = SharedResourceIdentity {
-        engine: crate::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("native-machine"),
         native: NativeIdentity::new("native-instance"),
@@ -464,7 +463,7 @@ fn primary_file_witness_cannot_swap_basis_owner_scope_or_native_clock() {
                     "engine" | "node" => {
                         let CollectionTarget::Shared(resource) = &mut context.target else { panic!() };
                         if change == "engine" {
-                            resource.engine = crate::engine_ids::POSTGRES;
+                            resource.engine = culprit_portable_roster::engine_ids::POSTGRES;
                         } else {
                             resource.kind = SharedResourceKind::Node;
                         }

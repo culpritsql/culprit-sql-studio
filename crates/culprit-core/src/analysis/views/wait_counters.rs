@@ -1,10 +1,15 @@
 //! Exact native wait inputs remain independent of category summaries, current pressure and query attribution.
-use crate::{
-    Comparison, ComparisonReason, ResetMarker, SnapshotDraft as Snapshot, SourceOutcome, SourceState, WaitCounterEntry,
-    WaitCounterIssue, WaitCounterReport,
-    telemetry::{ObservationReadContext, StateSourceCoverage, WaitCounterObservation, WaitCounterSnapshot},
-};
+use crate::{SnapshotDraft as Snapshot, telemetry::WaitCounterSnapshot};
 use culprit_model::{EngineId, Error, MeasurementScope, Metric, Result, format, locate_error, t};
+use culprit_model::{
+    coverage::{SourceOutcome, SourceState, StateSourceCoverage},
+    time::{Comparison, ComparisonReason, ResetMarker},
+};
+use culprit_protocol::{
+    ObservationReadContext,
+    reports::wait_counter_report::{WaitCounterEntry, WaitCounterIssue, WaitCounterReport},
+    wait_semantics::WaitCounterObservation,
+};
 
 pub const MAX_WAIT_COUNTER_ENTRIES: usize = 256;
 
@@ -186,7 +191,7 @@ fn outcome(source: &StateSourceCoverage, rows: usize, read_complete: bool) -> Re
     Ok(SourceOutcome {
         source: source.source_id()?,
         state: if missing { SourceState::Partial } else { source.state },
-        reason: (reason).map(crate::LocalizedText::raw),
+        reason: (reason).map(culprit_model::LocalizedText::raw),
     })
 }
 fn invalid() -> Error {

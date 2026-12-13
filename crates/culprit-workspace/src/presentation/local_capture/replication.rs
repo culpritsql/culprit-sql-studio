@@ -1,6 +1,6 @@
 //! Compact original topology/state interpretation, with authenticated references and no raw source proof.
 use crate::LocalReplication;
-use culprit_core::{Result, telemetry::DeliveryProblem};
+use culprit_model::{error::Result, error_detail::DeliveryProblem};
 use serde_json::{Value, json};
 const ENTRY_LIMIT: usize = 5;
 pub(super) fn captured(analysis: &LocalReplication) -> Result<Value> {

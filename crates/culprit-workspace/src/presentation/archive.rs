@@ -7,11 +7,9 @@ use crate::{
         capture::{ReadCaptures, ReadPlan},
     },
 };
-use culprit_core::{
-    NativeRuntimePopulationCatalog, Result, format, t,
-    telemetry::{DeliveryProblem, NativeIdentity},
-};
 use culprit_model::disclosure::SqlDisclosure;
+use culprit_model::{error::Result, error_detail::DeliveryProblem, format, identity::NativeIdentity, t};
+use culprit_protocol::runtime_population::NativeRuntimePopulationCatalog;
 use culprit_warehouse::evidence::Analysis;
 
 /// A host chooses the bounded representation. Only its selected projection is evaluated.
@@ -446,7 +444,7 @@ pub fn present_captures(
 }
 pub fn present_source_overhead(
     metadata: &culprit_core::evidence::EvidenceCaptureMetadata,
-    roster: &culprit_core::Roster,
+    roster: &culprit_model::Roster,
     output: &mut impl EvidencePresenter,
 ) -> Result<bool> {
     let complete = metadata.is_read_complete();
@@ -462,12 +460,12 @@ pub fn resolve_population(
     requested: Option<&NativeIdentity>,
 ) -> Result<Option<NativeIdentity>> {
     let Some(requested) = requested else { return Ok(None) };
-    let missing = || culprit_core::Error::invalid(t!("evidence.cli.population_missing", id = &requested.id));
+    let missing = || culprit_model::error::Error::invalid(t!("evidence.cli.population_missing", id = &requested.id));
     let catalog = catalog.filter(|catalog| catalog.is_valid()).ok_or_else(missing)?;
     let mut matches = catalog.populations.iter().filter(|population| population.identity.id == requested.id);
     let selected = matches.next().ok_or_else(missing)?;
     if matches.next().is_some() {
-        return Err(culprit_core::Error::invalid(t!("evidence.cli.population_ambiguous", id = &requested.id)));
+        return Err(culprit_model::error::Error::invalid(t!("evidence.cli.population_ambiguous", id = &requested.id)));
     }
     Ok(Some(selected.identity.clone()))
 }

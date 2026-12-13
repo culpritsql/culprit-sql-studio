@@ -1,5 +1,7 @@
 //! Shared inputs for native regression tests and the web renderer's generated contract fixtures.
-use culprit_core::{NodeKind, Plan, PlanKind, PlanNode, PlanVariant, QueryStat, SnapshotDraft as Snapshot};
+use culprit_core::{PlanVariant, QueryStat, SnapshotDraft as Snapshot};
+use culprit_model::plan::{NodeKind, PlanKind, PlanNode};
+use culprit_portable_roster::BuiltinPlan as Plan;
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -98,7 +100,7 @@ pub fn with_plan<R>(
     let Some(query) = query else {
         return project(culprit_core::engines::PlanView::resolve(plan, &roster).unwrap(), None);
     };
-    let file = format!("{}-demo.json", culprit_core::wire_name(&plan.engine));
+    let file = format!("{}-demo.json", culprit_model::wire_name(&plan.engine));
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures").join(file);
     let mut snapshot: Snapshot = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let mut query = query.clone();
@@ -131,7 +133,7 @@ pub fn shares_note(plan: &Plan, query: Option<&QueryStat>) -> Option<String> {
     })
 }
 
-pub fn plan_view(plan: &Plan, query: Option<&QueryStat>) -> culprit_core::plan_view::PlanView {
+pub fn plan_view(plan: &Plan, query: Option<&QueryStat>) -> culprit_model::plan::view::PlanView {
     with_plan(plan, query, |view, workload| {
         if let Some(workload) = workload {
             culprit_core::analysis::plan_presentation::with_insights_in(view, workload).unwrap().unwrap()
@@ -195,10 +197,10 @@ pub fn cases() -> Vec<Case> {
     small.root.kind = NodeKind::Scan;
     small.root.op = "Table Scan".into();
     small.root.object = Some("shop.widgets".into());
-    small.root.names.relation = Some(culprit_core::PlanRelationName {
+    small.root.names.relation = Some(culprit_model::PlanRelationName {
         catalog: None,
-        schema: Some(culprit_core::SqlIdent::new("shop").unwrap()),
-        relation: culprit_core::SqlIdent::new("widgets").unwrap(),
+        schema: Some(culprit_model::SqlIdent::new("shop").unwrap()),
+        relation: culprit_model::SqlIdent::new("widgets").unwrap(),
     });
     small.root.table_rows = Some(3900.0);
     small.root.rows_read = Some(3900.0);
@@ -214,7 +216,7 @@ pub fn cases() -> Vec<Case> {
     cases.push(finish("retained-new", plan.clone(), Some(newer)));
 
     let mut trigger = plan.portable().clone();
-    trigger.engine = culprit_core::engine_ids::POSTGRES;
+    trigger.engine = culprit_portable_roster::engine_ids::POSTGRES;
     trigger.kind = PlanKind::Actual;
     trigger.root = timed(&plan.root, 0, Some(10.0), vec![]);
     trigger.root.kind = NodeKind::Modify;
@@ -227,7 +229,7 @@ pub fn cases() -> Vec<Case> {
             .into(),
     );
     trigger.facts.memory_granted_kb = Some(1024.0);
-    trigger.facts.trigger_timings = vec![culprit_core::actual::TriggerTiming {
+    trigger.facts.trigger_timings = vec![culprit_model::actual::TriggerTiming {
         name: "audit".into(),
         relation: Some("items".into()),
         time_ms: 120.5,
@@ -249,10 +251,10 @@ pub fn cases() -> Vec<Case> {
     workers.root.est_rows = 100_000.0;
     workers.root.act_rows = Some(100_000.0);
     workers.root.act_executions = Some(2.0);
-    workers.root.props.insert(culprit_core::plan::PARALLEL_THREADS.into(), "2".into());
+    workers.root.props.insert(culprit_model::plan::PARALLEL_THREADS.into(), "2".into());
     workers.root.facts_mut().parallel_threads = Some(2);
     workers.root.runtime =
-        Some(culprit_core::NodeRuntime { thread_rows: vec![95_000.0, 5_000.0], ..Default::default() });
+        Some(culprit_model::actual::NodeRuntime { thread_rows: vec![95_000.0, 5_000.0], ..Default::default() });
     workers.props.insert("UsedThreads".into(), "2".into());
     workers.facts.used_threads = Some(2);
     cases.push(finish("workers", Plan::new(workers).unwrap(), None));
@@ -266,9 +268,9 @@ pub fn cases() -> Vec<Case> {
         Some(7.0),
         vec![timed(&plan.root, 4, Some(10.0), vec![]), timed(&plan.root, 5, Some(6.0), vec![])],
     );
-    let batch_mode = |node: &mut culprit_core::PlanNode| {
+    let batch_mode = |node: &mut culprit_model::plan::PlanNode| {
         node.props.insert("ActualExecutionMode".into(), "Batch".into());
-        node.facts_mut().actual_execution_mode = Some(culprit_core::PlanExecutionMode::Batch);
+        node.facts_mut().actual_execution_mode = Some(culprit_model::plan::facts::PlanExecutionMode::Batch);
     };
     join.children.iter_mut().for_each(batch_mode);
     batch_mode(&mut join);
@@ -281,7 +283,7 @@ pub fn cases() -> Vec<Case> {
     cases.push(finish("batch-mode", Plan::new(batch).unwrap(), None));
 
     let mut error = plan.portable().clone();
-    error.engine = culprit_core::engine_ids::POSTGRES;
+    error.engine = culprit_portable_roster::engine_ids::POSTGRES;
     error.kind = PlanKind::Actual;
     error.total_cost = 10.0;
     let mut scan = timed(&plan.root, 1, Some(90.0), vec![]);

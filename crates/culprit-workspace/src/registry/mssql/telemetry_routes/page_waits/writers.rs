@@ -1,5 +1,9 @@
 use super::*;
 use culprit_core::facts::{EngineFact, MssqlFact};
+use culprit_model::{CaptureIdentity, CaptureRevision, coverage::SourceState, plan::digest};
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, NativeRecordIdentity, SourceShutdown, TelemetryStream,
+};
 
 const STATEMENT: &str = "INSERT INTO dbo.orders(id) VALUES (1)";
 

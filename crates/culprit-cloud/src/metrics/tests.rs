@@ -1,8 +1,9 @@
 use super::aws::rds_judge;
 use super::azure::azure_judge;
 use super::*;
-use culprit_core::cloud::{CloudPoint, ThrottleKind};
-use culprit_core::engine_ids;
+use culprit_model::cloud::{CloudPoint, ThrottleKind};
+use culprit_model::{EngineId, cloud::CloudSignals};
+use culprit_portable_roster::engine_ids;
 
 fn info(engine: EngineId, host: &str, database: Option<&str>) -> CloudConnection {
     crate::test_support::connection("x", engine, host, database)
@@ -120,7 +121,7 @@ fn azure_sql_at_its_log_rate_limit() {
     let s = azure_judge(&target, &resource, raw, vec![], 1_791_720_000.0, 1_791_720_900.0, 300);
     assert_eq!(s.episodes.len(), 1);
     assert_eq!(s.episodes[0].kind, ThrottleKind::LogRate);
-    assert_eq!(s.episodes[0].status, culprit_core::SignalStatus::Watch);
+    assert_eq!(s.episodes[0].status, culprit_model::resources::SignalStatus::Watch);
     assert!(s.episodes[0].detail.contains("not measured by this percentage"), "{}", s.episodes[0].detail);
     assert_eq!(s.series("cpu_percent").unwrap().limit, Some(100.0));
 }

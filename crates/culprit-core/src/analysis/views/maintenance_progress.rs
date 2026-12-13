@@ -1,5 +1,10 @@
 //! A native maintenance point retains its actor and phase, without becoming completion or lock-owner history.
+
 use crate::{MaintenanceProgressEntry, MaintenanceProgressReport, telemetry::*};
+use culprit_model::{
+    ActivityKey,
+    identity::{FocusedRequestBinding, FocusedRequestMembership, NativeIdentity},
+};
 use culprit_model::{Error, Metric, Result, locate_error, t};
 use culprit_model::{i18n::ReportText, message};
 use culprit_postgres_knowledge::maintenance_progress as postgres;

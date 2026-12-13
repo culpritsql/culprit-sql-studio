@@ -1,4 +1,6 @@
 use super::*;
+use culprit_model::error_detail::{CollectionStop, OutboxProblem};
+use culprit_protocol::{CollectionStatus, OutboxCaptureState, OutboxLimits, SourceShutdown, SourceWorkState};
 
 #[tokio::test]
 async fn metadata_inspection_keeps_the_active_owner_and_unfinished_or_unconfirmed_native_state() {

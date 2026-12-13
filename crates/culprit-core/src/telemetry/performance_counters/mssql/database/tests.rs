@@ -2,15 +2,18 @@ use super::{
     CollectionDescription, NativeCounterSet, Result, SnapshotDataset, SourceObservation, StateSnapshotDescription,
 };
 use crate::telemetry::{
-    CollectionRequest, CollectionSelection, CounterNature, CounterRatioKind, CounterRatioSupport,
-    DATABASE_PERFORMANCE_COUNTER_PROFILE, DATABASE_PERFORMANCE_NAME_PROPERTY, ExportedRecord, MeasurementValue,
-    MssqlDataset, NativeCounterRatio, NativeCounterSample, PERFORMANCE_COUNTER_CLOCK_PROPERTY,
-    PERFORMANCE_COUNTER_PROFILE_PROPERTY, PERFORMANCE_COUNTER_ROWS_PROPERTY, TelemetryRecord,
-    database_performance_name_is_admissible, digest,
+    CollectionRequest, CollectionSelection, DATABASE_PERFORMANCE_COUNTER_PROFILE, DATABASE_PERFORMANCE_NAME_PROPERTY,
+    ExportedRecord, MssqlDataset, PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE_PROPERTY,
+    PERFORMANCE_COUNTER_ROWS_PROPERTY, TelemetryRecord, database_performance_name_is_admissible,
 };
-use crate::{DatabaseIdentity, MeasurementScope, ResetMarker};
 use culprit_model::{
     CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
+};
+use culprit_model::{MeasurementScope, identity::DatabaseIdentity, time::ResetMarker};
+use culprit_model::{
+    native_counters::{CounterNature, CounterRatioKind, CounterRatioSupport, NativeCounterRatio, NativeCounterSample},
+    plan::digest,
+    runtime_measurement::MeasurementValue,
 };
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition, TelemetryStream};
 
@@ -26,10 +29,17 @@ fn native() -> NativeIdentity {
 fn source() -> CollectionDescription {
     let native = native();
     CollectionDescription {
-        target: DatabaseIdentity::server(crate::engine_ids::MSSQL, "shop", "fixture.invalid", 1433, None).into(),
+        target: DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            "shop",
+            "fixture.invalid",
+            1433,
+            None,
+        )
+        .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: crate::engine_ids::MSSQL,
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("private-machine"),
                 native: NativeIdentity::new("private-member"),
@@ -192,7 +202,7 @@ fn original_header_refuses_target_scope_missing_epoch_role_and_generic_snapshot_
             }
             "foreign-engine" => {
                 let CollectionTarget::Database(database) = &mut source.target else { panic!() };
-                database.engine = crate::engine_ids::POSTGRES;
+                database.engine = culprit_portable_roster::engine_ids::POSTGRES;
             }
             _ => {
                 let SourceObservation::Snapshot {
@@ -238,14 +248,14 @@ fn unavailable_original_header_retains_known_database_and_never_establishes_zero
     snapshot.records = 0;
     snapshot.sources = vec![StateSourceCoverage::unavailable(
         crate::source_id::PERFORMANCE_COUNTERS.into(),
-        crate::ErrorCode::PermissionDenied,
+        culprit_model::error::ErrorCode::PermissionDenied,
         None,
     )];
     assert!(source.partition_is_consistent());
     assert!(source.snapshot_read_context().unwrap().has_qualified_local_owner());
     let read = source.database_counter_read().unwrap();
     assert_eq!(read.native(), &native());
-    assert_eq!(read.coverage().state, crate::SourceState::Unavailable);
+    assert_eq!(read.coverage().state, culprit_model::coverage::SourceState::Unavailable);
     assert!(!read.accepts(&sample()));
     assert!(export(&source, sample()).is_err());
     let mut details = serde_json::to_value(sample()).unwrap();

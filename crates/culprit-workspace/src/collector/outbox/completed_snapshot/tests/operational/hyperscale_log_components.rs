@@ -1,5 +1,6 @@
 use super::*;
 use crate::capture_fixtures::hyperscale_log_components::hyperscale_log_component_evidence_cases;
+use culprit_protocol::{CollectionStatus, CollectionTarget, SourceShutdown};
 
 #[tokio::test]
 async fn genuine_ready_component_captures_keep_original_native_coverage_all_bodies_and_positions() {

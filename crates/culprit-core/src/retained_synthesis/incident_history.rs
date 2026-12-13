@@ -1,6 +1,11 @@
 //! Pure canonical source/row binding for authenticated diagnostic revision captures.
-use crate::{IncidentHistoryProvenance, IncidentHistoryReport, Result, locate_error, telemetry::*};
+
+use crate::telemetry::*;
 use culprit_core::analysis::incident_history::{HistoryRevision, explain};
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::{error::Result, locate_error};
+use culprit_protocol::reports::incident_history_report::{IncidentHistoryProvenance, IncidentHistoryReport};
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 
 pub fn revision(row: &ExportedRecord) -> Result<&DiagnosticRevision> {
     let TelemetryRecord::Operational(observation) = &row.record else { return Err(locate_error!(invalid())) };
@@ -27,7 +32,7 @@ pub(crate) fn from_original_impl(
     original: &DiagnosticCaptureRef,
     rows: &[(&ExportedRecord, u32)],
     read_complete: bool,
-    roster: Option<&crate::Roster>,
+    roster: Option<&culprit_model::Roster>,
 ) -> Result<IncidentHistoryReport> {
     let revisions = bind_original(source, original, rows, read_complete)?;
     if let Some(roster) = roster {
@@ -76,6 +81,6 @@ pub fn bind_original<'a>(
     Ok(entries)
 }
 
-fn invalid() -> crate::Error {
+fn invalid() -> culprit_model::error::Error {
     DeliveryProblem::Integrity.error()
 }

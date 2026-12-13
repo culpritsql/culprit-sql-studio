@@ -1,6 +1,11 @@
 use super::*;
 use culprit_core::LiveState;
 use culprit_core::telemetry::*;
+use culprit_model::{
+    ActivityScopeBasis, NativeActivityIdentity,
+    identity::{NativeIdentity, SessionLifecycle, SharedResourceIdentity, SharedResourceKind},
+};
+use culprit_protocol::{SourcePartition, activity::ActivityCounters};
 use serde_json::json;
 
 fn qualify(live: &mut LiveState) {
@@ -22,7 +27,7 @@ fn current_live(lifecycle: SessionLifecycle) -> LiveState {
     let context = row.session_context.as_deref_mut().unwrap();
     context.native = None;
     context.lifecycle = lifecycle;
-    let session: culprit_core::Session = serde_json::from_value(json!({
+    let session: culprit_protocol::Session = serde_json::from_value(json!({
         "id":row.key.session.id,"activity_key":row.key,"state":"running","progress_eligible":true,
     }))
     .unwrap();
@@ -119,7 +124,7 @@ fn a_negative_peer_clears_action_targets_for_the_exact_whole_identity_but_not_an
         read.observations.push(peer);
         read.source.partition = SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: culprit_core::engine_ids::MSSQL,
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("owned-test-machine"),
                 native: NativeIdentity::new("owned-test-member"),
@@ -134,12 +139,12 @@ fn a_negative_peer_clears_action_targets_for_the_exact_whole_identity_but_not_an
         native.observations = 2;
         native.coverage.records = 2;
         native.database_writable = Some(true);
-        let target = culprit_core::SessionActionTarget {
+        let target = culprit_protocol::SessionActionTarget {
             context: read.source.activity_read_context().unwrap(),
             activity: read.observations[0].key.clone(),
             statement: None,
         };
-        assert!(target.is_valid_for(culprit_core::SessionAction::Terminate));
+        assert!(target.is_valid_for(culprit_model::SessionAction::Terminate));
         live.sessions[0].action_target = Some(target.clone());
         let mut unrelated = live.sessions[0].clone();
         unrelated.id = "another-generation".into();

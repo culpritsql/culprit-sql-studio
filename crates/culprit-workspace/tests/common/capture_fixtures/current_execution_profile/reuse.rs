@@ -1,11 +1,14 @@
 //! Canonical row constructors over controlled native-shaped originals; no verified handles are made here.
 use super::{
-    CollectionDescription, CurrentExecutionProfileAnswer, DiagnosticEvidenceRef, ExecutionProfileCase,
-    ExecutionProfileFixture, ExportedRecord, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion,
-    TelemetryRecord, capture, current_execution_profile_fixture, digest,
+    CollectionDescription, CurrentExecutionProfileAnswer, ExecutionProfileCase, ExecutionProfileFixture,
+    ExportedRecord, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, TelemetryRecord, capture,
+    current_execution_profile_fixture,
 };
 use culprit_core::telemetry::MssqlQuestion;
-use culprit_core::telemetry::{DiagnosticAnalysisIssue, MssqlAnswer, SourceReadAnswer, SourceReadStageState};
+use culprit_core::telemetry::{MssqlAnswer, SourceReadAnswer, SourceReadStageState};
+use culprit_model::plan::digest;
+use culprit_protocol::DiagnosticEvidenceRef;
+use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;
 
 pub fn current_execution_profile_context_reuse_fixture(case: ExecutionProfileCase) -> ExecutionProfileFixture {
     let fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);

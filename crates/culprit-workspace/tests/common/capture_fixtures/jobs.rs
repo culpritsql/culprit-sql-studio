@@ -1,16 +1,19 @@
 //! Synthetic installed-view points exercise existing archive protocols, never native work qualification.
 use super::{
-    CollectionBudget, CollectionDescription, CollectionRequest, CollectionSelection, CollectionStop, CollectionSubject,
-    ExportedRecord, NativeIdentity, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-    StateSnapshotDescription, StateSourceCoverage, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE,
-    TIMESCALE_JOBS_SOURCE, TelemetryRecord, TimescaleContinuousAggregate, TimescaleInvalidation, TimescaleJobLastRun,
-    TimescaleJobProcedure, TimescaleJobProcedureOrigin, TimescaleJobRun, TimescaleJobRunVisibility,
-    TimescaleJobRunWindow, TimescaleJobState, TimescaleJobStatistics, TimescaleJobTimestamp,
-    TimescaleJobViewCapability, TimescaleJobViewKind, TimescaleJobViewState, TimescaleJobsMetadata,
-    TimescaleMaterialization, TimescaleMaterializationObjective, TimescaleRelationLabel, TimescaleReportedJobProcedure,
-    TimescaleReportedJobState, digest,
+    CollectionDescription, CollectionRequest, CollectionSelection, ExportedRecord, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE,
+    TelemetryRecord, TimescaleContinuousAggregate, TimescaleInvalidation, TimescaleJobLastRun, TimescaleJobProcedure,
+    TimescaleJobProcedureOrigin, TimescaleJobRun, TimescaleJobRunVisibility, TimescaleJobRunWindow, TimescaleJobState,
+    TimescaleJobStatistics, TimescaleJobTimestamp, TimescaleJobViewCapability, TimescaleJobViewKind,
+    TimescaleJobViewState, TimescaleJobsMetadata, TimescaleMaterialization, TimescaleMaterializationObjective,
+    TimescaleRelationLabel, TimescaleReportedJobProcedure, TimescaleReportedJobState,
 };
 use culprit_model::{DatabaseIdentity, ErrorCode};
+use culprit_model::{
+    coverage::StateSourceCoverage, error_detail::CollectionStop, identity::NativeIdentity, plan::digest,
+    time::SourceContinuity,
+};
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition};
 #[derive(Clone, Copy, Debug)]
 pub enum JobsCase {
     Failed,
@@ -64,7 +67,7 @@ pub fn saved_waits_with_unavailable_jobs() -> culprit_core::Report {
     let read = culprit_core::facts::EngineFact::jobs_from_source(&source, observations, true).unwrap();
     assert!(read.is_valid_jobs_read());
     snapshot.set_jobs_fact(Some(read));
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     let owner = roster.require(&snapshot.server.engine).unwrap();
     let report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
     assert!(report.sections.job_history().is_none());
@@ -203,7 +206,7 @@ pub fn jobs_evidence(case: JobsCase) -> (CollectionDescription, Vec<TelemetryRec
         .collect();
     let source = CollectionDescription {
         target: DatabaseIdentity::server(
-            culprit_core::engine_ids::POSTGRES,
+            culprit_portable_roster::engine_ids::POSTGRES,
             "jobs-db",
             "private-jobs-host.invalid",
             5432,

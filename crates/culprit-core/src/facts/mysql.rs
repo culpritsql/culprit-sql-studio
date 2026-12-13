@@ -1,9 +1,18 @@
 //! MySQL and MariaDB native facts (`MysqlFact`).
 
+use culprit_model::{
+    error_detail::CollectionStop,
+    plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
+};
+use culprit_protocol::{
+    ActivitySnapshotDescription, DefinitionContentKind, DefinitionReference, NativeReadContext, SourceReadHeader,
+};
+
 use crate::facts::EngineFact;
 use crate::operations::ClusterHealth;
 use crate::telemetry::*;
-use crate::{MeasurementScope, Observation, ObservationBody, Result, SnapshotDraft as Snapshot, source_id};
+use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot, source_id};
+use culprit_model::{MeasurementScope, error::Result};
 
 /// Bind the owner's native catalog to the host's record, receipt and selected request carriers.
 pub type MysqlFact =
@@ -69,7 +78,9 @@ pub(super) trait MysqlRecords: Sized {
     ) -> bool;
     fn native_failure_descriptor(&self)
     -> Option<crate::analysis::views::native_failures::NativeFailureDescriptor<'_>>;
-    fn request_work_entry(&self) -> culprit_model::Result<crate::CurrentRequestWorkEntry>;
+    fn request_work_entry(
+        &self,
+    ) -> culprit_model::Result<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry>;
     fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)>;
     fn failure_context(&self) -> Option<(u32, DefinitionPayload, Option<ActivityClient>)>;
     fn project_observation(&self, source: &SourceObservation) -> Result<serde_json::Value>;
@@ -306,7 +317,9 @@ impl MysqlRecords for MysqlFact {
         })
     }
 
-    fn request_work_entry(&self) -> culprit_model::Result<crate::CurrentRequestWorkEntry> {
+    fn request_work_entry(
+        &self,
+    ) -> culprit_model::Result<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry> {
         use crate::analysis::current_request_work::build_entry;
         use culprit_model::{Error, locate_error, t};
         use culprit_mysql_knowledge::request_work as statement_event;

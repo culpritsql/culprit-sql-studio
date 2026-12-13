@@ -1,5 +1,6 @@
 //! One native catalog reader serves explicit scans and retained Jobs capture. It never runs an event.
 use super::{instance, integer, invalid, metadata, one, text};
+use crate::rows::Value;
 use crate::{
     connect::{Connector, Flavor},
     read::QueryRead,
@@ -14,7 +15,6 @@ use culprit_mysql_knowledge::{
     reads::{Availability, AvailabilityRule, ServerFeatures},
 };
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext, SourcePartition};
-use mysql_async::Value;
 use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

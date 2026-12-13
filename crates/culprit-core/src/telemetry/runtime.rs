@@ -10,11 +10,6 @@ mod runtime_fragment_tests;
 #[cfg(test)]
 mod wait_fragment_tests;
 
-pub use culprit_model::runtime_measurement::{
-    MAX_NATIVE_WAIT_DESCRIPTION_UNITS, MAX_STATEMENT_METRICS, MeasurementValue, NativeMeasurementKey, RuntimeMetric,
-    RuntimeMetricKey, RuntimeMetricUnit, WaitMeasurement,
-};
-
 pub type RuntimeMeasurement = culprit_model::runtime_measurement::RuntimeMeasurement<PageServerReadStatistics>;
 
 /// Match this installed source's declared page-server capability to the original fragment.

@@ -2,7 +2,7 @@
 use super::telemetry::{self, OperationalWindows};
 use super::{BuiltinWarehouseProjection, BuiltinWarehouseReplies};
 use crate::{
-    CollectedQueryWindowAnalysis, DerivedChange, DerivedFinding, DerivedIncident, Plan, WarehouseAnalysisLimitations,
+    CollectedQueryWindowAnalysis, DerivedChange, DerivedFinding, DerivedIncident, WarehouseAnalysisLimitations,
     WindowPublishedAnalysis, WindowTelemetry,
     analysis::{
         Pipeline,
@@ -18,6 +18,7 @@ use crate::{
 use culprit_evidence::reader_contract::archive::{ArchiveDomain, ArchiveSource, ArchivedRow, WindowReport};
 use culprit_model::{ResolvedEngine, Result, Roster, error_detail::DeliveryProblem, t};
 use culprit_plans::{PlanReadError, PlanScope, PlanSource};
+use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::{
     DefinitionReference, DiagnosticAncestryReference, DiagnosticEvidenceRef, PublishedResourceCoverage,
     PublishedResourceWindow, SourcePartition, WindowNativeClock,

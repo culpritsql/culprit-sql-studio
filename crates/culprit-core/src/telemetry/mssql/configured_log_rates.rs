@@ -1,6 +1,7 @@
 //! Project the authenticated union observation into the SQL Server read contract.
-use crate::Result;
-use crate::telemetry::{CollectionDescription, CollectionStop, SnapshotDataset};
+use crate::telemetry::{CollectionDescription, SnapshotDataset};
+use culprit_model::error::Result;
+use culprit_model::error_detail::CollectionStop;
 use culprit_model::locate_error;
 
 pub use culprit_mssql::resources::log_rates::{

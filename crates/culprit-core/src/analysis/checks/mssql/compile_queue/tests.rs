@@ -1,14 +1,18 @@
 use super::{CompileQueueCheck, SourceState, signal_id, t};
 use crate::analysis::views::compilation::tests::{native as retained_native, observation};
 use crate::analysis::waits::snapshot_with;
-use crate::{
-    CompilationMemory, Pressure, QueryCosts, Signal, SignalUnit, SourceOutcome, signals::CompileHistory, telemetry::*,
-};
-use crate::{QueryStat, Severity, SnapshotDraft as Snapshot};
+use crate::{Pressure, QueryCosts, signals::CompileHistory, telemetry::*};
+use crate::{QueryStat, SnapshotDraft as Snapshot};
+use culprit_model::Severity;
 use culprit_model::{MeasurementScope, SignalScope};
+use culprit_model::{
+    coverage::SourceOutcome,
+    resources::{CompilationMemory, Signal, SignalUnit},
+};
+use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 
 fn observed_queue() -> Snapshot {
-    let mut snapshot = snapshot_with(crate::engine_ids::MSSQL);
+    let mut snapshot = snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
     snapshot.taken_at = "2026-11-13T10:00:00Z".into();
     let mut signal = Signal::new(signal_id::COMPILATION_WAITING, "fixture", 2.0, SignalUnit::Count, SignalScope::Now);
     signal.measurement_scope = Some(MeasurementScope::Database);
@@ -44,8 +48,7 @@ fn observed_queue() -> Snapshot {
         }),
     );
     snapshot.sources.push(SourceOutcome {
-        source: crate::coverage::SourceId::parse(crate::source_id::QUERY_COMPILATION)
-            .expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(crate::source_id::QUERY_COMPILATION).expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     });

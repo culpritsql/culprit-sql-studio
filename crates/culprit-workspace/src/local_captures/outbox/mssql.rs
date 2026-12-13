@@ -1,13 +1,15 @@
 use super::*;
 use crate::MssqlCapturedAnalysis;
+use culprit_model::{error::Result, error_detail::DeliveryProblem};
+use culprit_protocol::TelemetryStream;
 
 use culprit_core::collected_analysis::CollectedAnalysisRecord;
 use culprit_core::local_capture_analysis::MssqlCaptureAnalysis as Analysis;
 pub(super) fn snapshot(
     capture: CompletedSnapshot,
     kind: Analysis,
-    owner: culprit_core::ResolvedEngine,
-    roster: &culprit_core::Roster,
+    owner: culprit_model::ResolvedEngine,
+    roster: &culprit_model::Roster,
 ) -> Result<LocalCapturedAnalysis> {
     match kind {
         Analysis::PoolSettings => explain_pool_settings(capture)

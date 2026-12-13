@@ -1,6 +1,7 @@
 use culprit_core::facts::{EngineFact, MssqlFact};
-use culprit_core::telemetry::digest;
-use culprit_core::telemetry::{DiagnosticEvidenceRef, ExportedRecord, OutputGrantRetentionAnswer, TelemetryRecord};
+use culprit_core::telemetry::{ExportedRecord, OutputGrantRetentionAnswer, TelemetryRecord};
+use culprit_model::plan::digest;
+use culprit_protocol::DiagnosticEvidenceRef;
 use culprit_workspace::capture_fixtures::output_grant::{OutputGrantCase, output_grant_original, output_grant_result};
 
 #[test]

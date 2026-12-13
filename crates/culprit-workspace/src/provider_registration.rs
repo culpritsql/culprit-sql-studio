@@ -1,18 +1,26 @@
 //! A selected provider owns both native construction and its static declarations. Listing never runs its factory.
 use crate::ProviderFactory;
 use culprit_core::{
-    ComponentVersion, ConnectionSpec, EngineId, Error, Provider, ProviderOperationObservation, Result,
+    Provider, ProviderOperationObservation,
     telemetry::{
         CollectionDescription, ExportedRecord, RecipeAdmission, RecipeCostReceipt, RecipeDescriptor,
         recipe_catalog_is_valid,
     },
 };
+use culprit_model::{
+    ComponentVersion, EngineId,
+    error::{Error, Result},
+};
+use culprit_protocol::connection::ConnectionSpec;
 use std::sync::Arc;
 #[cfg(feature = "collector")]
 mod profile;
 #[cfg(feature = "collector")]
-use culprit_core::telemetry::{
-    CollectionRequest, DiagnosticEvidenceRef, RecipePurpose, RecipeSelector, SourceProfileAdmission, TelemetrySource,
+use {
+    culprit_core::telemetry::{
+        CollectionRequest, RecipePurpose, RecipeSelector, SourceProfileAdmission, TelemetrySource,
+    },
+    culprit_protocol::DiagnosticEvidenceRef,
 };
 
 #[cfg(feature = "collector")]
@@ -68,7 +76,7 @@ impl ProviderRegistration {
         recipes: Vec<RecipeDescriptor>,
     ) -> Result<Self> {
         if !recipe_catalog_is_valid(&recipes) {
-            return Err(Error::invalid(culprit_core::t!("engine.registry.invalid_recipes")));
+            return Err(Error::invalid(culprit_model::t!("engine.registry.invalid_recipes")));
         }
         Ok(Self {
             engine,
@@ -99,7 +107,7 @@ impl ProviderRegistration {
         if self.builtin_safety.is_some()
             || !culprit_core::telemetry::BuiltinRecipeSafety::component_is_valid(&component)
         {
-            return Err(Error::invalid(culprit_core::t!("engine.registry.invalid_qualification")));
+            return Err(Error::invalid(culprit_model::t!("engine.registry.invalid_qualification")));
         }
         self.builtin_safety = Some((component, verifier));
         Ok(self)
@@ -134,7 +142,7 @@ impl ProviderRegistration {
                         .any(|recipe| recipe.purpose == RecipePurpose::Baseline && recipe.selector == *selector)
             })
         {
-            return Err(Error::invalid(culprit_core::t!("engine.registry.invalid_qualification")));
+            return Err(Error::invalid(culprit_model::t!("engine.registry.invalid_qualification")));
         }
         self.profile_selectors = selectors;
         Ok(self)
@@ -160,7 +168,7 @@ impl ProviderRegistration {
             || !selected
             || !authority
         {
-            return Err(Error::invalid(culprit_core::t!("engine.registry.invalid_qualification")));
+            return Err(Error::invalid(culprit_model::t!("engine.registry.invalid_qualification")));
         }
         Ok(())
     }
@@ -279,7 +287,7 @@ impl ProviderRegistration {
         issuer: RecipeQualificationIssuer,
     ) -> Result<Self> {
         if self.issuer.is_some() || self.qualification_factory.is_some() {
-            return Err(Error::invalid(culprit_core::t!("engine.registry.invalid_qualification")));
+            return Err(Error::invalid(culprit_model::t!("engine.registry.invalid_qualification")));
         }
         self.issuer = Some(issuer);
         self.qualification_factory = Some(factory);
@@ -294,7 +302,7 @@ impl ProviderRegistration {
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
         self.qualification_factory
             .as_ref()
-            .ok_or_else(|| Error::invalid(culprit_core::t!("engine.registry.invalid_qualification")))?(
+            .ok_or_else(|| Error::invalid(culprit_model::t!("engine.registry.invalid_qualification")))?(
             spec, request
         )
     }
@@ -327,7 +335,7 @@ impl ProviderRegistration {
             }
         }
         if !recipe_catalog_is_valid(&self.recipes) {
-            return Err(Error::invalid(culprit_core::t!("engine.registry.invalid_qualification")));
+            return Err(Error::invalid(culprit_model::t!("engine.registry.invalid_qualification")));
         }
         Ok(self)
     }
@@ -350,14 +358,14 @@ impl ProviderRegistration {
         &self,
         spec: &ConnectionSpec,
         context: culprit_core::ProviderReadContext,
-        owner: &culprit_core::EngineId,
+        owner: &culprit_model::EngineId,
     ) -> Result<Box<dyn Provider>> {
         if self.engine != *owner {
-            return Err(culprit_core::EngineRefusal::InvalidSource.into());
+            return Err(culprit_model::EngineRefusal::InvalidSource.into());
         }
         let provider = (self.factory)(spec, context)?;
         if provider.engine().id() != *owner {
-            return Err(culprit_core::EngineRefusal::InvalidSource.into());
+            return Err(culprit_model::EngineRefusal::InvalidSource.into());
         }
         Ok(provider)
     }
@@ -381,8 +389,8 @@ impl ProviderRegistration {
         let result = (|| {
             if self.construction != ProviderConstructionPolicy::DeferredNativeWork {
                 return Err(Error::new(
-                    culprit_core::ErrorCode::Unsupported,
-                    culprit_core::t!("engine.registry.deferred_native_required"),
+                    culprit_model::error::ErrorCode::Unsupported,
+                    culprit_model::t!("engine.registry.deferred_native_required"),
                 ));
             }
             let owner = crate::registry::engine(spec)?;

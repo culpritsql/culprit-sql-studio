@@ -28,7 +28,7 @@ pub fn counter_ratios(capture: &EvidenceCapture) -> Result<CollectedCounterRatio
     let report = culprit_core::analysis::counter_ratios::explain(&samples, Some(&outcome), capture.is_read_complete())
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedCounterRatioAnalysis {
-        context: crate::retained_synthesis::collected_context::from_capture(capture),
+        context: culprit_evidence::original_projection::context::from_capture(capture),
         report,
     })
 }

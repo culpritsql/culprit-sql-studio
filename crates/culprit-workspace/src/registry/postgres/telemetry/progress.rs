@@ -1,5 +1,7 @@
 //! Attach the original request and native guard to focused PostgreSQL readers.
 
+use culprit_model::error::Result;
+
 use super::*;
 use culprit_core::read_adapter::{
     BoundFrozenReader, FrozenSource, SourceProfileGuard, bind_postgres_focused_frame, postgres_progress_focus,
@@ -69,6 +71,9 @@ pub(crate) fn fixture_source(
 mod installed;
 #[cfg(test)]
 mod tests {
+    use culprit_model::{CaptureIdentity, error_detail::CollectionStop, identity::FocusedRequestMembership};
+    use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
+
     use super::*;
     use crate::registry::postgres::fixtures::{self, Reader as NativeReader};
 
@@ -182,7 +187,7 @@ mod tests {
             let description = source.describe().await.unwrap();
             let (snapshot, result) = description.observation.maintenance_progress_result().unwrap();
             assert_eq!(snapshot.sources[0].source, native_source);
-            assert_eq!(snapshot.sources[0].state, culprit_core::SourceState::Partial);
+            assert_eq!(snapshot.sources[0].state, culprit_model::coverage::SourceState::Partial);
             assert_eq!(result.membership, FocusedRequestMembership::Observed);
             let CollectionRead::Page { records, next_cursor: None, .. } =
                 source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()

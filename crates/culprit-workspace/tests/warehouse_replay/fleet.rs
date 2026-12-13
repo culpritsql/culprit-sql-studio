@@ -3,6 +3,15 @@ use crate::common::waits;
 use culprit_core::{telemetry::*, *};
 use culprit_evidence::analytical::evidence::EvidenceReader;
 use culprit_evidence::analytical::indexes::ProjectionIndexes;
+use culprit_model::{
+    Roster,
+    error::{self, ErrorDetail},
+    error_detail::DeliveryProblem,
+    identity::{DatabaseIdentity, SessionLifecycle},
+};
+use culprit_protocol::{
+    CollectionTarget, TelemetryStream, WarehouseFleetFilter, WarehouseFleetFreshness, WarehouseFleetRequest,
+};
 use culprit_workspace::capture_fixtures::ReadOnlyFixture;
 use culprit_workspace::capture_fixtures::derived_diagnoses::derived_diagnosis_evidence_cases;
 use std::sync::Arc;
@@ -25,7 +34,7 @@ async fn damaged_later_derived_receipt_precedes_admission_of_an_earlier_raw_reso
     earlier.target = (0..256)
         .map(|index| {
             CollectionTarget::Database(DatabaseIdentity::server(
-                culprit_core::engine_ids::MSSQL,
+                culprit_portable_roster::engine_ids::MSSQL,
                 &format!("orders-{index}"),
                 "orders.example.test",
                 1433,
@@ -41,16 +50,19 @@ async fn damaged_later_derived_receipt_precedes_admission_of_an_earlier_raw_reso
     let cancellation = CollectionCancellation::default();
     let budget = EvidenceService::fleet_budget();
     let full = culprit_portable_roster::builtin_roster();
-    let narrow = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
-    let owner_error = serde_json::to_vec(&narrow.require(&culprit_core::engine_ids::MSSQL).unwrap_err()).unwrap();
+    let narrow = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
+    let owner_error =
+        serde_json::to_vec(&narrow.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap_err()).unwrap();
 
     assert_eq!(service(&both, full).fleet(&request, budget, &cancellation).await.unwrap().rows.len(), 2);
     for fixture in [&raw, &both] {
-        let refusal =
-            service(fixture, culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap())
-                .fleet(&request, budget, &cancellation)
-                .await
-                .unwrap_err();
+        let refusal = service(
+            fixture,
+            culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap(),
+        )
+        .fleet(&request, budget, &cancellation)
+        .await
+        .unwrap_err();
         assert_eq!(serde_json::to_vec(&refusal).unwrap(), owner_error);
     }
     let batch = both.manifest.batches.iter().find(|batch| batch.stream == TelemetryStream::DerivedIncidents).unwrap();
@@ -73,7 +85,7 @@ async fn damaged_later_derived_receipt_precedes_admission_of_an_earlier_raw_reso
 #[tokio::test]
 async fn fleet_admits_the_typed_claims_of_an_admitted_derived_header() {
     let (source, mut records) = derived_diagnosis_evidence_cases().remove(0);
-    assert_eq!(source.target.engine(), culprit_core::engine_ids::MSSQL);
+    assert_eq!(source.target.engine(), culprit_portable_roster::engine_ids::MSSQL);
     let incident = records
         .iter_mut()
         .find_map(|record| match record {
@@ -109,8 +121,8 @@ async fn fleet_admits_the_typed_claims_of_an_admitted_derived_header() {
     let request = WarehouseFleetRequest { as_of: "2020-01-01T12:10:00Z".into(), ..Default::default() };
     let cancellation = CollectionCancellation::default();
     let budget = EvidenceService::fleet_budget();
-    let narrow = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
-    let expected = narrow.require(&culprit_core::engine_ids::MYSQL).unwrap_err();
+    let narrow = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let expected = narrow.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap_err();
     let error = service(&fixture, narrow).fleet(&request, budget, &cancellation).await.unwrap_err();
     assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(expected).unwrap());
 }
@@ -143,10 +155,10 @@ async fn fleet_authenticates_derived_diagnoses_and_detects_staleness() {
 
     let mut reply = fresh;
     let owner = &reply.rows[0].engine.clone();
-    let excluded = if *owner == culprit_core::engine_ids::SQLITE {
-        culprit_core::engine_ids::POSTGRES
+    let excluded = if *owner == culprit_portable_roster::engine_ids::SQLITE {
+        culprit_portable_roster::engine_ids::POSTGRES
     } else {
-        culprit_core::engine_ids::SQLITE
+        culprit_portable_roster::engine_ids::SQLITE
     };
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(owner)).unwrap();
     reply.request.filter.engine = Some(excluded.clone());

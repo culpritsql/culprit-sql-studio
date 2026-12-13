@@ -1,5 +1,7 @@
 //! The exact selected catalog population remains independent of index health, pressure and physical-stats claims.
+
 use crate::{ColumnstoreRowgroupReport, telemetry::*};
+use culprit_model::error_detail::CollectionStop;
 use culprit_model::{Result, locate_error};
 
 pub struct ColumnstoreRowgroupEvidence<'a> {
@@ -45,7 +47,7 @@ pub fn explain(evidence: ColumnstoreRowgroupEvidence<'_>) -> Result<ColumnstoreR
     )
 }
 
-fn invalid() -> crate::Error {
+fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
 }
 

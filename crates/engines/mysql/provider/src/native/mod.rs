@@ -32,7 +32,7 @@ pub(crate) fn flag(row: &Rec, field: &str) -> Result<bool> {
         _ => Err(invalid()),
     }
 }
-pub(crate) async fn one<R: QueryRead>(reader: &mut R, sql: &str, parameters: Vec<mysql_async::Value>) -> Result<Rec> {
+pub(crate) async fn one<R: QueryRead>(reader: &mut R, sql: &str, parameters: Vec<crate::rows::Value>) -> Result<Rec> {
     let mut rows = reader.read(sql, parameters, 2).await?;
     if rows.len() != 1 {
         return Err(invalid());

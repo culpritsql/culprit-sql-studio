@@ -37,7 +37,7 @@ fn point() -> MariadbGaleraPoint {
 }
 fn source() -> CollectionDescription {
     let instance = SharedResourceIdentity {
-        engine: crate::engine_ids::MYSQL,
+        engine: culprit_portable_roster::engine_ids::MYSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("mariadb-server-uid"),
         native: NativeIdentity::new("iFL88RG7XPipmQ5HOnA9iLqJw6w="),
@@ -120,8 +120,11 @@ fn the_shared_binding_checks_the_dataset_and_capture_scope_as_a_pair() {
 
 #[test]
 fn raw_original_refuses_foreign_owner_epoch_clock_configuration_dataset_and_source() {
-    let roster =
-        culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES, crate::engine_ids::MYSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[
+        culprit_portable_roster::engine_ids::POSTGRES,
+        culprit_portable_roster::engine_ids::MYSQL,
+    ])
+    .unwrap();
     for change in [
         "database",
         "member",
@@ -138,8 +141,14 @@ fn raw_original_refuses_foreign_owner_epoch_clock_configuration_dataset_and_sour
         let mut source = source();
         match change {
             "database" => {
-                source.target =
-                    crate::DatabaseIdentity::server(crate::engine_ids::MYSQL, "db", "route.invalid", 3306, None).into()
+                source.target = culprit_model::identity::DatabaseIdentity::server(
+                    culprit_portable_roster::engine_ids::MYSQL,
+                    "db",
+                    "route.invalid",
+                    3306,
+                    None,
+                )
+                .into()
             }
             "member" => {
                 if let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition {
@@ -152,8 +161,8 @@ fn raw_original_refuses_foreign_owner_epoch_clock_configuration_dataset_and_sour
                     panic!()
                 };
                 if change == "engine" {
-                    target.engine = crate::engine_ids::POSTGRES;
-                    member.engine = crate::engine_ids::POSTGRES;
+                    target.engine = culprit_portable_roster::engine_ids::POSTGRES;
+                    member.engine = culprit_portable_roster::engine_ids::POSTGRES;
                 } else {
                     target.namespace.id = "mysql-server".into();
                     member.namespace.id = "mysql-server".into();
@@ -187,7 +196,11 @@ fn raw_original_refuses_foreign_owner_epoch_clock_configuration_dataset_and_sour
         if change == "engine" {
             assert!(galera_context(&source).is_err());
         }
-        let owner_id = if change == "engine" { crate::engine_ids::POSTGRES } else { crate::engine_ids::MYSQL };
+        let owner_id = if change == "engine" {
+            culprit_portable_roster::engine_ids::POSTGRES
+        } else {
+            culprit_portable_roster::engine_ids::MYSQL
+        };
         let specimen = record(point());
         if change == "engine" {
             let owner = roster.require(&source.target.engine()).unwrap();

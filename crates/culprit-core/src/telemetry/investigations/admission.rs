@@ -40,7 +40,7 @@ impl RecipeCostReceipt {
 
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         hash(&("recipe-cost-receipt-v2", self))
     }
@@ -122,7 +122,7 @@ impl DiagnosticInvestigationIntent {
             caller_budget,
         )?;
         if !intent.matches_shared_owner(owner.source, owner.row) {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         Ok(intent)
     }
@@ -147,7 +147,7 @@ impl DiagnosticInvestigationIntent {
             qualification,
         };
         if !intent.matches_admission(episode, recipe, component, caller_budget) {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         Ok(intent)
     }

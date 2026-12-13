@@ -1,10 +1,13 @@
-use super::{
-    BTreeMap, CollectionTarget, ConnectionOutcomeMetricKind, ConnectionOutcomeObservation, ConnectionOutcomeSnapshot,
-    CounterNature, CounterUnit, MeasurementScope, MeasurementValue, NativeCounterSample, NativeCounterSet,
-    NativeIdentity, NativeReadContext, ObservationReadContext, ResetMarker, SharedResourceIdentity, SharedResourceKind,
-    SourcePartition, StateSourceCoverage,
+use super::{BTreeMap, ConnectionOutcomeSnapshot, MeasurementScope, ResetMarker};
+use culprit_model::{coverage::SourceState, identity::DatabaseIdentity};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
+    resources::{ConnectionOutcomeMetricKind, ConnectionOutcomeObservation},
+    runtime_measurement::MeasurementValue,
 };
-use crate::{DatabaseIdentity, SourceState};
+use culprit_protocol::{CollectionTarget, NativeReadContext, ObservationReadContext, SourcePartition};
 
 fn snapshot() -> ConnectionOutcomeSnapshot {
     let counters = NativeCounterSet {
@@ -33,7 +36,14 @@ fn snapshot() -> ConnectionOutcomeSnapshot {
         }],
     };
     ConnectionOutcomeSnapshot {
-        target: DatabaseIdentity::server(crate::engine_ids::POSTGRES, "fixture", "fixture.invalid", 5432, None).into(),
+        target: DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::POSTGRES,
+            "fixture",
+            "fixture.invalid",
+            5432,
+            None,
+        )
+        .into(),
         context: ObservationReadContext::Collector {
             observed_from: "2026-01-01T00:00:00Z".into(),
             observed_until: "2026-01-01T00:00:01Z".into(),
@@ -143,7 +153,7 @@ fn metric_vocabulary_is_explicit_for_every_engine_and_unknown_sources_never_borr
                 .connection_outcome_profile("unknown-native-source", native)
                 .is_none()
         );
-        if engine != crate::engine_ids::POSTGRES {
+        if engine != culprit_portable_roster::engine_ids::POSTGRES {
             assert!(
                 crate::engines::native_spec_for_id(&engine)
                     .connection_outcome_profile("pg_stat_database", native)
@@ -159,7 +169,7 @@ fn a_saved_point_needs_the_same_outer_database_namespace_and_known_identity_with
     let mut outer: Box<crate::SnapshotDraft> =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/postgres-demo.json")))
             .unwrap();
-    outer.server.engine = crate::engine_ids::POSTGRES;
+    outer.server.engine = culprit_portable_roster::engine_ids::POSTGRES;
     outer.server.database = "fixture".into();
     let CollectionTarget::Database(database) = &mut read.target else { unreachable!() };
     database.incarnation = Some("original-native-database".into());
@@ -169,18 +179,20 @@ fn a_saved_point_needs_the_same_outer_database_namespace_and_known_identity_with
         let mut changed = outer.clone();
         match change {
             "database" => changed.server.database = "another".into(),
-            "engine" => changed.server.engine = crate::engine_ids::MYSQL,
+            "engine" => changed.server.engine = culprit_portable_roster::engine_ids::MYSQL,
             "incarnation" => {
                 changed.identity.as_mut().unwrap().incarnation = Some("replacement-native-database".into())
             }
             "missing" => changed.identity = None,
-            "unknown" => changed.identity.as_mut().unwrap().location = crate::DatabaseLocation::Unknown,
+            "unknown" => {
+                changed.identity.as_mut().unwrap().location = culprit_model::identity::DatabaseLocation::Unknown
+            }
             _ => unreachable!(),
         }
         assert!(!changed.compare_target_namespace(&read.target).allows_comparison(), "{change}");
     }
     read.target = CollectionTarget::Shared(SharedResourceIdentity {
-        engine: crate::engine_ids::POSTGRES,
+        engine: culprit_portable_roster::engine_ids::POSTGRES,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("native-system"),
         native: NativeIdentity::new("native-member"),

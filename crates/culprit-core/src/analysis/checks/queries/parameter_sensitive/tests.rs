@@ -3,7 +3,7 @@ use crate::analysis::support::tests::sample;
 use crate::{PlanVariant, QueryStat, SnapshotDraft as Snapshot};
 use culprit_model::finding::{Actionability, Confidence, FindingRuntimeVariation};
 
-use crate::{
+use culprit_model::workload::{
     DistributionPopulation, RuntimeDistribution, RuntimeDistributionOrigin, RuntimeDuration, RuntimeHistogramBucket,
     RuntimeQuantile, Spread,
 };
@@ -26,7 +26,7 @@ fn query() -> QueryStat {
     query
 }
 fn snapshot(query: QueryStat) -> Snapshot {
-    let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::MSSQL);
+    let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
     let workload = snapshot.workload.as_mut().unwrap();
     workload.total_time_ms = query.total_time_ms;
     workload.queries = vec![query];
@@ -192,7 +192,9 @@ fn histogram_counts_keep_their_own_denominator_without_assigning_lock_totals_to_
         1_000_000.0
     );
     assert!(
-        finding.summary.contains(&format!("20 of {} recorded histogram samples", crate::format::count(1_000.0))),
+        finding
+            .summary
+            .contains(&format!("20 of {} recorded histogram samples", culprit_model::format::count(1_000.0))),
         "{}",
         finding.summary
     );
@@ -296,10 +298,10 @@ fn the_same_typed_distribution_remains_an_observation_on_every_engine() {
 
 #[test]
 fn native_variant_routing_is_context_and_does_not_establish_fault_or_mingle_parent_runtime() {
-    use crate::telemetry::{NativePlanIdentity, NativeQueryIdentity};
+    use culprit_model::identity::{NativePlanIdentity, NativeQueryIdentity};
     let parent = NativeQueryIdentity { query_id: "7".into(), qualifiers: Default::default() };
     let mut query = query();
-    query.variant_family = Some(crate::QueryVariantFamily {
+    query.variant_family = Some(culprit_model::workload::QueryVariantFamily {
         variant: NativeQueryIdentity { query_id: query.id.clone(), qualifiers: Default::default() },
         parent: parent.clone(),
         dispatcher: NativePlanIdentity { plan_id: "1".into(), query: parent, qualifiers: Default::default() },
@@ -363,12 +365,12 @@ fn invalid_or_unavailable_independent_reads_do_not_hide_a_good_captured_populati
         RuntimeDistribution::unavailable(
             "native.summary",
             RuntimeDistributionOrigin::StatementSummary,
-            crate::RuntimeDistributionIssue::ReadUnavailable,
+            culprit_model::workload::RuntimeDistributionIssue::ReadUnavailable,
         ),
     );
     assert!(!evaluate(&snapshot(query.clone())).is_empty());
     query.spread.as_mut().unwrap().distributions[1].issue =
-        Some(crate::RuntimeDistributionIssue::InconsistentPopulation);
+        Some(culprit_model::workload::RuntimeDistributionIssue::InconsistentPopulation);
     assert!(evaluate(&snapshot(query)).is_empty());
 }
 

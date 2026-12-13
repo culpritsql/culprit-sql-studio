@@ -1,9 +1,9 @@
 //! Authenticate the native parameter context against its original capture.
 use super::binding::{definition_dataset, definition_scope};
 use super::{MssqlParameterContextProof, MssqlRetainedPlanDefinition};
-use crate::Result;
-use crate::plan_facts::PlanParameterContext;
 use crate::telemetry::{CollectionDescription, SnapshotDataset};
+use culprit_model::error::Result;
+use culprit_model::plan::facts::PlanParameterContext;
 use culprit_mssql::plan_cache::definitions::MSSQL_PARAMETER_CONTEXT_SCOPE_DOMAIN as SCOPE_DOMAIN;
 use culprit_protocol::CollectionStop;
 
@@ -17,7 +17,7 @@ pub fn bind_retained_parameter_context(
     context: PlanParameterContext,
 ) -> Result<MssqlParameterContextProof> {
     if definition_dataset(source) != Some(SnapshotDataset::RetainedPlans) {
-        return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+        return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
     }
     MssqlParameterContextProof::for_scope(definition_scope(source, SCOPE_DOMAIN)?, definition, context)
 }

@@ -1,7 +1,7 @@
 //! Bounded source observations. Export completeness describes reads, never atomicity or proven source continuity.
 
 pub use culprit_mssql::request_work::page_waits::capture::ActivityRequestSelector;
-pub use culprit_protocol::{CollectedFile, CollectionStatus, NativeRecordIdentity, TelemetryRange};
+use culprit_protocol::NativeRecordIdentity;
 pub type CollectionManifest = culprit_protocol::CollectionManifest<
     CollectionRequest,
     DiagnosticInvestigationLineage,
@@ -15,37 +15,25 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub use crate::derived_diagnosis::{
-    DERIVED_DIAGNOSIS_SOURCE, DerivedAttributionStatus, DerivedCaller, DerivedCatalogProvenance, DerivedCatalogTime,
-    DerivedCausalRole, DerivedCausalRoleKind, DerivedCause, DerivedChange, DerivedChangeEvaluation,
-    DerivedCheckEvaluation, DerivedContextIssue, DerivedDiagnosis, DerivedDiagnosisCounts, DerivedDiagnosisDescription,
-    DerivedDisplayContext, DerivedFinding, DerivedFindingAssessment, DerivedFindingEvaluations, DerivedFindingScope,
-    DerivedGuidance, DerivedIncident, DerivedIncidentQuery, DerivedInputReference, DerivedInputRole,
-    DerivedOutputCoverage, DerivedOutputCoverageSet, DerivedOutputGap, DerivedQuery, DerivedQueryIdentity,
-    IncidentDatabaseSelector, MAX_DERIVED_CAPTURES, MAX_DERIVED_CHECK_STATES, MAX_DERIVED_EVALUATION_BYTES,
-    MAX_DERIVED_OUTPUT_BYTES, MAX_DERIVED_QUERIES, MAX_DERIVED_RECORD_BYTES, MAX_DERIVED_REFERENCES, MAX_DERIVED_ROWS,
-    MAX_DERIVED_SQL_BYTES,
+    DerivedCaller, DerivedChange, DerivedDiagnosis, DerivedFinding, DerivedIncident, DerivedIncidentQuery,
+    DerivedQueryIdentity,
 };
 // Concrete legacy read types remain below their existing names in this module.
-pub use crate::observation::{Observation, ObservationBody, ObservationWindow, SourceId};
-use crate::{Error, Result, t};
-pub use culprit_model::time::{SourceContinuity, TelemetryInterval};
-pub use culprit_protocol as protocol;
-pub use culprit_protocol::{
-    CapturedRead, CapturedReadFields, CollectionBudget, CollectionDescriptionFields, CollectionReadFields,
-    CollectionRequestFields, DatasetFields, EngineTypes, MAX_CURSOR_BYTES, MAX_HISTORY_WINDOW_SECONDS,
-    ObservationFrame, Sample, SelectionFields, SettledSession, SourceCompletionFields, SourceShutdown,
-    TelemetrySemantics, TelemetryStream, confirm_shutdown,
+pub use crate::observation::{Observation, ObservationBody};
+use culprit_model::{
+    error::{Error, Result},
+    t,
+};
+use culprit_protocol::{
+    CollectionBudget, CollectionReadFields, SourceCompletionFields, SourceShutdown, TelemetryStream,
 };
 
 #[doc(hidden)]
 pub mod publication;
 
 mod primitives;
-pub use primitives::{
-    ActivityClient, CollectionStop, ConfiguredConnectionIdentity, ConfiguredConnectionIdentityExt, DatabaseIdentityExt,
-    MAX_NATIVE_FAILURE_OBSERVATIONS, MssqlCatalogIndexColumn, MssqlObjectIdentity, ObservationBounds, OutboxProblem,
-    TIMESCALE_FRESHNESS_OPTION, canonical_time, digest, parse_utc_instant, valid_digest,
-};
+use culprit_model::{error_detail::CollectionStop, valid_digest};
+pub use primitives::{ConfiguredConnectionIdentityExt, DatabaseIdentityExt};
 pub(crate) use primitives::{exact_counter, valid_key, valid_utc_instant};
 
 mod activity;
@@ -53,7 +41,6 @@ mod activity_census;
 pub mod family_activity;
 pub use activity_census::ActivityCensusRead;
 pub(crate) mod activity_frame;
-mod admission;
 mod blocking;
 mod cached_statements;
 mod capture_files;
@@ -78,7 +65,6 @@ mod counter_history;
 mod counters;
 mod current_request_work;
 mod definitions;
-mod delivery;
 pub mod diagnostic_custody;
 mod diagnostic_focus;
 pub(crate) use diagnostic_focus::MssqlFocusFact;
@@ -116,7 +102,6 @@ pub use culprit_clickhouse_knowledge::evidence::{
     ClickHouseViewEvent, ClickHouseWorkerExecution, ClickHouseWorkerPoolMinute, ClickHouseWorkerPoolWindow,
     MIN_PRESSURE_EXECUTION_MS, OBSERVATION_SOURCES, clickhouse_profile_events, identity_key, valid_clickhouse_endpoint,
 };
-pub use culprit_protocol::{FileFeedPosition, FileFeedRange};
 #[cfg(test)]
 pub(in crate::telemetry) use mssql::compiler_admission;
 pub use mssql::{
@@ -241,7 +226,6 @@ mod observation;
 mod outbox;
 mod parallel_workers;
 mod payloads;
-pub use payloads::DefinitionContentKind;
 mod performance_counters;
 pub use performance_counters::{
     DATABASE_PERFORMANCE_COUNTER_PROFILE, DATABASE_PERFORMANCE_NAME_PROPERTY, DATABASE_PERFORMANCE_NAME_UNITS,
@@ -297,7 +281,7 @@ pub use readable_secondary_recovery::{
 };
 pub(crate) use readable_secondary_recovery::{postgres_recovery_matches_answer, postgres_recovery_readers};
 mod recipe_safety;
-pub use recipe_safety::{BuiltinRecipeSafety, RecipeExecutionAdmission, declared_read_fingerprint};
+pub use recipe_safety::{BuiltinRecipeSafety, RecipeExecutionAdmission};
 mod recipes;
 mod replication;
 mod replication_snapshot;
@@ -313,16 +297,16 @@ mod source_partition;
 mod source_read;
 use source_read::same_time;
 pub use source_read::{
-    CurrentExecutionPrerequisite, CurrentExecutionProfileAnswer, LocalResourceReadScope, MAX_SOURCE_READ_STAGES,
+    CurrentExecutionPrerequisite, CurrentExecutionProfileAnswer, MAX_SOURCE_READ_STAGES,
     MAX_TRANSACTION_METADATA_OBSERVATIONS, MYSQL_METADATA_LOCK_CONTEXT_SOURCE, MetadataLockContextAnswer, MssqlAnswer,
-    MssqlPrerequisite, MssqlQuestion, MysqlAnswer, MysqlPrerequisite, MysqlQuestion, NativeSourceReadScope,
-    OutputGrantRetentionAnswer, OutputGrantRetentionReport, OutputGrantRetentionStatus, PostgresAnswer,
-    PostgresPrerequisite, PostgresQuestion, QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection,
-    ReadableSecondaryRecoveryAnswer, RelationalInputAnswer, RelationalInputGap, RelationalInputSelection,
-    SharedResourceReadScope, SourceReadAnswer, SourceReadContextReuse, SourceReadExecutionScope, SourceReadFocus,
-    SourceReadPrerequisite, SourceReadQuestion, SourceReadStage, SourceReadStageState, SourceReadStages,
-    TemporaryResourceAnswer, TemporaryResourceContribution, TemporaryResourceMechanism, TransactionMetadataAnswer,
-    TransactionMetadataContinuation, WorkerStarvationAnswer, reopen_mysql_metadata_lock_answer,
+    MssqlPrerequisite, MssqlQuestion, MysqlAnswer, MysqlPrerequisite, MysqlQuestion, OutputGrantRetentionAnswer,
+    OutputGrantRetentionReport, OutputGrantRetentionStatus, PostgresAnswer, PostgresPrerequisite, PostgresQuestion,
+    QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection, ReadableSecondaryRecoveryAnswer,
+    RelationalInputAnswer, RelationalInputGap, RelationalInputSelection, SharedResourceReadScope, SourceReadAnswer,
+    SourceReadContextReuse, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
+    SourceReadStage, SourceReadStageState, SourceReadStages, TemporaryResourceAnswer, TemporaryResourceContribution,
+    TemporaryResourceMechanism, TransactionMetadataAnswer, TransactionMetadataContinuation, WorkerStarvationAnswer,
+    reopen_mysql_metadata_lock_answer,
 };
 mod state;
 mod statement_counters;
@@ -331,31 +315,21 @@ pub use storage::{OperationalSpaceExt, StoragePointRef, StoragePopulation, Stora
 mod subject;
 mod task_space;
 mod temporary_work;
-mod transactions;
 mod tuning;
 mod wait_semantics;
 mod yugabyte;
 pub use activity::{
-    ActivityBlockingStatus, ActivityCondition, ActivityCounters, ActivityDetailStatus, ActivityEvidence, ActivityKey,
-    ActivityObservation, ActivityPolicy, ActivityPopulation, ActivityProgress, ActivityReferenceCoverage,
-    ActivityScopeBasis, ActivitySessionContext, ActivitySnapshotDescription, ActivityWait, ActivityWaitClass,
-    ActivityWaitOwner, BlockingObservation, MssqlIdleSessionConnection, MssqlSessionContext, MssqlSessionTimeTokens,
-    MysqlSessionContext, NativeActivityIdentity, PostgresSessionContext, RequestResourceCounters, SessionLifecycle,
-    SessionNativeContext, TransactionWaitOwner, UnknownWaitOwner,
+    ActivityEvidence, ActivityObservation, ActivitySessionContext, ActivityWait, MssqlIdleSessionConnection,
+    MssqlSessionContext, MssqlSessionTimeTokens, MysqlSessionContext, PostgresSessionContext, SessionNativeContext,
 };
-pub use activity_frame::{ActivityFrameEvidence, ActivityFrameRow, MAX_ACTIVITY_FRAME_OBSERVATIONS};
-pub use admission::{CollectionAdmissionRecord, CollectionAdmissionStatus, ConnectionTestKind, SourceAdmissionRoute};
-pub use blocking::{
-    ActivityBlockingFocusResult, BlockingClosureDescription, BlockingClosureStatus, BlockingRequestState,
-    MAX_BLOCKING_DEPTH, MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS,
-};
+pub use activity_frame::{ActivityFrameEvidence, ActivityFrameRow};
+pub use blocking::ActivityBlockingFocusResult;
 pub use cached_statements::{
     CachedCounterDistribution, CachedRuntimeMetric, CachedStatementContext, CachedStatementIdentity,
     CachedStatementRuntime,
 };
 pub use catalog::{
-    CatalogExpression, MAX_CATALOG_EXPRESSION_BYTES, MssqlCatalogAvailability, MssqlIndexPresentation,
-    NativeCatalogCounters, NativeCatalogDefinition, ObjectDefinitionFact, ObjectDefinitionRecord, bind_family_catalog,
+    MssqlCatalogAvailability, MssqlIndexPresentation, ObjectDefinitionFact, ObjectDefinitionRecord, bind_family_catalog,
 };
 pub use counter_history::{
     CounterIncidentFrame, CounterIncidentInterval, MysqlDigestFrame, MysqlOperationalFrame, counter_history_barrier,
@@ -363,46 +337,29 @@ pub use counter_history::{
     counter_history_series_key, counter_history_source,
 };
 pub use counters::{
-    CounterNature, CounterRatioGap, CounterRatioIssue, CounterRatioKind, CounterRatioSupport, CounterUnit,
     MAX_MSSQL_CPU_OBSERVATIONS, MAX_MSSQL_CPU_POOLS, MAX_MSSQL_PROCESSOR_OBSERVATIONS, MAX_MSSQL_SCHEDULERS,
-    MAX_NATIVE_COUNTERS, MSSQL_CPU_HISTORY_KIND, MSSQL_CPU_HISTORY_OBJECT, MSSQL_CPU_HISTORY_SOURCE,
-    MSSQL_CPU_NODES_SOURCE, MSSQL_CPU_POOL_KIND, MSSQL_CPU_POOL_OBJECT, MSSQL_CPU_POOLS_SOURCE,
-    MSSQL_CPU_PROFILE_SOURCE, MSSQL_MEMORY_NODES_SOURCE, MSSQL_NUMA_NODES_SOURCE, MSSQL_PROCESS_CPU_COUNTERS,
-    MSSQL_PROCESS_CPU_KIND, MSSQL_PROCESS_CPU_OBJECT, MSSQL_SCHEDULER_FIELDS, MSSQL_SCHEDULER_OBJECT,
-    MssqlCpuHistoryPoint, MssqlCpuPoolPoint, MssqlNativeField, MssqlNativeFieldKind, MssqlNativeFieldRoster,
-    MssqlNativeFieldValue, MssqlNumaNodeKind, MssqlNumaNodePoint, MssqlProcessCpuPoint, MssqlSchedulerPoint,
-    NativeCounterRatio, NativeCounterSample, NativeCounterSet, cpu_history_candidate, cpu_pool_candidate,
+    MSSQL_CPU_HISTORY_KIND, MSSQL_CPU_HISTORY_OBJECT, MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_NODES_SOURCE,
+    MSSQL_CPU_POOL_KIND, MSSQL_CPU_POOL_OBJECT, MSSQL_CPU_POOLS_SOURCE, MSSQL_CPU_PROFILE_SOURCE,
+    MSSQL_MEMORY_NODES_SOURCE, MSSQL_NUMA_NODES_SOURCE, MSSQL_PROCESS_CPU_COUNTERS, MSSQL_PROCESS_CPU_KIND,
+    MSSQL_PROCESS_CPU_OBJECT, MSSQL_SCHEDULER_FIELDS, MSSQL_SCHEDULER_OBJECT, MssqlCpuHistoryPoint, MssqlCpuPoolPoint,
+    MssqlNativeField, MssqlNativeFieldKind, MssqlNativeFieldRoster, MssqlNativeFieldValue, MssqlNumaNodeKind,
+    MssqlNumaNodePoint, MssqlProcessCpuPoint, MssqlSchedulerPoint, cpu_history_candidate, cpu_pool_candidate,
     cpu_profile_header_is_valid, cpu_profile_observation_fits, numa_node_candidate, numa_node_header_is_valid,
     scheduler_candidate,
 };
-pub use culprit_model::identity::{SharedResourceIdentity, SharedResourceKind};
+use culprit_model::identity::SharedResourceKind;
+use culprit_model::runtime_measurement::{NativeMeasurementKey, WaitMeasurement};
 pub use culprit_mssql::request_work::execution_profile::execution_relational_inputs_match;
 pub use culprit_mysql_knowledge::digest_history::MYSQL_DIGEST_SOURCE;
 pub use culprit_postgres_knowledge::parallel_workers::{PG_WORKERS_LAUNCHED, PG_WORKERS_REQUESTED};
 pub use culprit_postgres_knowledge::request_work::{
     PostgresCopyCommand, PostgresCopyIo, PostgresCopyProgress, copy::PostgresCopyWorkObservation,
 };
-pub use culprit_protocol::SourcePartition;
-pub use culprit_protocol::collector_fleet::MIN_ACTIVITY_POLL_SECONDS;
-pub use culprit_protocol::monitor::{ActivityMonitorEvent, ActivityMonitorOptions, ActivityMonitorSummary};
-pub use culprit_protocol::request_work::MAX_CURRENT_REQUEST_WORK_SQL_BYTES;
-pub use culprit_protocol::runtime_population::MAX_QUERY_HISTORY_DIMENSION_VALUES;
-pub use culprit_protocol::wait_semantics::WaitCounterObservation;
-pub use culprit_protocol::{CollectionSubject, CollectionTarget};
-pub use culprit_protocol::{
-    DeliveryBacklog, DeliveryEntry, DeliveryPhase, FleetCollectionEvent, FleetGap, FleetGapReason, FleetSummary,
-    FleetWork, MonitoringEnrollmentSummary, MonitoringGap, MonitoringGapReason, MonitoringScheduleSummary,
-    QuarantineCounts,
-};
-pub use culprit_protocol::{
-    MAX_READ_TEMPLATE_PREVIEW_BYTES, MAX_READ_TEMPLATE_TEXT_BYTES, MAX_READ_TEMPLATES, ReadQueryMetrics, ReadStopCount,
-};
-pub use culprit_protocol::{NativeReadContext, ObservationReadContext};
-pub use culprit_protocol::{
-    QueryExecutionPopulation, QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry,
-};
-pub use culprit_read::ReadProgress;
-pub use culprit_read::{ReadMetricsRecorder, ReadTaskOutcome};
+use culprit_protocol::DeadlockEvent;
+use culprit_protocol::QueryHistoryDescription;
+use culprit_protocol::SourcePartition;
+use culprit_protocol::wait_semantics::WaitCounterObservation;
+use culprit_protocol::{CollectionSubject, CollectionTarget};
 pub(crate) use current_request_work::request_work_fits_source;
 pub use current_request_work::{
     CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, MAX_CURRENT_REQUEST_WORK_PLAN_BYTES,
@@ -414,12 +371,9 @@ pub use current_request_work::{
 };
 pub(crate) use definitions::plan_for_profile;
 pub use definitions::{
-    DefinitionCoverage, DefinitionPayload, NativePlanIdentity, NativePlanIdentityExt, NativeQueryIdentity,
-    NativeQueryIdentityExt, PayloadUnavailable, PlanDefinition, QueryDefinition, REDACTION_VERSION, ReferenceCoverage,
-    StatementOrigin, plan_in, query_store_database_namespace, query_store_query_identity_is_complete,
-    query_store_query_incarnation_key,
+    NativePlanIdentityExt, NativeQueryIdentityExt, PlanDefinition, QueryDefinition, plan_in,
+    query_store_database_namespace, query_store_query_identity_is_complete, query_store_query_incarnation_key,
 };
-pub use delivery::DeliveryProblem;
 pub use diagnostic_focus::{
     DiagnosticCompilerRow, DiagnosticCurrentRequestWorkRow, DiagnosticFocusRow, DiagnosticFocusUpdate,
     DiagnosticMemoryRow, DiagnosticPageTaskHolderRow, DiagnosticPageWriterRow, FocusedAnalysis, FocusedAnalysisInput,
@@ -434,24 +388,16 @@ pub use diagnostic_observation::{
 };
 pub use diagnostics::{
     ClickHouseOriginalCondition, CompilationAdmissionReport, DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE,
-    DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint,
-    DiagnosticCheckpointPart, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticInputIneligibility,
-    DiagnosticInputQualification, DiagnosticLifecycle, DiagnosticOriginalCondition, DiagnosticPopulation,
-    DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision, DiagnosticScope, DiagnosticSignal,
-    DiagnosticSourceKind, MAX_DIAGNOSTIC_EPISODES, MAX_DIAGNOSTIC_INPUTS, MysqlPurgedGtids, OriginalIncidentDetail,
-    OriginalObservationVerdict, PageFocusPrerequisite, PageSelectionPrerequisite, PostgresCleanupPin, ProviderIncident,
-    ProviderIncidentSource, ReplicationIncident, ReportActivityEvidence, diagnostic_baseline_can_resolve,
-    diagnostic_original_input_qualification, diagnostic_original_observed_until, diagnostic_original_source_kind,
-    mysql_purged_gtids_from_observation, original_revision,
+    DiagnosticCheckpoint, DiagnosticCheckpointPart, DiagnosticEpisode, DiagnosticInputIneligibility,
+    DiagnosticInputQualification, DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticRecoveryProof,
+    DiagnosticReport, DiagnosticRevision, DiagnosticScope, DiagnosticSignal, DiagnosticSourceKind,
+    MAX_DIAGNOSTIC_INPUTS, MysqlPurgedGtids, OriginalIncidentDetail, OriginalObservationVerdict, PageFocusPrerequisite,
+    PageSelectionPrerequisite, PostgresCleanupPin, ProviderIncident, ProviderIncidentSource, ReplicationIncident,
+    ReportActivityEvidence, diagnostic_baseline_can_resolve, diagnostic_original_input_qualification,
+    diagnostic_original_observed_until, diagnostic_original_source_kind, mysql_purged_gtids_from_observation,
+    original_revision,
 };
-pub use discovery::{
-    IntervalDiscoveryPage, IntervalDiscoveryRequest, MAX_INTERVAL_DISCOVERY_ROWS, MAX_INTERVAL_DISCOVERY_SECONDS,
-};
-pub use events::{DeadlockEvent, EventHistoryDescription};
-pub use fleet::{
-    FleetInventory, FleetSchedule, FleetTarget, MAX_FLEET_TARGETS, MAX_HISTORY_LOOKBACK_SECONDS, MAX_TARGET_SCHEDULES,
-    ScheduledCollection,
-};
+pub use fleet::{FleetInventory, FleetSchedule, FleetTarget, ScheduledCollection};
 pub use focus::{
     ActivityCompilationAdmissionFocusResult, ActivityRequestFocus, ActivityRequestMemoryFocusResult, ActivityWaitFocus,
     ActivityWaitFocusResult, CompilationAdmissionMembership, DiagnosticFocus, DiagnosticFocusPlan, FocusSourceState,
@@ -460,18 +406,14 @@ pub use focus::{
 };
 pub(crate) use focused_request::focused_request_coverage_fits_context;
 pub use focused_request::{
-    FocusedRequestBinding, FocusedRequestMembership, FocusedRequestResult, MAX_FOCUSED_REQUEST_OBSERVATIONS,
-    focused_request_original_scope_matches, focused_request_scope_changed,
+    FocusedRequestResult, focused_request_original_scope_matches, focused_request_scope_changed,
 };
-pub use identity::{EXPORT_FORMAT_VERSION, ExportedRecord, REPRESENTATION_VERSION, batch_id, postgres_activity_epoch};
-pub use investigation_events::{
-    DiagnosticAttemptReceipt, DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome,
-};
+pub use identity::{ExportedRecord, postgres_activity_epoch};
+pub use investigation_events::{DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome};
 pub use investigations::{
     DiagnosticExecutionBinding, DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, DiagnosticSharedOwner,
     RecipeCostReceipt, RecipeCostScope,
 };
-pub use io::{FileIoCounters, FileSize, FileSizeLimit};
 pub use jobs::{
     MAX_MSSQL_AGENT_JOB_OBSERVATIONS, MAX_MSSQL_AGENT_LABEL_BYTES, MAX_MSSQL_AGENT_SERVICES,
     MAX_MYSQL_SCHEDULED_EVENTS, MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS, MAX_TIMESCALE_JOB_LABEL_BYTES,
@@ -503,7 +445,7 @@ pub use maintenance_progress::{
 pub(crate) use maintenance_progress::{
     maintenance_fits_source, maintenance_matches_waiter, postgres_maintenance_matches, yugabyte_maintenance_matches,
 };
-pub use monitoring::{MonitoringPolicy, SourceProfileAdmission};
+pub use monitoring::SourceProfileAdmission;
 pub use native_failures::{
     MSSQL_DATABASE_EVENTS_SOURCE, MSSQL_SYSTEM_HEALTH_EVENTS_SOURCE, MssqlExtendedEventKind,
     MssqlExtendedEventObservation, MssqlExtendedEventsSnapshot, MysqlErrorLogObservation, MysqlErrorLogSnapshot,
@@ -511,20 +453,13 @@ pub use native_failures::{
     PostgresLogFailureObservation, PostgresLogFailuresSnapshot, PostgresLogFormat, is_incident_event,
     owns_database_events, permits_unidentified_member,
 };
-pub use native_identity::{
-    MAX_NATIVE_QUALIFIERS, NativeDefinitionReference, NativeIdentity, StatementReferences, StatementReferencesExt,
-};
+pub use native_identity::StatementReferencesExt;
 pub use observation::{
     ActivityCaptureHeader, CollectionDescription, CollectionSelection, DiagnosticCaptureDescription,
-    FocusedSnapshotHeader, PagedCaptureHeader, QueryHistoryDescription, SampleHistoryDescription, SampleHistoryHeader,
-    SnapshotCaptureHeader, SnapshotSelectionFocus, SourceObservation, SourceObservationEnvelope, SourceReadHeader,
-    TelemetryCollection,
+    FocusedSnapshotHeader, PagedCaptureHeader, SnapshotCaptureHeader, SnapshotSelectionFocus, SourceObservation,
+    SourceObservationEnvelope, TelemetryCollection,
 };
-pub use outbox::{
-    CaptureIdentity, CaptureRevision, CapturedRange, OutboxCaptureState, OutboxEntry, OutboxLimits, OutboxRecovery,
-    OutboxReplay, OutboxStatus, RecoveredQuarantine, SourceWorkState,
-};
-pub use payloads::DefinitionReference;
+pub use outbox::{OutboxEntry, OutboxStatus};
 pub use read_metrics::{
     MssqlQualificationReadWork, MssqlSessionReadInterval, MssqlSessionReadPoint, MssqlSessionReadWork,
     NativeReadOwnerBinding, NativeReadSettlement, NativeReadWorkIssue, NativeReadWorkState,
@@ -537,9 +472,9 @@ pub use recipes::{
 };
 pub use replication::{
     AvailabilityGroupContext, AvailabilityReplicaContext, AvailabilityReplicaSample, GeoReplicationSample,
-    NativeReplicationSample, ReplicationFact, ReplicationObservation, mysql_channel_observation,
+    ReplicationFact, ReplicationObservation, mysql_channel_observation,
 };
-pub use replication_snapshot::{MAX_REPLICATION_OBSERVATIONS, ReplicationReadContext, ReplicationSnapshot};
+pub use replication_snapshot::{ReplicationReadContext, ReplicationSnapshot};
 pub use replication_trends::{
     REPLICATION_PRESSURE_CAPTURE_COUNT, ReplicationGauge, ReplicationGaugeKey, ReplicationGaugeReading,
     ReplicationGaugeSample, ReplicationHistory, ReplicationHistoryBoundary, ReplicationMemberCondition,
@@ -548,23 +483,21 @@ pub use replication_trends::{
     replication_scope_complete, replication_trend_context,
 };
 pub use resources::{
-    CapturedManagedInstanceResourceRead, DataIoAccounting, MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_ROWS,
+    CapturedManagedInstanceResourceRead, MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_ROWS,
     MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_WINDOW_SECONDS, MSSQL_MANAGED_INSTANCE_RESOURCE_PERIOD_MS,
     MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, MSSQL_READABLE_RESOURCE_HISTORY_SOURCE,
     MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceLayout, MssqlManagedInstanceResourceSample,
     MssqlReadableResourceHistory, MssqlReadableResourceLimitation, MssqlResourceReplicaRole, NativeResourceReplicaRole,
-    RecordedManagedInstanceResourceRead, ResourceLimitBasis, ResourceMeasurement, ResourceMetricSample,
-    ResourceSampleRecord, ResourceStatistic, ResourceUnit, managed_instance_observation, readable_resource_observation,
+    RecordedManagedInstanceResourceRead, ResourceMeasurement, ResourceSampleRecord, managed_instance_observation,
+    readable_resource_observation,
 };
 pub(crate) use resources::{managed_instance_history_matches, readable_resource_accepts};
-pub use retained_actual::{RetainedActualPlan, RetainedActualPlanRequest, RetainedPlanProvenance};
+pub use retained_actual::{RetainedActualPlan, RetainedPlanProvenance};
 pub use retained_plans::NativeRetainedPlan;
 pub use runtime::{
-    MAX_NATIVE_WAIT_DESCRIPTION_UNITS, MAX_STATEMENT_METRICS, MeasurementValue, NativeMeasurementKey,
     PageServerReadAvailability, PageServerReadStatistics, PageServerReadSummary, RuntimeMeasurement,
-    RuntimeMeasurementExt, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit, WaitMeasurement,
+    RuntimeMeasurementExt,
 };
-pub use runtime_distributions::StatementRuntimeDistribution;
 pub use settings::{
     CapturedPoolSettingsRead, MSSQL_POOL_SETTING_NAMES, MSSQL_POOL_SETTINGS_NAMESPACE, MSSQL_POOL_SETTINGS_SOURCE,
     MssqlPoolSettingsMembership, MssqlPoolSettingsPoint, NativeSettingsContext, NativeSettingsFormat,
@@ -574,27 +507,18 @@ pub use settings::{
     pool_settings_match_snapshot, validate_mssql_pool_settings_read,
 };
 pub use state::{
-    MssqlDataset, MysqlDataset, OperationalSpace, PagedSnapshotDescription, PostgresDataset, RetainedPointFamily,
-    SnapshotDataset, SpaceAllocation, SpaceAllocationKind, StateSnapshotDescription, StateSourceCoverage,
+    MssqlDataset, MysqlDataset, OperationalSpace, PagedSnapshotDescription, PostgresDataset, SnapshotDataset,
+    SpaceAllocation, SpaceAllocationKind, StateSnapshotDescription,
 };
-pub use statement_counters::{
-    StatementCounter, StatementCounterEvidence, StatementCounterSample, StatementCounterSnapshot,
-    StatementDistribution, StatementQueryMetrics,
-};
+pub use statement_counters::{StatementCounterEvidence, StatementCounterSnapshot};
 pub use subject::{CollectionResource, MAX_DISCOVERED_RESOURCES, MAX_RESOURCE_COLLECTIONS, ResourceDiscoveryRequest};
 pub use task_space::{
     MAX_TASK_SPACE_OBSERVATIONS, TaskRequestCheck, TaskRequestContext, TaskRequestState, TaskSpaceIdentity,
     TaskSpaceObservation, TaskSpaceSnapshot,
 };
 pub use temporary_work::{runtime_temporary_space, statement_temporary_work};
-pub use transactions::CLEANUP_ATTENTION_AGE_SECONDS;
 pub use tuning::{TuningFact, TuningObservation};
 pub use wait_semantics::WaitCounterBinding;
-pub use wait_semantics::{
-    LogRateGovernanceReason, MAX_NATIVE_WAIT_CATEGORIES, MAX_NATIVE_WAIT_CATEGORY_BYTES, MAX_NATIVE_WAIT_NAME_BYTES,
-    NativeWaitMeaning, QueryWaitSemantics, WaitCaptureCoverage, WaitCaptureState, WaitClass, WaitDisposition,
-    WaitMechanism,
-};
 pub use yugabyte::{
     StorageWaitObservation, YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE, YSQL_ASH_SOURCE,
     YSQL_OPERATIONAL_SOURCE_PREFIX, YsqlStorageOperation, YsqlStorageRequest, YsqlStorageWaitEvidence,
@@ -635,7 +559,7 @@ impl CollectionRequest {
         match &self.selection {
             CollectionSelection::CollectorConnection { attempt } => {
                 if !attempt.is_valid() {
-                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
                 }
             }
             CollectionSelection::SourceRead { focus, execution } => {
@@ -644,7 +568,7 @@ impl CollectionRequest {
                     || !execution.accepts_question(focus.question)
                     || !execution.matches_target(&focus.target)
                 {
-                    return Err(crate::locate_error!(
+                    return Err(culprit_model::locate_error!(
                         CollectionStop::InvalidPage.error(),
                         "telemetry.request.source_read_binding"
                     ));
@@ -654,7 +578,7 @@ impl CollectionRequest {
             CollectionSelection::Activity { focus: Some(focus) } => {
                 self.subject.require_database()?;
                 if !focus.is_blocking_focus() {
-                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
                 }
             }
             CollectionSelection::Snapshot { dataset, source, focus, target, partition } => {
@@ -665,11 +589,11 @@ impl CollectionRequest {
                         SnapshotDataset::Jobs => {
                             if matches!(&self.subject, CollectionSubject::Shared { resource } if resource.kind != SharedResourceKind::Instance)
                             {
-                                return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+                                return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
                             }
                         }
                         SnapshotDataset::MaintenanceProgress | SnapshotDataset::CurrentRequestWork => {
-                            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+                            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
                         }
                         _ => {}
                     },
@@ -679,7 +603,7 @@ impl CollectionRequest {
                             || source != MSSQL_POOL_SETTINGS_SOURCE
                             || !culprit_mssql::resources::pool::settings::permits_settings_subject(&self.subject)
                         {
-                            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+                            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
                         }
                     }
                     (
@@ -691,7 +615,7 @@ impl CollectionRequest {
                     ) => {
                         self.subject.require_database()?;
                         if !focus.is_valid() {
-                            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+                            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
                         }
                     }
                     (
@@ -703,7 +627,7 @@ impl CollectionRequest {
                     ) => {
                         self.subject.require_database()?;
                         if !focus.is_current_request_work_focus() {
-                            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+                            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
                         }
                     }
                     (dataset @ SnapshotDataset::Mssql(_), None, Some(focus), None, partition) => {
@@ -711,11 +635,11 @@ impl CollectionRequest {
                     }
                     (dataset, None, None, Some(target), None) => {
                         if !target.is_valid_snapshot_selection(&self.subject, *dataset) {
-                            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+                            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
                         }
                     }
                     _ => {
-                        return Err(crate::locate_error!(
+                        return Err(culprit_model::locate_error!(
                             CollectionStop::InvalidPage.error(),
                             "telemetry.request.snapshot_selection_shape"
                         ));
@@ -724,12 +648,12 @@ impl CollectionRequest {
             }
             CollectionSelection::Diagnostics { parent, controller_version, step_id } => {
                 if !parent.is_valid() || *controller_version == 0 || !valid_digest(step_id) {
-                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
                 }
             }
             CollectionSelection::DerivedDiagnosis { analysis_id } => {
                 if !valid_digest(analysis_id) {
-                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
                 }
             }
             CollectionSelection::QueryHistory { .. }
@@ -743,14 +667,14 @@ impl CollectionRequest {
 
     fn validate_shared_participant(&self, focus: &ActivityRequestFocus, partition: &SourcePartition) -> Result<()> {
         let CollectionSubject::Shared { resource } = &self.subject else {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         };
         if !focus.is_valid_for(&self.subject)
             || !partition.is_valid_for(&CollectionTarget::Shared(resource.clone()))
             || !matches!(partition, SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) }
                 if member == resource)
         {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(())
     }
@@ -759,7 +683,7 @@ impl CollectionRequest {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "stream", content = "data", rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum TelemetryRecord {
     QueryRuntime(RuntimeMeasurement),
     QueryWaits(WaitMeasurement),
@@ -984,15 +908,14 @@ pub trait TelemetrySource: Send {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        CollectionBudget, CollectionRequest, CollectionSelection, NativeMeasurementKey, TelemetryRecord,
-        WaitMeasurement,
-    };
+    use super::{CollectionRequest, CollectionSelection, TelemetryRecord};
+    use culprit_model::runtime_measurement::{NativeMeasurementKey, WaitMeasurement};
+    use culprit_protocol::CollectionBudget;
 
     #[test]
     fn budgets_and_time_bounds_fail_before_any_source_work() {
         let mut request = CollectionRequest {
-            subject: crate::telemetry::CollectionSubject::Database,
+            subject: culprit_protocol::CollectionSubject::Database,
             selection: crate::telemetry::CollectionSelection::QueryHistory {
                 from: "2026-11-09T06:00:00Z".into(),
                 until: "2026-11-09T07:00:00Z".into(),
@@ -1018,17 +941,17 @@ mod tests {
     fn wait_categories_are_part_of_native_record_identity() {
         let key = NativeMeasurementKey {
             cohort: None,
-            native: crate::telemetry::NativeIdentity::new("1")
+            native: culprit_model::identity::NativeIdentity::new("1")
                 .qualified("plan_id", "2")
                 .qualified("replica_group_id", "3")
                 .qualified("execution_type", (0).to_string()),
-            references: crate::telemetry::StatementReferences {
-                query: Some(crate::telemetry::NativeDefinitionReference {
-                    native: crate::telemetry::NativeIdentity::new("q"),
+            references: culprit_model::runtime_measurement::StatementReferences {
+                query: Some(culprit_model::runtime_measurement::NativeDefinitionReference {
+                    native: culprit_model::identity::NativeIdentity::new("q"),
                     definition_id: Some("b".repeat(64)),
                 }),
-                plan: Some(crate::telemetry::NativeDefinitionReference {
-                    native: crate::telemetry::NativeIdentity::new("2"),
+                plan: Some(culprit_model::runtime_measurement::NativeDefinitionReference {
+                    native: culprit_model::identity::NativeIdentity::new("2"),
                     definition_id: None,
                 }),
             },
@@ -1036,11 +959,11 @@ mod tests {
         let mut wait = WaitMeasurement {
             key,
             category: "1".into(),
-            unit: crate::telemetry::RuntimeMetricUnit::Milliseconds,
-            total: crate::telemetry::MeasurementValue::Integer("9007199254740993".into()),
+            unit: culprit_model::runtime_measurement::RuntimeMetricUnit::Milliseconds,
+            total: culprit_model::runtime_measurement::MeasurementValue::Integer("9007199254740993".into()),
             average: Some(1.0),
-            minimum: Some(crate::telemetry::MeasurementValue::Integer("1".into())),
-            maximum: Some(crate::telemetry::MeasurementValue::Integer("2".into())),
+            minimum: Some(culprit_model::runtime_measurement::MeasurementValue::Integer("1".into())),
+            maximum: Some(culprit_model::runtime_measurement::MeasurementValue::Integer("2".into())),
             last: None,
             standard_deviation: None,
             category_description: None,
@@ -1064,10 +987,5 @@ mod read_connection_tests;
 pub use connection_control::{
     COLLECTOR_CONNECTION_SOURCE, CollectorCaptureOutcome, CollectorConnectionDescription,
     CollectorConnectionNativeLink, CollectorConnectionObservation, CollectorConnectionOriginalEvidence,
-    CollectorConnectionOutcome, MAX_CONNECTION_CONTROL_BYTES,
+    MAX_CONNECTION_CONTROL_BYTES,
 };
-pub use culprit_protocol::{
-    MAX_READ_CONNECTION_ATTEMPTS, MAX_READ_CONNECTION_PHASES, ReadConnectionAttempt, ReadConnectionOutcome,
-    ReadConnectionPhase, ReadConnectionStage, ReadConnectionUse, ReadConnectionWork,
-};
-pub use culprit_read::{ReadConnectionAttemptRecorder, ReadConnectionPhaseGuard, ReadConnectionRecorder};

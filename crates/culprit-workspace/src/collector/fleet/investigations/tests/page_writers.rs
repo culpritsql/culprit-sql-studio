@@ -1,4 +1,5 @@
 //! Sealed native fixture facts exercise two-stage ownership; no receipt here qualifies production query cost.
+
 use super::{
     runtime::Runtime,
     support::{Frame, Harness, seal},
@@ -10,6 +11,15 @@ use crate::collector::diagnostics::drain_pending;
 use crate::collector::fleet::journal::FocusedStage;
 use crate::collector::fleet::scheduler::Outcome;
 use culprit_core::telemetry::*;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::SharedResourceKind,
+    plan::{DefinitionPayload, PayloadUnavailable},
+};
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle,
+    collector_fleet::DiagnosticAnalysisIssue,
+};
 use culprit_read::cancellation::CollectionCancellation;
 
 pub(in crate::collector::fleet::investigations) fn mapped_frame(focus: &ActivityWaitFocus) -> Frame {

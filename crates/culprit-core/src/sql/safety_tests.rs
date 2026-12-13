@@ -1,9 +1,9 @@
-use super::{check_for_grammar, read_only_statement_for_grammar, reads_only_for_grammar};
-use crate::{Result, sql::StatementCheck};
+use culprit_model::sql::{check_for_grammar, read_only_statement_for_grammar, reads_only_for_grammar};
+use culprit_model::{error::Result, sql::StatementCheck};
 
 #[test]
 fn scoped_read_admission_signatures_require_the_engine_handle() {
-    use crate::ResolvedEngine;
+    use culprit_model::ResolvedEngine;
 
     let _: fn(&str, ResolvedEngine) -> bool = reads_only_for_grammar;
     let _: for<'sql> fn(&'sql str, ResolvedEngine) -> Result<&'sql str> = read_only_statement_for_grammar;

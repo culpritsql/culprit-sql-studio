@@ -1,10 +1,10 @@
 //! Controlled native points for one shared operator/task context policy, reused by pure/Gold/both-store controls.
 use super::{
-    CollectionDescription, DefinitionPayload, ExecutionProfileCase, ExecutionProfileFixture, MssqlCurrentRequestPlan,
-    MssqlExecutionOperators, MssqlExecutionOperatorsUnavailable, MssqlExecutionProfiles, NodeKind,
-    SourceReadExecutionScope, SourceReadFocus, TelemetryRecord, basis_with_exchange_wait,
-    current_execution_profile_result, fixture_from_basis,
+    CollectionDescription, ExecutionProfileCase, ExecutionProfileFixture, MssqlCurrentRequestPlan,
+    MssqlExecutionOperators, MssqlExecutionOperatorsUnavailable, MssqlExecutionProfiles, SourceReadExecutionScope,
+    SourceReadFocus, TelemetryRecord, basis_with_exchange_wait, current_execution_profile_result, fixture_from_basis,
 };
+use culprit_model::plan::{DefinitionPayload, NodeKind};
 #[derive(Clone, Copy, Debug)]
 pub enum ParallelOperatorCase {
     IoRead,
@@ -46,7 +46,7 @@ pub fn parallel_operator_result(
     execution: &SourceReadExecutionScope,
     case: ParallelOperatorCase,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let (source, mut records) = current_execution_profile_result(focus, execution, ExecutionProfileCase::Observed);
     let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -91,7 +91,7 @@ pub fn parallel_operator_result(
             };
             *plan = culprit_core::telemetry::plan_in(
                 MULTIPLE_NODE_XML,
-                roster.require(&culprit_core::engine_ids::MSSQL).unwrap().plan_policy(),
+                roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().plan_policy(),
             );
             let DefinitionPayload::Available { sha256, .. } = plan else { panic!() };
             *plan_sha256 = sha256.as_str().to_owned();

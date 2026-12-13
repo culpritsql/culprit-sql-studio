@@ -1,10 +1,12 @@
 //! The host installs its pure analyzer once and keeps local analysis alive independently of source access.
+
 use super::*;
 use crate::collector::{
     outbox::{CompletedCaptureBudget, OutboxDelivery},
     synthesis::{AutomaticSynthesis, SynthesisTurn},
 };
-use culprit_core::limits::OperationGuard;
+use culprit_model::limits::OperationGuard;
+use culprit_model::{error::Result, error_detail::CollectionStop};
 use std::time::Duration;
 
 // These are cumulative local file/CPU allowances. They never authorize or widen a database read.
@@ -72,7 +74,7 @@ pub(super) async fn run(
     Ok(())
 }
 
-fn budget_deferral(error: culprit_core::Error) -> Result<SynthesisTurn> {
+fn budget_deferral(error: culprit_model::error::Error) -> Result<SynthesisTurn> {
     if matches!(
         CollectionStop::from_error(&error),
         CollectionStop::TimedOut | CollectionStop::ByteLimit | CollectionStop::RowLimit
@@ -109,7 +111,7 @@ async fn settle<T>(
     }
 }
 
-fn cancelled(error: &culprit_core::Error, cancellation: &CollectionCancellation) -> bool {
+fn cancelled(error: &culprit_model::error::Error, cancellation: &CollectionCancellation) -> bool {
     cancellation.is_cancelled() && CollectionStop::from_error(error) == CollectionStop::Cancelled
 }
 

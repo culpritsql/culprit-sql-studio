@@ -1,6 +1,7 @@
 //! Bounded human/compact output consumes only the canonical indexed-view report.
 use super::{SourceQualification, Summary, render_summary, statement::preview};
-use culprit_core::{IndexedViewsReport, format, key, t, telemetry::MssqlIndexUsage};
+use culprit_core::{IndexedViewsReport, telemetry::MssqlIndexUsage};
+use culprit_model::{format, key, t};
 const ENTRY_LIMIT: usize = 3;
 pub fn indexed_views(report: &IndexedViewsReport) -> String {
     let mut output = render_summary(
@@ -61,7 +62,7 @@ pub fn indexed_views(report: &IndexedViewsReport) -> String {
                         output.push('\n');
                         output.push_str(&t!(
                             "view.counter_ratios.cli.metric",
-                            label = culprit_core::i18n::t(label, &[]),
+                            label = culprit_model::i18n::t(label, &[]),
                             value = value
                                 .as_ref()
                                 .map(|value| format::digits(value.clone()))

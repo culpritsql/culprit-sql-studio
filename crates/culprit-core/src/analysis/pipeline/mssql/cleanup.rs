@@ -1,8 +1,13 @@
 //! Admit independent native cleanup reads without replacing the captured evidence or inventing coverage.
 use crate::analysis::cleanup::{self, CleanupEvidence};
 use crate::{
-    CleanupReport, CollectorNote, SnapshotDraft as Snapshot, SourceOutcome, SourceState,
+    SnapshotDraft as Snapshot,
     telemetry::{RetentionCoverage, RetentionSnapshot},
+};
+use culprit_model::{
+    CollectorNote,
+    cleanup_report::CleanupReport,
+    coverage::{SourceOutcome, SourceState},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -158,7 +163,7 @@ fn reject_source_contradictions(
 }
 
 fn withhold_invalid_source(sources: &mut Vec<SourceOutcome>, name: &str, has_rows: bool) {
-    let invalid = crate::message!("view.cleanup.invalid");
+    let invalid = culprit_model::message!("view.cleanup.invalid");
     let state = if has_rows { SourceState::Partial } else { SourceState::Unavailable };
     if let Some(source) = sources.iter_mut().find(|source| source.source == name) {
         if matches!(source.state, SourceState::Collected | SourceState::Empty) {
@@ -166,17 +171,17 @@ fn withhold_invalid_source(sources: &mut Vec<SourceOutcome>, name: &str, has_row
             source.reason = Some(invalid.into());
         }
     } else if let Ok(source) = culprit_model::SourceId::parse(name) {
-        sources.push(SourceOutcome { source, state, reason: Some(crate::LocalizedText::new(invalid)) });
+        sources.push(SourceOutcome { source, state, reason: Some(culprit_model::LocalizedText::new(invalid)) });
     }
 }
 
 fn record_invalid_inputs(snapshot: &mut Snapshot, sources: BTreeSet<String>) {
-    let message = crate::message!("view.cleanup.invalid");
+    let message = culprit_model::message!("view.cleanup.invalid");
     for source in sources {
         if !snapshot.notes.iter().any(|note| note.collector == source && note.message.source() == Some(&message)) {
             snapshot.notes.push(CollectorNote {
                 collector: source,
-                message: crate::LocalizedText::new(message.clone()),
+                message: culprit_model::LocalizedText::new(message.clone()),
                 table: None,
             });
         }

@@ -1,11 +1,17 @@
 use super::{
-    CollectionDescription, CollectionTarget, MssqlCatalogEvidence, MssqlIndexParentKind, MssqlIndexSnapshot,
-    MssqlIndexUsage, MssqlIndexUsageCounters, MssqlIndexedViewCatalog, MssqlObjectIdentity, RecordedOperationalRead,
-    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
-    StateSourceCoverage, explain, explain_snapshot, source_id,
+    CollectionDescription, MssqlCatalogEvidence, MssqlIndexParentKind, MssqlIndexSnapshot, MssqlIndexUsage,
+    MssqlIndexUsageCounters, MssqlIndexedViewCatalog, RecordedOperationalRead, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, explain, explain_snapshot,
 };
-use crate::{SnapshotDraft as Snapshot, SourceOutcome, SourceState, t};
+use crate::SnapshotDraft as Snapshot;
 use culprit_model::DatabaseIdentity;
+use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
+use culprit_model::{
+    coverage::{SourceOutcome, SourceState},
+    t,
+};
+use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use culprit_protocol::{CollectionTarget, SourcePartition};
 fn view() -> MssqlIndexSnapshot {
     MssqlIndexSnapshot {
         parent_kind: MssqlIndexParentKind::IndexedView,
@@ -40,13 +46,14 @@ fn view() -> MssqlIndexSnapshot {
             last_user_scan_without_offset: None,
             last_user_lookup_without_offset: None,
             last_user_update_without_offset: None,
-            reset: crate::ResetMarker::Unknown,
+            reset: culprit_model::time::ResetMarker::Unknown,
         })),
     }
 }
 fn outcome(state: SourceState) -> SourceOutcome {
     SourceOutcome {
-        source: crate::coverage::SourceId::parse(source_id::INDEXES).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(culprit_model::coverage::sources::INDEXES)
+            .expect("a valid source identifier"),
         state,
         reason: None,
     }
@@ -54,15 +61,21 @@ fn outcome(state: SourceState) -> SourceOutcome {
 fn original() -> (CollectionDescription, crate::Observation) {
     let index = view();
     let row = crate::Observation::sample(
-        source_id::INDEXES,
+        culprit_model::coverage::sources::INDEXES,
         index.key().unwrap(),
         crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlIndex(Box::new(
             index,
         )))),
     );
     let description = CollectionDescription {
-        target: DatabaseIdentity::server(crate::engine_ids::MSSQL, "original-db", "original.invalid", 1433, None)
-            .into(),
+        target: DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            "original-db",
+            "original.invalid",
+            1433,
+            None,
+        )
+        .into(),
         source: "index-state".into(),
         partition: SourcePartition::Target,
         continuity: SourceContinuity::Unverified,
@@ -71,7 +84,7 @@ fn original() -> (CollectionDescription, crate::Observation) {
             observed_from: "2026-11-11T12:00:00Z".into(),
             observed_until: "2026-11-11T12:00:01Z".into(),
             records: 1,
-            sources: vec![StateSourceCoverage::collected(source_id::INDEXES.into(), 1)],
+            sources: vec![StateSourceCoverage::collected(culprit_model::coverage::sources::INDEXES.into(), 1)],
         }),
     };
     (description, row)
@@ -80,7 +93,7 @@ fn current() -> Snapshot {
     let mut snapshot: Snapshot =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
-    snapshot.sources.retain(|source| source.source != source_id::INDEXES);
+    snapshot.sources.retain(|source| source.source != culprit_model::coverage::sources::INDEXES);
     snapshot.sources.push(outcome(SourceState::Collected));
     crate::facts::mssql::set_indexed_views(
         &mut snapshot,
@@ -106,9 +119,9 @@ fn foreign_indexed_views_leave_the_root_coverage_unchanged() {
         fn prepare_in_roster(
             &self,
             snapshot: &mut Snapshot,
-            _: crate::EngineAccess,
-            _: &crate::Roster,
-        ) -> crate::Result<()> {
+            _: culprit_model::engine_access::EngineAccess,
+            _: &culprit_model::Roster,
+        ) -> culprit_model::error::Result<()> {
             crate::facts::mssql::set_indexed_views(snapshot, Some(Box::new(self.0.clone())));
             Ok(())
         }
@@ -118,14 +131,14 @@ fn foreign_indexed_views_leave_the_root_coverage_unchanged() {
     let native = current();
     let catalog = crate::facts::mssql::indexed_views(&native).unwrap().clone();
     let pipeline = crate::analysis::pipeline::Pipeline::builtin();
-    let owner = roster.require(&crate::engine_ids::MSSQL).unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     let report = pipeline.run_admitted(native, &roster, owner).unwrap();
     assert_eq!(report.sections.indexed_views().unwrap()[0].observed_view_indexes, 1);
 
-    let mut foreign = crate::analysis::waits::snapshot_with(crate::engine_ids::POSTGRES);
-    foreign.sources.retain(|source| source.source != source_id::INDEXES);
+    let mut foreign = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
+    foreign.sources.retain(|source| source.source != culprit_model::coverage::sources::INDEXES);
     foreign.sources.push(outcome(SourceState::Collected));
-    let owner = roster.require(&crate::engine_ids::POSTGRES).unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
     let expected = pipeline.run_admitted(foreign.clone(), &roster, owner).unwrap();
     let callback = pipeline.clone().with_prepare(Arc::new(AttachCatalog(catalog.clone())));
     let from_prepare = callback.run_admitted(foreign.clone(), &roster, owner).unwrap();
@@ -166,7 +179,7 @@ fn current_and_original_keep_view_identity_usage_unknown_reset_and_local_clock_w
     assert_eq!(entry.reserved_bytes.as_deref(), Some("9007199254740993"));
     let MssqlIndexUsage::Observed(usage) = &entry.usage else { panic!() };
     assert_eq!(usage.user_seeks.as_deref(), Some("9007199254740993"));
-    assert_eq!(usage.reset, crate::ResetMarker::Unknown);
+    assert_eq!(usage.reset, culprit_model::time::ResetMarker::Unknown);
     assert_eq!(usage.last_user_seek_without_offset.as_deref(), Some("2026-11-10T07:00:10.123"));
     assert!(report.limitations.contains(&t!("view.indexed_views.limit.usage")));
 }
@@ -189,13 +202,15 @@ fn current_table_candidate_admission_is_exact_schema_and_never_uses_saved_origin
     crate::facts::mssql::set_indexed_views(&mut snapshot, None);
     crate::facts::mssql::set_indexed_view_originals(
         &mut snapshot,
-        vec![RecordedOperationalRead::Unavailable { reason: crate::message!("view.indexed_views.sharing_withheld") }],
+        vec![RecordedOperationalRead::Unavailable {
+            reason: culprit_model::message!("view.indexed_views.sharing_withheld"),
+        }],
     );
     assert!(crate::analysis::indexes::permits_table_index_advice(&snapshot, "dbo", "Revenue"));
     let duplicate = snapshot.tables[0].clone();
     snapshot.tables.push(duplicate);
     assert!(!crate::analysis::indexes::permits_table_index_advice(&snapshot, "dbo", "Revenue"));
-    snapshot.server.engine = crate::engine_ids::POSTGRES;
+    snapshot.server.engine = culprit_portable_roster::engine_ids::POSTGRES;
     assert!(
         crate::analysis::indexes::permits_table_index_advice(&snapshot, "missing", "Revenue"),
         "other-provider policy is unchanged"
@@ -271,7 +286,7 @@ fn original_mixed_population_refuses_duplicate_foreign_generation_key_and_wrong_
             }
             "engine" => {
                 let CollectionTarget::Database(db) = &mut changed_source.target else { panic!() };
-                db.engine = crate::engine_ids::POSTGRES;
+                db.engine = culprit_portable_roster::engine_ids::POSTGRES;
             }
             "dataset" => {
                 let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } =
@@ -281,7 +296,7 @@ fn original_mixed_population_refuses_duplicate_foreign_generation_key_and_wrong_
                 };
                 header.dataset = SnapshotDataset::Tables;
             }
-            _ => changed.source = source_id::TABLES.into(),
+            _ => changed.source = culprit_model::coverage::sources::TABLES.into(),
         }
         let rows = if cause == "duplicate" { vec![&changed, &changed] } else { vec![&changed] };
         assert!(
@@ -318,7 +333,9 @@ fn missing_index_candidates_share_current_parent_admission_with_the_advisor() {
     // A retained original is not current catalog admission, even if its names match a removed subject.
     crate::facts::mssql::set_indexed_view_originals(
         &mut snapshot,
-        vec![RecordedOperationalRead::Unavailable { reason: crate::message!("view.indexed_views.sharing_withheld") }],
+        vec![RecordedOperationalRead::Unavailable {
+            reason: culprit_model::message!("view.indexed_views.sharing_withheld"),
+        }],
     );
     assert!(crate::analysis::indexes::merge_candidates(&snapshot).is_empty());
 }
@@ -331,7 +348,7 @@ fn filtered_scan_and_advisor_groups_refuse_current_views_unknown_subjects_and_sa
         plan.root.children.clear();
         plan.root.facts = Default::default();
         plan.root.props.clear();
-        plan.root.kind = crate::NodeKind::Scan;
+        plan.root.kind = culprit_model::plan::NodeKind::Scan;
         plan.root.op = "Clustered Index Scan".into();
         plan.root.object = Some("reporting.Revenue".into());
         plan.root.predicate = Some("customer_id = 42".into());
@@ -341,7 +358,7 @@ fn filtered_scan_and_advisor_groups_refuse_current_views_unknown_subjects_and_sa
         plan.root.est_rows = 10.0;
         plan.root.act_executions = Some(1.0);
         plan.root.est_executions = 1.0;
-        plan.kind = crate::PlanKind::Actual;
+        plan.kind = culprit_model::plan::PlanKind::Actual;
         plan.index_hints.clear();
         plan.raw = None;
         plan.insights = None;
@@ -372,7 +389,7 @@ fn filtered_scan_and_advisor_groups_refuse_current_views_unknown_subjects_and_sa
         let original = snapshot.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap();
         crate::analysis::plan_fixture::edit(original, |original| {
             original.root.object = Some("Revenue".into());
-            original.root.facts_mut().relation_kind = Some(crate::plan::PlanRelationKind::IndexedView);
+            original.root.facts_mut().relation_kind = Some(culprit_model::PlanRelationKind::IndexedView);
         });
     }
     assert!(

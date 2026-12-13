@@ -2,11 +2,14 @@ use super::*;
 use crate::capture_fixtures::instance_resources::InstanceResourceCase;
 use crate::capture_fixtures::instance_resources::instance_resource_evidence;
 use crate::presentation::waits::wire::instance_resources::value as public_json;
-use culprit_core::{SourceState, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::coverage::SourceState;
 use culprit_model::disclosure::SqlDisclosure;
+use culprit_model::t;
 
 fn granted_policy() -> SqlDisclosure {
-    let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let engine =
+        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     crate::presentation::waits::wire::granted_policy_for(engine)
 }
 
@@ -33,7 +36,7 @@ fn processor_cpu_text_uses_the_canonical_point_with_exact_totals_and_independent
             assert!(text.contains("2020-01-01T12:00:00.5Z"));
         }
         if case == ProcessCpuCase::Exact {
-            assert!(text.contains(&culprit_core::format::digits("9007199254740993".into())));
+            assert!(text.contains(&culprit_model::format::digits("9007199254740993".into())));
         }
         if case == ProcessCpuCase::Null {
             assert!(text.contains(&t!("view.database_properties.unknown")));

@@ -1,5 +1,6 @@
 //! Shared job validation helpers and engine-specific scheduler observations.
-use super::{CollectionStop, Error};
+use super::Error;
+use culprit_model::error_detail::CollectionStop;
 
 mod mssql;
 mod mysql;

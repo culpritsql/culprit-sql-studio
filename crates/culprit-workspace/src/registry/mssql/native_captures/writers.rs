@@ -1,15 +1,20 @@
 //! Capture the exact native page writer requests and reject ended or foreign targets.
+
 use super::{Captured, OwnedCaptures, require_readable_capture};
+use crate::capture_fixtures::page_writer::focused_role_matches;
+use culprit_core::telemetry::*;
+use culprit_model::time::ObservationBounds;
+use culprit_model::{
+    error::{Error, Result},
+    wait_resources::WaitResourceKind,
+};
 use culprit_mssql::catalog::index_operations::MssqlIndexCounter;
 use culprit_mssql_provider::native_test_support::{CompletionCounts, PageFixture, WriterRole, run_page_case};
+use culprit_protocol::NativeRecordIdentity;
 use culprit_read::cancellation::CollectionCancellation;
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::{Duration, Instant},
-};
-use {
-    crate::capture_fixtures::page_writer::focused_role_matches,
-    culprit_core::{Error, Result, WaitResourceKind, telemetry::*},
 };
 
 fn invalid(reason: &str) -> Error {

@@ -1,11 +1,21 @@
 //! Composed SQL Server live activity, census, replica partitioning and measured-profile tests through `MssqlBinding`.
+
 use super::*;
+use crate::capture_fixtures::baseline_profile::baseline_profile_expectation;
+use culprit_core::Provider;
+use culprit_model::error_detail::CollectionStop;
+use culprit_model::{
+    coverage::SourceState,
+    error::{Error, ErrorCode},
+    wait_resources::WaitResourceKind,
+};
+use culprit_protocol::SessionStatementContext;
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition, SourceShutdown, TelemetryStream,
+    collector_fleet::ActivityPolicy,
+};
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
-use {
-    crate::capture_fixtures::baseline_profile::baseline_profile_expectation,
-    culprit_core::{Error, ErrorCode, Provider, SessionStatementContext, SourceState, WaitResourceKind},
-};
 
 const OTHER_REPLICA: &str = "91487244-730d-4b83-8e49-d482241c7289";
 
@@ -190,7 +200,7 @@ async fn bound_live_projects_current_prior_quiet_page_waits_and_detail_notes() {
     let (driver, trace) = scripted::provider_in_environment(
         "fixture.invalid",
         1433,
-        culprit_core::Environment::Production,
+        culprit_model::Environment::Production,
         Some(1),
         vec![Ok(vec![azure_row(42), idle_blocker]), Ok(vec![details(42, "SELECT 1")]), Ok(vec![details(55, last)])],
     )
@@ -210,7 +220,7 @@ async fn bound_live_projects_current_prior_quiet_page_waits_and_detail_notes() {
     let (driver, _) = scripted::provider_in_environment(
         "fixture.invalid",
         1433,
-        culprit_core::Environment::Production,
+        culprit_model::Environment::Production,
         Some(1),
         vec![Ok(vec![census_row(55, None, "Sleeping")])],
     )
@@ -223,7 +233,9 @@ async fn bound_live_projects_current_prior_quiet_page_waits_and_detail_notes() {
     let point = &read.observations[0];
     assert!(
         point.idle
-            && point.conditions_for_engine(&ActivityPolicy::default(), &culprit_core::engine_ids::MSSQL).is_empty()
+            && point
+                .conditions_for_engine(&ActivityPolicy::default(), &culprit_portable_roster::engine_ids::MSSQL)
+                .is_empty()
     );
     let SessionNativeContext::Mssql(native) = point.session_context.as_ref().unwrap().native.as_deref().unwrap() else {
         panic!("MSSQL test context")
@@ -243,7 +255,7 @@ async fn bound_live_projects_current_prior_quiet_page_waits_and_detail_notes() {
         let (driver, _) = scripted::provider_in_environment(
             "fixture.invalid",
             1433,
-            culprit_core::Environment::Production,
+            culprit_model::Environment::Production,
             Some(1),
             vec![Ok(vec![row]), Ok(vec![details(42, "SELECT id FROM dbo.orders")])],
         )
@@ -260,7 +272,7 @@ async fn bound_live_projects_current_prior_quiet_page_waits_and_detail_notes() {
     let (driver, trace) = scripted::provider_in_environment(
         "fixture.invalid",
         1433,
-        culprit_core::Environment::Production,
+        culprit_model::Environment::Production,
         Some(1),
         vec![Ok(vec![azure_row(42)]), Err(ScriptError::Source(Error::new(ErrorCode::PermissionDenied, "fixture")))],
     )
@@ -294,9 +306,12 @@ async fn bound_activity_census_preserves_selection_mars_and_idle_connection_evid
     let rows = observations(drain(source.as_mut(), TelemetryStream::ActivityObservations).await);
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    let selected =
-        ActivityEvidence::select_for_engine(&rows, &ActivityPolicy::default(), &culprit_core::engine_ids::MSSQL)
-            .unwrap();
+    let selected = ActivityEvidence::select_for_engine(
+        &rows,
+        &ActivityPolicy::default(),
+        &culprit_portable_roster::engine_ids::MSSQL,
+    )
+    .unwrap();
     assert!(selected.observations.is_empty() && selected.blocking.is_empty());
     assert!(ActivityCensusRead::new(description, rows, true).unwrap().is_valid());
 
@@ -344,7 +359,11 @@ async fn bound_activity_census_preserves_selection_mars_and_idle_connection_evid
     let rows = observations(drain(source.as_mut(), TelemetryStream::ActivityObservations).await);
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    assert!(rows[0].conditions_for_engine(&ActivityPolicy::default(), &culprit_core::engine_ids::MSSQL).is_empty());
+    assert!(
+        rows[0]
+            .conditions_for_engine(&ActivityPolicy::default(), &culprit_portable_roster::engine_ids::MSSQL)
+            .is_empty()
+    );
     let SessionNativeContext::Mssql(native) = rows[0].session_context.as_ref().unwrap().native.as_deref().unwrap()
     else {
         panic!("MSSQL test context")

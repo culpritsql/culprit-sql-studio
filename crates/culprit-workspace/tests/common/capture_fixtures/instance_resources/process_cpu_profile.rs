@@ -1,18 +1,24 @@
 //! Controlled typed originals for conformance; never native acquisition, CPU load or cost evidence.
 use super::{
-    CollectionDescription, CollectionTarget, CounterUnit, InstanceResourceCase, MeasurementValue, NativeCounterSample,
-    NativeCounterSet, SourceObservation, SourcePartition, StateSourceCoverage, TelemetryRecord, digest,
-    instance_resource_evidence,
+    CollectionDescription, InstanceResourceCase, SourceObservation, TelemetryRecord, instance_resource_evidence,
 };
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::{
-    CapturedOperationalRead, CapturedSnapshotPosition, CounterNature, ExportedRecord, MSSQL_CPU_HISTORY_KIND,
+    CapturedOperationalRead, CapturedSnapshotPosition, ExportedRecord, MSSQL_CPU_HISTORY_KIND,
     MSSQL_CPU_HISTORY_OBJECT, MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOL_KIND, MSSQL_CPU_POOL_OBJECT,
     MSSQL_CPU_POOLS_SOURCE, MSSQL_CPU_PROFILE_SOURCE, MssqlCpuHistoryPoint, SnapshotDataset,
     cpu_profile_observation_fits,
 };
+use culprit_model::native_counters::CounterNature;
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeIdentity};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+    plan::digest,
+    runtime_measurement::MeasurementValue,
+};
 use culprit_protocol::DiagnosticCaptureRef;
+use culprit_protocol::{CollectionTarget, SourcePartition};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProcessCpuIntervalCase {
     Exact,
@@ -282,8 +288,9 @@ pub fn process_cpu_interval_originals(case: ProcessCpuIntervalCase) -> [Captured
                     sequence: (index + 1).to_string(),
                 }),
             };
-            let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
-            let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+            let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
             let positions = records
                 .iter()
                 .enumerate()

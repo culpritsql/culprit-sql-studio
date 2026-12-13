@@ -24,7 +24,7 @@ pub fn bind_cached_relational_inputs(
     bindings: Vec<MssqlRelationalInputBinding>,
 ) -> Result<MssqlRelationalInputProof> {
     if definition_dataset(source) != Some(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)) {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     MssqlRelationalInputProof::for_cached_scope(scope(source)?, definition, bindings)
 }
@@ -35,7 +35,7 @@ pub fn bind_retained_relational_inputs(
     bindings: Vec<MssqlRelationalInputBinding>,
 ) -> Result<MssqlRelationalInputProof> {
     if definition_dataset(source) != Some(SnapshotDataset::RetainedPlans) {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     MssqlRelationalInputProof::for_retained_scope(scope(source)?, definition, bindings)
 }
@@ -127,7 +127,7 @@ fn scope(source: &CollectionDescription) -> Result<String> {
     definition_scope(source, SCOPE_DOMAIN)
 }
 
-fn invalid() -> crate::Error {
+fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
 }
 

@@ -1,8 +1,13 @@
 //! Render typed stages/observations once. Advice stays conditional; values do not drive logic through prose.
 use super::{
     CommitPipelineContextBinding, CommitPipelineFact, CommitPipelineIncrease, CommitPipelineReport,
-    CommitPipelineStage, CounterUnit, MAX_COMMIT_PIPELINE_FACTS, MeasurementValue, NativeCounterSample, SourceState,
+    CommitPipelineStage, MAX_COMMIT_PIPELINE_FACTS,
+};
+use culprit_model::{
+    coverage::SourceState,
     format, key,
+    native_counters::{CounterUnit, NativeCounterSample},
+    runtime_measurement::MeasurementValue,
 };
 use culprit_model::{
     i18n::{Message, MessageValue, ReportText},

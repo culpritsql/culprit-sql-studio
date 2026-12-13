@@ -1,7 +1,12 @@
 use super::*;
 use crate::reports::fixtures::ReportFixture;
-use culprit_core::{SourceState, TaskAllocationActivity, TaskSpaceReport, telemetry::*};
+use culprit_core::{TaskAllocationActivity, TaskSpaceReport, telemetry::*};
+use culprit_model::coverage::SourceState;
 use culprit_model::i18n::ReportText;
+use culprit_model::{
+    ActivityKey, NativeActivityIdentity,
+    plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
+};
 
 fn current(statement: DefinitionPayload) -> TaskSpaceCurrentRequest {
     TaskSpaceCurrentRequest {
@@ -30,12 +35,14 @@ fn explanation(current_request: Option<TaskSpaceCurrentRequest>) -> TaskSpaceExp
 }
 
 fn granted_policy() -> SqlDisclosure {
-    let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let engine =
+        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     super::super::granted_policy_for(engine)
 }
 
 fn redacted_policy() -> SqlDisclosure {
-    let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let engine =
+        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     SqlDisclosure::redacted(engine)
 }
 
@@ -58,7 +65,7 @@ fn compact_current_request_keeps_its_interval_and_bounded_redacted_sql_without_p
     assert_eq!(current["statement"]["preview"], format!("{prefix} [order"));
     assert_eq!(current["statement"]["preview"].as_str().unwrap().chars().count(), 512);
     assert_eq!(current["statement"]["preview_truncated"], true);
-    assert_eq!(current["qualification"], culprit_core::t!("view.task_space.current_request.qualification"));
+    assert_eq!(current["qualification"], culprit_model::t!("view.task_space.current_request.qualification"));
     for field in ["text", "sha256", "redaction_version"] {
         assert!(current["statement"].get(field).is_none());
     }
@@ -133,7 +140,7 @@ fn regular_waits_uses_the_same_projection_and_its_existing_entry_limit() {
                 explanation(Some(current(DefinitionPayload::sql_with_grammar(
                     "SELECT canonical_task_context WHERE id=9264",
                     culprit_portable_roster::builtin_roster()
-                        .require(&culprit_core::engine_ids::MSSQL)
+                        .require(&culprit_portable_roster::engine_ids::MSSQL)
                         .unwrap()
                         .grammar(),
                 ))))

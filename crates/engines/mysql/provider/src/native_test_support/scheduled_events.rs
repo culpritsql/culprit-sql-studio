@@ -1,4 +1,5 @@
 //! One held fixture reader guards every command with the exact native nonce/database/session owner.
+use crate::rows::Value;
 use crate::{
     connect::{Connector, Flavor, Scope},
     native,
@@ -11,7 +12,6 @@ use culprit_mysql_knowledge::jobs::{
 };
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown, connection::ConnectionSpec};
 use culprit_read::{ClientReadMetrics, cancellation::CollectionCancellation};
-use mysql_async::Value;
 use std::sync::Arc;
 
 // Eight owned database-session setup statements plus seventeen guarded fixture/control phases.

@@ -1,8 +1,7 @@
 //! Native maintenance progress is a bounded point, not completion history, lock acquisition or resource ownership.
-use super::{
-    ActivityKey, CollectionDescription, FocusedRequestResult, NativeIdentity, NativeReadContext, SnapshotDataset,
-    StateSnapshotDescription, StateSourceCoverage,
-};
+use super::{CollectionDescription, FocusedRequestResult, SnapshotDataset, StateSnapshotDescription};
+use culprit_model::{ActivityKey, coverage::StateSourceCoverage, identity::NativeIdentity};
+use culprit_protocol::NativeReadContext;
 
 mod postgres;
 pub use culprit_postgres_knowledge::family::{
@@ -28,7 +27,7 @@ pub(crate) fn maintenance_fits_source(
 
 pub(super) fn maintenance_matches_result(
     valid: bool,
-    engine: crate::EngineId,
+    engine: culprit_model::EngineId,
     actor: &ActivityKey,
     statement: Option<&NativeIdentity>,
     observed_at: &str,
@@ -61,7 +60,7 @@ impl culprit_postgres_knowledge::family::maintenance_progress::ProgressCapture<c
     fn accepts_point(&self, context: &NativeReadContext, source: &str, row: &crate::Observation) -> bool {
         row.is_valid()
             && row.source == source
-            && row.scope == crate::MeasurementScope::Database
+            && row.scope == culprit_model::MeasurementScope::Database
             && row.body.engine_fact().is_some_and(|fact| fact.matches_maintenance_progress_snapshot(context, self))
     }
 }

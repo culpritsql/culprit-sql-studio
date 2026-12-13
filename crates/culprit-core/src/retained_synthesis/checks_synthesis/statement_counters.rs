@@ -2,14 +2,16 @@
 //! When qualified same-owner SQL definitions accompany a guarded PostgreSQL counter roster, the shared pipeline
 //! evaluates ordinary performance checks without inventing intervals, origins or executable schema SQL.
 use super::{
-    DerivedFinding, DerivedFindingScope, DerivedQuery, DiagnosticEvidenceRef, Finding, FindingContext,
-    IncidentDatabaseSelector, MAX_DERIVED_REFERENCES, OriginalProjection, Result, SnapshotDataset, capacity,
-    finding_rows,
+    DerivedFinding, Finding, FindingContext, OriginalProjection, Result, SnapshotDataset, capacity, finding_rows,
 };
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::collected_evidence::{
     catalogs::CatalogContext,
     statement_counters::{StatementCounterOutcome, StatementFindingEvidence, analyze_statement_counters_in},
+};
+use culprit_protocol::{
+    DiagnosticEvidenceRef, IncidentDatabaseSelector,
+    derived_diagnosis::{DerivedFindingScope, DerivedQuery, MAX_DERIVED_REFERENCES},
 };
 use std::collections::{BTreeMap, BTreeSet};
 

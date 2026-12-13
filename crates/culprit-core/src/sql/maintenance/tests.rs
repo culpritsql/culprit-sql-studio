@@ -1,4 +1,4 @@
-use crate::EngineId;
+use culprit_model::EngineId;
 use culprit_model::MaintenanceKind;
 
 #[test]
@@ -7,26 +7,31 @@ fn each_sql_grammar_classifies_only_its_own_current_maintenance_operations() {
     for fixture_owner in roster.engines() {
         let engine = fixture_owner.id();
         let cases = match engine {
-            ref owner if *owner == crate::engine_ids::CLICKHOUSE => vec![],
-            ref owner if *owner == crate::engine_ids::MSSQL => vec![
+            ref owner if *owner == culprit_portable_roster::engine_ids::CLICKHOUSE => vec![],
+            ref owner if *owner == culprit_portable_roster::engine_ids::MSSQL => vec![
                 ("ALTER INDEX [ix] ON [dbo].[orders] REBUILD WITH (ONLINE = ON)", MaintenanceKind::IndexRebuild),
                 ("ALTER INDEX ALL ON dbo.orders REORGANIZE", MaintenanceKind::IndexReorganize),
                 ("UPDATE STATISTICS dbo.orders ix", MaintenanceKind::Statistics),
             ],
-            ref owner if *owner == crate::engine_ids::POSTGRES || *owner == crate::engine_ids::YUGABYTE => vec![
-                ("CLUSTER orders USING ix", MaintenanceKind::Cluster),
-                ("REINDEX (VERBOSE) INDEX CONCURRENTLY public.ix", MaintenanceKind::IndexReindex),
-                ("VACUUM (ANALYZE) public.orders", MaintenanceKind::Vacuum),
-                ("ANALYZE public.orders", MaintenanceKind::Statistics),
-            ],
-            ref owner if *owner == crate::engine_ids::MYSQL => vec![
+            ref owner
+                if *owner == culprit_portable_roster::engine_ids::POSTGRES
+                    || *owner == culprit_portable_roster::engine_ids::YUGABYTE =>
+            {
+                vec![
+                    ("CLUSTER orders USING ix", MaintenanceKind::Cluster),
+                    ("REINDEX (VERBOSE) INDEX CONCURRENTLY public.ix", MaintenanceKind::IndexReindex),
+                    ("VACUUM (ANALYZE) public.orders", MaintenanceKind::Vacuum),
+                    ("ANALYZE public.orders", MaintenanceKind::Statistics),
+                ]
+            }
+            ref owner if *owner == culprit_portable_roster::engine_ids::MYSQL => vec![
                 ("ALTER TABLE orders ADD INDEX ix(id)", MaintenanceKind::IndexCreate),
                 ("CREATE OR REPLACE INDEX ix ON orders(id)", MaintenanceKind::IndexReplace),
                 ("OPTIMIZE LOCAL TABLE orders", MaintenanceKind::TableOptimize),
                 ("REPAIR NO_WRITE_TO_BINLOG TABLE orders QUICK", MaintenanceKind::TableRepair),
                 ("ANALYZE TABLE orders", MaintenanceKind::Statistics),
             ],
-            ref owner if *owner == crate::engine_ids::SQLITE => vec![
+            ref owner if *owner == culprit_portable_roster::engine_ids::SQLITE => vec![
                 ("REINDEX main.ix", MaintenanceKind::IndexReindex),
                 ("VACUUM", MaintenanceKind::Vacuum),
                 ("ANALYZE main.orders", MaintenanceKind::Statistics),
@@ -35,18 +40,18 @@ fn each_sql_grammar_classifies_only_its_own_current_maintenance_operations() {
         };
         for (sql, kind) in cases {
             assert_eq!(
-                crate::sql::maintenance_statement_for_grammar(sql, fixture_owner.grammar()).unwrap(),
+                culprit_model::sql::maintenance_statement_for_grammar(sql, fixture_owner.grammar()).unwrap(),
                 Some(kind),
                 "{engine:?}: {sql}"
             );
         }
         assert_eq!(
-            crate::sql::maintenance_statement_for_grammar(
+            culprit_model::sql::maintenance_statement_for_grammar(
                 "CREATE UNIQUE INDEX ix ON orders (id)",
                 fixture_owner.grammar()
             )
             .unwrap(),
-            (engine != crate::engine_ids::CLICKHOUSE).then_some(MaintenanceKind::IndexCreate)
+            (engine != culprit_portable_roster::engine_ids::CLICKHOUSE).then_some(MaintenanceKind::IndexCreate)
         );
     }
 }
@@ -54,11 +59,11 @@ fn each_sql_grammar_classifies_only_its_own_current_maintenance_operations() {
 #[test]
 fn create_index_if_not_exists_follows_each_engine_grammar() {
     for (engine, allowed) in [
-        (crate::engine_ids::MSSQL, false),
-        (crate::engine_ids::MYSQL, true),
-        (crate::engine_ids::POSTGRES, true),
-        (crate::engine_ids::SQLITE, true),
-        (crate::engine_ids::YUGABYTE, true),
+        (culprit_portable_roster::engine_ids::MSSQL, false),
+        (culprit_portable_roster::engine_ids::MYSQL, true),
+        (culprit_portable_roster::engine_ids::POSTGRES, true),
+        (culprit_portable_roster::engine_ids::SQLITE, true),
+        (culprit_portable_roster::engine_ids::YUGABYTE, true),
     ] {
         assert_create_index_variant(engine.clone(), "CREATE INDEX IF NOT EXISTS ix ON orders (id)", allowed);
     }
@@ -67,11 +72,11 @@ fn create_index_if_not_exists_follows_each_engine_grammar() {
 #[test]
 fn create_index_on_only_follows_each_engine_grammar() {
     for (engine, allowed) in [
-        (crate::engine_ids::MSSQL, false),
-        (crate::engine_ids::MYSQL, false),
-        (crate::engine_ids::POSTGRES, true),
-        (crate::engine_ids::SQLITE, false),
-        (crate::engine_ids::YUGABYTE, true),
+        (culprit_portable_roster::engine_ids::MSSQL, false),
+        (culprit_portable_roster::engine_ids::MYSQL, false),
+        (culprit_portable_roster::engine_ids::POSTGRES, true),
+        (culprit_portable_roster::engine_ids::SQLITE, false),
+        (culprit_portable_roster::engine_ids::YUGABYTE, true),
     ] {
         assert_create_index_variant(engine.clone(), "CREATE INDEX ix ON ONLY orders (id)", allowed);
     }
@@ -79,12 +84,18 @@ fn create_index_on_only_follows_each_engine_grammar() {
 
 fn assert_create_index_variant(engine: EngineId, sql: &str, allowed: bool) {
     let roster = culprit_portable_roster::builtin_roster();
-    let result =
-        crate::sql::maintenance_statement_for_grammar(sql, crate::test_support::engine(&roster, &engine).grammar());
+    let result = culprit_model::sql::maintenance_statement_for_grammar(
+        sql,
+        crate::test_support::engine(&roster, &engine).grammar(),
+    );
     if allowed {
         assert_eq!(result.map_err(|error| error.code), Ok(Some(MaintenanceKind::IndexCreate)), "{engine}: {sql}");
     } else {
-        assert_eq!(result.map_err(|error| error.code), Err(crate::ErrorCode::InvalidInput), "{engine}: {sql}");
+        assert_eq!(
+            result.map_err(|error| error.code),
+            Err(culprit_model::error::ErrorCode::InvalidInput),
+            "{engine}: {sql}"
+        );
     }
 }
 
@@ -99,7 +110,7 @@ fn keywords_in_literals_names_comments_modules_and_unrelated_alterations_are_not
             "/* VACUUM */ SELECT id FROM orders",
         ] {
             assert_eq!(
-                crate::sql::maintenance_statement_for_grammar(sql, fixture_owner.grammar()).unwrap(),
+                culprit_model::sql::maintenance_statement_for_grammar(sql, fixture_owner.grammar()).unwrap(),
                 None,
                 "{engine:?}: {sql}"
             );
@@ -112,9 +123,9 @@ fn keywords_in_literals_names_comments_modules_and_unrelated_alterations_are_not
         "CREATE PROCEDURE dbo.job AS ALTER INDEX ix ON dbo.orders REBUILD",
     ] {
         assert_eq!(
-            crate::sql::maintenance_statement_for_grammar(
+            culprit_model::sql::maintenance_statement_for_grammar(
                 sql,
-                crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar()
+                crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar()
             )
             .unwrap(),
             None,
@@ -127,17 +138,20 @@ fn keywords_in_literals_names_comments_modules_and_unrelated_alterations_are_not
 fn malformed_or_multiple_statements_cannot_supply_current_operation_classification() {
     let roster = culprit_portable_roster::builtin_roster();
     for (engine, sql) in [
-        (crate::engine_ids::MSSQL, "ALTER INDEX ix ON dbo.orders REBUILD; SELECT 1"),
-        (crate::engine_ids::MSSQL, "ALTER INDEX ix ON dbo.orders REBUILD WAITFOR DELAY '00:00:01'"),
-        (crate::engine_ids::MSSQL, "ALTER INDEX ix ON dbo.orders REBUILD ("),
-        (crate::engine_ids::MSSQL, "CREATE INDEX"),
-        (crate::engine_ids::POSTGRES, "REINDEX"),
-        (crate::engine_ids::MYSQL, "OPTIMIZE TABLE"),
-        (crate::engine_ids::MYSQL, "/*! OPTIMIZE TABLE orders */"),
+        (culprit_portable_roster::engine_ids::MSSQL, "ALTER INDEX ix ON dbo.orders REBUILD; SELECT 1"),
+        (culprit_portable_roster::engine_ids::MSSQL, "ALTER INDEX ix ON dbo.orders REBUILD WAITFOR DELAY '00:00:01'"),
+        (culprit_portable_roster::engine_ids::MSSQL, "ALTER INDEX ix ON dbo.orders REBUILD ("),
+        (culprit_portable_roster::engine_ids::MSSQL, "CREATE INDEX"),
+        (culprit_portable_roster::engine_ids::POSTGRES, "REINDEX"),
+        (culprit_portable_roster::engine_ids::MYSQL, "OPTIMIZE TABLE"),
+        (culprit_portable_roster::engine_ids::MYSQL, "/*! OPTIMIZE TABLE orders */"),
     ] {
         assert!(
-            crate::sql::maintenance_statement_for_grammar(sql, crate::test_support::engine(&roster, &engine).grammar())
-                .is_err(),
+            culprit_model::sql::maintenance_statement_for_grammar(
+                sql,
+                crate::test_support::engine(&roster, &engine).grammar()
+            )
+            .is_err(),
             "{engine:?}: {sql}"
         );
     }
@@ -146,9 +160,10 @@ fn malformed_or_multiple_statements_cannot_supply_current_operation_classificati
 #[test]
 fn shared_grammar_does_not_make_native_syntax_options_universal() {
     let roster = culprit_portable_roster::builtin_roster();
-    let postgres_grammar = crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES).grammar();
+    let postgres_grammar =
+        crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).grammar();
     assert_eq!(
-        crate::sql::maintenance_statement_for_grammar(
+        culprit_model::sql::maintenance_statement_for_grammar(
             "CREATE INDEX CONCURRENTLY ON public.orders (id)",
             postgres_grammar
         )
@@ -156,21 +171,27 @@ fn shared_grammar_does_not_make_native_syntax_options_universal() {
         Some(MaintenanceKind::IndexCreate)
     );
     assert!(
-        crate::sql::maintenance_statement_for_grammar(
+        culprit_model::sql::maintenance_statement_for_grammar(
             "CREATE INDEX CONCURRENTLY ix ON orders (id)",
-            crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar()
+            crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar()
         )
         .is_err()
     );
     assert!(
-        crate::sql::maintenance_statement_for_grammar("CREATE NONCLUSTERED INDEX ix ON orders (id)", postgres_grammar)
-            .is_err()
+        culprit_model::sql::maintenance_statement_for_grammar(
+            "CREATE NONCLUSTERED INDEX ix ON orders (id)",
+            postgres_grammar
+        )
+        .is_err()
     );
-    assert_eq!(crate::sql::maintenance_statement_for_grammar("OPTIMIZE TABLE orders", postgres_grammar).unwrap(), None);
     assert_eq!(
-        crate::sql::maintenance_statement_for_grammar(
+        culprit_model::sql::maintenance_statement_for_grammar("OPTIMIZE TABLE orders", postgres_grammar).unwrap(),
+        None
+    );
+    assert_eq!(
+        culprit_model::sql::maintenance_statement_for_grammar(
             "ALTER INDEX ix ON orders REBUILD",
-            crate::test_support::engine(&roster, &crate::engine_ids::MYSQL).grammar()
+            crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MYSQL).grammar()
         )
         .unwrap(),
         None
@@ -180,8 +201,9 @@ fn shared_grammar_does_not_make_native_syntax_options_universal() {
 #[test]
 fn index_additions_and_replacement_are_leading_grammar_not_keywords_in_unrelated_alterations() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mysql_grammar = crate::test_support::engine(&roster, &crate::engine_ids::MYSQL).grammar();
-    let postgres_grammar = crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES).grammar();
+    let mysql_grammar = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MYSQL).grammar();
+    let postgres_grammar =
+        crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).grammar();
     for sql in [
         "ALTER TABLE orders ADD INDEX ix(id)",
         "ALTER TABLE orders ADD KEY (id)",
@@ -189,7 +211,7 @@ fn index_additions_and_replacement_are_leading_grammar_not_keywords_in_unrelated
         "ALTER TABLE orders ADD INDEX IF NOT EXISTS ix (id)",
     ] {
         assert_eq!(
-            crate::sql::maintenance_statement_for_grammar(sql, mysql_grammar).unwrap(),
+            culprit_model::sql::maintenance_statement_for_grammar(sql, mysql_grammar).unwrap(),
             Some(MaintenanceKind::IndexCreate),
             "{sql}"
         );
@@ -199,37 +221,42 @@ fn index_additions_and_replacement_are_leading_grammar_not_keywords_in_unrelated
         "ALTER TABLE orders RENAME COLUMN optimize TO rebuild",
         "SELECT 'CREATE OR REPLACE INDEX ix ON orders(id)'",
     ] {
-        assert_eq!(crate::sql::maintenance_statement_for_grammar(sql, mysql_grammar).unwrap(), None, "{sql}");
+        assert_eq!(culprit_model::sql::maintenance_statement_for_grammar(sql, mysql_grammar).unwrap(), None, "{sql}");
     }
     assert_eq!(
-        crate::sql::maintenance_statement_for_grammar(
+        culprit_model::sql::maintenance_statement_for_grammar(
             "CREATE OR REPLACE UNIQUE INDEX ix USING BTREE ON orders (id)",
             mysql_grammar
         )
         .unwrap(),
         Some(MaintenanceKind::IndexReplace)
     );
-    assert!(crate::sql::maintenance_statement_for_grammar("ALTER TABLE orders ADD INDEX ix", mysql_grammar).is_err());
     assert!(
-        crate::sql::maintenance_statement_for_grammar("ALTER TABLE orders ADD INDEX ix id", mysql_grammar).is_err()
+        culprit_model::sql::maintenance_statement_for_grammar("ALTER TABLE orders ADD INDEX ix", mysql_grammar)
+            .is_err()
+    );
+    assert!(
+        culprit_model::sql::maintenance_statement_for_grammar("ALTER TABLE orders ADD INDEX ix id", mysql_grammar)
+            .is_err()
     );
     for sql in ["CLUSTER", "CLUSTER (VERBOSE) orders USING ix", "CLUSTER VERBOSE orders"] {
         assert_eq!(
-            crate::sql::maintenance_statement_for_grammar(sql, postgres_grammar).unwrap(),
+            culprit_model::sql::maintenance_statement_for_grammar(sql, postgres_grammar).unwrap(),
             Some(MaintenanceKind::Cluster),
             "{sql}"
         );
     }
     assert_eq!(
-        crate::sql::maintenance_statement_for_grammar(
+        culprit_model::sql::maintenance_statement_for_grammar(
             "CLUSTER orders USING ix",
-            crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar()
+            crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar()
         )
         .unwrap(),
         None
     );
     assert_eq!(
-        crate::sql::maintenance_statement_for_grammar("ALTER TABLE orders ADD INDEX ix(id)", postgres_grammar).unwrap(),
+        culprit_model::sql::maintenance_statement_for_grammar("ALTER TABLE orders ADD INDEX ix(id)", postgres_grammar)
+            .unwrap(),
         None
     );
 }

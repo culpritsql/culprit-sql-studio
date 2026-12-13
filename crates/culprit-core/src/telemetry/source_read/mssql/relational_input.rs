@@ -1,18 +1,22 @@
 //! One adverse request may ask about its independently observed current cached plan. The retained plan
 //! never becomes that request's execution, runtime values or a harmful-reuse verdict.
 use super::{MssqlAnswer, MssqlPrerequisite, TelemetryRecord};
-use crate::Result;
 use crate::telemetry::MssqlQuestion;
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
-    ActivityCondition, ActivityRequestFocus, CachedStatementContext, CollectionDescription, CurrentRequestWorkProfile,
-    DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticSignal,
-    ExportedRecord, FocusedRequestBinding, FocusedRequestMembership, MssqlCurrentRequestPlan,
-    MssqlRelationalInputProof, ObjectDefinitionFact, SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
-    SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus, SourceReadHeader, SourceReadPrerequisite,
-    SourceReadQuestion, SourceReadStageState, StatementOrigin, retained_plan_proofs_match,
+    ActivityRequestFocus, CachedStatementContext, CollectionDescription, CurrentRequestWorkProfile, DiagnosticEpisode,
+    DiagnosticFocus, DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticSignal, ExportedRecord,
+    MssqlCurrentRequestPlan, MssqlRelationalInputProof, ObjectDefinitionFact, SnapshotCaptureHeader, SnapshotDataset,
+    SourceObservation, SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite,
+    SourceReadQuestion, SourceReadStageState, retained_plan_proofs_match,
 };
 use culprit_model::ObservationBounds;
+use culprit_model::error::Result;
+use culprit_model::{
+    identity::{FocusedRequestBinding, FocusedRequestMembership},
+    workload::StatementOrigin,
+};
+use culprit_protocol::{ActivityCondition, SourceReadHeader};
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, TelemetryStream,
 };
@@ -22,7 +26,7 @@ use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum RelationalInputGap {
     AffectedExecutionPlan,
     RuntimeParameterValues,
@@ -45,7 +49,7 @@ impl RelationalInputGap {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum RelationalInputSelection {
     Observed {
         observation: Box<DiagnosticEvidenceRef>,
@@ -60,7 +64,7 @@ pub enum RelationalInputSelection {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct RelationalInputAnswer {
     pub basis: DiagnosticEvidenceRef,
     pub basis_context: NativeReadContext,
@@ -70,7 +74,7 @@ pub struct RelationalInputAnswer {
     pub cache_observed_until: String,
     pub result: DiagnosticCaptureRef,
     pub result_context: NativeReadContext,
-    pub source_state: crate::SourceState,
+    pub source_state: culprit_model::coverage::SourceState,
     pub selection: RelationalInputSelection,
     /// These concern the affected original execution, even when another retained execution has measurements.
     pub unresolved: Vec<RelationalInputGap>,
@@ -92,7 +96,7 @@ impl RelationalInputAnswer {
             observed_until,
         }) = &focus.prerequisite
         else {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         };
         let SourceObservation::Snapshot {
             snapshot,
@@ -100,12 +104,12 @@ impl RelationalInputAnswer {
             scope: Some(_),
         } = &source.observation
         else {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         };
         if source.observation.source_read_question()
             != Some(SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext))
         {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         let authority = SourceReadExecutionScope::from_context(focus.question, execution)?;
         let basis_context = focus.original_context(original_source)?;
@@ -113,7 +117,7 @@ impl RelationalInputAnswer {
             || !focus.matches_basis(original_source, original, &authority)
             || !source.partition_is_consistent()
             || !source.observation.covers_request()
-            || source.target.engine() != crate::engine_ids::MSSQL
+            || source.target.engine() != culprit_portable_roster::engine_ids::MSSQL
             || focus.key()? != *focus_key
             || !capture.is_valid()
             || capture.capture == focus.basis.capture
@@ -124,20 +128,20 @@ impl RelationalInputAnswer {
             || rows.len() > 1
             || ObservationBounds::new(observed_until, &execution.observed_from).is_none()
         {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         let selection = match rows {
             [] => RelationalInputSelection::NotObserved,
             [(reference, row)] => {
                 reference.validate_canonical_record(source, &row.record)?;
                 let TelemetryRecord::ObjectDefinition(definition) = &row.record else {
-                    return Err(crate::locate_error!(invalid()));
+                    return Err(culprit_model::locate_error!(invalid()));
                 };
                 let ObjectDefinitionFact::Engine(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::MssqlRetainedPlan(retained),
                 )) = &definition.fact
                 else {
-                    return Err(crate::locate_error!(invalid()));
+                    return Err(culprit_model::locate_error!(invalid()));
                 };
                 if row.capture != capture.capture
                     || reference.capture_ref() != *capture
@@ -145,7 +149,7 @@ impl RelationalInputAnswer {
                     || !retained_plan_proofs_match(retained, source)
                     || !retained.context.matches_locator(context)
                 {
-                    return Err(crate::locate_error!(invalid()));
+                    return Err(culprit_model::locate_error!(invalid()));
                 }
                 if retained.context.identity.key()? == context.identity.key()?
                     && retained.context.query_hash == context.query_hash
@@ -159,7 +163,7 @@ impl RelationalInputAnswer {
                     RelationalInputSelection::IncarnationChanged
                 }
             }
-            _ => return Err(crate::locate_error!(invalid())),
+            _ => return Err(culprit_model::locate_error!(invalid())),
         };
         let answer = Self {
             basis: focus.basis.as_ref().clone(),
@@ -175,7 +179,7 @@ impl RelationalInputAnswer {
             unresolved: RelationalInputGap::ALL.to_vec(),
         };
         if !answer.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         Ok(answer)
     }
@@ -198,7 +202,7 @@ impl RelationalInputAnswer {
                 &self.result_context,
             )
             .is_ok_and(|scope| scope.matches_original_context(&self.basis_context))
-            && self.result_context.target.engine() == crate::engine_ids::MSSQL
+            && self.result_context.target.engine() == culprit_portable_roster::engine_ids::MSSQL
             && ObservationBounds::new(&self.basis_context.observed_until, &self.cache_observed_from).is_some()
             && ObservationBounds::new(&self.cache_observed_from, &self.cache_observed_until).is_some()
             && ObservationBounds::new(&self.cache_observed_until, &self.result_context.observed_from).is_some()
@@ -209,11 +213,18 @@ impl RelationalInputAnswer {
                         && observation.capture_ref() == self.result
                         && matches!(&observation.native_key, NativeRecordIdentity::ObjectDefinition { .. })
                         && input_proof.as_ref().is_none_or(|proof| proof.is_valid() && *retained_plan_available)
-                        && matches!(self.source_state, crate::SourceState::Collected | crate::SourceState::Partial)
+                        && matches!(
+                            self.source_state,
+                            culprit_model::coverage::SourceState::Collected
+                                | culprit_model::coverage::SourceState::Partial
+                        )
                 }
                 RelationalInputSelection::NotObserved => true,
                 RelationalInputSelection::IncarnationChanged => {
-                    matches!(self.source_state, crate::SourceState::Collected | crate::SourceState::Partial)
+                    matches!(
+                        self.source_state,
+                        culprit_model::coverage::SourceState::Collected | culprit_model::coverage::SourceState::Partial
+                    )
                 }
             }
     }
@@ -245,7 +256,7 @@ impl SourceReadFocus {
         row: &ExportedRecord,
     ) -> Result<Option<Self>> {
         if !episode.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         if episode.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext)).is_some()
             || !matches!(episode.signal, DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. })
@@ -261,7 +272,7 @@ impl SourceReadFocus {
             || row.payload_sha256()? != reference.payload_sha256
             || point.context.origin != StatementOrigin::Application
         {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         let focus = Self {
             basis: Box::new(point.focus.parent.clone()),
@@ -275,7 +286,7 @@ impl SourceReadFocus {
             }),
         };
         if !focus.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         Ok(Some(focus))
     }
@@ -343,7 +354,7 @@ pub(in crate::telemetry::source_read) fn current_plan_point<'a>(
     };
     if !crate::telemetry::mssql_request_work_fits_source(point, source)
         || snapshot.records != 1
-        || snapshot.coverage_state().ok()? != crate::SourceState::Collected
+        || snapshot.coverage_state().ok()? != culprit_model::coverage::SourceState::Collected
         || result.binding != FocusedRequestBinding::Matched
         || result.membership != FocusedRequestMembership::Observed
     {
@@ -364,9 +375,11 @@ impl DiagnosticEpisode {
     ) -> Result<Self> {
         if !intent.matches_episode(self) || !intent.matches_result_source(source) || !self.needs_question(&intent.focus)
         {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
-        let DiagnosticFocus::SourceRead { focus } = &intent.focus else { return Err(crate::locate_error!(invalid())) };
+        let DiagnosticFocus::SourceRead { focus } = &intent.focus else {
+            return Err(culprit_model::locate_error!(invalid()));
+        };
         let answer = RelationalInputAnswer::from_originals(focus, original_source, original, source, capture, rows)?;
         self.transition_source_read(
             focus,

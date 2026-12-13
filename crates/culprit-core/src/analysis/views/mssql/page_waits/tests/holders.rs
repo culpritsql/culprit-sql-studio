@@ -1,11 +1,15 @@
 use super::{
-    DefinitionPayload, MssqlPageTaskHolder, MssqlPageTaskHolderPoint, MssqlPageTaskIdentity, MssqlPageTaskWait,
-    NativeIdentity, NativeReadContext, NativeRecordIdentity, ObservedWaitResource, PageTaskHolderFocus,
-    PageTaskHolderObservation, PageTaskHolderRelation, PageTaskHolderTargetCheck, PageWaitRelation,
-    PageWaitRequestState, PageWriterTargetState, PayloadUnavailable, SourceState, WaitResourceKind, source, t,
+    MssqlPageTaskHolder, MssqlPageTaskHolderPoint, MssqlPageTaskIdentity, MssqlPageTaskWait, ObservedWaitResource,
+    PageTaskHolderFocus, PageTaskHolderObservation, PageTaskHolderRelation, PageTaskHolderTargetCheck,
+    PageWaitRelation, PageWaitRequestState, PageWriterTargetState, SourceState, WaitResourceKind, source, t,
 };
 use crate::analysis::views::mssql::page_waits::explain_task_holders;
 use crate::page_wait_report::PageTaskHolderBound;
+use culprit_model::{
+    identity::NativeIdentity,
+    plan::{DefinitionPayload, PayloadUnavailable},
+};
+use culprit_protocol::{NativeReadContext, NativeRecordIdentity};
 
 fn fixture() -> (PageTaskHolderFocus, NativeReadContext, PageTaskHolderObservation) {
     let (writer, mut context, value) = super::writers::fixture();
@@ -98,7 +102,7 @@ fn native_task_holder_is_an_exact_point_request_without_contribution_or_continuo
     assert_eq!(report.summary, t!("view.page_holders.summary.same"));
     for key in ["view.page_holders.limit.point", "view.page_holders.limit.contribution", "view.page_holders.limit.task"]
     {
-        assert!(report.limitations.iter().any(|text| text.as_str() == crate::i18n::t(key, &[])));
+        assert!(report.limitations.iter().any(|text| text.as_str() == culprit_model::i18n::t(key, &[])));
     }
     assert_eq!(report.entries[0].investigation, t!("view.page_holders.investigate.request"));
     assert!(!serde_json::to_string(&report).unwrap().contains("private-writer-value"));

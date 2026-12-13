@@ -1,28 +1,26 @@
 //! Project the workload and catalog facts read by the native snapshot into plan inputs.
 
-use crate::{
-    ColumnInfo, IndexStat, QueryStat, ResolvedSnapshot, SnapshotDraft as Snapshot,
-    engines::{ParallelCatalogSettings, PlanCatalogNumbers, PlanView},
-};
+use crate::{IndexStat, QueryStat, ResolvedSnapshot, SnapshotDraft as Snapshot, engines::PlanView};
 use culprit_check_kit::engine_policy::AnalysisPolicies;
 use culprit_checks::plan_catalog::{catalog_columns, parallel_settings as extract_parallel_settings, query_stopped};
 use culprit_model::format;
+use culprit_model::{ParallelCatalogSettings, PlanCatalogNumbers, catalog::ColumnInfo};
 use culprit_portable_roster::BuiltinPlan as Plan;
 
 use culprit_plans::insights::PlanInput;
 
 use super::{
-    CatalogColumn, CatalogContext, CatalogIndex, CatalogTable, EngineId, HashMap, apply_catalog_for,
-    apply_changed_columns, apply_index_methods, apply_possible_keys, apply_possible_keys_for, mark_query_for,
-    mark_table_indexes_for,
+    CatalogContext, EngineId, HashMap, apply_catalog_for, apply_changed_columns, apply_possible_keys,
+    apply_possible_keys_for, mark_query_for, mark_table_indexes_for,
 };
+use culprit_checks::plan_catalog::{CatalogColumn, CatalogIndex, CatalogTable, apply_index_methods};
 
 struct SnapshotCatalog<'a> {
     owner: EngineId,
     database: &'a str,
     columns: Vec<CatalogColumn<'a>>,
     tables: Vec<CatalogTable>,
-    partitions: HashMap<(String, String), Option<crate::plan::PlanRelationName>>,
+    partitions: HashMap<(String, String), Option<culprit_model::PlanRelationName>>,
     kinds: HashMap<String, Option<String>>,
     rows: Option<HashMap<String, Option<f64>>>,
     parallel: Option<Vec<(&'static str, String)>>,
@@ -32,7 +30,7 @@ struct SnapshotCatalog<'a> {
 impl<'a> SnapshotCatalog<'a> {
     fn new(
         snapshot: &'a Snapshot,
-        owner: crate::ResolvedEngine,
+        owner: culprit_model::ResolvedEngine,
         catalog_columns: &'a [ColumnInfo],
         numbers: PlanCatalogNumbers,
         policies: &'a AnalysisPolicies,
@@ -50,7 +48,7 @@ impl<'a> SnapshotCatalog<'a> {
         }
     }
 
-    fn apply(&self, plan: &mut Plan, stopped: bool, policy: crate::PlanPolicy) {
+    fn apply(&self, plan: &mut Plan, stopped: bool, policy: culprit_model::PlanPolicy) {
         if &self.owner != policy.id {
             return;
         }
@@ -90,7 +88,7 @@ impl<'a> SnapshotCatalog<'a> {
 
 /// Mark the plan's own statement, and use the admitted catalog when this exact plan is carried by the snapshot.
 /// A detached plan has no captured database identity. Equal table names or engine IDs cannot supply that link.
-pub fn mark_plan_in(view: PlanView<'_>, snapshot: ResolvedSnapshot<'_>) -> crate::Result<Plan> {
+pub fn mark_plan_in(view: PlanView<'_>, snapshot: ResolvedSnapshot<'_>) -> culprit_model::error::Result<Plan> {
     let view = PlanView::resolve(view.wire(), snapshot.roster())?;
     let input = PlanInput::for_policy(view.wire().portable(), view.policy());
     let policies = snapshot.policies();
@@ -127,11 +125,11 @@ pub fn mark_report_plan_in(
     view: PlanView<'_>,
     snapshot: ResolvedSnapshot<'_>,
     query: &QueryStat,
-) -> crate::Result<Plan> {
+) -> culprit_model::error::Result<Plan> {
     let view = PlanView::resolve(view.wire(), snapshot.roster())?;
     let wire = snapshot.wire();
     if view.id() != snapshot.engine().id() || !wire.queries().iter().any(|row| std::ptr::eq(row, query)) {
-        return Err(crate::EngineRefusal::InvalidSource.into());
+        return Err(culprit_model::EngineRefusal::InvalidSource.into());
     }
     let mut plan = view.wire().clone();
     mark_plan_for(&mut plan, wire, snapshot.engine(), view.policy(), snapshot.policies());
@@ -150,8 +148,8 @@ fn carries_plan(snapshot: &Snapshot, plan: &Plan) -> bool {
 fn mark_plan_for(
     plan: &mut Plan,
     snapshot: &Snapshot,
-    snapshot_owner: crate::ResolvedEngine,
-    policy: crate::PlanPolicy,
+    snapshot_owner: culprit_model::ResolvedEngine,
+    policy: culprit_model::PlanPolicy,
     policies: &AnalysisPolicies,
 ) {
     let owner = policy.id;
@@ -173,7 +171,7 @@ fn mark_plan_for(
 
 /// Mark the plans carried by the snapshot's workload, using each row's own statement and clock.
 /// Absent plans keep their slot. A refused plan aborts projection before any catalog facts are applied.
-pub fn mark_snapshot_in(snapshot: ResolvedSnapshot<'_>) -> crate::ResolveResult<Vec<Option<Plan>>> {
+pub fn mark_snapshot_in(snapshot: ResolvedSnapshot<'_>) -> culprit_model::ResolveResult<Vec<Option<Plan>>> {
     let rows = admitted_workload_rows(snapshot)?;
     if rows.iter().all(Option::is_none) {
         return Ok(vec![None; rows.len()]);
@@ -207,7 +205,7 @@ pub fn mark_snapshot_in(snapshot: ResolvedSnapshot<'_>) -> crate::ResolveResult<
 
 /// Mark possible keys on the snapshot's workload plans using its index catalog.
 /// Absent plans keep their slot. A refused plan aborts projection before any catalog facts are applied.
-pub fn mark_snapshot_keys_in(snapshot: ResolvedSnapshot<'_>) -> crate::ResolveResult<Vec<Option<Plan>>> {
+pub fn mark_snapshot_keys_in(snapshot: ResolvedSnapshot<'_>) -> culprit_model::ResolveResult<Vec<Option<Plan>>> {
     let rows = admitted_workload_rows(snapshot)?;
     if rows.iter().all(Option::is_none) {
         return Ok(vec![None; rows.len()]);
@@ -229,7 +227,7 @@ pub fn mark_snapshot_keys_in(snapshot: ResolvedSnapshot<'_>) -> crate::ResolveRe
 
 fn admitted_workload_rows(
     snapshot: ResolvedSnapshot<'_>,
-) -> crate::ResolveResult<Vec<Option<(&QueryStat, PlanView<'_>)>>> {
+) -> culprit_model::ResolveResult<Vec<Option<(&QueryStat, PlanView<'_>)>>> {
     snapshot
         .wire()
         .queries()
@@ -305,8 +303,10 @@ fn logical_rows(tables: &[crate::TableStat]) -> HashMap<String, Option<f64>> {
     rows
 }
 
-fn partition_parents(tables: &[crate::TableStat]) -> HashMap<(String, String), Option<crate::plan::PlanRelationName>> {
-    use crate::plan::{PlanRelationName, SqlIdent};
+fn partition_parents(
+    tables: &[crate::TableStat],
+) -> HashMap<(String, String), Option<culprit_model::PlanRelationName>> {
+    use culprit_model::{PlanRelationName, SqlIdent};
     let name = |table: &crate::TableStat| {
         Some(PlanRelationName {
             catalog: None,
@@ -384,7 +384,7 @@ fn scanned_table_indexes(snapshot: &Snapshot) -> Vec<CatalogTable> {
                 .filter(|i| {
                     i.schema.eq_ignore_ascii_case(&t.schema) && i.table.eq_ignore_ascii_case(&t.name) && !i.is_disabled
                 })
-                .map(|i| crate::PlanIndexColumns {
+                .map(|i| culprit_model::plan::facts::PlanIndexColumns {
                     name: i.name.clone(),
                     hash_columns: i.docdb.as_ref().map(|d| d.hash_columns.clone()),
                     columns: i.key_names().into_iter().map(str::to_string).collect(),
@@ -398,20 +398,20 @@ fn scanned_table_indexes(snapshot: &Snapshot) -> Vec<CatalogTable> {
 pub fn compare_catalog_in<'a>(
     plan: PlanView<'a>,
     snapshot: ResolvedSnapshot<'a>,
-) -> crate::Result<culprit_plans::CompareCatalog<'a>> {
+) -> culprit_model::error::Result<culprit_plans::CompareCatalog<'a>> {
     let recorded = snapshot.wire();
     if plan.id() != snapshot.engine().id() || !carries_plan(recorded, plan.wire()) {
-        return Err(crate::EngineRefusal::InvalidSource.into());
+        return Err(culprit_model::EngineRefusal::InvalidSource.into());
     }
-    let bytes = serde_json::to_vec(recorded).map_err(|_| crate::EngineRefusal::InvalidSource)?;
-    let revision = crate::telemetry::digest(&bytes);
+    let bytes = serde_json::to_vec(recorded).map_err(|_| culprit_model::EngineRefusal::InvalidSource)?;
+    let revision = culprit_model::plan::digest(&bytes);
     let identity = recorded
         .identity
         .as_ref()
         .filter(|identity| identity.comparison(identity).allows_comparison())
         .map(serde_json::to_string)
         .transpose()
-        .map_err(|_| crate::EngineRefusal::InvalidSource)?;
+        .map_err(|_| culprit_model::EngineRefusal::InvalidSource)?;
     let statistics = recorded
         .statistics
         .iter()

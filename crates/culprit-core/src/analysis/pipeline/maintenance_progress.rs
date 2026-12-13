@@ -10,7 +10,7 @@ pub(super) fn explain(snapshot: &mut Snapshot) -> Option<crate::MaintenanceProgr
     {
         crate::analysis::maintenance_progress::explain(captured, true)
     } else {
-        Err(crate::Error::invalid(t!("view.maintenance_progress.invalid")))
+        Err(culprit_model::error::Error::invalid(t!("view.maintenance_progress.invalid")))
     };
-    admit_explanation(snapshot, source_id, crate::message!("view.maintenance_progress.invalid"), result)
+    admit_explanation(snapshot, source_id, culprit_model::message!("view.maintenance_progress.invalid"), result)
 }

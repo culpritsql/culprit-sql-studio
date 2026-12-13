@@ -1,7 +1,19 @@
 //! Informational rows remain authenticated capture-wide inputs without acquiring invented semantic IDs.
+
 use super::*;
 use crate::capture_fixtures::derived_diagnoses::derived_diagnosis_output;
 use crate::capture_fixtures::informational::informational_query_evidence;
+use culprit_model::{
+    ComponentVersion,
+    derived_diagnosis::{DerivedDiagnosisCounts, DerivedOutputCoverage},
+    error_detail::DeliveryProblem,
+    limits::OperationGuard,
+    plan::digest,
+    runtime_measurement::MeasurementValue,
+};
+use culprit_protocol::{
+    CollectionStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, IncidentDatabaseSelector, TelemetryStream,
+};
 
 async fn informational_capture(outbox: &mut Outbox) -> CollectionManifest {
     let (_, records) = informational_query_evidence();

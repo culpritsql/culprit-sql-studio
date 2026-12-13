@@ -1,5 +1,15 @@
 use super::*;
 use culprit_model::locate_error;
+use culprit_model::{
+    CaptureIdentity,
+    error_detail::{DeliveryProblem, OutboxProblem},
+    time::{SourceContinuity, canonical_time},
+    valid_digest,
+};
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticCaptureRef, DiagnosticLifecycle,
+    MAX_DIAGNOSTIC_EPISODES, OutboxCaptureState, collector_fleet::DiagnosticAttemptReceipt,
+};
 mod originals;
 use originals::CommitOriginals;
 
@@ -120,7 +130,7 @@ impl Files {
             // An allocation-only attempt is useful in trusted history but cannot convey saved-route authority.
             .filter(|_| diagnostic_attempts(&update).all(|attempt| attempt.manifest_sha256.is_some()));
         let source = CollectionDescription {
-            partition: culprit_core::telemetry::SourcePartition::Target,
+            partition: culprit_protocol::SourcePartition::Target,
             target: controller_target,
             source: DIAGNOSTICS_SOURCE.into(),
             continuity: SourceContinuity::Unverified,

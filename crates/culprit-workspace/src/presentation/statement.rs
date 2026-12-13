@@ -1,7 +1,7 @@
 //! One bounded escaped SQL excerpt and native-unavailability wording for observation output.
-use culprit_core::{
+use culprit_model::{
+    plan::{DefinitionPayload, PayloadUnavailable},
     t,
-    telemetry::{DefinitionPayload, PayloadUnavailable},
 };
 
 use culprit_model::disclosure::SqlDisclosure;
@@ -30,13 +30,13 @@ pub fn sql(payload: Option<&DefinitionPayload>) -> String {
 }
 
 pub fn preview(text: &str) -> String {
-    culprit_core::format::escaped_preview(text, HUMAN_PREVIEW_CHARS).text
+    culprit_model::format::escaped_preview(text, HUMAN_PREVIEW_CHARS).text
 }
 
 /// Native reports can retain a complete redacted statement without its grammar. Without span boundaries, any
 /// shortened version risks exposing part of a name or an escape. Keep the complete escaped template when it fits.
 pub(super) fn sql_excerpt(text: &str) -> String {
-    let excerpt = culprit_core::format::escaped_preview(text, HUMAN_PREVIEW_CHARS);
+    let excerpt = culprit_model::format::escaped_preview(text, HUMAN_PREVIEW_CHARS);
     if excerpt.truncated { culprit_model::REDACTED_PLACEHOLDER.to_owned() } else { excerpt.text }
 }
 
@@ -102,11 +102,17 @@ pub fn bounded_text(value: &str, limit: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::{
+        plan::{DefinitionPayload, PayloadUnavailable},
+        t,
+    };
+
     use super::*;
 
     #[test]
     fn a_redacted_sql_preview_ends_between_complete_tokens() {
-        let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+        let engine =
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
         let policy = culprit_model::disclosure::SqlDisclosure::redacted(engine);
         let prefix = format!("SELECT {} FROM", "order_id, ".repeat(48) + "customer_id");
         let text = format!("{prefix} [customer table with a long private suffix] WHERE token='private'");

@@ -1,9 +1,11 @@
 //! Real canonical EOF/receipt handles, the same synthesis entry and the same Gold projection; no source factory.
+
 use super::*;
 use crate::capture_fixtures::current_execution_profile::relational_work::{
     ExecutionRelationalCase as Case, current_execution_profile_relational_fixture,
     current_execution_profile_relational_result,
 };
+use culprit_model::{derived_diagnosis::DerivedAttributionStatus, t};
 async fn originals(case: Case, sequence: u64) -> (EvidenceCapture, EvidenceCapture, EvidenceCapture, EvidenceCapture) {
     captures_from_fixture(current_execution_profile_relational_fixture(case), sequence, false, |focus, execution| {
         current_execution_profile_relational_result(focus, execution, case)

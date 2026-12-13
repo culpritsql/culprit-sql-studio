@@ -6,10 +6,10 @@ use culprit_model::sql::redact_sql_for_grammar;
 #[test]
 fn s4_gates_parameter_markers_per_grammar_and_blocks_numeric_or_attached_sigils() {
     for engine in [
-        crate::engine_ids::POSTGRES,
-        crate::engine_ids::YUGABYTE,
-        crate::engine_ids::CLICKHOUSE,
-        crate::engine_ids::SQLITE,
+        culprit_portable_roster::engine_ids::POSTGRES,
+        culprit_portable_roster::engine_ids::YUGABYTE,
+        culprit_portable_roster::engine_ids::CLICKHOUSE,
+        culprit_portable_roster::engine_ids::SQLITE,
     ] {
         assert_eq!(
             redact_sql_for_grammar("SELECT * FROM t WHERE a = ? AND b = $1 AND c = $65535", grammar_of(&engine)),
@@ -17,7 +17,7 @@ fn s4_gates_parameter_markers_per_grammar_and_blocks_numeric_or_attached_sigils(
             "{engine:?}"
         );
     }
-    for engine in [crate::engine_ids::MYSQL, crate::engine_ids::MSSQL] {
+    for engine in [culprit_portable_roster::engine_ids::MYSQL, culprit_portable_roster::engine_ids::MSSQL] {
         assert_eq!(
             assert_sql_clean(&engine, "SELECT * FROM t WHERE a = $1", &["$1"]),
             "SELECT * FROM t WHERE a = ?",
@@ -69,34 +69,42 @@ fn s4_gates_parameter_markers_per_grammar_and_blocks_numeric_or_attached_sigils(
         );
     }
 
-    for engine in [crate::engine_ids::MSSQL, crate::engine_ids::MYSQL, crate::engine_ids::SQLITE] {
+    for engine in [
+        culprit_portable_roster::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::MYSQL,
+        culprit_portable_roster::engine_ids::SQLITE,
+    ] {
         assert_eq!(
             redact_sql_for_grammar("SELECT @P1, @@ROWCOUNT FROM t", grammar_of(&engine)),
             "SELECT @P1, @@ROWCOUNT FROM t",
             "{engine:?}"
         );
     }
-    for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE, crate::engine_ids::CLICKHOUSE] {
+    for engine in [
+        culprit_portable_roster::engine_ids::POSTGRES,
+        culprit_portable_roster::engine_ids::YUGABYTE,
+        culprit_portable_roster::engine_ids::CLICKHOUSE,
+    ] {
         assert_sql_clean(&engine, "SELECT @secret_host FROM t", &["@secret_host"]);
     }
 
     // `:name` is kept ONLY on SQLite.
     assert_eq!(
-        redact_sql_for_grammar("SELECT :tenant_id FROM t", grammar_of(&crate::engine_ids::SQLITE)),
+        redact_sql_for_grammar("SELECT :tenant_id FROM t", grammar_of(&culprit_portable_roster::engine_ids::SQLITE)),
         "SELECT :tenant_id FROM t"
     );
     for engine in [
-        crate::engine_ids::POSTGRES,
-        crate::engine_ids::YUGABYTE,
-        crate::engine_ids::MYSQL,
-        crate::engine_ids::MSSQL,
-        crate::engine_ids::CLICKHOUSE,
+        culprit_portable_roster::engine_ids::POSTGRES,
+        culprit_portable_roster::engine_ids::YUGABYTE,
+        culprit_portable_roster::engine_ids::MYSQL,
+        culprit_portable_roster::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::CLICKHOUSE,
     ] {
         assert_sql_clean(&engine, "SELECT :tenant_id FROM t", &[":tenant_id"]);
     }
 
     // PostgreSQL/Yugabyte `::` cast and `?` / `??` / `?|` JSONB operators stay intact.
-    for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
+    for engine in [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::YUGABYTE] {
         assert_eq!(
             assert_sql_clean(
                 &engine,
@@ -110,7 +118,11 @@ fn s4_gates_parameter_markers_per_grammar_and_blocks_numeric_or_attached_sigils(
 
     // Policy S4: SQLite `?N` is masked to `?`.
     assert_eq!(
-        assert_sql_clean(&crate::engine_ids::SQLITE, "SELECT ?1, ?987654321 FROM t", &["?1", "987654321"]),
+        assert_sql_clean(
+            &culprit_portable_roster::engine_ids::SQLITE,
+            "SELECT ?1, ?987654321 FROM t",
+            &["?1", "987654321"]
+        ),
         "SELECT ?, ? FROM t"
     );
 }

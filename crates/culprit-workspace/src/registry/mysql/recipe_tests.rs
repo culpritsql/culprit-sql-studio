@@ -1,7 +1,12 @@
 use super::*;
-use {
-    crate::capture_fixtures::mysql_metadata_context::metadata_lock_original,
-    culprit_core::{EngineId, ErrorCode, engine_ids, telemetry::*},
+use crate::capture_fixtures::mysql_metadata_context::metadata_lock_original;
+use culprit_core::telemetry::*;
+use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use culprit_model::{EngineId, error::ErrorCode};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, MAX_BLOCKING_PARTICIPANTS, NativeRecordIdentity, SourcePartition,
+    SourceShutdown, connection::ConnectionSpec,
 };
 
 const GUARDED_RECIPES: &[&str] = &[
@@ -334,9 +339,14 @@ fn current_request_work_requires_its_database_subject_and_exact_source_statement
                 panic!()
             };
             focus.partition = SourcePartition::Target;
-            focus.target =
-                culprit_core::DatabaseIdentity::server(engine_ids::POSTGRES, "db", "fixture.invalid", 5432, None)
-                    .into();
+            focus.target = culprit_model::identity::DatabaseIdentity::server(
+                engine_ids::POSTGRES,
+                "db",
+                "fixture.invalid",
+                5432,
+                None,
+            )
+            .into();
             focus.original.session_context = None;
             focus.original.key.session.generation = "2020-01-01T11:55:00.000000Z".into();
             focus.parent.native_key = NativeRecordIdentity::Activity(focus.original.key.clone());

@@ -4,9 +4,9 @@ use crate::{
     output::{Format, Out},
 };
 use clap::Args;
-use culprit_core::{
-    PublishedResourceCursor, PublishedResourceRequest, PublishedResourceWindow, Result, WarehouseWindowView, t,
-    telemetry::DeliveryProblem,
+use culprit_model::{error::Result, error_detail::DeliveryProblem, t};
+use culprit_protocol::{
+    PublishedResourceCursor, PublishedResourceRequest, PublishedResourceWindow, WarehouseWindowView,
 };
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::evidence::{EvidenceConfig, IncidentRequest, NamedWindowQuery};
@@ -15,34 +15,34 @@ use std::{io::Write, path::PathBuf};
 
 #[derive(Args)]
 pub(crate) struct WindowArgs {
-    #[arg(value_name="RESOURCE",help=culprit_core::t!("incident.cli.resource_name"))]
+    #[arg(value_name="RESOURCE",help=culprit_model::t!("incident.cli.resource_name"))]
     resource: String,
-    #[arg(long,value_name="UTC",help=culprit_core::t!("window.cli.from"))]
+    #[arg(long,value_name="UTC",help=culprit_model::t!("window.cli.from"))]
     from: String,
-    #[arg(long,value_name="UTC",help=culprit_core::t!("window.cli.until"))]
+    #[arg(long,value_name="UTC",help=culprit_model::t!("window.cli.until"))]
     until: String,
-    #[arg(long,value_name="FILE",help=culprit_core::t!("evidence.cli.config"))]
+    #[arg(long,value_name="FILE",help=culprit_model::t!("evidence.cli.config"))]
     config: PathBuf,
-    #[arg(long,help=culprit_core::t!("window.cli.workload"),conflicts_with="cursor")]
+    #[arg(long,help=culprit_model::t!("window.cli.workload"),conflicts_with="cursor")]
     workload: bool,
-    #[arg(long,value_name="UTC",help=culprit_core::t!("resources.cli.as_of"))]
+    #[arg(long,value_name="UTC",help=culprit_model::t!("resources.cli.as_of"))]
     as_of: Option<String>,
-    #[arg(long,default_value_t=culprit_core::DEFAULT_WAREHOUSE_WINDOW_PAGE_ROWS,
-        value_parser=clap::value_parser!(u32).range(1..=i64::from(culprit_core::MAX_WAREHOUSE_WINDOW_PAGE_ROWS)),
-        help=culprit_core::t!("window.cli.page_rows"))]
+    #[arg(long,default_value_t=culprit_protocol::DEFAULT_WAREHOUSE_WINDOW_PAGE_ROWS,
+        value_parser=clap::value_parser!(u32).range(1..=i64::from(culprit_protocol::MAX_WAREHOUSE_WINDOW_PAGE_ROWS)),
+        help=culprit_model::t!("window.cli.page_rows"))]
     page_rows: u32,
-    #[arg(long,value_name="JSON",requires="as_of",value_parser=crate::arguments::parse_cursor,help=culprit_core::t!("window.cli.cursor"))]
+    #[arg(long,value_name="JSON",requires="as_of",value_parser=crate::arguments::parse_cursor,help=culprit_model::t!("window.cli.cursor"))]
     cursor: Option<PublishedResourceCursor>,
-    #[arg(long,default_value_t=bounded_output::DEFAULT_JSON_BYTES,help=culprit_core::t!("evidence.cli.max_output_bytes"))]
+    #[arg(long,default_value_t=bounded_output::DEFAULT_JSON_BYTES,help=culprit_model::t!("evidence.cli.max_output_bytes"))]
     max_output_bytes: usize,
-    #[arg(long,value_name="NUMBER",value_parser=clap::value_parser!(usize),requires="full_payloads",help=culprit_core::t!("artifact.cli.detail"))]
+    #[arg(long,value_name="NUMBER",value_parser=clap::value_parser!(usize),requires="full_payloads",help=culprit_model::t!("artifact.cli.detail"))]
     detail: Option<usize>,
-    #[arg(long,requires="detail",help=culprit_core::t!("artifact.cli.full_payloads"))]
+    #[arg(long,requires="detail",help=culprit_model::t!("artifact.cli.full_payloads"))]
     full_payloads: bool,
 }
-pub(crate) async fn run(args: WindowArgs, out: &Out, roster: std::sync::Arc<culprit_core::Roster>) -> Result<u8> {
+pub(crate) async fn run(args: WindowArgs, out: &Out, roster: std::sync::Arc<culprit_model::Roster>) -> Result<u8> {
     if !matches!(out.format(), Format::Text | Format::Json) {
-        return Err(culprit_core::Error::invalid(t!("evidence.cli.format")));
+        return Err(culprit_model::error::Error::invalid(t!("evidence.cli.format")));
     }
     bounded_output::validate_json_limit(args.max_output_bytes)?;
     let window = PublishedResourceWindow { from: args.from, until: args.until };
@@ -87,7 +87,7 @@ pub(crate) async fn run(args: WindowArgs, out: &Out, roster: std::sync::Arc<culp
         std::io::stdout()
             .lock()
             .write_all(&bytes)
-            .map_err(|_| culprit_core::Error::internal(t!("cli.output_failed")))?;
+            .map_err(|_| culprit_model::error::Error::internal(t!("cli.output_failed")))?;
         return Ok(if complete { 0 } else { 2 });
     }
     let result = crate::collection_shutdown::run(
@@ -104,7 +104,10 @@ pub(crate) async fn run(args: WindowArgs, out: &Out, roster: std::sync::Arc<culp
         }
         text.into_bytes()
     };
-    std::io::stdout().lock().write_all(&bytes).map_err(|_| culprit_core::Error::internal(t!("cli.output_failed")))?;
+    std::io::stdout()
+        .lock()
+        .write_all(&bytes)
+        .map_err(|_| culprit_model::error::Error::internal(t!("cli.output_failed")))?;
     Ok(if result.discovery_complete { 0 } else { 2 })
 }
 #[cfg(test)]

@@ -1,14 +1,13 @@
 //! Offline query analysis retains its authenticated native input; it is not a newly collected database snapshot.
-pub use culprit_protocol::{CollectedEvidenceMetrics, EvidenceGap, EvidenceGapReason};
 
 use crate::{
-    AnalysisProvenance, CheckAssessment, Finding, LockedCheck, Workload,
+    Finding, Workload,
     telemetry::{CollectionDescription, ExportedRecord},
 };
-pub use culprit_model::derived_diagnosis::{
-    CollectedAnalysisLimit, CollectedAnalysisLimitation, CollectedQueryInput, CollectedQueryPopulation,
-    CollectedQueryRuntimeTotals, CollectedRuntimeTimeTotal,
+use culprit_model::derived_diagnosis::{
+    CollectedAnalysisLimitation, CollectedQueryInput, CollectedQueryPopulation, CollectedQueryRuntimeTotals,
 };
+use culprit_model::{analysis_provenance::AnalysisProvenance, check_evidence::CheckAssessment, finding::LockedCheck};
 use serde::Serialize;
 use ts_rs::TS;
 
@@ -21,14 +20,14 @@ pub type CollectedEvidenceContext = culprit_protocol::CollectedEvidenceContext<C
 #[ts(export)]
 pub struct CollectedQueryAnalysis {
     pub context: CollectedEvidenceContext,
-    pub requested_population: Option<crate::telemetry::NativeIdentity>,
+    pub requested_population: Option<culprit_model::identity::NativeIdentity>,
     /// Independent results from the same authenticated capture. Their runtime populations are never pooled.
     pub analyses: Vec<CollectedQueryAnalysisResult>,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct CollectedQueryAnalysisResult {
     /// Exact counts survive an unavailable time denominator. Totals are confined to this original population.
     pub runtime_totals: Option<CollectedQueryRuntimeTotals>,

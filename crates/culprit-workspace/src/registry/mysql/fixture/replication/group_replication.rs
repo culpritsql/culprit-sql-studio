@@ -1,5 +1,7 @@
 //! Read-only Group Replication acceptance. Setup and cleanup belong to the nonce-owned supervisor.
+
 use super::*;
+use culprit_protocol::{CollectionStatus, CollectionTarget};
 use std::collections::BTreeSet;
 
 #[tokio::test]
@@ -38,7 +40,7 @@ async fn owned_group_replication_factory_outbox_preserves_real_member_roles_and_
     assert!(retained_context.has_qualified_local_owner());
     assert_eq!(retained_context.database_writable, None);
     let snapshot = source.observation.snapshot().unwrap();
-    assert!(snapshot.sources.iter().all(|source| source.state == culprit_core::SourceState::Collected));
+    assert!(snapshot.sources.iter().all(|source| source.state == culprit_model::coverage::SourceState::Collected));
     let mut members = BTreeSet::new();
     let mut statistics = BTreeSet::new();
     for record in &capture.records {
@@ -109,7 +111,7 @@ async fn owned_plain_mysql_preserves_qualified_unavailable_group_sources_instead
         snapshot
             .sources
             .iter()
-            .all(|source| source.state == culprit_core::SourceState::Unavailable && !source.complete_scope)
+            .all(|source| source.state == culprit_model::coverage::SourceState::Unavailable && !source.complete_scope)
     );
     assert!(capture.manifest.source_queries <= 23);
 }

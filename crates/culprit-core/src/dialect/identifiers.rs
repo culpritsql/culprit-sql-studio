@@ -1,10 +1,8 @@
-pub use culprit_model::dialect::{
-    CatalogIdentifier, catalog_identifier_parts_for_grammar, statement_identifier_prefix_for_grammar,
-};
-
 #[cfg(test)]
 mod tests {
-    use super::{CatalogIdentifier, catalog_identifier_parts_for_grammar, statement_identifier_prefix_for_grammar};
+    use culprit_model::dialect::{
+        CatalogIdentifier, catalog_identifier_parts_for_grammar, statement_identifier_prefix_for_grammar,
+    };
 
     #[test]
     fn statement_identifier_prefix_matches_legacy_entry() {

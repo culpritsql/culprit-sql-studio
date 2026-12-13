@@ -18,8 +18,8 @@ fn point() -> DatabasePropertiesObservation {
 }
 fn source() -> CollectionDescription {
     CollectionDescription {
-        target: crate::DatabaseIdentity::server(
-            crate::engine_ids::MSSQL,
+        target: culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
             "sample",
             "fixture.invalid",
             1433,
@@ -156,7 +156,7 @@ fn an_integrity_history_fact_cannot_be_borrowed_by_another_engine_or_a_missing_n
         };
         let CollectionTarget::Database(database) = &mut read.target else { panic!() };
         database.engine = engine.clone();
-        assert_eq!(read.is_valid(), engine == crate::engine_ids::MSSQL, "{engine:?}");
+        assert_eq!(read.is_valid(), engine == culprit_portable_roster::engine_ids::MSSQL, "{engine:?}");
     }
     let mut missing = read();
     missing.observation = None;

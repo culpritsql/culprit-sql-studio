@@ -1,9 +1,20 @@
 use super::*;
-use culprit_core::Secret;
+use culprit_core::LiveState;
+use culprit_model::Secret;
+use culprit_model::{AuthKind, SessionAction, error::ErrorCode};
+use culprit_model::{
+    EngineId, ServerInfo,
+    error::{Error, Result},
+    snapshot_options::SnapshotOptions,
+};
+use culprit_model::{
+    Environment,
+    interactive::{ExplainMode, ResultSet},
+};
+use culprit_portable_roster::BuiltinPlan as Plan;
 #[cfg(test)]
-use culprit_core::engine_ids;
-use culprit_core::{AuthKind, ErrorCode, SessionAction};
-use culprit_core::{Environment, ExplainMode, LiveState, Plan, ResultSet};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::connection::ConnectionSpec;
 
 #[path = "../tests/session_actions/support.rs"]
 mod session_action_support;
@@ -225,11 +236,11 @@ fn a_name_given_to_another_connection_never_shows_the_removed_ones_reports() {
 }
 
 /// Records interrupts; supports cancelling statements only.
-struct Sessions(EngineId, Arc<std::sync::Mutex<Vec<(culprit_core::SessionActionTarget, SessionAction)>>>);
+struct Sessions(EngineId, Arc<std::sync::Mutex<Vec<(culprit_protocol::SessionActionTarget, SessionAction)>>>);
 
 #[async_trait::async_trait]
 impl Provider for Sessions {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(self.0)).unwrap()
     }
     async fn probe(&self) -> Result<ServerInfo> {
@@ -243,8 +254,8 @@ impl Provider for Sessions {
     }
     async fn live(&self) -> Result<LiveState> {
         let native = match crate::fixture_admission::fixture_engine(self.0.clone()).spec().session_id_format() {
-            culprit_core::engines::SessionIdFormat::NativeId => "42",
-            culprit_core::engines::SessionIdFormat::NativeIdAndGeneration => "3d2d9e10-555b-4ae2-a683-a8402505e416/42",
+            culprit_model::SessionIdFormat::NativeId => "42",
+            culprit_model::SessionIdFormat::NativeIdAndGeneration => "3d2d9e10-555b-4ae2-a683-a8402505e416/42",
         };
         let mut live = session_action_support::live(self.0.clone(), native);
         live.session_actions = self.session_actions();
@@ -258,11 +269,11 @@ impl Provider for Sessions {
     }
     async fn interrupt_session(
         &self,
-        target: &culprit_core::SessionActionTarget,
+        target: &culprit_protocol::SessionActionTarget,
         action: SessionAction,
-    ) -> Result<culprit_core::SessionActionOutcome> {
+    ) -> Result<culprit_protocol::SessionActionOutcome> {
         self.1.lock().unwrap().push((target.clone(), action));
-        Ok(culprit_core::SessionActionOutcome::SignalSent)
+        Ok(culprit_protocol::SessionActionOutcome::SignalSent)
     }
     async fn query_progress(&self, session: &str, _: bool) -> Result<culprit_core::QueryProgress> {
         Ok(culprit_core::QueryProgress::unobserved(session, self.0.clone(), "2026-10-24T00:00:00Z".into()))
@@ -321,7 +332,7 @@ async fn sessions_are_never_interrupted_on_production() {
     assert_eq!(ws.execution().interrupt_session(&unknown).await.unwrap_err().code, ErrorCode::Unsupported);
     assert_eq!(
         ws.execution().interrupt_session(&request).await.unwrap(),
-        culprit_core::SessionActionOutcome::SignalSent
+        culprit_protocol::SessionActionOutcome::SignalSent
     );
     assert_eq!(*calls.lock().unwrap(), vec![(request.target, SessionAction::Cancel)]);
     let _ = std::fs::remove_dir_all(home);
@@ -375,7 +386,7 @@ async fn native_sessions_keep_complete_identity_for_progress_and_actions() {
     assert_eq!(ws.execution().interrupt_session(&production).await.unwrap_err().code, ErrorCode::PermissionDenied);
     assert_eq!(
         ws.execution().interrupt_session(&request).await.unwrap(),
-        culprit_core::SessionActionOutcome::SignalSent
+        culprit_protocol::SessionActionOutcome::SignalSent
     );
     assert_eq!(request.target.activity.session.id, "3d2d9e10-555b-4ae2-a683-a8402505e416/42");
     assert_eq!(request.target.activity.session.generation, "2026-10-23T21:00:00.123456Z");
@@ -584,8 +595,8 @@ pub(crate) async fn observe_provider<T>(
     kind: culprit_core::ProviderReadKind,
     start: impl std::ops::AsyncFnOnce(
         culprit_core::ProviderOperationObservation,
-    ) -> culprit_core::Result<culprit_core::ProviderCall<T>>,
-) -> culprit_core::Result<T> {
+    ) -> culprit_model::error::Result<culprit_core::ProviderCall<T>>,
+) -> culprit_model::error::Result<T> {
     let owner = workspace.begin_provider_read(kind)?;
     let result = start(owner.operation()?).await;
     owner.finish_call(result).into_result()
@@ -594,7 +605,7 @@ pub(crate) async fn observe_provider<T>(
 #[test]
 fn roster_driver_admission_distinguishes_excluded_and_installed_driver() {
     use crate::registry::DriverAdmissionError;
-    use culprit_core::EngineRefusal;
+    use culprit_model::EngineRefusal;
 
     let dir = tempfile::tempdir().unwrap();
     let roster = Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap());
@@ -758,7 +769,7 @@ fn make_fifo(path: &std::path::Path) {
 }
 
 #[cfg(unix)]
-fn list_within(home: &std::path::Path, records: &std::path::Path, case: &str) -> culprit_core::Error {
+fn list_within(home: &std::path::Path, records: &std::path::Path, case: &str) -> culprit_model::error::Error {
     let home = home.to_path_buf();
     let records = records.to_path_buf();
     let (tx, rx) = std::sync::mpsc::channel();

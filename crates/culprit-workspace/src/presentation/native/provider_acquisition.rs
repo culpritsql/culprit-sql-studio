@@ -1,4 +1,5 @@
-use culprit_core::{ProviderAcquisitionReport, ProviderSetupAccounting, format, t};
+use culprit_core::{ProviderAcquisitionReport, ProviderSetupAccounting};
+use culprit_model::{format, t};
 const READER_LIMIT: usize = 5;
 pub fn provider_acquisition(report: &ProviderAcquisitionReport) -> String {
     let ProviderAcquisitionReport::Available {

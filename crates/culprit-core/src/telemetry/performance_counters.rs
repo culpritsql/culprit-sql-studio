@@ -10,10 +10,10 @@ pub use mssql::{
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum RecordedPerformanceCounters {
     Captured { read: Box<CapturedOperationalRead> },
-    Unavailable { reason: crate::i18n::Message },
+    Unavailable { reason: culprit_model::i18n::Message },
 }
 
 pub use culprit_mssql::resources::performance::{

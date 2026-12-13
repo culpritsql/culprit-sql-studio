@@ -1,15 +1,21 @@
 //! One synthetic native context for the two independent database log-capture corpora.
-use super::{
-    CollectionDescription, MssqlChangeCaptureFamily, NativeIdentity, NativeReadContext, SharedResourceIdentity,
-    SharedResourceKind, SourceObservation, SourcePartition, TelemetryRecord,
-};
+use super::{CollectionDescription, MssqlChangeCaptureFamily, SourceObservation, TelemetryRecord};
 use culprit_model::DatabaseIdentity;
+use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use culprit_protocol::{NativeReadContext, SourcePartition};
 pub(super) fn context(writable: bool) -> NativeReadContext {
     NativeReadContext {
-        target: DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, "db", "original.invalid", 1433, None).into(),
+        target: DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            "db",
+            "original.invalid",
+            1433,
+            None,
+        )
+        .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: culprit_core::engine_ids::MSSQL,
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("machine"),
                 native: NativeIdentity::new("original-instance"),

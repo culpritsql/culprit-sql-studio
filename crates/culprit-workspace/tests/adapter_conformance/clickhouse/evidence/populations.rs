@@ -1,4 +1,6 @@
 use super::*;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_protocol::TelemetryStream;
 
 const FAMILIES: &[EvidenceFamily] = &[
     EvidenceFamily::QueryDefinitions,
@@ -60,7 +62,11 @@ async fn published_population_catalog_or_tuple_changes_fail_before_any_measureme
             .read_capture(&fixture.range, FAMILIES, EvidenceReadBudget::default(), None)
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
+        assert_eq!(
+            error.detail,
+            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+            "{pointer}"
+        );
         assert_eq!(fixture.query.requests.lock().unwrap().len(), 1);
         assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
     }
@@ -83,7 +89,7 @@ async fn a_measurement_cannot_be_moved_to_another_declared_group_under_the_origi
             .read_capture(&fixture.range, &[family], EvidenceReadBudget::default(), None)
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
         assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
     }
 }

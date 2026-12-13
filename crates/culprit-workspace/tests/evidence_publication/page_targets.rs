@@ -3,6 +3,8 @@ use culprit_core::telemetry::{
     *,
 };
 use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::plan::digest;
+use culprit_protocol::{CollectionTarget, SourcePartition};
 use serde_json::{Value, json};
 
 fn evidence() -> (CollectionDescription, Value, PageWaitObservation) {

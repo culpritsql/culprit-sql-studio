@@ -1,13 +1,12 @@
 use super::MssqlChangeCaptureFamily;
 use super::{CollectionDescription, Result, change_feed_from_original, test_context};
-use crate::{
-    t,
-    telemetry::{CollectionTarget, MssqlDataset, SnapshotDataset, SourceObservation, StateSnapshotDescription},
-};
+use crate::telemetry::{MssqlDataset, SnapshotDataset, SourceObservation, StateSnapshotDescription};
+use culprit_model::t;
 use culprit_model::{
     ErrorCode, SourceContinuity, SourceState, StateSourceCoverage, sections::change_capture::ChangeCaptureEntryKind,
 };
 use culprit_mssql::operations::change_feed::{ChangeFeedReport, MssqlChangeFeedData, MssqlChangeFeedObservation};
+use culprit_protocol::CollectionTarget;
 use culprit_protocol::SourcePartition;
 
 fn original() -> (CollectionDescription, Vec<crate::Observation>) {
@@ -25,7 +24,7 @@ fn original() -> (CollectionDescription, Vec<crate::Observation>) {
                 database_id: 5,
                 observed_at: "2020-01-01T00:00:00.5Z".into(),
                 position: 1,
-                reset: crate::ResetMarker::Unknown,
+                reset: culprit_model::time::ResetMarker::Unknown,
                 data,
             };
             crate::Observation::sample(
@@ -135,11 +134,11 @@ fn changed_family_vendor_owner_point_or_duplicate_position_refuses_the_whole_ori
             }
             "vendor" => {
                 let CollectionTarget::Database(db) = &mut source.target else { unreachable!() };
-                db.engine = crate::engine_ids::POSTGRES;
+                db.engine = culprit_portable_roster::engine_ids::POSTGRES;
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else {
                     unreachable!()
                 };
-                member.engine = crate::engine_ids::POSTGRES;
+                member.engine = culprit_portable_roster::engine_ids::POSTGRES;
             }
             "owner" => {
                 let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(

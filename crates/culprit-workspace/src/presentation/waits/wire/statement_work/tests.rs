@@ -1,8 +1,16 @@
 use super::*;
 use crate::reports::fixtures::{ReportFixture, set_section};
 use culprit_core::telemetry::StatementCounterEvidence as _;
-use culprit_core::{
-    DatabaseIdentity, ErrorCode, MeasurementScope, Metric, SourceState, StatementWorkReport, telemetry::*,
+use culprit_core::{StatementWorkReport, telemetry::*};
+use culprit_model::{MeasurementScope, Metric, coverage::SourceState, error::ErrorCode, identity::DatabaseIdentity};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::NativeQueryIdentity,
+    runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit},
+    time::ResetMarker,
+};
+use culprit_protocol::{
+    CollectionTarget, NativeReadContext, SourcePartition, StatementCounter, StatementCounterSample,
 };
 
 const SOURCE: &str = "private-native-counter-source-canary";
@@ -18,7 +26,7 @@ fn data(count: usize) -> Box<Report> {
     data.snapshot.server.database = DATABASE.into();
     let context = NativeReadContext {
         target: DatabaseIdentity::server(
-            culprit_core::engine_ids::MYSQL,
+            culprit_portable_roster::engine_ids::MYSQL,
             DATABASE,
             "private-native-route-canary.invalid",
             3306,
@@ -107,9 +115,9 @@ fn install(data: &mut Report, native: StatementCounterSnapshot) {
         context: native.context.clone(),
         source_state: Some(native.coverage.state),
         source_reason: None,
-        title: culprit_core::t!("view.statement_work.title"),
+        title: culprit_model::t!("view.statement_work.title"),
         summary: "Recorded counter points.".into(),
-        limitations: vec![culprit_core::t!("view.statement_work.limit.reset")],
+        limitations: vec![culprit_model::t!("view.statement_work.limit.reset")],
         entries,
     })));
     data.snapshot.set_statement_work(Some(Box::new(native)));
@@ -241,7 +249,7 @@ fn a_withheld_or_mismatched_view_is_explicitly_unavailable_and_never_dumps_nativ
         }
         let value = super::super::render_granted_fixture_report(&data).unwrap();
         assert!(value.get("statement_work").is_none());
-        assert_eq!(value["statement_work_unavailable"], culprit_core::t!("view.statement_work.invalid"));
+        assert_eq!(value["statement_work_unavailable"], culprit_model::t!("view.statement_work.invalid"));
         assert!(value["operations"].get("statement_work").is_none());
         assert!(!serde_json::to_string(&value).unwrap().contains(SOURCE));
     }
@@ -258,7 +266,7 @@ fn local_member_epoch_and_uninterpreted_native_qualifiers_never_leak_into_compac
     let member = culprit_core::engines::ysql_node_member("0123456789abcdef0123456789abcdef").unwrap();
     let context = native.context.as_mut().unwrap();
     context.target = DatabaseIdentity::server(
-        culprit_core::engine_ids::YUGABYTE,
+        culprit_portable_roster::engine_ids::YUGABYTE,
         DATABASE,
         "private-native-route-canary.invalid",
         5433,
@@ -269,7 +277,7 @@ fn local_member_epoch_and_uninterpreted_native_qualifiers_never_leak_into_compac
         member: Some(member.clone()),
         epoch: Some("private-native-epoch-canary".into()),
     };
-    data.snapshot.server.engine = culprit_core::engine_ids::YUGABYTE;
+    data.snapshot.server.engine = culprit_portable_roster::engine_ids::YUGABYTE;
     data.snapshot.bind_identity(context.target.database().unwrap().clone());
     let culprit_core::ObservationBody::StatementCounters(point) = &mut native.observations[0].body else { panic!() };
     point.member = Some(member);

@@ -1,17 +1,22 @@
 //! One synthetic original native-backup corpus for SDK and both offline destinations. No native cost proof.
+use super::{
+    CollectionDescription, MssqlAzureSqlBackup, MssqlBackupFlags, MssqlBackupHistoryObservation,
+    MssqlBackupHistoryProfile, MssqlBackupHistoryScope, MssqlBackupLsns, MssqlBackupRecord, MssqlBackupSoftware,
+    MssqlBackupType, MssqlMsdbBackup, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
+    backup_history_context,
+};
+use crate::capture_fixtures::assert_operational_capture;
 use culprit_core::telemetry::MSSQL_BACKUP_HISTORY_SOURCE;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_model::{DatabaseIdentity, ErrorCode};
-use {
-    super::{
-        CollectionDescription, CollectionStop, MssqlAzureSqlBackup, MssqlBackupFlags, MssqlBackupHistoryObservation,
-        MssqlBackupHistoryProfile, MssqlBackupHistoryScope, MssqlBackupLsns, MssqlBackupRecord, MssqlBackupSoftware,
-        MssqlBackupType, MssqlMsdbBackup, NativeIdentity, NativeReadContext, SharedResourceIdentity,
-        SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-        StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, backup_history_context, digest,
-    },
-    crate::capture_fixtures::assert_operational_capture,
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    error_detail::CollectionStop,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    plan::digest,
+    time::SourceContinuity,
 };
+use culprit_protocol::{NativeReadContext, SourcePartition};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BackupHistoryCase {
@@ -70,8 +75,13 @@ pub fn backup_history_evidence(case: BackupHistoryCase) -> (CollectionDescriptio
             .qualified("recovery_fork_guid", RECOVERY_FORK)
             .qualified("instance_epoch", "original-native-process")
     };
-    let mut database =
-        DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, "original-db", "original.invalid", 1433, None);
+    let mut database = DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::MSSQL,
+        "original-db",
+        "original.invalid",
+        1433,
+        None,
+    );
     if azure {
         database.incarnation = Some(DATABASE_GUID.into());
     }
@@ -80,7 +90,7 @@ pub fn backup_history_evidence(case: BackupHistoryCase) -> (CollectionDescriptio
     } else {
         SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: culprit_core::engine_ids::MSSQL,
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("native-machine"),
                 native: NativeIdentity::new("native-instance"),

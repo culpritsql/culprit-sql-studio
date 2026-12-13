@@ -1,6 +1,12 @@
 //! Projection runs on the existing Files worker/lease. The bounded source record was already frozen at settlement.
+
 use super::*;
 use culprit_model::locate_error;
+use culprit_model::{CaptureIdentity, error_detail::OutboxProblem, time::SourceContinuity, valid_digest};
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, OutboxCaptureState, SourcePartition,
+    SourceWorkState, collector_fleet::DiagnosticAttemptReceipt,
+};
 
 pub(super) fn request(pending: &Pending) -> Result<CollectionRequest> {
     let snapshot = pending.snapshot.as_ref().ok_or_else(|| locate_error!(integrity()))?;

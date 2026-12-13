@@ -1,11 +1,16 @@
 //! Controlled native Settings originals, shared across pure/Gold and physical canonical reader controls.
 use super::{
-    CollectionDescription, CollectionTarget, NativeIdentity, NativeReadContext, NativeSettingsContext,
-    NativeSettingsFormat, SettingDefaultSource, SettingNature, SettingObservation, SharedResourceIdentity,
-    SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, postgres_activity_epoch,
+    CollectionDescription, NativeSettingsContext, NativeSettingsFormat, SettingDefaultSource, SettingNature,
+    SettingObservation, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
+    postgres_activity_epoch,
 };
 use culprit_model::{DatabaseIdentity, MeasurementScope};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    time::SourceContinuity,
+};
+use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsFindingCase {
@@ -31,9 +36,14 @@ impl SettingsFindingCase {
     ];
 }
 pub fn settings_finding_evidence(case: SettingsFindingCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let target: CollectionTarget =
-        DatabaseIdentity::server(culprit_core::engine_ids::POSTGRES, "native-settings", "fixture.invalid", 5432, None)
-            .into();
+    let target: CollectionTarget = DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::POSTGRES,
+        "native-settings",
+        "fixture.invalid",
+        5432,
+        None,
+    )
+    .into();
     let from = "2020-01-01T12:00:00Z";
     let until = "2020-01-01T12:00:01Z";
     let mut records = Vec::new();
@@ -95,7 +105,7 @@ pub fn settings_finding_evidence(case: SettingsFindingCase) -> (CollectionDescri
                 target,
                 partition: SourcePartition::InstanceLocal {
                     member: Some(SharedResourceIdentity {
-                        engine: culprit_core::engine_ids::POSTGRES,
+                        engine: culprit_portable_roster::engine_ids::POSTGRES,
                         kind: SharedResourceKind::Instance,
                         namespace: NativeIdentity::new("native-pg-system"),
                         native: NativeIdentity::new("native-pg-member"),

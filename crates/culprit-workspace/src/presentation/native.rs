@@ -1,9 +1,14 @@
 use culprit_core::{
     CachedPlanEntry, CachedPlanReport, CompilationReport, MemoryParticipantsReport, RetainedFailureReport,
-    RuntimeDistributionReport, SourceOutcome, SourceState, StatementWorkReport,
-    collected_analysis::{CollectedQueryAnalysis, CollectedQueryAnalysisResult, CollectedQueryPopulation},
+    StatementWorkReport,
+    collected_analysis::{CollectedQueryAnalysis, CollectedQueryAnalysisResult},
+};
+use culprit_model::{
+    coverage::{SourceOutcome, SourceState},
+    derived_diagnosis::CollectedQueryPopulation,
     format, t,
 };
+use culprit_mysql_portable::reports::RuntimeDistributionReport;
 
 #[cfg(test)]
 use culprit_core::TaskSpaceReport;
@@ -170,7 +175,7 @@ fn query_result(result: &CollectedQueryAnalysisResult) -> String {
     text
 }
 
-pub fn cleanup(report: &culprit_core::CleanupReport) -> String {
+pub fn cleanup(report: &culprit_model::cleanup_report::CleanupReport) -> String {
     let entries = report
         .entries
         .iter()
@@ -228,14 +233,14 @@ pub fn replication(report: &culprit_core::ReplicationReport) -> String {
     )
 }
 
-fn append_replication_entry(text: &mut String, entry: &culprit_core::ReplicationEntry) {
+fn append_replication_entry(text: &mut String, entry: &culprit_check_kit::replication::ReplicationEntry) {
     text.push_str("\n• ");
     text.push_str(&t!("evidence.cli.observation_entry", title = &entry.title, explanation = &entry.explanation));
     text.push('\n');
     text.push_str(&t!(
         "evidence.cli.replication_reference",
         source = &entry.reference.source,
-        scope = culprit_core::wire_name(&entry.scope),
+        scope = culprit_model::wire_name(&entry.scope),
         key = &entry.reference.observation_key
     ));
     if !entry.conditions.is_empty() {
@@ -254,7 +259,7 @@ fn append_replication_entry(text: &mut String, entry: &culprit_core::Replication
     }
 }
 
-fn append_replication_fields(text: &mut String, fields: &[culprit_core::ReplicationField]) {
+fn append_replication_fields(text: &mut String, fields: &[culprit_check_kit::replication::ReplicationField]) {
     for field in fields {
         let value = match field.value.as_deref() {
             None => t!("evidence.cli.replication_unknown"),
@@ -499,7 +504,9 @@ pub fn maintenance_progress(report: &culprit_core::MaintenanceProgressReport) ->
     )
 }
 
-pub fn current_request_work(report: &culprit_core::CurrentRequestWorkReport) -> String {
+pub fn current_request_work(
+    report: &culprit_protocol::reports::current_request_work_report::CurrentRequestWorkReport,
+) -> String {
     native_work_summary(
         Summary {
             title: &report.title,
@@ -518,10 +525,14 @@ pub fn current_request_work(report: &culprit_core::CurrentRequestWorkReport) -> 
     )
 }
 
-fn native_metrics(metrics: &[culprit_core::Metric]) -> impl Iterator<Item = String> + '_ {
+fn native_metrics(metrics: &[culprit_model::Metric]) -> impl Iterator<Item = String> + '_ {
     metrics.iter().filter_map(|metric| {
         metric.text.as_ref().map(|value| {
-            format!("{}: {}", metric.label, culprit_core::format::escaped_preview(value, OBSERVATION_DETAIL_CHARS).text)
+            format!(
+                "{}: {}",
+                metric.label,
+                culprit_model::format::escaped_preview(value, OBSERVATION_DETAIL_CHARS).text
+            )
         })
     })
 }
@@ -653,7 +664,7 @@ pub fn statement_work(report: &StatementWorkReport) -> String {
             details.push_str(&t!(
                 "evidence.cli.statement_work_context",
                 source = &entry.source,
-                scope = culprit_core::wire_name(&entry.scope),
+                scope = culprit_model::wire_name(&entry.scope),
                 reset = serde_json::to_string(&entry.reset).expect("native reset markers serialize")
             ));
             if !entry.identity.qualifiers.is_empty() {
@@ -768,14 +779,14 @@ fn append_native_sources(text: &mut String, sources: &[SourceOutcome]) {
     }
     for source in sources {
         let message = match source.state {
-            SourceState::Collected => culprit_core::key!("evidence.cli.native_source.collected"),
-            SourceState::Empty => culprit_core::key!("evidence.cli.native_source.empty"),
-            SourceState::Partial => culprit_core::key!("evidence.cli.native_source.partial"),
-            SourceState::Unavailable => culprit_core::key!("evidence.cli.native_source.unavailable"),
-            SourceState::NotApplicable => culprit_core::key!("evidence.cli.native_source.not_applicable"),
+            SourceState::Collected => culprit_model::key!("evidence.cli.native_source.collected"),
+            SourceState::Empty => culprit_model::key!("evidence.cli.native_source.empty"),
+            SourceState::Partial => culprit_model::key!("evidence.cli.native_source.partial"),
+            SourceState::Unavailable => culprit_model::key!("evidence.cli.native_source.unavailable"),
+            SourceState::NotApplicable => culprit_model::key!("evidence.cli.native_source.not_applicable"),
         };
         text.push('\n');
-        text.push_str(&culprit_core::i18n::t(message, &[("source", source.source.as_str().into())]));
+        text.push_str(&culprit_model::i18n::t(message, &[("source", source.source.as_str().into())]));
         if let Some(reason) = &source.reason {
             text.push('\n');
             text.push_str(reason.text());
@@ -785,15 +796,21 @@ fn append_native_sources(text: &mut String, sources: &[SourceOutcome]) {
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::{
+        coverage::{SourceOutcome, SourceState},
+        derived_diagnosis::CollectedQueryPopulation,
+        format, t,
+    };
+    use culprit_mysql_portable::reports::RuntimeDistributionReport;
+
     use super::*;
     use culprit_core::PageWaitReport;
     use culprit_model::i18n::ReportText;
 
     #[test]
     fn compilation_changes_show_exact_native_bounds_and_all_coverage_qualifications_without_implied_cost() {
-        use culprit_core::{
-            CompilationChange, CompilationComparisonIssue, CompilationComparisonReport, telemetry::NativeQueryIdentity,
-        };
+        use culprit_core::{CompilationChange, CompilationComparisonIssue, CompilationComparisonReport};
+        use culprit_model::identity::NativeQueryIdentity;
         let identity = NativeQueryIdentity {
             query_id: "42".into(),
             qualifiers: [
@@ -854,14 +871,16 @@ mod tests {
     }
 
     fn replication_report() -> culprit_core::ReplicationReport {
-        use culprit_core::{
-            ReplicationEntry, ReplicationField, ReplicationFieldGroup, ReplicationReference, telemetry::*,
+        use culprit_check_kit::replication::{
+            ReplicationEntry, ReplicationField, ReplicationFieldGroup, ReplicationReference,
         };
+        use culprit_core::telemetry::*;
+        use culprit_protocol::{NativeReadContext, ObservationReadContext, SourcePartition};
         culprit_core::ReplicationReport {
             context: ObservationReadContext::Native {
                 context: Box::new(NativeReadContext {
-                    target: culprit_core::DatabaseIdentity::server(
-                        culprit_core::engine_ids::MYSQL,
+                    target: culprit_model::identity::DatabaseIdentity::server(
+                        culprit_portable_roster::engine_ids::MYSQL,
                         "app",
                         "private-cli-replication-member.invalid",
                         3306,
@@ -875,10 +894,9 @@ mod tests {
                 }),
             },
             sources: vec![SourceOutcome {
-                source: culprit_core::coverage::SourceId::parse("replication-channels")
-                    .expect("a valid source identifier"),
+                source: culprit_model::SourceId::parse("replication-channels").expect("a valid source identifier"),
                 state: SourceState::Partial,
-                reason: Some(culprit_core::LocalizedText::raw("Native visibility is incomplete.")),
+                reason: Some(culprit_model::LocalizedText::raw("Native visibility is incomplete.")),
             }],
             read_complete: false,
             native_rows: 7,
@@ -898,8 +916,8 @@ mod tests {
                         source: "replication-channels".into(),
                         observation_key: format!("point-{i}"),
                     },
-                    scope: culprit_core::MeasurementScope::Server,
-                    conditions: vec![culprit_core::ReplicationCondition::ReceiverStopped],
+                    scope: culprit_model::MeasurementScope::Server,
+                    conditions: vec![culprit_check_kit::replication::ReplicationCondition::ReceiverStopped],
                     title: format!("Channel-{i}"),
                     explanation: culprit_model::message!("view.replication.mysql.explanation").into(),
                     fields: vec![ReplicationField {
@@ -948,7 +966,7 @@ mod tests {
 
     #[test]
     fn replication_text_keeps_exact_fields_refs_read_gaps_and_an_explicit_printed_entry_bound() {
-        culprit_core::i18n::scope("en", || {
+        culprit_model::i18n::scope("en", || {
             let report = replication_report();
             let text = replication(&report);
             assert!(text.contains(&format::digits("9007199254740993".into())));
@@ -988,7 +1006,7 @@ mod tests {
             report.entries.clear();
             report.presented_rows = 0;
             let text = replication(&report);
-            assert!(text.contains(&culprit_core::i18n::t(key, &[("source", "replication-channels".into())])));
+            assert!(text.contains(&culprit_model::i18n::t(key, &[("source", "replication-channels".into())])));
             assert!(text.contains("Native visibility is incomplete."));
             assert!(!text.contains("point-0"));
         }
@@ -999,7 +1017,7 @@ mod tests {
         let mut result = CollectedQueryAnalysisResult {
             runtime_totals: None,
             population: CollectedQueryPopulation::Population {
-                identity: culprit_core::telemetry::NativeIdentity::new("17")
+                identity: culprit_model::identity::NativeIdentity::new("17")
                     .qualified("native-context", "readonly, original generation"),
             },
             query_inputs: vec![],
@@ -1007,9 +1025,9 @@ mod tests {
             findings: vec![],
             assessments: vec![],
             locked: vec![],
-            limitations: vec![culprit_core::collected_analysis::CollectedAnalysisLimitation {
+            limitations: vec![culprit_model::derived_diagnosis::CollectedAnalysisLimitation {
                 record_id: None,
-                reason: culprit_core::collected_analysis::CollectedAnalysisLimit::RuntimeDenominatorUnavailable,
+                reason: culprit_model::derived_diagnosis::CollectedAnalysisLimit::RuntimeDenominatorUnavailable,
             }],
             provenance: None,
         };
@@ -1034,24 +1052,24 @@ mod tests {
 
     #[test]
     fn cleanup_text_keeps_native_mechanisms_and_source_failures_with_a_bounded_entry_list() {
-        let mut report = culprit_core::CleanupReport {
+        let mut report = culprit_model::cleanup_report::CleanupReport {
             title: "Cleanup evidence".into(),
             summary: "Eight native observations.".into(),
             sources: vec![SourceOutcome {
-                source: culprit_core::coverage::SourceId::parse("cleanup-source").expect("a valid source identifier"),
+                source: culprit_model::SourceId::parse("cleanup-source").expect("a valid source identifier"),
                 state: SourceState::Partial,
-                reason: Some(culprit_core::LocalizedText::raw("Original native visibility was incomplete.")),
+                reason: Some(culprit_model::LocalizedText::raw("Original native visibility was incomplete.")),
             }],
             boundaries: vec![],
             limitations: vec![ReportText::display_only("This observation has no qualified rate window.")],
             entries: (0..8)
-                .map(|id| culprit_core::CleanupExplanation {
-                    reference: culprit_core::CleanupReference {
+                .map(|id| culprit_model::cleanup_report::CleanupExplanation {
+                    reference: culprit_model::cleanup_report::CleanupReference {
                         source: "cleanup-source".into(),
                         observation_key: format!("row-{id}"),
                         identity: None,
                     },
-                    mechanisms: vec![culprit_core::CleanupMechanism::LongSnapshotScan],
+                    mechanisms: vec![culprit_model::cleanup_report::CleanupMechanism::LongSnapshotScan],
                     title: ReportText::display_only(format!("Native cleanup record {id}")),
                     explanation: ReportText::display_only("Recorded snapshot-scan pages: 9007199254740993."),
                     metrics: vec![],
@@ -1085,10 +1103,9 @@ mod tests {
             title: "Captured plan evidence".into(),
             summary: "Retained definitions inspected: 8.".into(),
             sources: vec![SourceOutcome {
-                source: culprit_core::coverage::SourceId::parse("native-definitions")
-                    .expect("a valid source identifier"),
+                source: culprit_model::SourceId::parse("native-definitions").expect("a valid source identifier"),
                 state: SourceState::Partial,
-                reason: Some(culprit_core::LocalizedText::raw("Original native visibility was incomplete.")),
+                reason: Some(culprit_model::LocalizedText::raw("Original native visibility was incomplete.")),
             }],
             limitations: vec!["Retained evidence has its own lifetime.".into()],
             entries: (0..8)
@@ -1118,27 +1135,25 @@ mod tests {
         let mut report = RuntimeDistributionReport {
             sources: vec![
                 SourceOutcome {
-                    source: culprit_core::coverage::SourceId::parse("native-summary")
-                        .expect("a valid source identifier"),
+                    source: culprit_model::SourceId::parse("native-summary").expect("a valid source identifier"),
                     state: SourceState::Collected,
                     reason: None,
                 },
                 SourceOutcome {
-                    source: culprit_core::coverage::SourceId::parse("native-histogram")
-                        .expect("a valid source identifier"),
+                    source: culprit_model::SourceId::parse("native-histogram").expect("a valid source identifier"),
                     state: SourceState::Unavailable,
-                    reason: Some(culprit_core::LocalizedText::raw("Histogram visibility was not established.")),
+                    reason: Some(culprit_model::LocalizedText::raw("Histogram visibility was not established.")),
                 },
             ],
             title: "Recorded distributions".into(),
             summary: "The summary and histogram have separate populations.".into(),
             limitations: vec!["These points establish neither a complete history nor a cause.".into()],
             entries: (0..8)
-                .map(|index| culprit_core::RuntimeDistributionExplanation {
+                .map(|index| culprit_mysql_portable::reports::RuntimeDistributionExplanation {
                     observation_key: format!("private-record-{index}"),
-                    identity: culprit_core::telemetry::NativeIdentity::new("private-native-identity"),
+                    identity: culprit_model::identity::NativeIdentity::new("private-native-identity"),
                     observed_at: "2026-11-14T00:00:00Z".into(),
-                    reset: culprit_core::ResetMarker::Unknown,
+                    reset: culprit_model::time::ResetMarker::Unknown,
                     title: "x".repeat(1000),
                     explanation: "private detailed evidence".into(),
                     metrics: vec![],
@@ -1148,11 +1163,11 @@ mod tests {
                 .collect(),
         };
         let text = runtime_distributions(&report);
-        assert!(text.contains(&culprit_core::i18n::t(
+        assert!(text.contains(&culprit_model::i18n::t(
             "evidence.cli.native_source.collected",
             &[("source", "native-summary".into())]
         )));
-        assert!(text.contains(&culprit_core::i18n::t(
+        assert!(text.contains(&culprit_model::i18n::t(
             "evidence.cli.native_source.unavailable",
             &[("source", "native-histogram".into())]
         )));
@@ -1189,7 +1204,7 @@ mod tests {
         ] {
             report.source_state = state;
             let text = retained(&report);
-            assert!(text.contains(&culprit_core::i18n::t(key, &[])));
+            assert!(text.contains(&culprit_model::i18n::t(key, &[])));
             assert!(text.contains("native source reason"));
             assert!(text.contains("native retained-buffer limitation"));
             assert!(text.contains(&report.incident_input_explanation));
@@ -1208,7 +1223,7 @@ mod tests {
             entries: (0..8)
                 .map(|index| culprit_core::MemoryParticipantExplanation {
                     observation_key: format!("native-{index}"),
-                    observation_identity: culprit_core::telemetry::NativeIdentity::new(format!("native-{index}")),
+                    observation_identity: culprit_model::identity::NativeIdentity::new(format!("native-{index}")),
                     mechanism: None,
                     qualified_request: None,
                     title: ReportText::display_only("界".repeat(OBSERVATION_DETAIL_CHARS + 1)),
@@ -1296,20 +1311,20 @@ mod tests {
                 recorded_request: None,
                 task: None,
                 observation_key: "native-key".into(),
-                request_key: culprit_core::telemetry::ActivityKey {
-                    session: culprit_core::telemetry::NativeActivityIdentity {
+                request_key: culprit_model::ActivityKey {
+                    session: culprit_model::NativeActivityIdentity {
                         id: "61".into(),
                         generation: "native-generation".into(),
                     },
-                    request: Some(culprit_core::telemetry::NativeActivityIdentity {
+                    request: Some(culprit_model::NativeActivityIdentity {
                         id: "0".into(),
                         generation: "request-generation".into(),
                     }),
                     transaction: None,
                 },
-                resource: culprit_core::ObservedWaitResource {
-                    kind: culprit_core::WaitResourceKind::MemoryPage,
-                    native: culprit_core::telemetry::NativeIdentity::new("5:1:42"),
+                resource: culprit_model::wait_resources::ObservedWaitResource {
+                    kind: culprit_model::wait_resources::WaitResourceKind::MemoryPage,
+                    native: culprit_model::identity::NativeIdentity::new("5:1:42"),
                 },
                 title: "memory-page wait".into(),
                 blocking: culprit_core::PageWaitBlockingParticipation::unavailable(),
@@ -1341,27 +1356,27 @@ mod tests {
                     outcomes: Default::default(),
                     outcome_metrics: vec![],
                     observation_key: "proof-reference".into(),
-                    identity: culprit_core::telemetry::NativeQueryIdentity {
+                    identity: culprit_model::identity::NativeQueryIdentity {
                         query_id: format!("query-{index}"),
                         qualifiers: Default::default(),
                     },
-                    scope: culprit_core::MeasurementScope::Database,
+                    scope: culprit_model::MeasurementScope::Database,
                     observed_at: "2020-01-01T12:00:00.123456789Z".into(),
-                    reset: culprit_core::ResetMarker::Unknown,
+                    reset: culprit_model::time::ResetMarker::Unknown,
                     work: vec![],
                 })
                 .collect(),
         };
-        report.context = Some(Box::new(culprit_core::telemetry::NativeReadContext {
-            target: culprit_core::DatabaseIdentity::server(
-                culprit_core::engine_ids::MYSQL,
+        report.context = Some(Box::new(culprit_protocol::NativeReadContext {
+            target: culprit_model::identity::DatabaseIdentity::server(
+                culprit_portable_roster::engine_ids::MYSQL,
                 "app",
                 "fixture.invalid",
                 3306,
                 None,
             )
             .into(),
-            partition: culprit_core::telemetry::SourcePartition::Target,
+            partition: culprit_protocol::SourcePartition::Target,
             observed_from: "2020-01-01T12:00:00Z".into(),
             observed_until: "2020-01-01T12:00:01Z".into(),
             database_writable: None,
@@ -1375,8 +1390,8 @@ mod tests {
             ..Default::default()
         };
         report.entries[0].outcome_metrics = vec![
-            culprit_core::Metric::said_text("view.statement_work.outcome.errors", "9007199254740993"),
-            culprit_core::Metric::said_text("view.statement_work.outcome.warnings", "0"),
+            culprit_model::Metric::said_text("view.statement_work.outcome.errors", "9007199254740993"),
+            culprit_model::Metric::said_text("view.statement_work.outcome.warnings", "0"),
         ];
         let text = statement_work(&report);
         assert!(text.contains("query-0") && text.contains("2020-01-01T12:00:00.123456789Z"));
@@ -1432,7 +1447,7 @@ mod hyperscale_replication_tests {
         let report = culprit_core::analysis::replication::explain(&read, true).unwrap();
         let text = replication(&report);
         assert!(text.contains(&report.summary));
-        assert!(text.contains(&culprit_core::t!("view.replication.mssql.hyperscale.limit")));
+        assert!(text.contains(&culprit_model::t!("view.replication.mssql.hyperscale.limit")));
         for entry in &report.entries {
             assert!(text.contains(&entry.investigation));
             assert!(text.contains(&entry.verify));
@@ -1463,6 +1478,8 @@ mod incidents;
 pub use incidents::incidents;
 #[cfg(test)]
 mod mssql_current_request_work_tests {
+    use culprit_model::t;
+
     use super::*;
     use culprit_core::telemetry::*;
     #[test]
@@ -1491,7 +1508,7 @@ mod mssql_current_request_work_tests {
         )
         .unwrap();
         let text = current_request_work(&report);
-        assert!(text.contains(&culprit_core::format::digits("9007199254740993".into())));
+        assert!(text.contains(&culprit_model::format::digits("9007199254740993".into())));
         assert!(text.contains(&t!("view.current_request_work.mssql.observed")));
         assert!(!text.contains("private-current-request-secret"));
     }

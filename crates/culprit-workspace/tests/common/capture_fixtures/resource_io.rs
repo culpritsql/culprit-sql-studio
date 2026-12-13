@@ -1,14 +1,16 @@
 //! Controlled source facts exercise real capture, sealed Outbox restore and committed archive preparation.
 //! No SQL is executed and no native support/cost qualification is claimed.
-use culprit_core::telemetry::MssqlDataset;
-use {
-    super::{
-        CollectionDescription, DataIoAccounting, MssqlResourceReplicaRole, NativeResourceReplicaRole,
-        ResourceLimitBasis, ResourceMetricSample, ResourceStatistic, ResourceUnit, SnapshotDataset, SourceObservation,
-        StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, WaitCounterObservation,
-    },
-    crate::capture_fixtures::fixture,
+use super::{
+    CollectionDescription, MssqlResourceReplicaRole, NativeResourceReplicaRole, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, TelemetryRecord,
 };
+use crate::capture_fixtures::fixture;
+use culprit_core::telemetry::MssqlDataset;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    resources::{DataIoAccounting, ResourceLimitBasis, ResourceMetricSample, ResourceStatistic, ResourceUnit},
+};
+use culprit_protocol::wait_semantics::WaitCounterObservation;
 pub fn resource_io_evidence(accounting: DataIoAccounting) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (manifest, row) = fixture();
     let mut native = row.record;
@@ -87,7 +89,9 @@ pub fn rbio_wait_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
         .map(|name| {
             TelemetryRecord::WaitCounter(WaitCounterObservation {
                 mechanism: culprit_core::native_spec(
-                    culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+                    culprit_portable_roster::builtin_roster()
+                        .require(&culprit_portable_roster::engine_ids::MSSQL)
+                        .unwrap(),
                 )
                 .native_wait_mechanism(name),
                 source: culprit_core::source_id::WAITS.into(),

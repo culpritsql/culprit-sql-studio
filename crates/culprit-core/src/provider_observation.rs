@@ -1,5 +1,15 @@
 //! One normal probe/scan's client accounting. These values establish no native identity, cost or admission.
-use crate::{EngineId, Error, ErrorCode, Result, telemetry::*};
+
+use crate::telemetry::*;
+use culprit_model::{
+    EngineId,
+    error::{Error, ErrorCode, Result},
+};
+use culprit_model::{
+    error_detail::{CollectionStop, DeliveryProblem},
+    time::ObservationBounds,
+};
+use culprit_protocol::SourceAdmissionRoute;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 mod runtime;
@@ -13,7 +23,7 @@ pub const MAX_PROVIDER_ACQUISITION_BYTES: usize = 128 * 1024;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum ProviderReadKind {
     Probe,
     Scan,
@@ -21,7 +31,7 @@ pub enum ProviderReadKind {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum ProviderReadDisposition {
     NotStarted,
     Quiescent,
@@ -30,7 +40,7 @@ pub enum ProviderReadDisposition {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum ProviderReadGap {
     NotInstrumented,
     PartialReaderCoverage,
@@ -48,7 +58,7 @@ pub enum ProviderReadGap {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum ProviderReadCoverage {
     Complete,
     Partial { gaps: Vec<ProviderReadGap> },
@@ -57,7 +67,7 @@ pub enum ProviderReadCoverage {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum ProviderReaderDisposition {
     Pending,
     Quiescent,
@@ -67,7 +77,7 @@ pub enum ProviderReaderDisposition {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum ProviderSetupAccounting {
     Unknown,
     IncludedInReaderWork,
@@ -77,7 +87,7 @@ pub enum ProviderSetupAccounting {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct ProviderReaderSummary {
     pub reader_id: u32,
     pub engine: EngineId,
@@ -116,7 +126,7 @@ impl ProviderReaderSummary {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct ProviderReadFailure {
     pub code: ErrorCode,
     #[serde(deserialize_with = "required_nullable")]
@@ -125,7 +135,7 @@ pub struct ProviderReadFailure {
 impl ProviderReadFailure {
     pub fn from_error(error: &Error) -> Self {
         let stop = match error.detail {
-            Some(crate::ErrorDetail::CollectionStopped(reason)) => Some(reason),
+            Some(culprit_model::error::ErrorDetail::CollectionStopped(reason)) => Some(reason),
             _ => None,
         };
         Self { code: error.code, stop }
@@ -134,7 +144,7 @@ impl ProviderReadFailure {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum ProviderFactoryOutcome {
     Pending,
     Constructed,
@@ -144,7 +154,7 @@ pub enum ProviderFactoryOutcome {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct ProviderFactorySpan {
     pub client_started_at: String,
     #[serde(deserialize_with = "required_nullable")]
@@ -156,7 +166,7 @@ pub struct ProviderFactorySpan {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct ProviderAcquisitionSummary {
     pub observation_id: String,
     pub kind: ProviderReadKind,
@@ -223,7 +233,7 @@ impl ProviderAcquisitionSummary {
                         }
                     }
             })
-            && crate::serialization::json_size(self, MAX_PROVIDER_ACQUISITION_BYTES).is_ok()
+            && culprit_model::plan::json_size(self, MAX_PROVIDER_ACQUISITION_BYTES).is_ok()
     }
     pub fn has_ordered_client_clocks(&self) -> bool {
         ObservationBounds::new(&self.client_started_at, &self.client_finished_at).is_some()

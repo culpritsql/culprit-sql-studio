@@ -86,7 +86,7 @@ impl Fixture {
 #[tokio::test]
 async fn shared_resources_survive_recovery_dispatch_and_exact_readback_without_database_attribution() {
     use crate::common::collector::shared_resource;
-    use culprit_core::telemetry::SharedResourceKind;
+    use culprit_model::identity::SharedResourceKind;
     let catalog = SchemaCatalog::new().unwrap();
     for kind in
         [SharedResourceKind::Instance, SharedResourceKind::Pool, SharedResourceKind::Cluster, SharedResourceKind::Node]
@@ -202,7 +202,7 @@ async fn stale_or_out_of_bounds_receipt_cursors_are_refused_before_a_destination
 #[tokio::test]
 async fn observed_wait_resources_survive_exact_readback_and_a_changed_native_target_is_rejected() {
     use crate::common::adapter::activity_with_wait_resource;
-    use culprit_core::WaitResourceKind;
+    use culprit_model::wait_resources::WaitResourceKind;
     let catalog = SchemaCatalog::new().unwrap();
     for kind in [WaitResourceKind::MemoryPage, WaitResourceKind::PageIo, WaitResourceKind::DataLock] {
         let fixture = Fixture::from_recovery(activity_with_wait_resource("adx:test", catalog.digest(), 2, kind)).await;

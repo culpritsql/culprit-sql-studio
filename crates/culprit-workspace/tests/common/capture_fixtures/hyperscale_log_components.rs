@@ -1,9 +1,14 @@
 use super::{
-    CollectionDescription, HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent, NativeIdentity,
-    SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
+    CollectionDescription, HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent, SnapshotDataset,
+    SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
 use culprit_core::telemetry::MssqlDataset;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    time::SourceContinuity,
+};
+use culprit_protocol::SourcePartition;
 /// Controlled native component reports; these fixtures are not native execution/cost qualification.
 pub fn hyperscale_log_component_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
     let point: HyperscaleLogComponent =
@@ -29,7 +34,7 @@ pub fn hyperscale_log_component_evidence_cases() -> Vec<(CollectionDescription, 
     .into_iter()
     .map(|(points, state)| {
         let mut database = culprit_model::DatabaseIdentity::server(
-            culprit_core::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             "app",
             "fixture.invalid",
             1433,
@@ -63,7 +68,7 @@ pub fn hyperscale_log_component_evidence_cases() -> Vec<(CollectionDescription, 
             target: database.into(),
             partition: SourcePartition::InstanceLocal {
                 member: Some(SharedResourceIdentity {
-                    engine: culprit_core::engine_ids::MSSQL,
+                    engine: culprit_portable_roster::engine_ids::MSSQL,
                     kind: SharedResourceKind::Node,
                     namespace: NativeIdentity::new("native-hs-logical-database")
                         .qualified("kind", "azure-sql-logical-database"),

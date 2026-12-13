@@ -1,14 +1,17 @@
 //! Positive activity facts create durable episodes; only qualified absence can resolve one.
 use super::{
-    ActivityBlockingStatus, ActivityCondition, ActivityEvidence, ActivityFrameEvidence, ActivityFrameRow,
-    ActivityObservation, ActivityPolicy, ActivityScopeBasis, ActivityWaitClass, CollectionDescription, CollectionStop,
-    DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef,
-    DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticLifecycle,
-    DiagnosticRecoveryProof, DiagnosticRevision, DiagnosticScope, DiagnosticSignal, Error, ObservationBounds,
-    ReferencedObservation, Result, TelemetryRecord, TransactionMetadataWait, WaitMechanism,
-    diagnostic_baseline_can_resolve,
+    ActivityEvidence, ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, CollectionDescription,
+    DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocus, DiagnosticFocusPlan,
+    DiagnosticRecoveryProof, DiagnosticRevision, DiagnosticScope, DiagnosticSignal, Error, ReferencedObservation,
+    Result, TelemetryRecord, TransactionMetadataWait, diagnostic_baseline_can_resolve,
 };
-use crate::WaitResourceKind;
+use culprit_model::wait_resources::WaitResourceKind;
+use culprit_model::{ActivityScopeBasis, error_detail::CollectionStop, time::ObservationBounds, waits::WaitMechanism};
+use culprit_protocol::{
+    ActivityBlockingStatus, ActivityCondition, ActivityWaitClass, DiagnosticAnalysisStatus, DiagnosticCaptureRef,
+    DiagnosticLifecycle,
+    collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
+};
 use std::collections::{BTreeMap, BTreeSet};
 mod mssql;
 mod originals;
@@ -32,7 +35,7 @@ pub type DiagnosticActivityRow<'a> = ReferencedObservation<'a, ActivityObservati
 impl DiagnosticActivityRow<'_> {
     pub(super) fn verify(&self, source: &CollectionDescription, input: &DiagnosticCaptureRef) -> Result<()> {
         if self.reference.capture_ref() != *input {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         self.reference.validate_canonical_record(source, &TelemetryRecord::from(self.observation.clone()))
     }
@@ -53,14 +56,14 @@ pub fn observe_diagnostic_activity(
     policy: &ActivityPolicy,
     analyzed_at: &str,
 ) -> Result<DiagnosticObservationUpdate> {
-    let native = source.observation.activity().ok_or_else(|| crate::locate_error!(invalid()))?;
+    let native = source.observation.activity().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
     policy.validate()?;
     if !native.is_valid()
         || !input.is_valid()
         || rows.len() != native.observations as usize
         || source.captured_range()?.scope_id != input.source_scope_id
     {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     let scope = DiagnosticScope::from_source(source)?;
     let scope_key = scope.key()?;
@@ -69,7 +72,7 @@ pub fn observe_diagnostic_activity(
             || previous.controller_version != DIAGNOSTIC_CONTROLLER_VERSION
             || previous.target.telemetry_id()? != source.target.telemetry_id()?)
     {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     let mut episodes = previous
         .into_iter()
@@ -83,7 +86,7 @@ pub fn observe_diagnostic_activity(
             && episode.scope.key()? == scope_key
             && by_signal.insert(episode.signal.key()?, episode.id.clone()).is_some()
         {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
     }
     let mut observed = BTreeSet::new();
@@ -100,7 +103,7 @@ pub fn observe_diagnostic_activity(
     for row in rows {
         row.verify(source, input)?;
         if !native_keys.insert(row.observation.key.clone()) {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         // Without an actual native member/generation, these are private capture-local points only. Keeping one
         // unresolvable durable episode per poll would exhaust the working set without establishing continuity.
@@ -119,7 +122,7 @@ pub fn observe_diagnostic_activity(
                 Some(before) => {
                     let mut next = before.clone();
                     if ObservationBounds::new(&next.last_seen_at, &native.at).is_none() {
-                        return Err(crate::locate_error!(invalid()));
+                        return Err(culprit_model::locate_error!(invalid()));
                     }
                     next.lifecycle = DiagnosticLifecycle::Active;
                     next.last_seen_at = native.at.clone();
@@ -185,7 +188,7 @@ pub fn observe_diagnostic_activity(
         episodes: episodes.into_values().filter(DiagnosticEpisode::retained_in_checkpoint).collect(),
     };
     if !checkpoint.is_valid() {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     Ok(DiagnosticObservationUpdate { revisions, checkpoint, focuses })
 }
@@ -195,7 +198,7 @@ fn signals(
     conditions: Option<&Vec<ActivityCondition>>,
     uncertain_blocking: bool,
     policy: &ActivityPolicy,
-    engine: crate::EngineId,
+    engine: culprit_model::EngineId,
 ) -> Vec<DiagnosticSignal> {
     if matches!(row.scope, ActivityScopeBasis::OtherDatabase | ActivityScopeBasis::BlockingReference) {
         return Vec::new();

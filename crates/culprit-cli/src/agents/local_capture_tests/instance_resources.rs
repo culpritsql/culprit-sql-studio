@@ -1,4 +1,5 @@
 use super::*;
+use culprit_protocol::SourcePartition;
 use culprit_workspace::LocalCaptureAnalysisKind;
 use culprit_workspace::capture_fixtures::instance_resources::InstanceResourceCase;
 use culprit_workspace::capture_fixtures::instance_resources::instance_resource_evidence;

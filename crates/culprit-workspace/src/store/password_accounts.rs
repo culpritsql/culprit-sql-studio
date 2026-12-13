@@ -1,6 +1,8 @@
 //! Account issuance and retirement are authenticated independently of the editable declaration.
 use super::{Store, io_error, validate_name};
-use culprit_core::{ConnectionSpec, Error, Result, telemetry};
+use culprit_core::telemetry;
+use culprit_model::error::{Error, Result};
+use culprit_protocol::connection::ConnectionSpec;
 use ring::{
     hmac,
     rand::{SecureRandom, SystemRandom},
@@ -43,7 +45,7 @@ impl PasswordAccounts {
                 return Ok(Self::default());
             }
             Err(error) => {
-                return Err(io_error(&path, error).with_hint(culprit_core::message!("engine.store.disputed_id_hint")));
+                return Err(io_error(&path, error).with_hint(culprit_model::message!("engine.store.disputed_id_hint")));
             }
         };
         let accounts: Self = serde_json::from_slice(&bytes).map_err(|_| store.disputed_id())?;
@@ -55,7 +57,7 @@ impl PasswordAccounts {
             let proof = decode_proof(&issuance.proof).ok_or_else(|| store.disputed_id())?;
             if !valid_account(account)
                 || validate_name(&issuance.saved_id).is_err()
-                || !telemetry::valid_digest(&issuance.destination)
+                || !culprit_model::valid_digest(&issuance.destination)
                 || hmac::verify(
                     &key,
                     &accounts.payload(account, &issuance.saved_id, &issuance.destination, issuance.retired)?,
@@ -150,7 +152,7 @@ pub(super) fn destination(spec: &ConnectionSpec) -> Result<String> {
         &spec.auth,
         &spec.ssh,
     ))
-    .map(|data| telemetry::digest(&data))
+    .map(|data| culprit_model::plan::digest(&data))
     .map_err(|error| Error::internal(error.to_string()))
 }
 
@@ -184,7 +186,7 @@ fn authority(store: &Store, allow_create: bool) -> Result<hmac::Key> {
 fn workspace(store: &Store) -> Result<String> {
     let parent = store.file.parent().ok_or_else(|| store.disputed_id())?;
     let canonical = parent.canonicalize().map_err(|error| io_error(parent, error))?;
-    Ok(telemetry::digest(canonical.as_os_str().as_encoded_bytes()))
+    Ok(culprit_model::plan::digest(canonical.as_os_str().as_encoded_bytes()))
 }
 
 fn unique_accounts<'de, D: Deserializer<'de>>(
@@ -223,7 +225,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 fn decode_proof(proof: &str) -> Option<[u8; 32]> {
-    if !telemetry::valid_digest(proof) {
+    if !culprit_model::valid_digest(proof) {
         return None;
     }
     let mut decoded = [0; 32];

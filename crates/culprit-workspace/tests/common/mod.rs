@@ -1,5 +1,12 @@
 //! Controlled originals used only by the Workspace integration binary.
+
 use culprit_core::telemetry::*;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
+};
+use culprit_protocol::{CollectionTarget, wait_semantics::WaitCounterObservation};
 use culprit_workspace::capture_fixtures::{Recovery, fixture};
 #[cfg(feature = "adapter-conformance")]
 pub(crate) mod adapter;
@@ -14,7 +21,7 @@ pub(crate) mod runtime_distributions;
 pub(crate) fn native_counter_sets() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut manifest, _) = fixture();
     manifest.source.target = CollectionTarget::Shared(SharedResourceIdentity {
-        engine: culprit_core::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("fixture-lineage"),
         native: NativeIdentity::new("fixture-instance"),
@@ -92,11 +99,11 @@ pub(crate) fn shared_operational() -> (CollectionDescription, Vec<TelemetryRecor
         "native-tempdb-space",
         "tempdb:data",
         culprit_core::ObservationBody::OperationalSpace(OperationalSpace {
-            kind: culprit_core::FileKind::Temp,
+            kind: culprit_model::FileKind::Temp,
             population: StoragePopulation::SharedTempdbDataFiles,
             observed_at: "2020-01-01T12:00:00Z".into(),
             database: None,
-            scope: culprit_core::FileScope::Server,
+            scope: culprit_model::resources::FileScope::Server,
             native_name: Some("tempdb".into()),
             total_bytes: Some("1024".into()),
             used_bytes: None,

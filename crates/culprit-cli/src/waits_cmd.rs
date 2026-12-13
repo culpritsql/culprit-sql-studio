@@ -5,11 +5,15 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
-use culprit_core::{
-    Error, FileIo, Pressure, Replica, ReplicaRole, Result, Signal, SignalScope, SignalStatus, SignalUnit, WaitsReport,
-    format, t,
-};
+use culprit_core::Pressure;
 use culprit_model::disclosure::SqlDisclosure;
+use culprit_model::{
+    error::{Error, Result},
+    format,
+    resources::{FileIo, Replica, ReplicaRole, Signal, SignalStatus, SignalUnit},
+    t,
+    waits::{SignalScope, WaitsReport},
+};
 use culprit_workspace::presentation::mask::IdentityMasker;
 use culprit_workspace::presentation::query_history::RetainedHistory;
 use culprit_workspace::presentation::waits::overview::RetainedOverview;

@@ -3,8 +3,14 @@
 //! measured and when it held the server back.
 
 use clap::Args;
-use culprit_core::changes::short_time;
-use culprit_core::{ChangeEvent, CloudSignals, CloudUnit, Error, EventKind, EventSource, Result, format, t};
+use culprit_core::ChangeEvent;
+use culprit_model::changes::short_time;
+use culprit_model::{
+    cloud::{CloudSignals, CloudUnit},
+    error::{Error, Result},
+    events::{EventKind, EventSource},
+    format, t,
+};
 use culprit_workspace::{EventLog, EventsRequest, Workspace};
 use serde_json::json;
 
@@ -117,7 +123,7 @@ pub async fn events(ws: &Workspace, args: PeriodArgs, out: &Out) -> Result<u8> {
 }
 
 fn print_events(log: &EventLog, out: &Out) {
-    let (from, to) = culprit_core::changes::range_times(&log.start, &log.end);
+    let (from, to) = culprit_model::changes::range_times(&log.start, &log.end);
     println!("{}", out.bold(&t!("cli.events.title", connection = &log.connection, from = from, to = to)));
     if log.events.is_empty() {
         println!("{}", t!("cli.events.nothing"));

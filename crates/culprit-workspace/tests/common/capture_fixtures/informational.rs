@@ -1,11 +1,11 @@
 //! Native counts remain original facts when their query/plan definitions could not be resolved.
-use {
-    super::{
-        CollectionDescription, DiagnosticEvidenceRef, ExportedRecord, MeasurementValue, NativeDefinitionReference,
-        NativeIdentity, StatementReferences, TelemetryRecord, TelemetryStream,
-    },
-    crate::capture_fixtures::queries::query_evidence,
+use super::{CollectionDescription, ExportedRecord, TelemetryRecord};
+use crate::capture_fixtures::queries::query_evidence;
+use culprit_model::{
+    identity::NativeIdentity,
+    runtime_measurement::{MeasurementValue, NativeDefinitionReference, StatementReferences},
 };
+use culprit_protocol::{DiagnosticEvidenceRef, TelemetryStream};
 
 pub fn informational_query_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (source, mut records) = query_evidence();

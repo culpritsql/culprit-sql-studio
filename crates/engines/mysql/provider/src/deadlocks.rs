@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use crate::rows::Value;
 use culprit_model::{
     Coverage, GrammarProfile, MeasurementScope, Result, plan::deadlock::DeadlockReport,
     wait_resources::ObservedWaitResource, workload::StatementOrigin,
@@ -12,7 +13,6 @@ use culprit_mysql_knowledge::lock_capture::{
     CONVERT_TZ_UTC_SQL, CUTOFF_SQL, LAST_STATEMENTS_SQLS, METADATA_INSTRUMENT_SQL, VERSION_SQL, cutoff_seconds,
     direct_blockers, metadata_instrument_off, needs_process_privilege, only_the_latest,
 };
-use mysql_async::Value;
 
 use crate::native_plan::deadlocks::{local_time, parse_at};
 use crate::rows::{query, query_one, query_with};
@@ -148,7 +148,7 @@ mod tests {
         for reply in [
             Err(culprit_model::Error::invalid("native status is unavailable")),
             Ok(vec![]),
-            Ok(vec![Rec::from_values(vec![("Status", Value::NULL)])]),
+            Ok(vec![Rec::from_values(vec![("Status", Value::Null)])]),
             Ok(vec![Rec::from_values(vec![("Status", Value::from(" "))])]),
         ] {
             let mut io = Read::with(vec![reply]);

@@ -1,6 +1,19 @@
 //! Standard policy resolves the selected native declarations into the existing fleet, without source work.
+
 use super::*;
 use crate::collector::fleet::{FleetBackend, FleetCaptureOutcome, FleetSourceAdmission, minimum_collection_slot};
+use culprit_model::{
+    error::Result,
+    error_detail::{CollectionStop, DeliveryProblem},
+    plan::digest,
+};
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, MonitoringEnrollmentSummary, MonitoringGap, MonitoringGapReason,
+    MonitoringScheduleSummary, SourcePartition, SourceWorkState,
+    collector_fleet::{
+        ActivityPolicy, IntervalDiscoveryPage, IntervalDiscoveryRequest, MAX_TARGET_SCHEDULES, MonitoringPolicy,
+    },
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 const STANDARD_PERIOD_SECONDS: u32 = 300;
@@ -354,7 +367,7 @@ fn feasible_period(explicit: &[&FleetSchedule], candidates: &[Candidate]) -> Res
     let period = (seconds * CAPACITY_UNITS).div_ceil(available).max(u64::from(STANDARD_PERIOD_SECONDS));
     Ok((period <= u64::from(MAX_STANDARD_PERIOD_SECONDS)).then_some(period as u32))
 }
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::error::Error {
     DeliveryProblem::InvalidContract.error()
 }
 
@@ -391,7 +404,7 @@ impl FleetBackend<BuiltinCaptureFiles> for EnrolledBackend<'_> {
         // Only an actually enrolled exact key retains this caller ceiling. No explicit/foreign schedule inherits it.
         Ok(self.followup_budgets.get(&key).cloned())
     }
-    fn qualification_component(&self, connection: &str) -> Result<Option<culprit_core::ComponentVersion>> {
+    fn qualification_component(&self, connection: &str) -> Result<Option<culprit_model::ComponentVersion>> {
         FleetBackend::qualification_component(self.workspace, connection)
     }
     fn verify_builtin_safety(&self, connection: &str, policy: &BuiltinRecipeSafety) -> Result<bool> {

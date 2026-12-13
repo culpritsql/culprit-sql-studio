@@ -1,6 +1,9 @@
 //! An owned, nonce-qualified server only. Fixture writers are separate from the read-only observer.
+
 use super::*;
+use culprit_model::ActivityScopeBasis;
 use culprit_pgwire_host::{NativeRead, ReadSession};
+use culprit_protocol::CollectionBudget;
 use culprit_protocol::connection::ConnectionSpec;
 use inspection::quote_ident;
 
@@ -300,7 +303,7 @@ impl Fixture {
         .unwrap();
         assert_eq!(blocking.waiting, 1);
         assert_eq!(blocking.chains[0].head, owner_pid.to_string());
-        assert_eq!(blocking.chains[0].head_kind, culprit_core::HeadKind::IdleInTransaction);
+        assert_eq!(blocking.chains[0].head_kind, culprit_protocol::blocking::HeadKind::IdleInTransaction);
         let after = inspection::metadata::read(observer, "127.0.0.1", self.specification.port.unwrap()).await.unwrap();
         assert!(before.same_source(&after));
         let shutdown = observer.inner.close().await;

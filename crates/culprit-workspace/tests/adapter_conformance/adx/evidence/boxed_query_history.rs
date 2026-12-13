@@ -1,5 +1,7 @@
 //! Both destinations replay the original logical namespace and the independently acquired native owner.
+
 use super::*;
+use culprit_protocol::SourcePartition;
 use std::sync::atomic::Ordering;
 const FAMILIES: [EvidenceFamily; 3] =
     [EvidenceFamily::QueryRuntime, EvidenceFamily::QueryDefinitions, EvidenceFamily::PlanDefinitions];
@@ -24,7 +26,7 @@ async fn boxed_history_retains_completed_owner_original_ids_and_observed_members
     assert!(!history.population_catalog.as_ref().unwrap().has_complete_membership());
     assert!(matches!(
         history.population_catalog.as_ref().unwrap().membership,
-        culprit_core::RuntimePopulationMembership::ObservedWindow { .. }
+        culprit_model::workload::RuntimePopulationMembership::ObservedWindow { .. }
     ));
     let native = capture
         .records()

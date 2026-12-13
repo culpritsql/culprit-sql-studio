@@ -1,5 +1,7 @@
 use super::*;
+use culprit_model::{error::Result, identity::SharedResourceKind};
 use culprit_mssql_provider::native_test_support::OwnedSourceFixture;
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
 #[tokio::test]
 #[ignore = "requires the nonce-owned loopback SQL Server fixture; read-only source lifecycle, not cost qualification"]
 async fn production_memory_source_accepts_the_native_boxed_owner_and_finishes_its_original_capture() {

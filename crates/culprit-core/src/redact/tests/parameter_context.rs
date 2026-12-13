@@ -1,10 +1,10 @@
 use crate::SnapshotDraft;
-use crate::plan_facts::{
+use culprit_model::plan::facts::{
     PlanParameter, PlanParameterComparison as Comparison, PlanParameterContext, PlanParameterValueState as State,
 };
 use culprit_plans::redact::redact_native_in;
 
-fn with_parameter(name: &str, data_type: &str) -> crate::Plan {
+fn with_parameter(name: &str, data_type: &str) -> culprit_portable_roster::BuiltinPlan {
     let snapshot: SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     let mut plan = snapshot.queries().iter().find_map(|query| query.plan.clone()).unwrap();
@@ -27,7 +27,7 @@ fn with_parameter(name: &str, data_type: &str) -> crate::Plan {
 #[test]
 fn parameter_context_requires_one_declared_parameter_before_retaining_a_comparison() {
     let roster = culprit_portable_roster::builtin_roster();
-    let policy = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).plan_policy();
+    let policy = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).plan_policy();
     for name in ["private_untrusted_name", "@@global", "@3bad", "@customer"] {
         let mut context = with_parameter(name, "int").facts().parameter_context.clone().unwrap();
         culprit_plans::redact::redact_parameter_context(&mut context, policy);
@@ -83,8 +83,9 @@ fn typed_parameter_types_remove_every_supported_database_qualifier_without_losin
 
 #[test]
 fn native_xml_and_typed_parameter_context_share_one_qualified_type_privacy_policy() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    let mssql_plan_policy = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).plan_policy();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let mssql_plan_policy =
+        crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).plan_policy();
     for (data_type, expected) in TYPES {
         let xml = format!(
             r#"<ColumnReference Column="@customer" ParameterDataType='{data_type}' ParameterCompiledValue="(4)" ParameterRuntimeValue="(5)"/>"#
@@ -102,7 +103,8 @@ fn native_xml_and_typed_parameter_context_share_one_qualified_type_privacy_polic
 #[test]
 fn unresolved_private_type_syntax_is_explicitly_withheld_in_both_formats() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mssql_plan_policy = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).plan_policy();
+    let mssql_plan_policy =
+        crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).plan_policy();
     let mut types = [
         "private_database_canary..CustomerType",
         "[private_database_canary.dbo.CustomerType",
@@ -133,13 +135,13 @@ fn unresolved_private_type_syntax_is_explicitly_withheld_in_both_formats() {
     }
 }
 
-fn sanitize_rejected_parameter(plan: &mut crate::Plan, roster: &crate::Roster) {
+fn sanitize_rejected_parameter(plan: &mut culprit_portable_roster::BuiltinPlan, roster: &culprit_model::Roster) {
     assert!(matches!(
         crate::engines::PlanView::resolve(plan, roster),
-        Err(crate::engines::EngineRefusal::InvalidSource)
+        Err(culprit_model::EngineRefusal::InvalidSource)
     ));
     // A malformed name cannot enter an admitted plan. The redaction leaf must still withhold it.
-    let policy = crate::test_support::engine(roster, &crate::engine_ids::MSSQL).plan_policy();
+    let policy = crate::test_support::engine(roster, &culprit_portable_roster::engine_ids::MSSQL).plan_policy();
     let context = plan.facts_mut().parameter_context.as_mut().unwrap();
     culprit_plans::redact::redact_parameter_context(context, policy);
 }

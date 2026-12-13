@@ -2,7 +2,6 @@ use super::{
     CollectionDescription, ProviderIncident, ReplicationIncident, StorageWaitObservation, TelemetryRecord,
     TerminationReason, YsqlStorageWaitEvidence,
 };
-use crate::telemetry::DiagnosticLifecycle;
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
@@ -11,6 +10,7 @@ use culprit_mysql_knowledge::{
     incidents::{self as mysql_incidents, GaleraFailure, GroupMemberFailure},
     thread_pool,
 };
+use culprit_protocol::DiagnosticLifecycle;
 /// Additional operator guidance warranted by a verified original row.
 pub struct OriginalIncidentDetail {
     pub explanation: Message,

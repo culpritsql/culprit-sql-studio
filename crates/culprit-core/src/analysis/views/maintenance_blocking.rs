@@ -1,6 +1,9 @@
 //! Compose two existing explanations without treating a later native graph as historical lock ownership.
+
 use crate::{MaintenanceBlockingReport, maintenance_blocking_report::maintenance_blocking_focus, telemetry::*};
 use culprit_model::{Result, locate_error, t};
+use culprit_model::{error_detail::CollectionStop, identity::FocusedRequestBinding};
+use culprit_protocol::DiagnosticEvidenceRef;
 
 /// Storage authentication stays with the reader. The optional receipt must identify the exact retained point.
 pub struct MaintenanceProgressEvidence<'a> {
@@ -13,7 +16,7 @@ pub struct MaintenanceProgressEvidence<'a> {
 pub fn explain(
     progress: MaintenanceProgressEvidence<'_>,
     blocking: &ActivityFrameEvidence<'_>,
-    roster: &crate::Roster,
+    roster: &culprit_model::Roster,
 ) -> Result<MaintenanceBlockingReport> {
     let focus = maintenance_blocking_focus(progress.source, blocking.source())?;
     validate_progress(&progress)?;
@@ -71,7 +74,7 @@ fn validate_progress(progress: &MaintenanceProgressEvidence<'_>) -> Result<()> {
     }
 }
 
-fn invalid() -> crate::Error {
+fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
 }
 

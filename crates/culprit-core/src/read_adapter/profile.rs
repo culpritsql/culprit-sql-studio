@@ -1,5 +1,9 @@
 //! An approved profile is checked inside an existing held reader; this guard owns no native work.
-use crate::{Result, telemetry::*};
+
+use crate::telemetry::*;
+use culprit_model::error::Result;
+use culprit_model::error_detail::CollectionStop;
+use culprit_protocol::{NativeReadContext, SourceShutdown, TelemetryStream};
 use culprit_read::{NativeProfileApproval, NativeProfileGuard};
 use std::sync::Arc;
 
@@ -114,6 +118,6 @@ impl<S: TelemetrySource> TelemetrySource for GuardedTelemetrySource<S> {
         self.inner.close().await
     }
 }
-fn changed() -> crate::Error {
+fn changed() -> culprit_model::error::Error {
     CollectionStop::SourceChanged.error()
 }

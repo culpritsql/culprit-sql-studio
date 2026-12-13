@@ -1,9 +1,9 @@
 use super::*;
 use crate::reports::fixtures::ReportFixture;
-use culprit_core::{
-    MeasurementScope, Metric, PerformanceCounterAvailability, PerformanceCounterEntry, PerformanceCounterReport,
-    ResetMarker, SourceState, telemetry::*,
-};
+use culprit_core::{PerformanceCounterAvailability, PerformanceCounterEntry, PerformanceCounterReport, telemetry::*};
+use culprit_model::native_counters::{CounterNature, CounterUnit};
+use culprit_model::{MeasurementScope, Metric, coverage::SourceState, time::ResetMarker};
+use culprit_protocol::{NativeReadContext, ObservationReadContext, SourcePartition};
 
 fn saved_report() -> Report {
     let mut report: Report = serde_json::from_str(include_str!(concat!(
@@ -78,7 +78,7 @@ fn compact_output_keeps_counts_and_exact_display_text_without_native_labels_or_r
     report.put_native_fixture(culprit_core::NativeDetail::PerformanceCounters(Vec::new()));
     report.snapshot.record_unavailable_evidence(
         culprit_core::source_id::PERFORMANCE_COUNTERS,
-        culprit_core::message!("view.performance_counters.invalid"),
+        culprit_model::message!("view.performance_counters.invalid"),
     );
     let mut response = json!({});
     attach(&mut response, &report);
@@ -92,7 +92,7 @@ fn saved_counter_collection_keeps_independent_qualifications_and_withdrawn_selec
     let mut selected = report.sections.performance_counters().unwrap_or_default()[0].clone();
     selected.population = culprit_core::PerformanceCounterPopulation::SelectedDatabase;
     selected.source_state = Some(SourceState::Unavailable);
-    selected.summary = culprit_core::t!("view.performance_counters.sharing_withheld");
+    selected.summary = culprit_model::t!("view.performance_counters.sharing_withheld");
     selected.source_reason = Some(selected.summary.clone());
     selected.native_observations = None;
     selected.native_counter_rows = None;
@@ -127,8 +127,8 @@ fn selected_report_read_bounds_survive_compact_projection_without_native_owner_p
     counters.native_database_id = Some("7".into());
     counters.context = Some(ObservationReadContext::Native {
         context: Box::new(NativeReadContext {
-            target: culprit_core::DatabaseIdentity::server(
-                culprit_core::engine_ids::MSSQL,
+            target: culprit_model::identity::DatabaseIdentity::server(
+                culprit_portable_roster::engine_ids::MSSQL,
                 "original-database",
                 "private-native-host",
                 1433,
@@ -168,8 +168,8 @@ fn compact_common_counters_include_the_canonical_fraction_without_raw_native_lab
             coverage,
             &rows,
             true,
-            culprit_core::EngineAccess::admitted(
-                culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+            culprit_model::engine_access::EngineAccess::admitted(
+                culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
             ),
         )
         .unwrap();

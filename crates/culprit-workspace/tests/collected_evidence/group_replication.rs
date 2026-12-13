@@ -1,4 +1,6 @@
 use super::fixture::Fixture;
+use culprit_model::CaptureIdentity;
+use culprit_protocol::SourcePartition;
 
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;

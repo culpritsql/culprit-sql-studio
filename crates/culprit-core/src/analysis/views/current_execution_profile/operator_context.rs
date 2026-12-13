@@ -1,10 +1,11 @@
 //! Render one typed operator/task context. Endpoints are independent; no active-operator or skew detector.
 use super::{
-    CurrentExecutionProfileReport, DefinitionPayload, ExecutionTaskWaitKind, ParallelOperatorContextGap,
-    ParallelOperatorObservation, digits,
+    CurrentExecutionProfileReport, ExecutionTaskWaitKind, ParallelOperatorContextGap, ParallelOperatorObservation,
+    digits,
 };
-use crate::i18n::Message;
 use culprit_model::format;
+use culprit_model::i18n::Message;
+use culprit_model::plan::DefinitionPayload;
 use culprit_model::{
     i18n::{MessageValue, ReportText},
     message,
@@ -49,7 +50,7 @@ fn append_observations(report: &CurrentExecutionProfileReport) -> (BTreeSet<Exec
             if !already_named.contains(&observation.node_id)
                 && let Some(object) = &observation.operator.object
             {
-                messages.push(crate::message!(
+                messages.push(culprit_model::message!(
                     "view.execution_profile.operator",
                     node = digits(observation.node_id),
                     operator = format::escaped_preview(&observation.operator.native_operator, 256).text,
@@ -80,8 +81,8 @@ fn append_actions(report: &mut CurrentExecutionProfileReport, kinds: BTreeSet<Ex
 }
 
 fn append_point(observation: &ParallelOperatorObservation, key: &'static str, messages: &mut Vec<Message>) {
-    use crate::i18n::MessageValue;
-    messages.push(crate::message!(
+    use culprit_model::i18n::MessageValue;
+    messages.push(culprit_model::message!(
         "view.execution_profile.operator_context.point",
         node = digits(observation.node_id),
         thread = digits(observation.thread_id),
@@ -91,7 +92,7 @@ fn append_point(observation: &ParallelOperatorObservation, key: &'static str, me
         task_at = MessageValue::Timestamp(observation.task_observed_at.as_str().to_string())
     ));
     if let Some(reads) = &observation.physical_reads {
-        messages.push(crate::message!(
+        messages.push(culprit_model::message!(
             "view.execution_profile.operator_context.reads",
             node = digits(observation.node_id),
             thread = digits(observation.thread_id),
@@ -99,7 +100,7 @@ fn append_point(observation: &ParallelOperatorObservation, key: &'static str, me
         ));
     }
     if observation.read_more_than_returned() {
-        messages.push(crate::message!(
+        messages.push(culprit_model::message!(
             "view.execution_profile.operator_context.read_output",
             node = digits(observation.node_id),
             thread = digits(observation.thread_id),
@@ -112,7 +113,7 @@ fn append_point(observation: &ParallelOperatorObservation, key: &'static str, me
 fn append_predicate(observation: &ParallelOperatorObservation, messages: &mut Vec<Message>) {
     for payload in [&observation.operator.predicate, &observation.operator.seek_predicate] {
         if let DefinitionPayload::Available { text, .. } = payload {
-            messages.push(crate::message!(
+            messages.push(culprit_model::message!(
                 "view.execution_profile.operator_context.predicate",
                 node = digits(observation.node_id),
                 predicate = format::escaped_preview(text, 256).text

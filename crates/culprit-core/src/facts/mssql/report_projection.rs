@@ -1,19 +1,19 @@
 //! Attach the owner's interpretation to the concrete native read.
-use super::{
-    BlockingRequestState, CollectionStop, MssqlCurrentRequestPlan, MssqlFact, ReadableSecondaryRecoveryAnswer,
-    ReadableSecondaryRecoveryReport,
-};
+use super::{MssqlCurrentRequestPlan, MssqlFact, ReadableSecondaryRecoveryAnswer, ReadableSecondaryRecoveryReport};
 use culprit_model::i18n::ReportText;
+use culprit_model::{error_detail::CollectionStop, identity::BlockingRequestState};
 
 pub(crate) trait MssqlReportFact {
     fn native_failure_descriptor(&self)
     -> Option<crate::analysis::views::native_failures::NativeFailureDescriptor<'_>>;
-    fn request_work_entry(&self) -> culprit_model::Result<crate::CurrentRequestWorkEntry>;
+    fn request_work_entry(
+        &self,
+    ) -> culprit_model::Result<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry>;
     fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)>;
     fn cleanup_observation(&self) -> Option<crate::facts::CleanupObservation<'_>>;
     fn commit_observation(&self, original: crate::CommitPipelineOriginal) -> Option<crate::CommitPipelineFact>;
     fn commit_context_summary(&self) -> Option<ReportText>;
-    fn log_file_reset(&self) -> Option<&crate::ResetMarker>;
+    fn log_file_reset(&self) -> Option<&culprit_model::time::ResetMarker>;
     fn secondary_recovery_context(
         &self,
         answer: &ReadableSecondaryRecoveryAnswer,
@@ -48,7 +48,9 @@ impl MssqlReportFact for MssqlFact {
         })
     }
 
-    fn request_work_entry(&self) -> culprit_model::Result<crate::CurrentRequestWorkEntry> {
+    fn request_work_entry(
+        &self,
+    ) -> culprit_model::Result<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry> {
         use crate::analysis::current_request_work::build_entry;
         use culprit_model::{Error, locate_error, t};
         use culprit_mssql::request_work::{self as request_work, PlanReading, RequestWorkReader};
@@ -143,7 +145,7 @@ impl MssqlReportFact for MssqlFact {
         Some(context.summary())
     }
 
-    fn log_file_reset(&self) -> Option<&crate::ResetMarker> {
+    fn log_file_reset(&self) -> Option<&culprit_model::time::ResetMarker> {
         match self {
             Self::FileIo(file) if culprit_mssql::commit_evidence::is_log_io(file.kind) => Some(&file.reset),
             _ => None,

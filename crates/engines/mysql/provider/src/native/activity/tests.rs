@@ -202,7 +202,7 @@ fn internal_and_unknown_native_thread_classes_are_retained_without_becoming_clie
 
 #[test]
 fn null_default_schema_or_native_class_remains_unknown_and_does_not_borrow_the_request_schema() {
-    let row = row_with(1, "Query", true, &[("db", Value::NULL), ("thread_name", Value::NULL)]);
+    let row = row_with(1, "Query", true, &[("db", Value::Null), ("thread_name", Value::Null)]);
     let point = decode_point(&row, "shop");
     assert_eq!(point.database.as_deref(), Some("shop"));
     let native = &point.session;
@@ -213,7 +213,7 @@ fn null_default_schema_or_native_class_remains_unknown_and_does_not_borrow_the_r
 
 #[tokio::test]
 async fn selected_default_schema_frame_refuses_a_foreign_or_null_native_default_without_extra_reads() {
-    for db in [Value::from("foreign"), Value::NULL] {
+    for db in [Value::from("foreign"), Value::Null] {
         let mut reader = Read::with(vec![Ok(consumers(true)), Ok(vec![row_with(1, "Query", true, &[("db", db)])])]);
         let error = observe(&mut reader, &metadata(), &CollectionBudget::default()).await.err().unwrap();
         assert_eq!(error.detail, Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::SourceChanged)));

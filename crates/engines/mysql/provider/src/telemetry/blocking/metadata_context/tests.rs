@@ -11,9 +11,9 @@ use culprit_protocol::activity::ActivityFrame;
 
 fn payload(row: Rec, sql: Option<&str>) -> Rec {
     row.with_fields(&[
-        ("info", Value::NULL),
-        ("sql_text", sql.map(Value::from).unwrap_or(Value::NULL)),
-        ("sql_text_bytes", sql.map(|text| Value::UInt(text.len() as u64)).unwrap_or(Value::NULL)),
+        ("info", Value::Null),
+        ("sql_text", sql.map(Value::from).unwrap_or(Value::Null)),
+        ("sql_text_bytes", sql.map(|text| Value::UInt(text.len() as u64)).unwrap_or(Value::Null)),
     ])
 }
 fn gate(at: &str) -> Rec {
@@ -175,7 +175,7 @@ fn damage_custody_fixture(reader: &mut Reader<Read>, defect: &str) {
         "event" => {
             for index in [8, 12] {
                 let row = reader.io.replies[index].as_mut().unwrap()[2].with_fields(&[]);
-                reader.io.replies[index].as_mut().unwrap()[2] = row.with_fields(&[("owner_event_id", Value::NULL)]);
+                reader.io.replies[index].as_mut().unwrap()[2] = row.with_fields(&[("owner_event_id", Value::Null)]);
             }
         }
         "ticket" => {

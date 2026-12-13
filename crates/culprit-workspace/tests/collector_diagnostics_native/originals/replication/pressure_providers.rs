@@ -1,4 +1,11 @@
 use super::*;
+use culprit_model::{
+    MeasurementScope, NativeActivityIdentity,
+    identity::NativeIdentity,
+    native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+    replication::NativeReplicationSample,
+};
+use culprit_protocol::DiagnosticLifecycle;
 use culprit_workspace::capture_fixtures::galera::GaleraCase;
 use culprit_workspace::capture_fixtures::galera::galera_evidence;
 use culprit_workspace::capture_fixtures::group_replication::GroupReplicationCase;
@@ -70,7 +77,7 @@ pub(super) fn group(index: u32, queue: u64) -> Frame {
 fn postgres(index: u32, retained: u64, slot: bool) -> Frame {
     let (relation, native_id, counter) =
         if slot { ("pg_replication_slots", "consumer", "kept") } else { ("pg_stat_replication", "74", "behind") };
-    let source = source(culprit_core::engine_ids::POSTGRES, "postgres-replication", relation, index * 2, 1);
+    let source = source(culprit_portable_roster::engine_ids::POSTGRES, "postgres-replication", relation, index * 2, 1);
     let (at, _) = timestamps(index);
     let generation = "2020-01-01T11:00:00Z";
     let values = [

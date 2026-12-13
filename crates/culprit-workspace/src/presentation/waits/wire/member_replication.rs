@@ -146,7 +146,8 @@ mod tests {
     use culprit_model::disclosure::SqlDisclosure;
 
     fn redacted_policy() -> SqlDisclosure {
-        let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MYSQL).unwrap();
+        let engine =
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MYSQL).unwrap();
         SqlDisclosure::redacted(engine)
     }
 
@@ -178,7 +179,7 @@ mod tests {
             if case == GaleraCase::Queued {
                 assert_eq!(
                     value["entries"][0]["groups"][1]["fields"][0]["value"],
-                    culprit_core::format::digits("9007199254740993".into())
+                    culprit_model::format::digits("9007199254740993".into())
                 );
             }
             if case == GaleraCase::NativeNulls {
@@ -199,7 +200,7 @@ mod tests {
     #[test]
     fn unavailable_original_does_not_regain_clock_identity_or_zero_count_in_compact_output() {
         let report =
-            culprit_core::analysis::galera::unavailable(&culprit_core::message!("view.galera.sharing_withheld"));
+            culprit_core::analysis::galera::unavailable(&culprit_model::message!("view.galera.sharing_withheld"));
         let value = value(report.public_view(), redacted_policy());
         assert!(value["original_read_bounds"].is_null());
         assert!(value["native_rows"].is_null());

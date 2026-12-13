@@ -1,24 +1,33 @@
 use super::super::activity_frame::tests as frames;
 use super::{
     ActivityBlockingFocusResult, ActivityEvidence, ActivityFrameEvidence, ActivityObservation, ActivityRequestFocus,
-    ActivityScopeBasis, ActivitySnapshotDescription, BlockingClosureDescription, BlockingClosureStatus,
-    BlockingRequestState, CollectionDescription, FocusedRequestBinding, FocusedRequestMembership, MAX_BLOCKING_DEPTH,
-    MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS, SourcePartition,
+    ActivityScopeBasis, ActivitySnapshotDescription, CollectionDescription, FocusedRequestBinding,
+    FocusedRequestMembership, SourcePartition,
 };
-use crate::MeasurementScope;
+use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::{
-    ActivityBlockingStatus, ActivityCaptureHeader, ActivityCondition, ActivityCounters, ActivityFrameRow,
-    ActivityPolicy, ActivityPopulation, ActivityWait, CollectionRequest, CollectionSelection,
-    DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticActivityRow, DiagnosticAnalysisStatus, DiagnosticCheckpoint,
-    DiagnosticEpisode, DiagnosticFocus, DiagnosticLifecycle, DiagnosticScope, DiagnosticSignal, ExportedRecord,
-    SourceObservation, TransactionWaitOwner, analyze_diagnostic_blocking, digest, observe_diagnostic_activity,
+    ActivityCaptureHeader, ActivityFrameRow, ActivityWait, CollectionRequest, CollectionSelection,
+    DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticActivityRow, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocus,
+    DiagnosticScope, DiagnosticSignal, ExportedRecord, SourceObservation, analyze_diagnostic_blocking,
+    observe_diagnostic_activity,
 };
-use crate::telemetry::{ActivityWaitOwner, DiagnosticFocusPlan};
+use culprit_model::MeasurementScope;
+use culprit_model::identity::BlockingRequestState;
+use culprit_model::plan::digest;
 use culprit_model::{
     CaptureIdentity, CaptureRevision, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity,
     StateSourceCoverage,
 };
+use culprit_protocol::ActivityWaitOwner;
+use culprit_protocol::{
+    ActivityBlockingStatus, ActivityCondition, ActivityPopulation, DiagnosticAnalysisStatus, DiagnosticLifecycle,
+    TransactionWaitOwner, activity::ActivityCounters, collector_fleet::ActivityPolicy,
+};
 use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticEvidenceRef};
+use culprit_protocol::{
+    MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS,
+    activity::{BlockingClosureDescription, BlockingClosureStatus, MAX_BLOCKING_DEPTH},
+};
 
 mod maintenance;
 
@@ -38,7 +47,7 @@ pub(crate) fn fixture(
     });
     let partition = SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
-            engine: crate::engine_ids::MSSQL,
+            engine: culprit_portable_roster::engine_ids::MSSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("native-lineage"),
             native: NativeIdentity::new("native-member"),

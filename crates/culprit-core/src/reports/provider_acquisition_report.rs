@@ -1,24 +1,22 @@
 //! Current normal acquisition metadata is distinct from captured historical sources and native authority.
-use crate::{Error, ProviderAcquisitionSummary, ServerInfo};
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_model::reports::provider_acquisition::{
-    OriginalProbeResult, ProbeOutcome, ProviderReaderExplanation, ReadWorkExplanation,
-};
+use crate::ProviderAcquisitionSummary;
+use culprit_model::reports::provider_acquisition::{ProbeOutcome, ProviderReaderExplanation};
+use culprit_model::{ServerInfo, error::Error};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum RecordedProviderAcquisition {
     Available { summary: Box<ProviderAcquisitionSummary> },
-    Unavailable { reason: crate::i18n::Message },
+    Unavailable { reason: culprit_model::i18n::Message },
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum ProviderAcquisitionReport {
     Available {
         evidence: Box<ProviderAcquisitionSummary>,
@@ -44,7 +42,7 @@ pub struct ObservedProbeAttempt {
 #[derive(Serialize, TS, Clone, Debug)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum ObservedScanAttempt {
     Complete { report: Box<crate::Report> },
     Failed { error: Error, acquisition: ProviderAcquisitionReport },
@@ -53,7 +51,7 @@ pub enum ObservedScanAttempt {
 }
 
 impl ObservedProbeAttempt {
-    pub fn require_connected(&self) -> crate::Result<&ServerInfo> {
+    pub fn require_connected(&self) -> culprit_model::error::Result<&ServerInfo> {
         match &self.outcome {
             ProbeOutcome::Connected { server } => Ok(server),
             ProbeOutcome::Failed { error } | ProbeOutcome::FinalizationFailed { error, .. } => Err(error.clone()),

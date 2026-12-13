@@ -1,7 +1,7 @@
 //! Bounded, escaped text from a member report's owner-selected public fields.
 use super::{SourceQualification, Summary, append_remaining_limitations, native_work_summary, statement};
 use culprit_check_kit::replication::{MemberReportSurface, MemberReportView};
-use culprit_core::t;
+use culprit_model::t;
 
 pub fn member_replication(report: MemberReportView<'_>) -> String {
     let mut text = native_work_summary(

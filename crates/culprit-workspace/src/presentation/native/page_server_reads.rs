@@ -1,6 +1,8 @@
 //! A bounded human view of the same admitted report; identifiers remain historical and SQL stays unavailable.
+
 use super::*;
 use culprit_core::page_server_read_report::{PageServerReadEntryIdentity, PageServerReadReport};
+use culprit_model::{format, t};
 
 pub fn page_server_reads(report: &PageServerReadReport) -> String {
     let mut text = native_work_summary(

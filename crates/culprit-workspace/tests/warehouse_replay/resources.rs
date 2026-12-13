@@ -1,5 +1,14 @@
 use super::*;
 use culprit_core::evidence::ObjectRecoveryReader;
+use culprit_model::{
+    error::{ErrorDetail, Result},
+    error_detail::{CollectionStop, DeliveryProblem},
+    key, t,
+};
+use culprit_protocol::{
+    CollectionTarget, DiagnosticCaptureRef, PublishedResourceCoverage, PublishedResourceGap, PublishedResourcePosition,
+    PublishedResourceRequest, PublishedResourceTime, TelemetryStream,
+};
 
 use culprit_core::{telemetry::*, *};
 use culprit_evidence::analytical::ProjectionCatalog;
@@ -613,7 +622,7 @@ async fn friendly_name_refuses_distinct_routes_incomplete_originals_and_complete
     let name = source.target.database().unwrap().database.clone();
     let mut foreign = source.clone();
     let CollectionTarget::Database(database) = &mut foreign.target else { panic!() };
-    let culprit_core::DatabaseLocation::Server { host, .. } = &mut database.location else { panic!() };
+    let culprit_model::identity::DatabaseLocation::Server { host, .. } = &mut database.location else { panic!() };
     *host = "different-original-endpoint.invalid".into();
     let ambiguous = named_archive(vec![(source.clone(), vec![]), (foreign, vec![])]).await;
     let result = ambiguous

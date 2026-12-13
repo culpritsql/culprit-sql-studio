@@ -1,18 +1,25 @@
-use crate::EngineId;
 use crate::engines::mssql_statement_keywords;
-use crate::sql::*;
 use crate::test_support::engine as fixture_engine;
+use culprit_model::EngineId;
 use culprit_model::error_detail::StatementProblem;
 use culprit_model::sql::{
     ProseSource, fingerprint::fingerprint_for_grammar, redact_prose_for_grammar, redact_sql_for_grammar,
+};
+use culprit_model::sql::{
+    TablePreviewOptions, check_for_grammar, creates_index_for_grammar, creates_unfiltered_index_for_grammar,
+    cte_write_target_for_grammar, extract_call_site, has_limit_for_grammar, isolated_counter_update_for_grammar,
+    lexer::{LexError, block_comments_in_prefix_for_grammar, clean_identifier, unquote_identifier},
+    limit_count_for_grammar, maintenance_statement_for_grammar, offset_count_for_grammar,
+    read_only_statement_for_grammar, reads_only_for_grammar, same_predicate, single_statement_for_grammar,
+    statement_spans, table_aliases_for_grammar, table_preview_sql_for_grammar, tables_in_for_grammar,
 };
 
 #[test]
 fn lexical_limits_are_in_bytes_and_apply_before_any_mode_yields_a_token() {
     use culprit_model::sql::lexer::{MAX_SQL_BYTES, lex_with_spans, readings_for_grammar};
 
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
-    let engine = fixture_engine(&roster, &crate::engine_ids::POSTGRES);
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
+    let engine = fixture_engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES);
     let grammar = engine.grammar();
     let prefix = "SELECT '界'";
     let mut statement = format!("{prefix}{}", " ".repeat(MAX_SQL_BYTES - prefix.len()));
@@ -34,10 +41,10 @@ fn lexical_limits_are_in_bytes_and_apply_before_any_mode_yields_a_token() {
 
 #[test]
 fn statement_problem_facts_do_not_depend_on_the_language() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
-    let postgres = fixture_engine(&roster, &crate::engine_ids::POSTGRES);
-    for language in crate::i18n::languages() {
-        crate::i18n::scope(&language.code, || {
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
+    let postgres = fixture_engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES);
+    for language in culprit_model::i18n::languages() {
+        culprit_model::i18n::scope(&language.code, || {
             let unclosed = check_for_grammar("SELECT 'unfinished", postgres);
             assert_eq!(unclosed.problem_kind, Some(StatementProblem::Lexical(LexError::UnclosedQuote)));
             assert!(unclosed.problem_kind.unwrap().is_unclosed());
@@ -54,9 +61,12 @@ fn statement_problem_facts_do_not_depend_on_the_language() {
 #[test]
 fn foreign_key_coverage_cannot_come_from_a_filtered_or_mixed_script() {
     let roster = culprit_portable_roster::builtin_roster();
-    for engine in
-        [crate::engine_ids::MSSQL, crate::engine_ids::POSTGRES, crate::engine_ids::MYSQL, crate::engine_ids::SQLITE]
-    {
+    for engine in [
+        culprit_portable_roster::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::POSTGRES,
+        culprit_portable_roster::engine_ids::MYSQL,
+        culprit_portable_roster::engine_ids::SQLITE,
+    ] {
         for sql in [
             "CREATE INDEX ix_orders ON shop.orders (state)",
             "/* WHERE state = 1 */ CREATE INDEX ix_orders ON shop.orders (state)",
@@ -83,15 +93,15 @@ fn foreign_key_coverage_cannot_come_from_a_filtered_or_mixed_script() {
     }
     assert!(creates_unfiltered_index_for_grammar(
         "CREATE INDEX [where] ON [shop].[orders] ([where])",
-        fixture_engine(&roster, &crate::engine_ids::MSSQL).grammar()
+        fixture_engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar()
     ));
     assert!(creates_unfiltered_index_for_grammar(
         "CREATE INDEX \"where\" ON shop.orders (\"where\")",
-        fixture_engine(&roster, &crate::engine_ids::POSTGRES).grammar()
+        fixture_engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).grammar()
     ));
     assert!(creates_unfiltered_index_for_grammar(
         "CREATE INDEX `where` ON shop.orders (`where`)",
-        fixture_engine(&roster, &crate::engine_ids::MYSQL).grammar()
+        fixture_engine(&roster, &culprit_portable_roster::engine_ids::MYSQL).grammar()
     ));
 }
 
@@ -121,14 +131,14 @@ fn literal_offsets_do_not_accept_expressions_identifiers_or_nested_queries() {
     assert_eq!(
         offset_count_for_grammar(
             "SELECT * FROM t LIMIT 12000,20",
-            fixture_engine(&roster, &crate::engine_ids::MYSQL).grammar()
+            fixture_engine(&roster, &culprit_portable_roster::engine_ids::MYSQL).grammar()
         ),
         Some(12000.0)
     );
     assert_eq!(
         offset_count_for_grammar(
             "SELECT * FROM t LIMIT 12000,20",
-            fixture_engine(&roster, &crate::engine_ids::SQLITE).grammar()
+            fixture_engine(&roster, &culprit_portable_roster::engine_ids::SQLITE).grammar()
         ),
         Some(12000.0)
     );
@@ -137,7 +147,7 @@ fn literal_offsets_do_not_accept_expressions_identifiers_or_nested_queries() {
 #[test]
 fn a_limit_says_its_count_where_the_text_writes_it() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mysql_grammar = fixture_engine(&roster, &crate::engine_ids::MYSQL).grammar();
+    let mysql_grammar = fixture_engine(&roster, &culprit_portable_roster::engine_ids::MYSQL).grammar();
     assert_eq!(
         limit_count_for_grammar("SELECT * FROM orders WHERE promo_code = 'X' LIMIT 50", mysql_grammar),
         Some(50.0)
@@ -146,7 +156,7 @@ fn a_limit_says_its_count_where_the_text_writes_it() {
     assert_eq!(
         limit_count_for_grammar(
             "select * from orders limit 50 offset 10",
-            fixture_engine(&roster, &crate::engine_ids::POSTGRES).grammar()
+            fixture_engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).grammar()
         ),
         Some(50.0)
     );
@@ -178,9 +188,13 @@ fn a_limit_says_its_count_where_the_text_writes_it() {
 
 #[test]
 fn a_cte_update_and_its_set_clause_are_one_statement() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let one = |text: &str| {
-        single_statement_for_grammar(text, fixture_engine(&roster, &crate::engine_ids::MSSQL).grammar()).is_ok()
+        single_statement_for_grammar(
+            text,
+            fixture_engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar(),
+        )
+        .is_ok()
     };
     // A queue claim: take rows other sessions aren't holding, mark them, return them.
     assert!(one("WITH due AS (SELECT TOP (50) id, next_attempt_at FROM q WITH (UPDLOCK, READPAST, ROWLOCK) \
@@ -198,9 +212,13 @@ fn a_cte_update_and_its_set_clause_are_one_statement() {
 
 #[test]
 fn a_tsql_if_and_its_body_are_one_statement() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let one = |text: &str| {
-        single_statement_for_grammar(text, fixture_engine(&roster, &crate::engine_ids::MSSQL).grammar()).is_ok()
+        single_statement_for_grammar(
+            text,
+            fixture_engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar(),
+        )
+        .is_ok()
     };
     assert!(one(
         "IF NOT EXISTS (SELECT 1 FROM sys.database_principals WHERE name = 'reader') CREATE USER [reader] FROM EXTERNAL PROVIDER;"
@@ -219,8 +237,8 @@ fn a_tsql_if_and_its_body_are_one_statement() {
 #[test]
 fn tables_a_statement_touches() {
     let roster = culprit_portable_roster::builtin_roster();
-    let postgres_grammar = fixture_engine(&roster, &crate::engine_ids::POSTGRES).grammar();
-    let mssql_grammar = fixture_engine(&roster, &crate::engine_ids::MSSQL).grammar();
+    let postgres_grammar = fixture_engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).grammar();
+    let mssql_grammar = fixture_engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar();
     assert_eq!(
         tables_in_for_grammar(
             "SELECT * FROM public.orders o JOIN customers c ON c.id = o.customer_id WHERE o.status = $1",
@@ -235,7 +253,7 @@ fn tables_a_statement_touches() {
     assert_eq!(
         tables_in_for_grammar(
             "INSERT INTO shop.events (a, b) SELECT a, b FROM `staging`.`events`",
-            fixture_engine(&roster, &crate::engine_ids::MYSQL).grammar()
+            fixture_engine(&roster, &culprit_portable_roster::engine_ids::MYSQL).grammar()
         ),
         vec!["shop.events", "staging.events"]
     );
@@ -260,8 +278,13 @@ fn tables_a_statement_touches() {
 fn relation_inspection_keeps_unambiguous_quoted_names() {
     let roster = culprit_portable_roster::builtin_roster();
     for (engine, sql, table, alias) in [
-        (crate::engine_ids::CLICKHOUSE, r#"SELECT * FROM "sample" AS "label""#, "sample", "label"),
-        (crate::engine_ids::POSTGRES, r#"SELECT * FROM "sample\name" AS "label\name""#, r"sample\name", r"label\name"),
+        (culprit_portable_roster::engine_ids::CLICKHOUSE, r#"SELECT * FROM "sample" AS "label""#, "sample", "label"),
+        (
+            culprit_portable_roster::engine_ids::POSTGRES,
+            r#"SELECT * FROM "sample\name" AS "label\name""#,
+            r"sample\name",
+            r"label\name",
+        ),
     ] {
         assert_eq!(tables_in_for_grammar(sql, fixture_engine(&roster, &engine).grammar()), [table]);
         assert_eq!(
@@ -273,8 +296,8 @@ fn relation_inspection_keeps_unambiguous_quoted_names() {
 
 #[test]
 fn relation_inspection_omits_escaped_table_components() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::CLICKHOUSE]).unwrap();
-    let clickhouse_grammar = fixture_engine(&roster, &crate::engine_ids::CLICKHOUSE).grammar();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::CLICKHOUSE]).unwrap();
+    let clickhouse_grammar = fixture_engine(&roster, &culprit_portable_roster::engine_ids::CLICKHOUSE).grammar();
     let queries = [
         r#"SELECT * FROM "sample\"name" AS label"#,
         r#"SELECT * FROM "sample\"schema".items AS label"#,
@@ -293,8 +316,8 @@ fn relation_inspection_omits_escaped_table_components() {
 
 #[test]
 fn relation_inspection_keeps_the_table_without_its_escaped_alias() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::CLICKHOUSE]).unwrap();
-    let clickhouse_grammar = fixture_engine(&roster, &crate::engine_ids::CLICKHOUSE).grammar();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::CLICKHOUSE]).unwrap();
+    let clickhouse_grammar = fixture_engine(&roster, &culprit_portable_roster::engine_ids::CLICKHOUSE).grammar();
     let queries = [
         r#"SELECT * FROM items AS "sample\"alias""#,
         r"SELECT * FROM items AS `sample\`alias`",
@@ -306,7 +329,11 @@ fn relation_inspection_keeps_the_table_without_its_escaped_alias() {
     assert_eq!(actual, std::array::from_fn(|_| (vec!["items".to_owned()], Vec::new())));
 }
 
-const ALL: [EngineId; 3] = [crate::engine_ids::MSSQL, crate::engine_ids::POSTGRES, crate::engine_ids::MYSQL];
+const ALL: [EngineId; 3] = [
+    culprit_portable_roster::engine_ids::MSSQL,
+    culprit_portable_roster::engine_ids::POSTGRES,
+    culprit_portable_roster::engine_ids::MYSQL,
+];
 
 #[test]
 fn one_statement_with_trailing_noise_is_fine() {
@@ -336,8 +363,8 @@ fn one_statement_with_trailing_noise_is_fine() {
 
 #[test]
 fn tsql_statements_without_semicolons_are_refused() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    let mssql = fixture_engine(&roster, &crate::engine_ids::MSSQL);
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let mssql = fixture_engine(&roster, &culprit_portable_roster::engine_ids::MSSQL);
     // SQL Server runs these as several statements: none may pass as one read.
     for text in [
         "SELECT 1 AS a COMMIT CREATE TABLE tempdb.dbo.x (a int)",
@@ -407,20 +434,23 @@ fn tsql_statements_without_semicolons_are_refused() {
 #[test]
 fn every_server_setting_must_agree() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mysql = fixture_engine(&roster, &crate::engine_ids::MYSQL);
+    let mysql = fixture_engine(&roster, &culprit_portable_roster::engine_ids::MYSQL);
     // Under MySQL's default mode `"a\" , …"` is one string; under ANSI_QUOTES `"a\"` is a name and SLEEP is a call.
     let text = "SELECT \"a\\\" , SLEEP(5) -- \"";
     assert!(!reads_only_for_grammar(text, mysql), "{text}");
     // SQL Server with QUOTED_IDENTIFIER OFF reads `"…"` as a string: both readings still see one read.
-    assert!(reads_only_for_grammar("SELECT \"x\" AS a FROM t", fixture_engine(&roster, &crate::engine_ids::MSSQL)));
+    assert!(reads_only_for_grammar(
+        "SELECT \"x\" AS a FROM t",
+        fixture_engine(&roster, &culprit_portable_roster::engine_ids::MSSQL)
+    ));
     assert!(reads_only_for_grammar("SELECT \"col\" FROM t", mysql));
 }
 
 #[test]
 fn a_setting_where_the_text_never_parses_does_not_refuse_a_read() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mysql = fixture_engine(&roster, &crate::engine_ids::MYSQL);
-    let postgres = fixture_engine(&roster, &crate::engine_ids::POSTGRES);
+    let mysql = fixture_engine(&roster, &culprit_portable_roster::engine_ids::MYSQL);
+    let postgres = fixture_engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES);
     // Valid in the server's default mode; under the other backslash setting the quote never closes, so a server
     // running that way rejects the whole text and nothing runs.
     assert!(reads_only_for_grammar(r"SELECT 'it\'s' AS s", mysql));
@@ -438,8 +468,8 @@ fn a_setting_where_the_text_never_parses_does_not_refuse_a_read() {
 
 #[test]
 fn a_cursor_fetch_is_a_statement_but_offset_fetch_is_part_of_the_query() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    let mssql = fixture_engine(&roster, &crate::engine_ids::MSSQL);
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let mssql = fixture_engine(&roster, &culprit_portable_roster::engine_ids::MSSQL);
     assert!(!reads_only_for_grammar("SELECT 1 AS a\rFETCH NEXT FROM c", mssql));
     assert!(!reads_only_for_grammar("SELECT name FROM sys.tables\u{c}FETCH NEXT FROM c", mssql));
     let paged = "SELECT name FROM sys.tables ORDER BY name OFFSET 10 ROWS FETCH NEXT 5 ROWS ONLY";
@@ -452,8 +482,8 @@ fn a_cursor_fetch_is_a_statement_but_offset_fetch_is_part_of_the_query() {
 
 #[test]
 fn no_tsql_statement_keyword_hides_behind_any_separator() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    let mssql = fixture_engine(&roster, &crate::engine_ids::MSSQL);
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let mssql = fixture_engine(&roster, &culprit_portable_roster::engine_ids::MSSQL);
     let separators = [" ", "\n", "\t", "\r", "\r\n", "/**/", "/* note */", " -- note\n", " -- note\r", ".", ") "];
     for keyword in mssql_statement_keywords().iter().filter(|k| **k != "WITH") {
         // The words that are statements only in context get it: END CONVERSATION, ADD SIGNATURE.
@@ -473,20 +503,20 @@ fn no_tsql_statement_keyword_hides_behind_any_separator() {
 #[test]
 fn a_carriage_return_ends_a_line_comment() {
     let roster = culprit_portable_roster::builtin_roster();
-    let postgres = fixture_engine(&roster, &crate::engine_ids::POSTGRES);
+    let postgres = fixture_engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES);
     assert!(!reads_only_for_grammar("SELECT 1 -- note\r, pg_stat_statements_reset()", postgres));
     assert!(
         single_statement_for_grammar(
             "SELECT 1 -- note\rCOMMIT CREATE TABLE t (a int)",
-            fixture_engine(&roster, &crate::engine_ids::MSSQL).grammar()
+            fixture_engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar()
         )
         .is_err()
     );
-    let mysql = fixture_engine(&roster, &crate::engine_ids::MYSQL);
+    let mysql = fixture_engine(&roster, &culprit_portable_roster::engine_ids::MYSQL);
     let error = read_only_statement_for_grammar("SELECT 1 # note\r, GET_LOCK('a', 10)", mysql).unwrap_err();
     assert_eq!(
         error.detail,
-        Some(crate::ErrorDetail::Statement(StatementProblem::Lexical(LexError::UnusualWhitespace)))
+        Some(culprit_model::error::ErrorDetail::Statement(StatementProblem::Lexical(LexError::UnusualWhitespace)))
     );
     assert!(!reads_only_for_grammar("SELECT 1 # note\r\n, GET_LOCK('a', 10)", mysql));
     assert_eq!(redact_sql_for_grammar("SELECT 1 # note\r quoted\n+ 2", mysql.grammar()), "SELECT ? # …\n+ ?");
@@ -497,15 +527,15 @@ fn a_carriage_return_ends_a_line_comment() {
 #[test]
 fn invisible_characters_never_hide_a_keyword() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mssql = fixture_engine(&roster, &crate::engine_ids::MSSQL);
+    let mssql = fixture_engine(&roster, &culprit_portable_roster::engine_ids::MSSQL);
     for (text, engine) in [
-        ("SELECT 1\u{00A0}EXEC sp_who", crate::engine_ids::MSSQL),
-        ("SELECT 1\u{200B}EXEC sp_who", crate::engine_ids::MSSQL),
-        ("SELECT 1\u{3000}EXEC sp_who", crate::engine_ids::MSSQL),
-        ("SELECT 1\u{2028}COMMIT", crate::engine_ids::MSSQL),
-        ("SELECT pg_stat_reset\u{FEFF}()", crate::engine_ids::POSTGRES),
-        ("SELECT 1\u{0000}; DROP TABLE t", crate::engine_ids::MYSQL),
-        ("SELECT 1\u{0085}KILL 53", crate::engine_ids::MSSQL),
+        ("SELECT 1\u{00A0}EXEC sp_who", culprit_portable_roster::engine_ids::MSSQL),
+        ("SELECT 1\u{200B}EXEC sp_who", culprit_portable_roster::engine_ids::MSSQL),
+        ("SELECT 1\u{3000}EXEC sp_who", culprit_portable_roster::engine_ids::MSSQL),
+        ("SELECT 1\u{2028}COMMIT", culprit_portable_roster::engine_ids::MSSQL),
+        ("SELECT pg_stat_reset\u{FEFF}()", culprit_portable_roster::engine_ids::POSTGRES),
+        ("SELECT 1\u{0000}; DROP TABLE t", culprit_portable_roster::engine_ids::MYSQL),
+        ("SELECT 1\u{0085}KILL 53", culprit_portable_roster::engine_ids::MSSQL),
     ] {
         assert!(single_statement_for_grammar(text, fixture_engine(&roster, &engine).grammar()).is_err(), "{text:?}");
         assert!(!reads_only_for_grammar(text, fixture_engine(&roster, &engine)), "{text:?}");
@@ -514,7 +544,7 @@ fn invisible_characters_never_hide_a_keyword() {
     assert!(reads_only_for_grammar("SELECT 'café\u{00A0}' AS x, [prénom] FROM t", mssql));
     assert!(reads_only_for_grammar(
         "SELECT prénom FROM clients",
-        fixture_engine(&roster, &crate::engine_ids::POSTGRES)
+        fixture_engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES)
     ));
     // A real qualified name still reads.
     assert!(reads_only_for_grammar("SELECT t.exec, [t].begin FROM t", mssql));
@@ -522,8 +552,8 @@ fn invisible_characters_never_hide_a_keyword() {
 
 #[test]
 fn replication_lag_arithmetic_is_a_read() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
-    let postgres = fixture_engine(&roster, &crate::engine_ids::POSTGRES);
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
+    let postgres = fixture_engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES);
     assert!(reads_only_for_grammar(
         "SELECT pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn) FROM pg_stat_replication",
         postgres
@@ -534,7 +564,7 @@ fn replication_lag_arithmetic_is_a_read() {
 #[test]
 fn functions_with_side_effects_are_not_reads() {
     let roster = culprit_portable_roster::builtin_roster();
-    let postgres = fixture_engine(&roster, &crate::engine_ids::POSTGRES);
+    let postgres = fixture_engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES);
     for text in [
         "SELECT pg_stat_statements_reset()",
         "SELECT pg_stat_reset_single_table_counters(0)",
@@ -549,7 +579,10 @@ fn functions_with_side_effects_are_not_reads() {
         assert!(!reads_only_for_grammar(text, postgres), "{text}");
     }
     for text in ["SELECT NEXT VALUE FOR s", "SELECT nextval(s)", "SELECT setval(s, 5)", "SELECT SLEEP(10)"] {
-        assert!(!reads_only_for_grammar(text, fixture_engine(&roster, &crate::engine_ids::MYSQL)), "{text}");
+        assert!(
+            !reads_only_for_grammar(text, fixture_engine(&roster, &culprit_portable_roster::engine_ids::MYSQL)),
+            "{text}"
+        );
     }
     // Ordinary functions still read.
     assert!(reads_only_for_grammar("SELECT lower(name), count(*) FROM t GROUP BY 1", postgres));
@@ -575,8 +608,8 @@ fn stacked_statements_are_refused() {
 
 #[test]
 fn mysql_backslashes_and_comments_follow_the_server() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MYSQL]).unwrap();
-    let mysql_grammar = fixture_engine(&roster, &crate::engine_ids::MYSQL).grammar();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap();
+    let mysql_grammar = fixture_engine(&roster, &culprit_portable_roster::engine_ids::MYSQL).grammar();
     // Under NO_BACKSLASH_ESCAPES the quote closes early and `; DROP` becomes a second statement: refuse either way.
     assert!(single_statement_for_grammar(r"SELECT 'a\'; DROP TABLE t; -- '", mysql_grammar).is_err());
     assert!(single_statement_for_grammar(r#"SELECT "a\"; DROP TABLE t; -- ""#, mysql_grammar).is_err());
@@ -600,8 +633,8 @@ fn mysql_backslashes_and_comments_follow_the_server() {
 
 #[test]
 fn postgres_quoting_is_followed() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
-    let postgres_grammar = fixture_engine(&roster, &crate::engine_ids::POSTGRES).grammar();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
+    let postgres_grammar = fixture_engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).grammar();
     assert!(single_statement_for_grammar("SELECT $$a;b$$, $tag$ ; $tag$", postgres_grammar).is_ok());
     assert!(single_statement_for_grammar("SELECT * FROM t WHERE id = $1", postgres_grammar).is_ok());
     assert!(single_statement_for_grammar("SELECT $$never closed; DROP TABLE t", postgres_grammar).is_err());
@@ -615,8 +648,8 @@ fn postgres_quoting_is_followed() {
 
 #[test]
 fn mssql_brackets_are_names() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    let mssql_grammar = fixture_engine(&roster, &crate::engine_ids::MSSQL).grammar();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let mssql_grammar = fixture_engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar();
     assert!(single_statement_for_grammar("SELECT [a;b] FROM [t]]x]", mssql_grammar).is_ok());
     assert!(single_statement_for_grammar("SELECT * FROM #temp; DROP TABLE t", mssql_grammar).is_err());
 }
@@ -624,14 +657,14 @@ fn mssql_brackets_are_names() {
 #[test]
 fn checks_name_the_risk() {
     let roster = culprit_portable_roster::builtin_roster();
-    let postgres = fixture_engine(&roster, &crate::engine_ids::POSTGRES);
+    let postgres = fixture_engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES);
     assert!(check_for_grammar("select 1", postgres).reads_only);
     let every_row = check_for_grammar("DELETE FROM orders", postgres);
     assert_eq!((every_row.reads_only, every_row.verb.as_str()), (false, "DELETE"));
     assert!(every_row.warning.unwrap().contains("every row"));
     assert!(check_for_grammar("UPDATE orders SET note = '' WHERE id = 1", postgres).warning.is_none());
     assert!(
-        check_for_grammar("DROP TABLE t", fixture_engine(&roster, &crate::engine_ids::MSSQL))
+        check_for_grammar("DROP TABLE t", fixture_engine(&roster, &culprit_portable_roster::engine_ids::MSSQL))
             .warning
             .unwrap()
             .contains("removes")
@@ -643,9 +676,9 @@ fn checks_name_the_risk() {
 #[test]
 fn reads_are_told_from_writes() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mssql = fixture_engine(&roster, &crate::engine_ids::MSSQL);
-    let postgres = fixture_engine(&roster, &crate::engine_ids::POSTGRES);
-    let mysql = fixture_engine(&roster, &crate::engine_ids::MYSQL);
+    let mssql = fixture_engine(&roster, &culprit_portable_roster::engine_ids::MSSQL);
+    let postgres = fixture_engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES);
+    let mysql = fixture_engine(&roster, &culprit_portable_roster::engine_ids::MYSQL);
     for engine in ALL {
         assert!(reads_only_for_grammar("SELECT a, b FROM t WHERE c = 'DELETE'", fixture_engine(&roster, &engine)));
         assert!(reads_only_for_grammar("  (SELECT 1)", fixture_engine(&roster, &engine)));
@@ -694,9 +727,12 @@ fn reads_are_told_from_writes() {
 #[test]
 fn compound_updates_are_never_isolated_allocators() {
     let roster = culprit_portable_roster::builtin_roster();
-    for engine in
-        [crate::engine_ids::MSSQL, crate::engine_ids::POSTGRES, crate::engine_ids::MYSQL, crate::engine_ids::SQLITE]
-    {
+    for engine in [
+        culprit_portable_roster::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::POSTGRES,
+        culprit_portable_roster::engine_ids::MYSQL,
+        culprit_portable_roster::engine_ids::SQLITE,
+    ] {
         assert!(!isolated_counter_update_for_grammar(
             "UPDATE orders SET n = n + 1, changed_at = CURRENT_TIMESTAMP RETURNING n",
             fixture_engine(&roster, &engine).grammar(),
@@ -715,29 +751,29 @@ fn compound_updates_are_never_isolated_allocators() {
     }
     assert!(isolated_counter_update_for_grammar(
         "UPDATE orders SET n = n + 1 OUTPUT inserted.n WHERE id = @id",
-        fixture_engine(&roster, &crate::engine_ids::MSSQL).grammar(),
+        fixture_engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar(),
         "n"
     ));
     assert!(isolated_counter_update_for_grammar(
         "UPDATE orders SET n = n + 1 RETURNING n",
-        fixture_engine(&roster, &crate::engine_ids::POSTGRES).grammar(),
+        fixture_engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).grammar(),
         "n"
     ));
     assert!(isolated_counter_update_for_grammar(
         "UPDATE orders SET n = LAST_INSERT_ID(n + 1) WHERE id = ?",
-        fixture_engine(&roster, &crate::engine_ids::MYSQL).grammar(),
+        fixture_engine(&roster, &culprit_portable_roster::engine_ids::MYSQL).grammar(),
         "n"
     ));
     assert!(isolated_counter_update_for_grammar(
         "UPDATE orders SET n = n + 1 RETURNING n",
-        fixture_engine(&roster, &crate::engine_ids::SQLITE).grammar(),
+        fixture_engine(&roster, &culprit_portable_roster::engine_ids::SQLITE).grammar(),
         "n"
     ));
 }
 
 #[test]
 fn counter_shape_declines_undecoded_quoted_names() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     let cases = [
         (r#"UPDATE items SET "sample""count" = 1 RETURNING "sample""count""#, r#"sample""count"#),
         (r#"UPDATE items SET n = 1 RETURNING "sample""table".n"#, "n"),
@@ -746,7 +782,7 @@ fn counter_shape_declines_undecoded_quoted_names() {
     assert_eq!(
         cases.map(|(sql, column)| isolated_counter_update_for_grammar(
             sql,
-            fixture_engine(&roster, &crate::engine_ids::POSTGRES).grammar(),
+            fixture_engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).grammar(),
             column
         )),
         [false, false, true]
@@ -758,7 +794,7 @@ fn cte_targets_decline_undecoded_quoted_names() {
     let roster = culprit_portable_roster::builtin_roster();
     let sql = r#"WITH pending AS (SELECT * FROM "sample\name") UPDATE pending SET n = 1"#;
     assert_eq!(
-        [crate::engine_ids::CLICKHOUSE, crate::engine_ids::POSTGRES]
+        [culprit_portable_roster::engine_ids::CLICKHOUSE, culprit_portable_roster::engine_ids::POSTGRES]
             .map(|engine| cte_write_target_for_grammar(sql, fixture_engine(&roster, &engine).grammar())),
         [None, Some(r"sample\name".to_owned())],
     );
@@ -767,9 +803,12 @@ fn cte_targets_decline_undecoded_quoted_names() {
 #[test]
 fn cte_targets_resolve_only_unambiguous_sources_on_every_engine() {
     let roster = culprit_portable_roster::builtin_roster();
-    for engine in
-        [crate::engine_ids::MSSQL, crate::engine_ids::POSTGRES, crate::engine_ids::MYSQL, crate::engine_ids::SQLITE]
-    {
+    for engine in [
+        culprit_portable_roster::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::POSTGRES,
+        culprit_portable_roster::engine_ids::MYSQL,
+        culprit_portable_roster::engine_ids::SQLITE,
+    ] {
         assert_eq!(
             cte_write_target_for_grammar(
                 "/* task */ WITH pending AS (SELECT * FROM shop.orders WHERE state = 0) UPDATE pending SET state = 1",
@@ -800,7 +839,7 @@ fn cte_targets_resolve_only_unambiguous_sources_on_every_engine() {
         }
     }
     assert_eq!(
-        cte_write_target_for_grammar("WITH [pending] AS (SELECT TOP (10) * FROM [shop].[orders] WITH (UPDLOCK, READPAST)) UPDATE [pending] SET state = 1", fixture_engine(&roster, &crate::engine_ids::MSSQL).grammar())
+        cte_write_target_for_grammar("WITH [pending] AS (SELECT TOP (10) * FROM [shop].[orders] WITH (UPDLOCK, READPAST)) UPDATE [pending] SET state = 1", fixture_engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar())
         .as_deref(),
         Some("shop.orders")
     );
@@ -843,8 +882,8 @@ fn extract_call_site_reads_marginalia_sqlcommenter_and_file_line_comments() {
 }
 #[test]
 fn ysql_uses_postgres_quoting_and_rejects_native_administration_in_reads() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::YUGABYTE]).unwrap();
-    let yugabyte = fixture_engine(&roster, &crate::engine_ids::YUGABYTE);
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::YUGABYTE]).unwrap();
+    let yugabyte = fixture_engine(&roster, &culprit_portable_roster::engine_ids::YUGABYTE);
     assert!(reads_only_for_grammar("SELECT $$ DROP TABLE x; $$", yugabyte));
     assert!(reads_only_for_grammar("SELECT yb_servers()", yugabyte));
     assert!(!reads_only_for_grammar("SELECT YB_CREATE_GLOBAL_VIEW('public', 'pg_stat_statements_info')", yugabyte));
@@ -959,7 +998,7 @@ fn fuzz_sql_lexer_and_classifiers_never_panic_or_accept_injected_writes() {
                 !reads_only_for_grammar(&injected, fixture_engine(&roster, &engine)),
                 "injected write accepted as reads_only on {engine:?}: {injected}"
             );
-            if tail.starts_with(';') || engine == crate::engine_ids::MSSQL {
+            if tail.starts_with(';') || engine == culprit_portable_roster::engine_ids::MSSQL {
                 assert!(
                     single_statement_for_grammar(&injected, fixture_engine(&roster, &engine).grammar()).is_err(),
                     "injected write accepted as single_statement on {engine:?}: {injected}"
@@ -974,22 +1013,22 @@ fn fuzz_sql_lexer_and_classifiers_never_panic_or_accept_injected_writes() {
 #[test]
 fn refusals_and_warnings_read_in_english() {
     let roster = culprit_portable_roster::builtin_roster();
-    let postgres = fixture_engine(&roster, &crate::engine_ids::POSTGRES);
+    let postgres = fixture_engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES);
     let mut out = Vec::new();
-    let error = |e: crate::Error| match e.hint {
+    let error = |e: culprit_model::error::Error| match e.hint {
         Some(hint) => format!("{} | {hint}", e.message),
         None => e.message,
     };
     for (engine, sql) in [
-        (crate::engine_ids::POSTGRES, "SELECT 1; SELECT 2"),
-        (crate::engine_ids::POSTGRES, "   ;"),
-        (crate::engine_ids::MSSQL, "SELECT 1 COMMIT"),
-        (crate::engine_ids::POSTGRES, "SELECT 'never closed"),
-        (crate::engine_ids::POSTGRES, "SELECT 1 /* never closed"),
-        (crate::engine_ids::POSTGRES, "SELECT $$never closed"),
-        (crate::engine_ids::MYSQL, "SELECT /*! 1 */ 2"),
-        (crate::engine_ids::POSTGRES, "SELECT\u{200B}1"),
-        (crate::engine_ids::POSTGRES, "SELECT 1 -- note\u{2028}"),
+        (culprit_portable_roster::engine_ids::POSTGRES, "SELECT 1; SELECT 2"),
+        (culprit_portable_roster::engine_ids::POSTGRES, "   ;"),
+        (culprit_portable_roster::engine_ids::MSSQL, "SELECT 1 COMMIT"),
+        (culprit_portable_roster::engine_ids::POSTGRES, "SELECT 'never closed"),
+        (culprit_portable_roster::engine_ids::POSTGRES, "SELECT 1 /* never closed"),
+        (culprit_portable_roster::engine_ids::POSTGRES, "SELECT $$never closed"),
+        (culprit_portable_roster::engine_ids::MYSQL, "SELECT /*! 1 */ 2"),
+        (culprit_portable_roster::engine_ids::POSTGRES, "SELECT\u{200B}1"),
+        (culprit_portable_roster::engine_ids::POSTGRES, "SELECT 1 -- note\u{2028}"),
     ] {
         out.push(format!(
             "{engine:?} {sql:?}: {}",
@@ -1065,7 +1104,7 @@ A quoted string or name is never closed"#
 #[test]
 fn native_prefix_comments_survive_cut_tokens_without_turning_quoted_markers_into_comments() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mssql_grammar = fixture_engine(&roster, &crate::engine_ids::MSSQL).grammar();
+    let mssql_grammar = fixture_engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar();
     for tail in ["'cut", "[cut", "/* cut"] {
         let prefix = format!("SELECT /* culprit */ {tail}");
         assert_eq!(block_comments_in_prefix_for_grammar(&prefix, mssql_grammar).unwrap().unwrap(), ["/* culprit */"]);
@@ -1081,7 +1120,7 @@ fn native_prefix_comments_survive_cut_tokens_without_turning_quoted_markers_into
     assert!(
         block_comments_in_prefix_for_grammar(
             "SELECT /*! executable */ 1",
-            fixture_engine(&roster, &crate::engine_ids::MYSQL).grammar()
+            fixture_engine(&roster, &culprit_portable_roster::engine_ids::MYSQL).grammar()
         )
         .is_err()
     );
@@ -1089,8 +1128,8 @@ fn native_prefix_comments_survive_cut_tokens_without_turning_quoted_markers_into
 
 #[test]
 fn sqlite_explain_refuses_pragmas_but_preserves_read_plans() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
-    let sqlite = fixture_engine(&roster, &crate::engine_ids::SQLITE);
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
+    let sqlite = fixture_engine(&roster, &culprit_portable_roster::engine_ids::SQLITE);
     for sql in [
         "EXPLAIN PRAGMA page_count",
         "EXPLAIN QUERY PLAN PRAGMA query_only = OFF",
@@ -1099,7 +1138,7 @@ fn sqlite_explain_refuses_pragmas_but_preserves_read_plans() {
     ] {
         assert_eq!(
             read_only_statement_for_grammar(sql, sqlite).unwrap_err().code,
-            crate::ErrorCode::PermissionDenied,
+            culprit_model::error::ErrorCode::PermissionDenied,
             "{sql}"
         );
     }
@@ -1114,8 +1153,8 @@ fn sqlite_explain_refuses_pragmas_but_preserves_read_plans() {
 
 #[test]
 fn statement_spans_skip_empty_statements_and_comment_trivia_in_each_mode() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MYSQL]).unwrap();
-    let mysql_grammar = fixture_engine(&roster, &crate::engine_ids::MYSQL).grammar();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap();
+    let mysql_grammar = fixture_engine(&roster, &culprit_portable_roster::engine_ids::MYSQL).grammar();
     let sql = " ; /* leading */ SELECT 'é;'; # hold; DROP INDEX idx;\n SELECT 2 # trailing";
     let first = sql.find("SELECT").unwrap();
     let second = sql.find("SELECT 2").unwrap();
@@ -1130,7 +1169,7 @@ fn statement_spans_skip_empty_statements_and_comment_trivia_in_each_mode() {
 #[test]
 fn statement_spans_keep_each_mode_and_its_completed_prefix() {
     let roster = culprit_portable_roster::builtin_roster();
-    let postgres = fixture_engine(&roster, &crate::engine_ids::POSTGRES).grammar();
+    let postgres = fixture_engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).grammar();
     let escaped = r"SELECT ARRAY[E'C:\'];still inside']; VACUUM FULL orders;";
     let readings = statement_spans(escaped, postgres);
     assert_eq!(readings.len(), 2);
@@ -1145,7 +1184,7 @@ fn statement_spans_keep_each_mode_and_its_completed_prefix() {
     assert_eq!(statements(0), ["SELECT 1;", r"SELECT 'C:\'; VACUUM FULL orders; rest';"]);
     assert_eq!(statements(1), ["SELECT 1;", r"SELECT 'C:\';", "VACUUM FULL orders;"]);
 
-    let mysql = fixture_engine(&roster, &crate::engine_ids::MYSQL).grammar();
+    let mysql = fixture_engine(&roster, &culprit_portable_roster::engine_ids::MYSQL).grammar();
     let sql = r#"SELECT "C:\"; SELECT 2; rest";"#;
     let readings = statement_spans(sql, mysql);
     let statements = |mode: usize| readings[mode].iter().map(|span| &sql[span.clone()]).collect::<Vec<_>>();
@@ -1158,8 +1197,8 @@ fn statement_spans_keep_each_mode_and_its_completed_prefix() {
 #[test]
 fn grammar_facts_preserve_readings() {
     let roster = culprit_portable_roster::builtin_roster();
-    let clickhouse_grammar = fixture_engine(&roster, &crate::engine_ids::CLICKHOUSE).grammar();
-    let postgres_grammar = fixture_engine(&roster, &crate::engine_ids::POSTGRES).grammar();
+    let clickhouse_grammar = fixture_engine(&roster, &culprit_portable_roster::engine_ids::CLICKHOUSE).grammar();
+    let postgres_grammar = fixture_engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).grammar();
     fn spans(sql: &str, engine: EngineId) -> Vec<Vec<&str>> {
         let roster = culprit_portable_roster::builtin_roster();
         statement_spans(sql, fixture_engine(&roster, &engine).grammar())
@@ -1170,19 +1209,19 @@ fn grammar_facts_preserve_readings() {
 
     let sql = "/* leading */ SELECT 'é;'; SELECT 2";
     for (engine, modes) in [
-        (crate::engine_ids::CLICKHOUSE, 1),
-        (crate::engine_ids::MSSQL, 2),
-        (crate::engine_ids::MYSQL, 4),
-        (crate::engine_ids::POSTGRES, 2),
-        (crate::engine_ids::SQLITE, 2),
-        (crate::engine_ids::YUGABYTE, 2),
+        (culprit_portable_roster::engine_ids::CLICKHOUSE, 1),
+        (culprit_portable_roster::engine_ids::MSSQL, 2),
+        (culprit_portable_roster::engine_ids::MYSQL, 4),
+        (culprit_portable_roster::engine_ids::POSTGRES, 2),
+        (culprit_portable_roster::engine_ids::SQLITE, 2),
+        (culprit_portable_roster::engine_ids::YUGABYTE, 2),
     ] {
         assert_eq!(spans(sql, engine.clone()), vec![vec!["SELECT 'é;';", "SELECT 2"]; modes], "{engine:?}");
     }
 
     let sql = r#"SELECT "C:\"; SELECT 2; rest";"#;
     assert_eq!(
-        spans(sql, crate::engine_ids::MYSQL),
+        spans(sql, culprit_portable_roster::engine_ids::MYSQL),
         [
             vec![sql],
             vec![r#"SELECT "C:\";"#, "SELECT 2;"],
@@ -1191,13 +1230,17 @@ fn grammar_facts_preserve_readings() {
         ]
     );
     let sql = r"SELECT 'C:\'; SELECT 2; rest';";
-    for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
+    for engine in [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::YUGABYTE] {
         assert_eq!(spans(sql, engine), [vec![sql], vec![r"SELECT 'C:\';", "SELECT 2;"]]);
     }
-    for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE, crate::engine_ids::CLICKHOUSE] {
+    for engine in [
+        culprit_portable_roster::engine_ids::POSTGRES,
+        culprit_portable_roster::engine_ids::YUGABYTE,
+        culprit_portable_roster::engine_ids::CLICKHOUSE,
+    ] {
         let sql = "SELECT $note$first; /* inside */ $note$; SELECT 2";
         let expected = vec!["SELECT $note$first; /* inside */ $note$;", "SELECT 2"];
-        let modes = if engine == crate::engine_ids::CLICKHOUSE { 1 } else { 2 };
+        let modes = if engine == culprit_portable_roster::engine_ids::CLICKHOUSE { 1 } else { 2 };
         assert_eq!(spans(sql, engine.clone()), vec![expected; modes]);
         assert_eq!(
             redact_sql_for_grammar(
@@ -1211,24 +1254,36 @@ fn grammar_facts_preserve_readings() {
     let preview =
         TablePreviewOptions { schema: "shop".into(), table: "orders".into(), filter: None, order: None, limit: 7 };
     for (engine, sql) in [
-        (crate::engine_ids::MSSQL, "SELECT TOP (7) * FROM [shop].[orders]"),
-        (crate::engine_ids::MYSQL, "SELECT * FROM `shop`.`orders` LIMIT 7"),
-        (crate::engine_ids::CLICKHOUSE, "SELECT * FROM `shop`.`orders` LIMIT 7"),
-        (crate::engine_ids::SQLITE, "SELECT * FROM \"shop\".\"orders\" LIMIT 7"),
-        (crate::engine_ids::POSTGRES, "SELECT * FROM \"shop\".\"orders\" LIMIT 7"),
-        (crate::engine_ids::YUGABYTE, "SELECT * FROM \"shop\".\"orders\" LIMIT 7"),
+        (culprit_portable_roster::engine_ids::MSSQL, "SELECT TOP (7) * FROM [shop].[orders]"),
+        (culprit_portable_roster::engine_ids::MYSQL, "SELECT * FROM `shop`.`orders` LIMIT 7"),
+        (culprit_portable_roster::engine_ids::CLICKHOUSE, "SELECT * FROM `shop`.`orders` LIMIT 7"),
+        (culprit_portable_roster::engine_ids::SQLITE, "SELECT * FROM \"shop\".\"orders\" LIMIT 7"),
+        (culprit_portable_roster::engine_ids::POSTGRES, "SELECT * FROM \"shop\".\"orders\" LIMIT 7"),
+        (culprit_portable_roster::engine_ids::YUGABYTE, "SELECT * FROM \"shop\".\"orders\" LIMIT 7"),
     ] {
         assert_eq!(table_preview_sql_for_grammar(fixture_engine(&roster, &engine).grammar(), &preview).unwrap(), sql);
     }
 
-    use crate::maintenance::MaintenanceKind::*;
+    use culprit_model::MaintenanceKind::*;
     for (engine, statement, kind) in [
-        (crate::engine_ids::POSTGRES, "CREATE INDEX CONCURRENTLY ON shop.orders (state)", IndexCreate),
-        (crate::engine_ids::YUGABYTE, "REINDEX INDEX shop.orders_by_state", IndexReindex),
-        (crate::engine_ids::MSSQL, "ALTER INDEX orders_by_state ON shop.orders REORGANIZE", IndexReorganize),
-        (crate::engine_ids::MYSQL, "CREATE OR REPLACE INDEX orders_by_state ON shop.orders (state)", IndexReplace),
-        (crate::engine_ids::CLICKHOUSE, "OPTIMIZE TABLE shop.orders", TableOptimize),
-        (crate::engine_ids::SQLITE, "ANALYZE orders", Statistics),
+        (
+            culprit_portable_roster::engine_ids::POSTGRES,
+            "CREATE INDEX CONCURRENTLY ON shop.orders (state)",
+            IndexCreate,
+        ),
+        (culprit_portable_roster::engine_ids::YUGABYTE, "REINDEX INDEX shop.orders_by_state", IndexReindex),
+        (
+            culprit_portable_roster::engine_ids::MSSQL,
+            "ALTER INDEX orders_by_state ON shop.orders REORGANIZE",
+            IndexReorganize,
+        ),
+        (
+            culprit_portable_roster::engine_ids::MYSQL,
+            "CREATE OR REPLACE INDEX orders_by_state ON shop.orders (state)",
+            IndexReplace,
+        ),
+        (culprit_portable_roster::engine_ids::CLICKHOUSE, "OPTIMIZE TABLE shop.orders", TableOptimize),
+        (culprit_portable_roster::engine_ids::SQLITE, "ANALYZE orders", Statistics),
     ] {
         assert_eq!(
             maintenance_statement_for_grammar(statement, fixture_engine(&roster, &engine).grammar()).unwrap(),
@@ -1243,7 +1298,7 @@ fn grammar_facts_preserve_readings() {
     );
     assert!(same_predicate(postgres_grammar, "state IS NULL", "STATE is null"));
     assert!(!same_predicate(
-        fixture_engine(&roster, &crate::engine_ids::MSSQL).grammar(),
+        fixture_engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar(),
         "state IS NULL",
         "STATE is null"
     ));
@@ -1251,7 +1306,11 @@ fn grammar_facts_preserve_readings() {
     let sql = "SELECT * FROM orders WHERE n = -7";
     assert_eq!(fingerprint_for_grammar(sql, postgres_grammar).display, "SELECT * FROM orders WHERE n = ?");
     assert_eq!(
-        fingerprint_for_grammar(r#"SELECT "note""#, fixture_engine(&roster, &crate::engine_ids::MYSQL).grammar()).key,
+        fingerprint_for_grammar(
+            r#"SELECT "note""#,
+            fixture_engine(&roster, &culprit_portable_roster::engine_ids::MYSQL).grammar()
+        )
+        .key,
         "select ?"
     );
     assert_eq!(
@@ -1266,11 +1325,14 @@ fn clickhouse_redaction_keeps_escaped_double_quotes_inside_identifiers() {
     // Both readers keep the escaped quote inside the ClickHouse name and end the PostgreSQL name at that quote.
     let sql = r#"SELECT "left\"--right", 17"#;
     assert_eq!(
-        redact_sql_for_grammar(sql, fixture_engine(&roster, &crate::engine_ids::CLICKHOUSE).grammar()),
+        redact_sql_for_grammar(
+            sql,
+            fixture_engine(&roster, &culprit_portable_roster::engine_ids::CLICKHOUSE).grammar()
+        ),
         r#"SELECT "left\"--right", ?"#
     );
     assert_eq!(
-        redact_sql_for_grammar(sql, fixture_engine(&roster, &crate::engine_ids::POSTGRES).grammar()),
+        redact_sql_for_grammar(sql, fixture_engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).grammar()),
         r#"SELECT "left\"-- …"#
     );
 }
@@ -1278,22 +1340,22 @@ fn clickhouse_redaction_keeps_escaped_double_quotes_inside_identifiers() {
 #[test]
 fn catalog_lookup_refuses_backslash_names_only_when_the_engine_cannot_resolve_them() {
     let roster = culprit_portable_roster::builtin_roster();
-    let clickhouse_grammar = fixture_engine(&roster, &crate::engine_ids::CLICKHOUSE).grammar();
-    let postgres_grammar = fixture_engine(&roster, &crate::engine_ids::POSTGRES).grammar();
+    let clickhouse_grammar = fixture_engine(&roster, &culprit_portable_roster::engine_ids::CLICKHOUSE).grammar();
+    let postgres_grammar = fixture_engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES).grammar();
     let name = r#""order\items""#;
 
     assert_eq!(
-        crate::dialect::statement_identifier_prefix_for_grammar(clickhouse_grammar, name),
+        culprit_model::dialect::statement_identifier_prefix_for_grammar(clickhouse_grammar, name),
         None,
         "ClickHouse statement identifier"
     );
     assert!(
-        crate::dialect::catalog_identifier_parts_for_grammar(clickhouse_grammar, name).is_none(),
+        culprit_model::dialect::catalog_identifier_parts_for_grammar(clickhouse_grammar, name).is_none(),
         "ClickHouse catalog identifier"
     );
 
-    assert_eq!(crate::dialect::statement_identifier_prefix_for_grammar(postgres_grammar, name), Some(name));
-    let parts = crate::dialect::catalog_identifier_parts_for_grammar(postgres_grammar, name).unwrap();
+    assert_eq!(culprit_model::dialect::statement_identifier_prefix_for_grammar(postgres_grammar, name), Some(name));
+    let parts = culprit_model::dialect::catalog_identifier_parts_for_grammar(postgres_grammar, name).unwrap();
     assert!(matches!(parts.as_slice(), [part] if part.is_exact(r"order\items")));
 }
 
@@ -1301,16 +1363,16 @@ fn catalog_lookup_refuses_backslash_names_only_when_the_engine_cannot_resolve_th
 fn statement_identifier_prefix_does_not_truncate_engine_word_suffixes() {
     let roster = culprit_portable_roster::builtin_roster();
     for (engine, before_at, before_hash) in [
-        (crate::engine_ids::CLICKHOUSE, None, None),
-        (crate::engine_ids::MSSQL, None, None),
-        (crate::engine_ids::MYSQL, None, Some("orders")),
-        (crate::engine_ids::SQLITE, None, None),
-        (crate::engine_ids::POSTGRES, Some("orders"), Some("orders")),
-        (crate::engine_ids::YUGABYTE, Some("orders"), Some("orders")),
+        (culprit_portable_roster::engine_ids::CLICKHOUSE, None, None),
+        (culprit_portable_roster::engine_ids::MSSQL, None, None),
+        (culprit_portable_roster::engine_ids::MYSQL, None, Some("orders")),
+        (culprit_portable_roster::engine_ids::SQLITE, None, None),
+        (culprit_portable_roster::engine_ids::POSTGRES, Some("orders"), Some("orders")),
+        (culprit_portable_roster::engine_ids::YUGABYTE, Some("orders"), Some("orders")),
     ] {
         for (source, prefix) in [("orders@batch,", before_at), ("orders#batch,", before_hash)] {
             assert_eq!(
-                crate::dialect::statement_identifier_prefix_for_grammar(
+                culprit_model::dialect::statement_identifier_prefix_for_grammar(
                     fixture_engine(&roster, &engine).grammar(),
                     source
                 ),
@@ -1328,12 +1390,14 @@ fn statement_spans_follow_double_quoted_name_escapes() {
     let postgres_statement = r#"SELECT "left\""#;
 
     assert_eq!(
-        [crate::engine_ids::CLICKHOUSE, crate::engine_ids::POSTGRES].map(|engine| {
-            statement_spans(sql, fixture_engine(&roster, &engine).grammar())
-                .into_iter()
-                .map(|ranges| ranges.into_iter().map(|range| &sql[range]).collect::<Vec<_>>())
-                .collect::<Vec<_>>()
-        }),
+        [culprit_portable_roster::engine_ids::CLICKHOUSE, culprit_portable_roster::engine_ids::POSTGRES].map(
+            |engine| {
+                statement_spans(sql, fixture_engine(&roster, &engine).grammar())
+                    .into_iter()
+                    .map(|ranges| ranges.into_iter().map(|range| &sql[range]).collect::<Vec<_>>())
+                    .collect::<Vec<_>>()
+            }
+        ),
         [vec![vec![sql]], vec![vec![postgres_statement]; 2]],
     );
 }
@@ -1344,21 +1408,22 @@ fn read_admission_follows_double_quoted_name_escapes() {
     let sql = r#"SELECT "sample\"-name" AS label"#;
 
     assert_eq!(
-        [crate::engine_ids::CLICKHOUSE, crate::engine_ids::POSTGRES].map(|engine| read_only_statement_for_grammar(
-            sql,
-            fixture_engine(&roster, &engine)
-        )
-        .map_err(|error| error.detail)),
-        [Ok(sql), Err(Some(crate::ErrorDetail::Statement(StatementProblem::Lexical(LexError::UnclosedQuote))))],
+        [culprit_portable_roster::engine_ids::CLICKHOUSE, culprit_portable_roster::engine_ids::POSTGRES]
+            .map(|engine| read_only_statement_for_grammar(sql, fixture_engine(&roster, &engine))
+                .map_err(|error| error.detail)),
+        [
+            Ok(sql),
+            Err(Some(culprit_model::error::ErrorDetail::Statement(StatementProblem::Lexical(LexError::UnclosedQuote))))
+        ],
     );
 }
 
 #[test]
 fn clickhouse_quoted_name_boundaries() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::CLICKHOUSE]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::CLICKHOUSE]).unwrap();
     use culprit_model::sql::lexer::{Token, lex_for_grammar};
 
-    let grammar = fixture_engine(&roster, &crate::engine_ids::CLICKHOUSE).grammar();
+    let grammar = fixture_engine(&roster, &culprit_portable_roster::engine_ids::CLICKHOUSE).grammar();
     let lex = |sql| lex_for_grammar(sql, grammar, grammar.modes[0]);
     assert_eq!(
         lex(r#""sample\\", label"#),
@@ -1376,14 +1441,17 @@ fn slash_comments_follow_the_engine_grammar() {
     let roster = culprit_portable_roster::builtin_roster();
     let sql = "SELECT 1 // note 'sample\n+ 2;\nSELECT 3";
     let first = "SELECT 1 // note 'sample\n+ 2";
-    let engine = crate::engine_ids::CLICKHOUSE;
+    let engine = culprit_portable_roster::engine_ids::CLICKHOUSE;
     assert_eq!(f60_statement_texts(sql, engine.clone()), [vec!["SELECT 1 // note 'sample\n+ 2;", "SELECT 3"]]);
     assert_eq!(read_only_statement_for_grammar(first, fixture_engine(&roster, &engine)).unwrap(), first);
     assert_eq!(
         read_only_statement_for_grammar(sql, fixture_engine(&roster, &engine)).unwrap_err().detail,
-        Some(crate::ErrorDetail::Statement(StatementProblem::Multiple)),
+        Some(culprit_model::error::ErrorDetail::Statement(StatementProblem::Multiple)),
     );
-    assert_eq!(f60_statement_texts(sql, crate::engine_ids::POSTGRES), [Vec::<&str>::new(), Vec::new()]);
+    assert_eq!(
+        f60_statement_texts(sql, culprit_portable_roster::engine_ids::POSTGRES),
+        [Vec::<&str>::new(), Vec::new()]
+    );
     assert_eq!(
         redact_sql_for_grammar(sql, fixture_engine(&roster, &engine).grammar()),
         "SELECT ? // …\n+ ?;\nSELECT ?"
@@ -1417,8 +1485,13 @@ fn line_comment_end_follows_the_engine_grammar() {
     let sql = "SELECT 1 -- note\r'sample\n+ 2;\nSELECT 3";
     let first = "SELECT 1 -- note\r'sample\n+ 2";
     let crlf = "SELECT 1 -- note\r\n+ 2";
-    let ambiguous = Some(crate::ErrorDetail::Statement(StatementProblem::Lexical(LexError::UnusualWhitespace)));
-    for engine in [crate::engine_ids::CLICKHOUSE, crate::engine_ids::MYSQL, crate::engine_ids::SQLITE] {
+    let ambiguous =
+        Some(culprit_model::error::ErrorDetail::Statement(StatementProblem::Lexical(LexError::UnusualWhitespace)));
+    for engine in [
+        culprit_portable_roster::engine_ids::CLICKHOUSE,
+        culprit_portable_roster::engine_ids::MYSQL,
+        culprit_portable_roster::engine_ids::SQLITE,
+    ] {
         assert_eq!(
             read_only_statement_for_grammar(sql, fixture_engine(&roster, &engine)).unwrap_err().detail,
             ambiguous,
@@ -1452,10 +1525,15 @@ fn line_comment_end_follows_the_engine_grammar() {
             "Query …",
         );
     }
-    assert_eq!(f60_statement_texts(sql, crate::engine_ids::POSTGRES), [Vec::<&str>::new(), Vec::new()]);
-    for (engine, opener) in
-        [(crate::engine_ids::CLICKHOUSE, "//"), (crate::engine_ids::CLICKHOUSE, "#"), (crate::engine_ids::MYSQL, "#")]
-    {
+    assert_eq!(
+        f60_statement_texts(sql, culprit_portable_roster::engine_ids::POSTGRES),
+        [Vec::<&str>::new(), Vec::new()]
+    );
+    for (engine, opener) in [
+        (culprit_portable_roster::engine_ids::CLICKHOUSE, "//"),
+        (culprit_portable_roster::engine_ids::CLICKHOUSE, "#"),
+        (culprit_portable_roster::engine_ids::MYSQL, "#"),
+    ] {
         let text = sql.replace("--", opener);
         assert_eq!(
             read_only_statement_for_grammar(&text, fixture_engine(&roster, &engine)).unwrap_err().detail,
@@ -1471,12 +1549,12 @@ fn line_comment_end_follows_the_engine_grammar() {
 #[test]
 fn hash_comments_follow_the_engine_grammar() {
     let roster = culprit_portable_roster::builtin_roster();
-    let clickhouse = fixture_engine(&roster, &crate::engine_ids::CLICKHOUSE);
-    let mysql = fixture_engine(&roster, &crate::engine_ids::MYSQL);
+    let clickhouse = fixture_engine(&roster, &culprit_portable_roster::engine_ids::CLICKHOUSE);
+    let mysql = fixture_engine(&roster, &culprit_portable_roster::engine_ids::MYSQL);
     let sql = "SELECT sample# note 'sample\n+ 2;\nSELECT 3";
     let first = "SELECT sample# note 'sample\n+ 2";
     let expected = vec!["SELECT sample# note 'sample\n+ 2;", "SELECT 3"];
-    for engine in [crate::engine_ids::CLICKHOUSE, crate::engine_ids::MYSQL] {
+    for engine in [culprit_portable_roster::engine_ids::CLICKHOUSE, culprit_portable_roster::engine_ids::MYSQL] {
         assert_eq!(
             f60_statement_texts(sql, engine.clone()),
             vec![expected.clone(); fixture_engine(&roster, &engine).grammar().modes.len()],
@@ -1484,7 +1562,7 @@ fn hash_comments_follow_the_engine_grammar() {
         );
         assert_eq!(read_only_statement_for_grammar(first, fixture_engine(&roster, &engine)).unwrap(), first);
         assert_eq!(
-            crate::dialect::statement_identifier_prefix_for_grammar(
+            culprit_model::dialect::statement_identifier_prefix_for_grammar(
                 fixture_engine(&roster, &engine).grammar(),
                 "sample# note"
             ),
@@ -1507,24 +1585,42 @@ fn hash_comments_follow_the_engine_grammar() {
             fingerprint_for_grammar("SELECT sample + 2; SELECT 3", fixture_engine(&roster, &engine).grammar()).key,
         );
     }
-    assert_eq!(f60_statement_texts(sql, crate::engine_ids::POSTGRES), [Vec::<&str>::new(), Vec::new()]);
+    assert_eq!(
+        f60_statement_texts(sql, culprit_portable_roster::engine_ids::POSTGRES),
+        [Vec::<&str>::new(), Vec::new()]
+    );
 
     let bang = sql.replace("# ", "#! ");
     let first = expected[0].replace("# ", "#! ");
-    assert_eq!(f60_statement_texts(&bang, crate::engine_ids::CLICKHOUSE), [vec![first.as_str(), "SELECT 3"]]);
+    assert_eq!(
+        f60_statement_texts(&bang, culprit_portable_roster::engine_ids::CLICKHOUSE),
+        [vec![first.as_str(), "SELECT 3"]]
+    );
 
     for hash in ["#note", "#\t"] {
         let invalid = format!("SELECT 1 {hash}; SELECT 2");
         let first = format!("SELECT 1 {hash};");
-        assert_eq!(f60_statement_texts(&invalid, crate::engine_ids::CLICKHOUSE), [vec![first.as_str(), "SELECT 2"]]);
+        assert_eq!(
+            f60_statement_texts(&invalid, culprit_portable_roster::engine_ids::CLICKHOUSE),
+            [vec![first.as_str(), "SELECT 2"]]
+        );
         assert_eq!(
             read_only_statement_for_grammar(&invalid, clickhouse).unwrap_err().detail,
-            Some(crate::ErrorDetail::Statement(StatementProblem::Multiple)),
+            Some(culprit_model::error::ErrorDetail::Statement(StatementProblem::Multiple)),
         );
-        assert_eq!(f60_statement_texts(&invalid, crate::engine_ids::MYSQL), vec![vec!["SELECT 1"]; 4]);
+        assert_eq!(
+            f60_statement_texts(&invalid, culprit_portable_roster::engine_ids::MYSQL),
+            vec![vec!["SELECT 1"]; 4]
+        );
     }
-    assert_eq!(f60_statement_texts("SELECT 1 #", crate::engine_ids::CLICKHOUSE), [vec!["SELECT 1 #"]]);
-    assert_eq!(f60_statement_texts("SELECT 1 #", crate::engine_ids::MYSQL), vec![vec!["SELECT 1"]; 4]);
+    assert_eq!(
+        f60_statement_texts("SELECT 1 #", culprit_portable_roster::engine_ids::CLICKHOUSE),
+        [vec!["SELECT 1 #"]]
+    );
+    assert_eq!(
+        f60_statement_texts("SELECT 1 #", culprit_portable_roster::engine_ids::MYSQL),
+        vec![vec!["SELECT 1"]; 4]
+    );
     assert_eq!(redact_sql_for_grammar("SELECT 1 #sample data\n+ 2", clickhouse.grammar()), "SELECT ? …");
     assert_eq!(redact_sql_for_grammar("SELECT @sample# note\n+ 2", mysql.grammar()), "SELECT @sample# …\n+ ?");
     let f34 = "SELECT id FROM orders# hold; ALTER ...";
@@ -1534,10 +1630,10 @@ fn hash_comments_follow_the_engine_grammar() {
 #[test]
 fn block_comment_ends_at_the_first_close_on_sqlite() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mysql = fixture_engine(&roster, &crate::engine_ids::MYSQL);
+    let mysql = fixture_engine(&roster, &culprit_portable_roster::engine_ids::MYSQL);
     let sql = "SELECT 1 /* note ' /* inner */ + 2;\nSELECT 3 -- */\n";
     let first = "SELECT 1 /* note ' /* inner */ + 2";
-    let engine = crate::engine_ids::SQLITE;
+    let engine = culprit_portable_roster::engine_ids::SQLITE;
     assert_eq!(
         f60_statement_texts(sql, engine.clone()),
         vec![vec!["SELECT 1 /* note ' /* inner */ + 2;", "SELECT 3"]; 2]
@@ -1545,21 +1641,27 @@ fn block_comment_ends_at_the_first_close_on_sqlite() {
     assert_eq!(read_only_statement_for_grammar(first, fixture_engine(&roster, &engine)).unwrap(), first);
     assert_eq!(
         read_only_statement_for_grammar(sql, fixture_engine(&roster, &engine)).unwrap_err().detail,
-        Some(crate::ErrorDetail::Statement(StatementProblem::Multiple)),
+        Some(culprit_model::error::ErrorDetail::Statement(StatementProblem::Multiple)),
     );
-    assert_eq!(f60_statement_texts(sql, crate::engine_ids::POSTGRES), vec![vec!["SELECT 1"]; 2]);
-    assert!(read_only_statement_for_grammar(sql, fixture_engine(&roster, &crate::engine_ids::POSTGRES)).is_ok());
+    assert_eq!(f60_statement_texts(sql, culprit_portable_roster::engine_ids::POSTGRES), vec![vec!["SELECT 1"]; 2]);
+    assert!(
+        read_only_statement_for_grammar(sql, fixture_engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES))
+            .is_ok()
+    );
 
     let overlap = "SELECT 1 /* note ' /*/ + 2;\nSELECT 3";
     let expected = vec!["SELECT 1 /* note ' /*/ + 2;", "SELECT 3"];
-    assert_eq!(f60_statement_texts(overlap, crate::engine_ids::MYSQL), vec![expected.clone(); 4]);
+    assert_eq!(f60_statement_texts(overlap, culprit_portable_roster::engine_ids::MYSQL), vec![expected.clone(); 4]);
     assert_eq!(f60_statement_texts(overlap, engine.clone()), [expected.clone(), expected]);
-    assert_eq!(f60_statement_texts(overlap, crate::engine_ids::POSTGRES), [Vec::<&str>::new(), Vec::new()]);
+    assert_eq!(
+        f60_statement_texts(overlap, culprit_portable_roster::engine_ids::POSTGRES),
+        [Vec::<&str>::new(), Vec::new()]
+    );
     assert!(read_only_statement_for_grammar("SELECT 1 /* note */ + 2", mysql).is_ok());
     let executable = read_only_statement_for_grammar("SELECT 1 /*!80000 + 2 */", mysql).unwrap_err();
     assert_eq!(
         executable.detail,
-        Some(crate::ErrorDetail::Statement(StatementProblem::Lexical(LexError::ExecutableComment)))
+        Some(culprit_model::error::ErrorDetail::Statement(StatementProblem::Lexical(LexError::ExecutableComment)))
     );
     assert_eq!(redact_sql_for_grammar(first, fixture_engine(&roster, &engine).grammar()), "SELECT ? …");
     assert_eq!(
@@ -1584,7 +1686,7 @@ fn block_comment_ends_at_the_first_close_on_sqlite() {
 #[test]
 fn clickhouse_native_quotes_keep_comment_openers_in_their_tokens() {
     let roster = culprit_portable_roster::builtin_roster();
-    let engine = crate::engine_ids::CLICKHOUSE;
+    let engine = culprit_portable_roster::engine_ids::CLICKHOUSE;
     let single = [
         "SELECT 1 AS “a//b”, 2",
         "SELECT 1 AS “a# b”, 2",
@@ -1613,7 +1715,7 @@ fn clickhouse_native_quotes_keep_comment_openers_in_their_tokens() {
 #[test]
 fn sqlite_parameter_suffixes_keep_comment_openers_in_their_tokens() {
     let roster = culprit_portable_roster::builtin_roster();
-    let engine = crate::engine_ids::SQLITE;
+    let engine = culprit_portable_roster::engine_ids::SQLITE;
     for sql in
         ["SELECT $arg(--note), 2", "SELECT @arg::part(/*note), 2", "SELECT :arg(--note), 2", "SELECT #arg(--note), 2"]
     {
@@ -1628,7 +1730,7 @@ fn sqlite_parameter_suffixes_keep_comment_openers_in_their_tokens() {
 #[test]
 fn native_quote_boundaries_keep_archive_values_opaque() {
     let roster = culprit_portable_roster::builtin_roster();
-    let clickhouse = fixture_engine(&roster, &crate::engine_ids::CLICKHOUSE);
+    let clickhouse = fixture_engine(&roster, &culprit_portable_roster::engine_ids::CLICKHOUSE);
     let single = "SELECT ‘a//sample’, $1$a# sample$1$, 2";
     assert_eq!(redact_sql_for_grammar(single, clickhouse.grammar()), "SELECT '?', '?', ?");
     assert_eq!(
@@ -1641,8 +1743,8 @@ fn native_quote_boundaries_keep_archive_values_opaque() {
         redact_prose_for_grammar(&format!("Query `{name}` done"), clickhouse.grammar(), ProseSource::Product,),
         "Query …",
     );
-    assert_eq!(crate::dialect::statement_identifier_prefix_for_grammar(clickhouse.grammar(), "“sample”"), None);
-    assert!(crate::dialect::catalog_identifier_parts_for_grammar(clickhouse.grammar(), "“sample”").is_none());
+    assert_eq!(culprit_model::dialect::statement_identifier_prefix_for_grammar(clickhouse.grammar(), "“sample”"), None);
+    assert!(culprit_model::dialect::catalog_identifier_parts_for_grammar(clickhouse.grammar(), "“sample”").is_none());
     assert!(tables_in_for_grammar("SELECT * FROM sample.“other”", clickhouse.grammar()).is_empty());
     assert_eq!(
         tables_in_for_grammar("SELECT * FROM sample AS “other”, second", clickhouse.grammar()),
@@ -1653,7 +1755,7 @@ fn native_quote_boundaries_keep_archive_values_opaque() {
         check_for_grammar("SELECT ‘unclosed", clickhouse).problem_kind,
         Some(StatementProblem::Lexical(LexError::UnclosedQuote)),
     );
-    let sqlite = crate::engine_ids::SQLITE;
+    let sqlite = culprit_portable_roster::engine_ids::SQLITE;
     assert_eq!(
         redact_sql_for_grammar("SELECT #arg(--sample), 2", fixture_engine(&roster, &sqlite).grammar()),
         "SELECT …"
@@ -1664,7 +1766,7 @@ fn native_quote_boundaries_keep_archive_values_opaque() {
 fn continued_escape_strings_keep_the_escape_mode() {
     let roster = culprit_portable_roster::builtin_roster();
     let sql = "SELECT E'a' -- note\n'b\\' -- sample', 2";
-    for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
+    for engine in [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::YUGABYTE] {
         assert_eq!(f60_statement_texts(sql, engine.clone()), [vec![sql], vec![sql]]);
         assert_eq!(redact_sql_for_grammar(sql, fixture_engine(&roster, &engine).grammar()), "SELECT '?', ?");
         let glued = "SELECT 1#E'a' -- note\n'b\\' -- sample', 2";
@@ -1675,7 +1777,7 @@ fn continued_escape_strings_keep_the_escape_mode() {
 #[test]
 fn escape_strings_do_not_continue_across_spaces_or_block_comments() {
     let roster = culprit_portable_roster::builtin_roster();
-    for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
+    for engine in [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::YUGABYTE] {
         for gap in [" ", " /* note */\n", "\n/* note */ "] {
             let sql = format!("SELECT E'a'{gap}'b', 2");
             assert_eq!(
@@ -1702,7 +1804,7 @@ fn comment_boundaries_match_the_conformance_table() {
         );
     }
 
-    let clickhouse = crate::engine_ids::CLICKHOUSE;
+    let clickhouse = culprit_portable_roster::engine_ids::CLICKHOUSE;
     for (sql, expected) in [
         ("//x\nSELECT 1", "SELECT 1"),
         ("SELECT 1 AS v//x\n", "SELECT 1 AS v"),
@@ -1748,14 +1850,14 @@ fn comment_boundaries_match_the_conformance_table() {
             let sql = "SELECT [a//# /*b*/ -- c]";
             spans(sql, &engine, &[sql]);
         }
-        if matches!(&engine, owner if *owner == crate::engine_ids::POSTGRES || *owner == crate::engine_ids::YUGABYTE || *owner == crate::engine_ids::CLICKHOUSE)
+        if matches!(&engine, owner if *owner == culprit_portable_roster::engine_ids::POSTGRES || *owner == culprit_portable_roster::engine_ids::YUGABYTE || *owner == culprit_portable_roster::engine_ids::CLICKHOUSE)
         {
             let sql = "SELECT $tag$a//# /*b*/ -- c$tag$";
             spans(sql, &engine, &[sql]);
         }
         let line_openers: &[&str] = match engine {
-            ref owner if *owner == crate::engine_ids::CLICKHOUSE => &["--", "#", "//"],
-            ref owner if *owner == crate::engine_ids::MYSQL => &["--", "#"],
+            ref owner if *owner == culprit_portable_roster::engine_ids::CLICKHOUSE => &["--", "#", "//"],
+            ref owner if *owner == culprit_portable_roster::engine_ids::MYSQL => &["--", "#"],
             _ => &["--"],
         };
         for opener in line_openers {
@@ -1766,7 +1868,7 @@ fn comment_boundaries_match_the_conformance_table() {
             spans(&crlf, &engine, &[&crlf]);
             for end in ["\r", "\r+2", "\r\r\n+2"] {
                 let sql = format!("SELECT 1 {opener} x{end}");
-                if matches!(&engine, owner if *owner == crate::engine_ids::CLICKHOUSE || *owner == crate::engine_ids::MYSQL || *owner == crate::engine_ids::SQLITE)
+                if matches!(&engine, owner if *owner == culprit_portable_roster::engine_ids::CLICKHOUSE || *owner == culprit_portable_roster::engine_ids::MYSQL || *owner == culprit_portable_roster::engine_ids::SQLITE)
                 {
                     assert_eq!(
                         check_for_grammar(&sql, fixture_owner).problem_kind,
@@ -1781,18 +1883,23 @@ fn comment_boundaries_match_the_conformance_table() {
                 }
             }
         }
-        if !matches!(&engine, owner if *owner == crate::engine_ids::CLICKHOUSE || *owner == crate::engine_ids::MYSQL) {
+        if !matches!(&engine, owner if *owner == culprit_portable_roster::engine_ids::CLICKHOUSE || *owner == culprit_portable_roster::engine_ids::MYSQL)
+        {
             spans("SELECT 1 # 2", &engine, &["SELECT 1 # 2"]);
         }
     }
 
-    for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE, crate::engine_ids::MSSQL] {
+    for engine in [
+        culprit_portable_roster::engine_ids::POSTGRES,
+        culprit_portable_roster::engine_ids::YUGABYTE,
+        culprit_portable_roster::engine_ids::MSSQL,
+    ] {
         spans("--x\rSELECT 1", &engine, &["SELECT 1"]);
         spans("SELECT 1--x\r+2", &engine, &["SELECT 1--x\r+2"]);
         spans("SELECT 1+--x\r\n2", &engine, &["SELECT 1+--x\r\n2"]);
         spans("SELECT 1 --", &engine, &["SELECT 1"]);
     }
-    for engine in [clickhouse.clone(), crate::engine_ids::MYSQL] {
+    for engine in [clickhouse.clone(), culprit_portable_roster::engine_ids::MYSQL] {
         spans("# x\nSELECT 1", &engine, &["SELECT 1"]);
     }
     for suffix in [" x", "\tx", "!x", "letter", "#x", "\n", ""] {
@@ -1801,9 +1908,9 @@ fn comment_boundaries_match_the_conformance_table() {
         {
             let sql = format!("{prefix}#{suffix}");
             if code.is_empty() {
-                spans(&sql, &crate::engine_ids::MYSQL, &[]);
+                spans(&sql, &culprit_portable_roster::engine_ids::MYSQL, &[]);
             } else {
-                spans(&sql, &crate::engine_ids::MYSQL, &[code]);
+                spans(&sql, &culprit_portable_roster::engine_ids::MYSQL, &[code]);
             }
         }
         for prefix in ["SELECT 1 ", "SELECT 1 AS v"] {
@@ -1812,9 +1919,11 @@ fn comment_boundaries_match_the_conformance_table() {
             spans(&sql, &clickhouse, &[expected]);
         }
     }
-    for (engine, opener) in
-        [(crate::engine_ids::CLICKHOUSE, "# "), (crate::engine_ids::CLICKHOUSE, "//"), (crate::engine_ids::MYSQL, "#")]
-    {
+    for (engine, opener) in [
+        (culprit_portable_roster::engine_ids::CLICKHOUSE, "# "),
+        (culprit_portable_roster::engine_ids::CLICKHOUSE, "//"),
+        (culprit_portable_roster::engine_ids::MYSQL, "#"),
+    ] {
         let sql = format!("SELECT 1+{opener}x '--\n2");
         spans(&sql, &engine, &[&sql]);
         let sql = format!("SELECT 1 {opener} /*x*/\n+2");
@@ -1832,9 +1941,9 @@ fn comment_boundaries_match_the_conformance_table() {
 fn archive_quote_lookahead_keeps_ambiguous_literal_bytes_masked() {
     let roster = culprit_portable_roster::builtin_roster();
     let cases = [
-        (crate::engine_ids::CLICKHOUSE, "SELECT 'a\\' F60_SENTINEL // rest' AS \"col'part\"\n, 'ok'"),
-        (crate::engine_ids::MYSQL, "SELECT 'a\\' F60_SENTINEL # rest' AS `col'part`\n, 'ok'"),
-        (crate::engine_ids::POSTGRES, "SELECT 'a\\' F60_SENTINEL -- rest' AS \"col'part\"\n, 'ok'"),
+        (culprit_portable_roster::engine_ids::CLICKHOUSE, "SELECT 'a\\' F60_SENTINEL // rest' AS \"col'part\"\n, 'ok'"),
+        (culprit_portable_roster::engine_ids::MYSQL, "SELECT 'a\\' F60_SENTINEL # rest' AS `col'part`\n, 'ok'"),
+        (culprit_portable_roster::engine_ids::POSTGRES, "SELECT 'a\\' F60_SENTINEL -- rest' AS \"col'part\"\n, 'ok'"),
     ];
     assert_eq!(
         cases.each_ref().map(|(engine, sql)| {
@@ -1848,8 +1957,8 @@ fn archive_quote_lookahead_keeps_ambiguous_literal_bytes_masked() {
 
 #[test]
 fn overlapping_comment_openers_stay_masked() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
-    let sqlite_grammar = fixture_engine(&roster, &crate::engine_ids::SQLITE).grammar();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
+    let sqlite_grammar = fixture_engine(&roster, &culprit_portable_roster::engine_ids::SQLITE).grammar();
     let sql = "SELECT 1 /*+ F60_SENTINEL /*/ + 2";
     assert_eq!(redact_sql_for_grammar(sql, sqlite_grammar), "SELECT ? …");
     assert_eq!(
@@ -1860,14 +1969,18 @@ fn overlapping_comment_openers_stay_masked() {
 
 #[test]
 fn overlapping_comment_openers_prevent_predicate_equivalence() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
-    assert!(!same_predicate(fixture_engine(&roster, &crate::engine_ids::SQLITE).grammar(), "x /* a /*/ = 1", "x = 1"));
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
+    assert!(!same_predicate(
+        fixture_engine(&roster, &culprit_portable_roster::engine_ids::SQLITE).grammar(),
+        "x /* a /*/ = 1",
+        "x = 1"
+    ));
 }
 
 #[test]
 fn grammar_facts_preserve_read_admission() {
     let roster = culprit_portable_roster::builtin_roster();
-    use crate::{ErrorCode, ErrorDetail};
+    use culprit_model::error::{ErrorCode, ErrorDetail};
 
     fn refuse(
         engine: EngineId,
@@ -1912,7 +2025,7 @@ fn grammar_facts_preserve_read_admission() {
         );
     };
 
-    crate::i18n::scope("en", || {
+    culprit_model::i18n::scope("en", || {
         for fixture_owner in roster.engines() {
             let engine = fixture_owner.id();
             let sql = "SELECT ';' /* ; hidden in comment */";
@@ -1934,7 +2047,7 @@ fn grammar_facts_preserve_read_admission() {
         }
 
         refuse(
-            crate::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             "SELECT [a;b] FROM orders PRINT 'notice'",
             ErrorCode::InvalidInput,
             Some(StatementProblem::Multiple),
@@ -1944,7 +2057,7 @@ fn grammar_facts_preserve_read_admission() {
             ),
         );
         refuse(
-            crate::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             "SELECT id FROM orders FOR UPDATE",
             ErrorCode::InvalidInput,
             Some(StatementProblem::Multiple),
@@ -1953,11 +2066,15 @@ fn grammar_facts_preserve_read_admission() {
                 "SQL Server reads `UPDATE` here as the start of another statement. Run or explain one statement at a time.",
             ),
         );
-        for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
+        for engine in [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::YUGABYTE] {
             multiple(engine.clone(), r"SELECT 'a\'; SELECT 2; -- '");
             multiple(engine, "SELECT 1 # 2; SELECT 3");
         }
-        for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE, crate::engine_ids::CLICKHOUSE] {
+        for engine in [
+            culprit_portable_roster::engine_ids::POSTGRES,
+            culprit_portable_roster::engine_ids::YUGABYTE,
+            culprit_portable_roster::engine_ids::CLICKHOUSE,
+        ] {
             let sql = "SELECT $$; SELECT 2$$";
             assert_eq!(read_only_statement_for_grammar(sql, fixture_engine(&roster, &engine)).unwrap(), sql);
             multiple(engine.clone(), "SELECT $test$; SELECT 2$test$; SELECT 3");
@@ -1968,25 +2085,25 @@ fn grammar_facts_preserve_read_admission() {
                 "A $$-quoted string is never closed",
             );
         }
-        multiple(crate::engine_ids::MYSQL, r"SELECT 'a\'; SELECT 2; -- '");
-        multiple(crate::engine_ids::MYSQL, r#"SELECT "a\"; SELECT 2; -- ""#);
-        multiple(crate::engine_ids::MYSQL, "SELECT 1--1; SELECT 2");
-        multiple(crate::engine_ids::MYSQL, "SELECT 1 /* outer /* inner */ ; SELECT 2");
+        multiple(culprit_portable_roster::engine_ids::MYSQL, r"SELECT 'a\'; SELECT 2; -- '");
+        multiple(culprit_portable_roster::engine_ids::MYSQL, r#"SELECT "a\"; SELECT 2; -- ""#);
+        multiple(culprit_portable_roster::engine_ids::MYSQL, "SELECT 1--1; SELECT 2");
+        multiple(culprit_portable_roster::engine_ids::MYSQL, "SELECT 1 /* outer /* inner */ ; SELECT 2");
         lex(
-            crate::engine_ids::MYSQL,
+            culprit_portable_roster::engine_ids::MYSQL,
             r"SELECT 'a\'; SELECT 2; SELECT '",
             LexError::UnclosedQuote,
             "A quoted string or name is never closed",
         );
         for sql in ["SELECT 1 /*!80000 ; SELECT 2 */", "SELECT 1 /*M!100000 ; SELECT 2 */"] {
             lex(
-                crate::engine_ids::MYSQL,
+                culprit_portable_roster::engine_ids::MYSQL,
                 sql,
                 LexError::ExecutableComment,
                 "Executable comments (/*! … */) aren't allowed here",
             );
         }
-        multiple(crate::engine_ids::SQLITE, "SELECT `a;b` FROM orders; SELECT 2");
-        not_read(crate::engine_ids::SQLITE, "EXPLAIN QUERY PLAN PRAGMA query_only");
+        multiple(culprit_portable_roster::engine_ids::SQLITE, "SELECT `a;b` FROM orders; SELECT 2");
+        not_read(culprit_portable_roster::engine_ids::SQLITE, "EXPLAIN QUERY PLAN PRAGMA query_only");
     });
 }

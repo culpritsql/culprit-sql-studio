@@ -1,17 +1,25 @@
 //! Native tuning evidence. Query/plan IDs here are unresolved native references within this observation.
-#[cfg(test)]
-use super::{
-    CaptureIdentity, CollectionDescription, DefinitionContentKind, DefinitionPayload, ExportedRecord, MssqlDataset,
-    NativeForcedPlan, NativeQueryHint, REDACTION_VERSION, SnapshotDataset, SourceContinuity, SourceObservation,
-    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
-};
 use super::{Deserialize, Serialize, TS};
 use crate::telemetry::valid_key;
+#[cfg(test)]
+use {
+    super::{
+        CollectionDescription, ExportedRecord, MssqlDataset, NativeForcedPlan, NativeQueryHint, SnapshotDataset,
+        SourceObservation, StateSnapshotDescription, TelemetryRecord,
+    },
+    culprit_model::{
+        CaptureIdentity,
+        coverage::StateSourceCoverage,
+        plan::{DefinitionPayload, REDACTION_VERSION},
+        time::SourceContinuity,
+    },
+    culprit_protocol::DefinitionContentKind,
+};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum TuningFact {
     Engine(crate::facts::EngineFact),
 }
@@ -30,7 +38,7 @@ impl TuningFact {
         }
     }
 
-    pub fn redact_for_grammar(&mut self, grammar: &crate::dialect::GrammarProfile) {
+    pub fn redact_for_grammar(&mut self, grammar: &culprit_model::dialect::grammar::GrammarProfile) {
         match self {
             Self::Engine(fact) => fact.redact_tuning(grammar),
         }
@@ -45,7 +53,7 @@ impl TuningFact {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct TuningObservation {
     pub source: String,
     pub fact: TuningFact,
@@ -81,14 +89,20 @@ mod tests {
             last_failure_reason: None,
             native_source: Some(0),
             native_source_name: Some("USER".into()),
-            reset: crate::ResetMarker::Unknown,
+            reset: culprit_model::time::ResetMarker::Unknown,
         }))))
     }
     fn source() -> CollectionDescription {
         CollectionDescription {
-            partition: crate::telemetry::SourcePartition::Target,
-            target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "fixture", "fixture.invalid", 1433, None)
-                .into(),
+            partition: culprit_protocol::SourcePartition::Target,
+            target: culprit_model::identity::DatabaseIdentity::server(
+                culprit_portable_roster::engine_ids::MSSQL,
+                "fixture",
+                "fixture.invalid",
+                1433,
+                None,
+            )
+            .into(),
             source: "tuning-state".into(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
@@ -173,7 +187,7 @@ mod tests {
                     last_failure_reason: None,
                     last_execution_at: None,
                     forcing: None,
-                    reset: crate::ResetMarker::Unknown,
+                    reset: culprit_model::time::ResetMarker::Unknown,
                 }))));
             assert!(fact.is_valid());
             assert_eq!(fact.attribution_is_complete(), scope != crate::QueryStoreScope::Unknown);

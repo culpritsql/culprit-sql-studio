@@ -4,9 +4,10 @@ use super::{
     activity_scope, actor, completed_result, digest, frame, observe, result_source, scenario,
 };
 use crate::telemetry::{
-    DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticAttemptReceipt, DiagnosticCheckpoint, DiagnosticInvestigationEvent,
-    DiagnosticInvestigationOutcome, DiagnosticRevision,
+    DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint, DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome,
+    DiagnosticRevision,
 };
+use culprit_protocol::collector_fleet::DiagnosticAttemptReceipt;
 use culprit_protocol::{DiagnosticCaptureRef, SourceWorkState};
 
 const ANALYZED_AT: &str = "2026-11-14T12:00:01Z";

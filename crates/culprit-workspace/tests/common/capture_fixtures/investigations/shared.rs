@@ -1,17 +1,24 @@
 //! The original database generation and the shared execution generation deliberately differ.
 use super::{
-    ActivityPolicy, CaptureIdentity, CaptureRevision, CollectionBudget, CollectionDescription, CounterUnit,
-    DiagnosticActivityRow, DiagnosticEvidenceRef, DiagnosticInvestigationIntent, ExportedRecord, InvestigationFixture,
-    MeasurementScope, NativeCounterSample, NativeCounterSet, NativeIdentity, RecipeAdmission, RecipeCostScope,
-    RecipeSubject, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
-    StateSourceCoverage, TelemetryRecord, digest, investigation_fixture, observe_diagnostic_activity,
+    CollectionDescription, DiagnosticActivityRow, DiagnosticInvestigationIntent, ExportedRecord, InvestigationFixture,
+    MeasurementScope, RecipeAdmission, RecipeCostScope, RecipeSubject, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, TelemetryRecord, investigation_fixture, observe_diagnostic_activity,
 };
 use culprit_core::telemetry::{
-    DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticAnalysisStatus, DiagnosticCaptureDescription,
-    DiagnosticCheckpointPart, DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome, DiagnosticRevision,
-    DiagnosticSharedOwner,
+    DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticCaptureDescription, DiagnosticCheckpointPart,
+    DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome, DiagnosticRevision, DiagnosticSharedOwner,
+};
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    coverage::StateSourceCoverage,
+    identity::NativeIdentity,
+    native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+    plan::digest,
+    time::SourceContinuity,
 };
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
+use culprit_protocol::DiagnosticAnalysisStatus;
+use culprit_protocol::{CollectionBudget, DiagnosticEvidenceRef, SourcePartition, collector_fleet::ActivityPolicy};
 use culprit_protocol::{CollectionTarget, SourceWorkState};
 
 pub struct SharedInvestigationFixture {
@@ -71,7 +78,7 @@ pub fn shared_investigation_fixture() -> SharedInvestigationFixture {
     let roster = culprit_portable_roster::builtin_roster();
     let mut fixture = investigation_fixture();
     let resource = SharedResourceIdentity {
-        engine: culprit_core::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("private-diagnostic-shared-namespace"),
         native: NativeIdentity::new("private-diagnostic-shared-instance"),

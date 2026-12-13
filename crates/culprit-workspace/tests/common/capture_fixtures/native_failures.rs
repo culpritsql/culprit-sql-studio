@@ -1,14 +1,16 @@
 //! The same native diagnostics exercise SDK consumers and both physical warehouse adapters.
-use {
-    super::{
-        ActivityClient, CollectionDescription, CollectionTarget, DefinitionPayload, MssqlExtendedEventKind,
-        MssqlExtendedEventObservation, MysqlErrorLogObservation, NativeIdentity, PostgresLogDeadlock,
-        PostgresLogDeadlockProcess, PostgresLogDeadlockResource, PostgresLogFailureObservation, SharedResourceIdentity,
-        SharedResourceKind, SnapshotDataset, SourceObservation, StateSnapshotDescription, StateSourceCoverage,
-        TelemetryRecord,
-    },
-    crate::capture_fixtures::fixture,
+use super::{
+    CollectionDescription, MssqlExtendedEventKind, MssqlExtendedEventObservation, MysqlErrorLogObservation,
+    PostgresLogDeadlock, PostgresLogDeadlockProcess, PostgresLogDeadlockResource, PostgresLogFailureObservation,
+    SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
+use crate::capture_fixtures::fixture;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    plan::{ActivityClient, DefinitionPayload},
+};
+use culprit_protocol::CollectionTarget;
 
 pub fn native_failure_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
     vec![mysql(), postgres(), mssql()]
@@ -36,14 +38,14 @@ fn mysql() -> (CollectionDescription, Vec<TelemetryRecord>) {
             )
         })
         .collect();
-    capture(culprit_core::engine_ids::MYSQL, "native-error-buffer", rows, true)
+    capture(culprit_portable_roster::engine_ids::MYSQL, "native-error-buffer", rows, true)
 }
 
 fn postgres() -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     let statement = DefinitionPayload::sql_with_grammar(
         "UPDATE app.items SET payload='private-pg-log-canary' WHERE item_id=9264",
-        roster.require(&culprit_core::engine_ids::POSTGRES).unwrap().grammar(),
+        roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap().grammar(),
     );
     let allocation = PostgresLogFailureObservation {
         position: 0,
@@ -102,11 +104,11 @@ fn postgres() -> (CollectionDescription, Vec<TelemetryRecord>) {
                 wait_mode: "ShareLock".into(),
             },
         ],
-        pattern: culprit_core::DeadlockPattern::OppositeOrder,
+        pattern: culprit_model::deadlock::DeadlockPattern::OppositeOrder,
     });
     assert!(deadlock.is_valid());
     capture(
-        culprit_core::engine_ids::POSTGRES,
+        culprit_portable_roster::engine_ids::POSTGRES,
         "native-structured-feed",
         vec![
             (
@@ -155,7 +157,7 @@ fn capture(
 }
 
 fn mssql() -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let mut attention = MssqlExtendedEventObservation {
         position: 0,
         kind: MssqlExtendedEventKind::Attention { native_duration: Some("9007199254740993".into()) },
@@ -170,7 +172,7 @@ fn mssql() -> (CollectionDescription, Vec<TelemetryRecord>) {
         client: Some(ActivityClient { application: Some("native-client-label".into()), user: None, host: None }),
         statement: DefinitionPayload::sql_with_grammar(
             "SELECT 'private-xe-canary' WHERE 1=42",
-            roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+            roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
         ),
     };
     assert!(attention.is_valid());
@@ -197,5 +199,5 @@ fn mssql() -> (CollectionDescription, Vec<TelemetryRecord>) {
     attention.position = 2;
     attention.kind = MssqlExtendedEventKind::DeadlockReport { graphs: 1 };
     rows.push(wrap(attention));
-    capture(culprit_core::engine_ids::MSSQL, "retained-event-format-corpus", rows, false)
+    capture(culprit_portable_roster::engine_ids::MSSQL, "retained-event-format-corpus", rows, false)
 }

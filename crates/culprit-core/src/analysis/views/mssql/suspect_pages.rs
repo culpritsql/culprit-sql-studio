@@ -1,5 +1,8 @@
 //! Select a settled scan read or its recorded coverage.
-use crate::{GenericSection, SnapshotDraft as Snapshot, SourceState, telemetry::*};
+
+use crate::SnapshotDraft as Snapshot;
+use culprit_model::error_detail::CollectionStop;
+use culprit_model::{GenericSection, coverage::SourceState};
 use culprit_model::{Result, SectionProvenance, UtcInstant, locate_error};
 use culprit_mssql::suspect_pages;
 
@@ -11,7 +14,7 @@ pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<GenericSection>> {
         }
         return suspect_pages::from_scan(scan_provenance(snapshot)?, &snapshot.server.database, read).map(Some);
     }
-    if snapshot.server.engine != crate::engine_ids::MSSQL {
+    if snapshot.server.engine != culprit_portable_roster::engine_ids::MSSQL {
         return Ok(None);
     }
     coverage.map(|source| suspect_pages::coverage_only(scan_provenance(snapshot)?, source)).transpose()

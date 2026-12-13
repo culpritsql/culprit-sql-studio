@@ -273,7 +273,7 @@ async fn unsupported_or_denied_mariadb_uid_keeps_diagnostics_without_action_auth
 async fn system_sentinel_and_foreign_database_rows_never_gain_actions() {
     let target = original().await;
     for changes in [
-        vec![("thread_id", Value::NULL)],
+        vec![("thread_id", Value::Null)],
         vec![("thread_id", 0u64.into())],
         vec![("user_name", "system user".into())],
         vec![("command", "Daemon".into())],

@@ -1,5 +1,8 @@
 use super::*;
 use culprit_core::{ProviderReadDisposition, ProviderReadKind, ProviderReadObservation, telemetry::*};
+use culprit_model::t;
+use culprit_protocol::SourceShutdown;
+use culprit_read::{ReadMetricsRecorder, ReadProgress, ReadTaskOutcome};
 fn report(readers: usize, complete: bool) -> ProviderAcquisitionReport {
     let owner =
         ProviderReadObservation::begin("0123456789abcdef0123456789abcdef".into(), ProviderReadKind::Scan).unwrap();
@@ -9,10 +12,13 @@ fn report(readers: usize, complete: bool) -> ProviderAcquisitionReport {
         context.complete_reader_coverage();
     }
     for _ in 0..readers {
-        let reader = context.reader(culprit_core::engine_ids::POSTGRES);
+        let reader = context.reader(culprit_portable_roster::engine_ids::POSTGRES);
         reader.setup_included();
         let metrics = ReadMetricsRecorder::with_grammar(
-            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::POSTGRES).unwrap().grammar(),
+            culprit_portable_roster::builtin_roster()
+                .require(&culprit_portable_roster::engine_ids::POSTGRES)
+                .unwrap()
+                .grammar(),
         );
         let id = metrics.begin("SELECT 'private-source-sql-9264'");
         metrics.finish(
@@ -25,7 +31,7 @@ fn report(readers: usize, complete: bool) -> ProviderAcquisitionReport {
         reader.finish(SourceShutdown::Quiescent);
     }
     let summary = operation
-        .source_finished(&Ok::<(), culprit_core::Error>(()), ProviderReadDisposition::Quiescent, Ok(()))
+        .source_finished(&Ok::<(), culprit_model::error::Error>(()), ProviderReadDisposition::Quiescent, Ok(()))
         .unwrap();
     culprit_core::analysis::provider_acquisition::explain(&summary)
 }

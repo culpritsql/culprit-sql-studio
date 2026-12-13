@@ -25,10 +25,10 @@ pub fn large_rows_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
 check!(
     LargeRowsCheck: large_rows_info,
     kit = run,
-    evidence = &[Evidence::Tables(crate::analysis::evidence::TableMeasure::RowSize)],
+    evidence = &[Evidence::Tables(culprit_check_kit::evidence::requirements::TableMeasure::RowSize)],
 );
 
-pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &crate::SnapshotBase) -> LargeRowsDiagnosis {
+pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &culprit_model::SnapshotBase) -> LargeRowsDiagnosis {
     let snapshot = source.wire();
     let plans = crate::CheckEngines::Admitted(source.roster()).plans();
     let grammar = source.engine().grammar();
@@ -58,7 +58,7 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &crate::SnapshotBa
     )
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
 }
 
@@ -76,7 +76,7 @@ pub(crate) fn restate_large_rows_in(
     snapshot: &Snapshot,
     finding: &Finding,
     listed: &[&QueryStat],
-    profile: &'static crate::Profile,
+    profile: &'static culprit_model::Profile,
 ) -> Option<String> {
     let facts = finding.facts.large_rows.as_ref()?;
     let source = snapshot.checked_pair().ok()?;

@@ -1,9 +1,7 @@
 //! A native compatibility fixture must read its declared sources successfully.
-use culprit_core::Error;
-use culprit_core::{
-    Result, SourceState,
-    telemetry::{CollectionDescription, ReadWorkMetrics, SourceObservation},
-};
+use culprit_core::telemetry::{CollectionDescription, ReadWorkMetrics, SourceObservation};
+use culprit_model::error::Error;
+use culprit_model::{coverage::SourceState, error::Result};
 
 pub fn require_successful_reads(metrics: &ReadWorkMetrics) -> Result<()> {
     if metrics.templates.iter().any(|template| template.failures != 0) {

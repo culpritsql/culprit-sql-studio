@@ -1,5 +1,7 @@
 //! Native lock-resource points. Mode interpretation stays with the native type, not engine-name branches in views.
+
 use crate::telemetry::*;
+use culprit_model::{ActivityKey, identity::NativeIdentity, time::ObservationBounds};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -16,12 +18,10 @@ pub use mysql::{
     MysqlMetadataLockTicket, MysqlMetadataTransactionEvent,
 };
 
-pub use culprit_protocol::MAX_NATIVE_RELATION_LOCK_MODES;
-
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 #[engine_owners(owner = Self::admission_owner)]
 pub enum NativeLockEvidence {
     Postgres(Box<PostgresLockPoint>),
@@ -30,7 +30,7 @@ pub enum NativeLockEvidence {
     MysqlMetadata(Box<MysqlMetadataLockPoint>),
 }
 impl NativeLockEvidence {
-    fn admission_owner(&self) -> Option<crate::EngineId> {
+    fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         match self {
             Self::Postgres(_) => Some(crate::engines::admission_ids::POSTGRES),
             Self::MssqlBlockingSession(_) | Self::MssqlObject(_) => Some(crate::engines::admission_ids::MSSQL),
@@ -73,7 +73,7 @@ impl NativeLockEvidence {
                 mssql_focus(source).is_some_and(|(_, bounds)| point.observed_within(&bounds))
             }
             Self::Postgres(point) => {
-                source.target.engine() == crate::engine_ids::POSTGRES
+                source.target.engine() == culprit_portable_roster::engine_ids::POSTGRES
                     && source.observation.focused_blocking_result().is_some()
                     && source.observation.activity().is_some_and(|snapshot| {
                         ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)
@@ -92,8 +92,6 @@ fn mssql_focus(source: &CollectionDescription) -> Option<(&NativeIdentity, Obser
     let bounds = ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)?;
     Some((&result.focus.statement_identity, bounds))
 }
-
-pub use culprit_protocol::activity::NativeRelationLockEdge;
 
 impl culprit_protocol::activity::ActivityLock for NativeLockEvidence {
     fn is_valid_for_lock(&self, key: &ActivityKey, lock: &super::LockWait) -> bool {

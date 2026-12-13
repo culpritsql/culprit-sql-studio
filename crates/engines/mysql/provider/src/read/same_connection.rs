@@ -18,7 +18,6 @@ impl<'a, R: QueryRead> SameConnection<'a, R> {
             .ok_or_else(|| CollectionStop::SourceChanged.error())
     }
 }
-#[async_trait::async_trait]
 impl<R: QueryRead> QueryRead for SameConnection<'_, R> {
     fn connection_generation(&self) -> Option<u64> {
         self.reader.connection_generation()

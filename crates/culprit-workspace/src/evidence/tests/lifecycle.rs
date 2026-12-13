@@ -1,7 +1,9 @@
 use super::*;
-use culprit_core::{ErrorDetail, SourceState, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
+use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
+use culprit_model::{coverage::SourceState, error::ErrorDetail};
 use std::sync::atomic::Ordering;
 
 pub(super) mod fixture;
@@ -97,7 +99,7 @@ async fn committed_query_capture_reaches_the_existing_offline_analysis_with_exac
             .limitations
             .iter()
             .any(|limitation| limitation.reason
-                == culprit_core::collected_analysis::CollectedAnalysisLimit::MissingSchema)
+                == culprit_model::derived_diagnosis::CollectedAnalysisLimit::MissingSchema)
     );
     assert_eq!(before, fixture.objects.snapshot());
 }
@@ -216,7 +218,7 @@ async fn absent_publication_and_permission_failure_cannot_appear_as_healthy_empt
     assert_eq!(capture.gaps()[0].reason, EvidenceGapReason::NotPublished);
     fixture.store.denied.store(true, Ordering::SeqCst);
     let error = fixture.service.read(&fixture.request, &CollectionCancellation::default()).await.unwrap_err();
-    assert_eq!(error.code, culprit_core::ErrorCode::PermissionDenied);
+    assert_eq!(error.code, culprit_model::error::ErrorCode::PermissionDenied);
 }
 
 #[tokio::test]

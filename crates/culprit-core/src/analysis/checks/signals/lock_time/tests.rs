@@ -1,21 +1,25 @@
 use super::{Finding, LockTimeCheck, QueryStat, WaitClass, t};
 use crate::SnapshotDraft as Snapshot;
-use crate::{QueryWaitCoverage, Spread, Timeline, TimelineSource, WaitStat};
+use crate::WaitStat;
 use culprit_model::format;
 use culprit_model::plan_leaves::{Severity, Unit};
+use culprit_model::{
+    waits::QueryWaitCoverage,
+    workload::{Spread, Timeline, TimelineSource},
+};
 
 fn capture(recorded_ms: f64) -> Snapshot {
-    capture_for(crate::engine_ids::MSSQL, recorded_ms)
+    capture_for(culprit_portable_roster::engine_ids::MSSQL, recorded_ms)
 }
 
 fn lock_waits(snapshot: &Snapshot) -> Vec<Finding> {
     crate::analysis::checks::test_kit_run(&LockTimeCheck, snapshot)
 }
 
-fn capture_for(engine: crate::EngineId, recorded_ms: f64) -> Snapshot {
-    let mut snapshot: Snapshot = if engine == crate::engine_ids::CLICKHOUSE {
+fn capture_for(engine: culprit_model::EngineId, recorded_ms: f64) -> Snapshot {
+    let mut snapshot: Snapshot = if engine == culprit_portable_roster::engine_ids::CLICKHOUSE {
         serde_json::from_str(include_str!("../../../../../../../fixtures/clickhouse-demo.json")).unwrap()
-    } else if engine == crate::engine_ids::SQLITE {
+    } else if engine == culprit_portable_roster::engine_ids::SQLITE {
         serde_json::from_str(include_str!("../../../../../../../fixtures/sqlite-demo.json")).unwrap()
     } else {
         crate::analysis::waits::snapshot_with(engine)
@@ -92,7 +96,7 @@ fn query_mut(snapshot: &mut Snapshot) -> &mut QueryStat {
 #[test]
 fn shared_digest_errors_keep_one_timeout_diagnosis_and_do_not_turn_nowait_into_a_failure() {
     use crate::analysis::checks::{signals::FailingQueryCheck, test_kit_run};
-    use crate::engine_ids::{MSSQL, MYSQL};
+    use culprit_portable_roster::engine_ids::{MSSQL, MYSQL};
 
     let roster = culprit_portable_roster::builtin_roster();
     for (engine, error, expected, failures, locks) in [
@@ -188,13 +192,13 @@ fn unknown_or_short_native_period_cannot_promote_a_large_wait_total() {
 fn recent_execution_cadence_cannot_turn_lifetime_lock_totals_into_current_wait_rates() {
     let mut snapshot = capture(600_000.0);
     let workload = snapshot.workload.as_mut().unwrap();
-    workload.kind = Some(crate::WorkloadKind::PerformanceSchema);
+    workload.kind = Some(culprit_model::WorkloadKind::PerformanceSchema);
     workload.windowed = false;
     workload.window_start = Some("2026-11-03T00:00:00Z".into());
     workload.window_hours = Some(240.0);
     let query = &mut workload.queries[0];
     query.executions = 2_000.0;
-    query.trend = Some(crate::QueryTrend {
+    query.trend = Some(culprit_model::workload::QueryTrend {
         time_ms: vec![Some(1000.0), Some(1000.0)],
         executions: vec![Some(500.0), Some(500.0)],
     });
@@ -233,8 +237,8 @@ fn registered_lock_and_failure_checks_replay_measured_evidence_without_inventing
     query.executions = 100.0;
     query.costs.get_or_insert_default().failed = Some(6.0);
     query.waits_coverage = Some(QueryWaitCoverage { classes: vec![WaitClass::Lock], complete: false });
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    let owner = roster.require(&crate::engine_ids::MSSQL).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     let contributions = culprit_check_kit::Contributions::default();
     let pipeline = crate::analysis::Pipeline::builtin();
     let replay = |snapshot| {

@@ -1,6 +1,8 @@
 //! One selected sealed original supplies structural diagnostics after native shutdown. Values, SQL, XML and
 //! native attribute text never enter this output; comparison of redacted text supplies no original binding.
+
 use culprit_core::telemetry::*;
+use culprit_model::plan::DefinitionPayload;
 use serde_json::{Value, json};
 
 pub const MAX_DIAGNOSTIC_BYTES: usize = 4096;
@@ -49,11 +51,8 @@ fn payload_structure(definition: &MssqlRetainedPlanDefinition) -> Value {
         let Ok(document) = document else {
             return json!({"xml_readable":false});
         };
-        let candidates = || {
-            document
-                .descendants()
-                .filter(|node| culprit_core::analysis::mssql_plan_capture::query_plan_of(*node).is_some())
-        };
+        let candidates =
+            || document.descendants().filter(|node| culprit_mssql_portable::plan::query_plan_of(*node).is_some());
         let candidate_count = candidates().take(2).count();
         let relop_count = document
             .descendants()
@@ -70,13 +69,12 @@ fn payload_structure(definition: &MssqlRetainedPlanDefinition) -> Value {
             })
             .take(2)
             .count();
-        let Ok(statement) = culprit_core::analysis::mssql_plan_capture::select_native_statement(
-            &document,
-            definition.context.query_hash.as_deref(),
-        ) else {
+        let Ok(statement) =
+            culprit_mssql_portable::plan::select_native_statement(&document, definition.context.query_hash.as_deref())
+        else {
             return json!({"xml_readable":true,"candidate_statement_count_capped_at_two":candidate_count,"matching_statement_count_capped_at_two":matching,"native_selection_succeeded":false,"relop_count_capped_at_two":relop_count,"has_runtime_information":has_runtime});
         };
-        let plan = culprit_core::analysis::mssql_plan_capture::query_plan_of(statement).unwrap();
+        let plan = culprit_mssql_portable::plan::query_plan_of(statement).unwrap();
         let sql = match &definition.statement.payload {
             DefinitionPayload::Available { text, .. } => Some(text.as_str()),
             _ => None,

@@ -1,11 +1,17 @@
 //! The same physical original and installed pure Settings handler, with explicit native formats.
+
 use super::*;
 use crate::capture_fixtures::global_settings_findings::{
     GlobalSettingsFindingCase as GlobalCase, global_settings_finding_evidence,
 };
 use culprit_core::SnapshotDraft;
 use culprit_core::evidence::EvidenceCapture;
+use culprit_model::{
+    Severity,
+    derived_diagnosis::{DerivedContextIssue, DerivedGuidance, DerivedOutputCoverage},
+};
 use culprit_mysql_knowledge::reads::Flavor;
+use culprit_protocol::derived_diagnosis::DerivedFindingScope;
 const FLAVORS: [Flavor; 2] = [Flavor::Mysql, Flavor::Mariadb];
 async fn global(flavor: Flavor, case: GlobalCase) -> EvidenceCapture {
     let (source, records) = global_settings_finding_evidence(flavor, case);
@@ -69,7 +75,7 @@ async fn partial_unknown_null_session_and_default_authority_keep_raw_values_and_
                 assert!(
                     assessment
                         .limitations
-                        .contains(&culprit_core::collected_analysis::CollectedAnalysisLimit::MissingSettings),
+                        .contains(&culprit_model::derived_diagnosis::CollectedAnalysisLimit::MissingSettings),
                     "{flavor:?}/{case:?}"
                 );
             }
@@ -120,9 +126,9 @@ impl culprit_core::analysis::pipeline::Prepare for GlobalWitness {
     fn prepare_in_roster(
         &self,
         snapshot: &mut SnapshotDraft,
-        _engine: culprit_core::EngineAccess,
-        _: &culprit_core::Roster,
-    ) -> culprit_core::Result<()> {
+        _engine: culprit_model::engine_access::EngineAccess,
+        _: &culprit_model::Roster,
+    ) -> culprit_model::error::Result<()> {
         assert!(snapshot.workload.is_none() && culprit_core::facts::postgres::settings_read(snapshot).is_none());
         assert!(snapshot.server.capabilities.is_empty());
         assert!(snapshot.server.cloud.is_none() && snapshot.server.platform.is_none());

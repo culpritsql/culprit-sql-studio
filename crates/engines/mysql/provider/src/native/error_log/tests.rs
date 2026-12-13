@@ -22,7 +22,7 @@ fn structured_metadata_preserves_exact_thread_identity_unknown_codes_and_adjacen
     assert_eq!(first.error_code.as_deref(), Some("MY-999999"));
     assert_eq!(first.logged_at, "2023-11-14T22:13:20.123456Z");
     assert!(first.message.is_none(), "native DATA is omitted rather than guessed safe");
-    let next = decode(&row(AT + 1, Value::UInt(0), Value::NULL), 1).unwrap();
+    let next = decode(&row(AT + 1, Value::UInt(0), Value::Null), 1).unwrap();
     assert_eq!(next.logged_at, "2023-11-14T22:13:20.123457Z");
     assert_eq!(next.thread_id.as_deref(), Some("0"), "background thread is a native zero, not a query owner");
     assert!(next.error_code.is_none());
@@ -31,7 +31,7 @@ fn structured_metadata_preserves_exact_thread_identity_unknown_codes_and_adjacen
 
 #[test]
 fn native_nulls_and_duplicates_are_preserved_without_synthesizing_an_event_or_current_session() {
-    let row = row(AT, Value::NULL, Value::NULL);
+    let row = row(AT, Value::Null, Value::Null);
     let first = decode(&row, 0).unwrap();
     let second = decode(&row, 1).unwrap();
     assert!(first.thread_id.is_none());
@@ -44,17 +44,17 @@ fn native_nulls_and_duplicates_are_preserved_without_synthesizing_an_event_or_cu
 fn missing_columns_malformed_text_and_invalid_native_epochs_never_become_zero_or_empty() {
     for malformed in [
         Rec::from_values(vec![]),
-        row(0, Value::NULL, Value::NULL),
-        row(u64::MAX, Value::NULL, Value::NULL),
-        row(AT, Value::Int(-1), Value::NULL),
-        row(AT, Value::from("18446744073709551616"), Value::NULL),
-        row(AT, Value::NULL, Value::Bytes(vec![0xff])),
+        row(0, Value::Null, Value::Null),
+        row(u64::MAX, Value::Null, Value::Null),
+        row(AT, Value::Int(-1), Value::Null),
+        row(AT, Value::from("18446744073709551616"), Value::Null),
+        row(AT, Value::Null, Value::Bytes(vec![0xff])),
     ] {
         assert!(decode(&malformed, 0).is_err());
     }
     let maximum = i32::MAX as u64 * 1_000_000 + 999_999;
-    assert_eq!(decode(&row(maximum, Value::NULL, Value::NULL), 0).unwrap().logged_at, "2038-01-19T03:14:07.999999Z");
-    assert!(decode(&row(maximum + 1, Value::NULL, Value::NULL), 0).is_err());
+    assert_eq!(decode(&row(maximum, Value::Null, Value::Null), 0).unwrap().logged_at, "2038-01-19T03:14:07.999999Z");
+    assert!(decode(&row(maximum + 1, Value::Null, Value::Null), 0).is_err());
 }
 
 #[test]
@@ -70,9 +70,9 @@ fn data_query_neither_reads_free_form_messages_nor_scans_a_filtered_or_sorted_po
 #[tokio::test]
 async fn bounded_native_acquisition_retains_the_prefix_and_marks_a_limit_witness_without_claiming_history() {
     let mut reader = Read::with(vec![Ok(vec![
-        row(AT, Value::NULL, Value::NULL),
-        row(AT, Value::NULL, Value::NULL),
-        row(AT, Value::NULL, Value::NULL),
+        row(AT, Value::Null, Value::Null),
+        row(AT, Value::Null, Value::Null),
+        row(AT, Value::Null, Value::Null),
     ])]);
     let observed = read(&mut reader, 2).await.unwrap();
     assert_eq!(observed.rows.len(), 2);

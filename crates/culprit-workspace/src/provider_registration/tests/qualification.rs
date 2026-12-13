@@ -1,6 +1,14 @@
 use super::*;
 use crate::capture_fixtures::investigations::InvestigationFixture;
 use crate::capture_fixtures::investigations::investigation_fixture;
+use culprit_model::{
+    ComponentVersion,
+    error::{Error, ErrorCode, Result},
+    plan::digest,
+    runtime_measurement::MeasurementValue,
+};
+use culprit_protocol::DiagnosticEvidenceRef;
+use culprit_read::{ReadProgress, ReadTaskOutcome};
 
 fn attach_native_issuer(registration: ProviderRegistration) -> ProviderRegistration {
     #[cfg(feature = "collector")]
@@ -134,7 +142,7 @@ fn changed_artifact_source_target_native_payload_capture_or_export_format_is_rej
         match changed {
             "source" => source.source = "another-native-observer".into(),
             "target" => {
-                source.target = culprit_core::DatabaseIdentity::server(
+                source.target = culprit_model::identity::DatabaseIdentity::server(
                     fixture.source.target.engine(),
                     "db",
                     "another-native-host.invalid",
@@ -325,8 +333,9 @@ fn unobserved_or_foreign_native_session_work_cannot_replace_native_cost_measurem
 fn stale_window_or_unsettled_qualification_phases_cannot_satisfy_verify_cost() {
     use culprit_core::telemetry::{
         MssqlQualificationReadWork, NativeReadSettlement, NativeReadWorkIssue, NativeSessionReadWork,
-        ReadPhaseAccounting, ReadProgress, ReadTaskOutcome, ReadWorkMetrics,
+        ReadPhaseAccounting, ReadWorkMetrics,
     };
+    use culprit_read::{ReadProgress, ReadTaskOutcome};
     use std::time::Duration;
 
     let build_empty_counter_fixture = |work: NativeSessionReadWork| {
@@ -385,8 +394,11 @@ fn stale_window_or_unsettled_qualification_phases_cannot_satisfy_verify_cost() {
 
     // 2. Attached qualification_work whose observer phase carries a SessionChanged issue must NOT satisfy verify_cost.
     let phase_metrics = |queries: u32, native: Option<NativeSessionReadWork>| -> ReadWorkMetrics {
-        let recorder = culprit_core::telemetry::ReadMetricsRecorder::with_grammar(
-            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+        let recorder = culprit_read::ReadMetricsRecorder::with_grammar(
+            culprit_portable_roster::builtin_roster()
+                .require(&culprit_portable_roster::engine_ids::MSSQL)
+                .unwrap()
+                .grammar(),
         );
         for _ in 0..queries {
             let id = recorder.begin("SELECT /* culprit */ 1");
@@ -414,7 +426,7 @@ fn stale_window_or_unsettled_qualification_phases_cannot_satisfy_verify_cost() {
     }
     let mut bad_qual_work = base_work.clone();
     bad_qual_work.as_mssql_mut().unwrap().qualification_work = Some(Box::new(MssqlQualificationReadWork {
-        aggregate_budget: culprit_core::telemetry::CollectionBudget::default(),
+        aggregate_budget: culprit_protocol::CollectionBudget::default(),
         preparation: ReadPhaseAccounting {
             queries: 1,
             metrics: Box::new(phase_metrics(1, Some(prep_native))),
@@ -451,7 +463,7 @@ fn stale_window_or_unsettled_qualification_phases_cannot_satisfy_verify_cost() {
     good_obs_native.as_mssql_mut().unwrap().interval.as_mut().unwrap().session.id = "74".into();
     let mut bad_prep_qual_work = base_work;
     bad_prep_qual_work.as_mssql_mut().unwrap().qualification_work = Some(Box::new(MssqlQualificationReadWork {
-        aggregate_budget: culprit_core::telemetry::CollectionBudget::default(),
+        aggregate_budget: culprit_protocol::CollectionBudget::default(),
         preparation: ReadPhaseAccounting {
             queries: 1,
             metrics: Box::new(phase_metrics(1, Some(bad_prep_native))),

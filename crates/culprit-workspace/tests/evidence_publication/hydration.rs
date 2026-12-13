@@ -2,6 +2,12 @@ use async_trait::async_trait;
 use culprit_core::evidence::CommittedRange;
 use culprit_core::evidence::Envelope;
 use culprit_core::evidence::EvidenceCapture;
+use culprit_model::{
+    error_detail::CollectionStop,
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    runtime_measurement::MeasurementValue,
+};
+use culprit_protocol::TelemetryStream;
 
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::catalog::PhysicalCatalog;

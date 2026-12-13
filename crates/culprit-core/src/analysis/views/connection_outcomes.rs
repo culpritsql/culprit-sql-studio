@@ -1,10 +1,14 @@
 //! Source-owned vocabulary interprets one retained native population without inventing failed query owners.
-use crate::{
-    ConnectionOutcomeAvailability, ConnectionOutcomeEntry, ConnectionOutcomeMetric, ConnectionOutcomeMetricKind,
-    ConnectionOutcomeReference, ConnectionOutcomeReport, ConnectionOutcomeSnapshot, ResetMarker, SourceOutcome,
-    SourceState,
-};
+use crate::ConnectionOutcomeSnapshot;
 use culprit_model::{MeasurementScope, Result, format, locate_error, t};
+use culprit_model::{
+    coverage::{SourceOutcome, SourceState},
+    resources::{ConnectionOutcomeAvailability, ConnectionOutcomeMetricKind},
+    time::ResetMarker,
+};
+use culprit_protocol::reports::connection_outcome_report::{
+    ConnectionOutcomeEntry, ConnectionOutcomeMetric, ConnectionOutcomeReference, ConnectionOutcomeReport,
+};
 
 pub const MAX_CONNECTION_OUTCOME_REPORT_ENTRIES: usize = 256;
 
@@ -16,20 +20,20 @@ pub fn explain_snapshot(snapshot: &crate::SnapshotDraft) -> Result<Option<Connec
         return Ok(None);
     };
     match snapshot.compare_target_namespace(&read.target) {
-        crate::Comparison::Compatible => explain(read, true).map(Some),
-        crate::Comparison::Incompatible(crate::ComparisonReason::UnknownIdentity) => {
+        culprit_model::time::Comparison::Compatible => explain(read, true).map(Some),
+        culprit_model::time::Comparison::Incompatible(culprit_model::time::ComparisonReason::UnknownIdentity) => {
             explain(read, true).map(|mut report| {
                 report.limitations.push(t!("view.observations.limit.namespace"));
                 Some(report)
             })
         }
-        _ => Err(locate_error!(crate::Error::invalid(t!("view.connection_outcomes.invalid")))),
+        _ => Err(locate_error!(culprit_model::error::Error::invalid(t!("view.connection_outcomes.invalid")))),
     }
 }
 
 pub fn explain(snapshot: &ConnectionOutcomeSnapshot, read_complete: bool) -> Result<ConnectionOutcomeReport> {
     if !snapshot.is_valid_read(read_complete) {
-        return Err(locate_error!(crate::Error::invalid(t!("view.connection_outcomes.invalid"))));
+        return Err(locate_error!(culprit_model::error::Error::invalid(t!("view.connection_outcomes.invalid"))));
     }
     let mut counts = std::collections::BTreeMap::<&str, usize>::new();
     let mut entries = Vec::new();
@@ -53,7 +57,7 @@ pub fn explain(snapshot: &ConnectionOutcomeSnapshot, read_complete: bool) -> Res
                 let native = row.counters.counters.iter().find(|counter| counter.key == spec.native_key);
                 let rate = rates.get(&spec.kind).cloned();
                 unknown_lifetime |= native
-                    .is_some_and(|counter| counter.nature == crate::telemetry::CounterNature::Cumulative)
+                    .is_some_and(|counter| counter.nature == culprit_model::native_counters::CounterNature::Cumulative)
                     && (profile.observed_at.is_none()
                         || native.is_some_and(|counter| matches!(counter.reset, ResetMarker::Unknown)));
                 ConnectionOutcomeMetric {
@@ -140,7 +144,7 @@ pub fn explain(snapshot: &ConnectionOutcomeSnapshot, read_complete: bool) -> Res
                 } else {
                     None
                 })
-                .map(crate::LocalizedText::raw),
+                .map(culprit_model::LocalizedText::raw),
             })
         })
         .collect::<Result<Vec<_>>>()?;
@@ -164,8 +168,11 @@ pub fn explain(snapshot: &ConnectionOutcomeSnapshot, read_complete: bool) -> Res
     })
 }
 
-fn display(value: &crate::telemetry::MeasurementValue, unit: crate::telemetry::CounterUnit) -> String {
-    use crate::telemetry::{CounterUnit, MeasurementValue};
+fn display(
+    value: &culprit_model::runtime_measurement::MeasurementValue,
+    unit: culprit_model::native_counters::CounterUnit,
+) -> String {
+    use culprit_model::{native_counters::CounterUnit, runtime_measurement::MeasurementValue};
     match (value, unit) {
         (MeasurementValue::Integer(value), CounterUnit::Count) => format::digits(value.clone()),
         (MeasurementValue::Integer(value), CounterUnit::Milliseconds) => value

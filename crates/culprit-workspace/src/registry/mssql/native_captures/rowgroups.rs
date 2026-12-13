@@ -1,8 +1,12 @@
 //! Capture the exact native columnstore target before deletion, after deletion and after truncation.
+
 use super::{Captured, OwnedCaptures};
-use culprit_core::{SourceState, TelemetryProvider, telemetry::*};
+use culprit_core::{TelemetryProvider, telemetry::*};
+use culprit_model::coverage::SourceState;
+use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mssql::columnstore_rowgroups::{MssqlColumnstoreRowgroup, MssqlColumnstoreTarget};
 use culprit_mssql_provider::native_test_support::with_rowgroup_fixture;
+use culprit_protocol::{CollectionBudget, CollectionStatus, CollectionSubject};
 use culprit_read::cancellation::CollectionCancellation;
 
 fn selection(target: &MssqlColumnstoreTarget) -> CollectionSelection {

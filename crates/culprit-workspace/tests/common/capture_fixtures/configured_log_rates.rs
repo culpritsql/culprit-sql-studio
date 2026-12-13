@@ -1,8 +1,14 @@
 use super::{
-    CONFIGURED_LOG_RATES_SOURCE, CollectionDescription, ConfiguredLogRateLimits, CounterUnit, NativeCounterSample,
-    NativeCounterSet, NativeIdentity, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, canonical_time,
+    CONFIGURED_LOG_RATES_SOURCE, CollectionDescription, ConfiguredLogRateLimits, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, TelemetryRecord,
 };
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::NativeIdentity,
+    native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+    time::{SourceContinuity, canonical_time},
+};
+use culprit_protocol::SourcePartition;
 
 /// These are independent current configuration points, not historical utilization or a current limiter sample.
 pub fn configured_log_rate_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
@@ -68,8 +74,13 @@ fn capture(point: Option<ConfiguredLogRateLimits>) -> (CollectionDescription, Ve
     )
     .unwrap();
     records.push(TelemetryRecord::Operational(unrelated));
-    let mut database =
-        culprit_model::DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, "app", "fixture.invalid", 1433, None);
+    let mut database = culprit_model::DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::MSSQL,
+        "app",
+        "fixture.invalid",
+        1433,
+        None,
+    );
     database.incarnation = Some("native-logical-database-guid".into());
     let source = CollectionDescription {
         target: database.into(),

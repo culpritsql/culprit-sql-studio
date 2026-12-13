@@ -1,6 +1,11 @@
 use super::*;
 use crate::capture_fixtures::instance_resources::InstanceResourceCase;
 use crate::capture_fixtures::instance_resources::instance_resource_evidence;
+use culprit_model::{
+    error::ErrorDetail,
+    error_detail::{CollectionStop, DeliveryProblem},
+    limits::OperationGuard,
+};
 
 #[tokio::test]
 async fn local_shared_instance_points_keep_the_same_original_owner_all_rows_and_independent_native_gaps() {
@@ -84,7 +89,7 @@ async fn cold_instance_point_refuses_foreign_journal_cancel_byte_budget_and_modi
         if cancelled {
             assert_eq!(error.detail, Some(ErrorDetail::CollectionStopped(CollectionStop::Cancelled)));
         } else {
-            assert_eq!(error.code, culprit_core::ErrorCode::NotFound);
+            assert_eq!(error.code, culprit_model::error::ErrorCode::NotFound);
             assert!(error.detail.is_none());
         }
     }

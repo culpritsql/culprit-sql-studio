@@ -137,16 +137,25 @@ fn malformed_counters_and_missing_required_nullable_fields_cannot_become_zero() 
 }
 #[test]
 fn raw_export_refuses_foreign_group_scope_member_epoch_clock_layout_and_native_family() {
-    let roster =
-        culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES, crate::engine_ids::MYSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[
+        culprit_portable_roster::engine_ids::POSTGRES,
+        culprit_portable_roster::engine_ids::MYSQL,
+    ])
+    .unwrap();
     for change in
         ["target", "member", "epoch", "engine", "group", "clock", "plugin", "layout", "dataset", "generic", "source"]
     {
         let mut source = source();
         match change {
             "target" => {
-                source.target =
-                    crate::DatabaseIdentity::server(crate::engine_ids::MYSQL, "db", "route.invalid", 3306, None).into()
+                source.target = culprit_model::identity::DatabaseIdentity::server(
+                    culprit_portable_roster::engine_ids::MYSQL,
+                    "db",
+                    "route.invalid",
+                    3306,
+                    None,
+                )
+                .into()
             }
             "member" => {
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else {
@@ -160,11 +169,11 @@ fn raw_export_refuses_foreign_group_scope_member_epoch_clock_layout_and_native_f
             }
             "engine" => {
                 let CollectionTarget::Shared(target) = &mut source.target else { panic!() };
-                target.engine = crate::engine_ids::POSTGRES;
+                target.engine = culprit_portable_roster::engine_ids::POSTGRES;
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else {
                     panic!()
                 };
-                member.engine = crate::engine_ids::POSTGRES;
+                member.engine = culprit_portable_roster::engine_ids::POSTGRES;
             }
             "source" => source.source = "replication-channels".into(),
             _ => {
@@ -191,7 +200,11 @@ fn raw_export_refuses_foreign_group_scope_member_epoch_clock_layout_and_native_f
         if change == "engine" {
             assert!(group_replication_context(&source).is_err());
         }
-        let owner_id = if change == "engine" { crate::engine_ids::POSTGRES } else { crate::engine_ids::MYSQL };
+        let owner_id = if change == "engine" {
+            culprit_portable_roster::engine_ids::POSTGRES
+        } else {
+            culprit_portable_roster::engine_ids::MYSQL
+        };
         let specimen = row(point());
         if change == "engine" {
             let owner = roster.require(&source.target.engine()).unwrap();
@@ -236,11 +249,13 @@ fn sharing_withdraws_each_original_instead_of_preserving_native_ownership_or_a_h
             .unwrap();
     crate::facts::mysql::set_group_replication(
         &mut snapshot,
-        vec![RecordedOperationalRead::Unavailable { reason: crate::message!("view.group_replication.invalid") }],
+        vec![RecordedOperationalRead::Unavailable {
+            reason: culprit_model::message!("view.group_replication.invalid"),
+        }],
     );
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     assert!(
-        matches!(&crate::facts::mysql::group_replication(&shared)[0],RecordedOperationalRead::Unavailable{reason} if reason==&crate::message!("view.group_replication.sharing_withheld"))
+        matches!(&crate::facts::mysql::group_replication(&shared)[0],RecordedOperationalRead::Unavailable{reason} if reason==&culprit_model::message!("view.group_replication.sharing_withheld"))
     );
     assert_eq!(
         crate::facts::mysql::group_replication(

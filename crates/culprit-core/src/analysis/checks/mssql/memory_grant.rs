@@ -1,5 +1,10 @@
 //! Attach the qualified original native statement-cache row to its Kit finding.
 
+use culprit_model::{
+    finding::{Category, CheckInfo},
+    key, t,
+};
+
 use crate::analysis::checks::pressure::*;
 use crate::{
     StatementGrantReference, analysis::evidence::Requirement as Evidence, source_id, telemetry::SourceObservation,
@@ -14,7 +19,7 @@ pub fn memory_grant_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
         id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.memory_grant.info.title"),
         category: Category::Queries,
-        engines: vec![crate::engine_ids::MSSQL],
+        engines: vec![culprit_portable_roster::engine_ids::MSSQL],
         requires: vec![],
         description: t!("check.memory_grant.info.description"),
     })
@@ -30,7 +35,7 @@ type NativeReferences = Vec<StatementGrantReference>;
 
 pub(crate) fn bind(
     source: crate::ResolvedSnapshot<'_>,
-    base: &crate::SnapshotBase,
+    base: &culprit_model::SnapshotBase,
 ) -> (MemoryGrantDiagnosis, NativeReferences) {
     let mut entries = Vec::new();
     let mut references = Vec::new();
@@ -48,7 +53,7 @@ pub(crate) fn bind(
                 .observations
                 .iter()
                 .map(|row| Ok((row, row.context.identity.key()?, read.entry_key(row)?)))
-                .collect::<crate::Result<Vec<_>>>()
+                .collect::<culprit_model::error::Result<Vec<_>>>()
             else {
                 continue;
             };
@@ -87,7 +92,7 @@ pub(crate) fn bind(
     (diagnosis, references)
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     let (diagnosis, references) = bind(source, scan.base());
     diagnosis
         .run_with_receipts(scan)?

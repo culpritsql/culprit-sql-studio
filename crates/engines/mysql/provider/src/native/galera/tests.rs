@@ -1,8 +1,8 @@
 use super::*;
+use crate::rows::Value;
 use crate::{connect::Flavor, native::error_log::context::tests as instances, read::test_support::Read};
 use culprit_model::{ErrorCode, SharedResourceIdentity};
 use culprit_mysql_knowledge::galera::MARIADB_GALERA_FIELDS;
-use mysql_async::Value;
 pub(crate) const UID: &str = "iFL88RG7XPipmQ5HOnA9iLqJw6w=";
 pub(crate) fn resource() -> SharedResourceIdentity {
     instance::resource(Flavor::Mariadb, UID).unwrap()
@@ -82,7 +82,7 @@ async fn mysql_and_older_mariadb_stop_before_product_specific_configuration() {
 #[tokio::test]
 async fn one_fixed_status_read_keeps_exact_gauges_totals_native_null_and_missing_distinct() {
     let mut rows = status_rows();
-    rows[0] = Rec::from_values(vec![("variable_name", Value::from("wsrep_ready")), ("value", Value::NULL)]);
+    rows[0] = Rec::from_values(vec![("variable_name", Value::from("wsrep_ready")), ("value", Value::Null)]);
     rows.retain(|row| row.text("variable_name").as_deref() != Some("wsrep_local_send_queue"));
     let mut reader = Read::with(vec![Ok(rows)]);
     let status = capture_status(&mut reader).await.unwrap();

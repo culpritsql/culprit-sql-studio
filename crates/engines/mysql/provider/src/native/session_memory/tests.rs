@@ -30,7 +30,7 @@ pub(crate) fn thread_row(thread: u64, connection: Value, instrumented: bool, cur
     Rec::from_values(vec![
         ("thread_id", Value::UInt(thread)),
         ("connection_id", connection.clone()),
-        ("thread_type", Value::from(if connection == Value::NULL { "BACKGROUND" } else { "FOREGROUND" })),
+        ("thread_type", Value::from(if connection == Value::Null { "BACKGROUND" } else { "FOREGROUND" })),
         ("instrumented", Value::from(if instrumented { "YES" } else { "NO" })),
         ("current_bytes", current),
         ("controlled_current_bytes", Value::UInt(0)),
@@ -48,7 +48,7 @@ pub(crate) fn event_row(thread: u64, event: u64, end: Value, start: Value, neste
         ("timer_start", start),
         ("database_name", Value::from("app")),
         ("query_hash", Value::from("0123456789abcdef0123456789abcdef")),
-        ("nesting_type", if nested { Value::from("STATEMENT") } else { Value::NULL }),
+        ("nesting_type", if nested { Value::from("STATEMENT") } else { Value::Null }),
         ("observed_at", Value::from("2026-11-13T10:00:00.123458Z")),
     ])
 }
@@ -104,7 +104,7 @@ async fn session_gauges_remain_exact_and_current_event_is_only_context_with_its_
     let context = qualified_context().await;
     let mut reader = Read::with(vec![
         Ok(vec![thread_row(120, Value::UInt(75), true, Value::UInt(u64::MAX))]),
-        Ok(vec![event_row(120, 5, Value::NULL, Value::UInt(999), false)]),
+        Ok(vec![event_row(120, 5, Value::Null, Value::UInt(999), false)]),
     ]);
     let observed = read(&mut reader, &context, 2).await.unwrap();
     assert_eq!(observed.sessions[0].session, NativeActivityIdentity { id: "75".into(), generation: "120".into() });
@@ -127,7 +127,7 @@ async fn native_null_is_unknown_while_disabled_tracking_never_becomes_a_measured
         context.consumers.global = global;
         context.consumers.thread = thread;
         let mut reader =
-            Read::with(vec![Ok(vec![thread_row(120, Value::UInt(75), instrumented, Value::NULL)]), Ok(vec![])]);
+            Read::with(vec![Ok(vec![thread_row(120, Value::UInt(75), instrumented, Value::Null)]), Ok(vec![])]);
         let observed = read(&mut reader, &context, 2).await.unwrap();
         assert!(observed.sessions[0].current_bytes.is_none());
         assert_eq!(
@@ -143,7 +143,7 @@ async fn own_native_connections_background_threads_and_no_sessions_need_no_state
     let context = qualified_context().await;
     let mut reader = Read::with(vec![Ok(vec![
         thread_row(100, Value::UInt(context.instance.connection_id), true, Value::UInt(10)),
-        thread_row(102, Value::NULL, true, Value::UInt(10)),
+        thread_row(102, Value::Null, true, Value::UInt(10)),
     ])]);
     let observed = read(&mut reader, &context, 3).await.unwrap();
     assert!(observed.sessions.is_empty());
@@ -156,7 +156,7 @@ async fn recycled_connection_ids_do_not_join_event_context_across_native_thread_
     let context = qualified_context().await;
     let mut reader = Read::with(vec![
         Ok(vec![thread_row(120, Value::UInt(75), true, Value::UInt(10))]),
-        Ok(vec![event_row(121, 5, Value::NULL, Value::UInt(999), false)]),
+        Ok(vec![event_row(121, 5, Value::Null, Value::UInt(999), false)]),
     ]);
     let observed = read(&mut reader, &context, 2).await.unwrap();
     assert_eq!(observed.sessions.len(), 1);
@@ -170,8 +170,8 @@ async fn ended_untimed_and_nested_events_do_not_acquire_an_arbitrary_current_sta
         Ok(vec![thread_row(120, Value::UInt(75), true, Value::UInt(10))]),
         Ok(vec![
             event_row(120, 5, Value::UInt(6), Value::UInt(999), false),
-            event_row(120, 7, Value::NULL, Value::NULL, false),
-            event_row(120, 8, Value::NULL, Value::UInt(1001), true),
+            event_row(120, 7, Value::Null, Value::Null, false),
+            event_row(120, 8, Value::Null, Value::UInt(1001), true),
         ]),
     ]);
     assert!(read(&mut reader, &context, 3).await.unwrap().current.is_empty());
@@ -197,8 +197,8 @@ async fn native_limit_witnesses_are_partial_and_never_followed_by_a_paging_or_lo
             thread_row(121, Value::UInt(76), true, Value::UInt(20)),
         ]),
         Ok(vec![
-            event_row(120, 5, Value::NULL, Value::UInt(999), false),
-            event_row(121, 6, Value::NULL, Value::UInt(1000), false),
+            event_row(120, 5, Value::Null, Value::UInt(999), false),
+            event_row(121, 6, Value::Null, Value::UInt(1000), false),
         ]),
     ]);
     let observed = read(&mut reader, &context, 1).await.unwrap();

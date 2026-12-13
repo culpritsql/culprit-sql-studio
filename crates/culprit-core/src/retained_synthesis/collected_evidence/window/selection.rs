@@ -1,10 +1,11 @@
 //! Native identity and exact interval membership decide selection; arrival time never decides a cause or revision.
 use super::{
     BTreeMap, CollectedQueryWindowAnalysis, CollectedWindowGap, CollectedWindowSupersession, DeliveryProblem,
-    OriginalProjection, Part, PublishedResourceWindow, Result, SourcePartition, TelemetryRecord, invalid, validation,
+    OriginalProjection, Part, PublishedResourceWindow, Result, TelemetryRecord, invalid, validation,
 };
 use crate::evidence::NativeProjection;
 use culprit_model::locate_error;
+use culprit_protocol::SourcePartition;
 use std::collections::BTreeSet;
 
 type DefinitionKey = (u8, String);

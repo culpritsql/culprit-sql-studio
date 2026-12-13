@@ -1,11 +1,12 @@
 use super::*;
 use crate::reports::fixtures::ReportFixture;
-use culprit_core::{SignalScope, SignalUnit};
 use culprit_model::i18n::ReportText;
+use culprit_model::{format, resources::Signal};
+use culprit_model::{resources::SignalUnit, waits::SignalScope};
 
 #[test]
 fn wait_sample_distinguishes_untimed_rows_from_measured_zero() {
-    let engine = culprit_core::engine_ids::MSSQL;
+    let engine = culprit_portable_roster::engine_ids::MSSQL;
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&engine).unwrap();
     let sample = WaitSample {
@@ -34,7 +35,7 @@ fn wait_sample_distinguishes_untimed_rows_from_measured_zero() {
     assert_eq!(local["sample"]["taken_at"], reply["taken_at"]);
     assert!(local["sample"]["categories"][0]["wait_ms"].is_null());
     assert_eq!(local["sample"]["categories"][1]["wait_ms"], 0.0);
-    let foreign = roster.require(&culprit_core::engine_ids::SQLITE).unwrap();
+    let foreign = roster.require(&culprit_portable_roster::engine_ids::SQLITE).unwrap();
     assert!(LiveSample::new(&sample, foreign).is_err());
     assert_eq!(reply["taken_at"], sample.taken_at);
     let categories = reply["categories"].as_array().unwrap();
@@ -49,7 +50,7 @@ fn wait_sample_distinguishes_untimed_rows_from_measured_zero() {
 
 #[test]
 fn live_sample_compact_json_with_withholds_method_notes_and_untranslatable_signals_on_redacted_policy() {
-    let engine = culprit_core::engine_ids::MSSQL;
+    let engine = culprit_portable_roster::engine_ids::MSSQL;
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&engine).unwrap();
     let sample = WaitSample {
@@ -74,14 +75,14 @@ fn live_sample_compact_json_with_withholds_method_notes_and_untranslatable_signa
                 tasks: Some(1.0),
             },
         ],
-        signals: vec![culprit_core::Signal {
+        signals: vec![culprit_model::resources::Signal {
             key: "raw-signal-key-canary".into(),
             label: "raw-signal-label-canary".into(),
             value: 42.0,
             unit: SignalUnit::Percent,
             scope: SignalScope::Sampled,
             healthy: Some("raw-healthy-canary".into()),
-            status: culprit_core::SignalStatus::Good,
+            status: culprit_model::resources::SignalStatus::Good,
             measurement_scope: None,
             label_message: culprit_model::i18n::Message::from("raw-signal-label-canary"),
         }],
@@ -143,14 +144,14 @@ fn saved_waits_report_withholds_untranslatable_signals_and_healthy_on_redacted_p
     )))
     .unwrap();
     let pressure = saved.snapshot.pressure.as_mut().expect("demo report has pressure");
-    pressure.signals.push(culprit_core::Signal {
+    pressure.signals.push(culprit_model::resources::Signal {
         key: "custom-canary".into(),
         label: "raw-saved-signal-label-canary".into(),
         value: 73.5,
         unit: SignalUnit::Percent,
         scope: SignalScope::Sampled,
         healthy: Some("raw-saved-healthy-canary".into()),
-        status: culprit_core::SignalStatus::Good,
+        status: culprit_model::resources::SignalStatus::Good,
         measurement_scope: None,
         label_message: culprit_model::i18n::Message::from("raw-saved-signal-label-canary"),
     });
@@ -185,7 +186,7 @@ fn saved_waits_report_withholds_untranslatable_signals_and_healthy_on_redacted_p
 
 #[test]
 fn saved_waits_use_typed_statuses_and_measured_lag_without_opaque_labels() {
-    use culprit_core::{OpenTransaction, Replica, ReplicaRole};
+    use culprit_model::resources::{OpenTransaction, Replica, ReplicaRole};
     let marker = "private-pressure-marker";
     let mut saved: Report = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -233,8 +234,14 @@ fn saved_waits_use_typed_statuses_and_measured_lag_without_opaque_labels() {
 #[test]
 fn participant_views_bound_entries_and_retain_task_identity_without_raw_payloads() {
     use culprit_core::{
-        ObservedWaitResource, PageWaitExplanation, PageWaitReport, PageWaitTaskReference, SourceState,
-        TaskAllocationActivity, TaskSpaceExplanation, TaskSpaceReport, WaitResourceKind, telemetry::*,
+        PageWaitExplanation, PageWaitReport, PageWaitTaskReference, TaskAllocationActivity, TaskSpaceExplanation,
+        TaskSpaceReport, telemetry::*,
+    };
+    use culprit_model::{
+        ActivityKey, NativeActivityIdentity,
+        coverage::SourceState,
+        identity::NativeIdentity,
+        wait_resources::{ObservedWaitResource, WaitResourceKind},
     };
     let mut data: Report = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -339,7 +346,8 @@ fn participant_views_bound_entries_and_retain_task_identity_without_raw_payloads
 
 #[test]
 fn empty_participant_views_preserve_unknown_partial_and_unavailable_coverage() {
-    use culprit_core::{PageWaitReport, SourceState, TaskSpaceReport};
+    use culprit_core::{PageWaitReport, TaskSpaceReport};
+    use culprit_model::coverage::SourceState;
     let mut data: Report = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../fixtures/mssql-demo.report.json"
@@ -376,8 +384,16 @@ fn empty_participant_views_preserve_unknown_partial_and_unavailable_coverage() {
 }
 
 fn compilation_report_data(entries: usize) -> Report {
-    use culprit_core::{
-        CompilationExplanation, CompilationMemory, CompilationReport, Metric, ResetMarker, key, t, telemetry::*,
+    use culprit_core::{CompilationExplanation, CompilationReport, telemetry::*};
+    use culprit_model::{
+        Metric,
+        identity::NativeQueryIdentity,
+        key,
+        plan::{DefinitionPayload, PayloadUnavailable},
+        resources::CompilationMemory,
+        t,
+        time::ResetMarker,
+        workload::StatementOrigin,
     };
     let mut data: Report = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -510,13 +526,13 @@ fn compilation_output_bounds_entries_preserves_exact_metrics_and_omits_raw_nativ
 #[test]
 fn native_compilation_preview_requires_its_query_grant() {
     use culprit_core::query_store_statement_report::{QueryStoreStatementBinding, QueryStoreStatementExplanation};
-    use culprit_core::telemetry::StatementOrigin;
     use culprit_model::disclosure::QueryAccess;
+    use culprit_model::workload::StatementOrigin;
 
     struct QueryGrant;
     impl QueryAccess for QueryGrant {
-        fn allows_original_sql(&self, owner: &culprit_core::EngineId) -> bool {
-            owner == &culprit_core::engine_ids::MSSQL
+        fn allows_original_sql(&self, owner: &culprit_model::EngineId) -> bool {
+            owner == &culprit_portable_roster::engine_ids::MSSQL
         }
     }
 
@@ -568,9 +584,11 @@ fn native_compilation_preview_requires_its_query_grant() {
 
 #[test]
 fn compact_compilation_output_preserves_empty_partial_and_unavailable_source_qualifications() {
-    for state in
-        [culprit_core::SourceState::Empty, culprit_core::SourceState::Partial, culprit_core::SourceState::Unavailable]
-    {
+    for state in [
+        culprit_model::coverage::SourceState::Empty,
+        culprit_model::coverage::SourceState::Partial,
+        culprit_model::coverage::SourceState::Unavailable,
+    ] {
         let mut data = compilation_report_data(0);
         let mut original = data.sections.query_compilation().unwrap().clone();
         original.source_state = Some(state);
@@ -587,12 +605,16 @@ fn compact_compilation_output_preserves_empty_partial_and_unavailable_source_qua
 
 #[test]
 fn compilation_comparisons_are_bounded_exact_and_do_not_repeat_the_original_native_namespace() {
-    use culprit_core::{
-        CompilationChange, CompilationComparisonIssue, CompilationComparisonReport, DatabaseIdentity, ScanReference,
-    };
+    use culprit_core::{CompilationChange, CompilationComparisonIssue, CompilationComparisonReport};
+    use culprit_model::identity::{DatabaseIdentity, ScanReference};
     let mut data = compilation_report_data(COMPILATION_ENTRIES + 3);
-    let mut database =
-        DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, "db", "private-prior-native-host", 1433, None);
+    let mut database = DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::MSSQL,
+        "db",
+        "private-prior-native-host",
+        1433,
+        None,
+    );
     database.incarnation = Some("private-prior-native-incarnation".into());
     data.edit_fixture(
         |s| match s {
@@ -657,9 +679,14 @@ fn compilation_comparisons_are_bounded_exact_and_do_not_repeat_the_original_nati
 
 #[test]
 fn cleanup_output_bounds_entries_and_tied_boundary_references_without_repeating_raw_context() {
-    use culprit_core::{
-        CleanupBoundary, CleanupExplanation, CleanupMechanism, CleanupReference, CleanupReport, Metric, SourceOutcome,
-        SourceState, t, telemetry::*,
+    use culprit_core::telemetry::*;
+    use culprit_model::{
+        Metric, NativeActivityIdentity,
+        cleanup_report::{CleanupBoundary, CleanupExplanation, CleanupMechanism, CleanupReference, CleanupReport},
+        coverage::{SourceOutcome, SourceState},
+        identity::NativeIdentity,
+        plan::digest,
+        t,
     };
     let mut data: Report = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -694,10 +721,9 @@ fn cleanup_output_bounds_entries_and_tied_boundary_references_without_repeating_
         .collect::<Vec<_>>();
     data.put_shared_fixture(culprit_core::SharedDetail::Cleanup(Box::new(CleanupReport {
         sources: vec![SourceOutcome {
-            source: culprit_core::coverage::SourceId::parse("native-retainer-source")
-                .expect("a valid source identifier"),
+            source: culprit_model::SourceId::parse("native-retainer-source").expect("a valid source identifier"),
             state: SourceState::Partial,
-            reason: Some(culprit_core::LocalizedText::raw("Native visibility remains partial.")),
+            reason: Some(culprit_model::LocalizedText::raw("Native visibility remains partial.")),
         }],
         title: t!("view.cleanup.title"),
         summary: t!("view.cleanup.summary.entries", n = entries.len(), count = entries.len().to_string()),
@@ -790,7 +816,11 @@ fn cleanup_output_bounds_entries_and_tied_boundary_references_without_repeating_
 
 #[test]
 fn compact_cleanup_preserves_empty_partial_and_unavailable_source_qualifications() {
-    use culprit_core::{CleanupReport, SourceOutcome, SourceState, t};
+    use culprit_model::{
+        cleanup_report::CleanupReport,
+        coverage::{SourceOutcome, SourceState},
+        t,
+    };
     for state in [SourceState::Partial, SourceState::Unavailable, SourceState::Empty] {
         let mut data: Report = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -799,10 +829,10 @@ fn compact_cleanup_preserves_empty_partial_and_unavailable_source_qualifications
         .unwrap();
         data.put_shared_fixture(culprit_core::SharedDetail::Cleanup(Box::new(CleanupReport {
             sources: vec![SourceOutcome {
-                source: culprit_core::coverage::SourceId::parse("explicit-native-cleanup-source")
+                source: culprit_model::SourceId::parse("explicit-native-cleanup-source")
                     .expect("a valid source identifier"),
                 state,
-                reason: Some(culprit_core::LocalizedText::raw("Native source qualification.")),
+                reason: Some(culprit_model::LocalizedText::raw("Native source qualification.")),
             }],
             title: t!("view.cleanup.title"),
             summary: t!("view.cleanup.summary.empty"),
@@ -890,12 +920,12 @@ fn shared_node_resources_remain_bounded_and_separate_from_database_signals() {
     culprit_core::facts::yugabyte::set_node_resources(
         &mut data.snapshot,
         Some(culprit_core::NodeResources {
-            source: culprit_core::LocalizedText::raw("shared native nodes"),
+            source: culprit_model::LocalizedText::raw("shared native nodes"),
             observed_from: "2026-10-01T00:00:00Z".into(),
             observed_until: "2026-10-01T00:00:01Z".into(),
             nodes_expected: Some(10_001),
             partial: true,
-            notes: vec![culprit_core::LocalizedText::raw("Not database pressure")],
+            notes: vec![culprit_model::LocalizedText::raw("Not database pressure")],
             nodes: (0..10_000)
                 .map(|i| culprit_core::NodeResource {
                     node: format!("{i:032x}"),
@@ -938,14 +968,14 @@ fn termination_output_bounds_records_and_keeps_native_limits_without_repeating_h
     culprit_core::facts::yugabyte::set_termination_history(
         &mut data.snapshot,
         Some(culprit_core::TerminationHistory {
-            source: culprit_core::LocalizedText::raw("native termination buffer"),
+            source: culprit_model::LocalizedText::raw("native termination buffer"),
             requested_start: "2026-10-01T00:00:00Z".into(),
             requested_end: "2026-10-08T00:00:00Z".into(),
-            scope: culprit_core::CounterScope::Node,
+            scope: culprit_model::workload::CounterScope::Node,
             nodes: vec!["sample-node".into()],
-            visibility: culprit_core::LocalizedText::raw("native login visibility"),
+            visibility: culprit_model::LocalizedText::raw("native login visibility"),
             partial: true,
-            notes: vec![culprit_core::LocalizedText::raw("No failure-rate denominator")],
+            notes: vec![culprit_model::LocalizedText::raw("No failure-rate denominator")],
             events: vec![
                 culprit_core::QueryTermination {
                     query_id: None,
@@ -983,22 +1013,22 @@ fn activity_output_is_bounded_and_does_not_repeat_raw_history_or_invent_duration
     .unwrap();
     culprit_core::facts::yugabyte::set_activity_history(
         &mut data.snapshot,
-        Some(culprit_core::ActivityHistory {
-            period: culprit_core::ActivityPeriod {
-                source: culprit_core::LocalizedText::raw("native test samples"),
+        Some(culprit_model::waits::ActivityHistory {
+            period: culprit_model::waits::ActivityPeriod {
+                source: culprit_model::LocalizedText::raw("native test samples"),
                 requested_start: "2026-10-01T00:00:00Z".into(),
                 requested_end: "2026-10-08T00:00:00Z".into(),
                 first_sample: None,
                 last_sample: None,
-                scope: culprit_core::CounterScope::Node,
+                scope: culprit_model::workload::CounterScope::Node,
                 nodes: vec![],
                 observations: 20_000.0,
                 weighted_observations: 40_000.0,
                 partial: false,
-                notes: vec![culprit_core::LocalizedText::raw("Task weights are not elapsed time")],
+                notes: vec![culprit_model::LocalizedText::raw("Task weights are not elapsed time")],
             },
             events: (0..20_000)
-                .map(|i| culprit_core::ActivityEvent {
+                .map(|i| culprit_model::waits::ActivityEvent {
                     node: Some("recorded-node".into()),
                     category: "rpc".into(),
                     component: "YSQL".into(),
@@ -1037,7 +1067,7 @@ fn waits_consumers_receive_the_measured_value_without_display_rounding() {
         let measured = Signal::new("measured", "Measured signal", value, unit, SignalScope::Sampled);
         report_data.snapshot.pressure.as_mut().unwrap().signals = vec![measured.clone()];
         let sampled = WaitSample {
-            engine: culprit_core::engine_ids::MSSQL,
+            engine: culprit_portable_roster::engine_ids::MSSQL,
             taken_at: report_data.snapshot.taken_at.clone(),
             seconds: 30.0,
             method: "Two counter readings".into(),
@@ -1061,9 +1091,16 @@ fn waits_consumers_receive_the_measured_value_without_display_rounding() {
 #[test]
 fn redacted_waits_wire_masks_identities_and_withholds_free_text_while_keeping_measurements() {
     use culprit_core::{
-        CleanupBoundary, CleanupExplanation, CleanupMechanism, CleanupReference, CleanupReport, Metric,
-        ObservedWaitResource, PageWaitExplanation, PageWaitReport, PageWaitTaskReference, SourceOutcome, SourceState,
-        TaskAllocationActivity, TaskSpaceExplanation, TaskSpaceReport, WaitResourceKind, t, telemetry::*,
+        PageWaitExplanation, PageWaitReport, PageWaitTaskReference, TaskAllocationActivity, TaskSpaceExplanation,
+        TaskSpaceReport, telemetry::*,
+    };
+    use culprit_model::{
+        ActivityKey, Metric, NativeActivityIdentity,
+        cleanup_report::{CleanupBoundary, CleanupExplanation, CleanupMechanism, CleanupReference, CleanupReport},
+        coverage::{SourceOutcome, SourceState},
+        identity::NativeIdentity,
+        t,
+        wait_resources::{ObservedWaitResource, WaitResourceKind},
     };
     let mut data = compilation_report_data(2);
     let pool_ev = crate::capture_fixtures::pool_settings::pool_settings_evidence(
@@ -1089,8 +1126,8 @@ fn redacted_waits_wire_masks_identities_and_withholds_free_text_while_keeping_me
         crate::capture_fixtures::index_configuration::IndexConfigurationCase::Partial,
     );
     let idx_cov = &idx_ev.0.observation.snapshot().unwrap().sources[0];
-    let idx_src = culprit_core::SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(&idx_cov.source).unwrap(),
+    let idx_src = culprit_model::coverage::SourceOutcome {
+        source: culprit_model::SourceId::parse(&idx_cov.source).unwrap(),
         state: idx_cov.state,
         reason: None,
     };
@@ -1173,9 +1210,9 @@ fn redacted_waits_wire_masks_identities_and_withholds_free_text_while_keeping_me
     };
     data.put_shared_fixture(culprit_core::SharedDetail::Cleanup(Box::new(CleanupReport {
         sources: vec![SourceOutcome {
-            source: culprit_core::coverage::SourceId::parse("native-retainer-source").unwrap(),
+            source: culprit_model::SourceId::parse("native-retainer-source").unwrap(),
             state: SourceState::Partial,
-            reason: Some(culprit_core::LocalizedText::raw("CANARY_CLEANUP_RAW_REASON")),
+            reason: Some(culprit_model::LocalizedText::raw("CANARY_CLEANUP_RAW_REASON")),
         }],
         title: t!("view.cleanup.title"),
         summary: t!("view.cleanup.summary.entries", n = 1, count = "1"),

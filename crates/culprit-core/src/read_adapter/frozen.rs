@@ -1,6 +1,10 @@
 //! Paging an already observed, bounded frame never knows a native driver or a database family.
-use super::{PagedProgress, invalid_source};
-use crate::{Result, telemetry::*};
+
+use super::invalid_source;
+use crate::telemetry::*;
+use culprit_model::error::Result;
+use culprit_protocol::{SourceShutdown, TelemetryStream};
+use culprit_read::PagedProgress;
 use culprit_read::{FrozenStream, NativeFrozenCapture, RecordEnvelope};
 
 pub struct FrozenObservation {
@@ -151,7 +155,8 @@ impl<R: ObservationReader> TelemetrySource for FrozenSource<R> {
 }
 #[cfg(test)]
 mod tests {
-    use super::{CollectionBudget, CollectionRead, FrozenStream, TelemetryStream};
+    use super::{CollectionRead, FrozenStream};
+    use culprit_protocol::{CollectionBudget, TelemetryStream};
     #[test]
     fn empty_frozen_stream_finishes_and_rejects_a_second_read() {
         let mut stream =
@@ -167,13 +172,19 @@ mod tests {
 #[cfg(test)]
 mod history_completion_tests {
     use super::{
-        CollectionBudget, CollectionDescription, CollectionRead, CollectionRequest, CollectionSelection,
-        CollectionSubject, CollectionTarget, FrozenObservation, FrozenSource, NativeIdentity, NativeReadContext,
-        ObservationReader, QueryHistoryDescription, QueryHistoryPopulationBinding, ReadWorkMetrics, Result,
-        SharedResourceIdentity, SharedResourceKind, SourceCompletion, SourceContinuity, SourceObservation,
-        SourcePartition, SourceShutdown, TelemetryCollection, TelemetryInterval, TelemetrySource, TelemetryStream,
+        CollectionDescription, CollectionRead, CollectionRequest, CollectionSelection, FrozenObservation, FrozenSource,
+        ObservationReader, ReadWorkMetrics, Result, SourceCompletion, SourceObservation, TelemetryCollection,
+        TelemetrySource,
     };
-    use crate::engine_ids;
+    use culprit_model::{
+        identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+        time::{SourceContinuity, TelemetryInterval},
+    };
+    use culprit_portable_roster::engine_ids;
+    use culprit_protocol::{
+        CollectionBudget, CollectionSubject, CollectionTarget, NativeReadContext, QueryHistoryDescription,
+        QueryHistoryPopulationBinding, SourcePartition, SourceShutdown, TelemetryStream,
+    };
     struct Reader {
         source: CollectionDescription,
         unchanged: bool,
@@ -201,8 +212,13 @@ mod history_completion_tests {
         }
     }
     fn source(owner: bool, unchanged: bool) -> FrozenSource<Reader> {
-        let mut database =
-            crate::DatabaseIdentity::server(engine_ids::MSSQL, "controlled-db", "fixture.invalid", 1433, None);
+        let mut database = culprit_model::identity::DatabaseIdentity::server(
+            engine_ids::MSSQL,
+            "controlled-db",
+            "fixture.invalid",
+            1433,
+            None,
+        );
         database.incarnation = Some("controlled-logical-database".into());
         let target = CollectionTarget::Database(database);
         let context = NativeReadContext {

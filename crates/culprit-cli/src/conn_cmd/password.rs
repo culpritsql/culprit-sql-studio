@@ -1,6 +1,10 @@
 use std::io::{self, IsTerminal, Read, Write};
 
-use culprit_core::{Error, Result, Secret, t};
+use culprit_model::{
+    Secret,
+    error::{Error, Result},
+    t,
+};
 
 pub(super) enum PasswordInput {
     Line(Secret),

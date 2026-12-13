@@ -1,6 +1,13 @@
 use super::*;
 use crate::collector::outbox::Outbox;
-use culprit_core::{ErrorDetail, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::error::ErrorDetail;
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    error_detail::{CollectionStop, DeliveryProblem},
+    snapshot_options::SnapshotOptions,
+};
+use culprit_protocol::collector_fleet::DiagnosticAttemptReceipt;
 use std::time::Duration;
 
 fn attempt(id: &str, digest: &str) -> DiagnosticAttemptReceipt {

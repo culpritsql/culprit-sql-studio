@@ -4,10 +4,24 @@ use crate::collector::analytical::test_support::QualificationFixtureCase;
 use crate::collector::fleet::FleetJournal;
 use crate::collector::outbox::{NativeQualificationSource, Outbox};
 use crate::{NewConnection, ProviderConstructionPolicy, ProviderRegistration};
-use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{
-    AuthKind, ExplainMode, LiveState, Plan, Provider, RecipeQualificationState, ResultSet, ServerInfo, SnapshotOptions,
+use culprit_core::{LiveState, Provider, RecipeQualificationState};
+use culprit_model::{
+    AuthKind, ServerInfo,
+    interactive::{ExplainMode, ResultSet},
+    snapshot_options::SnapshotOptions,
+};
+use culprit_model::{
+    error::Result,
+    error_detail::CollectionStop,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+};
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, FleetCollectionEvent, FleetSummary, MonitoringGapReason, NativeReadContext,
+    SourcePartition, SourceShutdown, TelemetryStream,
+    collector_fleet::{MIN_ACTIVITY_POLL_SECONDS, MonitoringPolicy},
 };
 use std::sync::{
     Mutex,
@@ -65,7 +79,7 @@ impl Provider for NativeProvider {
     fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
         Some(self)
     }
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::MSSQL)).unwrap()
     }
     async fn probe(&self) -> Result<ServerInfo> {
@@ -777,7 +791,7 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
             panic!("metadata-only enrollment cannot open a provider")
         }),
         ProviderConstructionPolicy::DeferredNativeWork,
-        crate::registry::registration(culprit_core::engine_ids::MSSQL).unwrap().telemetry_recipes().to_vec(),
+        crate::registry::registration(culprit_portable_roster::engine_ids::MSSQL).unwrap().telemetry_recipes().to_vec(),
     )
     .unwrap()
     .with_builtin_safety(

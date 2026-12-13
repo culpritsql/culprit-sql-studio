@@ -1,10 +1,10 @@
 //! An interactive process-list point has a session default database, never a native request generation.
 use super::*;
+use crate::rows::Value;
 use culprit_model::t;
 use culprit_mysql_knowledge::activity::{
     ProgressSessionPoint as Point, decode_progress_session, progress_session_query,
 };
-use mysql_async::Value;
 
 pub(super) struct Capture {
     point: Option<Point>,

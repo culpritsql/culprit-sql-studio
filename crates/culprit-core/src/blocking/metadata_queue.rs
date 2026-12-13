@@ -1,23 +1,30 @@
 //! Point-only native queue proof. Display names, current SQL and wait durations authorize no edge.
-use super::{
-    Deserialize, MAX_NATIVE_RELATION_LOCK_MODES, MssqlObjectLockResource, MysqlMetadataLockResource,
-    NativeRelationLockEdge, PostgresRelationLockTag, Serialize, TS,
+
+use super::{Deserialize, MssqlObjectLockResource, MysqlMetadataLockResource, PostgresRelationLockTag, Serialize, TS};
+use crate::telemetry::*;
+use culprit_model::error::Result;
+use culprit_model::{
+    ActivityKey,
+    error_detail::CollectionStop,
+    identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
+    plan::digest,
+    time::canonical_time,
 };
-use crate::{Result, telemetry::*};
+use culprit_protocol::{MAX_BLOCKING_PARTICIPANTS, activity::BlockingClosureStatus};
+use culprit_protocol::{MAX_NATIVE_RELATION_LOCK_MODES, activity::NativeRelationLockEdge};
 use std::collections::{BTreeMap, BTreeSet};
 mod candidates;
 mod native;
 use native::{QueueEdge, QueuePoint, point};
 
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_model::blocking::{
+use culprit_model::blocking::{
     MetadataQueueAffected, MetadataQueueCandidateActor, MetadataQueueHolder, MetadataQueueIssue, MetadataQueueStatus,
 };
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(tag = "kind", content = "native", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 #[engine_owners(owner = Self::admission_owner)]
 pub enum MetadataQueueResource {
     PostgresRelation(PostgresRelationLockTag),
@@ -26,7 +33,7 @@ pub enum MetadataQueueResource {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct MetadataQueueCascade {
     pub key: String,
     pub observed_at: String,
@@ -41,7 +48,7 @@ pub struct MetadataQueueCascade {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct MetadataQueueEvidence {
     pub status: MetadataQueueStatus,
     pub candidates: Vec<MetadataQueueCandidate>,
@@ -52,7 +59,7 @@ pub struct MetadataQueueEvidence {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct MetadataQueueCandidate {
     pub key: String,
     pub observed_at: String,
@@ -152,7 +159,7 @@ fn qualified_original(frame: &ActivityFrameEvidence<'_>) -> bool {
             && result.closure.status == BlockingClosureStatus::Observed
     }) && frame.context().has_qualified_local_owner()
         && frame.is_qualified()
-        && frame.native().coverage.error_code != Some(crate::ErrorCode::PermissionDenied)
+        && frame.native().coverage.error_code != Some(culprit_model::error::ErrorCode::PermissionDenied)
 }
 fn points(
     frame: &ActivityFrameEvidence<'_>,
@@ -321,12 +328,12 @@ fn same_point(a: &QueuePoint, b: &QueuePoint) -> bool {
         && canonical_time(&a.observed_at).ok() == canonical_time(&b.observed_at).ok()
         && a.settled_at == b.settled_at
 }
-fn invalid() -> crate::Error {
+fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
 }
 
 impl MetadataQueueResource {
-    fn admission_owner(&self) -> Option<crate::EngineId> {
+    fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         match self {
             Self::PostgresRelation(_) => Some(crate::engines::admission_ids::POSTGRES),
             Self::MssqlObject(_) => Some(crate::engines::admission_ids::MSSQL),

@@ -1,7 +1,9 @@
 use culprit_core::telemetry::{
-    CollectionTarget, DiagnosticOriginalCondition, DiagnosticSourceKind, ProviderIncident, TelemetryRecord,
-    diagnostic_original_source_kind, digest,
+    DiagnosticOriginalCondition, DiagnosticSourceKind, ProviderIncident, TelemetryRecord,
+    diagnostic_original_source_kind,
 };
+use culprit_model::plan::digest;
+use culprit_protocol::CollectionTarget;
 use culprit_workspace::capture_fixtures::diagnostic_originals::{DiagnosticOriginalCase, diagnostic_original_evidence};
 
 #[test]

@@ -1,9 +1,10 @@
 //! Native fraction inputs are aggregate context, never a pressure grade, interval rate or query culprit.
-use crate::{
-    CounterRatioEntry, CounterRatioReport, SourceOutcome, SourceState,
-    telemetry::{CounterRatioIssue, CounterRatioKind, NativeCounterRatio, NativeCounterSet},
-};
+use crate::{CounterRatioEntry, CounterRatioReport};
 use culprit_model::{Metric, Result, format, locate_error, t};
+use culprit_model::{
+    coverage::{SourceOutcome, SourceState},
+    native_counters::{CounterRatioIssue, CounterRatioKind, NativeCounterRatio, NativeCounterSet},
+};
 
 pub const MAX_COUNTER_RATIO_ENTRIES: usize = 16;
 
@@ -21,19 +22,19 @@ pub(super) fn explain_borrowed(
     source: Option<&SourceOutcome>,
     read_complete: bool,
 ) -> Result<CounterRatioReport> {
-    if samples.len() > crate::telemetry::CollectionBudget::upper_limits().max_snapshot_rows as usize
+    if samples.len() > culprit_protocol::CollectionBudget::upper_limits().max_snapshot_rows as usize
         || samples.iter().any(|sample| !sample.is_valid())
         || !super::source_coverage::consistent_source(
             source,
             samples.iter().map(|_| crate::source_id::PERFORMANCE_COUNTERS),
         )
     {
-        return Err(locate_error!(crate::Error::invalid(t!("view.counter_ratios.invalid"))));
+        return Err(locate_error!(culprit_model::error::Error::invalid(t!("view.counter_ratios.invalid"))));
     }
     let mut keys = std::collections::BTreeSet::new();
     for sample in samples {
         if !keys.insert(sample.key()?) {
-            return Err(locate_error!(crate::Error::invalid(t!("view.counter_ratios.invalid"))));
+            return Err(locate_error!(culprit_model::error::Error::invalid(t!("view.counter_ratios.invalid"))));
         }
     }
     let observed = samples.iter().map(|sample| sample.ratios.len()).sum::<usize>();

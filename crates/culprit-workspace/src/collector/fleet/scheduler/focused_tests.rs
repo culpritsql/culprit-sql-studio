@@ -1,6 +1,8 @@
 use super::tests::{inventory, seconds};
 use super::*;
 use chrono::{DateTime, TimeDelta, Utc};
+use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest};
+use culprit_protocol::{CollectionBudget, DiagnosticCaptureRef, SourceWorkState};
 
 fn wall(seconds: i64) -> DateTime<Utc> {
     "2026-11-14T12:00:00Z".parse::<DateTime<Utc>>().unwrap() + TimeDelta::seconds(seconds)

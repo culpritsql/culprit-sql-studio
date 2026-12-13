@@ -1,12 +1,16 @@
 //! Seal and reopen an actual native suspect-page history point after exact controlled seeding.
+
 use super::OwnedCaptures;
 use crate::registry::mssql::native_captures::Captured;
-use culprit_core::{Result, SourceState, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::error_detail::CollectionStop;
+use culprit_model::{coverage::SourceState, error::Result};
 use culprit_mssql::row::invalid_data;
 use culprit_mssql_provider::native_test_support::{
     OwnedSourceFixture, SUSPECT_HISTORY_CONTROL_QUERIES, SuspectHistoryControl, finish_case, receipt_directory,
     save_cost_receipt, shutdown_state,
 };
+use culprit_protocol::SourceShutdown;
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::{FutureExt, future::LocalBoxFuture};
 use std::{future::Future, mem::size_of, panic::AssertUnwindSafe, time::Duration};

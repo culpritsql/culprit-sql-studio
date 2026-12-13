@@ -5,12 +5,13 @@ use super::{
     SnapshotDataset, SourceObservation, SourcePartition, SourceReadExecutionScope, SourceReadQuestion,
     StateSnapshotDescription,
 };
-use crate::DatabaseIdentity;
-use crate::telemetry::{
-    ActivityPopulation, DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, EventHistoryDescription, MysqlQuestion,
-    QueryHistoryDescription, QueryHistoryPopulationBinding, digest,
-};
+use crate::telemetry::{DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, MysqlQuestion};
+use culprit_model::identity::DatabaseIdentity;
+use culprit_model::plan::digest;
 use culprit_model::{CaptureRevision, SourceContinuity, StateSourceCoverage, TelemetryInterval};
+use culprit_protocol::{
+    ActivityPopulation, EventHistoryDescription, QueryHistoryDescription, QueryHistoryPopulationBinding,
+};
 use culprit_protocol::{CollectionTarget, SampleHistoryDescription};
 use std::collections::BTreeSet;
 
@@ -19,7 +20,14 @@ const UNTIL: &str = "2020-01-01T01:00:00Z";
 
 fn source(observation: SourceObservation) -> CollectionDescription {
     CollectionDescription {
-        target: DatabaseIdentity::server(crate::engine_ids::POSTGRES, "shop", "fixture.invalid", 5432, None).into(),
+        target: DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::POSTGRES,
+            "shop",
+            "fixture.invalid",
+            5432,
+            None,
+        )
+        .into(),
         partition: SourcePartition::Target,
         source: "fixture".into(),
         continuity: SourceContinuity::Unverified,
@@ -116,7 +124,7 @@ fn plain_activity_reports_earliest_refusal_and_admits_the_exact_partial_limit_se
         observed_from: FROM.into(),
         observed_until: UNTIL.into(),
         at: FROM.into(),
-        scope: crate::MeasurementScope::Database,
+        scope: culprit_model::MeasurementScope::Database,
         population: ActivityPopulation::UserSessionsCurrentRequestsAndBlockers,
         native_rows: 2,
         observations: 2,
@@ -394,7 +402,8 @@ fn focused_blocking_defenses_check_coverage_source_and_subject_in_order() {
     );
     let mut wrong_source = source.clone();
     wrong_source.target =
-        DatabaseIdentity::server(crate::engine_ids::MSSQL, "other", "fixture.invalid", 1433, None).into();
+        DatabaseIdentity::server(culprit_portable_roster::engine_ids::MSSQL, "other", "fixture.invalid", 1433, None)
+            .into();
     assert_rule(
         wrong_source.matches_focused_blocking(&request, snapshot, &result, &result.focus),
         "telemetry.request.focused_blocking_source_valid",
@@ -432,7 +441,8 @@ fn focused_snapshot_defenses_check_coverage_source_subject_and_target() {
     );
     let mut wrong_source = source.clone();
     wrong_source.target =
-        DatabaseIdentity::server(crate::engine_ids::MYSQL, "other", "fixture.invalid", 3306, None).into();
+        DatabaseIdentity::server(culprit_portable_roster::engine_ids::MYSQL, "other", "fixture.invalid", 3306, None)
+            .into();
     assert_rule(
         wrong_source.matches_focused_snapshot(&request, snapshot, result, focus),
         "telemetry.request.focused_snapshot_source_valid",

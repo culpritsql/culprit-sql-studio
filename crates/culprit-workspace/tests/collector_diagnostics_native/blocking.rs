@@ -1,5 +1,22 @@
 use super::*;
-use culprit_core::engine_ids;
+use culprit_model::{
+    ActivityKey, ActivityScopeBasis, CaptureIdentity, NativeActivityIdentity,
+    coverage::StateSourceCoverage,
+    identity::{
+        BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership, NativeIdentity, SharedResourceIdentity,
+        SharedResourceKind,
+    },
+    plan::{DefinitionPayload, PayloadUnavailable},
+    time::SourceContinuity,
+};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    ActivityBlockingStatus, ActivityPopulation, ActivitySnapshotDescription, ActivityWaitOwner, CollectionBudget,
+    CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle, MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS,
+    SourcePartition,
+    activity::{ActivityCounters, BlockingClosureDescription, BlockingClosureStatus, MAX_BLOCKING_DEPTH},
+    collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
+};
 use culprit_read::cancellation::CollectionCancellation;
 
 fn local_partition() -> SourcePartition {
@@ -185,7 +202,7 @@ async fn a_real_sealed_qualified_parent_defers_cost_then_a_single_explicit_closu
     assert!(
         focus
             .original
-            .conditions_for_engine(&ActivityPolicy::default(), &culprit_core::engine_ids::POSTGRES)
+            .conditions_for_engine(&ActivityPolicy::default(), &culprit_portable_roster::engine_ids::POSTGRES)
             .is_empty(),
         "a request age is not a measured lock-wait age"
     );

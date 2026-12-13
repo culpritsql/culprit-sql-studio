@@ -1,13 +1,12 @@
 //! Completed native statement work retains the exact cache identity and optional spill-page distribution.
-use culprit_core::telemetry::MssqlDataset;
-use {
-    super::{
-        CachedCounterDistribution, CachedRuntimeMetric, CachedStatementContext, CachedStatementIdentity,
-        CachedStatementRuntime, CollectionDescription, SnapshotDataset, SourceContinuity, SourceObservation,
-        StateSnapshotDescription, StateSourceCoverage, StatementOrigin, TelemetryRecord,
-    },
-    crate::capture_fixtures::fixture,
+use super::{
+    CachedCounterDistribution, CachedRuntimeMetric, CachedStatementContext, CachedStatementIdentity,
+    CachedStatementRuntime, CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+    TelemetryRecord,
 };
+use crate::capture_fixtures::fixture;
+use culprit_core::telemetry::MssqlDataset;
+use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity, workload::StatementOrigin};
 
 pub fn cached_runtime_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
     [None, Some("0"), Some("9007199254740993")]
@@ -55,7 +54,7 @@ pub fn cached_runtime_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
             ));
             let (manifest, _) = fixture();
             let source = CollectionDescription {
-                partition: culprit_core::telemetry::SourcePartition::Target,
+                partition: culprit_protocol::SourcePartition::Target,
                 target: manifest.source.target,
                 source: "statement-runtime-cache".into(),
                 continuity: SourceContinuity::Unverified,

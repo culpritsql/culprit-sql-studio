@@ -1,7 +1,7 @@
-use culprit_core::t;
+use culprit_model::t;
 use culprit_workspace::plan_io;
 
-fn parse_deadlocks(text: &str) -> culprit_core::Result<Vec<culprit_core::Deadlock>> {
+fn parse_deadlocks(text: &str) -> culprit_model::error::Result<Vec<culprit_model::deadlock::Deadlock>> {
     plan_io::deadlocks(text, crate::fixture_admission::fixture_roster())
 }
 

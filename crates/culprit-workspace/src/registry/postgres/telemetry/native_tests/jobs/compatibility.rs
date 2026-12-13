@@ -1,6 +1,8 @@
 use super::support::*;
-use culprit_core::{SourceState, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::coverage::SourceState;
 use culprit_pgwire_host::read::{NativeRead, QueryRead};
+use culprit_protocol::CollectionStatus;
 
 #[tokio::test]
 #[ignore = "requires nonce-owned Timescale 2.31 fixture prepared by dev/timescale/jobs.sql; see dev/timescale/jobs.md"]

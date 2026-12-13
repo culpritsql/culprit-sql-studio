@@ -1,7 +1,11 @@
 use super::super::owned_fixture;
-use culprit_core::{ConnectionSpec, SourceState, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::coverage::SourceState;
+use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
 use culprit_pgwire_host::{NativeRead, QueryRead, ReadSession};
 use culprit_postgres_provider::native_test_support::case;
+use culprit_protocol::connection::ConnectionSpec;
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::{FutureExt, future::LocalBoxFuture};
 use std::{collections::BTreeMap, panic::AssertUnwindSafe, time::Duration};
@@ -44,7 +48,7 @@ impl Fixture {
             CollectionBudget { total_timeout_ms: CASE_TIMEOUT.as_millis().try_into().unwrap(), ..request().budget };
         let mut reader = ReadSession::new(
             {
-                let owner = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+                let owner = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
                 culprit_postgres_provider::native_test_support::inspection::connector(&admin, owner)
             }
             .unwrap(),

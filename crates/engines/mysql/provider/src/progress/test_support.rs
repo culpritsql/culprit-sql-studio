@@ -1,10 +1,10 @@
 use super::*;
+use crate::rows::Value;
 use crate::{
     native::activity::test_support::{consumers, row},
     read::test_support::Read,
     rows::Rec,
 };
-use mysql_async::Value;
 
 pub(crate) const UUID: &str = "f54a461c-0001-4000-8000-000000000001";
 #[cfg(test)]
@@ -48,7 +48,7 @@ pub(crate) fn bound(
     ])])];
     if flavor == Flavor::Mysql || source_native::local_context::has_mariadb_uid(version) {
         let field = if flavor == Flavor::Mysql { "server_uuid" } else { "server_uid" };
-        rows.push(Ok(vec![Rec::from_values(vec![(field, member.map(Value::from).unwrap_or(Value::NULL))])]));
+        rows.push(Ok(vec![Rec::from_values(vec![(field, member.map(Value::from).unwrap_or(Value::Null))])]));
     }
     rows.push(Ok(vec![Rec::from_values(vec![("observed_second", OBSERVED_SECOND.into()), ("uptime", uptime.into())])]));
     let mut enabled = consumers(true);
@@ -70,7 +70,7 @@ pub(crate) fn statement(changes: &[(&str, Value)]) -> Rec {
             ("rows_sent", 0u64.into()),
             ("created_tmp_tables", 1u64.into()),
             ("created_tmp_disk_tables", 0u64.into()),
-            ("sort_merge_passes", Value::NULL),
+            ("sort_merge_passes", Value::Null),
         ])
         .with_fields(changes)
 }
@@ -78,11 +78,11 @@ pub(crate) fn stage(changes: &[(&str, Value)]) -> Rec {
     Rec::from_values(vec![
         ("thread_id", 107u64.into()),
         ("event_id", 4u64.into()),
-        ("end_event_id", Value::NULL),
+        ("end_event_id", Value::Null),
         ("nesting_event_id", 3u64.into()),
         ("nesting_event_type", "STATEMENT".into()),
         ("event_name", "stage/sql/copy to tmp table".into()),
-        ("timer_start_ps", Value::NULL),
+        ("timer_start_ps", Value::Null),
         ("timer_wait_ps", 0u64.into()),
         ("work_completed", 9_007_199_254_740_993u64.into()),
         ("work_estimated", 9_007_199_254_740_994u64.into()),
@@ -107,9 +107,9 @@ pub(crate) fn session_point(changes: &[(&str, Value)]) -> Rec {
         ("state", "copy to tmp table".into()),
         ("sql_text", sql.into()),
         ("sql_text_bytes", (sql.len() as u64).into()),
-        ("stage", Value::NULL),
-        ("max_stage", Value::NULL),
-        ("progress", Value::NULL),
+        ("stage", Value::Null),
+        ("max_stage", Value::Null),
+        ("progress", Value::Null),
         ("observed_at", POINT.into()),
     ])
     .with_fields(changes)

@@ -1,9 +1,14 @@
 //! Synthetic native inputs use the existing manifest writer and actual recovery commit/EOF verification.
+
 use super::*;
 use crate::capture_fixtures::page_task_holders::PageTaskHolderCase;
 use crate::capture_fixtures::page_task_holders::page_task_holder_fixture;
 use culprit_core::evidence::RangeManifest;
 use culprit_core::telemetry::MssqlDataset;
+use culprit_model::plan::digest;
+use culprit_protocol::{
+    ActivityCondition, CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, collector_fleet::ActivityPolicy,
+};
 
 struct ManualArchive {
     root: tempfile::TempDir,

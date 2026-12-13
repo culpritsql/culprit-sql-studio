@@ -1,6 +1,7 @@
 //! Human output renders the canonical fields with explicit presentation bounds and existing terminal escaping.
 use super::{SourceQualification, Summary, render_summary, statement::preview};
-use culprit_core::{IndexConfigurationReport, format, t};
+use culprit_core::IndexConfigurationReport;
+use culprit_model::{format, t};
 const ENTRY_LIMIT: usize = 3;
 const PARTITION_LIMIT: usize = 8;
 pub fn index_configuration(report: &IndexConfigurationReport) -> String {

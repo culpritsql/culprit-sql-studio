@@ -1,5 +1,7 @@
 use super::*;
 use culprit_core::telemetry::MssqlDataset;
+use culprit_model::CaptureIdentity;
+use culprit_protocol::{CollectionTarget, SourcePartition, TelemetryStream};
 use culprit_workspace::capture_fixtures::assert_operational_capture;
 use culprit_workspace::capture_fixtures::change_feed::ChangeFeedCase;
 use culprit_workspace::capture_fixtures::change_feed::change_feed_evidence;
@@ -20,7 +22,7 @@ async fn original_change_feed_progress_errors_gaps_and_native_unknowns_replay_wi
         assert_eq!(a.report.sources, source.observation.snapshot().unwrap().sources);
         if case == ChangeFeedCase::Empty {
             assert!(a.report.entries.is_empty());
-            assert!(a.report.limitations.contains(&culprit_core::t!("view.change_feed.limit.delivery")));
+            assert!(a.report.limitations.contains(&culprit_model::t!("view.change_feed.limit.delivery")));
         }
         if case == ChangeFeedCase::UnknownTask {
             assert!(
@@ -44,7 +46,7 @@ async fn missing_change_feed_body_retains_original_native_population_and_withdra
         fixture.read_families(&[culprit_evidence::analytical::evidence::EvidenceFamily::OperationalSamples]).await;
     assert!(!capture.is_read_complete());
     let a = culprit_workspace::collected_resources::change_feed(&capture).unwrap();
-    assert_eq!(a.report.source_state, culprit_core::SourceState::Partial);
+    assert_eq!(a.report.source_state, culprit_model::coverage::SourceState::Partial);
     assert_eq!(a.report.sources[2].records, 2);
     assert!(!a.report.read_complete);
 }
@@ -62,11 +64,11 @@ async fn change_feed_cannot_borrow_cdc_dataset_coherent_foreign_engine_or_change
             }
             "vendor" => {
                 let CollectionTarget::Database(db) = &mut source.target else { unreachable!() };
-                db.engine = culprit_core::engine_ids::POSTGRES;
+                db.engine = culprit_portable_roster::engine_ids::POSTGRES;
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else {
                     unreachable!()
                 };
-                member.engine = culprit_core::engine_ids::POSTGRES;
+                member.engine = culprit_portable_roster::engine_ids::POSTGRES;
             }
             _ => {
                 let SourceObservation::Snapshot { snapshot: h, header: None, scope: None } = &mut source.observation

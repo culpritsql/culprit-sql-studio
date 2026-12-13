@@ -1,6 +1,10 @@
 //! Derived plan analysis refers to authenticated definitions; original SQL and XML remain in the evidence context.
-use crate::{Plan, SourceOutcome, collected_analysis::CollectedEvidenceContext, telemetry::*};
+
+use crate::{collected_analysis::CollectedEvidenceContext, telemetry::*};
+use culprit_model::coverage::SourceOutcome;
 use culprit_model::i18n::ReportText;
+use culprit_model::{identity::NativePlanIdentity, plan::PayloadUnavailable};
+use culprit_portable_roster::BuiltinPlan as Plan;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 

@@ -1,9 +1,16 @@
 use crate::reports::fixtures::ReportFixture;
 use culprit_core::{
     PageWaitExplanation, PageWaitRecordedIncident, PageWaitRecordedRequest, PageWaitReport, PageWaitTaskReference,
-    Report, SourceState, telemetry::*,
+    Report, telemetry::*,
 };
+use culprit_model::coverage::SourceState;
 use culprit_model::i18n::ReportText;
+use culprit_model::{
+    ActivityKey, CaptureIdentity, NativeActivityIdentity,
+    identity::NativeIdentity,
+    plan::{ActivityClient, DefinitionPayload, PayloadUnavailable, digest},
+};
+use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity, REPRESENTATION_VERSION, TelemetryStream};
 use serde_json::{Value, json};
 
 fn incident(sql: DefinitionPayload) -> PageWaitRecordedIncident {
@@ -27,8 +34,8 @@ fn incident(sql: DefinitionPayload) -> PageWaitRecordedIncident {
         },
         observed_at: "2026-11-13T10:00:00.025Z".into(),
         request,
-        resource: culprit_core::ObservedWaitResource {
-            kind: culprit_core::WaitResourceKind::MemoryPage,
+        resource: culprit_model::wait_resources::ObservedWaitResource {
+            kind: culprit_model::wait_resources::WaitResourceKind::MemoryPage,
             native: NativeIdentity::new("5:1:42"),
         },
         sql,
@@ -49,8 +56,8 @@ fn report(incident: Option<PageWaitRecordedIncident>) -> Report {
     report.put_native_fixture(culprit_core::NativeDetail::PageWaits(Box::new(PageWaitReport {
         source_state: Some(SourceState::Partial),
         source_reason: Some("Current page visibility is partial.".into()),
-        title: culprit_core::t!("view.page_waits.title"),
-        summary: culprit_core::t!("view.page_waits.summary.empty"),
+        title: culprit_model::t!("view.page_waits.title"),
+        summary: culprit_model::t!("view.page_waits.summary.empty"),
         recorded_incident: incident,
         limitations: vec![culprit_model::message!("view.page_waits.limit.ownership").into()],
         entries: vec![],
@@ -81,8 +88,8 @@ fn task_report(sql: DefinitionPayload) -> Report {
                 observation_key: "later-task-reference".into(),
                 request_key: original.request.clone(),
                 task: Some(PageWaitTaskReference { task_address: "0000000000000001".into(), execution_context_id: 1 }),
-                resource: culprit_core::ObservedWaitResource {
-                    kind: culprit_core::WaitResourceKind::MemoryPage,
+                resource: culprit_model::wait_resources::ObservedWaitResource {
+                    kind: culprit_model::wait_resources::WaitResourceKind::MemoryPage,
                     native: NativeIdentity::new("5:1:84"),
                 },
                 recorded_request: Some(PageWaitRecordedRequest {
@@ -107,7 +114,10 @@ fn task_report(sql: DefinitionPayload) -> Report {
 fn zero_current_waits_retain_only_the_recorded_context_without_private_receipts_or_unredacted_sql() {
     let original = incident(DefinitionPayload::sql_with_grammar(
         "SELECT recorded_waiter_payload FROM dbo.orders WHERE customer=N'private-literal-canary'",
-        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+        culprit_portable_roster::builtin_roster()
+            .require(&culprit_portable_roster::engine_ids::MSSQL)
+            .unwrap()
+            .grammar(),
     ));
     let report = report(Some(original.clone()));
     let value = compact(&report);
@@ -116,7 +126,7 @@ fn zero_current_waits_retain_only_the_recorded_context_without_private_receipts_
     assert_eq!(value["entries"], json!([]));
     let recorded = &value["recorded_incident"];
     assert_eq!(recorded["historical_context"], true);
-    assert_eq!(recorded["qualification"], culprit_core::t!("view.page_waits.recorded.qualification"));
+    assert_eq!(recorded["qualification"], culprit_model::t!("view.page_waits.recorded.qualification"));
     assert_eq!(recorded["observed_at"], original.observed_at);
     assert_eq!(recorded["request"], json!(original.request));
     assert_eq!(recorded["resource"], json!(original.resource));
@@ -177,7 +187,10 @@ fn recorded_statement_previews_bound_unicode_without_exporting_the_remaining_bod
         assert_eq!(text.chars().count(), characters);
         let original = incident(DefinitionPayload::sql_with_grammar(
             &text,
-            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+            culprit_portable_roster::builtin_roster()
+                .require(&culprit_portable_roster::engine_ids::MSSQL)
+                .unwrap()
+                .grammar(),
         ));
         let report = report(Some(original));
         let value = compact(&report);
@@ -202,7 +215,7 @@ fn missing_original_context_does_not_become_a_current_request_or_an_invented_rec
     assert!(value["recorded_incident"].is_null());
     assert_eq!(value["entries_retained"], 0);
     assert_eq!(value["entries"], json!([]));
-    assert_eq!(value["summary"], culprit_core::t!("view.page_waits.summary.empty"));
+    assert_eq!(value["summary"], culprit_model::t!("view.page_waits.summary.empty"));
 }
 
 #[test]
@@ -210,7 +223,10 @@ fn task_request_context_has_an_earlier_clock_and_bounded_sql_without_receipts_or
     let text = format!("SELECT {}[最終列] FROM private_tail", "[界], ".repeat(120));
     let report = task_report(DefinitionPayload::sql_with_grammar(
         &text,
-        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+        culprit_portable_roster::builtin_roster()
+            .require(&culprit_portable_roster::engine_ids::MSSQL)
+            .unwrap()
+            .grammar(),
     ));
     let original = report.sections.page_waits().unwrap().entries[0].recorded_request.as_ref().unwrap();
     let value = compact(&report);
@@ -221,7 +237,7 @@ fn task_request_context_has_an_earlier_clock_and_bounded_sql_without_receipts_or
     let context = &entry["recorded_request"];
     assert_eq!(context["historical_context"], true);
     assert_eq!(context["observed_at"], original.observed_at);
-    assert_eq!(context["qualification"], culprit_core::t!("view.page_waits.recorded_request.qualification"));
+    assert_eq!(context["qualification"], culprit_model::t!("view.page_waits.recorded_request.qualification"));
     assert_eq!(context["request"], json!(original.request));
     assert_eq!(context["client"], json!(original.client));
     assert_eq!(context["statement"]["preview"].as_str().unwrap().chars().count(), 512);
@@ -247,7 +263,10 @@ fn task_request_context_has_an_earlier_clock_and_bounded_sql_without_receipts_or
 fn redacted_page_waits_withhold_client_and_source_reason_and_mask_identities() {
     let original = incident(DefinitionPayload::sql_with_grammar(
         "SELECT recorded_waiter_payload FROM dbo.orders WHERE customer=N'private-literal-canary'",
-        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+        culprit_portable_roster::builtin_roster()
+            .require(&culprit_portable_roster::engine_ids::MSSQL)
+            .unwrap()
+            .grammar(),
     ));
     let incident_report = report(Some(original.clone()));
     let redacted_incident = compact_redacted(&incident_report);
@@ -271,7 +290,10 @@ fn redacted_page_waits_withhold_client_and_source_reason_and_mask_identities() {
 
     let task = task_report(DefinitionPayload::sql_with_grammar(
         "SELECT earlier_marker WHERE secret = 'top-secret'",
-        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+        culprit_portable_roster::builtin_roster()
+            .require(&culprit_portable_roster::engine_ids::MSSQL)
+            .unwrap()
+            .grammar(),
     ));
     let redacted_task = compact_redacted(&task);
     assert!(redacted_task["entries"][0]["recorded_request"]["client"].is_null());
@@ -316,7 +338,10 @@ fn every_earlier_task_statement_reason_stays_explicit_without_a_replacement_sql_
 fn an_unbound_task_request_does_not_synthesize_an_earlier_context_or_discard_the_wait() {
     let mut report = task_report(DefinitionPayload::sql_with_grammar(
         "SELECT earlier_marker",
-        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+        culprit_portable_roster::builtin_roster()
+            .require(&culprit_portable_roster::engine_ids::MSSQL)
+            .unwrap()
+            .grammar(),
     ));
     report.edit_fixture(
         |s| match s {

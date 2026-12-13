@@ -135,7 +135,7 @@ async fn a_missing_native_member_retains_partial_activity_and_never_supplies_an_
     let mut reader = reader(context("2020-01-01T06:00:00.200000Z", 1));
     for index in [2, 7] {
         reader.io.replies[index] =
-            Ok(vec![visibility().unwrap().remove(0).with_fields(&[("native_member", mysql_async::Value::NULL)])]);
+            Ok(vec![visibility().unwrap().remove(0).with_fields(&[("native_member", crate::rows::Value::Null)])]);
     }
     let capture = observe_frame(&mut reader).await;
     assert_eq!(capture.rows.len(), 2);
@@ -175,7 +175,7 @@ async fn baseline_member_projection_respects_native_mariadb_variable_versions_in
         for index in [2, 7] {
             reader.io.replies[index] = Ok(vec![visibility().unwrap().remove(0).with_fields(&[(
                 "native_member",
-                member.map(mysql_async::Value::from).unwrap_or(mysql_async::Value::NULL),
+                member.map(crate::rows::Value::from).unwrap_or(crate::rows::Value::Null),
             )])]);
         }
         let capture = observe_frame(&mut reader).await;
@@ -294,12 +294,12 @@ async fn builtin_baseline_refuses_missing_member_unsupported_version_or_unvalida
         let mut reader = reader(context("2020-01-01T06:00:00.200000Z", 1));
         if case == "missing-member" {
             reader.io.replies[2] =
-                Ok(vec![visibility().unwrap().remove(0).with_fields(&[("native_member", mysql_async::Value::NULL)])]);
+                Ok(vec![visibility().unwrap().remove(0).with_fields(&[("native_member", crate::rows::Value::Null)])]);
         } else {
             let (field, value) = match case {
                 "unsupported-version" => ("version", "8.0.42".into()),
                 "readonly" => ("read_only", 1u64.into()),
-                "missing-role" => ("read_only", mysql_async::Value::NULL),
+                "missing-role" => ("read_only", crate::rows::Value::Null),
                 _ => unreachable!(),
             };
             let row = reader.io.replies[0].as_mut().unwrap().remove(0);

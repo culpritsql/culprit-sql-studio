@@ -1,30 +1,36 @@
 //! Host-bound cached/retained plan proof, export and replay tests routed through `MssqlBinding`.
+
 use super::super::MssqlBinding;
 use culprit_core::{
-    DatabaseIdentity, Plan, Result, TelemetryProvider,
+    TelemetryProvider,
     analysis::plan_presentation::{PlanInput, insights_in},
-    engine_ids,
     engines::PlanView,
     telemetry::*,
 };
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
+use culprit_model::{error::Result, identity::DatabaseIdentity};
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql_provider::{
     CacheRead, capture_budgets,
     native_test_support::scripted::{cache as native, replace},
 };
 use culprit_plans::insights::PlanInsight;
+use culprit_portable_roster::{BuiltinPlan as Plan, engine_ids};
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, NativeReadContext, SourcePartition, SourceShutdown, TelemetryStream,
+};
 use culprit_read::ReadBatch;
 
 mod relational_inputs;
 mod retained_definitions;
 mod retained_parameters;
 
-pub(super) fn roster() -> culprit_core::engines::Roster {
+pub(super) fn roster() -> culprit_model::Roster {
     culprit_portable_roster::builtin_roster()
 }
 
-pub(super) fn mssql_owner() -> culprit_core::engines::ResolvedEngine {
+pub(super) fn mssql_owner() -> culprit_model::ResolvedEngine {
     roster().require(&engine_ids::MSSQL).unwrap()
 }
 

@@ -1,25 +1,34 @@
 //! One native query closure exercises both warehouse readers without provider-specific reconstruction.
-use {
-    super::{
-        CollectionDescription, CollectionTarget, DefinitionPayload, MeasurementValue, NativeDefinitionReference,
-        NativeIdentity, NativeMeasurementKey, NativePlanIdentity, NativePlanIdentityExt, NativeQueryIdentity,
-        NativeQueryIdentityExt, NativeWaitMeaning, PlanDefinition, QueryDefinition, QueryHistoryDescription,
-        QueryHistoryPopulationBinding, QueryWaitSemantics, RuntimeMeasurement, RuntimeMetric, RuntimeMetricKey,
-        RuntimeMetricUnit, SourceObservation, StatementOrigin, StatementReferences, TelemetryInterval, TelemetryRecord,
-        WaitCaptureCoverage, WaitCaptureState, WaitClass, WaitDisposition, WaitMeasurement,
+use super::{
+    CollectionDescription, NativePlanIdentityExt, NativeQueryIdentityExt, PlanDefinition, QueryDefinition,
+    RuntimeMeasurement, SourceObservation, TelemetryRecord,
+};
+use crate::capture_fixtures::fixture;
+use culprit_model::{
+    identity::{NativeIdentity, NativePlanIdentity, NativeQueryIdentity},
+    plan::DefinitionPayload,
+    runtime_measurement::{
+        MeasurementValue, NativeDefinitionReference, NativeMeasurementKey, RuntimeMetric, RuntimeMetricKey,
+        RuntimeMetricUnit, StatementReferences, WaitMeasurement,
     },
-    crate::capture_fixtures::fixture,
+    time::TelemetryInterval,
+    waits::WaitClass,
+    workload::StatementOrigin,
+};
+use culprit_protocol::{
+    CollectionTarget, QueryHistoryDescription, QueryHistoryPopulationBinding,
+    wait_semantics::{NativeWaitMeaning, QueryWaitSemantics, WaitCaptureCoverage, WaitCaptureState, WaitDisposition},
 };
 
 pub fn source() -> CollectionDescription {
     let (mut manifest, _) = fixture();
     let CollectionTarget::Database(database) = &mut manifest.source.target else { panic!("database fixture") };
-    database.engine = culprit_core::engine_ids::POSTGRES;
+    database.engine = culprit_portable_roster::engine_ids::POSTGRES;
     manifest.source.source = "native-history-fixture".into();
     manifest.source.observation = SourceObservation::QueryHistory(QueryHistoryDescription {
         acquisition_owner: None,
-        population_catalog: Some(culprit_core::NativeRuntimePopulationCatalog {
-            membership: culprit_core::RuntimePopulationMembership::NativeCatalog,
+        population_catalog: Some(culprit_protocol::runtime_population::NativeRuntimePopulationCatalog {
+            membership: culprit_model::workload::RuntimePopulationMembership::NativeCatalog,
             source: "native-history-fixture".into(),
             partitioned: false,
             requires_selection: false,
@@ -148,7 +157,7 @@ pub fn query_variant_evidence() -> (CollectionDescription, Vec<TelemetryRecord>)
         query_id: "native-parent-6".into(),
         qualifiers: [("context".into(), "parent-context-1".into())].into(),
     };
-    query.variant_family = Some(culprit_core::QueryVariantFamily {
+    query.variant_family = Some(culprit_model::workload::QueryVariantFamily {
         variant: query.identity.clone(),
         parent: parent.clone(),
         dispatcher: NativePlanIdentity {

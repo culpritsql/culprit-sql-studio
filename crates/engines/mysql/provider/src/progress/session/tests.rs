@@ -47,8 +47,8 @@ async fn absent_foreign_and_unsupported_command_points_do_not_become_completed_r
     }
     let mut io = Read::with(vec![Ok(vec![session_point(&[
         ("command", "Sleep".into()),
-        ("sql_text", Value::NULL),
-        ("sql_text_bytes", Value::NULL),
+        ("sql_text", Value::Null),
+        ("sql_text_bytes", Value::Null),
     ])])]);
     assert_eq!(
         read(&mut io, 7, &context, 16 * 1024).await.unwrap().project("7", bounds(&context)).running,

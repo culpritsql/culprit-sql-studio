@@ -2,6 +2,7 @@ use super::fixture::Fixture;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{CompletedSpillStatementBinding, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_protocol::{SourcePartition, TelemetryStream};
 use culprit_workspace::capture_fixtures::assert_operational_capture;
 use culprit_workspace::capture_fixtures::source_partitions::replica_activity_evidence_cases;
 use culprit_workspace::capture_fixtures::source_partitions::replica_workload_evidence_cases;
@@ -108,7 +109,7 @@ async fn role_reset_and_unknown_member_qualifications_survive_while_shared_histo
             assert_eq!(source.captured_range().unwrap().scope_id, cases[0].0.captured_range().unwrap().scope_id);
         }
         if !source.is_partition_qualified() {
-            assert_eq!(analysis.report.source_state, culprit_core::SourceState::Partial);
+            assert_eq!(analysis.report.source_state, culprit_model::coverage::SourceState::Partial);
             assert!(!source.observation.activity().unwrap().coverage.complete_scope);
         }
     }

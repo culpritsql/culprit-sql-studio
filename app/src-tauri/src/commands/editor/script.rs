@@ -1,17 +1,17 @@
 //! Desktop admission is stricter than the offline editor's display hint.
-use culprit_core::ResolvedEngine;
+use culprit_model::ResolvedEngine;
 use culprit_model::sql::{PreparedEditorSql, prepare_editor_sql};
 
 pub(super) fn prepare(sql: &str, engine: ResolvedEngine) -> PreparedEditorSql {
     prepare_editor_sql(sql, engine.grammar(), |statement| {
-        engine.abilities().writes || culprit_core::sql::reads_only_for_grammar(statement, engine)
+        engine.abilities().writes || culprit_model::sql::reads_only_for_grammar(statement, engine)
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::engine_ids;
+    use culprit_portable_roster::engine_ids;
 
     #[test]
     fn splits_only_outside_the_admitted_engines_literals_and_client_directives() {

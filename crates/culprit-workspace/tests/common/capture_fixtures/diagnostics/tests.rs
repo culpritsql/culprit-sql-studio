@@ -1,12 +1,16 @@
 use super::{
-    ActivityObservation, ActivityPopulation, ActivityScopeBasis, CollectionDescription, CollectionTarget,
-    ExportedRecord, MeasurementScope, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceObservation,
-    SourcePartition, TelemetryRecord, activity_original, diagnostic_evidence_cases, fixture,
+    ActivityObservation, CollectionDescription, ExportedRecord, MeasurementScope, SourceObservation, TelemetryRecord,
+    activity_original, diagnostic_evidence_cases, fixture,
 };
+use culprit_model::{
+    ActivityScopeBasis,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+};
+use culprit_protocol::{ActivityPopulation, CollectionTarget, SourcePartition};
 
 fn instance() -> SharedResourceIdentity {
     SharedResourceIdentity {
-        engine: culprit_core::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("private-diagnostic-instance-namespace"),
         native: NativeIdentity::new("private-diagnostic-instance-member"),

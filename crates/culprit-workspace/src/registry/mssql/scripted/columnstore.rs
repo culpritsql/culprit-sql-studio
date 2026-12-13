@@ -1,5 +1,7 @@
 use super::*;
 use capture_budgets::columnstore_rowgroups as bounded_budget;
+use culprit_model::error_detail::CollectionStop;
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown};
 use scripted::columnstore as rows;
 fn request() -> CollectionRequest {
     CollectionRequest {

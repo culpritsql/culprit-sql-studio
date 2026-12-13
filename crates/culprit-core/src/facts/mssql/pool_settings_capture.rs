@@ -1,10 +1,13 @@
 //! Attach pool settings to the database or pool from its original membership observation.
+
 use crate::{
-    Result,
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
 };
+use culprit_model::error::Result;
+use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mssql::resources::pool::settings::{PoolSettingsFrame, bounded_budget};
+use culprit_protocol::SourcePartition;
 
 pub fn bind_pool_settings_capture<W: Send + 'static>(
     reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = PoolSettingsFrame, Work = W>>,

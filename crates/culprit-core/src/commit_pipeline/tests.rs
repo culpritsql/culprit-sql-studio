@@ -1,8 +1,9 @@
-use super::{
-    CommitPipelineCounterKind, CommitPipelineStage, CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet,
-    NativeIdentity,
+use super::{CommitPipelineCounterKind, CommitPipelineStage};
+use culprit_model::{MeasurementScope, time::ResetMarker};
+use culprit_model::{
+    identity::NativeIdentity,
+    native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
 };
-use crate::{MeasurementScope, ResetMarker};
 fn set(source: &str, key: &str, unit: CounterUnit) -> NativeCounterSet {
     let mut counter = NativeCounterSample::gauge(key, 9007199254740993, unit, MeasurementScope::Server, source, key);
     counter.nature = CounterNature::Cumulative;
@@ -26,7 +27,7 @@ fn exact_native_event_type_and_spelling_distinguish_commit_stages_across_every_e
         ] {
             assert_eq!(
                 crate::engines::native_spec_for_id(&engine).commit_wait_stage(native),
-                (engine == crate::engine_ids::MSSQL).then_some(kind),
+                (engine == culprit_portable_roster::engine_ids::MSSQL).then_some(kind),
                 "{engine:?}: {native}"
             );
         }
@@ -39,7 +40,7 @@ fn exact_native_event_type_and_spelling_distinguish_commit_stages_across_every_e
         ] {
             assert_eq!(
                 crate::engines::native_spec_for_id(&engine).commit_wait_stage(native),
-                (engine == crate::engine_ids::POSTGRES).then_some(kind),
+                (engine == culprit_portable_roster::engine_ids::POSTGRES).then_some(kind),
                 "{engine:?}: {native}"
             );
         }
@@ -65,13 +66,13 @@ fn pg18_wal_io_uses_the_explicit_wal_object_and_preserves_exact_native_units_nat
     let mut source = set("pg_stat_io", "write_bytes", CounterUnit::Bytes);
     source.properties.insert("object".into(), "relation".into());
     assert!(
-        crate::engines::native_spec_for_id(&crate::engine_ids::POSTGRES)
+        crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::POSTGRES)
             .commit_counter_kind("pg_stat_io", &source, &source.counters[0])
             .is_none()
     );
     source.properties.insert("object".into(), "wal".into());
     assert_eq!(
-        crate::engines::native_spec_for_id(&crate::engine_ids::POSTGRES).commit_counter_kind(
+        crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::POSTGRES).commit_counter_kind(
             "pg_stat_io",
             &source,
             &source.counters[0]
@@ -88,7 +89,7 @@ fn pg18_wal_io_uses_the_explicit_wal_object_and_preserves_exact_native_units_nat
             _ => changed.counters[0].native_object = "other".into(),
         };
         assert!(
-            crate::engines::native_spec_for_id(&crate::engine_ids::POSTGRES)
+            crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::POSTGRES)
                 .commit_counter_kind("pg_stat_io", &changed, &changed.counters[0])
                 .is_none(),
             "{fault}"
@@ -107,7 +108,7 @@ fn shared_redo_bytes_and_buffer_wait_counts_are_distinct_and_other_provider_name
                 &bytes,
                 &bytes.counters[0]
             ),
-            (engine == crate::engine_ids::MYSQL).then_some(CommitPipelineCounterKind::WrittenBytes)
+            (engine == culprit_portable_roster::engine_ids::MYSQL).then_some(CommitPipelineCounterKind::WrittenBytes)
         );
         assert_eq!(
             crate::engines::native_spec_for_id(&engine).commit_counter_kind(
@@ -115,7 +116,7 @@ fn shared_redo_bytes_and_buffer_wait_counts_are_distinct_and_other_provider_name
                 &waits,
                 &waits.counters[0]
             ),
-            (engine == crate::engine_ids::MYSQL).then_some(CommitPipelineCounterKind::LogBufferWaits)
+            (engine == culprit_portable_roster::engine_ids::MYSQL).then_some(CommitPipelineCounterKind::LogBufferWaits)
         );
     }
     assert_eq!(bytes.scope, MeasurementScope::Server);
@@ -131,7 +132,7 @@ fn log_counter_names_cannot_override_actual_windows_type_or_claim_a_rate_or_data
     counter.native_instance = Some("_Total".into());
     counter.native_type = Some("272696576".into());
     assert_eq!(
-        crate::engines::native_spec_for_id(&crate::engine_ids::MSSQL).commit_counter_kind(
+        crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::MSSQL).commit_counter_kind(
             crate::source_id::PERFORMANCE_COUNTERS,
             &source,
             &source.counters[0]
@@ -144,13 +145,13 @@ fn log_counter_names_cannot_override_actual_windows_type_or_claim_a_rate_or_data
         let mut wrong = source.clone();
         wrong.counters[0].native_type = Some(native_type.into());
         assert!(
-            crate::engines::native_spec_for_id(&crate::engine_ids::MSSQL)
+            crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::MSSQL)
                 .commit_counter_kind(crate::source_id::PERFORMANCE_COUNTERS, &wrong, &wrong.counters[0])
                 .is_none()
         );
     }
     assert!(
-        crate::engines::native_spec_for_id(&crate::engine_ids::MSSQL)
+        crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::MSSQL)
             .commit_counter_kind("same-sounding-unowned-source", &source, &source.counters[0])
             .is_none()
     );

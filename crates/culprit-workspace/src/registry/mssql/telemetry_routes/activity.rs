@@ -1,6 +1,16 @@
 //! Composed SQL Server instance-activity census tests driven through the installed SQL Server binding.
+
 use super::*;
+use culprit_model::{
+    ActivityScopeBasis, MeasurementScope,
+    coverage::SourceState,
+    error::ErrorCode,
+    error_detail::CollectionStop,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+};
 use culprit_mssql::platform::INSTANCE_RESOURCE_EDITIONS;
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourceShutdown, TelemetryStream};
 
 const FROM: &str = "2020-01-01T06:00:00Z";
 const UNTIL: &str = "2020-01-01T06:00:01Z";

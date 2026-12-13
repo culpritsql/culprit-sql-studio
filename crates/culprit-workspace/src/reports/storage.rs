@@ -1,9 +1,10 @@
 //! Private, versioned disk encoding. Keep the prepared snapshot once and lossless differences for the two retained
 //! observations. Native plans, query text and unchanged catalogs are not repeated in the same file.
 
+use culprit_core::{ChangeEvent, Report};
+use culprit_model::{i18n::Message, message};
 #[cfg(test)]
-use culprit_core::engine_ids;
-use culprit_core::{ChangeEvent, Report, i18n::Message, message};
+use culprit_portable_roster::engine_ids;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
@@ -239,9 +240,9 @@ fn check_snapshot_format(snapshot: &Value) -> ReadResult<()> {
 pub(super) fn preflight_history_plans(
     path: &std::path::Path,
     bytes: &[u8],
-    roster: &culprit_core::Roster,
-    comparison: Option<(&crate::PlanComparisonSource, Option<&culprit_core::EngineId>)>,
-) -> culprit_core::Result<()> {
+    roster: &culprit_model::Roster,
+    comparison: Option<(&crate::PlanComparisonSource, Option<&culprit_model::EngineId>)>,
+) -> culprit_model::error::Result<()> {
     use serde_json::value::RawValue;
 
     #[derive(Deserialize)]
@@ -269,7 +270,7 @@ pub(super) fn preflight_history_plans(
 
     #[derive(Deserialize)]
     struct SnapshotOwner {
-        engine: culprit_core::EngineId,
+        engine: culprit_model::EngineId,
     }
 
     #[derive(Deserialize)]
@@ -295,7 +296,7 @@ pub(super) fn preflight_history_plans(
     }
     if let Some((source, expected_owner)) = comparison {
         if snapshot.id != source.report_id || expected_owner.is_some_and(|owner| owner != &snapshot.server.engine) {
-            return Err(culprit_core::EngineRefusal::InvalidSource.into());
+            return Err(culprit_model::EngineRefusal::InvalidSource.into());
         }
         // A missing selection wins before any of the report's plans are admitted.
         let query = snapshot
@@ -320,7 +321,7 @@ pub(super) fn preflight_history_plans(
     }
     for query in snapshot.workload.into_iter().flat_map(|workload| workload.queries) {
         for plan in [query.plan, query.plan_history.and_then(|history| history.captured_plan)].into_iter().flatten() {
-            culprit_core::Plan::preflight_wire(plan.get().as_bytes(), roster, None)?;
+            culprit_portable_roster::BuiltinPlan::preflight_wire(plan.get().as_bytes(), roster, None)?;
         }
     }
     Ok(())
@@ -328,7 +329,7 @@ pub(super) fn preflight_history_plans(
 
 const QUERY_PLANS: [&str; 2] = ["/plan", "/plan_history/captured_plan"];
 
-fn preflight_plans(snapshot: &Value, roster: Option<&culprit_core::Roster>) -> Result<(), SavedInputError> {
+fn preflight_plans(snapshot: &Value, roster: Option<&culprit_model::Roster>) -> Result<(), SavedInputError> {
     use culprit_model::plan::{WireDepth, WireShape};
 
     for query in snapshot["workload"]["queries"].as_array().into_iter().flatten() {
@@ -345,13 +346,13 @@ fn preflight_plans(snapshot: &Value, roster: Option<&culprit_core::Roster>) -> R
 
 #[derive(Debug)]
 pub(super) enum SavedInputError {
-    Decode(culprit_core::i18n::Message),
-    Plan(culprit_core::Error),
+    Decode(culprit_model::i18n::Message),
+    Plan(culprit_model::error::Error),
 }
 
 impl SavedInputError {
-    fn wire_shape(error: culprit_core::Error) -> Self {
-        use culprit_core::i18n::{borrow_catalog_key, catalog_key_text};
+    fn wire_shape(error: culprit_model::error::Error) -> Self {
+        use culprit_model::i18n::{borrow_catalog_key, catalog_key_text};
 
         let message = error.message_source();
         if let Message::Catalog { key, .. } = &message
@@ -367,8 +368,8 @@ impl SavedInputError {
     }
 }
 
-impl From<culprit_core::i18n::Message> for SavedInputError {
-    fn from(error: culprit_core::i18n::Message) -> Self {
+impl From<culprit_model::i18n::Message> for SavedInputError {
+    fn from(error: culprit_model::i18n::Message) -> Self {
         Self::Decode(error)
     }
 }
@@ -379,20 +380,20 @@ struct AcquisitionHeader<'a> {
     taken_at: &'a str,
     #[serde(borrow)]
     server: ServerIdentity<'a>,
-    identity: Option<culprit_core::DatabaseIdentity>,
-    native_workload_selector: Option<culprit_core::telemetry::NativeIdentity>,
+    identity: Option<culprit_model::identity::DatabaseIdentity>,
+    native_workload_selector: Option<culprit_model::identity::NativeIdentity>,
     workload: Option<ObservedPopulation>,
 }
 
 #[derive(Deserialize)]
 struct ServerIdentity<'a> {
-    engine: culprit_core::EngineId,
+    engine: culprit_model::EngineId,
     database: &'a str,
 }
 
 #[derive(Deserialize)]
 struct ObservedPopulation {
-    population: Option<culprit_core::telemetry::NativeIdentity>,
+    population: Option<culprit_model::identity::NativeIdentity>,
 }
 
 impl AcquisitionHeader<'_> {
@@ -428,7 +429,7 @@ impl DeferredCollection {
         check_snapshot_format(input)?;
         check_snapshot_format(&value)?;
         if !acquisition_header(input)?.acquisition().matches(&acquisition_header(&value)?.acquisition()) {
-            return Err(SavedInputError::Plan(culprit_core::EngineRefusal::InvalidSource.into()));
+            return Err(SavedInputError::Plan(culprit_model::EngineRefusal::InvalidSource.into()));
         }
         preflight_plans(&value, None)?;
         check_collected_snapshot_shape(&mut value)?;
@@ -438,10 +439,10 @@ impl DeferredCollection {
     pub(super) fn admit(
         self,
         input: &culprit_core::SnapshotDraft,
-        roster: &culprit_core::Roster,
+        roster: &culprit_model::Roster,
     ) -> Result<Box<culprit_core::SnapshotDraft>, SavedInputError> {
         if !crate::analysis::Acquisition::from(input).matches(&acquisition_header(&self.0)?.acquisition()) {
-            return Err(SavedInputError::Plan(culprit_core::EngineRefusal::InvalidSource.into()));
+            return Err(SavedInputError::Plan(culprit_model::EngineRefusal::InvalidSource.into()));
         }
         let collected = read_snapshot(self.0, Some(roster))?;
         let owner = roster.require(&input.server.engine).map_err(SavedInputError::Plan)?;
@@ -475,7 +476,7 @@ fn check_collected_snapshot_shape(snapshot: &mut Value) -> Result<(), SavedInput
 fn refuse_mismatched_acquisition(
     snapshot: &Value,
     collected: Option<&Value>,
-    roster: Option<&culprit_core::Roster>,
+    roster: Option<&culprit_model::Roster>,
     purpose: ReplayPurpose,
 ) -> Result<bool, SavedInputError> {
     let Some(collected) = collected.filter(|value| value.is_object() && roster.is_some()) else {
@@ -491,16 +492,16 @@ fn refuse_mismatched_acquisition(
     if purpose == ReplayPurpose::Select {
         return Ok(true);
     }
-    Err(SavedInputError::Plan(culprit_core::EngineRefusal::InvalidSource.into()))
+    Err(SavedInputError::Plan(culprit_model::EngineRefusal::InvalidSource.into()))
 }
 
 pub(super) fn read_snapshot(
     snapshot: Value,
-    roster: Option<&culprit_core::Roster>,
+    roster: Option<&culprit_model::Roster>,
 ) -> Result<Box<culprit_core::SnapshotDraft>, SavedInputError> {
     check_snapshot_format(&snapshot)?;
     if roster.is_some() && !acquisition_header(&snapshot)?.acquisition().identity_matches() {
-        return Err(SavedInputError::Plan(culprit_core::EngineRefusal::InvalidSource.into()));
+        return Err(SavedInputError::Plan(culprit_model::EngineRefusal::InvalidSource.into()));
     }
     preflight_plans(&snapshot, roster)?;
     if let Some(roster) = roster {
@@ -519,7 +520,7 @@ fn decode_snapshot(snapshot: &Value) -> Result<Box<culprit_core::SnapshotDraft>,
     })
     .map_err(|error| culprit_plans::json_parse_message(&error, None))?;
     culprit_core::Snapshot::try_from(draft.clone())
-        .map_err(|_| SavedInputError::Plan(culprit_core::EngineRefusal::InvalidSource.into()))?;
+        .map_err(|_| SavedInputError::Plan(culprit_model::EngineRefusal::InvalidSource.into()))?;
     Ok(Box::new(draft))
 }
 
@@ -558,7 +559,7 @@ pub(super) fn decode(bytes: &[u8]) -> ReadResult<Report> {
 #[cfg(test)]
 pub(super) fn analysis_input(
     value: Value,
-    roster: Option<&culprit_core::Roster>,
+    roster: Option<&culprit_model::Roster>,
     purpose: ReplayPurpose,
 ) -> Result<crate::analysis::Input, SavedInputError> {
     replay_input(value, roster, purpose).map(|(input, _)| input)
@@ -566,7 +567,7 @@ pub(super) fn analysis_input(
 
 pub(super) fn replay_input(
     mut value: Value,
-    roster: Option<&culprit_core::Roster>,
+    roster: Option<&culprit_model::Roster>,
     purpose: ReplayPurpose,
 ) -> Result<(crate::analysis::Input, Option<DeferredCollection>), SavedInputError> {
     let mut deferred = None;
@@ -632,7 +633,7 @@ pub(super) fn replay_input(
                 )?;
             }
             if !acquisition_header(&evidence["input"])?.acquisition().identity_matches() {
-                return Err(SavedInputError::Plan(culprit_core::EngineRefusal::InvalidSource.into()));
+                return Err(SavedInputError::Plan(culprit_model::EngineRefusal::InvalidSource.into()));
             }
             if rejected_binding {
                 evidence["collected"] = Value::Null;
@@ -700,6 +701,9 @@ fn share_snapshots<'a>(snapshots: impl IntoIterator<Item = &'a mut culprit_core:
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::message;
+    use culprit_portable_roster::engine_ids;
+
     use super::*;
 
     #[test]
@@ -743,11 +747,11 @@ mod tests {
         let mut input: Value = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         input["scan_request"]["population"] = serde_json::json!("explicit");
         input["native_workload_selector"] =
-            serde_json::to_value(culprit_core::telemetry::NativeIdentity::new("first")).unwrap();
+            serde_json::to_value(culprit_model::identity::NativeIdentity::new("first")).unwrap();
         let mut collected = input.clone();
         collected["native_workload_selector"] =
-            serde_json::to_value(culprit_core::telemetry::NativeIdentity::new("second")).unwrap();
-        let expected = culprit_core::Error::from(culprit_core::EngineRefusal::InvalidSource);
+            serde_json::to_value(culprit_model::identity::NativeIdentity::new("second")).unwrap();
+        let expected = culprit_model::error::Error::from(culprit_model::EngineRefusal::InvalidSource);
         assert!(matches!(
             DeferredCollection::check(&input, collected),
             Err(SavedInputError::Plan(error)) if error.code == expected.code && error.message == expected.message
@@ -758,12 +762,12 @@ mod tests {
     fn recorded_notes_keep_raw_arguments_and_render_after_loading_or_replay() {
         let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
         let engine = roster.require(&engine_ids::MSSQL).unwrap();
-        use culprit_core::i18n::{MessageValue, scope};
+        use culprit_model::i18n::{MessageValue, scope};
         let mut snapshot: culprit_core::SnapshotDraft =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
-        snapshot.notes.push(culprit_core::CollectorNote::recorded(
+        snapshot.notes.push(culprit_model::CollectorNote::recorded(
             "query log",
-            culprit_core::message!("engine.query_log.statements", n = 1234, count = MessageValue::Count(1234.0)),
+            culprit_model::message!("engine.query_log.statements", n = 1234, count = MessageValue::Count(1234.0)),
         ));
         let report = scope("en", || culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, engine).unwrap());
         let encoded = encode(&report, None).unwrap();
@@ -797,13 +801,15 @@ mod tests {
             .iter_mut()
             .find_map(|query| query.get_mut("plan").filter(|plan| plan.is_object()))
             .unwrap();
-        assert_eq!(plan["plan_version"], culprit_core::PLAN_WIRE_VERSION);
+        assert_eq!(plan["plan_version"], culprit_model::plan::PLAN_WIRE_VERSION);
         let wire = serde_json::to_vec(plan).unwrap();
-        assert!(culprit_core::Plan::decode_wire(&wire, &roster, Some(&engine_ids::MSSQL)).is_ok());
+        assert!(culprit_portable_roster::BuiltinPlan::decode_wire(&wire, &roster, Some(&engine_ids::MSSQL)).is_ok());
         plan.as_object_mut().unwrap().remove("plan_version").unwrap();
         let unversioned = serde_json::to_vec(plan).unwrap();
-        assert!(culprit_core::Plan::decode_wire(&unversioned, &roster, Some(&engine_ids::MSSQL)).is_err());
-        assert!(serde_json::from_slice::<culprit_core::Plan>(&unversioned).is_err());
+        assert!(
+            culprit_portable_roster::BuiltinPlan::decode_wire(&unversioned, &roster, Some(&engine_ids::MSSQL)).is_err()
+        );
+        assert!(serde_json::from_slice::<culprit_portable_roster::BuiltinPlan>(&unversioned).is_err());
         assert!(decode(&serde_json::to_vec(&report).unwrap()).is_err());
         assert!(analysis_input(report.clone(), None, ReplayPurpose::Analyze).is_err());
 
@@ -957,7 +963,7 @@ mod tests {
                 serde_json::to_value(&decoded.evidence.as_ref().unwrap().collected).unwrap()
             );
             assert!(std::sync::Arc::ptr_eq(&raw(&input.snapshot), &raw(input.retained.collected.as_ref().unwrap())));
-            assert_eq!(input.origin, culprit_core::AnalysisOrigin::RetainedInput);
+            assert_eq!(input.origin, culprit_model::analysis_provenance::AnalysisOrigin::RetainedInput);
         }
         let mut expected = serde_json::to_value(&report).unwrap();
         expected.as_object_mut().unwrap().remove("evidence");
@@ -977,7 +983,7 @@ mod tests {
         value["assessments"] = serde_json::json!(false);
         let input = analysis_input(value.clone(), None, ReplayPurpose::Analyze).unwrap();
         assert_eq!(input.snapshot.id, report.analysis_input().id);
-        assert_eq!(input.origin, culprit_core::AnalysisOrigin::RetainedInput);
+        assert_eq!(input.origin, culprit_model::analysis_provenance::AnalysisOrigin::RetainedInput);
         let mut unsupported = value.clone();
         unsupported[KEY]["version"] = serde_json::json!(STORAGE_VERSION + 1);
         assert!(analysis_input(unsupported, None, ReplayPurpose::Analyze).is_err());
@@ -1018,18 +1024,18 @@ mod tests {
         let pg = full_roster.require(&engine_ids::POSTGRES).unwrap();
 
         let make_key_lookup = |engine_spec: &culprit_model::Profile| {
-            let mut dl = culprit_core::Deadlock::new(
+            let mut dl = culprit_model::deadlock::Deadlock::new(
                 "system_health",
                 Some("2026-10-25T03:30:00Z".into()),
                 vec![
-                    culprit_core::DeadlockProcess {
+                    culprit_model::deadlock::DeadlockProcess {
                         id: "p1".into(),
                         session: Some("61".into()),
                         victim: true,
                         database: Some("canary_foreign_db".into()),
                         ..Default::default()
                     },
-                    culprit_core::DeadlockProcess {
+                    culprit_model::deadlock::DeadlockProcess {
                         id: "p2".into(),
                         session: Some("64".into()),
                         victim: false,
@@ -1038,25 +1044,37 @@ mod tests {
                     },
                 ],
                 vec![
-                    culprit_core::DeadlockResource {
+                    culprit_model::deadlock::DeadlockResource {
                         id: "r1".into(),
                         kind: "keylock".into(),
                         object: Some("dbo.orders".into()),
                         index: Some("ix_orders_status".into()),
-                        holders: vec![culprit_core::LockHolder { process: "p1".into(), mode: Some("S".into()) }],
-                        waiters: vec![culprit_core::LockHolder { process: "p2".into(), mode: Some("X".into()) }],
+                        holders: vec![culprit_model::deadlock::LockHolder {
+                            process: "p1".into(),
+                            mode: Some("S".into()),
+                        }],
+                        waiters: vec![culprit_model::deadlock::LockHolder {
+                            process: "p2".into(),
+                            mode: Some("X".into()),
+                        }],
                     },
-                    culprit_core::DeadlockResource {
+                    culprit_model::deadlock::DeadlockResource {
                         id: "r2".into(),
                         kind: "keylock".into(),
                         object: Some("dbo.orders".into()),
                         index: Some("PK_orders".into()),
-                        holders: vec![culprit_core::LockHolder { process: "p2".into(), mode: Some("X".into()) }],
-                        waiters: vec![culprit_core::LockHolder { process: "p1".into(), mode: Some("S".into()) }],
+                        holders: vec![culprit_model::deadlock::LockHolder {
+                            process: "p2".into(),
+                            mode: Some("X".into()),
+                        }],
+                        waiters: vec![culprit_model::deadlock::LockHolder {
+                            process: "p1".into(),
+                            mode: Some("S".into()),
+                        }],
                     },
                 ],
             );
-            culprit_core::deadlock::classify_in(engine_spec, &mut dl);
+            culprit_model::deadlock::classify_in(engine_spec, &mut dl);
             dl
         };
 
@@ -1067,7 +1085,7 @@ mod tests {
         let pg_dl = make_key_lookup(pg.spec());
 
         let base_pg: Value = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
-        let with_deadlock = |dl: &culprit_core::Deadlock| {
+        let with_deadlock = |dl: &culprit_model::deadlock::Deadlock| {
             let mut snap = base_pg.clone();
             snap["deadlocks"] = serde_json::json!({
                 "scope": "database",

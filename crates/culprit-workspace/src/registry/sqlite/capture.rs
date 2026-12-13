@@ -1,12 +1,17 @@
 //! Frame settled file observations for the host snapshot pager.
+
 use super::{SqliteBinding, recipes};
 use culprit_core::{
-    Error, ErrorCode, Result, TelemetryProvider,
+    TelemetryProvider,
     facts::sqlite::selected::bind_rows,
-    read_adapter::{SnapshotBuffer, SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource},
+    read_adapter::{SnapshotBuffer, SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotSource},
     telemetry::*,
 };
+use culprit_model::error::{Error, ErrorCode, Result};
+use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
+use culprit_protocol::{SourcePartition, SourceShutdown};
 use culprit_read::ReadBatch;
+use culprit_read::SnapshotScope;
 use culprit_sqlite_provider::CaptureReader;
 
 fn invalid() -> Error {
@@ -23,7 +28,7 @@ impl TelemetryProvider for SqliteBinding {
         request.validate()?;
         request.subject.require_database()?;
         let recipe = recipes::select(request)
-            .ok_or_else(|| Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")))?;
+            .ok_or_else(|| Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")))?;
         let request = recipe.bounded_request(request);
         let native = self.0.capture_reader(recipe.native_dataset, &request.budget)?;
         Ok(Box::new(SnapshotSource::new(

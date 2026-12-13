@@ -1,8 +1,9 @@
 use super::*;
-use culprit_core::{
-    IncidentHistoryEntry, IncidentHistoryEvidence, IncidentHistoryProvenance, IncidentHistoryReport, MeasurementScope,
-    telemetry::{
-        CaptureIdentity, CaptureRevision, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticLifecycle, digest,
+use culprit_model::{CaptureIdentity, CaptureRevision, MeasurementScope, plan::digest};
+use culprit_protocol::{
+    DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticLifecycle,
+    reports::incident_history_report::{
+        IncidentHistoryEntry, IncidentHistoryEvidence, IncidentHistoryProvenance, IncidentHistoryReport,
     },
 };
 fn report() -> IncidentHistoryReport {
@@ -95,9 +96,7 @@ fn canonical_tempdb_answer_survives_the_existing_compact_history_projection_with
         revision: Some(CaptureRevision { outbox_id: "owner".into(), owner_epoch: "1".into(), sequence: "1".into() }),
     };
     let mut bytes = Vec::new();
-    for row in
-        rows.into_iter().filter(|row| row.stream() == culprit_core::telemetry::TelemetryStream::OperationalSamples)
-    {
+    for row in rows.into_iter().filter(|row| row.stream() == culprit_protocol::TelemetryStream::OperationalSamples) {
         serde_json::to_writer(
             &mut bytes,
             &culprit_core::telemetry::ExportedRecord::new(&source, &capture, row).unwrap(),
@@ -105,15 +104,15 @@ fn canonical_tempdb_answer_survives_the_existing_compact_history_projection_with
         .unwrap();
         bytes.push(b'\n');
     }
-    let guard = culprit_core::limits::OperationGuard::new(crate::incident_history::HISTORY_IMPORT_TIMEOUT).unwrap();
+    let guard = culprit_model::limits::OperationGuard::new(crate::incident_history::HISTORY_IMPORT_TIMEOUT).unwrap();
     let report = crate::incident_history::import_reader(bytes.as_slice(), &guard.handle()).unwrap();
     let result = value(&report, bytes.len() as u64).unwrap();
     let entry = &result["incident_history"]["entries"][0];
     let reasons = entry["reasons"].as_array().unwrap();
     assert!(
-        reasons.contains(&serde_json::json!(culprit_core::t!("view.tempdb_question.internal", state = "unresolved")))
+        reasons.contains(&serde_json::json!(culprit_model::t!("view.tempdb_question.internal", state = "unresolved")))
     );
-    assert!(reasons.contains(&serde_json::json!(culprit_core::t!("view.tempdb_question.spill"))));
+    assert!(reasons.contains(&serde_json::json!(culprit_model::t!("view.tempdb_question.spill"))));
     assert_eq!(entry["original"], serde_json::Value::Null);
     assert!(entry.get("basis_context").is_none());
     assert_eq!(result["incident_history"]["provenance"], "imported-artifact");

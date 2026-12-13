@@ -1,4 +1,6 @@
 //! Composed SQL Server Query Store history tests driven through the installed SQL Server binding.
+
+use culprit_protocol::{CollectionBudget, CollectionSubject, TelemetryStream};
 mod basic;
 mod boxed;
 mod family;

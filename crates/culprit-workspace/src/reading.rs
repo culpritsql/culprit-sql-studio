@@ -11,10 +11,12 @@
 use std::fmt::Write;
 use std::path::Path;
 
-use culprit_core::{Finding, Plan, Report, Result, format};
+use culprit_core::{Finding, Report};
+use culprit_model::{error::Result, format};
+use culprit_portable_roster::BuiltinPlan as Plan;
 
 /// Reopen a report with a caller-provided roster, after decoding the saved input.
-pub fn open_in(path: &Path, roster: &culprit_core::Roster) -> Result<Report> {
+pub fn open_in(path: &Path, roster: &culprit_model::Roster) -> Result<Report> {
     crate::reporting::analyze_file_in(path, roster, &[])
 }
 
@@ -47,7 +49,7 @@ pub fn text_in(report: &culprit_core::ResolvedReport<'_>) -> Result<String> {
 
 fn text_projecting(
     report: &Report,
-    policies: &culprit_core::AnalysisPolicies,
+    policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
     target: culprit_model::AdvicePresentation,
     brief: impl Fn(&Finding) -> Result<String>,
     render_plan: impl Fn(&mut String, &Plan, &culprit_core::QueryStat) -> Result<()>,
@@ -82,7 +84,7 @@ fn text_projecting(
 fn finding(
     out: &mut String,
     report: &Report,
-    policies: &culprit_core::AnalysisPolicies,
+    policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
     target: culprit_model::AdvicePresentation,
     f: &Finding,
     brief: &str,
@@ -157,7 +159,7 @@ fn plan_section(
     out: &mut String,
     plan: &Plan,
     target: culprit_model::AdvicePresentation,
-    share: impl Fn(usize, &culprit_core::PlanInsight) -> Option<f64>,
+    share: impl Fn(usize, &culprit_model::plan::PlanInsight) -> Option<f64>,
     shares_note: Option<String>,
 ) -> Result<()> {
     let insights = plan.insights.as_ref();

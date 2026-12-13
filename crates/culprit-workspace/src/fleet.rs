@@ -1,11 +1,17 @@
 //! Background execution is an adapter over the existing workspace lifecycle, never a second provider stack.
+
 use crate::Workspace;
 use crate::collector::fleet::FleetBackend;
 use crate::collector::fleet::FleetCaptureOutcome;
 use crate::collector::fleet::FleetSourceAdmission;
 use crate::collector::outbox::Outbox;
 use culprit_core::telemetry::BuiltinCaptureFiles;
-use culprit_core::{Error, Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::error::{Error, Result};
+use culprit_protocol::{
+    SourceWorkState,
+    collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest},
+};
 use culprit_read::cancellation::CollectionCancellation;
 
 impl Workspace {
@@ -29,7 +35,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Workspace {
     fn telemetry_recipes(&self, connection: &str) -> Result<Vec<RecipeDescriptor>> {
         self.connections().telemetry_recipes(connection)
     }
-    fn qualification_component(&self, connection: &str) -> Result<Option<culprit_core::ComponentVersion>> {
+    fn qualification_component(&self, connection: &str) -> Result<Option<culprit_model::ComponentVersion>> {
         self.connections().qualification_component(connection)
     }
     fn verify_builtin_safety(
@@ -56,7 +62,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Workspace {
             _ => self.tokens_for(connection).is_some_and(|provider| provider.auth_kind() == stored.auth),
         };
         if !unattended {
-            return Err(Error::invalid(culprit_core::t!("fleet.unattended_auth")));
+            return Err(Error::invalid(culprit_model::t!("fleet.unattended_auth")));
         }
         Ok(())
     }

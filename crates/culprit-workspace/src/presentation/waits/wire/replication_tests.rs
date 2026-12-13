@@ -1,6 +1,15 @@
 use super::*;
 use crate::reports::fixtures::ReportFixture;
-use culprit_core::{ErrorCode, MeasurementScope, SourceState, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::{MeasurementScope, coverage::SourceState, error::ErrorCode};
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    format,
+    identity::NativeIdentity,
+    native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+    replication::NativeReplicationSample,
+};
+use culprit_protocol::{NativeReadContext, ObservationReadContext, SourcePartition};
 use std::{
     collections::BTreeMap,
     time::{Duration, SystemTime},
@@ -126,8 +135,8 @@ fn native_read_bounds_do_not_serialize_private_database_routes_or_invent_qualifi
     let mut data = data(vec![channel(0, false)]);
     native(&mut data).context = ObservationReadContext::Native {
         context: Box::new(NativeReadContext {
-            target: culprit_core::DatabaseIdentity::server(
-                culprit_core::engine_ids::MYSQL,
+            target: culprit_model::identity::DatabaseIdentity::server(
+                culprit_portable_roster::engine_ids::MYSQL,
                 "app",
                 "private-replication-route-canary.invalid",
                 3306,
@@ -151,7 +160,7 @@ fn native_read_bounds_do_not_serialize_private_database_routes_or_invent_qualifi
             .as_array()
             .unwrap()
             .iter()
-            .any(|value| value == &json!(culprit_core::t!("view.replication.limit.origin")))
+            .any(|value| value == &json!(culprit_model::t!("view.replication.limit.origin")))
     );
     assert!(!serde_json::to_string(evidence).unwrap().contains("private-replication-route-canary"));
 }
@@ -162,7 +171,7 @@ fn contradictory_replication_membership_is_unavailable_instead_of_a_clean_empty_
     native(&mut data).sources[0].records = 0;
     let value = render_granted_fixture_report(&data).unwrap();
     assert!(value.get("replication_evidence").is_none());
-    assert_eq!(value["replication_evidence_unavailable"], culprit_core::t!("mcp.waits.replication_unavailable"));
+    assert_eq!(value["replication_evidence_unavailable"], culprit_model::t!("mcp.waits.replication_unavailable"));
     assert!(!serde_json::to_string(&value).unwrap().contains("private-error-sql-password-canary"));
     data.snapshot.pressure.as_mut().unwrap().native.replication = None;
     let absent = render_granted_fixture_report(&data).unwrap();

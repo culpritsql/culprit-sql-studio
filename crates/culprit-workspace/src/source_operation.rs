@@ -4,14 +4,13 @@ use crate::{
     store::Paths,
 };
 use culprit_admission::{SourceAdmission, SourceAdmissionScope, SourceGate, SourcePermit};
-use culprit_core::{
-    ProviderCall, ProviderOperationObservation, ProviderReadDisposition, Result, Roster,
-    telemetry::{CollectionStop, ConnectionTestKind, SourceShutdown},
-};
+use culprit_core::{ProviderCall, ProviderOperationObservation, ProviderReadDisposition};
+use culprit_model::{Roster, error::Result, error_detail::CollectionStop};
 use culprit_protocol::{
     CollectionAdmissionRecord, CurrentRecoveryTarget, RecoveryLabel, RecoveryTransport, SavedAdmissionTarget,
     ScanRecoveryRoute, ScanRecoveryStatus, SourceAdmissionStart,
 };
+use culprit_protocol::{ConnectionTestKind, SourceShutdown};
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex, Weak},
@@ -111,7 +110,7 @@ impl crate::Workspace {
         admission_path(&self.paths)
     }
     /// Oldest pending observation, for callers that only need to detect outstanding work.
-    pub async fn collection_admission_status(&self) -> Result<culprit_core::telemetry::CollectionAdmissionStatus> {
+    pub async fn collection_admission_status(&self) -> Result<culprit_protocol::CollectionAdmissionStatus> {
         SourceAdmission::inspect(self.collection_admission_path()).await
     }
 
@@ -290,7 +289,9 @@ impl<'a> Connections<'a> {
             // A scheduled route fenced by an earlier owner is unavailable before dispatch. The
             // fleet still treats an uncertain shutdown of work it actually started as fatal.
             if scheduled && CollectionStop::from_error(&error) == CollectionStop::CancellationUnconfirmed {
-                error.with_detail(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::SourceUnavailable))
+                error.with_detail(culprit_model::error::ErrorDetail::CollectionStopped(
+                    CollectionStop::SourceUnavailable,
+                ))
             } else {
                 error
             }
@@ -409,8 +410,11 @@ mod tests;
 
 /// Untyped outer timeouts retire a provider future without proving its native shutdown. A typed read timeout can
 /// retain its native completion proof; the provider's aggregate state is checked separately before clearing debt.
-pub(crate) fn native_shutdown_uncertain(error: &culprit_core::Error) -> bool {
+pub(crate) fn native_shutdown_uncertain(error: &culprit_model::error::Error) -> bool {
     CollectionStop::from_error(error) == CollectionStop::CancellationUnconfirmed
-        || (error.code == culprit_core::ErrorCode::Timeout
-            && !matches!(error.detail, Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::TimedOut))))
+        || (error.code == culprit_model::error::ErrorCode::Timeout
+            && !matches!(
+                error.detail,
+                Some(culprit_model::error::ErrorDetail::CollectionStopped(CollectionStop::TimedOut))
+            ))
 }

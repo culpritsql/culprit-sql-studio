@@ -3,26 +3,32 @@
 use super::PagedSnapshotDescription;
 #[cfg(test)]
 use super::SourceCompletion;
+use super::{
+    CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticCaptureDescription,
+    DiagnosticCheckpointPart, DiagnosticEpisode, DiagnosticInvestigationEvent, DiagnosticInvestigationIntent,
+    DiagnosticInvestigationOutcome, DiagnosticOriginalCondition, DiagnosticOriginalRow, DiagnosticRevision,
+    ExportedRecord, MssqlAnswer, QueryCompilationGap, QueryCompilationSelection, RecipeAdmission, RecipeCostScope,
+    SnapshotDataset, SourceObservation, SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus,
+    SourceReadQuestion, SourceReadStageState, StateSnapshotDescription, TelemetryRecord, observe_diagnostic_original,
+};
+use crate::capture_fixtures::{
+    diagnostic_originals::{DiagnosticOriginalCase, diagnostic_original_evidence},
+    diagnostics::assert_diagnostic_capture,
+    investigations::investigation_fixture,
+    query_compilation_evidence,
+};
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::MssqlQuestion;
-use {
-    super::{
-        CaptureIdentity, CaptureRevision, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE,
-        DefinitionPayload, DiagnosticAttemptReceipt, DiagnosticCaptureDescription, DiagnosticCaptureRef,
-        DiagnosticCheckpointPart, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticInvestigationEvent,
-        DiagnosticInvestigationIntent, DiagnosticInvestigationOutcome, DiagnosticOriginalCondition,
-        DiagnosticOriginalRow, DiagnosticRevision, ExportedRecord, MssqlAnswer, NativeQueryIdentity, NativeReadContext,
-        QueryCompilationGap, QueryCompilationSelection, RecipeAdmission, RecipeCostScope, SnapshotDataset,
-        SourceContinuity, SourceObservation, SourcePartition, SourceReadAnswer, SourceReadExecutionScope,
-        SourceReadFocus, SourceReadQuestion, SourceReadStageState, SourceWorkState, StateSnapshotDescription,
-        StateSourceCoverage, TelemetryRecord, digest, observe_diagnostic_original,
-    },
-    crate::capture_fixtures::{
-        diagnostic_originals::{DiagnosticOriginalCase, diagnostic_original_evidence},
-        diagnostics::assert_diagnostic_capture,
-        investigations::investigation_fixture,
-        query_compilation_evidence,
-    },
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    coverage::StateSourceCoverage,
+    identity::NativeQueryIdentity,
+    plan::{DefinitionPayload, digest},
+    time::SourceContinuity,
+};
+use culprit_protocol::{
+    DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, SourcePartition, SourceWorkState,
+    collector_fleet::DiagnosticAttemptReceipt,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,7 +51,7 @@ pub fn query_compilation_followup_result(
     execution: &SourceReadExecutionScope,
     case: QueryCompilationFollowupCase,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let query = original_records
         .iter()
         .find_map(|row| match DiagnosticOriginalCondition::from_record(original_source, row) {
@@ -88,7 +94,7 @@ pub fn query_compilation_followup_result(
             point.identity.query_id = query.to_string();
             point.statement = DefinitionPayload::sql_with_grammar(
                 &sql,
-                roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+                roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
             );
             native.key = point.key().unwrap();
             unrelated.push(record);
