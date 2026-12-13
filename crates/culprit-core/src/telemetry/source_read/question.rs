@@ -43,7 +43,7 @@ impl ReadQuestion for SourceReadQuestion {
 }
 
 impl SourceReadQuestion {
-    const fn definition(self) -> QuestionDefinition<SnapshotDataset> {
+    pub(super) const fn definition(self) -> QuestionDefinition<SnapshotDataset> {
         match self {
             Self::ReadableSecondaryRecovery => QuestionDefinition::secondary_recovery(),
             Self::Mssql(question) => {

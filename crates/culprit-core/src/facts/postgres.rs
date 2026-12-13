@@ -606,20 +606,6 @@ pub fn bind_backend_lock(
     lock.map_native(|point| crate::blocking::NativeLockEvidence::Postgres(Box::new(point)))
 }
 
-pub fn bind_backend_cache(
-    cache: culprit_postgres_knowledge::transaction_metadata::PostgresSubtransactionCache<
-        culprit_postgres_knowledge::backend_activity::BackendPoint,
-    >,
-) -> crate::telemetry::PostgresSubtransactionCache {
-    crate::telemetry::PostgresSubtransactionCache {
-        actor: crate::telemetry::family_activity::bind_locked_point(cache.actor),
-        backend_id: cache.backend_id,
-        transaction_started_at: cache.transaction_started_at,
-        cached_subxids: cache.cached_subxids,
-        overflowed: cache.overflowed,
-    }
-}
-
 pub fn bind_sessions(
     owner: culprit_model::ResolvedEngine,
     read: culprit_postgres_knowledge::backend_activity::LiveSessions,

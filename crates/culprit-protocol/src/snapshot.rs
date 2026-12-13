@@ -164,6 +164,21 @@ pub struct StateSnapshotDescription<D> {
     pub sources: Vec<StateSourceCoverage>,
 }
 impl<D> StateSnapshotDescription<D> {
+    /// One source owns this entire observation. Keep its stopped state even when no rows fit.
+    pub fn single_source(dataset: D, context: &NativeReadContext, coverage: StateSourceCoverage) -> Result<Self> {
+        let snapshot = Self {
+            dataset,
+            observed_from: context.observed_from.clone(),
+            observed_until: context.observed_until.clone(),
+            records: coverage.records,
+            sources: vec![coverage],
+        };
+        if !snapshot.is_valid() {
+            return Err(CollectionStop::InvalidPage.error());
+        }
+        Ok(snapshot)
+    }
+
     /// Bind the native snapshot clock to the observed owner and role. This assembles the
     /// context without recursively validating the enclosing source or inferring missing facts.
     pub fn read_context(

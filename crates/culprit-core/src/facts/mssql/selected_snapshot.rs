@@ -38,7 +38,6 @@ pub(super) fn selected_observation(
     if points.len() != coverage.records as usize {
         return Err(invalid_data());
     }
-    let source = coverage.source_id()?;
     let description = super::operational_capture::scoped_snapshot(context, coverage, scope)?;
     let selected = description.selected_mssql_read()?;
     let records = points
@@ -46,7 +45,7 @@ pub(super) fn selected_observation(
             if !selected.contains(&point) {
                 return Err(invalid_data());
             }
-            super::operational_capture::native_sample(source.clone(), point).map(TelemetryRecord::Operational)
+            super::operational_capture::native_sample(&description.source, point).map(TelemetryRecord::Operational)
         })
         .collect::<Result<_>>()?;
     Ok(FrozenObservation { description, records })
