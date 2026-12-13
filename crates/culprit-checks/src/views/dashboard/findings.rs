@@ -1,25 +1,21 @@
 //! Portable findings dashboard tile.
 
-use culprit_model::{Severity, catalog_key, finding::Finding, format, t};
+use culprit_check_kit::workload_finding::window_phrase;
+use culprit_model::{Severity, catalog_key, finding::Finding, format, t, workload::Workload};
 
 use super::severity_status;
-use crate::summary::Stopped;
+use crate::summary::findings::{FindingSummary, MIN_HEADLINE_SHARE};
 use culprit_model::reports::dashboard::{ItemKind, MetricFormat, Tile, TileItem, TileKey, TileMetric, TileStatus};
 
-pub struct FindingsTileInput<'a, F> {
-    pub findings: &'a [&'a Finding<F>],
-    pub window_phrase: Option<String>,
-    pub touched_share: f64,
-    pub top_cost: Option<String>,
-    pub stopped_by_first_scan: bool,
-}
-
-pub fn findings<F>(input: FindingsTileInput<'_, F>) -> Tile {
-    let active: Vec<&Finding<F>> = input.findings.iter().copied().filter(|f| f.is_actionable()).collect();
-    let count = |sev: Severity| active.iter().filter(|f| f.severity == sev).count();
+pub fn findings<'a, P, C, V, W, F: 'a>(
+    workload: Option<&Workload<P, C, V, W>>,
+    findings: impl IntoIterator<Item = &'a Finding<F>>,
+) -> Tile {
+    let summary = FindingSummary::of(workload, findings);
+    let count = |severity| summary.by_severity.get(&severity).copied().unwrap_or_default();
     let (high, medium, low) = (count(Severity::High), count(Severity::Medium), count(Severity::Low));
-    let stopped = input.findings.iter().filter(|f| f.inactive).count();
-    let context = input.findings.iter().filter(|f| !f.inactive && !f.is_actionable()).count();
+    let stopped = summary.stopped.count;
+    let context = summary.context;
     let status = if high > 0 {
         TileStatus::Bad
     } else if medium > 0 {
@@ -29,19 +25,20 @@ pub fn findings<F>(input: FindingsTileInput<'_, F>) -> Tile {
     } else {
         TileStatus::Good
     };
-    let top: Vec<&Finding<F>> = active.iter().take(3).copied().collect();
-    let touched = input.touched_share;
-    let (n, count_str) = (active.len(), active.len().to_string());
-    let takeaway = if active.is_empty() {
-        match &input.window_phrase {
+    let top = &summary.top;
+    let touched = summary.impact.share.unwrap_or_default();
+    let n = summary.opportunities;
+    let count_str = n.to_string();
+    let takeaway = if n == 0 {
+        match workload.map(window_phrase) {
             Some(span) => t!("view.dashboard.findings.nothing_over", span = span),
             None => t!("view.dashboard.findings.nothing"),
         }
-    } else if let Some(cost) = input.top_cost.filter(|_| touched >= 0.05) {
-        t!("view.dashboard.findings.top_cost", n = n, count = &count_str, cost = cost)
-    } else if touched >= 0.05 && top.len() == 1 {
+    } else if let Some(cost) = summary.impact.cost.filter(|_| touched >= MIN_HEADLINE_SHARE) {
+        t!("view.dashboard.findings.top_cost", n = n, count = &count_str, cost = cost.render())
+    } else if touched >= MIN_HEADLINE_SHARE && top.len() == 1 {
         t!("view.dashboard.findings.top_one_share", n = n, count = &count_str, share = format::percent(touched))
-    } else if touched >= 0.05 {
+    } else if touched >= MIN_HEADLINE_SHARE {
         t!(
             "view.dashboard.findings.top_share",
             n = n,
@@ -90,10 +87,10 @@ pub fn findings<F>(input: FindingsTileInput<'_, F>) -> Tile {
             Some(stopped as f64),
             MetricFormat::Integer,
         ));
-        let behind = Stopped::of(input.findings.iter().copied());
+        let behind = summary.stopped;
         let one = behind.statements + behind.unnamed == 1;
         let count_str = stopped.to_string();
-        tile.detail = Some(match (one, input.stopped_by_first_scan) {
+        tile.detail = Some(match (one, behind.by_first_scan) {
             (true, true) => t!("view.dashboard.findings.stopped.one_by_first_scan", n = stopped, count = count_str),
             (false, true) => t!("view.dashboard.findings.stopped.many_by_first_scan", n = stopped, count = count_str),
             (true, false) => t!("view.dashboard.findings.stopped.one", n = stopped, count = count_str),

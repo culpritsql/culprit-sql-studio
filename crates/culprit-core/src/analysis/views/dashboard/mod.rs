@@ -12,7 +12,7 @@ use culprit_model::reports::advice::IndexAdvice;
 use culprit_model::reports::dashboard::{Dashboard, Tile, TileKey};
 use culprit_model::{Capability, Profile, t};
 
-use crate::analysis::support::{app_queries_with_profile, check_query_plan, top_findings_share};
+use crate::analysis::support::{app_queries_with_profile, check_query_plan};
 use culprit_check_kit::workload_finding::window_phrase;
 
 mod deadlocks;
@@ -93,7 +93,7 @@ fn dashboard_with(
     let (health_tile, replication_tile) = operational_tiles(s, &findings, owner, profile);
     let tiles = vec![
         db_time_tile(s, profile),
-        findings_tile(report),
+        portable_findings::findings(s.workload.as_ref(), report.findings.iter().map(|finding| &finding.base)),
         top_queries_tile(s, profile),
         waits::waits(s, owner, profile),
         portable_now::not_read(profile),
@@ -209,26 +209,6 @@ pub fn refresh(
 fn db_time_tile(s: &Snapshot, profile: &Profile) -> Tile {
     let active = app_queries_with_profile(s, profile).filter(|q| !crate::analysis::query_is_history(s, q));
     portable_db_time::db_time(s.workload.as_ref(), active, |p| (p.id.as_str(), p.first_seen.as_deref()))
-}
-
-fn findings_tile(report: &Report) -> Tile {
-    let bases: Vec<_> = report.findings.iter().map(|f| &f.base).collect();
-    let active = report.findings.iter().filter(|f| f.is_actionable());
-    let touched_share = top_findings_share(&report.snapshot, active.clone()).unwrap_or(0.0);
-    let top_cost = crate::analysis::support::top_findings_cost(&report.snapshot, active);
-    let stopped_by_first_scan =
-        report.snapshot.workload.as_ref().is_some_and(|w| {
-            report.findings.iter().filter(|f| f.inactive).all(|f| {
-                f.last_seen.as_deref().is_some_and(|last| culprit_checks::refine::last_ran_by_first_scan(w, last))
-            })
-        });
-    portable_findings::findings(portable_findings::FindingsTileInput {
-        findings: &bases,
-        window_phrase: report.snapshot.workload.as_ref().map(window_phrase),
-        touched_share,
-        top_cost,
-        stopped_by_first_scan,
-    })
 }
 
 fn top_queries_tile(s: &Snapshot, profile: &Profile) -> Tile {

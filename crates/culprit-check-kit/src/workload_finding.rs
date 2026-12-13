@@ -1,14 +1,12 @@
 //! Measured statement impact and wording shared by workload diagnoses.
 
-use std::collections::BTreeSet;
-
 use crate::{Evidence, ImpactEvidence, ScoreBasis};
-use culprit_model::finding::{Finding, QueryRef};
+use culprit_model::finding::QueryRef;
 use culprit_model::i18n::{Message, MessageValue};
 use culprit_model::plan::MATERIAL_MS;
 use culprit_model::snapshot_options::SnapshotOptions;
 use culprit_model::span::{SpanLength, last_span, last_span_message, span_length, span_words_message};
-use culprit_model::workload::{QueryStat, ScanSpan, Workload};
+use culprit_model::workload::{QueryStat, Workload};
 use culprit_model::{Profile, Severity, WorkloadKind, format, message, t};
 
 fn workload_window_phrase<P, C, V, W>(workload: Option<&culprit_model::workload::Workload<P, C, V, W>>) -> String {
@@ -521,65 +519,6 @@ pub fn query_cost_message<P, C, V, W>(
 
 pub fn query_refs<P, C, V, W>(queries: &[&QueryStat<P, C, V, W>]) -> Vec<QueryRef> {
     queries.iter().map(|q| QueryRef { id: q.id.clone(), plan_node: None, note: None }).collect()
-}
-
-/// The distinct statements behind the top three active findings.
-pub fn top_queries<'a, P, C, V, W, F: 'a>(
-    workload: Option<&'a Workload<P, C, V, W>>,
-    findings: impl IntoIterator<Item = &'a Finding<F>>,
-) -> Vec<&'a QueryStat<P, C, V, W>> {
-    let Some(w) = workload else { return Vec::new() };
-    let ids: BTreeSet<&str> = findings
-        .into_iter()
-        .filter(|f| f.is_actionable())
-        .take(3)
-        .flat_map(|f| f.queries.iter().map(|q| q.id.as_str()))
-        .collect();
-    w.queries.iter().filter(|q| ids.contains(q.id.as_str())).collect()
-}
-
-/// Absolute cost of the same distinct statements the top-findings share counts.
-pub fn top_findings_cost<'a, P, C, V, W, F: 'a>(
-    workload: Option<&'a Workload<P, C, V, W>>,
-    findings: impl IntoIterator<Item = &'a Finding<F>>,
-) -> Option<String> {
-    top_findings_cost_message(workload, findings).map(|message| message.render())
-}
-
-pub fn top_findings_cost_message<'a, P, C, V, W, F: 'a>(
-    workload: Option<&'a Workload<P, C, V, W>>,
-    findings: impl IntoIterator<Item = &'a Finding<F>>,
-) -> Option<Message> {
-    query_cost_message(workload, &top_queries(workload, findings))
-}
-
-/// Share of database time behind the top three active findings: their distinct queries, each counted once, so
-/// two findings about the same query don't double it.
-pub fn top_findings_share<'a, P, C, V, W, F: 'a>(
-    workload: Option<&'a Workload<P, C, V, W>>,
-    findings: impl IntoIterator<Item = &'a Finding<F>>,
-) -> Option<f64> {
-    let w = workload?;
-    let queries = top_queries(Some(w), findings);
-    if queries.is_empty() {
-        return None;
-    }
-    let share: f64 = queries
-        .iter()
-        .map(|q| if w.scans_of(q).is_some() { w.statement_share(q) } else { w.share(q.total_time_ms) })
-        .sum();
-    Some(share.min(1.0))
-}
-
-/// What the share behind the top three active findings ([`top_findings_share`]) is over, when Culprit's scans measured
-/// every statement behind them: "89 hours of Culprit's scans". `None` otherwise: it is over the workload's window.
-pub fn top_findings_scans_message<'a, P, C, V, W, F: 'a>(
-    workload: Option<&'a Workload<P, C, V, W>>,
-    findings: impl IntoIterator<Item = &'a Finding<F>>,
-) -> Option<Message> {
-    let w = workload?;
-    let spans: Option<Vec<ScanSpan>> = top_queries(Some(w), findings).iter().map(|q| w.scans_of(q)).collect();
-    spans?.into_iter().max_by(|a, b| a.hours.total_cmp(&b.hours)).map(|s| s.phrase_message())
 }
 
 /// "the last 7 days" for windowed history, "the 35 minutes since statistics were reset" for cumulative counters.

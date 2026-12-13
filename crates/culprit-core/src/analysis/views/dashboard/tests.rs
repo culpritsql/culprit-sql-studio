@@ -154,6 +154,41 @@ fn a_bucket_holding_a_lower_bound_is_left_out_of_the_comparison() {
 }
 
 #[test]
+fn the_summary_and_dashboard_count_each_statement_once_in_the_first_three_actions() {
+    use crate::analysis::support::{finding, subject};
+    use culprit_model::finding::{Category, QueryRef, SubjectKind};
+
+    let snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+    let engine = culprit_model::engine_access::EngineAccess::admitted(roster.require(&snapshot.server.engine).unwrap());
+    let workload = snapshot.workload.as_ref().unwrap();
+    let on = |name: &str, position: usize| {
+        let mut item = finding("heavy-query", name, Category::Queries, subject(SubjectKind::Query, name));
+        item.queries.push(QueryRef { id: workload.queries[position].id.clone(), plan_node: None, note: None });
+        item
+    };
+    let mut context = on("context", 2);
+    context.informational();
+    let mut inactive = on("inactive", 2);
+    inactive.inactive = true;
+    let findings = [context, on("first", 0), inactive, on("same", 0), on("second", 1), on("outside", 2)];
+    let summary = crate::analysis::summarize_in(&snapshot, &findings, engine);
+    let expected = workload.statement_share(&workload.queries[0]) + workload.statement_share(&workload.queries[1]);
+    assert!(expected > 0.05 && expected < 1.0);
+    assert_eq!(summary.opportunities, 4);
+    assert_eq!(summary.top_share, Some(expected));
+
+    let tile = super::portable_findings::findings(Some(workload), findings.iter().map(|finding| &finding.base));
+    assert!(tile.takeaway.contains(&culprit_model::format::percent(expected)));
+    assert_eq!(tile.metric("context").unwrap().value, Some(1.0));
+    assert_eq!(tile.metric("stopped").unwrap().value, Some(1.0));
+    assert_eq!(
+        tile.items.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(),
+        [findings[1].id.as_str(), findings[3].id.as_str(), findings[4].id.as_str()]
+    );
+}
+
+#[test]
 fn the_first_of_equally_severe_findings_leads() {
     use culprit_model::finding::{Category, SubjectKind};
     let mut report = {

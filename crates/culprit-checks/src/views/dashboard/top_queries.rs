@@ -3,7 +3,7 @@
 use culprit_check_kit::statement_handle::query_handle;
 use culprit_model::{
     catalog_key, format, t,
-    workload::{QueryStat, ScanSpan, Workload},
+    workload::{QueryStat, Workload},
 };
 
 use super::no_workload;
@@ -60,8 +60,7 @@ pub fn top_queries<P, C, V, W>(
     };
     let mut tile = Tile::new(TileKey::TopQueries, TileStatus::Info, takeaway);
     let stopped = top.iter().filter(|c| c.stopped).count();
-    let scans: Option<Vec<ScanSpan>> = top.iter().map(|c| w.scans_of(c.query)).collect();
-    let over = scans.and_then(|spans| spans.into_iter().max_by(|a, b| a.hours.total_cmp(&b.hours)));
+    let over = crate::summary::findings::longest_scan_span(w, top.iter().map(|c| c.query));
     let (n, count) = (w.query_count as usize, (w.query_count as usize).to_string());
     let mut detail = vec![match over {
         Some(scans) => t!(

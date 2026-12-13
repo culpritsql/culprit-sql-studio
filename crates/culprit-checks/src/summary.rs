@@ -1,19 +1,19 @@
 //! The report's summary: counts by category and severity, the share of database time the top findings touch, and the
 //! headline sentence.
 
+pub(crate) mod findings;
 pub mod workload;
 
-use culprit_check_kit::workload_finding::{
-    summary_window_with, top_findings_cost_message, top_findings_scans_message, top_findings_share,
-};
+use self::findings::{FindingSummary, MIN_HEADLINE_SHARE};
+use culprit_check_kit::workload_finding::summary_window_with;
 use culprit_model::catalog::TableDdl;
 use culprit_model::finding::{
-    Category, CategoryCount, Finding, ForeignKeyIndex, IndexNote, PlanIndexUse, RunsSaid, SeverityCount, Summary,
+    CategoryCount, Finding, ForeignKeyIndex, IndexNote, PlanIndexUse, RunsSaid, SeverityCount, Summary,
 };
 use culprit_model::i18n::{CatalogKey, Message, MessageValue};
 use culprit_model::snapshot_options::SnapshotOptions;
 use culprit_model::workload::{PER_DAY_MIN_HOURS, StatementCost, Workload};
-use culprit_model::{Capability, Profile, Severity, message};
+use culprit_model::{Capability, Profile, message};
 
 /// Borrowed portable inputs needed to assemble a [`Summary`] without binding to Core's snapshot wrapper.
 pub struct SummaryInput<'a, P, C, V, W> {
@@ -35,32 +35,22 @@ pub struct SummaryInput<'a, P, C, V, W> {
 /// Assemble the report's summary from portable findings and precomputed catalog projections.
 pub fn summarize<'a, P, C, V, W, Facts: 'a>(
     input: SummaryInput<'a, P, C, V, W>,
-    findings: impl IntoIterator<Item = &'a Finding<Facts>> + Clone,
+    findings: impl IntoIterator<Item = &'a Finding<Facts>>,
 ) -> Summary {
-    let items: Vec<&'a Finding<Facts>> = findings.clone().into_iter().collect();
-    let mut by_category: Vec<CategoryCount> = Vec::new();
-    for category in
-        [Category::Indexes, Category::Queries, Category::Maintenance, Category::Configuration, Category::Posture]
-    {
-        let count = items.iter().filter(|f| f.is_actionable() && f.category == category).count() as u32;
-        if count > 0 {
-            by_category.push(CategoryCount { category, count });
-        }
-    }
-    let by_severity = [Severity::High, Severity::Medium, Severity::Low]
+    let findings = FindingSummary::of(input.workload, findings);
+    let by_category = findings
+        .by_category
         .into_iter()
-        .map(|severity| SeverityCount {
-            severity,
-            count: items.iter().filter(|f| f.is_actionable() && f.severity == severity).count() as u32,
-        })
-        .filter(|c| c.count > 0)
+        .map(|(category, count)| CategoryCount { category, count: count as u32 })
         .collect();
-
-    let top_share = top_findings_share(input.workload, items.iter().copied());
-    // Over Culprit's scans where they measured every statement behind it, as the findings say it.
-    let scans = top_findings_scans_message(input.workload, items.iter().copied());
-    let cost = top_findings_cost_message(input.workload, items.iter().copied());
-    let n = items.iter().filter(|f| f.is_actionable()).count();
+    let by_severity = findings
+        .by_severity
+        .into_iter()
+        .rev()
+        .map(|(severity, count)| SeverityCount { severity, count: count as u32 })
+        .collect();
+    let top_share = findings.impact.share;
+    let n = findings.opportunities;
     let window = summary_window_with(input.workload, input.options, || input.profile, input.interval_window_key);
     // The headline's sentences, joined.
     let mut headline = Vec::new();
@@ -71,20 +61,20 @@ pub fn summarize<'a, P, C, V, W, Facts: 'a>(
         // No statements were examined: say what was.
         (0, _, None) if input.workload.is_none() => headline.push(message!("summary.headline.nothing_without_history")),
         (0, _, None) => headline.push(message!("summary.headline.nothing")),
-        (_, Some(share), Some(window)) if share >= 0.05 => {
+        (_, Some(share), Some(window)) if share >= MIN_HEADLINE_SHARE => {
             headline.push(opportunities());
-            headline.push(match cost {
+            headline.push(match findings.impact.cost {
                 Some(cost) => message!("summary.headline.top_cost", cost = cost),
                 None => message!(
                     "summary.headline.top_share",
                     share = MessageValue::Percent(share),
-                    window = scans.as_ref().unwrap_or(window)
+                    window = findings.impact.scans.as_ref().unwrap_or(window)
                 ),
             });
         }
         _ => headline.push(opportunities()),
     }
-    let stopped = Stopped::of(items.iter().copied());
+    let stopped = findings.stopped;
     let (statements, findings_on) = (stopped.statements, stopped.unnamed);
     match (statements, findings_on) {
         (0, 0) => {}
@@ -157,24 +147,4 @@ pub fn runs_said<P, C, V, W>(workload: Option<&Workload<P, C, V, W>>) -> Vec<Run
         })
         .map(|q| RunsSaid { query: q.id.clone(), runs: w.cost_of(q).runs })
         .collect()
-}
-
-/// The statements behind findings that stopped running, counted as statements: one statement with a heavy-query and an
-/// unstable-query finding is one. A finding that names none (an index the optimizer stopped asking for) is counted on
-/// its own.
-pub struct Stopped {
-    /// Distinct statements the inactive findings name.
-    pub statements: usize,
-    /// Inactive findings that name no statement.
-    pub unnamed: usize,
-}
-
-impl Stopped {
-    pub fn of<'a, Facts: 'a>(findings: impl IntoIterator<Item = &'a Finding<Facts>>) -> Stopped {
-        let inactive: Vec<&'a Finding<Facts>> = findings.into_iter().filter(|f| f.inactive).collect();
-        let mut ids: Vec<&str> = inactive.iter().flat_map(|f| f.queries.iter().map(|r| r.id.as_str())).collect();
-        ids.sort_unstable();
-        ids.dedup();
-        Stopped { statements: ids.len(), unnamed: inactive.iter().filter(|f| f.queries.is_empty()).count() }
-    }
 }
