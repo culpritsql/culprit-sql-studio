@@ -185,6 +185,7 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::error::IoFailure::export(&config)?;
     crate::error::StorageCode::export(&config)?;
     crate::LocalizedText::export(&config)?;
+    crate::i18n::ReportText::export(&config)?;
     crate::GenericSection::export(&config)?;
     crate::RetainedFailureExplanation::export(&config)?;
     crate::SectionHeader::export(&config)?;

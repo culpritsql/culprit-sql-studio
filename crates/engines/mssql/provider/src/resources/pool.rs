@@ -1,7 +1,9 @@
 pub(crate) use culprit_mssql_knowledge::resources::reads::history::pool::*;
 
 #[cfg(test)]
-use super::*;
+use crate::value::Rec;
+#[cfg(test)]
+use culprit_model::Result;
 #[cfg(test)]
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 #[cfg(test)]

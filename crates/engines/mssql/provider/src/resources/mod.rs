@@ -20,10 +20,7 @@ pub(crate) use culprit_mssql_knowledge::resources::reads::instance_admission::{
     InstancePressurePoint, admit_instance_resources, read_instance_pressure,
 };
 #[cfg(test)]
-use culprit_mssql_knowledge::resources::{
-    database_history as sample,
-    reads::{latest, sql},
-};
+use culprit_mssql_knowledge::resources::reads::{latest, sql};
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use std::sync::Arc;
 const SNAPSHOT_RESOURCE_TIMEOUT_MS: u32 = 10_000;
