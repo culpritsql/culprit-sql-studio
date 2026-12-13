@@ -53,6 +53,39 @@ fn assert_uncomparable(previous: &SnapshotDraft, current: &SnapshotDraft) {
 }
 
 #[test]
+fn matching_members_on_another_engine_cannot_authorize_sql_server_index_counters() {
+    let (mut previous, mut current) = (before(), after());
+    for snapshot in [&mut previous, &mut current] {
+        let foreign = culprit_portable_roster::engine_ids::POSTGRES;
+        snapshot.server.engine = foreign.clone();
+        snapshot.identity.as_mut().unwrap().engine = foreign.clone();
+        counters(snapshot).source_owner.as_mut().unwrap().engine = foreign;
+    }
+    assert!(previous.same_database(&current));
+    assert_uncomparable(&previous, &current);
+}
+
+#[test]
+fn retained_index_counters_require_the_original_database_and_observation_time() {
+    let (previous, current) = (before(), after());
+    for change in ["database", "clock", "absent"] {
+        let mut locks = ContentionBaseline::from_scan(&previous, &current).unwrap();
+        let mut escalations = EscalationBaseline::from_scan(&previous, &current).unwrap();
+        for reference in [&mut locks.reference, &mut escalations.reference] {
+            match change {
+                "database" => reference.as_mut().unwrap().database.as_mut().unwrap().database = "other".into(),
+                "clock" => reference.as_mut().unwrap().taken_at = current.taken_at.clone(),
+                "absent" => *reference = None,
+                _ => unreachable!(),
+            }
+        }
+        let wait_delta = locks.since(&current.indexes[0]);
+        let escalation_delta = escalations.since(&current, "shop", "orders");
+        assert!(wait_delta.is_none() && escalation_delta.is_none(), "{change}");
+    }
+}
+
+#[test]
 fn a_member_switch_with_unknown_counter_ownership_cannot_create_recent_waits_or_escalations() {
     let mut previous = before();
     let mut current = after();
