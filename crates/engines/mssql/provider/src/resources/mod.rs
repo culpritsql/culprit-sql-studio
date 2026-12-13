@@ -5,8 +5,9 @@ mod inventory;
 pub(crate) mod managed_instance;
 pub(crate) mod pool;
 use culprit_mssql_knowledge::resources::database_history as sample;
+#[cfg(test)]
+use culprit_mssql_knowledge::resources::reads::latest;
 use culprit_mssql_knowledge::resources::reads::sql;
-pub(crate) use culprit_mssql_knowledge::resources::reads::{Latest, latest};
 
 use crate::{
     conn::Pool,

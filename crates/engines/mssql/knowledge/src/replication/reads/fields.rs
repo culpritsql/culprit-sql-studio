@@ -1,8 +1,8 @@
 //! The fixed native projection retains each health scope and never converts log positions into byte counters.
 use super::*;
-use culprit_mssql_knowledge::replication::samples::{AvailabilityGroupContext, AvailabilityReplicaContext};
+use crate::replication::samples::{AvailabilityGroupContext, AvailabilityReplicaContext};
 
-pub(super) fn availability_replica(row: &Rec) -> Result<OwnedSample> {
+pub fn availability_replica(row: &NativeRow) -> Result<OwnedSample> {
     let group_id = text(row, "group_id")?;
     let replica_id = text(row, "replica_id")?;
     Ok(OwnedSample::Availability(Box::new(AvailabilityReplicaSample {
@@ -16,24 +16,22 @@ pub(super) fn availability_replica(row: &Rec) -> Result<OwnedSample> {
             .transpose()?,
         database_name: optional_text(row, "database_name")?,
         native_name: optional_text(row, "native_name")?,
-        is_local: crate::read::optional_boolean(row, "is_local")?,
+        is_local: crate::row::optional_boolean(row, "is_local")?,
         progress: database_progress(row)?,
     })))
 }
 
-pub(super) fn database_progress(
-    row: &Rec,
-) -> Result<culprit_mssql_knowledge::replication::samples::MssqlReplicaDatabaseProgress> {
-    Ok(culprit_mssql_knowledge::replication::samples::MssqlReplicaDatabaseProgress {
-        is_primary: crate::read::optional_boolean(row, "is_primary")?,
+pub(super) fn database_progress(row: &NativeRow) -> Result<crate::replication::samples::MssqlReplicaDatabaseProgress> {
+    Ok(crate::replication::samples::MssqlReplicaDatabaseProgress {
+        is_primary: crate::row::optional_boolean(row, "is_primary")?,
         state: native_code(row, "state")?,
         native_state: optional_text(row, "native_state")?,
         mode: native_code(row, "mode")?,
         native_mode: optional_text(row, "native_mode")?,
-        is_commit_participant: crate::read::optional_boolean(row, "is_commit_participant")?,
+        is_commit_participant: crate::row::optional_boolean(row, "is_commit_participant")?,
         database_state: native_code(row, "database_state")?,
         native_database_state: optional_text(row, "native_database_state")?,
-        is_suspended: crate::read::optional_boolean(row, "is_suspended")?,
+        is_suspended: crate::row::optional_boolean(row, "is_suspended")?,
         suspend_reason: native_code(row, "suspend_reason")?,
         synchronization_health: native_code(row, "synchronization_health")?,
         native_synchronization_health: optional_text(row, "native_synchronization_health")?,
@@ -61,7 +59,7 @@ pub(super) fn database_progress(
     })
 }
 
-fn group_context(row: &Rec, group: &str) -> Result<Option<Box<AvailabilityGroupContext>>> {
+fn group_context(row: &NativeRow, group: &str) -> Result<Option<Box<AvailabilityGroupContext>>> {
     let catalog_observed = joined(row, "group_catalog_id", group)?;
     let state_observed = joined(row, "group_state_id", group)?;
     if !catalog_observed && !state_observed {
@@ -83,10 +81,10 @@ fn group_context(row: &Rec, group: &str) -> Result<Option<Box<AvailabilityGroupC
         health_check_timeout_ms: counter(row, "group_health_check_timeout_ms")?,
         automated_backup_preference: native_code(row, "group_automated_backup_preference")?,
         native_automated_backup_preference: optional_text(row, "group_native_automated_backup_preference")?,
-        is_distributed: crate::read::optional_boolean(row, "group_is_distributed")?,
-        is_basic: crate::read::optional_boolean(row, "group_is_basic")?,
-        dtc_support: crate::read::optional_boolean(row, "group_dtc_support")?,
-        database_failover: crate::read::optional_boolean(row, "group_database_failover")?,
+        is_distributed: crate::row::optional_boolean(row, "group_is_distributed")?,
+        is_basic: crate::row::optional_boolean(row, "group_is_basic")?,
+        dtc_support: crate::row::optional_boolean(row, "group_dtc_support")?,
+        database_failover: crate::row::optional_boolean(row, "group_database_failover")?,
         cluster_type: native_code(row, "group_cluster_type")?,
         native_cluster_type: optional_text(row, "group_native_cluster_type")?,
         required_synchronized_secondaries_to_commit: counter(row, "group_required_secondaries")?,
@@ -94,7 +92,7 @@ fn group_context(row: &Rec, group: &str) -> Result<Option<Box<AvailabilityGroupC
     })))
 }
 
-fn replica_context(row: &Rec, replica: &str) -> Result<Option<Box<AvailabilityReplicaContext>>> {
+fn replica_context(row: &NativeRow, replica: &str) -> Result<Option<Box<AvailabilityReplicaContext>>> {
     let catalog_observed = joined(row, "replica_catalog_id", replica)?;
     let state_observed = joined(row, "replica_state_id", replica)?;
     if !catalog_observed && !state_observed {
@@ -114,7 +112,7 @@ fn replica_context(row: &Rec, replica: &str) -> Result<Option<Box<AvailabilityRe
         native_recovery_health: optional_text(row, "replica_native_recovery_health")?,
         synchronization_health: native_code(row, "replica_synchronization_health")?,
         native_synchronization_health: optional_text(row, "replica_native_synchronization_health")?,
-        last_connect_error_number: crate::read::optional_signed_integer(row, "replica_last_connect_error_number")?
+        last_connect_error_number: crate::row::optional_signed_integer(row, "replica_last_connect_error_number")?
             .map(|number| number.try_into().map_err(|_| invalid_data()))
             .transpose()?,
         last_connect_error_without_offset: local_time(row, "replica_last_connect_error_without_offset")?,
@@ -136,7 +134,7 @@ fn replica_context(row: &Rec, replica: &str) -> Result<Option<Box<AvailabilityRe
     })))
 }
 
-fn joined(row: &Rec, field: &str, expected: &str) -> Result<bool> {
+fn joined(row: &NativeRow, field: &str, expected: &str) -> Result<bool> {
     match optional_text(row, field)? {
         None => Ok(false),
         Some(value) if value.eq_ignore_ascii_case(expected) => Ok(true),
@@ -144,9 +142,9 @@ fn joined(row: &Rec, field: &str, expected: &str) -> Result<bool> {
     }
 }
 
-fn require_absent_context(row: &Rec, prefix: &str, except: &[&str]) -> Result<()> {
+fn require_absent_context(row: &NativeRow, prefix: &str, except: &[&str]) -> Result<()> {
     if row.columns().any(|(name, value)| {
-        name.starts_with(prefix) && !except.contains(&name) && !matches!(value, crate::value::Val::Null)
+        name.starts_with(prefix) && !except.contains(&name) && !matches!(value, crate::row::Val::Null)
     }) {
         Err(invalid_data())
     } else {
@@ -154,11 +152,11 @@ fn require_absent_context(row: &Rec, prefix: &str, except: &[&str]) -> Result<()
     }
 }
 
-pub(super) fn local_time(row: &Rec, field: &str) -> Result<Option<String>> {
+pub(super) fn local_time(row: &NativeRow, field: &str) -> Result<Option<String>> {
     optional_text(row, field)?.map(|value| crate::sql_time::native_time(&value)).transpose()
 }
 
-pub(super) fn geo_link(row: &Rec) -> Result<OwnedSample> {
+pub fn geo_link(row: &NativeRow) -> Result<OwnedSample> {
     let role = native_code(row, "role")?;
     let lag = counter(row, "lag_seconds")?;
     let last_replication_at =
