@@ -89,32 +89,38 @@ impl ReplicationSnapshot {
 
     /// Missing warehouse rows preserve original native counts and visibility; they do not establish absence.
     pub fn is_valid_read(&self, read_complete: bool) -> bool {
-        self.context.is_valid()
-            && culprit_protocol::replication_membership::valid_read(
-                &self.sources,
-                &self.observations,
-                read_complete,
-                |source| {
-                    (!source.complete_scope
-                        || self.context.native().is_none_or(|context| context.partition.is_qualified()))
-                        && culprit_mssql::replication::samples::topology_coverage_valid(
-                            source,
-                            self.context.topology_scope().is_some(),
-                        )
-                },
-                |row| {
-                    let topology_fits =
-                        row.fact.owner_sample().filter(|sample| sample.topology_source().is_some()).is_none_or(
-                            |sample| {
-                                self.context
-                                    .topology_scope()
-                                    .zip(self.context.native())
-                                    .is_some_and(|(scope, context)| sample.matches_topology_read(scope, context))
-                            },
-                        );
-                    (row.is_valid() && topology_fits).then(|| (row.source.as_str(), row.fact.key()))
-                },
-            )
+        self.admitted_read(read_complete).is_some()
+    }
+
+    pub(crate) fn admitted_read(
+        &self,
+        read_complete: bool,
+    ) -> Option<culprit_protocol::replication_membership::Membership<'_, ReplicationObservation>> {
+        if !self.context.is_valid() {
+            return None;
+        }
+        culprit_protocol::replication_membership::admit(
+            &self.sources,
+            &self.observations,
+            read_complete,
+            |source| {
+                (!source.complete_scope || self.context.native().is_none_or(|context| context.partition.is_qualified()))
+                    && culprit_mssql::replication::samples::topology_coverage_valid(
+                        source,
+                        self.context.topology_scope().is_some(),
+                    )
+            },
+            |row| {
+                let topology_fits =
+                    row.fact.owner_sample().filter(|sample| sample.topology_source().is_some()).is_none_or(|sample| {
+                        self.context
+                            .topology_scope()
+                            .zip(self.context.native())
+                            .is_some_and(|(scope, context)| sample.matches_topology_read(scope, context))
+                    });
+                (row.is_valid() && topology_fits).then(|| (row.source.as_str(), row.fact.key()))
+            },
+        )
     }
 }
 
