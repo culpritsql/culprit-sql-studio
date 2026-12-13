@@ -9,7 +9,7 @@ use culprit_evidence::original_projection::finding::OperationalEvidence;
 use culprit_model::{finding::FindingCause, locate_error};
 use culprit_mssql::backup_history::SOURCE as MSSQL_BACKUP_HISTORY_SOURCE;
 use culprit_mssql::dataset::{DatabaseAnalysis, DatasetRules};
-use culprit_mssql::operations::transactions::oldest_open_transaction;
+use culprit_mssql::operations::reads::cleanup::RetainedCleanup;
 use culprit_protocol::SourcePartition;
 
 fn observation_position(original: &dyn OriginalProjection<NativeProjection>, source: &str, key: &str) -> Result<usize> {
@@ -141,28 +141,11 @@ impl CapturedOperationalRead {
         if snapshot.server.engine != culprit_portable_roster::engine_ids::MSSQL {
             return Ok(());
         }
-        let mut horizon = None;
-        let mut version_store_bytes = None;
+        let mut cleanup = RetainedCleanup::default();
         for row in &self.observations {
-            match row.source.as_str() {
-                source_id::OPEN_TRANSACTIONS => {
-                    let Some(crate::facts::CleanupObservation::Horizon(value)) = row.body.cleanup_observation() else {
-                        return Err(locate_error!(invalid()));
-                    };
-                    if horizon.replace(value).is_some() {
-                        return Err(locate_error!(invalid()));
-                    }
-                }
-                source_id::VERSION_STORE => {
-                    let bytes = row.retained_version_store_bytes().ok_or_else(|| locate_error!(invalid()))?;
-                    if version_store_bytes.replace(bytes).is_some() {
-                        return Err(locate_error!(invalid()));
-                    }
-                }
-                _ => {}
-            }
+            row.record_cleanup(&mut cleanup)?;
         }
-        if let Some(oldest) = horizon.and_then(|point| oldest_open_transaction(point, version_store_bytes)) {
+        if let Some(oldest) = cleanup.oldest() {
             snapshot.pressure.get_or_insert_with(Pressure::default).oldest_transaction = Some(oldest);
         }
         Ok(())
