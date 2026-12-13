@@ -57,10 +57,3 @@ pub(super) fn index_advice(source: &culprit_core::IndexAdvice, report: &Report) 
     )?;
     Ok(projected)
 }
-
-pub(crate) fn verification(source: &culprit_core::Verification) -> culprit_core::Verification {
-    let masker = culprit_workspace::presentation::mask::IdentityMasker::unstamped();
-    let mut projected = source.clone();
-    culprit_workspace::presentation::disclosure::redact_verification(&mut projected, None, &masker);
-    projected
-}
