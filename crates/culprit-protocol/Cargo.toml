@@ -9,6 +9,9 @@ publish.workspace = true
 [lib]
 doctest = false
 
+[features]
+native-test-support = []
+
 [dependencies]
 async-trait.workspace = true
 chrono.workspace = true

@@ -106,6 +106,18 @@ impl NativeProfileGuard {
     }
 }
 
+impl culprit_protocol::text_query::ReadBinding for NativeProfileGuard {
+    fn ensure_active(&self) -> Result<()> {
+        self.ensure_active()
+    }
+    fn bind_native(&self, context: &NativeReadContext, generation: Option<u64>) -> Result<()> {
+        self.bind_native(context, generation)
+    }
+    fn verify_final(&self, context: &NativeReadContext, generation: Option<u64>) -> Result<()> {
+        self.verify_final(context, generation)
+    }
+}
+
 fn changed() -> Error {
     CollectionStop::SourceChanged.error()
 }

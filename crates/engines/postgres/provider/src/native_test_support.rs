@@ -4,7 +4,6 @@ pub mod actor;
 pub mod case;
 mod commit_pipeline;
 pub mod inspection;
-pub mod scripted;
 pub use commit_pipeline::{COMMIT_INTERVENTION_ROWS, CommitPipelineFixture};
 mod maintenance;
 mod output_consumer;
@@ -121,9 +120,6 @@ pub fn automatic_directory(case: &str) -> std::io::Result<std::path::PathBuf> {
     std::fs::create_dir_all(&directory)?;
     Ok(directory)
 }
-pub mod cache_rows;
-pub mod job_rows;
-
-pub mod blocking_rows;
-pub mod replication_rows;
-pub mod statement_rows;
+pub use culprit_postgres_knowledge::fixtures::{
+    blocking_rows, cache_rows, job_rows, replication_rows, scripted, statement_rows,
+};

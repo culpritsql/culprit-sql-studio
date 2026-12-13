@@ -79,7 +79,7 @@ impl FocusedQuestion for BlockingRequest {
             &endpoint.host,
             endpoint.port,
             selection,
-            endpoint.profile.as_ref(),
+            endpoint.profile.as_ref().map(|guard| guard as &dyn culprit_protocol::text_query::ReadBinding),
             endpoint.required_major.clone(),
         )
         .await
@@ -112,7 +112,7 @@ impl FocusedQuestion for RecoveryRequest {
             &endpoint.host,
             endpoint.port,
             selection,
-            endpoint.profile.as_ref(),
+            endpoint.profile.as_ref().map(|guard| guard as &dyn culprit_protocol::text_query::ReadBinding),
             endpoint.required_major.clone(),
         )
         .await

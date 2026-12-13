@@ -8,6 +8,9 @@ pub use culprit_postgres_portable::ID;
 const APPLICABLE_ENGINES: &[culprit_model::EngineId] = &[ID];
 
 pub use family_knowledge as family;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixtures;
+pub mod reads;
 pub mod settings;
 pub mod sql_lint;
 pub mod statements;
