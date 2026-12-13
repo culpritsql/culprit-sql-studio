@@ -1,7 +1,7 @@
 //! Merge prepared disjoint populations; the original row decoder, metric conversion and pipeline stay single-owned.
 use super::{
-    BTreeMap, CollectedQueryPopulation, CollectionDescription, OriginalProjection, PreparedPopulation,
-    PublishedResourceWindow, Result, RetainedAccess, invalid, validation,
+    CollectedQueryPopulation, CollectionDescription, OriginalProjection, PreparedPopulation, PublishedResourceWindow,
+    Result, RetainedAccess, invalid, validation,
 };
 use crate::QueryStat;
 use crate::evidence::NativeProjection;
@@ -13,6 +13,7 @@ use culprit_model::derived_diagnosis::runtime::{CapturedTotals, runtime_temporar
 use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedQueryInput};
 use culprit_model::{identity::NativeIdentity, runtime_measurement::StatementReferences};
 use culprit_model::{locate_error, workload::Spread};
+use std::collections::BTreeMap;
 mod native;
 
 struct QueryParts {

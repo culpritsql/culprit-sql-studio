@@ -15,6 +15,7 @@ use std::ops::Range;
 
 pub mod comparison;
 mod revisions;
+pub mod sections;
 pub use revisions::WindowSelection;
 
 #[cfg(test)]
