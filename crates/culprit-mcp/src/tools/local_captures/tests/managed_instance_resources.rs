@@ -32,6 +32,7 @@ async fn selected_local_history_uses_canonical_values_and_preserves_all_three_cl
             .agent_read("local-evidence")
             .unwrap()
             .identity_masker()
+            .unwrap()
             .mask(culprit_model::SensitiveKind::ObservationId, &fixture.manifest.capture.observation_id);
         let args =
             json!({"connection":"local-evidence","observation_id":token,"analysis":"managed_instance_resources"});

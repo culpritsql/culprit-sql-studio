@@ -235,7 +235,11 @@ async fn postgres_query_progress_withholds_the_unstructured_parser_note_from_sta
     assert!(raw_failed, "{raw_body}");
     assert_eq!(raw_body["error"]["code"], "not_found", "{raw_body}");
     let token =
-        f.ws.agent_read("native-demo").unwrap().identity_masker().mask(culprit_model::SensitiveKind::SessionId, "42");
+        f.ws.agent_read("native-demo")
+            .unwrap()
+            .identity_masker()
+            .unwrap()
+            .mask(culprit_model::SensitiveKind::SessionId, "42");
     let (failed, body) = call(&s, "query_progress", json!({"connection":"native-demo","session":token})).await;
     assert!(!failed, "{body}");
     assert!(!body.to_string().contains("marker-plan"), "{body}");
@@ -561,7 +565,11 @@ async fn mysql_query_progress_withholds_the_unstructured_parser_note_from_stats(
     assert!(raw_failed, "{raw_body}");
     assert_eq!(raw_body["error"]["code"], "not_found", "{raw_body}");
     let token =
-        f.ws.agent_read("native-demo").unwrap().identity_masker().mask(culprit_model::SensitiveKind::SessionId, "7");
+        f.ws.agent_read("native-demo")
+            .unwrap()
+            .identity_masker()
+            .unwrap()
+            .mask(culprit_model::SensitiveKind::SessionId, "7");
     let (failed, body) = call(&s, "query_progress", json!({"connection":"native-demo","session":token})).await;
     assert!(!failed, "{body}");
     assert!(!body.to_string().contains("marker-plan"), "{body}");
