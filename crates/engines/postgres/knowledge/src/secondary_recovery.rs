@@ -83,9 +83,9 @@ pub fn limitations(changes: &[RecoveryConflictChange]) -> Vec<ReportText> {
             "view.secondary_recovery.delta",
             counter = kind.native_name(),
             count = MessageValue::Digits(change.clone()),
-            from = from.as_str(),
-            until = until.as_str(),
-            reset = reset_at.as_str()
+            from = MessageValue::Timestamp(from.clone()),
+            until = MessageValue::Timestamp(until.clone()),
+            reset = MessageValue::Timestamp(reset_at.clone())
         )),
         RecoveryConflictChange::Unavailable { kind, .. } => {
             ReportText::from(message!("view.secondary_recovery.delta_unavailable", counter = kind.native_name()))

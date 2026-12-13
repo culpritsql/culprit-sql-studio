@@ -20,10 +20,10 @@ impl TemporaryResourceAnswer {
             message!("view.tempdb_question.summary"),
             message!(
                 "view.tempdb_question.clocks",
-                original_from = &self.basis_context.observed_from,
-                original_until = &self.basis_context.observed_until,
-                result_from = &self.result_context.observed_from,
-                result_until = &self.result_context.observed_until
+                original_from = MessageValue::Timestamp(self.basis_context.observed_from.clone()),
+                original_until = MessageValue::Timestamp(self.basis_context.observed_until.clone()),
+                result_from = MessageValue::Timestamp(self.result_context.observed_from.clone()),
+                result_until = MessageValue::Timestamp(self.result_context.observed_until.clone())
             ),
             message!(
                 "view.tempdb_question.coverage",

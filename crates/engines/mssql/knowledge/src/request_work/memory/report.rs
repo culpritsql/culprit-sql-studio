@@ -543,7 +543,7 @@ fn explain_workload_group_tempdb<Request>(participant: &Participant<'_, Request>
     }
     words.push(group.statistics_started_without_offset.as_ref().map_or_else(
         || message!("view.request_memory.tempdb.statistics_unknown"),
-        |at| message!("view.request_memory.tempdb.statistics", at = at),
+        |at| message!("view.request_memory.tempdb.statistics", at = MessageValue::Timestamp(at.clone())),
     ));
     match &group.stored_limits {
         None => words.push(message!("view.request_memory.tempdb.limits_unavailable")),

@@ -135,22 +135,22 @@ impl InnodbWaitInterval {
                 "incident.innodb.wait.redo",
                 n = n,
                 count = count,
-                from = &self.before.observed_at,
-                until = &self.after.observed_at
+                from = MessageValue::Timestamp(self.before.observed_at.clone()),
+                until = MessageValue::Timestamp(self.after.observed_at.clone())
             ),
             InnodbWait::LockTimeout => message!(
                 "incident.innodb.wait.lock_timeout",
                 n = n,
                 count = count,
-                from = &self.before.observed_at,
-                until = &self.after.observed_at
+                from = MessageValue::Timestamp(self.before.observed_at.clone()),
+                until = MessageValue::Timestamp(self.after.observed_at.clone())
             ),
             InnodbWait::FreeBufferPage => message!(
                 "incident.innodb.wait.free_page",
                 n = n,
                 count = count,
-                from = &self.before.observed_at,
-                until = &self.after.observed_at
+                from = MessageValue::Timestamp(self.before.observed_at.clone()),
+                until = MessageValue::Timestamp(self.after.observed_at.clone())
             ),
         }
     }

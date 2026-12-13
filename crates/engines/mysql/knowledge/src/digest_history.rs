@@ -163,9 +163,9 @@ impl MysqlDigestRegression {
         let Some((base, recent)) = self.windows() else { return vec![] };
         let mut details = vec![message!(
             "incident.mysql.digest.windows",
-            from = &self.start.observed_at,
-            middle = &self.middle.observed_at,
-            until = &self.end.observed_at,
+            from = MessageValue::Timestamp(self.start.observed_at.clone()),
+            middle = MessageValue::Timestamp(self.middle.observed_at.clone()),
+            until = MessageValue::Timestamp(self.end.observed_at.clone()),
             baseline_calls = MessageValue::Digits(base.executions.to_string()),
             recent_calls = MessageValue::Digits(recent.executions.to_string())
         )];

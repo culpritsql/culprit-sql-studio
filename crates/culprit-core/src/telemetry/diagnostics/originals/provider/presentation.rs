@@ -68,8 +68,12 @@ impl ProviderIncident {
             Self::AutoIncrementBoundary { column, remaining_steps } => {
                 culprit_mysql_knowledge::auto_increment::title(column, *remaining_steps)
             }
-            Self::ChecksumFailure { at } => message!("incident.native.checksum", at = at),
-            Self::ArchiveFailure { at, wal } => message!("incident.native.archive", at = at, wal = wal),
+            Self::ChecksumFailure { at } => {
+                message!("incident.native.checksum", at = MessageValue::Timestamp(at.clone()))
+            }
+            Self::ArchiveFailure { at, wal } => {
+                message!("incident.native.archive", at = MessageValue::Timestamp(at.clone()), wal = wal)
+            }
             Self::Replication { problem } => problem.title(),
             Self::ReplicationPressure { trigger } => trigger.title(),
             Self::PostgresCleanupHorizon { pin } => pin.title(),
@@ -82,10 +86,18 @@ impl ProviderIncident {
             Self::YsqlStorageWait { request } => request.title(),
             Self::TserverMemoryLimit { node } => message!("incident.native.tserver.limit", node = node),
             Self::YsqlTermination { node, reason, ended_at } => match reason {
-                TerminationReason::TempFileLimit => message!("incident.native.ysql.temp", node = node, at = ended_at),
-                TerminationReason::Sigkill => message!("incident.native.ysql.kill", node = node, at = ended_at),
-                TerminationReason::Sigsegv => message!("incident.native.ysql.crash", node = node, at = ended_at),
-                TerminationReason::Other => message!("incident.native.ysql.other", node = node, at = ended_at),
+                TerminationReason::TempFileLimit => {
+                    message!("incident.native.ysql.temp", node = node, at = MessageValue::Timestamp(ended_at.clone()))
+                }
+                TerminationReason::Sigkill => {
+                    message!("incident.native.ysql.kill", node = node, at = MessageValue::Timestamp(ended_at.clone()))
+                }
+                TerminationReason::Sigsegv => {
+                    message!("incident.native.ysql.crash", node = node, at = MessageValue::Timestamp(ended_at.clone()))
+                }
+                TerminationReason::Other => {
+                    message!("incident.native.ysql.other", node = node, at = MessageValue::Timestamp(ended_at.clone()))
+                }
             },
             Self::GaleraNonPrimary => GaleraFailure::NonPrimary.title(),
             Self::GaleraDisconnected => GaleraFailure::Disconnected.title(),
@@ -99,9 +111,18 @@ impl ProviderIncident {
             ),
             Self::TimescaleJobFailed { job, finished_at, sql_state, .. } => match sql_state {
                 Some(code) => {
-                    message!("incident.native.timescale.failure_code", job = job, at = finished_at, code = code)
+                    message!(
+                        "incident.native.timescale.failure_code",
+                        job = job,
+                        at = MessageValue::Timestamp(finished_at.clone()),
+                        code = code
+                    )
                 }
-                None => message!("incident.native.timescale.failure", job = job, at = finished_at),
+                None => message!(
+                    "incident.native.timescale.failure",
+                    job = job,
+                    at = MessageValue::Timestamp(finished_at.clone())
+                ),
             },
             Self::GroupMemberError { member } => GroupMemberFailure::Error.title(member),
         }
