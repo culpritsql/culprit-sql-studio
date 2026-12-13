@@ -49,7 +49,7 @@ fn fixture(mode: &'static str, marker: Option<PathBuf>) -> Factory {
         if mode == "hostkey" && calls.fetch_add(1, Ordering::SeqCst) > 0 {
             return Err(command::failure(b"Host key verification failed. private-proxy-diagnostic"));
         }
-        let mut command = crate::process::test_process_command("ssh::tests::child_fixture");
+        let mut command = culprit_process::fixture::test_process_command("ssh::tests::child_fixture");
         command.env("CULPRIT_SSH_TEST_CHILD", mode);
         if let Some(marker) = &marker {
             command.env("CULPRIT_SSH_TEST_MARKER", marker);
@@ -202,13 +202,11 @@ fn child_fixture() {
             std::fs::write(marker, "orphaned").unwrap();
         }
         "wrapper" => {
-            let mut child = crate::process::test_child("ssh::tests::child_fixture").into_std();
-            child
+            culprit_process::fixture::Fixture::test("ssh::tests::child_fixture")
                 .env("CULPRIT_SSH_TEST_CHILD", "linger")
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null());
-            let _ = child.spawn().unwrap().wait();
+                .env("CULPRIT_SSH_TEST_MARKER", std::env::var_os("CULPRIT_SSH_TEST_MARKER").unwrap())
+                .run_in_parent_group()
+                .unwrap();
         }
         "echo" => {
             let mut bytes = [0; 4];
@@ -299,8 +297,7 @@ fn relative_identity_paths_validate_expansion_without_changing_the_tests_working
     let temp = Temp::new();
     let cwd = temp.0.join("literal%h");
     std::fs::create_dir(&cwd).unwrap();
-    let output = crate::process::test_child("ssh::tests::child_fixture")
-        .into_std()
+    let output = culprit_process::fixture::Fixture::test("ssh::tests::child_fixture")
         .env("CULPRIT_SSH_TEST_CHILD", "identity-path")
         .current_dir(cwd)
         .output()

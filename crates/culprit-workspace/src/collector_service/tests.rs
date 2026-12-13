@@ -271,24 +271,18 @@ async fn collector_recovery_signs_s3_requests_with_ambient_keys_without_the_aws_
         }
         #[cfg(windows)]
         std::fs::write(bin.path().join("aws.cmd"), "@exit /b 91\r\n").unwrap();
-        let output = tokio::time::timeout(
-            Duration::from_secs(30),
-            crate::process::test_child(
-                "collector_service::tests::collector_recovery_signs_s3_requests_with_ambient_keys_without_the_aws_cli",
-            )
+        let mut command = culprit_process::fixture::test_process_command(
+            "collector_service::tests::collector_recovery_signs_s3_requests_with_ambient_keys_without_the_aws_cli",
+        );
+        command
             .env(CHILD, "1")
             .env("PATH", bin.path())
             .env("AWS_ACCESS_KEY_ID", "fixture-key")
             .env("AWS_SECRET_ACCESS_KEY", "fixture-secret")
             .env("AWS_SESSION_TOKEN", "fixture-session")
             .env_remove("AWS_CREDENTIAL_EXPIRATION")
-            .env("AWS_EC2_METADATA_DISABLED", "true")
-            .kill_on_drop(true)
-            .output(),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+            .env("AWS_EC2_METADATA_DISABLED", "true");
+        let output = culprit_process::run_output_within(command, Duration::from_secs(30)).await.unwrap();
         assert!(
             output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
             "collector recovery did not complete with the failing CLI fixture"

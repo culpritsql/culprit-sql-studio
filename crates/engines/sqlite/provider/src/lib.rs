@@ -395,18 +395,17 @@ mod tests {
     }
 
     #[tokio::test]
-    #[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
     async fn run_refuses_to_explain_a_pragma_without_changing_temp_directory() {
         use rusqlite::OptionalExtension;
 
         // Isolate SQLite's process-wide setting even if the boundary regresses.
         const CHILD: &str = "CULPRIT_SQLITE_EXPLAIN_PRAGMA_TEST_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "tests::run_refuses_to_explain_a_pragma_without_changing_temp_directory"])
-                .env(CHILD, "1")
-                .output()
-                .unwrap();
+            let mut command = culprit_process::fixture::test_process_command(
+                "tests::run_refuses_to_explain_a_pragma_without_changing_temp_directory",
+            );
+            command.env(CHILD, "1");
+            let output = culprit_process::run_output(command).await.unwrap();
             let stdout = String::from_utf8_lossy(&output.stdout);
             assert!(output.status.success() && stdout.contains("1 passed"), "{stdout}");
             return;
