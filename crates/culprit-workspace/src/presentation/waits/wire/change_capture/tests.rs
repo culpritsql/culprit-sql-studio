@@ -15,7 +15,7 @@ fn scan() -> Report {
 fn withdrawn_history_retains_unknown_scope_without_fabricated_bounds_or_references() {
     let mut scan = scan();
     scan.put_native_fixture(culprit_core::NativeDetail::ChangeFeed(vec![ChangeFeedReport {
-        title: "History".into(),
+        title: culprit_model::message!("view.change_feed.title").into(),
         summary: "Unavailable".into(),
         source_state: SourceState::Unavailable,
         read_complete: false,
@@ -49,7 +49,7 @@ fn compact_fields_remain_nullable_bounded_and_independent_of_private_observation
     let (source, _) = cdc_evidence(CdcCase::ErrorAndProgress);
     let mut scan = scan();
     scan.put_native_fixture(culprit_core::NativeDetail::Cdc(vec![CdcReport {
-        title: "History".into(),
+        title: culprit_model::message!("view.cdc.title").into(),
         summary: "Recorded".into(),
         source_state: SourceState::Partial,
         read_complete: false,
@@ -125,7 +125,7 @@ fn redacted_change_capture_masks_identities_and_withholds_free_text_while_keepin
     let (source, _) = cdc_evidence(CdcCase::ErrorAndProgress);
     let mut scan = scan();
     scan.put_native_fixture(culprit_core::NativeDetail::Cdc(vec![CdcReport {
-        title: "History".into(),
+        title: culprit_model::message!("view.cdc.title").into(),
         summary: "Recorded".into(),
         source_state: SourceState::Partial,
         read_complete: false,

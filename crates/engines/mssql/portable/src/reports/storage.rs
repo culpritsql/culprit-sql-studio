@@ -37,7 +37,7 @@ pub struct StorageReport<Target, ObservationContext> {
     pub presented_rows: u32,
     pub entries_limited: bool,
     pub file_summary: Option<Box<StorageFileSummary>>,
-    pub title: String,
+    pub title: culprit_model::i18n::ReportText,
     pub summary: String,
     pub limitations: Vec<String>,
     pub entries: Vec<StorageEntry>,

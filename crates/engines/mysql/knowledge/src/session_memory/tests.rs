@@ -1,8 +1,7 @@
-use super::{SessionMemoryObservation, SourceOutcome, explain};
+use super::{SessionMemoryContext, SessionMemoryObservation, SourceOutcome, explain};
 use culprit_model::coverage::SourceState;
 use culprit_model::t;
 use culprit_model::{NativeActivityIdentity, identity::NativeIdentity};
-use culprit_mysql_knowledge::session_memory::SessionMemoryContext;
 
 fn observation(id: &str) -> SessionMemoryObservation {
     SessionMemoryObservation {

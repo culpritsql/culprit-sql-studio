@@ -1,12 +1,12 @@
 //! Bind client-output-wait retention answers to the owner's pure interpreter.
 
 use crate::{
-    MemoryParticipantMechanism,
     facts::{EngineFact, MssqlFact},
     telemetry::*,
 };
 use culprit_model::coverage::SourceOutcome;
 use culprit_model::error_detail::CollectionStop;
+use culprit_model::reports::memory_participants::MemoryParticipantMechanism;
 use culprit_model::{Result, locate_error};
 use culprit_mssql::request_work::memory::output_retention::{self as owner, RetentionOutcome};
 use culprit_protocol::NativeRecordIdentity;

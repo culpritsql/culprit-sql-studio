@@ -1,8 +1,9 @@
 use super::{associated, context, observation};
 use crate::analysis::views::request_memory::{RequestMemoryEvidence, explain_in};
-use crate::{MemoryParticipantsReport, telemetry::*};
+use crate::telemetry::*;
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::identity::{NativeIdentity, SessionLifecycle, SharedResourceKind};
+use culprit_model::reports::memory_participants::MemoryParticipantsReport;
 use culprit_model::t;
 use culprit_mssql::request_work::memory::{ExecutionGrantResourceObservation, ExecutionGrantState};
 use culprit_protocol::{NativeReadContext, SourcePartition};
@@ -284,7 +285,12 @@ fn output_reservation_mechanism_and_drain_advice_keep_their_existing_owner() {
     });
     let report = report(&rows, SourceState::Collected);
     assert!(has_demand(&report));
-    assert_eq!(report.entries[1].mechanism, Some(crate::MemoryParticipantMechanism::ReservationDuringClientOutputWait));
+    assert_eq!(
+        report.entries[1].mechanism,
+        Some(
+            culprit_model::reports::memory_participants::MemoryParticipantMechanism::ReservationDuringClientOutputWait
+        )
+    );
     assert_eq!(report.entries[1].investigation, t!("view.request_memory.output_wait.investigation"));
     assert_eq!(report.entries[1].verify, t!("view.request_memory.output_wait.verify"));
     assert_eq!(report.entries[0].mechanism, None);

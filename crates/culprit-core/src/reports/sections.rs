@@ -4,6 +4,7 @@
 export_bindings!(SectionSet, ReportSection,);
 
 use crate::SnapshotDraft;
+use culprit_model::reports::memory_participants::MemoryParticipantsReport;
 use culprit_model::{GenericSection, JobEntryRow, JobsSection, Result, SectionHeader, SectionProvenance, UtcInstant};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -45,7 +46,26 @@ impl ReportSection {
                     && !SharedDetail::declares(id)
                     && !NativeDetail::declares(id);
             }
-            Self::Jobs(_) => return true,
+            Self::Jobs(section) => {
+                if !header.limitations.iter().all(culprit_model::LocalizedText::source_matches_text)
+                    || !header.unavailable_reasons.iter().all(|reason| reason.message.source_matches_text())
+                {
+                    return false;
+                }
+                let owner = crate::engines::native_spec_for_id(&header.provenance.engine);
+                let Some(declaration) = owner.jobs_declaration() else { return false };
+                return declaration
+                    .checked_title(
+                        &culprit_model::i18n::ReportText::from(&header.title),
+                        Some(&header.title),
+                        |source| {
+                            header.sources.iter().find(|row| row.source.as_str() == source).and_then(|row| row.state)
+                        },
+                        section.rows.iter().map(|row| &row.source),
+                        header.observed_rows.is_some_and(|count| count as usize > section.rows.len()),
+                    )
+                    .is_some();
+            }
             Self::Shared { detail, .. } => detail.coverage(Some(header)),
             Self::Native { detail, .. } => detail.coverage(Some(header)),
         };
@@ -251,8 +271,8 @@ details! {
         completed_spills => CompletedSpills(Box<culprit_mssql::plan_cache::runtime::spills_report::CompletedSpillReport>),
         page_server_reads => PageServerReads(Box<crate::page_server_read_report::PageServerReadReport>),
         memory_failures => MemoryFailures(Box<crate::retained_failure_report::RetainedFailureReport>),
-        request_memory => RequestMemory(Box<crate::MemoryParticipantsReport>),
-        session_memory => SessionMemory(Box<crate::MemoryParticipantsReport>),
+        request_memory => RequestMemory(Box<MemoryParticipantsReport>),
+        session_memory => SessionMemory(Box<MemoryParticipantsReport>),
         page_waits => PageWaits(Box<culprit_mssql::request_work::page_waits::report::PageWaitReport>),
         task_space => TaskSpace(Box<culprit_mssql_portable::reports::task_space::TaskSpaceReport>),
         query_compilation => QueryCompilation(Box<culprit_mssql::query_store::compilation::report::CompilationReport>),

@@ -1,6 +1,7 @@
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_core::analysis::evidence::Requirement;
 use culprit_core::{Check, Finding, SnapshotDraft as Snapshot};
+use culprit_model::reports::verification::VerifyStatus;
 use culprit_model::{
     CollectorNote,
     check_evidence::{CheckEvidence, CheckStatus},
@@ -597,7 +598,7 @@ fn an_unavailable_catalog_cannot_turn_a_disappearing_finding_into_a_verified_fix
     assert!(!after.locked.iter().any(|l| l.check.id == finding.check));
     assert!(!after.findings.iter().any(|f| f.id == finding.id.as_str()));
     let verification = culprit_core::verification::compare_reports(&before, &after, &[finding.id.to_string()]);
-    assert_eq!(verification.findings[0].status, culprit_core::VerifyStatus::Unknown);
+    assert_eq!(verification.findings[0].status, VerifyStatus::Unknown);
     assert!(verification.findings[0].note.as_deref().unwrap().contains("timed out"));
     for changes in [
         {
@@ -641,7 +642,7 @@ fn an_unavailable_catalog_cannot_turn_a_disappearing_finding_into_a_verified_fix
 
 #[test]
 fn a_finding_reclassified_under_another_cause_is_not_a_verified_improvement() {
-    use culprit_core::{VerifyStatus, verification::compare_reports};
+    use culprit_core::verification::compare_reports;
     use culprit_model::refinement::{RefinementDecision, RefinementOutcome};
     let before = {
         let snapshot = snapshot();
@@ -771,7 +772,7 @@ fn removing_a_duplicate_is_verified_by_the_real_catalog_assessment() {
     assert!(after.assessments.iter().find(|a| a.check == finding.check.as_str()).unwrap().reason.is_none());
     assert_eq!(
         culprit_core::verification::compare_reports(&before, &after, &[finding.id.to_string()]).findings[0].status,
-        culprit_core::VerifyStatus::Fixed
+        VerifyStatus::Fixed
     );
     assert!(
         {
@@ -846,7 +847,7 @@ fn a_measured_query_can_be_verified_without_borrowing_evidence_from_other_querie
     let verify = |after: &culprit_core::Report| {
         culprit_core::verification::compare_reports(&before, after, &[finding.id.to_string()]).findings[0].status
     };
-    assert_eq!(verify(&after), culprit_core::VerifyStatus::Fixed);
+    assert_eq!(verify(&after), VerifyStatus::Fixed);
     assert!(
         {
             let report: &culprit_core::Report = &after;
@@ -879,7 +880,7 @@ fn a_measured_query_can_be_verified_without_borrowing_evidence_from_other_querie
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
-    assert_eq!(verify(&after), culprit_core::VerifyStatus::Unknown);
+    assert_eq!(verify(&after), VerifyStatus::Unknown);
     assert!(
         !{
             let report: &culprit_core::Report = &after;
@@ -912,13 +913,13 @@ fn a_measured_query_can_be_verified_without_borrowing_evidence_from_other_querie
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }),
-        culprit_core::VerifyStatus::Unknown
+        VerifyStatus::Unknown
     );
 }
 
 #[test]
 fn incomplete_statement_timeline_cannot_verify_a_disappearing_regression() {
-    use culprit_core::{VerifyStatus, verification::compare_reports};
+    use culprit_core::verification::compare_reports;
     use culprit_model::workload::QueryTrend;
     #[derive(Debug)]
     enum Missing {
@@ -1078,7 +1079,7 @@ fn schema_and_setting_changes_really_verify_with_natural_assessments() {
         let verification = culprit_core::verification::compare_reports(&before, &after, &[finding.id.to_string()]);
         assert_eq!(
             verification.findings[0].status,
-            culprit_core::VerifyStatus::Fixed,
+            VerifyStatus::Fixed,
             "{check}: {:?}",
             verification.findings[0].note
         );
@@ -1370,7 +1371,7 @@ fn measured_zero_jit_and_wal_verify_but_missing_costs_do_not() {
         let verify = |after: &culprit_core::Report| {
             culprit_core::verification::compare_reports(&before, after, &[finding.id.to_string()]).findings[0].status
         };
-        assert_eq!(verify(&after), culprit_core::VerifyStatus::Fixed, "{check}");
+        assert_eq!(verify(&after), VerifyStatus::Fixed, "{check}");
         assert!(
             {
                 let report: &culprit_core::Report = &after;
@@ -1404,7 +1405,7 @@ fn measured_zero_jit_and_wal_verify_but_missing_costs_do_not() {
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
             }),
-            culprit_core::VerifyStatus::Unknown,
+            VerifyStatus::Unknown,
             "{check}"
         );
     }
@@ -1468,7 +1469,7 @@ fn zero_waits_verify_only_the_category_actually_measured() {
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
             }),
-            culprit_core::VerifyStatus::Unknown,
+            VerifyStatus::Unknown,
             "an unqualified zero row does not prove a fix"
         );
         s.workload.as_mut().unwrap().queries[0].waits_coverage =
@@ -1480,7 +1481,7 @@ fn zero_waits_verify_only_the_category_actually_measured() {
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        assert_eq!(verify(&after), culprit_core::VerifyStatus::Fixed, "{check}");
+        assert_eq!(verify(&after), VerifyStatus::Fixed, "{check}");
         assert!(
             {
                 let report: &culprit_core::Report = &after;
@@ -1515,7 +1516,7 @@ fn zero_waits_verify_only_the_category_actually_measured() {
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
             }),
-            culprit_core::VerifyStatus::Unknown
+            VerifyStatus::Unknown
         );
         s.workload.as_mut().unwrap().queries[0].waits[0].category = category.into();
         s.workload.as_mut().unwrap().queries[0].waits_coverage =
@@ -1529,7 +1530,7 @@ fn zero_waits_verify_only_the_category_actually_measured() {
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
             }),
-            culprit_core::VerifyStatus::Unknown
+            VerifyStatus::Unknown
         );
     }
 }
@@ -1578,7 +1579,7 @@ fn cached_grant_changes_and_eviction_do_not_prove_current_pressure_recovery() {
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }),
-        culprit_core::VerifyStatus::StillPresent,
+        VerifyStatus::StillPresent,
         "one balanced last execution cannot erase native lifetime imbalance"
     );
     let row = &mut snapshot.pressure.as_mut().unwrap().native.grants[0].observations[0];
@@ -1594,7 +1595,7 @@ fn cached_grant_changes_and_eviction_do_not_prove_current_pressure_recovery() {
     };
     assert_eq!(
         verify(&after),
-        culprit_core::VerifyStatus::Unknown,
+        VerifyStatus::Unknown,
         "changed native lifetime totals need identity/reset qualification and contemporary pressure evidence"
     );
     assert!(
@@ -1625,7 +1626,7 @@ fn cached_grant_changes_and_eviction_do_not_prove_current_pressure_recovery() {
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
-    assert_eq!(verify(&after), culprit_core::VerifyStatus::Unknown);
+    assert_eq!(verify(&after), VerifyStatus::Unknown);
     assert!(
         !{
             let report: &culprit_core::Report = &after;

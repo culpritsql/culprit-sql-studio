@@ -15,6 +15,9 @@ use culprit_protocol::NativeReadContext;
 use super::{CachedRuntimeMetric, CachedStatementContext, CachedStatementRuntime};
 use crate::plan_cache::definitions::MssqlCachedPayload;
 
+pub const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> =
+    culprit_model::catalog_key!("view.completed_spills.title");
+
 const STATEMENT_PREVIEW_CHARACTERS: usize = 512;
 
 pub type CompletedSpillReport = culprit_mssql_portable::reports::statements::CompletedSpillReport<
@@ -190,7 +193,7 @@ pub fn render(input: CompletedSpillRenderInput<'_>) -> Result<CompletedSpillRepo
         definition_context: input.definition_context,
         definition_sources: input.definition_sources.to_vec(),
         definition_read_complete: input.definition_read_complete,
-        title: t!("view.completed_spills.title"),
+        title: culprit_model::i18n::ReportText::title(REPORT_TITLE),
         summary: if entries.is_empty() {
             t!("view.completed_spills.summary.missing")
         } else {

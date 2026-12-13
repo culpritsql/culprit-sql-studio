@@ -529,7 +529,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
     r.put_native_fixture(culprit_core::NativeDetail::TaskSpace(Box::new(TaskSpaceReport {
         source_state: Some(SourceState::Collected),
         source_reason: None,
-        title: culprit_model::i18n::ReportText::display_only("Task space"),
+        title: culprit_model::message!("view.task_space.title").into(),
         summary: culprit_model::i18n::ReportText::display_only("Task space summary"),
         limitations: vec![],
         entries: vec![TaskSpaceExplanation {
@@ -563,7 +563,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
     r.put_native_fixture(culprit_core::NativeDetail::PageWaits(Box::new(PageWaitReport {
         source_state: Some(SourceState::Collected),
         source_reason: None,
-        title: "Page waits".into(),
+        title: culprit_model::message!("view.page_waits.title").into(),
         summary: "Page wait summary".into(),
         recorded_incident: Some(PageWaitRecordedIncident {
             original: evidence_ref("canary-page-incident-scope"),
@@ -631,7 +631,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
             "definition_context": native_context("canary-spill-def-host.invalid", "canary-spill-def-db"),
             "definition_sources": [],
             "definition_read_complete": true,
-            "title": "Completed spills",
+            "title": culprit_model::t!("view.completed_spills.title"),
             "summary": "Spills",
             "limitations": [],
             "entries": [{
@@ -671,7 +671,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         serde_json::from_value(json!({
             "source_state": "collected",
             "source_reason": null,
-            "title": "Query compilation",
+            "title": culprit_model::t!("view.compilation.title"),
             "summary": "Compilation summary",
             "limitations": [],
             "entries": [{
@@ -709,7 +709,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
             "presentation_limited": false,
             "source_state": "collected",
             "source_reason": null,
-            "title": "Page server reads",
+            "title": culprit_model::t!("view.page_server_reads.title"),
             "summary": "Page server reads summary",
             "limitations": [],
             "entries": [{
@@ -770,7 +770,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         observed_rows: 1,
         read_complete: true,
         observed_at: Some("2026-10-01T10:00:00Z".into()),
-        title: "Pool settings".into(),
+        title: culprit_model::message!("view.pool_settings.title").into(),
         summary: "Pool summary".into(),
         fields: vec![],
         limitations: vec![],
@@ -789,7 +789,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         tempdb_created_without_offset: None,
         native_rows: 0,
         observed_rows: 0,
-        title: "Tempdb metadata memory".into(),
+        title: culprit_model::message!("view.tempdb_metadata_memory.title").into(),
         summary: "Tempdb summary".into(),
         limitations: vec![],
         entries: vec![],
@@ -814,7 +814,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         presented_rows: 0,
         entries_limited: false,
         file_summary: None,
-        title: "Storage".into(),
+        title: culprit_model::message!("view.storage.title").into(),
         summary: "Storage summary".into(),
         limitations: vec![],
         entries: vec![],
@@ -843,8 +843,8 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
             "read_complete": true,
             "native_rows": 1,
             "observed_rows": 1,
-            "title": "Table memory canary_tablemem_schema.canary_tablemem_table",
-            "summary": "Table memory",
+            "title": culprit_model::t!("view.table_memory.title"),
+            "summary": "Table memory canary_tablemem_schema.canary_tablemem_table",
             "metrics": [],
             "limitations": []
         }]))
@@ -854,7 +854,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         serde_json::from_value(json!({
             "source_state": "collected",
             "source_reason": null,
-            "title": "Compiler admission",
+            "title": culprit_model::t!("view.compiler_admission.title"),
             "summary": "Compiler admission summary",
             "limitations": [],
             "waiters": [{
@@ -886,7 +886,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         observed_rows: 1,
         presented_rows: 1,
         entries_limited: false,
-        title: "Memory clerks".into(),
+        title: culprit_model::message!("collected.memory_clerks.title").into(),
         summary: "Memory clerks summary".into(),
         limitations: vec![],
         entries: vec![MemoryClerkEntry {
@@ -909,7 +909,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         observed_rows: 0,
         presented_rows: 0,
         entries_limited: false,
-        title: "Wait counters".into(),
+        title: culprit_model::message!("view.wait_counters.title").into(),
         summary: "Wait counters summary".into(),
         limitations: vec![],
         entries: vec![],
@@ -925,7 +925,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         state_rows: 0,
         presented_rows: 0,
         entries_limited: false,
-        title: "Replication".into(),
+        title: culprit_model::message!("view.replication.title").into(),
         summary: "Replication summary".into(),
         limitations: vec![],
         entries: vec![],
@@ -935,7 +935,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         context: Some(Box::new(native_context("canary-stmtwork-host.invalid", "canary-stmtwork-db"))),
         source_state: Some(SourceState::Collected),
         source_reason: None,
-        title: "Statement work".into(),
+        title: culprit_model::message!("view.statement_work.title").into(),
         summary: "Statement work summary".into(),
         limitations: vec![],
         entries: vec![],
@@ -950,7 +950,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         observed_rows: 1,
         binding: FocusedRequestBinding::Independent,
         membership: FocusedRequestMembership::Observed,
-        title: "Maintenance progress".into(),
+        title: culprit_model::message!("view.maintenance_progress.title").into(),
         summary: "Maintenance summary".into(),
         limitations: vec![],
         entries: vec![MaintenanceProgressEntry {
@@ -994,6 +994,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
             redaction_stamps: None,
         }],
     });
+    assert_rejected_detail_title(&r, "table_memory", "Table memory canary_tablemem_schema.canary_tablemem_table");
     let mut evidence_snapshot = r.snapshot.clone();
     let first =
         evidence_snapshot.workload.as_mut().and_then(|workload| workload.queries.first_mut()).expect("fixture query");
@@ -1404,6 +1405,19 @@ fn redacted_report_masks_generic_sections_finding_identities_facts_and_refinemen
     }
 }
 
+/// Title substitution is rejected before disclosure. The valid report still carries
+/// these private markers in its summaries so the disclosure checks exercise both paths.
+fn assert_rejected_detail_title(report: &Report, id: &str, title: &str) {
+    let source = report.sections.iter().find(|section| section.header().id == id).unwrap();
+    let mut wire = serde_json::to_value(source).unwrap();
+    let body = &mut wire["detail"]["body"];
+    let item = if body.is_array() { &mut body[0] } else { body };
+    item["title"] = serde_json::json!(title);
+    wire["header"]["title"] = serde_json::json!({"text": title});
+    let forged: culprit_core::ReportSection = serde_json::from_value(wire).unwrap();
+    assert!(culprit_core::SectionSet::default().insert(forged).is_err());
+}
+
 #[test]
 fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapshot_canaries() {
     use culprit_model::CaptureIdentity;
@@ -1538,8 +1552,8 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
     r.put_native_fixture(culprit_core::NativeDetail::TaskSpace(Box::new(TaskSpaceReport {
         source_state: Some(SourceState::Collected),
         source_reason: Some(culprit_model::i18n::ReportText::display_only("CANARY_TS_SOURCE_REASON")),
-        title: culprit_model::i18n::ReportText::display_only("CANARY_TS_TITLE"),
-        summary: culprit_model::i18n::ReportText::display_only("CANARY_TS_SUMMARY"),
+        title: culprit_model::message!("view.task_space.title").into(),
+        summary: culprit_model::i18n::ReportText::display_only("CANARY_TS_SUMMARY CANARY_TS_TITLE"),
         limitations: vec![culprit_model::i18n::ReportText::display_only("CANARY_TS_LIMITATION")],
         entries: vec![TaskSpaceExplanation {
             observation_key: "canary-ts-obs-key".into(),
@@ -1578,8 +1592,8 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
     r.put_native_fixture(culprit_core::NativeDetail::PageWaits(Box::new(PageWaitReport {
         source_state: Some(SourceState::Collected),
         source_reason: Some(culprit_model::i18n::ReportText::display_only("CANARY_PW_SOURCE_REASON")),
-        title: "CANARY_PW_TITLE".into(),
-        summary: "CANARY_PW_SUMMARY".into(),
+        title: culprit_model::message!("view.page_waits.title").into(),
+        summary: "CANARY_PW_SUMMARY CANARY_PW_TITLE".into(),
         recorded_incident: None,
         limitations: vec![culprit_model::i18n::ReportText::display_only("CANARY_PW_LIMITATION")],
         entries: vec![PageWaitExplanation {
@@ -1642,8 +1656,8 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
         serde_json::from_value(json!({
             "source_state": "collected",
             "source_reason": "CANARY_QC_SOURCE_REASON",
-            "title": "CANARY_QC_TITLE",
-            "summary": "CANARY_QC_SUMMARY",
+            "title": culprit_model::t!("view.compilation.title"),
+            "summary": "CANARY_QC_SUMMARY CANARY_QC_TITLE",
             "limitations": ["CANARY_QC_LIMITATION"],
             "entries": [{
                 "observation_key": "canary-qc-obs-key",
@@ -1696,8 +1710,8 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
             "presentation_limited": false,
             "source_state": "collected",
             "source_reason": "CANARY_PSR_SOURCE_REASON",
-            "title": "CANARY_PSR_TITLE",
-            "summary": "CANARY_PSR_SUMMARY",
+            "title": culprit_model::t!("view.page_server_reads.title"),
+            "summary": "CANARY_PSR_SUMMARY CANARY_PSR_TITLE",
             "limitations": ["CANARY_PSR_LIMITATION"],
             "entries": [
                 {
@@ -1782,6 +1796,14 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
 
     let roster = culprit_portable_roster::builtin_roster();
     let admitted = culprit_workspace::resolve_report(&r, &roster).unwrap();
+    for (id, title) in [
+        ("task_space", "CANARY_TS_TITLE"),
+        ("page_waits", "CANARY_PW_TITLE"),
+        ("query_compilation", "CANARY_QC_TITLE"),
+        ("page_server_reads", "CANARY_PSR_TITLE"),
+    ] {
+        assert_rejected_detail_title(&r, id, title);
+    }
     let published = disclosure::report(&admitted).unwrap();
     assert_eq!(published.sections.page_server_reads().unwrap().entries.len(), 1);
 
@@ -1989,8 +2011,8 @@ fn cli_import_review_renders_not_imported_options_counts_and_skipped_notices_wit
 
 #[test]
 fn drift_disclosure_sanitizes_identifiers_renders_catalog_messages_and_withholds_banners_and_database() {
-    use culprit_core::{Drift, DriftItem, DriftKind, DriftPresence, DriftSide};
     use culprit_model::Environment;
+    use culprit_model::reports::drift::{Drift, DriftItem, DriftKind, DriftPresence, DriftSide};
 
     let side = |conn: &str, db: &str, product: &str, version: &str| DriftSide {
         connection: conn.into(),
@@ -2081,8 +2103,8 @@ fn drift_disclosure_sanitizes_identifiers_renders_catalog_messages_and_withholds
 
 #[test]
 fn cli_drift_disclosure_covers_column_and_setting_items() {
-    use culprit_core::{Drift, DriftItem, DriftKind, DriftPresence, DriftSide};
     use culprit_model::Environment;
+    use culprit_model::reports::drift::{Drift, DriftItem, DriftKind, DriftPresence, DriftSide};
 
     let side = |conn: &str, db: &str| DriftSide {
         connection: conn.into(),

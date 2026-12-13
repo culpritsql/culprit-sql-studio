@@ -7,7 +7,6 @@ use culprit_mssql::request_work::page_waits::{
 
 use culprit_mssql::request_work::page_waits::MappedPageTarget;
 
-use crate::MaintenanceClassification;
 use culprit_model::coverage::SourceState;
 use culprit_model::i18n::ReportText;
 use culprit_model::{
@@ -16,6 +15,7 @@ use culprit_model::{
     plan::{ActivityClient, DefinitionPayload},
 };
 use culprit_protocol::DiagnosticEvidenceRef;
+use culprit_protocol::maintenance::MaintenanceClassification;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 

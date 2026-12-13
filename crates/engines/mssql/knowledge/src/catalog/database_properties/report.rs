@@ -66,7 +66,7 @@ fn unavailable() -> DatabasePropertiesReport {
         observation_key: None,
         observed_at: None,
         native_database_id: None,
-        title: t!("view.database_properties.title"),
+        title: culprit_model::i18n::ReportText::title(super::REPORT_TITLE),
         summary: t!("view.database_properties.unavailable"),
         limitations: vec![
             t!("view.database_properties.limit.scope"),

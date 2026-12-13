@@ -41,7 +41,7 @@ fn session_memory_impl(
     if let Some(roster) = roster {
         admit_selected(capture, roster)?;
     }
-    let report = culprit_core::analysis::session_memory::explain(&observations, Some(&source))?;
+    let report = culprit_mysql_knowledge::session_memory::explain(&observations, Some(&source))?;
     Ok(CollectedMemoryParticipantsAnalysis {
         context: culprit_evidence::original_projection::context::from_capture(capture),
         report,

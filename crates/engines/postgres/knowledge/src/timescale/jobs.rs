@@ -30,6 +30,8 @@ pub const CONTINUOUS_AGGREGATES: Source = Source {
     reads: catalog_key!("provider.postgres.source.continuous_aggregates"),
     delivers: &[],
 };
+const AGGREGATE_TITLE: culprit_model::i18n::CatalogKey<'static> =
+    catalog_key!("view.jobs.continuous_aggregates.report_title");
 pub static JOBS_SECTION: culprit_check_kit::sections::JobsDecl = culprit_check_kit::sections::JobsDecl::new(
     culprit_postgres_portable::ID,
     &[JOBS.name, JOB_RUNS.name, CONTINUOUS_AGGREGATES.name],
@@ -57,7 +59,8 @@ pub static JOBS_SECTION: culprit_check_kit::sections::JobsDecl = culprit_check_k
         "view.jobs.metric.fixed_schedule",
         "view.jobs.metric.succeeded",
     ],
-);
+)
+.with_observed_title(CONTINUOUS_AGGREGATES.name, AGGREGATE_TITLE);
 
 pub const MATERIALIZATION_CATALOG: &str = include_str!("materialization_catalog.sql");
 

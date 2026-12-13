@@ -18,6 +18,9 @@ use crate::query_store::{
     },
 };
 
+pub const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> =
+    culprit_model::catalog_key!("view.runtime_fragments.title");
+
 pub const MAX_QUERY_RUNTIME_DETAIL_ENTRIES: usize = 256;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
@@ -45,7 +48,7 @@ pub struct RuntimeFragmentEntryData<Ref> {
 pub struct RuntimeFragmentsPresentation<Ref> {
     pub source_state: SourceState,
     pub source_reason: Option<culprit_model::i18n::ReportText>,
-    pub title: String,
+    pub title: culprit_model::i18n::ReportText,
     pub summary: String,
     pub limitations: Vec<String>,
     pub presentation_limited: bool,
@@ -92,7 +95,7 @@ pub fn render_entries<Ref: Clone>(
             SourceState::Collected
         },
         source_reason: None,
-        title: t!("view.runtime_fragments.title"),
+        title: culprit_model::i18n::ReportText::title(REPORT_TITLE),
         summary: t!(
             "view.runtime_fragments.summary",
             observed = format::digits(observed.to_string()),
@@ -109,7 +112,7 @@ pub fn unavailable_presentation<Ref>(reason: &Message) -> RuntimeFragmentsPresen
     RuntimeFragmentsPresentation {
         source_state: SourceState::Unavailable,
         source_reason: Some(reason.clone().into()),
-        title: t!("view.runtime_fragments.title"),
+        title: culprit_model::i18n::ReportText::title(REPORT_TITLE),
         summary: t!("view.runtime_fragments.unavailable"),
         limitations: vec![rendered],
         presentation_limited: false,

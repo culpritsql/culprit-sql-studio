@@ -33,7 +33,7 @@ fn readable_configuration_uses_canonical_fields_availability_and_original_limits
     for case in TableTemporalCase::ALL {
         let report = report(case);
         let text = table_temporal(&report);
-        assert!(text.contains(&report.title));
+        assert!(text.contains(report.title.as_str()));
         assert!(text.contains(&report.summary));
         for entry in &report.entries {
             for field in &entry.fields {

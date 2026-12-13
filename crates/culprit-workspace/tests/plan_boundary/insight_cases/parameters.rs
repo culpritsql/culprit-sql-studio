@@ -94,7 +94,7 @@ fn numerically_equal_native_integers_do_not_gain_a_different_input_access_bindin
     );
     assert!(!insight.detail.contains(&t!(
         "insight.parameter_context.access",
-        node = "0",
+        operator_id = "0",
         parameter = parameter_label_for_test()
     )));
     assert_eq!(insight.nodes, vec![plan.root.id]);
@@ -271,7 +271,7 @@ fn exact_parameterized_access_mismatch_is_observed_context_with_no_automatic_sta
     assert_eq!(insight.nodes, vec![plan.root.id]);
     assert!(insight.detail.contains(&t!(
         "insight.parameter_context.access",
-        node = "0",
+        operator_id = "0",
         parameter = parameter_label_for_test()
     )));
     assert!(insight.detail.contains(&t!("insight.relational_input.access_counts", estimated = "100", actual = "10K")));
@@ -358,7 +358,7 @@ fn healthy_unbound_ambiguous_parallel_or_incomplete_access_never_acquires_parame
             assert!(
                 !insight.detail.contains(&t!(
                     "insight.parameter_context.access",
-                    node = "0",
+                    operator_id = "0",
                     parameter = parameter_label_for_test()
                 )),
                 "{case}"

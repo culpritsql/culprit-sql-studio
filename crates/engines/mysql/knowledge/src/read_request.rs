@@ -1,6 +1,9 @@
 //! Native reads that can run under a source-issued safety profile.
 
-use crate::{blocking_capture::BlockingDetail, paged_capture::MysqlSnapshotKind, resource_discovery::InstanceRead};
+use crate::{
+    blocking_capture::BlockingDetail, paged_capture::MysqlSnapshotKind, reads::capture::paged::Recipe,
+    resource_discovery::InstanceRead,
+};
 use culprit_model::{Result, SharedResourceIdentity};
 use culprit_protocol::{
     CollectionBudget, LocalResourceReadScope,
@@ -14,23 +17,23 @@ pub enum ReadKind {
     MetadataLocks,
     DeadlockHistory,
     RuntimeDistributions,
-    NativeFailures,
     Jobs,
-    SessionMemory,
-    GroupReplication,
-    Galera,
-    ThreadPool,
+    Instance(InstanceRead),
     CurrentRequestWork,
-    Snapshot(MysqlSnapshotKind),
+    Snapshot(Recipe),
 }
 
 impl ReadKind {
+    pub fn is_settings(self) -> bool {
+        matches!(self, Self::Snapshot(Recipe::Settings))
+    }
+
     pub fn profile(self, id: &str) -> bool {
         matches!(
             (id, self),
             ("mysql.activity", Self::Activity)
                 | ("mysql.deadlock-history", Self::DeadlockHistory)
-                | ("mysql.settings", Self::Snapshot(MysqlSnapshotKind::Settings))
+                | ("mysql.settings", Self::Snapshot(Recipe::Settings))
                 | ("mysql.blocking", Self::Blocking)
                 | ("mysql.metadata-lock-context", Self::MetadataLocks)
                 | ("mysql.current-request-work", Self::CurrentRequestWork)
@@ -44,7 +47,22 @@ pub struct ReadDeclaration {
     pub purpose: culprit_protocol::RecipePurpose,
     pub kind: ReadKind,
     pub budget: CollectionBudget,
-    pub clamp: fn(&CollectionBudget) -> CollectionBudget,
+}
+
+impl ReadDeclaration {
+    pub fn capture_budget(&self, requested: &CollectionBudget) -> Result<CollectionBudget> {
+        let admitted = requested.intersection(&self.budget);
+        admitted.validate()?;
+        Ok(match self.kind {
+            ReadKind::Activity
+            | ReadKind::Blocking
+            | ReadKind::MetadataLocks
+            | ReadKind::DeadlockHistory
+            | ReadKind::CurrentRequestWork
+            | ReadKind::Jobs => self.kind.clamp(&admitted),
+            ReadKind::RuntimeDistributions | ReadKind::Instance(_) | ReadKind::Snapshot(_) => admitted,
+        })
+    }
 }
 
 /// One host-admitted acquisition. The host retains the original request and receipt for publication.

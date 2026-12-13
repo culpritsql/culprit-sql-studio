@@ -322,7 +322,7 @@ fn participant_views_bound_entries_and_retain_task_identity_without_raw_payloads
     data.put_native_fixture(culprit_core::NativeDetail::PageWaits(Box::new(PageWaitReport {
         source_state: Some(SourceState::Partial),
         source_reason: Some(culprit_model::i18n::ReportText::display_only("Native task visibility is partial.")),
-        title: "Page waits".into(),
+        title: culprit_model::message!("view.page_waits.title").into(),
         summary: "Distinct task waits on one request.".into(),
         recorded_incident: None,
         limitations: vec![ReportText::display_only("Task addresses do not establish an owner.")],
@@ -350,7 +350,7 @@ fn participant_views_bound_entries_and_retain_task_identity_without_raw_payloads
     data.put_native_fixture(culprit_core::NativeDetail::TaskSpace(Box::new(TaskSpaceReport {
         source_state: None,
         source_reason: Some(culprit_model::i18n::ReportText::display_only("Source completeness is unknown.")),
-        title: ReportText::display_only("Temporary activity"),
+        title: culprit_model::message!("view.task_space.title").into(),
         summary: ReportText::display_only("Native allocation classes remain separate."),
         limitations: vec![ReportText::display_only("No allocator or footprint established.")],
         entries: (0..PARTICIPANT_ENTRIES + 3)
@@ -424,7 +424,7 @@ fn empty_participant_views_preserve_unknown_partial_and_unavailable_coverage() {
         data.put_native_fixture(culprit_core::NativeDetail::PageWaits(Box::new(PageWaitReport {
             source_state: state,
             source_reason: Some(culprit_model::i18n::ReportText::display_only("Native scope qualification.")),
-            title: "Page waits".into(),
+            title: culprit_model::message!("view.page_waits.title").into(),
             summary: "No retained page rows.".into(),
             recorded_incident: None,
             limitations: vec![ReportText::display_only("Missing task visibility is not zero.")],
@@ -433,7 +433,7 @@ fn empty_participant_views_preserve_unknown_partial_and_unavailable_coverage() {
         data.put_native_fixture(culprit_core::NativeDetail::TaskSpace(Box::new(TaskSpaceReport {
             source_state: state,
             source_reason: Some(culprit_model::i18n::ReportText::display_only("Native counter qualification.")),
-            title: ReportText::display_only("Temporary activity"),
+            title: culprit_model::message!("view.task_space.title").into(),
             summary: ReportText::display_only("No retained task rows."),
             limitations: vec![ReportText::display_only("Unknown counters are not zero.")],
             entries: vec![],
@@ -548,7 +548,7 @@ fn compilation_report_data(entries: usize) -> Report {
         comparison: None,
         source_state: None,
         source_reason: Some(culprit_model::i18n::ReportText::display_only("native visibility was not qualified")),
-        title: t!("view.compilation.title"),
+        title: culprit_model::message!("view.compilation.title").into(),
         summary: t!("view.compilation.summary.entries", n = entries, count = entries.to_string()),
         limitations: vec![
             culprit_model::message!("view.compilation.limit.source_unknown").into(),
@@ -799,7 +799,7 @@ fn cleanup_output_bounds_entries_and_tied_boundary_references_without_repeating_
             state: SourceState::Partial,
             reason: Some(culprit_model::LocalizedText::raw("Native visibility remains partial.")),
         }],
-        title: t!("view.cleanup.title"),
+        title: culprit_model::message!("view.cleanup.title").into(),
         summary: t!("view.cleanup.summary.entries", n = entries.len(), count = entries.len().to_string()),
         limitations: vec![
             culprit_model::message!("view.cleanup.limit.ownership").into(),
@@ -908,7 +908,7 @@ fn compact_cleanup_preserves_empty_partial_and_unavailable_source_qualifications
                 state,
                 reason: Some(culprit_model::LocalizedText::raw("Native source qualification.")),
             }],
-            title: t!("view.cleanup.title"),
+            title: culprit_model::message!("view.cleanup.title").into(),
             summary: t!("view.cleanup.summary.empty"),
             limitations: vec![culprit_model::message!("view.cleanup.limit.point").into()],
             boundaries: vec![],
@@ -1239,7 +1239,7 @@ fn redacted_waits_wire_masks_identities_and_withholds_free_text_while_keeping_me
     data.put_native_fixture(culprit_core::NativeDetail::PageWaits(Box::new(PageWaitReport {
         source_state: Some(SourceState::Partial),
         source_reason: Some(culprit_model::i18n::ReportText::display_only("CANARY_PAGE_SOURCE_REASON")),
-        title: "Page waits".into(),
+        title: culprit_model::message!("view.page_waits.title").into(),
         summary: "Distinct task waits.".into(),
         recorded_incident: None,
         limitations: vec![],
@@ -1262,7 +1262,7 @@ fn redacted_waits_wire_masks_identities_and_withholds_free_text_while_keeping_me
     data.put_native_fixture(culprit_core::NativeDetail::TaskSpace(Box::new(TaskSpaceReport {
         source_state: Some(SourceState::Partial),
         source_reason: Some(culprit_model::i18n::ReportText::display_only("CANARY_TASK_SOURCE_REASON")),
-        title: ReportText::display_only("Temporary activity"),
+        title: culprit_model::message!("view.task_space.title").into(),
         summary: ReportText::display_only("Native allocation."),
         limitations: vec![],
         entries: vec![TaskSpaceExplanation {
@@ -1291,7 +1291,7 @@ fn redacted_waits_wire_masks_identities_and_withholds_free_text_while_keeping_me
             state: SourceState::Partial,
             reason: Some(culprit_model::LocalizedText::raw("CANARY_CLEANUP_RAW_REASON")),
         }],
-        title: t!("view.cleanup.title"),
+        title: culprit_model::message!("view.cleanup.title").into(),
         summary: t!("view.cleanup.summary.entries", n = 1, count = "1"),
         limitations: vec![culprit_model::message!("view.cleanup.limit.ownership").into()],
         boundaries: vec![CleanupBoundary {

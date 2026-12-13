@@ -2,8 +2,9 @@
 //! reports, plans and comparisons, and check whether fixes worked.
 
 use crate::plan_io;
+use culprit_core::compare_reports;
 use culprit_core::engines::PlanView;
-use culprit_core::{Verification, compare_reports};
+use culprit_model::reports::verification::Verification;
 use culprit_model::{
     error::{Error, Result},
     snapshot_options::SnapshotOptions,

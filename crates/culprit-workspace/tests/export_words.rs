@@ -8,7 +8,8 @@
 
 use std::path::{Path, PathBuf};
 
-use culprit_core::{Report, VerifyStatus, compare_reports};
+use culprit_core::{Report, compare_reports};
+use culprit_model::reports::verification::{VerifiedFinding, VerifyStatus};
 use culprit_workspace::export::{self, ExportNote, ExportOptions};
 
 use crate::plan_samples::captured;
@@ -504,7 +505,7 @@ fn verification_markdown_says_what_it_said() {
         added.title = "A new finding".into();
         after.findings.push(added);
         let mut v = compare_reports(&before, &after, &[]);
-        v.findings.push(culprit_core::VerifiedFinding {
+        v.findings.push(VerifiedFinding {
             id: "no-such:id".into(),
             title: "Something unknown".into(),
             status: VerifyStatus::Unknown,

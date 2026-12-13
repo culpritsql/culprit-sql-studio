@@ -5332,7 +5332,7 @@ class SemanticBoundaryTests(unittest.TestCase):
                         BOUNDARIES.verify_dataset_owners(root)
             write_provider(register)
             BOUNDARIES.verify_dataset_owners(root)
-            write_provider('Registration::baseline("yugabyte.retained-plans", Acquisition::Snapshot(Recipe::Recorded))')
+            write_provider('Registration::baseline("yugabyte.retained-plans", ReadKind::Snapshot(Recipe::Recorded))')
             BOUNDARIES.verify_dataset_owners(root)
 
     def test_workspace_recipe_must_be_installed_and_call_a_real_native_reader(self):
@@ -5388,9 +5388,9 @@ class SemanticBoundaryTests(unittest.TestCase):
             bind = "prepare_mysql_capture(request, &declared_reads()); self.0.open_capture(selection, budget);"
             reader = ("pub fn open_capture() { match selection { CaptureSelection::Jobs => jobs(), "
                       "CaptureSelection::Paged(kind) => paged(kind), } }")
-            reads = ('Registration::investigation("mysql.jobs", Acquisition::Jobs), '
+            reads = ('Registration::investigation("mysql.jobs", ReadKind::Jobs), '
                      'Registration::investigation("mysql.check-constraints", '
-                     'Acquisition::Snapshot(Recipe::Catalog(Kind::Checks)))')
+                     'ReadKind::Snapshot(Recipe::Catalog(Kind::Checks)))')
             for entry, adapter, native, registrations in (
                 ("unused()", bind, reader, reads),
                 (install, "unused()", reader, reads),
@@ -5491,7 +5491,25 @@ class SemanticBoundaryTests(unittest.TestCase):
         driver = "crates/engines/mysql/provider/src/telemetry/mod.rs"
         recipes = "crates/engines/mysql/knowledge/src/reads/capture/recipes.rs"
         self.assert_installed_dataset("mysql", "NativeFailures", (
-            (recipes, "Acquisition::NativeFailures", "Acquisition::Unused"),
+            (recipes, "ReadKind::Instance(InstanceRead::NativeFailures)", "ReadKind::Instance(InstanceRead::ThreadPool)"),
+            (recipes, "kind: self.acquisition,", "kind: ReadKind::Jobs,"),
+            ("crates/culprit-core/src/read_adapter/mysql.rs",
+             "InstanceRead::NativeFailures => SnapshotDataset::NativeFailures",
+             "InstanceRead::NativeFailures => SnapshotDataset::Operational"),
+            ("crates/culprit-core/src/read_adapter/mysql.rs",
+             "CaptureSelection::Instance { identity: resource, read }",
+             "CaptureSelection::Instance { identity: resource, read: InstanceRead::ThreadPool }"),
+            ("crates/culprit-core/src/read_adapter/mysql.rs",
+             "Instance(read) => snapshot(mysql_instance_dataset(read))",
+             "Instance(read) => snapshot(SnapshotDataset::Operational)"),
+            ("crates/culprit-core/src/read_adapter/mysql.rs",
+             "TelemetryCollection::Snapshot(mysql_instance_dataset(read))",
+             "TelemetryCollection::Snapshot(SnapshotDataset::Operational)"),
+            ("crates/engines/mysql/provider/src/telemetry/mod.rs",
+             "instance::source(connector, identity, read, budget)",
+             "instance::source(connector, identity, InstanceRead::ThreadPool, budget)"),
+            ("crates/engines/mysql/provider/src/telemetry/instance.rs",
+             "open::<NativeFailures>", "open::<ThreadPool>"),
             (recipes, "REGISTRATIONS.iter().map(Registration::declaration)", "UNUSED.iter().map(Registration::declaration)"),
             (driver, "recipes::read_declarations()", "recipes::other()"),
             ("crates/engines/mysql/provider/src/telemetry/instance.rs",

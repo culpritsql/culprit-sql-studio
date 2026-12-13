@@ -451,7 +451,7 @@ impl<'a> LookupWork<'a> {
                 parameter = parameter_label(self.parameter),
                 estimated = format::plan_rows(self.estimated),
                 actual = format::plan_rows(self.actual),
-                node = MessageValue::Digits(self.lookup.id.to_string()),
+                operator_id = MessageValue::Digits(self.lookup.id.to_string()),
                 executions = MessageValue::Count(self.executions),
                 reads = MessageValue::Count(self.logical_reads)
             ),

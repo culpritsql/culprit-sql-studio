@@ -2,8 +2,8 @@ use super::{
     ActivitySessionContext, ActivityWait, ExecutionGrantObservation, MemoryParticipantsReport, RequestMemoryEvidence,
     SourceState, associated, context, coverage, explain_read, observation, t,
 };
-use crate::MemoryParticipantExplanation;
-use crate::MemoryParticipantMechanism;
+use culprit_model::reports::memory_participants::MemoryParticipantExplanation;
+use culprit_model::reports::memory_participants::MemoryParticipantMechanism;
 use culprit_model::{
     identity::{NativeIdentity, SessionLifecycle},
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},

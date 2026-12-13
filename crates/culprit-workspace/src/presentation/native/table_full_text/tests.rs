@@ -33,7 +33,7 @@ fn canonical_full_text_states_remain_informational_and_native_null_is_not_false(
     for case in TableFullTextCase::ALL {
         let report = report(case);
         let output = table_full_text(&report);
-        assert!(output.contains(&report.title));
+        assert!(output.contains(report.title.as_str()));
         for entry in &report.entries {
             assert!(output.contains(&entry.summary));
             assert!(output.contains(&entry.qualification));

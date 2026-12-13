@@ -107,7 +107,7 @@ async fn canonical_lightweight_output_reaches_same_gold_with_native_caller_and_r
     assert_eq!(incident.attribution_status, DerivedAttributionStatus::CandidatesOnly);
     assert!(incident.mechanism.as_ref().unwrap().contains(&t!(
         "view.execution_profile.input.output_so_far",
-        node = "0",
+        operator_id = "0",
         rows = "512",
         estimate = "1"
     )));
@@ -130,7 +130,7 @@ async fn partial_unknown_kind_and_foreign_profile_do_not_fill_missing_gold_execu
         let result = project(&[&history, &basis, &work, &profile], vec![]).unwrap();
         result.validate().unwrap();
         assert!(result.incidents[0].culprit_queries.is_empty());
-        let words = t!("view.execution_profile.input.output_so_far", node = "0", rows = "512", estimate = "1");
+        let words = t!("view.execution_profile.input.output_so_far", operator_id = "0", rows = "512", estimate = "1");
         assert_eq!(
             result.incidents[0].mechanism.as_deref().unwrap_or("").contains(&words),
             matches!(case, Case::LightweightUnknownKind)

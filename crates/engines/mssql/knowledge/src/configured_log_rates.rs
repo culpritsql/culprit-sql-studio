@@ -5,6 +5,9 @@ use culprit_model::{Error, Metric, Result, SourceState, format, locate_error, t}
 
 pub use culprit_mssql_portable::reports::capacity::{ConfiguredLogRateEntry, ConfiguredLogRateScope};
 
+pub const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> =
+    culprit_model::catalog_key!("view.configured_log_rates.title");
+
 pub type ConfiguredLogRateReport =
     culprit_mssql_portable::reports::capacity::ConfiguredLogRateReport<culprit_protocol::NativeReadContext>;
 
@@ -49,7 +52,7 @@ pub fn explain(read: &ConfiguredLogRateRead, read_complete: bool) -> Result<Conf
         observed_rows: u32::from(point.is_some()),
         observed_at: point.and_then(|point| point.observed_at.clone()),
         workload_group_id: point.and_then(|point| point.workload_group_id.clone()),
-        title: t!("view.configured_log_rates.title"),
+        title: culprit_model::i18n::ReportText::title(REPORT_TITLE),
         summary: if point.is_some() {
             t!("view.configured_log_rates.summary.observed")
         } else {

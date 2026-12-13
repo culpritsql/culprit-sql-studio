@@ -16,6 +16,9 @@ use crate::query_store::statement_report::{
     QueryStoreStatementExplanation, StatementEvidence,
 };
 
+pub const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> =
+    culprit_model::catalog_key!("view.page_server_reads.title");
+
 pub const MAX_RETAINED_ROWS: usize = 100_000;
 pub const MAX_DETAIL_ENTRIES: usize = 256;
 
@@ -52,7 +55,7 @@ pub struct PageServerReadReportData<Ref> {
     pub presentation_limited: bool,
     pub source_state: Option<SourceState>,
     pub source_reason: Option<culprit_model::i18n::ReportText>,
-    pub title: String,
+    pub title: culprit_model::i18n::ReportText,
     pub summary: String,
     pub limitations: Vec<String>,
     pub entries: Vec<PageServerReadEntryData<Ref>>,
@@ -222,7 +225,7 @@ pub fn render_archive<Ref>(input: ArchiveRenderInput<'_, Ref>) -> Result<PageSer
         presentation_limited,
         source_state: Some(state),
         source_reason: None,
-        title: t!("view.page_server_reads.title"),
+        title: culprit_model::i18n::ReportText::title(REPORT_TITLE),
         summary: t!(
             "view.page_server_reads.summary.archive",
             observed = format::digits(observed_rows.to_string()),
@@ -327,7 +330,7 @@ pub fn explain_workload_plans<'a, Ref>(
         presentation_limited,
         source_state: source.map(|source| source.state),
         source_reason: source.and_then(SourceOutcome::report_reason),
-        title: t!("view.page_server_reads.title"),
+        title: culprit_model::i18n::ReportText::title(REPORT_TITLE),
         summary: t!("view.page_server_reads.summary.plans", observed = format::digits(observed_rows.to_string())),
         limitations,
         entries,

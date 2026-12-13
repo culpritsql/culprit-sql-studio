@@ -15,7 +15,7 @@ pub struct TableMemoryReport<NativeContext> {
     pub read_complete: bool,
     pub native_rows: Option<u32>,
     pub observed_rows: u32,
-    pub title: String,
+    pub title: culprit_model::i18n::ReportText,
     pub summary: String,
     pub metrics: Vec<Metric>,
     pub limitations: Vec<String>,

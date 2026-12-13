@@ -50,7 +50,7 @@ pub struct MemoryClerkReport<ObservationContext> {
     pub observed_rows: u32,
     pub presented_rows: u32,
     pub entries_limited: bool,
-    pub title: String,
+    pub title: culprit_model::i18n::ReportText,
     pub summary: String,
     pub limitations: Vec<String>,
     pub entries: Vec<MemoryClerkEntry>,
@@ -95,7 +95,7 @@ pub struct TempdbMetadataMemoryReport<ObservationContext> {
     /// Source rows include the independent native feature point; they are not consumer totals.
     pub native_rows: u32,
     pub observed_rows: u32,
-    pub title: String,
+    pub title: culprit_model::i18n::ReportText,
     pub summary: String,
     pub limitations: Vec<String>,
     pub entries: Vec<TempdbMetadataMemoryEntry>,

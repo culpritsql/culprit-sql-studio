@@ -14,6 +14,9 @@ use super::{
 
 pub use culprit_mssql_portable::reports::memory::TempdbMetadataMemoryEntry;
 
+pub const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> =
+    culprit_model::catalog_key!("view.tempdb_metadata_memory.title");
+
 pub type TempdbMetadataMemoryReport =
     culprit_mssql_portable::reports::memory::TempdbMetadataMemoryReport<culprit_protocol::ObservationReadContext>;
 
@@ -112,7 +115,7 @@ pub fn explain_samples(
             .map(str::to_owned),
         native_rows: coverage.records,
         observed_rows: samples.len().try_into().map_err(|_| locate_error!(invalid()))?,
-        title: t!("view.tempdb_metadata_memory.title"),
+        title: culprit_model::i18n::ReportText::title(REPORT_TITLE),
         summary: if metadata_enabled == Some(false) {
             t!("view.tempdb_metadata_memory.summary.disabled")
         } else if entries.is_empty() {

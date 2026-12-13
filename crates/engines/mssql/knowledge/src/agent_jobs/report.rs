@@ -103,7 +103,7 @@ pub fn present_report(
         message!("view.mssql_agent_jobs.summary.rows", count = MessageValue::Digits(observed_rows.to_string()))
     };
     AgentReportPresentation {
-        title: message!("view.mssql_agent_jobs.title").into(),
+        title: ReportText::title(super::JOBS_SECTION.title()),
         summary: summary.into(),
         limitations: limitations.into_iter().map(ReportText::from).collect(),
     }

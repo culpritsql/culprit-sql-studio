@@ -120,7 +120,7 @@ pub(crate) async fn prepare_editor_sql(
 pub(crate) async fn prepare_captured_query(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    engine: culprit_core::EngineId,
+    engine: culprit_model::EngineId,
     text: String,
     parameters: Option<String>,
     compiled: Option<String>,

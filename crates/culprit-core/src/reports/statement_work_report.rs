@@ -16,7 +16,7 @@ pub struct StatementWorkReport {
     pub context: Option<Box<culprit_protocol::NativeReadContext>>,
     pub source_state: Option<SourceState>,
     pub source_reason: Option<culprit_model::i18n::ReportText>,
-    pub title: String,
+    pub title: culprit_model::i18n::ReportText,
     pub summary: String,
     pub limitations: Vec<String>,
     pub entries: Vec<StatementWorkEntry>,

@@ -26,6 +26,8 @@ use leaf_position::LeafPosition;
 
 pub use culprit_mssql_portable::reports::page_waits::{PageWaitBlockingIssue, PageWaitTaskReference};
 
+pub const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> = culprit_model::catalog_key!("view.page_waits.title");
+
 pub type PageWaitActivityReference =
     culprit_mssql_portable::reports::page_waits::PageWaitActivityReference<culprit_protocol::DiagnosticEvidenceRef>;
 
@@ -145,7 +147,7 @@ pub fn explain_observations<Request: PageWaitRequest, State>(
     Ok(PageWaitReport {
         source_state: source.map(|source| source.state),
         source_reason: source.and_then(SourceOutcome::report_reason),
-        title: t!("view.page_waits.title"),
+        title: ReportText::title(REPORT_TITLE),
         summary: if observations.is_empty() {
             t!("view.page_waits.summary.empty")
         } else {
