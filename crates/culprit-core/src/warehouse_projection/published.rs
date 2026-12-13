@@ -1,25 +1,11 @@
 //! Bind retained native findings and publisher output to the portable archive reader.
 use crate::{DerivedChange, DerivedFinding, WindowPublishedAnalysis, WindowPublishedChange, WindowPublishedFinding};
-use culprit_evidence::reader_contract::archive::{
-    AnalysisContext, ArchivedFinding, PublishedAnswers, WindowArtifactChoice,
-};
-use culprit_model::{EngineId, Result, Severity};
+use culprit_evidence::reader_contract::archive::{AnalysisContext, PublishedAnswers, WindowArtifactChoice};
+use culprit_model::{EngineId, Result};
 use culprit_protocol::{
-    DiagnosticCaptureRef, DiagnosticEvidenceRef, PublishedResourceWindow, WindowNativeClock, WindowPublishedRules,
-    WindowRowPlacement, derived_diagnosis::DerivedDiagnosisDescription,
+    DiagnosticCaptureRef, PublishedResourceWindow, WindowNativeClock, WindowPublishedRules, WindowRowPlacement,
+    derived_diagnosis::DerivedDiagnosisDescription,
 };
-
-impl ArchivedFinding for DerivedFinding {
-    fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
-        self.referenced_evidence()
-    }
-    fn actionable(&self) -> bool {
-        !self.finding.inactive && self.finding.actionability.is_actionable()
-    }
-    fn high_severity(&self) -> bool {
-        self.finding.severity == Severity::High
-    }
-}
 
 impl PublishedAnswers for WindowPublishedAnalysis {
     type Finding = DerivedFinding;

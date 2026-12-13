@@ -1,5 +1,6 @@
-import type { DerivedFinding } from "../gen/DerivedFinding";
 import type { WarehouseWindowReport } from "../gen/WarehouseWindowReport";
+
+type DerivedFinding = WarehouseWindowReport["published"][number]["findings"][number]["finding"];
 
 export type ArchivedQueryRegression = {
   queryId: string;

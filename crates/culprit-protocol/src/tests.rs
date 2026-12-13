@@ -662,6 +662,7 @@ fn export_protocol_declarations() {
     derived_diagnosis::DerivedChangeEvaluation::export(&config).unwrap();
     derived_diagnosis::DerivedChange::<()>::export(&config).unwrap();
     derived_diagnosis::DerivedCaller::<()>::export(&config).unwrap();
+    derived_diagnosis::DerivedFinding::<()>::export(&config).unwrap();
     derived_diagnosis::DerivedIncident::<(), ()>::export(&config).unwrap();
     derived_diagnosis::DerivedQueryIdentity::<()>::export(&config).unwrap();
     derived_diagnosis::DerivedIncidentQuery::<(), ()>::export(&config).unwrap();

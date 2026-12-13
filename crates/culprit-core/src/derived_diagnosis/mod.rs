@@ -12,12 +12,23 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
 mod records;
-mod redaction;
-mod validation;
-use culprit_model::derived_diagnosis::valid_derived_label as label;
 use culprit_mssql::plan_cache::runtime::CachedStatementContext;
 use culprit_protocol::derived_diagnosis as contract;
-pub use records::{DerivedDiagnosis, DerivedFinding};
+pub use records::DerivedDiagnosis;
+
+pub type DerivedFinding = contract::DerivedFinding<Finding>;
+
+impl contract::RecordedFinding for Finding {
+    type Facts = crate::FindingFacts;
+
+    fn advice_fragments(engine: &str) -> Option<culprit_model::AdviceFragmentSet> {
+        crate::engines::advice_fragments_for_read(engine)
+    }
+
+    fn redact_for_profile(&self, profile: &culprit_model::Profile) -> Result<Self> {
+        crate::redact::redact_finding_for_profile(self, profile)
+    }
+}
 
 /// Native session data and statement handles are the only host-specific query fields.
 pub type DerivedCaller = contract::DerivedCaller<SessionNativeContext>;
