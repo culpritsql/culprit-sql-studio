@@ -251,6 +251,7 @@ pub(super) async fn read_indexes<R: NativeRead>(reader: &mut R, layout: &Layout)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::read::SqlServerSession;
     use crate::{
         activity::page_targets::tests::boxed_context,
         index_operations::tests::{layout_row, row},

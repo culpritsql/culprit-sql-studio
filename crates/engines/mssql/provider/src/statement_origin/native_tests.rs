@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     conn::Pool,
-    read::{Parameter, ReadError, ReadSession},
+    read::{Parameter, ReadError, ReadSession, integer},
     test_support::config,
 };
 use culprit_protocol::CollectionBudget;

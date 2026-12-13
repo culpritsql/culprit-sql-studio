@@ -1,5 +1,7 @@
 //! Native declaration/binding qualification is confined to a nonce-named disposable loopback database.
 use super::*;
+#[cfg(test)]
+use crate::read::SqlServerSession;
 use crate::{
     cached_definitions,
     conn::{MsClient, Pool, SessionKind},
@@ -201,7 +203,7 @@ struct AlterAfterPayload {
 }
 #[cfg(test)]
 #[async_trait::async_trait]
-impl crate::read::SqlServerSession for AlterAfterPayload {
+impl SqlServerSession for AlterAfterPayload {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         crate::conn::standalone_owner()
     }

@@ -124,6 +124,7 @@ fn min_iso(a: &str, b: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::read::SqlServerSession;
     use crate::{
         query_store::{Reader, replicas::tests::row as replica, window_sql::tests::layout_row},
         resources::test_support::{FakeRead, replace},
