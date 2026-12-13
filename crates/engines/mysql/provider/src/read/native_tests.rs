@@ -106,7 +106,7 @@ async fn catalog_resolves_the_selected_schema_and_measures_only_its_table_and_pa
     let catalog_name = if mode == 1 { database.to_ascii_lowercase() } else { database.clone() };
     let physical_schema = if mode == 0 { database } else { database.to_ascii_lowercase() };
     assert_eq!(probe.database, catalog_name);
-    let native = crate::native::metadata::connection_context(&mut connection, &route).await.unwrap();
+    let native = crate::native::metadata::connection_context(&mut connection, route.target()).await.unwrap();
     assert_eq!(native.database_name, probe.database);
 
     let snapshot = catalog_scan(&spec).await;

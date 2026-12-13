@@ -319,7 +319,7 @@ pub async fn buffered(
     let connector = Arc::new(Connector::new(specification)?);
     let mut reader = ReadSession::new(connector.clone(), budget.clone(), Scope::Server);
     let result = {
-        let work = Box::pin(native::scheduled_events::capture(&mut reader, &connector, &budget));
+        let work = Box::pin(native::scheduled_events::capture(&mut reader, connector.target(), &budget));
         tokio::pin!(work);
         tokio::select! {
             biased;
