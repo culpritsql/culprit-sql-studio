@@ -46,6 +46,7 @@ pub(super) trait CaptureEnvelope {
     ) -> bool;
     fn request_work_entry(
         &self,
+        context: &culprit_protocol::NativeReadContext,
     ) -> culprit_model::error::Result<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry>;
 }
 
@@ -142,25 +143,20 @@ impl CaptureEnvelope for ClickhouseFact {
 
     fn request_work_entry(
         &self,
+        context: &culprit_protocol::NativeReadContext,
     ) -> culprit_model::error::Result<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry>
     {
-        let ClickhouseFact::CurrentRequestWork(point) = self else {
-            return Err(culprit_model::locate_error!(culprit_model::error::Error::invalid(culprit_model::t!(
+        let ClickhouseFact::CurrentRequestWork(row) = self else {
+            return Err(culprit_model::locate_error!(culprit_model::Error::invalid(culprit_model::t!(
                 "view.current_request_work.invalid"
             ))));
         };
-        let words = culprit_clickhouse_knowledge::health::word_request_work(point)?;
-        Ok(crate::analysis::current_request_work::build_entry(
-            words.observation_key,
-            point.observed_at.clone(),
-            point.actor.clone(),
-            point.database.clone(),
-            point.scope.into(),
-            point.statement_identity.clone(),
-            point.statement.clone(),
-            words.title,
-            words.details,
-        ))
+        culprit_checks::views::current_request_work::entry(
+            context,
+            row.as_ref(),
+            row.key()?,
+            culprit_clickhouse_knowledge::health::word_request_work(row),
+        )
     }
 }
 

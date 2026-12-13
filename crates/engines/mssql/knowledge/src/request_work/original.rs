@@ -176,6 +176,8 @@ impl RequestWorkEvidence for MssqlCurrentRequestWorkObservation {
 
     fn point_in(&self, context: &NativeReadContext) -> Option<RequestWorkPoint<'_>> {
         (self.is_valid() && self.work.fits_context(context)).then_some(RequestWorkPoint {
+            scope: self.scope,
+            statement: &self.statement,
             database: &self.database,
             actor: &self.actor,
             statement_identity: &self.statement_identity,

@@ -158,15 +158,8 @@ fn dashboard_replication<'a>(
     DashboardTile { status, headline, detail: outcome.and_then(|item| item.reason.as_ref()).map(ToString::to_string) }
 }
 
-pub struct RequestWorkWords {
-    pub observation_key: String,
-    pub title: Option<String>,
-    pub details: RequestWorkDetails,
-}
-
-pub fn word_request_work(row: &CurrentRequestWork) -> culprit_model::Result<RequestWorkWords> {
+pub fn word_request_work(row: &CurrentRequestWork) -> RequestWorkDetails {
     use culprit_model::catalog_key;
-    let observation_key = row.key()?;
     let work = &row.work;
     let metrics = [
         (catalog_key!("view.current_request_work.clickhouse.memory"), work.memory_bytes),
@@ -180,18 +173,15 @@ pub fn word_request_work(row: &CurrentRequestWork) -> culprit_model::Result<Requ
     .into_iter()
     .filter_map(|(key, value)| value.map(|value| Metric::said_text(key, format::digits(value.get().to_string()))))
     .collect();
-    Ok(RequestWorkWords {
-        observation_key,
+    RequestWorkDetails {
         title: row
             .actor
             .request
             .as_ref()
             .map(|request| t!("view.current_request_work.clickhouse.query", request = &request.id)),
-        details: RequestWorkDetails {
-            explanation: ReportText::from(message!("view.current_request_work.clickhouse.observed")),
-            metrics,
-            investigation: ReportText::from(message!("view.current_request_work.clickhouse.investigate")),
-            verify: ReportText::from(message!("view.current_request_work.clickhouse.verify")),
-        },
-    })
+        explanation: ReportText::from(message!("view.current_request_work.clickhouse.observed")),
+        metrics,
+        investigation: ReportText::from(message!("view.current_request_work.clickhouse.investigate")),
+        verify: ReportText::from(message!("view.current_request_work.clickhouse.verify")),
+    }
 }

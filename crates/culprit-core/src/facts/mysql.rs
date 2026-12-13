@@ -74,6 +74,7 @@ pub(super) trait MysqlRecords: Sized {
     -> Option<crate::analysis::views::native_failures::NativeFailureDescriptor<'_>>;
     fn request_work_entry(
         &self,
+        context: &culprit_protocol::NativeReadContext,
     ) -> culprit_model::Result<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry>;
     fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)>;
     fn failure_context(&self) -> Option<(u32, DefinitionPayload, Option<ActivityClient>)>;
@@ -279,24 +280,19 @@ impl MysqlRecords for MysqlFact {
 
     fn request_work_entry(
         &self,
+        context: &culprit_protocol::NativeReadContext,
     ) -> culprit_model::Result<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry> {
-        use crate::analysis::current_request_work::build_entry;
-        use culprit_model::{Error, locate_error, t};
-        use culprit_mysql_knowledge::request_work as statement_event;
         let Self::CurrentRequestWork(row) = self else {
-            return Err(locate_error!(Error::invalid(t!("view.current_request_work.invalid"))));
+            return Err(culprit_model::locate_error!(culprit_model::Error::invalid(culprit_model::t!(
+                "view.current_request_work.invalid"
+            ))));
         };
-        Ok(build_entry(
+        culprit_checks::views::current_request_work::entry(
+            context,
+            row.as_ref(),
             row.key()?,
-            row.observed_at.clone(),
-            row.actor.clone(),
-            row.database.clone(),
-            row.scope,
-            row.statement_identity.clone(),
-            row.statement.clone(),
-            None,
-            statement_event::details(&row.work),
-        ))
+            culprit_mysql_knowledge::request_work::details(&row.work),
+        )
     }
 
     fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)> {
