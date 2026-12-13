@@ -3,6 +3,7 @@ use crate::SnapshotDraft as Snapshot;
 use crate::analysis::cleanup::{self, CleanupEvidence};
 use culprit_checks::views::cleanup as portable;
 use culprit_model::{SourceOutcome, cleanup_report::CleanupReport};
+use culprit_mssql::operations::reads::cleanup::CleanupFamily;
 use culprit_postgres_knowledge::{cleanup_view, retention::RetentionSnapshot};
 use std::collections::BTreeSet;
 
@@ -57,7 +58,7 @@ fn selected_sources(snapshot: &Snapshot, population: Option<&RetentionSnapshot>)
         .filter(|source| {
             names.contains(source.source.as_str())
                 || cleanup_view::is_cleanup_source(&source.source)
-                || source.source == crate::source_id::PERSISTENT_VERSION_STORE
+                || CleanupFamily::declared(&source.source).is_some_and(CleanupFamily::explains_cleanup)
         })
         .cloned()
         .collect::<Vec<_>>();

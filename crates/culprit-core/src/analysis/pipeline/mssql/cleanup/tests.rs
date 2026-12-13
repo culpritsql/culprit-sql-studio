@@ -224,6 +224,31 @@ fn semantic_empty_native_horizon_and_failed_canonical_sources_keep_their_origina
 }
 
 #[test]
+fn native_cleanup_replay_binds_each_declared_source_to_its_own_type() {
+    for mut read in [persistent(), horizon(false)] {
+        let declared = read.source.clone();
+        let other = if declared == source_id::PERSISTENT_VERSION_STORE {
+            source_id::OPEN_TRANSACTIONS
+        } else {
+            source_id::PERSISTENT_VERSION_STORE
+        };
+        for name in [declared.as_str(), other, source_id::VERSION_STORE, "embedded.cleanup-source"] {
+            read.source = name.into();
+            read.observations[0].source = name.into();
+            let point = &read.observations[0];
+            assert!(point.is_valid(), "the original is a structurally valid operational sample");
+            let accepted = name == declared || name == "embedded.cleanup-source";
+            assert_eq!(read.is_valid(), accepted, "{name} carrying {declared}");
+            let report = cleanup::explain(
+                CleanupEvidence { retention: None, native: &[point] },
+                &[outcome(name, SourceState::Collected)],
+            );
+            assert_eq!(report.is_ok(), accepted, "{name} carrying {declared}");
+        }
+    }
+}
+
+#[test]
 fn invalid_native_wrappers_withhold_only_their_explanation_and_preserve_raw_facts() {
     for defect in ["clock", "duplicate-key", "foreign-source", "column-unavailable"] {
         let mut snapshot = snapshot();
