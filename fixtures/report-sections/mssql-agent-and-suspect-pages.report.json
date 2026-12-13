@@ -89,7 +89,12 @@
       "header": {
         "id": "suspect_pages",
         "title": {
-          "text": "Retained page-error history"
+          "text": "Retained page-error history",
+          "source": {
+            "kind": "catalog",
+            "key": "view.suspect_pages.title",
+            "arguments": {}
+          }
         },
         "provenance": {
           "engine": "mssql",
@@ -170,7 +175,12 @@
       "header": {
         "id": "jobs",
         "title": {
-          "text": "Recorded SQL Server Agent jobs"
+          "text": "Recorded SQL Server Agent jobs",
+          "source": {
+            "kind": "catalog",
+            "key": "view.mssql_agent_jobs.title",
+            "arguments": {}
+          }
         },
         "provenance": {
           "engine": "mssql",

@@ -1,6 +1,7 @@
 //! Supplemental scan signal queries and decoders: digest errors, file I/O latency, unencrypted sessions,
 //! column histograms, table triggers/partitions, and permission hint SQL.
 
+use culprit_model::catalog::options;
 use std::collections::HashMap;
 
 use culprit_model::{
@@ -196,7 +197,7 @@ pub fn attach_table_triggers(rows: &[impl ScanRow], tables: &mut [TableStat]) {
         if !name.is_empty()
             && let Some(t) = tables.iter_mut().find(|t| t.name.eq_ignore_ascii_case(&table))
         {
-            t.storage.get_or_insert_with(TableStorage::default).options.push(format!("trigger={name}:{code}"));
+            t.storage.get_or_insert_with(TableStorage::default).options.push(options::trigger(&name, code));
         }
     }
 }
@@ -213,7 +214,7 @@ pub fn attach_table_partitions(rows: &[impl ScanRow], tables: &mut [TableStat]) 
             t.storage
                 .get_or_insert_with(TableStorage::default)
                 .options
-                .push(format!("partition_bound=VALUES LESS THAN ({bound}):{part}"));
+                .push(options::partition_bound(format_args!("VALUES LESS THAN ({bound}):{part}")));
         }
     }
 }

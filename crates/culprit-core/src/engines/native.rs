@@ -139,9 +139,9 @@ pub trait NativeEngineSpec: Send + Sync {
         Default::default()
     }
 
-    /// Headerless settings require an explicit owner. Current captures use the
-    /// acquisition's native format or a declared read before considering this path.
-    fn legacy_setting_projection(&self) -> Option<super::LegacySettingProjection> {
+    /// Plain snapshots require an explicit native converter. An acquisition's
+    /// settings format or a declared read takes precedence when present.
+    fn plain_setting_projection(&self) -> Option<super::PlainSettingProjection> {
         None
     }
 

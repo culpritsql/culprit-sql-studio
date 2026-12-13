@@ -267,7 +267,7 @@ pub(super) fn settings_rows(
     partial: bool,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let rows = vec![TelemetryRecord::Setting(SettingObservation {
-        source: culprit_model::coverage::sources::SETTINGS.into(),
+        source: culprit_core::source_id::SCOPED_SETTINGS.into(),
         namespace: "sys.database_scoped_configurations".into(),
         name: "MAXDOP".into(),
         scope: MeasurementScope::Database,
@@ -284,7 +284,7 @@ pub(super) fn settings_rows(
         default_source: SettingDefaultSource::Unknown,
     })];
     (
-        source(primary, SnapshotDataset::Settings, culprit_model::coverage::sources::SETTINGS, at, rows.len(), partial),
+        source(primary, SnapshotDataset::Settings, culprit_core::source_id::SCOPED_SETTINGS, at, rows.len(), partial),
         rows,
     )
 }
