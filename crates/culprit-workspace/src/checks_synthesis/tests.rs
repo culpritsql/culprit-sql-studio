@@ -381,8 +381,7 @@ async fn the_workspace_synthesis_adapter_admits_before_running_checks_and_preser
         fn prepare_in_roster(
             &self,
             _: &mut SnapshotDraft,
-            _: culprit_model::engine_access::EngineAccess,
-            _: &culprit_model::Roster,
+            _: culprit_core::analysis::PrepareContext<'_>,
         ) -> culprit_model::error::Result<()> {
             panic!("the Workspace adapter analyzed a capture whose owner the roster excluded");
         }

@@ -21,8 +21,7 @@ impl Prepare for CatalogRemoved {
     fn prepare_in_roster(
         &self,
         snapshot: &mut Snapshot,
-        _engine: culprit_model::engine_access::EngineAccess,
-        _: &culprit_model::Roster,
+        _: crate::analysis::PrepareContext<'_>,
     ) -> culprit_model::error::Result<()> {
         snapshot.tables.clear();
         Ok(())
@@ -258,8 +257,7 @@ fn plans_inserted_by_preparation_are_admitted_before_check_callbacks() {
         fn prepare_in_roster(
             &self,
             snapshot: &mut Snapshot,
-            _: EngineAccess,
-            _: &culprit_model::Roster,
+            _: crate::analysis::PrepareContext<'_>,
         ) -> culprit_model::error::Result<()> {
             let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
             if self.retained {

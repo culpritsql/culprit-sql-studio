@@ -93,23 +93,44 @@ fn query_mut(snapshot: &mut Snapshot) -> &mut QueryStat {
     &mut snapshot.workload.as_mut().unwrap().queries[0]
 }
 
+fn timeout_capture(failed: f64, executions: f64) -> Snapshot {
+    let mut snapshot = capture_for(culprit_portable_roster::engine_ids::MYSQL, 40_000.0);
+    snapshot.workload.as_mut().unwrap().total_executions = executions;
+    let query = query_mut(&mut snapshot);
+    query.executions = executions;
+    query.mean_time_ms = query.total_time_ms / executions;
+    query.costs = Some(crate::QueryCosts {
+        base: culprit_model::workload::QueryCosts {
+            failed: Some(failed),
+            top_error: Some("1205 timeout".into()),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    snapshot
+}
+
+#[test]
+fn the_pipeline_uses_one_policy_registry_for_failures_and_lock_exclusions() {
+    use crate::analysis::Pipeline;
+    use std::sync::Arc;
+    let snapshot = timeout_capture(5.0, 500.0);
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&snapshot.server.engine).unwrap();
+    let analyze = |pipeline: Pipeline| pipeline.run_admitted(snapshot.clone(), &roster, owner).unwrap();
+    let native = analyze(Pipeline::builtin());
+    let custom = analyze(Pipeline::builtin().with_policies(Arc::default()));
+    assert!(native.findings.iter().any(|finding| finding.check == "failing-query"));
+    assert!(native.findings.iter().all(|finding| finding.check != "lock-time"));
+    assert!(custom.findings.iter().all(|finding| finding.check != "failing-query"));
+    assert!(custom.findings.iter().any(|finding| finding.check == "lock-time"));
+}
+
 #[test]
 fn the_timeout_diagnosis_and_lock_wait_exclusion_share_a_materiality_boundary() {
     use crate::analysis::checks::{signals::FailingQueryCheck, test_kit_run};
     for (failed, executions, diagnosis) in [(4.0, 100.0, false), (5.0, 501.0, false), (5.0, 500.0, true)] {
-        let mut snapshot = capture_for(culprit_portable_roster::engine_ids::MYSQL, 40_000.0);
-        snapshot.workload.as_mut().unwrap().total_executions = executions;
-        let query = query_mut(&mut snapshot);
-        query.executions = executions;
-        query.mean_time_ms = query.total_time_ms / executions;
-        query.costs = Some(crate::QueryCosts {
-            base: culprit_model::workload::QueryCosts {
-                failed: Some(failed),
-                top_error: Some("1205 timeout".into()),
-                ..Default::default()
-            },
-            ..Default::default()
-        });
+        let snapshot = timeout_capture(failed, executions);
         assert_eq!(test_kit_run(&FailingQueryCheck, &snapshot).len(), usize::from(diagnosis));
         assert_eq!(lock_waits(&snapshot).len(), usize::from(!diagnosis));
     }

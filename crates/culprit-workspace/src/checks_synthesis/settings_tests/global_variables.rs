@@ -126,8 +126,7 @@ impl culprit_core::analysis::pipeline::Prepare for GlobalWitness {
     fn prepare_in_roster(
         &self,
         snapshot: &mut SnapshotDraft,
-        _engine: culprit_model::engine_access::EngineAccess,
-        _: &culprit_model::Roster,
+        _: culprit_core::analysis::PrepareContext<'_>,
     ) -> culprit_model::error::Result<()> {
         assert!(snapshot.workload.is_none() && culprit_core::facts::postgres::settings_read(snapshot).is_none());
         assert!(snapshot.server.capabilities.is_empty());

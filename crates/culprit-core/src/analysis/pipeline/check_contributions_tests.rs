@@ -160,8 +160,7 @@ fn prepare_cannot_change_the_acquisition_for_an_injected_case() {
         fn prepare_in_roster(
             &self,
             snapshot: &mut Snapshot,
-            _owner: culprit_model::engine_access::EngineAccess,
-            _roster: &culprit_model::Roster,
+            _: crate::analysis::PrepareContext<'_>,
         ) -> culprit_model::error::Result<()> {
             snapshot.id = "different-scan".into();
             Ok(())
