@@ -25,8 +25,6 @@ pub use mssql::{
     managed_instance_observation, readable_resource_observation,
 };
 
-use culprit_model::resources::DataIoAccounting;
-
 /// A native role observation is independent from the identity of the member that supplied a historical row.
 /// The source tag establishes the native vocabulary; no role supplies physical-member continuity.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -107,20 +105,6 @@ impl ResourceSampleRecord {
                 source.scoped_id("readable-resource-observation-v1", &(capture, self.at()))
             }
             _ => source.scoped_id("resource-sample-v1", &(self.at(), self.replica_id())),
-        }
-    }
-
-    /// The common analytical columns are a read-only projection of the native interval.
-    pub(super) fn analytical_measurement(&self) -> std::borrow::Cow<'_, ResourceMeasurement> {
-        match self {
-            Self::Portable(measurement) => std::borrow::Cow::Borrowed(measurement),
-            Self::ManagedInstance(sample) => std::borrow::Cow::Owned(ResourceMeasurement {
-                data_io_accounting: DataIoAccounting::Unknown,
-                at: sample.ended_at.clone(),
-                replica_id: None,
-                replica_role: None,
-                metrics: vec![sample.cpu_metric()],
-            }),
         }
     }
 }

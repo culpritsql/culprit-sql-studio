@@ -152,7 +152,7 @@ pub fn assert_pool_settings_capture(
     );
     for row in capture.records() {
         let TelemetryRecord::Setting(value) = &row.row().record else { panic!() };
-        assert!(value.fits_source(source));
+        assert!(source.accepts_setting(value));
     }
 }
 

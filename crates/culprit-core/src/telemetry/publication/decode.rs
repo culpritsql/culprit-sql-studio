@@ -1,7 +1,6 @@
 //! Reconstruction rules for authenticated analytical projections.
 
 use crate::telemetry::*;
-use culprit_model::time::canonical_time;
 use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
 use culprit_protocol::{DecodedProjection as Decoded, EvidenceGapReason, TelemetryStream};
 use serde_json::{Map, Value, json};
@@ -117,22 +116,18 @@ fn fact_record(stream: TelemetryStream, values: &Map<String, Value>, data: Value
 }
 
 fn resources(source: &CollectionDescription, values: &Map<String, Value>) -> Result<TelemetryRecord> {
-    let fields = Resource::read(values);
-    let at = canonical_time(fields.sample_at.text()?).map_err(|_| locate_error!(invalid()))?;
-    let projected = ResourceMeasurement {
-        at,
-        replica_id: fields.replica_id.optional_text()?.map(str::to_owned),
-        replica_role: fields.replica_role.decode()?,
-        metrics: fields.verified_metrics(source.target.measurement_scope())?,
-        data_io_accounting: fields.data_io_accounting.decode()?,
-    };
-    let Some(row) = fields.native_sample.decode::<Option<ResourceSampleRecord>>()? else {
+    let (projected, native) =
+        Resource::decode::<NativeResourceReplicaRole, ResourceSampleRecord>(values, source.target.measurement_scope())?;
+    let Some(row) = native else {
         return Ok(TelemetryRecord::from(projected));
     };
-    if !matches!(row, ResourceSampleRecord::ManagedInstance(_)) || !row.is_valid() {
+    let ResourceSampleRecord::ManagedInstance(sample) = &row else {
+        return Err(locate_error!(invalid()));
+    };
+    if !sample.is_valid() {
         return Err(locate_error!(invalid()));
     }
-    if row.analytical_measurement().as_ref() != &projected {
+    if sample.analytical_measurement() != projected {
         return Err(locate_error!(invalid(), "evidence.resource_sample.projection_matches_original"));
     }
     Ok(TelemetryRecord::ResourceSample(row))
