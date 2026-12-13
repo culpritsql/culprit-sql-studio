@@ -66,9 +66,6 @@ impl TelemetryRecord {
                     || locate_error!(invalid_page(), "telemetry.export.object_stream_and_source_match"),
                 )?;
                 validate_definition_source(&row.fact, source)?;
-                require_rule(row.fact.native_plan_proofs_match(source), || {
-                    locate_error!(invalid_page(), "telemetry.export.object_native_plan_proofs_match")
-                })?;
             }
             Self::WaitCounter(row) => {
                 require_rule(row.fits_source(source), || {
@@ -257,7 +254,10 @@ fn validate_definition_source(fact: &ObjectDefinitionFact, source: &CollectionDe
             locate_error!(invalid_page(), "telemetry.export.object_statement_matches_source")
         }),
         ObjectDefinitionFact::RetainedPlan(plan) => plan.definition.require_source(source),
-        ObjectDefinitionFact::NativeCatalog(_) | ObjectDefinitionFact::Engine(_) => Ok(()),
+        ObjectDefinitionFact::Engine(_) => require_rule(fact.native_plan_proofs_match(source), || {
+            locate_error!(invalid_page(), "telemetry.export.object_native_plan_proofs_match")
+        }),
+        ObjectDefinitionFact::NativeCatalog(_) => Ok(()),
     }
 }
 

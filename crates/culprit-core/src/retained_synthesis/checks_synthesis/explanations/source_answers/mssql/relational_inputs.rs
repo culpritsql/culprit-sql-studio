@@ -1,7 +1,7 @@
 //! A later retained plan supplies context and candidates, never the affected request's executing plan.
 use super::super::{Explanation, Result, Roster, TelemetryRecord, invalid};
 use crate::retained_synthesis::checks_synthesis::IncidentReferences;
-use crate::telemetry::{ObjectDefinitionFact, SnapshotDataset};
+use crate::telemetry::ObjectDefinitionFact;
 use crate::{DerivedIncidentQuery, DerivedQueryIdentity};
 use culprit_model::locate_error;
 use culprit_mssql::plan_cache::definitions::scope::{
@@ -41,7 +41,6 @@ pub fn append(
     }
     let entry = crate::retained_synthesis::collected_resources::explain_cached_plan_original_in(
         original.source(),
-        SnapshotDataset::RetainedPlans,
         definition,
         roster,
     )?;

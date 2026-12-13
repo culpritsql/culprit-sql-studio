@@ -13,7 +13,7 @@ pub(super) struct BoundRows<Row> {
 pub(super) fn capture<'a, Row>(
     input: &CompletedSpillEvidence<'a>,
     accepted: &[SnapshotDataset],
-    project: impl Fn(&'a CompletedSpillRecord<'a>, SnapshotDataset) -> Result<Row>,
+    project: impl Fn(&'a CompletedSpillRecord<'a>) -> Result<Row>,
 ) -> Result<BoundRows<Row>> {
     let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &input.source.observation else {
         return Err(locate_error!(invalid()));
@@ -38,7 +38,7 @@ pub(super) fn capture<'a, Row>(
     let mut rows = Vec::with_capacity(input.rows.len());
     let keys = input.rows.iter().map(|row| {
         let key = row.verified_key(input.source)?;
-        rows.push(project(row, snapshot.dataset)?);
+        rows.push(project(row)?);
         Ok(key)
     });
     population::validate(&snapshot.sources, input.read_complete, keys, Some(input.sources))?;

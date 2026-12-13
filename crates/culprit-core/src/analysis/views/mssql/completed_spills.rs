@@ -33,7 +33,7 @@ pub fn explain(
     let read = validation::capture(
         &runtime,
         &[SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime))],
-        |row, _| row.runtime(),
+        CompletedSpillRecord::runtime,
     )?;
     let definitions_read = definitions
         .as_ref()
@@ -44,7 +44,7 @@ pub fn explain(
                     SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)),
                     SnapshotDataset::RetainedPlans,
                 ],
-                |row, dataset| row.definition(input.source, dataset),
+                |row| row.definition(input.source),
             )
         })
         .transpose()?;
