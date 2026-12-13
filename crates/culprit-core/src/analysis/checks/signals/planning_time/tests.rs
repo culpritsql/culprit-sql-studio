@@ -20,7 +20,10 @@ fn measured(engine: culprit_model::EngineId, events: Option<f64>, text: &str) ->
     query.executions = 100.0;
     query.total_time_ms = 2_000.0;
     query.mean_time_ms = 20.0;
-    query.costs = Some(QueryCosts { plan_ms: Some(6_000.0), plans: events, ..Default::default() });
+    query.costs = Some(QueryCosts {
+        base: culprit_model::workload::QueryCosts { plan_ms: Some(6_000.0), plans: events, ..Default::default() },
+        ..Default::default()
+    });
     workload.queries = vec![query];
     snapshot
 }

@@ -192,7 +192,10 @@ fn write_merges_keep_schemas_distinct_and_leave_ambiguous_names_alone() {
     s.columns.clear();
     let q = &mut s.workload.as_mut().unwrap().queries[0];
     q.rows = Some(100.0);
-    q.costs = Some(QueryCosts { log_bytes: Some(10_000_000.0), ..Default::default() });
+    q.costs = Some(QueryCosts {
+        base: culprit_model::workload::QueryCosts { log_bytes: Some(10_000_000.0), ..Default::default() },
+        ..Default::default()
+    });
     let id = q.id.clone();
     let mut log = finding("log-volume", &id, &[&id]);
     log.facts.refine_role = Some(culprit_model::finding::FindingRole::LogVolume);

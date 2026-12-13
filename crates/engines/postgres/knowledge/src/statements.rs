@@ -813,6 +813,9 @@ pub fn statement_costs(
 }
 
 #[cfg(test)]
+mod parallel_worker_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

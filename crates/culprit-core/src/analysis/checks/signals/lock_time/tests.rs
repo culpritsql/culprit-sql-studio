@@ -103,8 +103,11 @@ fn the_timeout_diagnosis_and_lock_wait_exclusion_share_a_materiality_boundary() 
         query.executions = executions;
         query.mean_time_ms = query.total_time_ms / executions;
         query.costs = Some(crate::QueryCosts {
-            failed: Some(failed),
-            top_error: Some("1205 timeout".into()),
+            base: culprit_model::workload::QueryCosts {
+                failed: Some(failed),
+                top_error: Some("1205 timeout".into()),
+                ..Default::default()
+            },
             ..Default::default()
         });
         assert_eq!(test_kit_run(&FailingQueryCheck, &snapshot).len(), usize::from(diagnosis));
@@ -130,8 +133,14 @@ fn shared_digest_errors_keep_one_timeout_diagnosis_and_do_not_turn_nowait_into_a
         let query = query_mut(&mut snapshot);
         query.executions = 100.0;
         query.mean_time_ms = query.total_time_ms / query.executions;
-        query.costs =
-            Some(crate::QueryCosts { failed: Some(30.0), top_error: Some(error.into()), ..Default::default() });
+        query.costs = Some(crate::QueryCosts {
+            base: culprit_model::workload::QueryCosts {
+                failed: Some(30.0),
+                top_error: Some(error.into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
 
         let share =
             |source| crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, source)).unwrap();

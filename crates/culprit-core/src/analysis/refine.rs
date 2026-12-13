@@ -4,8 +4,7 @@ use crate::{Finding, FindingFacts, QueryStat, SnapshotDraft as Snapshot};
 use culprit_check_kit::evidence::{self, complete_workload};
 use culprit_check_kit::maintenance::RetentionSlotProof;
 use culprit_checks::refine::{
-    PortableFacts, RefinableFinding, RefineContext, RefineHost, RefineQueryCosts, RefineSnapshot, RefineTable,
-    RefinementInputs,
+    PortableFacts, RefinableFinding, RefineContext, RefineHost, RefineSnapshot, RefineTable, RefinementInputs,
 };
 #[cfg(test)]
 use culprit_model::finding::{FindingCause, SubjectKind};
@@ -61,12 +60,6 @@ impl RefinableFinding for Finding {
 
     fn finding_mut(&mut self) -> &mut culprit_model::finding::Finding<Self::Facts> {
         &mut self.base
-    }
-}
-
-impl RefineQueryCosts for crate::signals::QueryCosts {
-    fn log_bytes(&self) -> Option<f64> {
-        self.log_bytes
     }
 }
 

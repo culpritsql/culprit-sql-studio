@@ -2531,9 +2531,12 @@ fn heavy_insert(text: &str, rows: f64) -> Snapshot {
     (q.executions, q.mean_time_ms, q.total_time_ms) = (2_000.0, 5.0, 10_000.0);
     (q.rows, q.logical_reads) = (Some(rows), Some(15.0 * 2_000.0));
     q.costs = Some(culprit_core::QueryCosts {
-        log_bytes: Some(2_000.0 * 1_700.0),
-        log_share: Some(0.99),
-        log_full_pages: Some(1_350.0),
+        base: culprit_model::workload::QueryCosts {
+            log_bytes: Some(2_000.0 * 1_700.0),
+            log_share: Some(0.99),
+            log_full_pages: Some(1_350.0),
+            ..Default::default()
+        },
         ..Default::default()
     });
     let total: f64 = s.workload.as_ref().unwrap().queries.iter().map(|q| q.total_time_ms).sum();
@@ -3286,7 +3289,10 @@ fn recorded_runtime_variation_words_preserve_populations_and_keep_causes_unresol
     ]);
     let mut costly = side_by_side();
     let q = query(&mut costly, "8");
-    q.costs = Some(culprit_core::QueryCosts { plan_ms: Some(4_000.0), plans: Some(1.0), ..Default::default() });
+    q.costs = Some(culprit_core::QueryCosts {
+        base: culprit_model::workload::QueryCosts { plan_ms: Some(4_000.0), plans: Some(1.0), ..Default::default() },
+        ..Default::default()
+    });
     for plan in &mut q.plans {
         plan.compiled = Some(format!("@P1 = ({})", plan.id));
     }
@@ -3552,8 +3558,10 @@ caveat: Different input sizes or distributions, statistics or schema changes, ca
     crate::check_analysis::pins::pin_text("parameter-variation-tails", &tails.join("\n\n"), TAILS);
 
     let mut cheap = side_by_side();
-    query(&mut cheap, "8").costs =
-        Some(culprit_core::QueryCosts { plan_ms: Some(1.0), plans: Some(1.0), ..Default::default() });
+    query(&mut cheap, "8").costs = Some(culprit_core::QueryCosts {
+        base: culprit_model::workload::QueryCosts { plan_ms: Some(1.0), plans: Some(1.0), ..Default::default() },
+        ..Default::default()
+    });
     let mut few = slow_log(mysql());
     let q = query(&mut few, ID);
     q.executions = 80.0;

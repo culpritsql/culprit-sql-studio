@@ -14,8 +14,8 @@ use culprit_model::{Metric, Profile, Severity, Unit, format, key, t, wire_name};
 use crate::large_rows::{StatementUse, TableContext, restate as restate_large_rows};
 
 use super::{
-    MAX_REFINE_SQL_BYTES, RefinableFinding, RefineContext, RefinePlan, RefineQueryCosts, RefineTable,
-    admitted_query_plan, finding_table, leaf, merge, position_on,
+    MAX_REFINE_SQL_BYTES, RefinableFinding, RefineContext, RefinePlan, RefineTable, admitted_query_plan, finding_table,
+    leaf, merge, position_on,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,7 +151,14 @@ fn writes_rows(text: &str) -> bool {
     text.len() <= MAX_REFINE_SQL_BYTES && first_verb(text).is_some_and(|(_, word)| word != "select")
 }
 
-pub fn apply<F: RefinableFinding, P: RefinePlan, C: RefineQueryCosts, V, W, Tb: RefineTable>(
+pub fn apply<
+    F: RefinableFinding,
+    P: RefinePlan,
+    C: AsRef<culprit_model::workload::QueryCosts>,
+    V,
+    W,
+    Tb: RefineTable,
+>(
     policy: Policy,
     cx: &RefineContext<'_, F, P, C, V, W, Tb>,
     findings: &mut Vec<F>,
@@ -273,7 +280,7 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C: RefineQueryCosts, V, W, Tb: 
             .iter()
             .filter_map(|q| {
                 let (verb, written) = written_table(cx, q)?;
-                let bytes = q.costs.as_ref()?.log_bytes().filter(|b| *b > 0.0)?;
+                let bytes = q.costs.as_ref()?.as_ref().log_bytes.filter(|b| *b > 0.0)?;
                 (written == table_key).then_some((*q, verb, bytes))
             })
             .collect();

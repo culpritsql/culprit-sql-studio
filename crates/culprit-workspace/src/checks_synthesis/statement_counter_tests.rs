@@ -14,7 +14,7 @@ use culprit_model::{
 };
 #[cfg(test)]
 use culprit_portable_roster::engine_ids;
-use culprit_postgres_knowledge::parallel_workers::{PG_WORKERS_LAUNCHED, PG_WORKERS_REQUESTED};
+use culprit_postgres_knowledge::statements::{PG_WORKERS_LAUNCHED, PG_WORKERS_REQUESTED};
 #[cfg(feature = "collector")]
 use culprit_protocol::CollectionStatus;
 use culprit_protocol::query_definitions::{NativeDefinitionIdentity, QueryDefinition};

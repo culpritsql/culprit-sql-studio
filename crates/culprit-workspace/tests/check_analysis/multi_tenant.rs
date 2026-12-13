@@ -742,8 +742,11 @@ fn large_rows_says_every_statement_it_lists_and_the_log_of_each_writer_once() {
         q.plan = None;
         (q.executions, q.rows, q.logical_reads) = (runs, Some(rows), Some(pages * runs));
         q.costs = log_kb.map(|kb| culprit_core::QueryCosts {
-            log_bytes: Some(rows * kb * 1024.0),
-            log_share: Some(0.3),
+            base: culprit_model::workload::QueryCosts {
+                log_bytes: Some(rows * kb * 1024.0),
+                log_share: Some(0.3),
+                ..Default::default()
+            },
             ..Default::default()
         });
     };

@@ -1468,7 +1468,14 @@ fn failure_counts_without_an_owner_policy_cannot_borrow_another_engines_error_ad
         "postgres-demo",
         "SELECT id FROM shop.orders",
         100.0,
-        culprit_core::QueryCosts { failed: Some(50.0), top_error: Some("1205 timeout".into()), ..Default::default() },
+        culprit_core::QueryCosts {
+            base: culprit_model::workload::QueryCosts {
+                failed: Some(50.0),
+                top_error: Some("1205 timeout".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
     );
     let findings = super::run_with_additional_support("failing-query", &source, |support| &mut support.failing_query);
     assert!(findings.is_empty(), "a support flag does not declare a native failure source");
@@ -1484,7 +1491,14 @@ fn failing_runs_on_sql_server() {
             "mssql-demo",
             read,
             1_000.0,
-            QueryCosts { aborted: Some(60.0), aborted_mean_ms: Some(30_050.0), ..Default::default() },
+            QueryCosts {
+                base: culprit_model::workload::QueryCosts {
+                    aborted: Some(60.0),
+                    aborted_mean_ms: Some(30_050.0),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
         ),
     );
     findings.extend(run(
@@ -1494,21 +1508,48 @@ fn failing_runs_on_sql_server() {
             read,
             500.0,
             QueryCosts {
-                aborted: Some(50.0),
-                failed: Some(30.0),
-                aborted_mean_ms: Some(5_000.0),
+                base: culprit_model::workload::QueryCosts {
+                    aborted: Some(50.0),
+                    failed: Some(30.0),
+                    aborted_mean_ms: Some(5_000.0),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
         ),
     ));
     findings.extend(run(
         "failing-query",
-        &failing("mssql-demo", read, 200.0, QueryCosts { failed: Some(50.0), ..Default::default() }),
+        &failing(
+            "mssql-demo",
+            read,
+            200.0,
+            QueryCosts {
+                base: culprit_model::workload::QueryCosts { failed: Some(50.0), ..Default::default() },
+                ..Default::default()
+            },
+        ),
     ));
-    let mut s = failing("mssql-demo", read, 10.0, QueryCosts { aborted: Some(10.0), ..Default::default() });
+    let mut s = failing(
+        "mssql-demo",
+        read,
+        10.0,
+        QueryCosts {
+            base: culprit_model::workload::QueryCosts { aborted: Some(10.0), ..Default::default() },
+            ..Default::default()
+        },
+    );
     stopped(&mut s);
     findings.extend(run("failing-query", &s));
-    let mut s = failing("mssql-demo", read, 200.0, QueryCosts { failed: Some(50.0), ..Default::default() });
+    let mut s = failing(
+        "mssql-demo",
+        read,
+        200.0,
+        QueryCosts {
+            base: culprit_model::workload::QueryCosts { failed: Some(50.0), ..Default::default() },
+            ..Default::default()
+        },
+    );
     {
         let server = &mut s.server;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
@@ -1597,13 +1638,23 @@ verify: Re-scan after the change: runs that fail or are cancelled should drop to
 fn failing_runs_on_mysql() {
     use culprit_core::QueryCosts;
     let update = "UPDATE `orders` SET `status` = ? WHERE `id` = ?";
-    let error = |e: &str| QueryCosts { failed: Some(30.0), top_error: Some(e.into()), ..Default::default() };
+    let error = |e: &str| QueryCosts {
+        base: culprit_model::workload::QueryCosts {
+            failed: Some(30.0),
+            top_error: Some(e.into()),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
     let mut findings = Vec::new();
     for e in ["1205 lock wait timeout", "1213 deadlock", "3024 statement timeout", "1062 duplicate entry", "1048 null"]
     {
         findings.extend(run("failing-query", &failing("mysql-demo", update, 200.0, error(e))));
     }
-    let old = QueryCosts { failed: Some(20.0), ..Default::default() };
+    let old = QueryCosts {
+        base: culprit_model::workload::QueryCosts { failed: Some(20.0), ..Default::default() },
+        ..Default::default()
+    };
     findings.extend(run("failing-query", &failing("mysql-demo", update, 200.0, old)));
     says(
         &findings,
@@ -1703,12 +1754,45 @@ fn failing_runs_told_in_the_past() {
     use culprit_core::QueryCosts;
     let read = "SELECT id FROM dbo.orders WHERE customer_id = @P1";
     let shapes = [
-        ("mssql-demo", QueryCosts { aborted: Some(60.0), aborted_mean_ms: Some(30_050.0), ..Default::default() }),
-        ("mssql-demo", QueryCosts { aborted: Some(50.0), failed: Some(30.0), ..Default::default() }),
-        ("mssql-demo", QueryCosts { failed: Some(50.0), ..Default::default() }),
+        (
+            "mssql-demo",
+            QueryCosts {
+                base: culprit_model::workload::QueryCosts {
+                    aborted: Some(60.0),
+                    aborted_mean_ms: Some(30_050.0),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        ),
+        (
+            "mssql-demo",
+            QueryCosts {
+                base: culprit_model::workload::QueryCosts {
+                    aborted: Some(50.0),
+                    failed: Some(30.0),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        ),
+        (
+            "mssql-demo",
+            QueryCosts {
+                base: culprit_model::workload::QueryCosts { failed: Some(50.0), ..Default::default() },
+                ..Default::default()
+            },
+        ),
         (
             "mysql-demo",
-            QueryCosts { failed: Some(50.0), top_error: Some("1062 duplicate entry".into()), ..Default::default() },
+            QueryCosts {
+                base: culprit_model::workload::QueryCosts {
+                    failed: Some(50.0),
+                    top_error: Some("1062 duplicate entry".into()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
         ),
     ];
     let mut findings = Vec::new();
@@ -2906,9 +2990,12 @@ fn logging(name: &str, text: &str, rows: Option<f64>, costs: culprit_core::Query
 fn wal_per_row_with_full_page_images() {
     use culprit_core::QueryCosts;
     let costs = || QueryCosts {
-        log_bytes: Some(200.0 * MB),
-        log_share: Some(0.2),
-        log_full_pages: Some(20_000.0),
+        base: culprit_model::workload::QueryCosts {
+            log_bytes: Some(200.0 * MB),
+            log_share: Some(0.2),
+            log_full_pages: Some(20_000.0),
+            ..Default::default()
+        },
         ..Default::default()
     };
     let update = "UPDATE events SET note = $1 WHERE id = $2";
@@ -2957,7 +3044,14 @@ verify: Between two scans, the WAL it writes per row should drop: pg_stat_statem
 #[test]
 fn a_share_of_the_wal_on_a_table_with_an_unread_index() {
     use culprit_core::QueryCosts;
-    let costs = QueryCosts { log_bytes: Some(2_048.0 * MB), log_share: Some(0.6), ..Default::default() };
+    let costs = QueryCosts {
+        base: culprit_model::workload::QueryCosts {
+            log_bytes: Some(2_048.0 * MB),
+            log_share: Some(0.6),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
     let mut s = logging("postgres-demo", "UPDATE events SET note = $1 WHERE id = $2", None, costs);
     s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(240.0);
     let mut idle = s.indexes.iter().find(|i| i.table == "events").expect("an index on events").clone();
@@ -2983,7 +3077,14 @@ verify: Between two scans, the WAL it writes per row should drop: pg_stat_statem
 #[test]
 fn wal_of_a_writer_that_stopped() {
     use culprit_core::QueryCosts;
-    let costs = QueryCosts { log_bytes: Some(2_048.0 * MB), log_share: Some(0.6), ..Default::default() };
+    let costs = QueryCosts {
+        base: culprit_model::workload::QueryCosts {
+            log_bytes: Some(2_048.0 * MB),
+            log_share: Some(0.6),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
     let mut s = logging("postgres-demo", "UPDATE events SET note = $1 WHERE id = $2", Some(20_000.0), costs);
     stopped(&mut s);
     says(
@@ -3003,7 +3104,14 @@ verify: Re-scan: its share of the WAL and the bytes per row should drop."#,
 #[test]
 fn transaction_log_on_sql_server() {
     use culprit_core::QueryCosts;
-    let costs = || QueryCosts { log_bytes: Some(2_048.0 * MB), log_share: Some(0.6), ..Default::default() };
+    let costs = || QueryCosts {
+        base: culprit_model::workload::QueryCosts {
+            log_bytes: Some(2_048.0 * MB),
+            log_share: Some(0.6),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
     let mut findings = run(
         "log-volume",
         &logging("mssql-demo", "INSERT INTO shop.orders (customer_id) VALUES (@P1)", Some(100_000.0), costs()),
@@ -3017,8 +3125,14 @@ fn transaction_log_on_sql_server() {
     statement(&mut s, "301", "INSERT INTO shop.support_tickets (body) VALUES (@P1)", 2_000.0, 1.0, 10.0);
     s.workload.as_mut().unwrap().queries.retain(|q| q.id == "301");
     let q = &mut s.workload.as_mut().unwrap().queries[0];
-    q.costs =
-        Some(QueryCosts { log_bytes: Some(2_000.0 * 300.0 * 1024.0), log_share: Some(0.9), ..Default::default() });
+    q.costs = Some(QueryCosts {
+        base: culprit_model::workload::QueryCosts {
+            log_bytes: Some(2_000.0 * 300.0 * 1024.0),
+            log_share: Some(0.9),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
     findings.extend(run("log-volume", &s));
     says(
         &findings,

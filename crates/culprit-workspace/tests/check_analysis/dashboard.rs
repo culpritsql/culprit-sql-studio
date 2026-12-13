@@ -784,7 +784,10 @@ fn storage_connections_replication_and_failures_say_what_they_saw() {
     }
     let q = &mut w.queries[0];
     q.executions = 100.0;
-    q.costs = Some(QueryCosts { failed: Some(30.0), ..Default::default() });
+    q.costs = Some(QueryCosts {
+        base: culprit_model::workload::QueryCosts { failed: Some(30.0), ..Default::default() },
+        ..Default::default()
+    });
     m = {
         let snapshot = m.snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();

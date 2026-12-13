@@ -24,63 +24,19 @@ mod telemetry_signals {
 
     use culprit_mssql::query_store::compilation::CompileHistory;
 
-    /// Previous adjacent interval for the same native statement generation, with two measured endpoints.
-    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-    #[ts(export)]
-    #[derive(culprit_model::EngineOwners)]
-    pub struct StatementWorkBaseline {
-        pub from: String,
-        pub until: String,
-        pub executions: f64,
-        pub mean_time_ms: f64,
-        pub temporary_work: Option<culprit_model::workload::StatementTemporaryWork>,
-        pub parallel_workers: Option<culprit_postgres_knowledge::parallel_workers::ParallelWorkerCounts>,
-    }
-
     use culprit_yugabyte_knowledge::statement_metrics::DocdbStatementMetrics;
 
-    /// What a statement's runs cost besides elapsed time, as far as the engine keeps it. Totals cover all its runs in the
-    /// workload's window (or since its statistics began, for sources that keep running totals).
-    #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
+    /// Common statement measurements accompanied by the admitted engine's observations.
+    #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, culprit_model::EngineOwners)]
     #[ts(export)]
-    #[derive(culprit_model::EngineOwners)]
+    #[serde(deny_unknown_fields)]
     pub struct QueryCosts {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
-        pub preceding_work: Option<Box<StatementWorkBaseline>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub parallel_workers: Option<culprit_postgres_knowledge::parallel_workers::ParallelWorkerCounts>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
         pub clickhouse: Option<Box<culprit_clickhouse_knowledge::evidence::ClickHouseQueryResources>>,
-        /// Runs that ended in an error (SQL Server Query Store "exception"; MySQL/MariaDB statements that raised errors).
-        pub failed: Option<f64>,
-        /// Runs the client cancelled, almost always a command timeout (SQL Server Query Store "aborted").
-        pub aborted: Option<f64>,
-        /// Average duration of the cancelled runs: close to 30 s is a client's default timeout.
-        pub aborted_mean_ms: Option<f64>,
-        /// Warnings raised (MySQL/MariaDB): truncations, conversions, deprecated syntax.
-        pub warnings: Option<f64>,
-        /// The error its recent failed runs raised most, as a code and a fixed name ("1205 lock wait timeout"); never the
-        /// server's message, which can carry row values.
-        pub top_error: Option<String>,
-        /// Time spent planning (PostgreSQL with pg_stat_statements.track_planning) or compiling (SQL Server), all runs.
-        pub plan_ms: Option<f64>,
-        /// How many times it was planned or compiled.
-        pub plans: Option<f64>,
-        /// Time spent JIT-compiling expressions (PostgreSQL 15+), all runs. Part of execution time.
-        pub jit_ms: Option<f64>,
-        /// Functions JIT-compiled, all runs.
-        pub jit_functions: Option<f64>,
-        /// Write-ahead (PostgreSQL 13+) or transaction log (SQL Server 2017+) bytes it wrote, all runs.
-        pub log_bytes: Option<f64>,
-        /// Its part of all log bytes written by statements in this database.
-        pub log_share: Option<f64>,
-        /// Full-page images among its WAL records (PostgreSQL): high after every checkpoint.
-        pub log_full_pages: Option<f64>,
-        /// Estimated bytes per returned row, from the plan's output width (SQL Server AvgRowSize, PostgreSQL width).
-        pub row_bytes: Option<f64>,
+        #[serde(flatten)]
+        #[ts(flatten)]
+        pub base: culprit_model::workload::QueryCosts,
         pub compile_history: Option<CompileHistory>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
@@ -89,15 +45,27 @@ mod telemetry_signals {
 
     impl QueryCosts {
         pub fn is_empty(&self) -> bool {
-            *self == QueryCosts::default()
+            self.base.is_empty() && self.compile_history.is_none() && self.clickhouse.is_none() && self.docdb.is_none()
         }
+    }
 
-        /// Runs that didn't finish: errors plus cancellations, when the engine counts either.
-        pub fn unfinished(&self) -> Option<f64> {
-            match (self.failed, self.aborted) {
-                (None, None) => None,
-                (a, b) => Some(a.unwrap_or(0.0) + b.unwrap_or(0.0)),
-            }
+    impl AsRef<culprit_model::workload::QueryCosts> for QueryCosts {
+        fn as_ref(&self) -> &culprit_model::workload::QueryCosts {
+            &self.base
+        }
+    }
+
+    impl std::ops::Deref for QueryCosts {
+        type Target = culprit_model::workload::QueryCosts;
+
+        fn deref(&self) -> &Self::Target {
+            &self.base
+        }
+    }
+
+    impl std::ops::DerefMut for QueryCosts {
+        fn deref_mut(&mut self) -> &mut Self::Target {
+            &mut self.base
         }
     }
 
@@ -477,8 +445,8 @@ mod telemetry_signals {
 }
 
 pub use telemetry_signals::{
-    ContentionBaseline, EscalationBaseline, QueryCosts, StatementWorkBaseline, TableStorage, escalations_by_table,
-    setting_baseline, size_baseline,
+    ContentionBaseline, EscalationBaseline, QueryCosts, TableStorage, escalations_by_table, setting_baseline,
+    size_baseline,
 };
 
 #[cfg(test)]

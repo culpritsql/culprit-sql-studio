@@ -438,17 +438,6 @@ impl RefineTable for TableStat {
     }
 }
 
-/// Write-log bytes read from statement costs during write-attribution refinement.
-pub trait RefineQueryCosts {
-    fn log_bytes(&self) -> Option<f64>;
-}
-
-impl RefineQueryCosts for QueryCosts {
-    fn log_bytes(&self) -> Option<f64> {
-        self.log_bytes
-    }
-}
-
 /// Plan variant timing and read metrics used by query refinement.
 pub trait RefinePlanVariant: PlanVariantTiming {
     fn logical_reads(&self) -> Option<f64>;
@@ -720,7 +709,7 @@ impl RefinePolicy {
     where
         F: RefinableFinding,
         P: RefinePlan,
-        C: RefineQueryCosts,
+        C: AsRef<QueryCosts>,
         V: RefinePlanVariant,
         Tb: RefineTable,
     {
@@ -746,7 +735,7 @@ pub fn refine_all<F, P, C, V, W, Tb>(
 where
     F: RefinableFinding + culprit_model::EngineOwners<culprit_model::EngineId>,
     P: RefinePlan,
-    C: RefineQueryCosts,
+    C: AsRef<QueryCosts>,
     V: RefinePlanVariant,
     Tb: RefineTable,
 {
