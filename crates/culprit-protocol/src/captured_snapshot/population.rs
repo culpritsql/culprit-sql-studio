@@ -61,6 +61,17 @@ mod tests {
     use culprit_model::SourceState;
 
     #[test]
+    fn operational_membership_requires_a_bounded_source_inventory_even_for_empty_reads() {
+        let sources = (0..=crate::capture::MAX_SNAPSHOT_SOURCES)
+            .map(|index| StateSourceCoverage::collected(format!("read-{index}"), 0))
+            .collect::<Vec<_>>();
+        let accepted = |inventory: &[StateSourceCoverage]| validate(inventory, true, [], None).is_ok();
+        assert!(accepted(&sources[..crate::capture::MAX_SNAPSHOT_SOURCES]));
+        assert!(!accepted(&sources));
+        assert!(!accepted(&[]));
+    }
+
+    #[test]
     fn complete_body_and_native_scope_are_independent_for_every_source() {
         let sources =
             [StateSourceCoverage::collected("batch".into(), 1), StateSourceCoverage::observed("plan".into(), 1, false)];

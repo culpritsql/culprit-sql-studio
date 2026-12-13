@@ -281,6 +281,22 @@ mod tests {
     }
 
     #[test]
+    fn a_read_gap_cannot_hide_ambiguous_or_over_budget_source_declarations() {
+        let maximum = culprit_protocol::CollectionBudget::upper_limits().max_snapshot_rows;
+        let first = StateSourceCoverage::collected("measured".into(), maximum);
+        let empty = StateSourceCoverage::collected("empty".into(), 0);
+        let mut outcomes = Vec::new();
+        record_sources(&mut outcomes, &[first.clone(), empty.clone()], [], false).unwrap();
+        assert_eq!(outcomes.len(), 2);
+        let before = outcomes.clone();
+        let other = StateSourceCoverage::collected("other".into(), 1);
+        for invalid in [[empty.clone(), empty], [first, other]] {
+            assert!(record_sources(&mut outcomes, &invalid, [], false).is_err());
+            assert_eq!(outcomes, before);
+        }
+    }
+
+    #[test]
     fn operational_coverage_preserves_unavailable_sources_and_rejects_foreign_rows() {
         let coverage = [
             StateSourceCoverage::collected("measured".into(), 1),
