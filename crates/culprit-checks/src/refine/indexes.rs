@@ -10,8 +10,7 @@ use crate::indexes::filtered_scan::relation_target_in;
 use culprit_check_kit::sql_lint::unquote_ident_for_grammar;
 
 use super::{
-    RefinableFinding, RefineContext, RefinePlan, RefineTable, admitted_query_plan, lifecycle, merge,
-    missing_index_serves_scan,
+    RefinableFinding, RefineContext, RefinePlan, RefineTable, admitted_query_plan, lifecycle, missing_index_serves_scan,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,14 +94,11 @@ pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
                 })
                 .map(|into| Action::Move { into, missing_plan_node: true }),
             Policy::PlanRequest if f_facts.cause == Some(FindingCause::IndexRequest) => {
-                let Some(w) = s.workload else {
-                    continue;
-                };
                 let leads: Option<Vec<_>> = f
                     .queries
                     .iter()
                     .map(|r| {
-                        let plan = admitted_query_plan(w.query(&r.id)?, cx.plans)?;
+                        let plan = admitted_query_plan(s.query(&r.id)?, cx.plans)?;
                         let hint = plan.index_hints.iter().find(|h| {
                             h.target.as_ref().and_then(|name| relation_target_in(&s.server.database, name)).is_some_and(
                                 |(schema, relation)| {
@@ -127,17 +123,15 @@ pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
                     .map(|into| Action::Move { into, missing_plan_node: false })
             }
             Policy::AutomaticForeignKey if f_facts.cause == Some(FindingCause::AutomaticIndex) => {
-                let Some(w) = s.workload else {
+                let Some(positions) = f.queries.iter().map(|r| s.position(&r.id)).collect::<Option<Vec<_>>>() else {
                     continue;
                 };
-                if merge::complete_queries(s, f_entry).is_none() {
-                    continue;
-                }
                 let built: Vec<_> = f
                     .queries
                     .iter()
-                    .filter_map(|r| {
-                        let plan = admitted_query_plan(w.query(&r.id)?, cx.plans)?;
+                    .zip(&positions)
+                    .filter_map(|(r, &position)| {
+                        let plan = admitted_query_plan(&s.queries()[position], cx.plans)?;
                         let b = culprit_plans::insights::engine_built_indexes(plan)
                             .into_iter()
                             .find(|b| Some(b.node) == r.plan_node)?;
@@ -166,15 +160,20 @@ pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
                     .filter(|(_, table, keys)| serves(&findings[into], table, keys))
                     .map(|(q, _, _)| q.clone())
                     .collect();
-                let remaining_ids: Vec<_> =
-                    f.queries.iter().filter(|r| !queries.contains(&r.id)).map(|r| r.id.clone()).collect();
-                let remaining = if remaining_ids.is_empty() {
+                let remaining_positions: Vec<_> = f
+                    .queries
+                    .iter()
+                    .zip(positions)
+                    .filter(|(r, _)| !queries.contains(&r.id))
+                    .map(|(_, position)| position)
+                    .collect();
+                let remaining = if remaining_positions.is_empty() {
                     None
                 } else {
                     let Some(rebuild) = cx.host.rebuild_plan_insights else {
                         continue;
                     };
-                    let Some(refreshed) = rebuild(&remaining_ids, &f.id) else {
+                    let Some(refreshed) = rebuild(&remaining_positions, &f.id) else {
                         continue;
                     };
                     Some(Box::new(refreshed))

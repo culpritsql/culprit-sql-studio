@@ -12,10 +12,10 @@ pub mod presentation;
 pub mod queries;
 pub mod writes;
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use culprit_check_kit::evidence::query_is_history;
-use culprit_check_kit::evidence::requirements::workload_absence_problem;
+use culprit_check_kit::evidence::{complete_workload, query_is_history};
 use culprit_check_kit::maintenance::RetentionSlotProof;
 use culprit_check_kit::settings::parse_epoch_seconds;
 use culprit_check_kit::statement_handle::{
@@ -537,40 +537,95 @@ pub struct RefineSnapshot<
     W = WaitStat,
     Tb: RefineTable = TableStat,
 > {
-    pub server: &'a ServerInfo,
-    pub tables: &'a [Tb],
-    pub columns: &'a [ColumnInfo],
-    pub sizes_before: Option<&'a SizeBaseline>,
-    pub taken_at: &'a str,
-    pub workload: Option<&'a Workload<P, C, V, W>>,
-    pub workload_absence_problem: bool,
+    server: &'a ServerInfo,
+    tables: &'a [Tb],
+    columns: &'a [ColumnInfo],
+    sizes_before: Option<&'a SizeBaseline>,
+    taken_at: &'a str,
+    workload: Option<&'a Workload<P, C, V, W>>,
+    workload_complete: bool,
+    positions: OnceCell<HashMap<&'a str, usize>>,
 }
 
 impl<'a> RefineSnapshot<'a> {
-    /// Borrow portable refinement fields from an admitted `SnapshotBase`.
+    /// Borrow portable refinement fields from an admitted SnapshotBase.
     pub fn from_base(base: &'a SnapshotBase) -> Self {
         let fields = base.fields();
-        Self {
-            server: &fields.server,
-            tables: &fields.tables,
-            columns: &fields.columns,
-            sizes_before: fields.sizes_before.as_ref(),
-            taken_at: fields.taken_at.as_str(),
-            workload: fields.workload.as_ref(),
-            workload_absence_problem: workload_absence_problem(base).is_some(),
-        }
+        Self::new(
+            &fields.server,
+            &fields.tables,
+            &fields.columns,
+            fields.sizes_before.as_ref(),
+            fields.taken_at.as_str(),
+            fields.workload.as_ref(),
+            &fields.sources,
+        )
     }
 }
+
+type LinkedQueries<'a, Query> = Option<Vec<&'a Query>>;
 
 impl<'a, P: RefinePlan, C, V, W, Tb: RefineTable> RefineSnapshot<'a, P, C, V, W, Tb> {
-    pub fn queries(&self) -> &'a [QueryStat<P, C, V, W>] {
+    pub fn new(
+        server: &'a ServerInfo,
+        tables: &'a [Tb],
+        columns: &'a [ColumnInfo],
+        sizes_before: Option<&'a SizeBaseline>,
+        taken_at: &'a str,
+        workload: Option<&'a Workload<P, C, V, W>>,
+        sources: &[culprit_model::SourceOutcome],
+    ) -> Self {
+        Self {
+            server,
+            tables,
+            columns,
+            sizes_before,
+            taken_at,
+            workload,
+            workload_complete: workload.is_some_and(|w| complete_workload(w, sources)),
+            positions: OnceCell::new(),
+        }
+    }
+
+    fn queries(&self) -> &'a [QueryStat<P, C, V, W>] {
         self.workload.map_or(&[], |workload| workload.queries.as_slice())
+    }
+
+    /// Keep the first observation for a repeated ID, as Workload::query does.
+    /// Deferred until a rule actually follows a finding's statement reference.
+    fn position(&self, id: &str) -> Option<usize> {
+        let queries = self.queries();
+        let positions = self.positions.get_or_init(|| {
+            let mut first = HashMap::with_capacity(queries.len());
+            for (position, query) in queries.iter().enumerate() {
+                first.entry(query.id.as_str()).or_insert(position);
+            }
+            first
+        });
+        positions.get(id).copied()
+    }
+
+    fn query(&self, id: &str) -> Option<&'a QueryStat<P, C, V, W>> {
+        self.queries().get(self.position(id)?)
+    }
+
+    fn complete_queries(&self, finding: &impl RefinableFinding) -> LinkedQueries<'a, QueryStat<P, C, V, W>> {
+        self.workload?;
+        finding.finding().queries.iter().map(|reference| self.query(&reference.id)).collect()
+    }
+
+    /// The finding's stated share only when its listed statements account for it.
+    fn share_of_listed(&self, finding: &impl RefinableFinding) -> Option<f64> {
+        let share = finding.finding().impact.db_time_share?;
+        let listed = self.complete_queries(finding)?;
+        let theirs = query_impact(self.workload?, &listed)?.share;
+        ((theirs - share).abs() <= 0.0005).then_some(share)
     }
 }
 
-pub type RebuildPlanInsights<'a, F> = dyn Fn(&[String], &FindingId) -> Option<F> + 'a;
+pub type RebuildPlanInsights<'a, F> = dyn Fn(&[usize], &FindingId) -> Option<F> + 'a;
 pub type TitleWithCost<'a> =
-    dyn Fn(&str, f64, &culprit_model::i18n::Message) -> Option<culprit_model::i18n::Message> + 'a;
+    dyn Fn(usize, f64, &culprit_model::i18n::Message) -> Option<culprit_model::i18n::Message> + 'a;
 
 /// Optional host hooks keeping engine-owned thresholds and callbacks outside the portable check crate.
 pub struct RefineHost<'a, F> {
@@ -580,7 +635,7 @@ pub struct RefineHost<'a, F> {
     pub is_monitoring_text: fn(&str) -> bool,
     /// Build a short human statement handle from statement text.
     pub statement_handle: fn(&str) -> Handle,
-    /// Re-run plan insights on a subset of query IDs when an automatic-index finding splits.
+    /// Re-run plan insights on a subset of original query positions when an automatic-index finding splits.
     pub rebuild_plan_insights: Option<&'a RebuildPlanInsights<'a, F>>,
     /// Restate a heavy-query title with absolute cost in place of its time share.
     pub title_with_cost: Option<&'a TitleWithCost<'a>>,
@@ -870,7 +925,7 @@ impl<'a, P: RefinePlan, C, V, W> WriteSuccessorIndex<'a, QueryStat<P, C, V, W>> 
         for (idx, o) in snapshot.queries().iter().enumerate() {
             if o.executions <= 0.0
                 || o.text.len() > MAX_REFINE_SQL_BYTES
-                || query_is_history(snapshot.workload, o, !snapshot.workload_absence_problem)
+                || query_is_history(snapshot.workload, o, snapshot.workload_complete)
                 || culprit_check_kit::statement_handle::is_monitoring_with(&o.text, is_monitoring_text, || {
                     monitoring_policy
                 })
@@ -995,7 +1050,7 @@ pub fn try_query_successor_in<'a, P: RefinePlan, C, V, W, Tb: RefineTable>(
             o.id != q.id
                 && o.executions > 0.0
                 && o.text.len() <= MAX_REFINE_SQL_BYTES
-                && !query_is_history(snapshot.workload, o, !snapshot.workload_absence_problem)
+                && !query_is_history(snapshot.workload, o, snapshot.workload_complete)
         })
         .filter(|o| first_verb(main_statement(&o.text)).is_some_and(|(_, v)| v == verb))
         .filter(|o| writes_table_portable(o, plans, grammar, table.schema(), table.name()))
@@ -1101,19 +1156,6 @@ pub(crate) fn finding_table<F: RefinableFinding>(f: &F) -> String {
     f.facts().table.as_deref().unwrap_or(&f.finding().subject.name).to_ascii_lowercase()
 }
 
-/// A finding's share of database time when it matches the share of the statements it lists.
-pub(crate) fn share_of_listed<F, P, C, V, W>(workload: Option<&Workload<P, C, V, W>>, f: &F) -> Option<f64>
-where
-    F: RefinableFinding,
-{
-    let f = f.finding();
-    let workload = workload?;
-    let share = f.impact.db_time_share?;
-    let listed: Vec<&QueryStat<P, C, V, W>> = f.queries.iter().map(|r| workload.query(&r.id)).collect::<Option<_>>()?;
-    let theirs = query_impact(workload, &listed)?.share;
-    ((theirs - share).abs() <= 0.0005).then_some(share)
-}
-
 /// The position of the finding that establishes `cause` on `table` (`schema.table`, lowercased).
 pub(crate) fn position_on<F: RefinableFinding>(findings: &[F], cause: FindingCause, table: &str) -> Option<usize> {
     findings.iter().position(|f| f.facts().cause == Some(cause) && finding_table(f) == table)
@@ -1142,7 +1184,7 @@ pub(crate) fn try_table_gone_indexed<P: RefinePlan, C, V, W, Tb: RefineTable>(
     Ok(!table_index.is_empty()
         && !exists
         && !statements.is_empty()
-        && statements.iter().all(|q| query_is_history(snapshot.workload, q, !snapshot.workload_absence_problem)))
+        && statements.iter().all(|q| query_is_history(snapshot.workload, q, snapshot.workload_complete)))
 }
 
 #[cfg(test)]
@@ -1285,6 +1327,22 @@ mod tests {
         assert!(names_table_for_grammar(r#""shop"."orders""#, "shop", "orders", &DOUBLE_GRAMMAR));
         assert!(!names_table_for_grammar(r#""archive"."orders""#, "shop", "orders", &DOUBLE_GRAMMAR));
 
+        let (server, table, workload) = statement_fixture();
+        let query = &workload.queries[0];
+        let tables = [table];
+        let snap = RefineSnapshot::new(&server, &tables, &[], None, "", Some(&workload), &[]);
+        let index = TableCatalogIndex::build(snap.tables, &DOUBLE_GRAMMAR);
+        let gone = |table| try_table_gone_indexed(&snap, &index, table, &DOUBLE_GRAMMAR, &[query]).unwrap();
+        assert!(!gone("public.orders"));
+        assert!(
+            gone("archive.orders"),
+            "schema-qualified absent table must not be masked by a same-named table in another schema"
+        );
+        assert!(!gone("orders"));
+        assert!(!gone(r#""unclosed"#));
+    }
+
+    fn statement_fixture() -> (ServerInfo, TableStat, Workload) {
         let server = ServerInfo {
             engine: EngineId::from_static("fixture"),
             product: "Fixture".into(),
@@ -1379,7 +1437,7 @@ mod tests {
             total_cpu_ms: None,
             total_executions: 1.0,
             query_count: 1.0,
-            queries: vec![query.clone()],
+            queries: vec![query],
             timeline: None,
             untracked_time_ms: None,
             hourly_time_ms: None,
@@ -1388,25 +1446,24 @@ mod tests {
             counter_set: None,
             source_label: None,
         };
-        let tables = [table];
-        let snap = RefineSnapshot {
-            server: &server,
-            tables: &tables,
-            columns: &[],
-            sizes_before: None,
-            taken_at: "",
-            workload: Some(&workload),
-            workload_absence_problem: false,
-        };
-        let index = TableCatalogIndex::build(snap.tables, &DOUBLE_GRAMMAR);
-        let gone = |table| try_table_gone_indexed(&snap, &index, table, &DOUBLE_GRAMMAR, &[&query]).unwrap();
-        assert!(!gone("public.orders"));
-        assert!(
-            gone("archive.orders"),
-            "schema-qualified absent table must not be masked by a same-named table in another schema"
-        );
-        assert!(!gone("orders"));
-        assert!(!gone(r#""unclosed"#));
+        (server, table, workload)
+    }
+
+    #[test]
+    fn refinement_positions_preserve_the_first_query_and_reject_missing_links() {
+        let (server, _, mut workload) = statement_fixture();
+        let mut later = workload.queries[0].clone();
+        later.text = "SELECT 2".into();
+        workload.queries.push(later);
+        let mut third = workload.queries[0].clone();
+        third.id = "q2".into();
+        workload.queries.push(third);
+        let snapshot: RefineSnapshot = RefineSnapshot::new(&server, &[], &[], None, "", Some(&workload), &[]);
+        assert!(snapshot.positions.get().is_none());
+        assert_eq!(snapshot.position("q1"), Some(0));
+        assert_eq!(snapshot.position("q2"), Some(2));
+        assert_eq!(snapshot.query("q1").unwrap().text, workload.query("q1").unwrap().text);
+        assert!(snapshot.query("q3").is_none());
     }
 
     #[test]
@@ -1470,15 +1527,8 @@ mod tests {
             capabilities: Vec::new(),
             missing: Vec::new(),
         };
-        let empty: RefineSnapshot<'_, PortablePlan, (), (), (), TableStat> = RefineSnapshot {
-            server: &server,
-            tables: &[],
-            columns: &[],
-            sizes_before: None,
-            taken_at: "",
-            workload: None,
-            workload_absence_problem: false,
-        };
+        let empty: RefineSnapshot<'_, PortablePlan, (), (), (), TableStat> =
+            RefineSnapshot::new(&server, &[], &[], None, "", None, &[]);
         let index = super::TableCatalogIndex::build(empty.tables, &DOUBLE_GRAMMAR);
         assert_eq!(
             super::try_table_gone_indexed(&empty, &index, &huge_table, &DOUBLE_GRAMMAR, &[]),

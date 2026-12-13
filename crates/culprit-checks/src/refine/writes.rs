@@ -101,7 +101,7 @@ fn write_proofs<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
         .iter()
         .filter(|finding| finding.facts().refine_role == Some(FindingRole::LogVolume))
         .filter_map(|finding| {
-            let queries = merge::complete_queries(snapshot, finding)?;
+            let queries = snapshot.complete_queries(finding)?;
             let [query] = queries.as_slice() else { return None };
             let (verb, table) = written_table(snapshot, query, grammar, plans)?;
             Some((query.id.clone(), WriteProof { verb, table }))
@@ -115,12 +115,7 @@ fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
     findings: &[F],
     writes: &BTreeMap<String, WriteProof>,
 ) -> Option<Decision> {
-    let workload = cx.snapshot.workload;
     let tables = cx.snapshot.tables;
-    let queries = |finding: &F| {
-        let workload = workload?;
-        finding.finding().queries.iter().map(|reference| workload.query(&reference.id)).collect::<Option<Vec<_>>>()
-    };
     for (from, f_entry) in findings.iter().enumerate() {
         let f_facts = f_entry.facts();
         let table = finding_table(f_entry);
@@ -139,7 +134,7 @@ fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
                 (into, Evidence::Bloat(bloat.clone()))
             }
             Policy::ColdUpdates | Policy::LargeValues if f_facts.refine_role == Some(FindingRole::LogVolume) => {
-                let Some(linked) = queries(f_entry) else { continue };
+                let Some(linked) = cx.snapshot.complete_queries(f_entry) else { continue };
                 let [q] = linked.as_slice() else { continue };
                 let Some(WriteProof { verb, table }) = writes.get(&q.id) else { continue };
                 let Some(log) = f_facts.log_write.clone() else { continue };
@@ -157,9 +152,10 @@ fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
                     if !log.per_row.is_some_and(|bytes| bytes >= 8192.0) {
                         continue;
                     }
-                    let Some(into) = position_on(findings, FindingCause::LargeRows, table)
-                        .filter(|&at| findings[at].facts().large_rows.is_some() && queries(&findings[at]).is_some())
-                    else {
+                    let Some(into) = position_on(findings, FindingCause::LargeRows, table).filter(|&at| {
+                        findings[at].facts().large_rows.is_some()
+                            && cx.snapshot.complete_queries(&findings[at]).is_some()
+                    }) else {
                         continue;
                     };
                     (into, Evidence::Large)
@@ -204,7 +200,7 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C: RefineQueryCosts, V, W, Tb: 
                 share = format::percent(bloat.share)
             )),
             Evidence::Cold { query, rows, log, once } => {
-                if let Some((w, q)) = s.workload.and_then(|w| Some((w, w.query(&query)?))) {
+                if let Some((w, q)) = s.workload.zip(s.query(&query)) {
                     use culprit_model::i18n::MessageValue;
                     let handle = cx.query_handle_of(q).leading_words();
                     let sentence = match log.per_row {
@@ -251,7 +247,7 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C: RefineQueryCosts, V, W, Tb: 
         workload: s.workload,
     };
     for f_entry in findings.iter_mut().filter(|f| joined.contains(&f.finding().id)) {
-        let listed = merge::complete_queries(s, f_entry).expect("complete merged query evidence");
+        let listed = s.complete_queries(f_entry).expect("complete merged query evidence");
         let table_key = finding_table(f_entry);
         let restated = {
             let f = f_entry.finding();

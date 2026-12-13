@@ -2,7 +2,6 @@
 
 use std::collections::BTreeSet;
 
-use super::merge::complete_queries;
 use culprit_check_kit::evidence::{last_ran_by_first_scan, ran_once, shared_silence, silent_long_enough};
 use culprit_check_kit::settings::parse_epoch_seconds;
 use culprit_check_kit::workload_finding::{index_work_is_material, slow_log_only};
@@ -79,7 +78,7 @@ pub fn has_measured_index_work<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: 
     f: &F,
 ) -> bool {
     let Some(w) = s.workload else { return false };
-    complete_queries(s, f).is_some_and(|q| index_work_is_material(Some(w), !s.workload_absence_problem, &q))
+    s.complete_queries(f).is_some_and(|q| index_work_is_material(Some(w), s.workload_complete, &q))
 }
 
 pub fn recommends_unfiltered_index_in<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
@@ -149,7 +148,7 @@ pub fn decide_with_limitations<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: 
                 let mut queries = Vec::with_capacity(f.queries.len());
                 let mut missing = Vec::new();
                 for reference in &f.queries {
-                    match w.query(&reference.id) {
+                    match s.query(&reference.id) {
                         Some(query) => queries.push(query),
                         None => missing.push(reference.id.clone()),
                     }
@@ -162,7 +161,7 @@ pub fn decide_with_limitations<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: 
                     push(at, Change::MissingQueries(missing), Vec::new());
                     continue;
                 }
-                let Some((seconds, last)) = shared_silence(w, &queries, !s.workload_absence_problem) else { continue };
+                let Some((seconds, last)) = shared_silence(w, &queries, s.workload_complete) else { continue };
                 let one = queries.len() == 1;
                 let by_first_scan = last_ran_by_first_scan(w, last);
                 let last = last.to_owned();
@@ -190,13 +189,13 @@ pub fn decide_with_limitations<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: 
                 }
             }
             Policy::Once if !f.inactive && about_queries(f_entry) => {
-                if let Some(q) = complete_queries(s, f_entry).filter(|q| !q.is_empty() && q.iter().all(|q| ran_once(q)))
+                if let Some(q) = s.complete_queries(f_entry).filter(|q| !q.is_empty() && q.iter().all(|q| ran_once(q)))
                 {
                     push(at, Change::Once { one: q.len() == 1, slow_log: slow_log_only(s.workload) }, Vec::new());
                 }
             }
             Policy::Gone if about_queries(f_entry) => {
-                let Some(statements) = complete_queries(s, f_entry) else { continue };
+                let Some(statements) = s.complete_queries(f_entry) else { continue };
                 if let Some(oversized) = statements.iter().find(|q| q.text.len() > MAX_REFINE_SQL_BYTES) {
                     limitations.push((
                         at,
@@ -238,7 +237,7 @@ pub fn decide_with_limitations<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: 
             Policy::Creation if f.inactive && s.workload.is_some() => match try_creates_something_for(f_entry, grammar)
             {
                 Ok(true) => {
-                    let q = complete_queries(s, f_entry).unwrap_or_default();
+                    let q = s.complete_queries(f_entry).unwrap_or_default();
                     let successor = if q.len() == 1 {
                         match successor_index.as_ref().expect("built for Creation").find_for(
                             s,
@@ -426,7 +425,7 @@ impl Decision {
         let s = &cx.snapshot;
         let f = f_entry.finding_mut();
         let successor = |id: &Option<String>, creation: bool| {
-            id.as_deref().and_then(|id| s.workload?.query(id)).map(|q| {
+            id.as_deref().and_then(|id| s.query(id)).map(|q| {
                 let handle = cx.query_handle(q);
                 if creation {
                     t!("refine.lifecycle.successor_took_its_place", query = &q.id, handle = handle)
