@@ -44,6 +44,10 @@ fn explain_read<'a>(
     engine.require_owner(source.target.engine())?;
     let context = source.snapshot_read_context().map_err(|_| locate_error!(invalid()))?;
     let snapshot = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
+    // A complete warehouse read may still describe a partial original source.
+    if !snapshot.sources.contains(coverage) {
+        return Err(locate_error!(invalid()));
+    }
     let database;
     let original = match snapshot.dataset {
         SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::DatabasePerformanceCounters)) => {
@@ -51,10 +55,7 @@ fn explain_read<'a>(
             CapturedCounters::Database(&database)
         }
         SnapshotDataset::Operational => match mssql_pool_current_authority(source)? {
-            Some(authority) if snapshot.sources.contains(coverage) => {
-                CapturedCounters::Pool { context: &context, authority }
-            }
-            Some(_) => return Err(locate_error!(invalid())),
+            Some(authority) => CapturedCounters::Pool { context: &context, authority },
             None => CapturedCounters::Server(&context),
         },
         _ => return Err(locate_error!(invalid())),
