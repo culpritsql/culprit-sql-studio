@@ -1,6 +1,7 @@
 //! Real durable admission and offline consumption over synthetic compiler evidence; never production qualification.
 
 use culprit_core::telemetry::NativeDataset;
+use culprit_core::telemetry::NativeDiagnosticReport;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::{CompilationAdmissionMembership, FocusSourceState};
 
@@ -146,7 +147,11 @@ async fn an_admitted_compiler_waiter_retains_original_incident_and_all_gateway_r
     assert_eq!(revision.episode.analysis, DiagnosticAnalysisStatus::Analyzed);
     assert!(revision.episode.recovery.is_none());
     assert_eq!(revision.episode.latest, parent);
-    let Some(DiagnosticReport::CompilationAdmission { report }) = &revision.episode.report else { panic!() };
+    let Some(DiagnosticReport::Native(NativeDiagnosticReport::CompilationAdmission { report })) =
+        &revision.episode.report
+    else {
+        panic!()
+    };
     assert!(!report.gateways.is_empty());
     assert!(revision.inputs.contains(&report.observation));
     assert!(report.gateways.iter().all(|reference| revision.inputs.contains(reference)));

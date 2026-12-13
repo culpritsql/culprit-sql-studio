@@ -1,5 +1,6 @@
 //! Sealed native fixture facts exercise two-stage ownership; no receipt here qualifies production query cost.
 
+use culprit_core::telemetry::NativeDiagnosticReport;
 use culprit_mssql::request_work::page_waits::{
     PageWaitRelation, PageWaitRequestState, PageWaitResolution, writers::MssqlPageWritePlanProof,
 };
@@ -200,7 +201,9 @@ async fn mapped() -> Runtime {
     let revisions = runtime.revisions(&capture.capture).await;
     let mapped = revisions
         .iter()
-        .find(|revision| matches!(revision.episode.report, Some(DiagnosticReport::PageWait { .. })))
+        .find(|revision| {
+            matches!(revision.episode.report, Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait { .. })))
+        })
         .unwrap();
     assert!(mapped.episode.analysis.needs_work());
     assert_eq!(mapped.episode.issue, Some(DiagnosticAnalysisIssue::EvidenceUnavailable));
@@ -246,7 +249,12 @@ async fn a_completed_mapping_dispatches_a_distinct_writer_question_with_original
     drain_pending(&mut runtime.fixture.outbox, &policies, &CollectionCancellation::default(), None).await.unwrap();
     let revisions = runtime.revisions(&capture.capture).await;
     let writer = revisions.iter().find(|revision| revision.episode.id == intent.episode_id).unwrap();
-    let Some(DiagnosticReport::PageWaitWriters { page, candidates, blocking_contexts, .. }) = &writer.episode.report
+    let Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters {
+        page,
+        candidates,
+        blocking_contexts,
+        ..
+    })) = &writer.episode.report
     else {
         panic!()
     };
@@ -297,7 +305,9 @@ async fn a_shared_page_question_keeps_its_native_limit_instead_of_acquiring_unqu
     let revisions = runtime.revisions(&capture.capture).await;
     let episode = &revisions
         .iter()
-        .find(|revision| matches!(revision.episode.report, Some(DiagnosticReport::PageWait { .. })))
+        .find(|revision| {
+            matches!(revision.episode.report, Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait { .. })))
+        })
         .unwrap()
         .episode;
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Partial);

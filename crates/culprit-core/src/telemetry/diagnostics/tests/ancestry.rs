@@ -3,6 +3,7 @@ use super::{
     DiagnosticRecoveryProof, DiagnosticReport, NativeRecordIdentity, TelemetryStream, batch_id, digest, reference,
     revision,
 };
+use crate::telemetry::NativeDiagnosticReport;
 use culprit_protocol::{DiagnosticAncestryRole, DiagnosticAncestryTarget};
 #[test]
 fn one_ancestry_walk_preserves_original_positions_and_independent_first_latest_peak_and_report_roles() {
@@ -17,7 +18,10 @@ fn one_ancestry_walk_preserves_original_positions_and_independent_first_latest_p
     result.native_key =
         NativeRecordIdentity::Operational { source: "page wait targets".into(), key: digest(b"original page point") };
     result.row_ordinal = 17;
-    row.episode.report = Some(DiagnosticReport::PageWait { observation: result.clone(), blocking_contexts: vec![] });
+    row.episode.report = Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait {
+        observation: result.clone(),
+        blocking_contexts: vec![],
+    }));
     row.episode.analysis = DiagnosticAnalysisStatus::Analyzed;
     row.inputs.push(result.clone());
     row.id = row.expected_id().unwrap();

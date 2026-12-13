@@ -6,6 +6,7 @@ use super::{
     SourceObservation, TelemetryRecord, invalid,
 };
 use crate::telemetry::MssqlDiagnosticFocus;
+use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{DiagnosticFocus, PageWaitWriterFocus};
 use culprit_mssql::request_work::page_waits::writers::PageWriterTargetState;
 use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
@@ -112,16 +113,18 @@ fn apply_writer_result(
         return;
     };
     let blocking_contexts = match &episode.report {
-        Some(DiagnosticReport::PageWait { blocking_contexts, .. })
-        | Some(DiagnosticReport::PageWaitWriters { blocking_contexts, .. }) => blocking_contexts.clone(),
+        Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait { blocking_contexts, .. }))
+        | Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters { blocking_contexts, .. })) => {
+            blocking_contexts.clone()
+        }
         _ => vec![],
     };
-    episode.report = Some(DiagnosticReport::PageWaitWriters {
+    episode.report = Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters {
         observation: row.reference.clone(),
         page: Box::new(focus.page.clone()),
         candidates: focus.candidates.iter().map(|candidate| candidate.parent.clone()).collect(),
         blocking_contexts,
-    });
+    }));
     let incomplete = source
         .observation
         .snapshot()

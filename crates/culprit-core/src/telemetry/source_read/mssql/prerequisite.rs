@@ -3,6 +3,7 @@ use super::{
     retains_query_compilation_record,
 };
 use crate::telemetry::CapturedActivity;
+use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::mssql::worker_starvation;
 use crate::telemetry::source_read::{basis_is_activity, basis_is_operational};
 use crate::telemetry::{
@@ -92,7 +93,7 @@ impl DiagnosticEpisode {
         let (question, prerequisite) = match (&self.signal, &self.report) {
             (
                 DiagnosticSignal::CompilationAdmission { .. },
-                Some(DiagnosticReport::CompilationAdmission { report }),
+                Some(DiagnosticReport::Native(NativeDiagnosticReport::CompilationAdmission { report })),
             ) => (
                 SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory),
                 SourceReadPrerequisite::Mssql(MssqlPrerequisite::CompilationAdmission { report: report.clone() }),
@@ -336,7 +337,7 @@ impl MssqlPrerequisite {
             (
                 DiagnosticSignal::CompilationAdmission { .. },
                 Self::CompilationAdmission { report },
-                Some(DiagnosticReport::CompilationAdmission { report: original }),
+                Some(DiagnosticReport::Native(NativeDiagnosticReport::CompilationAdmission { report: original })),
             ) => report == original,
             (
                 DiagnosticSignal::OriginalObservation {

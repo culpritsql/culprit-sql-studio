@@ -2,6 +2,7 @@ use super::*;
 use crate::capture_fixtures::page_task_holders::PageTaskHolderCase;
 use crate::capture_fixtures::page_task_holders::PageTaskHolderFixture;
 use crate::capture_fixtures::page_task_holders::page_task_holder_fixture;
+use culprit_core::telemetry::NativeDiagnosticReport;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::plan::digest;
@@ -219,8 +220,10 @@ async fn settled_holder_results_retire_only_their_point_question_and_leave_immut
                 DiagnosticAnalysisStatus::Unresolved
             }
         );
-        assert!(matches!(&episode.report,Some(DiagnosticReport::PageTaskHolders{page,parent,..})
-            if page.as_ref()==&scenario.focus.page && parent.as_ref()==&scenario.focus.participant.parent));
+        assert!(
+            matches!(&episode.report,Some(DiagnosticReport::Native(NativeDiagnosticReport::PageTaskHolders{page,parent,..}))
+            if page.as_ref()==&scenario.focus.page && parent.as_ref()==&scenario.focus.participant.parent)
+        );
         for prerequisite in [&scenario.focus.page, &scenario.focus.participant.parent] {
             assert!(
                 history

@@ -1,6 +1,7 @@
 use super::{CollectionDescription, Result, Scenario, SnapshotDataset, WaitResourceKind, fixture};
 use crate::telemetry::MssqlPageTaskHolder;
 use crate::telemetry::NativeDataset;
+use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{
     DiagnosticActivityRow, DiagnosticCheckpoint, DiagnosticFocus, DiagnosticObservationUpdate,
     DiagnosticPageTaskHolderRow, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticSignal, ExportedRecord,
@@ -398,14 +399,19 @@ fn own_holder_result_finishes_only_the_task_question_and_keeps_all_original_rece
             episode.analysis,
             if unavailable { DiagnosticAnalysisStatus::Unresolved } else { DiagnosticAnalysisStatus::Analyzed }
         );
-        assert!(matches!(&episode.report, Some(DiagnosticReport::PageTaskHolders { observation, page, parent })
-            if observation == &reference && page.as_ref() == &scenario.page_ref && parent.as_ref() == &scenario.refs[0]));
+        assert!(
+            matches!(&episode.report, Some(DiagnosticReport::Native(NativeDiagnosticReport::PageTaskHolders { observation, page, parent }))
+            if observation == &reference && page.as_ref() == &scenario.page_ref && parent.as_ref() == &scenario.refs[0])
+        );
         assert!(revision.inputs.contains(&scenario.page_ref));
         assert!(revision.inputs.contains(&scenario.refs[0]));
         assert!(revision.inputs.contains(&reference));
         assert!(episode.report.as_ref().unwrap().matches_task_holder_input(&source, [(&reference, row)]));
         let mut wrong = episode.clone();
-        wrong.report = Some(DiagnosticReport::PageWait { observation: reference, blocking_contexts: vec![] });
+        wrong.report = Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait {
+            observation: reference,
+            blocking_contexts: vec![],
+        }));
         assert!(!wrong.is_valid(), "a holder result cannot satisfy a coordinator or writer question");
     }
 }

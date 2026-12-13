@@ -9,6 +9,7 @@ use crate::capture_fixtures::page_task_holders::page_task_holder_fixture;
 use crate::collector::diagnostics::DiagnosticPolicies;
 use crate::collector::diagnostics::drain_pending;
 use crate::collector::fleet::scheduler::Outcome;
+use culprit_core::telemetry::NativeDiagnosticReport;
 use culprit_core::telemetry::*;
 use culprit_protocol::{CollectionSubject, DiagnosticLifecycle, collector_fleet::ActivityPolicy};
 use culprit_read::cancellation::CollectionCancellation;
@@ -138,7 +139,10 @@ async fn exact_task_question_uses_existing_one_outstanding_queue_and_its_own_nat
     let revision = history.iter().find(|revision| revision.episode.id == original.id).unwrap();
     assert_eq!(revision.episode.lifecycle, DiagnosticLifecycle::Uncertain);
     assert!(revision.episode.recovery.is_none());
-    assert!(matches!(revision.episode.report, Some(DiagnosticReport::PageTaskHolders { .. })));
+    assert!(matches!(
+        revision.episode.report,
+        Some(DiagnosticReport::Native(NativeDiagnosticReport::PageTaskHolders { .. }))
+    ));
     assert!(revision.inputs.contains(&focus.page));
     assert!(revision.inputs.contains(&focus.participant.parent));
     assert_eq!(runtime.native_calls(), before.map(|count| count + 1));

@@ -1,5 +1,6 @@
 use super::*;
 use culprit_core::telemetry::NativeDataset;
+use culprit_core::telemetry::NativeDiagnosticReport;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::{coverage::StateSourceCoverage, identity::NativeIdentity, plan::digest, time::SourceContinuity};
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState, PageWaitResolution};
@@ -456,8 +457,10 @@ fn attach_page_report(input: &DiagnosticInput, episode_id: &str, focus: &Activit
     let mut episode = before.clone();
     episode.analysis = DiagnosticAnalysisStatus::Partial;
     episode.issue = Some(DiagnosticAnalysisIssue::EvidenceUnavailable);
-    episode.report =
-        Some(DiagnosticReport::PageWait { observation: input.rows[0].reference.clone(), blocking_contexts: vec![] });
+    episode.report = Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait {
+        observation: input.rows[0].reference.clone(),
+        blocking_contexts: vec![],
+    }));
     let analyzed_at = "2026-11-14T08:03:00Z";
     let mut revision = DiagnosticRevision::between(Some(before), episode, analyzed_at).unwrap().unwrap();
     if !revision.inputs.contains(&focus.participant().parent) {
