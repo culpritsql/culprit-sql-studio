@@ -288,16 +288,31 @@ mod tests {
         assert!(backup_history::available(boxed, ReadRoute::Selected));
     }
 
-    #[test]
-    fn wait_sample_declares_unknown_reset_marker_and_native_mechanism() {
-        let sample = WaitSample {
+    fn wait_sample(total_ms: u64) -> WaitSample {
+        WaitSample {
             name: waits::CLIENT_RESULT_OUTPUT_WAIT.into(),
             scope: culprit_model::MeasurementScope::Server,
             waiting_tasks_count: culprit_model::Counter::new(2),
-            wait_time_ms: culprit_model::Counter::new(15),
+            wait_time_ms: culprit_model::Counter::new(total_ms),
             signal_wait_time_ms: culprit_model::Counter::new(1),
             max_wait_time_ms: culprit_model::Counter::new(10),
-        };
+        }
+    }
+
+    #[test]
+    fn duplicate_wait_keys_cannot_mask_a_reset_at_either_endpoint() {
+        let before = wait_sample(15);
+        let after = wait_sample(20);
+        for duplicate in [wait_sample(12), wait_sample(20)] {
+            let pair = [duplicate, after.clone()];
+            assert!(waits::deltas(std::slice::from_ref(&before), &pair).is_err());
+            assert!(waits::deltas(&pair, std::slice::from_ref(&after)).is_err());
+        }
+    }
+
+    #[test]
+    fn wait_sample_declares_unknown_reset_marker_and_native_mechanism() {
+        let sample = wait_sample(15);
         assert_eq!(sample.reset_marker(), culprit_model::ResetMarker::Unknown);
         assert_eq!(sample.source_id(), crate::read_sources::activity::WAITS.id);
         assert_eq!(sample.mechanism(), Some(culprit_model::waits::WaitMechanism::ClientResultOutput));
