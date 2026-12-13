@@ -2,7 +2,11 @@
 //! cancellation, wall-clock scheduling and execution of user statements.
 pub mod activity;
 pub mod ash;
+#[cfg(test)]
+mod capture_tests;
 pub mod catalog;
+#[cfg(test)]
+mod fixture;
 pub mod global;
 pub mod history;
 pub mod index_usage;
