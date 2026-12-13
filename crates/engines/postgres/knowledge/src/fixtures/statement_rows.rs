@@ -1,8 +1,6 @@
-use crate::reads::{
-    native::metadata::{Metadata, StatementCatalog},
-    read::Row,
-};
+use crate::reads::native::metadata::{Metadata, StatementCatalog};
 use culprit_model::DatabaseIdentity;
+use culprit_protocol::text_query::Row;
 use std::collections::BTreeSet;
 pub fn metadata(version: u32) -> Metadata {
     let mut columns: BTreeSet<String> = [

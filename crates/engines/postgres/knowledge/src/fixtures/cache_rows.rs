@@ -1,6 +1,6 @@
 use super::scripted::{self as fixture, AT, BACKEND, REQUEST};
-use crate::reads::read::Row;
 use crate::transaction_metadata::slru_names;
+use culprit_protocol::text_query::Row;
 pub fn slrus(version: u32) -> String {
     slrus_at(version, AT)
 }

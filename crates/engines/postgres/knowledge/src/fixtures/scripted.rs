@@ -1,4 +1,3 @@
-use culprit_model::Result;
 use culprit_protocol::text_query::Row;
 use std::collections::{BTreeMap, VecDeque};
 

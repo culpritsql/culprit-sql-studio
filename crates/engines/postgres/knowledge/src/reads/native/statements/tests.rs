@@ -304,7 +304,7 @@ fn native_scan_identity_sql_retains_the_same_fractional_epoch_and_reset_columns_
         ))
     );
     assert!(scan.contains(&format!("{} AS stats_since", super::super::iso("stats_since"))));
-    assert!(!scan.contains(&crate::reads::read::iso("pg_postmaster_start_time()")));
+    assert!(!scan.contains(&crate::family::iso_seconds("pg_postmaster_start_time()")));
     let captured = query(&meta, false, 10, 1024, crate::reads::fixture_owner().spec()).unwrap();
     assert!(captured.contains(&format!("{} AS stats_since", super::super::iso("s.stats_since"))));
     assert!(captured.contains(&format!("{} AS minmax_stats_since", super::super::iso("s.minmax_stats_since"))));

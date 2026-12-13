@@ -1,9 +1,6 @@
-use crate::reads::{
-    native::activity::{ActivityFrame, decode_row},
-    read::QueryRead,
-    read::Row,
-};
+use crate::reads::native::activity::{ActivityFrame, decode_row};
 use culprit_model::Result;
+use culprit_protocol::text_query::{QueryRead, Row};
 use std::collections::VecDeque;
 pub const AT: &str = "2020-01-01T06:00:00Z";
 pub const STARTED: &str = "2020-01-01T05:00:00.000000Z";
