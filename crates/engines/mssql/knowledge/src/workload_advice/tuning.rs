@@ -1,11 +1,11 @@
 //! Automatic tuning, forced plans and Azure index advice from one admitted SQL Server scan.
-use crate::workload_advice::{QueryStorePolicy, native::ScopeManagement};
+use crate::workload_advice::{QueryStorePolicy, handle, native::ScopeManagement};
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
     CheckDecl, Contributed, Decision, Diagnosis, Scan, ScoreBasis, Verdict, Wording, Words,
-    counter_period::CounterPeriod, evidence::Requirement, statement_handle::Handle,
+    counter_period::CounterPeriod, evidence::Requirement,
 };
 use culprit_model::catalog::IndexStat;
 use culprit_model::finding::{
@@ -98,10 +98,6 @@ impl ScanInput<'_, '_> {
             severity: severity_for_impact(self.workload, &[query], &impact),
         })
     }
-}
-
-fn handle(query: &QueryStat) -> Handle {
-    culprit_check_kit::statement_handle::query_handle_of_with(query, crate::statistics_maintenance_table)
 }
 
 impl<'a, M: Measurements<'a>> Diagnosis for TuningCheck<'a, M> {

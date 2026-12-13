@@ -113,6 +113,7 @@ impl NativeEngineSpec for Mssql {
     fn prepared_owner_checks<'a>(
         &self,
         source: crate::ResolvedSnapshot<'a>,
+        scan: &culprit_check_kit::Scan<'a>,
         catalog: culprit_checks::indexes::AdmittedCatalog<'a>,
     ) -> culprit_model::error::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
         use crate::analysis::checks::mssql::{
@@ -121,6 +122,7 @@ impl NativeEngineSpec for Mssql {
             sync_stats_refresh, tier_limit,
         };
         let base = catalog.base();
+        let counters = source.wire().index_counters();
         let mut checks: Vec<_> = optimizer_checks(source, catalog)?.into();
         checks.extend([
             Box::new(heap_table::bind(source, base)) as Box<dyn culprit_check_kit::Check>,
@@ -134,8 +136,8 @@ impl NativeEngineSpec for Mssql {
             Box::new(storage_capacity::bind(source, base)),
             Box::new(memory_grant::bind(source, base)),
             Box::new(memory_queue::bind(source, base)),
-            Box::new(hot_rows::bind(source, base)),
-            Box::new(lock_escalations::bind(source, base)),
+            Box::new(hot_rows::bind(source, base, &counters)),
+            Box::new(lock_escalations::bind(source, scan, &counters)),
         ]);
         Ok(checks)
     }

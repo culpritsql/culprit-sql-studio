@@ -49,7 +49,7 @@ impl IndexContention {
             && index_reset_at_or_before(&self.reset, observed_at)
     }
 
-    fn valid_lock_counts(&self) -> bool {
+    pub(crate) fn valid_lock_counts(&self) -> bool {
         [self.row_lock_waits, self.row_lock_wait_ms, self.page_lock_waits, self.page_lock_wait_ms]
             .into_iter()
             .all(|count| valid_counter_delta(0.0, count))

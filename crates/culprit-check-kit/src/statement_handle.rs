@@ -225,18 +225,7 @@ pub fn write_target_in(text: &str, grammar: &GrammarProfile) -> Option<String> {
     parts.iter().all(|part| !part.contains('.')).then(|| parts.join(".").to_ascii_lowercase())
 }
 
-/// The tables `q` changes rows of, as named: those its plan's modifying steps write, or, with no such step in a
-/// captured plan, the target its INSERT, UPDATE, DELETE or MERGE names ([`write_target_in`]). A table it only reads
-/// (in a join, a subquery, an EXISTS) isn't one.
-pub fn write_targets_with<'g, P, C, V, W, F: NativePlanFacts>(
-    q: &QueryStat<P, C, V, W>,
-    plan: Option<&PlanWire<F>>,
-    grammar: impl FnOnce() -> &'g GrammarProfile,
-) -> Vec<String> {
-    write_targets_for_portable(q, plan.map(PlanWire::portable), grammar)
-}
-
-/// Same as [`write_targets_with`] when the caller holds an already-projected portable plan.
+/// Display labels of the tables a write names. Decisions use the typed relation lookup.
 pub fn write_targets_for_portable<'g, P, C, V, W>(
     q: &QueryStat<P, C, V, W>,
     plan: Option<&culprit_model::plan::PortablePlan>,
@@ -263,16 +252,22 @@ pub fn check_query_plan_view<'a, F: NativePlanFacts, C, V, W>(
     plans?.plan_view(q.plan.as_ref()?).ok().flatten()
 }
 
-/// Whether `q` changes rows of `schema.table`, rather than only reading it.
-pub fn writes_table_in<F: NativePlanFacts, C, V, W>(
-    q: &QueryStat<PlanWire<F>, C, V, W>,
-    plans: Option<CheckPlans<'_>>,
+/// A captured modification must identify the same destination throughout the plan. If it has
+/// none, admit the statement's resolved target through exactly the same catalog lookup.
+pub fn write_destination<T: Eq>(
+    statement: &str,
+    plan: Option<&culprit_model::plan::PortablePlan>,
     grammar: &GrammarProfile,
-    schema: &str,
-    table: &str,
-) -> bool {
-    let plan = check_query_plan_view(q, plans).map(|view| view.wire());
-    write_targets_with(q, plan, || grammar).iter().any(|o| names_table(o, schema, table))
+    resolve: impl Fn(&culprit_model::PlanRelationName) -> Option<T>,
+) -> Option<T> {
+    let mut modified = plan.into_iter().flat_map(|plan| plan.nodes()).filter(|node| node.kind == NodeKind::Modify);
+    let Some(first) = modified.next() else {
+        return resolve(&write_relation_for_grammar(statement, grammar)?);
+    };
+    let destination = resolve(first.names.relation.as_ref()?)?;
+    modified
+        .all(|node| node.names.relation.as_ref().and_then(&resolve).as_ref() == Some(&destination))
+        .then_some(destination)
 }
 
 /// The application's queries in a slice, without monitoring and catalog statements.

@@ -6,12 +6,12 @@ use culprit_model::{
     t,
 };
 
-use crate::analysis::checks::signals::lock_ms;
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::analysis::support::check_queries_touching;
 use crate::{Finding, SnapshotDraft as Snapshot};
 use culprit_check_kit::{Contributed, Scan};
-use culprit_mssql::hot_rows::{ContentionRead, HotRowsDiagnosis, IndexWaits, LockedStatement};
+use culprit_mssql::catalog::index_operations::contention::history::IndexPopulation;
+use culprit_mssql::hot_rows::{ContentionRead, HotRowsDiagnosis};
 
 const ID: &str = "hot-rows";
 
@@ -34,65 +34,35 @@ check!(
 
 fn contention(
     snapshot: &Snapshot,
+    counters: &IndexPopulation<'_>,
     access: EngineAccess,
     plans: culprit_model::engine_access::CheckPlans<'_>,
 ) -> ContentionRead {
-    let earlier = snapshot.contention_before.as_ref();
-    let counters = snapshot.index_counters();
-    let mut tables = std::collections::BTreeSet::new();
-    let indexes = snapshot
-        .indexes
-        .iter()
-        .filter_map(|index| {
-            let c = index.contention.as_ref()?;
-            tables.insert((index.schema.as_str(), index.table.as_str()));
-            Some(IndexWaits {
-                schema: index.schema.clone(),
-                table: index.table.clone(),
-                name: index.name.clone(),
-                waits: c.lock_waits(),
-                wait_ms: c.lock_wait_ms(),
-                escalations: c.lock_escalations,
-                delta: earlier
-                    .and_then(|before| before.since(&counters, &index.base))
-                    .map(|delta| (delta.waits, delta.wait_ms)),
-            })
-        })
-        .collect();
-    let statements = tables
-        .into_iter()
-        .flat_map(|(schema, table)| {
-            check_queries_touching(snapshot, schema, table, access.grammar(), Some(plans)).map(move |row| {
-                let query = row.query;
-                LockedStatement {
-                    schema: schema.to_owned(),
-                    table: table.to_owned(),
-                    id: query.id.clone(),
-                    wait_ms: lock_ms(query),
-                }
-            })
-        })
-        .collect();
-    ContentionRead {
-        taken_at: snapshot.taken_at.clone(),
-        earlier: earlier.map(|before| before.taken_at.clone()),
-        minutes: snapshot.options.as_ref().map(|options| options.window_in_minutes()),
-        indexes,
-        statements,
-    }
+    ContentionRead::observe(
+        counters,
+        snapshot.contention_before.as_ref(),
+        snapshot.options.as_ref().map(|o| o.window_in_minutes()),
+        |schema, table| {
+            check_queries_touching(snapshot, schema, table, access.grammar(), Some(plans))
+                .map(|row| (row.query.id.as_str(), row.query.observed_wait_ms(culprit_model::waits::WaitClass::Lock)))
+        },
+    )
 }
 
-pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &culprit_model::SnapshotBase) -> HotRowsDiagnosis {
-    let access = EngineAccess::admitted(source.engine());
-    let plans = crate::CheckEngines::Admitted(source.roster()).plans();
+pub(crate) fn bind(
+    source: crate::ResolvedSnapshot<'_>,
+    base: &culprit_model::SnapshotBase,
+    counters: &IndexPopulation<'_>,
+) -> HotRowsDiagnosis {
     HotRowsDiagnosis::bind(Contributed::new(
         crate::analysis::portable::scan_origin(source, base),
-        contention(source.wire(), access, plans),
+        contention(source.wire(), counters, source.access(), source.plans()),
     ))
 }
 
 fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
+    let counters = source.wire().index_counters();
+    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base(), &counters))
 }
 
 #[cfg(test)]
@@ -128,9 +98,9 @@ fn refused_plan_table_links_match_missing_plan() {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let access = EngineAccess::admitted(roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap());
     let plans = crate::CheckEngines::Admitted(&roster).plans();
-    let foreign = contention(&snapshot, access, plans);
+    let foreign = contention(&snapshot, &snapshot.index_counters(), access, plans);
     snapshot.workload.as_mut().unwrap().queries[0].plan = None;
-    let absent = contention(&snapshot, access, plans);
+    let absent = contention(&snapshot, &snapshot.index_counters(), access, plans);
     assert_eq!(
         foreign.statements.iter().map(|row| &row.id).collect::<Vec<_>>(),
         absent.statements.iter().map(|row| &row.id).collect::<Vec<_>>()

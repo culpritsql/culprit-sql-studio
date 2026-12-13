@@ -1,22 +1,18 @@
 //! Bind measured lock counters and admitted statement candidates to SQL Server's escalation diagnosis.
 
-use culprit_check_kit::index_findings::enforced_foreign_keys;
-use culprit_check_kit::statement_handle::{first_verb, writes_table_in};
 use culprit_model::{
     engine_access::EngineAccess,
     finding::{Category, CheckInfo},
-    sql::main_statement,
     t,
 };
 use culprit_portable_roster::BuiltinPlanExt;
 
 use crate::analysis::evidence::Requirement as Evidence;
-use crate::analysis::support::{check_monitoring_query, check_queries_touching, query_handle_of};
+use crate::analysis::support::{check_monitoring_query, check_queries_touching, check_query_plan};
 use crate::{Finding, SnapshotDraft as Snapshot};
 use culprit_check_kit::{Contributed, Scan};
-use culprit_mssql::lock_escalations::{
-    self as owner, BulkWrite, EscalationIndex, EscalationRead, LockEscalationsDiagnosis, ParentForeignKey, TableReading,
-};
+use culprit_mssql::catalog::index_operations::contention::history::IndexPopulation;
+use culprit_mssql::lock_escalations::{self as owner, EscalationRead, LockEscalationsDiagnosis};
 
 const ID: &str = "lock-escalations";
 
@@ -63,98 +59,29 @@ fn read_candidates(
 
 pub(crate) fn bind(
     source: crate::ResolvedSnapshot<'_>,
-    base: &culprit_model::SnapshotBase,
+    scan: &Scan<'_>,
+    counters: &IndexPopulation<'_>,
 ) -> LockEscalationsDiagnosis {
     let snapshot = source.wire();
-    let access = EngineAccess::admitted(source.engine());
-    let plans = crate::CheckEngines::Admitted(source.roster()).plans();
-    let mut tables = std::collections::BTreeSet::new();
-    let indexes = snapshot
-        .indexes
-        .iter()
-        .filter_map(|index| {
-            let contention = index.contention.as_ref()?;
-            if contention.lock_escalations <= 0.0 {
-                return None;
-            }
-            tables.insert((index.schema.as_str(), index.table.as_str()));
-            Some(EscalationIndex {
-                schema: index.schema.clone(),
-                table: index.table.clone(),
-                reset: contention.reset.clone(),
-                escalations: contention.lock_escalations,
-                waits: contention.lock_waits(),
-                wait_ms: contention.lock_wait_ms(),
-            })
-        })
-        .collect();
-    let before = snapshot.escalations_before.as_ref();
-    let counters = snapshot.index_counters();
-    let statements = crate::analysis::portable::application_query_positions(source);
-    let writes = |schema: &str, table: &str| {
-        statements
-            .iter()
-            .copied()
-            .filter(move |position| {
-                writes_table_in(&snapshot.queries()[*position], Some(plans), access.grammar(), schema, table)
-            })
-            .collect::<Vec<_>>()
-    };
-    let tables = tables
-        .into_iter()
-        .map(|(schema, table)| {
-            let writes_on_table = writes(schema, table)
-                .into_iter()
-                .map(|position| {
-                    let verb =
-                        match first_verb(main_statement(&snapshot.queries()[position].text)).map(|(_, verb)| verb) {
-                            Some("delete") => BulkWrite::Delete,
-                            Some("update") => BulkWrite::Update,
-                            _ => BulkWrite::Other,
-                        };
-                    (position, verb)
-                })
-                .collect();
-            let foreign_keys = enforced_foreign_keys(&snapshot.foreign_keys, &snapshot.constraints)
-                .filter(|fk| {
-                    fk.schema.eq_ignore_ascii_case(schema)
-                        && fk.table.eq_ignore_ascii_case(table)
-                        && !crate::analysis::indexes::fk_is_indexed(snapshot, fk)
-                })
-                .map(|fk| ParentForeignKey {
-                    columns: fk.columns.clone(),
-                    parent: format!("{}.{}", fk.ref_schema, fk.ref_table),
-                    parent_writes: writes(&fk.ref_schema, &fk.ref_table),
-                })
-                .collect();
-            TableReading {
-                schema: schema.to_owned(),
-                table: table.to_owned(),
-                delta: before.and_then(|before| before.since(&counters, schema, table)),
-                writes: writes_on_table,
-                reads: read_candidates(snapshot, access, plans, schema, table),
-                foreign_keys,
-            }
-        })
-        .collect();
-    let evidence = EscalationRead {
-        earlier: before.map(|earlier| earlier.taken_at.clone()),
-        saved_baseline: before
-            .and_then(|before| before.reference.as_ref())
-            .and_then(|reference| reference.id.as_ref())
-            .is_some(),
-        minutes: snapshot.options.as_ref().map(|options| options.window_in_minutes()),
-        indexes,
-        tables,
-    };
-    LockEscalationsDiagnosis::bind(
-        Contributed::new(crate::analysis::portable::scan_origin(source, base), evidence),
-        query_handle_of,
-    )
+    let plans = source.plans();
+    let evidence = EscalationRead::observe(
+        scan,
+        counters,
+        snapshot.escalations_before.as_ref(),
+        snapshot.options.as_ref().map(|options| options.window_in_minutes()),
+        |position| check_query_plan(snapshot.queries().get(position)?, Some(plans)).map(|view| view.wire().portable()),
+        |schema, table| read_candidates(snapshot, source.access(), plans, schema, table),
+        |fk| crate::analysis::indexes::fk_is_indexed(snapshot, fk),
+    );
+    LockEscalationsDiagnosis::bind(Contributed::new(
+        crate::analysis::portable::scan_origin(source, scan.base()),
+        evidence,
+    ))
 }
 
 fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
+    let counters = source.wire().index_counters();
+    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan, &counters))
 }
 
 #[cfg(test)]
